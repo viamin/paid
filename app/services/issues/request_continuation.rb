@@ -30,13 +30,14 @@ module Issues
     def self.call(...) = new(...).call
 
     def initialize(issue:, actor:, reason:, origin: :operator, goal: "create_pr",
-      continuation_mode: "implementation", retry_of: nil)
+      continuation_mode: "implementation", evidence_context: {}, retry_of: nil)
       @issue = issue
       @actor = actor
       @reason = reason.to_s.strip
       @origin = origin.to_sym
       @goal = goal
       @continuation_mode = continuation_mode
+      @evidence_context = evidence_context.is_a?(Hash) ? evidence_context.deep_stringify_keys : {}
       @retry_of = retry_of
     end
 
@@ -74,7 +75,7 @@ module Issues
 
     private
 
-    attr_reader :actor, :continuation_mode, :goal, :issue, :origin, :reason, :retry_of
+    attr_reader :actor, :continuation_mode, :evidence_context, :goal, :issue, :origin, :reason, :retry_of
     attr_reader :recovery
 
     # A bounded audit input that was incomplete when it was assessed and is
@@ -211,7 +212,7 @@ module Issues
       request = nil
       run = nil
       ActiveRecord::Base.transaction do
-        evidence = evidence_snapshot(status).merge("continuation_mode" => continuation_mode)
+        evidence = evidence_snapshot(status).merge("continuation_mode" => continuation_mode).merge(evidence_context)
         request = IssueContinuationRequest.create!(
           issue: issue,
           project: issue.project,
