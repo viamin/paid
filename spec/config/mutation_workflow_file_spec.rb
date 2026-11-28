@@ -4,6 +4,15 @@ require "rails_helper"
 require "psych"
 
 class MutationWorkflowFile < Pathname
+  SUBJECT_SOURCE_PATHS = {
+    "ApplicationPolicy" => "app/policies/application_policy.rb",
+    "ApplicationPolicy::Scope" => "app/policies/application_policy.rb",
+    "OperatorConsole::BasePolicy" => "app/policies/operator_console/base_policy.rb",
+    "OperatorConsole::BasePolicy::Scope" => "app/policies/operator_console/base_policy.rb",
+    "Prompts::BuildForIssue" => "app/services/prompts/build_for_issue.rb",
+    "Prompts::BuildForPr" => "app/services/prompts/build_for_pr.rb",
+    "TenantContext" => "app/services/tenant_context.rb"
+  }.freeze
 end
 
 RSpec.describe MutationWorkflowFile, :no_db do
@@ -31,10 +40,10 @@ RSpec.describe MutationWorkflowFile, :no_db do
   it "requires path-filter review when the configured subject classes change" do
     config = Psych.safe_load_file(Rails.root.join(".mutant.yml"))
     classes = config.fetch("matcher").fetch("subjects").map { |subject| subject.split(/[.#]/).first }.uniq
-    expect(classes.sort).to eq(%w[
-      ApplicationPolicy ApplicationPolicy::Scope OperatorConsole::BasePolicy
-      OperatorConsole::BasePolicy::Scope Prompts::BuildForIssue Prompts::BuildForPr TenantContext
-    ].sort)
+    paths = workflow.fetch(true).fetch("pull_request").fetch("paths")
+
+    expect(classes).to match_array(MutationWorkflowFile::SUBJECT_SOURCE_PATHS.keys)
+    expect(paths).to include(*MutationWorkflowFile::SUBJECT_SOURCE_PATHS.values)
   end
 
   # @spec POSTGRESQL-PERSISTENCE-002
