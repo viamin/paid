@@ -2035,3 +2035,48 @@ operating database when checked at 13:55:46 UTC. No raw SQL was exported. Its
 placeholder is produced when query normalization fails; lack of current source
 text does not establish a privilege failure. Safe diagnostic evidence on a later
 recurrence or retained original text is still needed to identify a repair.
+
+## Changed-code assessment and shared audit-write investigation
+
+Repeat normal job efdda9ae-5b44-48cf-babb-3616ff1c2623 completed successfully at
+14:00:55 UTC: 249 observations, three assessed, one update, zero creates/reopens/
+closures, 29 deferred, nil planning error, all categories collected, 100,014 ms.
+With the newly supplied definitions, assessments identified actual requirements
+rather than requesting missing catalog data: the runner-auth composite has no
+retained leading-key coverer; the active-only knowledge-artifact unique index
+cannot replace the unpredicated index; and identifier trigram search has no
+valid alternate GIN index. These observations stay retained/deferred pending
+workload evidence, not blindly removed for zero scans. Private
+unused-catalog-repeat-assessments.json records full reasons. This is successful
+changed-code assessment evidence for the exercised scope, not backlog completion.
+
+The six primary-key Project update findings may share large-journal processing
+cost, but the existing timestamp-exclusion repair alone is insufficient. A new
+rollback-only isolated probe uses 91,286 synthetic versions (9,373,097 text bytes,
+2,958,265 physical bytes), somewhat larger than the observed operating journal.
+Three writes per shape with the original trigger/logger averaged 436–539 ms;
+the timestamp exclusions stopped growth but still required about 280–315 ms for
+excluded activity/cost writes. A disabled-trigger control took under 0.1 ms.
+This isolates audit cost without concurrent locks; it does not rule out operating
+lock contention or copy any real history.
+
+A temporary function prototype avoids converting the inline journal while
+building business-row JSON/hstore values, retaining typed business rows and
+handling detached rows separately. With timestamp exclusions, last-agent,
+last-GitHub-activity and cost-total writes averaged 16.896, 16.976 and 18.166 ms,
+with no extra versions. Audited run counters/readiness still appended three
+versions and took about 184–192 ms, so those findings are not resolved. No-op
+writes improved from 115.944 to 33.163 ms. Full payload/type, include/exclude,
+rollback, debounce, compaction and detached-history compatibility remain required
+before adding a real function migration to the existing audit PR #5892. No
+new issue or latency-coverage marker was invented from this prototype.
+
+Reproducible guarded SQL and result metadata are in
+`docs/experiments/pghero-project-audit-write-probe-2026-11-28.sql` and its
+write-results JSON companion. The prototype exists only in a temporary schema
+inside a rolled-back transaction. Initial 256 MiB fixture runs exhausted private
+memory; PostgreSQL recovered. Only the completed bounded-1-GiB experiment is
+accepted. The initial state and final full schema/data snapshots both matched
+the accepted 169-migration after-down snapshot exactly. The private database's
+original 256 MiB memory and swap caps were restored. The operating database,
+application source and audit history were untouched by these probes.

@@ -4834,9 +4834,10 @@
       "canonical_issue": null,
       "claimed_prs": [],
       "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "The predicate is fully shown, but the primary-key equality should already identify one row; no evidence establishes whether latency is due to locking, triggers, index maintenance, or another cause.",
+      "remaining_evidence": "Full payload/type/detached-history compatibility, reversible function migration, representative operating latency and lock checks. Prototype preserves history counts and takes 17\u201318ms on a larger synthetic journal; no coverage/closeout claim yet.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "candidate_shared_repair": "Temporary audit business-row conversion optimization plus existing timestamp exclusions; unimplemented; related PR5892."
     },
     {
       "finding": "primary/slow_query/-5925980023722500190",
@@ -4859,7 +4860,8 @@
       "disposition": "requires_causal_query_repair_evidence",
       "remaining_evidence": "The full statement is an atomic counter update by primary key, but no causal evidence or representative development plan/lock analysis supports a specific repair.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "audit_write_probe_note": "Synthetic audit processing reproduces substantial cost. Optimized prototype still takes 184\u2013192ms for counter/readiness writes, above threshold; causal operating/lock evidence and further repair remain."
     },
     {
       "finding": "primary/slow_query/-5891326464486699645",
@@ -4880,9 +4882,10 @@
       "canonical_issue": null,
       "claimed_prs": [],
       "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "The predicate is fully shown, but no evidence establishes whether the latency comes from locking, triggers, index maintenance, or another cause; an index proposal would not be justified from this finding alone.",
+      "remaining_evidence": "Full payload/type/detached-history compatibility, reversible function migration, representative operating latency and lock checks. Prototype preserves history counts and takes 17\u201318ms on a larger synthetic journal; no coverage/closeout claim yet.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "candidate_shared_repair": "Temporary audit business-row conversion optimization plus existing timestamp exclusions; unimplemented; related PR5892."
     },
     {
       "finding": "primary/slow_query/-177091446449937240",
@@ -4934,9 +4937,10 @@
       "canonical_issue": null,
       "claimed_prs": [],
       "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "The full statement is a primary-key update, but no evidence identifies the source of the observed latency or verifies a repair.",
+      "remaining_evidence": "Full payload/type/detached-history compatibility, reversible function migration, representative operating latency and lock checks. Prototype preserves history counts and takes 17\u201318ms on a larger synthetic journal; no coverage/closeout claim yet.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "candidate_shared_repair": "Temporary audit business-row conversion optimization plus existing timestamp exclusions; unimplemented; related PR5892."
     },
     {
       "finding": "primary/slow_query/-6638057598781140217",
@@ -4946,7 +4950,8 @@
       "disposition": "requires_causal_query_repair_evidence",
       "remaining_evidence": "The full statement is an atomic counter update by primary key, but no causal evidence or representative development plan/lock analysis supports a specific repair.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "audit_write_probe_note": "Synthetic audit processing reproduces substantial cost. Optimized prototype still takes 184\u2013192ms for counter/readiness writes, above threshold; causal operating/lock evidence and further repair remain."
     },
     {
       "finding": "primary/slow_query/4404032772284503350",
@@ -5029,7 +5034,8 @@
       "disposition": "requires_causal_query_repair_evidence",
       "remaining_evidence": "The full statement identifies a primary-key update, but no plan, lock/wait evidence, trigger/index-write analysis, or representative development measurement establishes the cause or repair.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "audit_write_probe_note": "Synthetic audit processing reproduces substantial cost. Optimized prototype still takes 184\u2013192ms for counter/readiness writes, above threshold; causal operating/lock evidence and further repair remain."
     },
     {
       "finding": "primary/slow_query/7683496056364026771",
@@ -5489,6 +5495,21 @@
       "incomplete_categories": [],
       "duration_ms": 124476,
       "worker_reload_proof": "All 17 unused observations have complete target catalog context; no restart."
+    },
+    {
+      "job": "efdda9ae-5b44-48cf-babb-3616ff1c2623",
+      "revision": "3a3d9511b35b53b0a6d723ca0389f4dc66d2a4a8",
+      "finished_at": "2026-11-28T14:00:55Z",
+      "findings": 249,
+      "created": 0,
+      "updated": 1,
+      "reopened": 0,
+      "closed": 0,
+      "deferred": 29,
+      "assessed": 3,
+      "planning_error": null,
+      "incomplete_categories": [],
+      "duration_ms": 100014
     }
   ],
   "scanner_updates": [
