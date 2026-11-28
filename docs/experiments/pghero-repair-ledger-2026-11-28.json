@@ -5262,6 +5262,20 @@
       "pr": 5894,
       "head": "72836138779c6355ff51a9fd8180f8c63f7a2234",
       "note": "One shared history-payload repair for three nonlocking Project query observations. Native import and sustained operating acceptance unverified; excludes lock-wait finding."
+    },
+    {
+      "recorded_at": "2026-11-28T13:37:27.833720+00:00",
+      "issue": 5895,
+      "pr": 5896,
+      "head": "db04d854eddd9a5df4c79a1e1a891d97a1f99aa5",
+      "note": "Excluded-cycle parsing bug fixed; pending query still above 100ms, so latency closeout remains incomplete. Native ownership import pending normal job 0fb60a88-bdd3-43a9-afe9-8868d4b60fec."
+    },
+    {
+      "recorded_at": "2026-11-28T13:45:47.662761+00:00",
+      "issue": 5895,
+      "pr": 5896,
+      "head": "b20cb3e895fdb19965abc91df5c66d02a81a1aff",
+      "note": "Same repair refined with eligibility-first Rails batching and minimal host metadata. 43 tests/public-service parity passed; individual latency acceptance still incomplete."
     }
   ],
   "observation_refreshes": [
@@ -5302,10 +5316,21 @@
         },
         {
           "finding": "primary/slow_query/-4157710383741500545",
-          "canonical_issue": null,
-          "claimed_prs": [],
-          "disposition": "distinct_pending_execution_usage_query_needs_causal_evidence",
-          "remaining_evidence": "Representative bindings, execution plan, table/index catalog and predicate selectivity. Do not infer coverage from token-cost-window or closeout-watermark repairs."
+          "canonical_issue": 5895,
+          "claimed_prs": [
+            5896
+          ],
+          "disposition": "excluded_cycle_rate_parsing_fixed_latency_acceptance_incomplete",
+          "remaining_evidence": "Some individual queries still exceed 100ms; remaining eligibility/visibility cost, sustained workload without replacement slow queries, larger eligible sets/temp-file behavior, CI/review and operating exercise.",
+          "implementation_head": "b20cb3e895fdb19965abc91df5c66d02a81a1aff",
+          "native_ownership_import": {
+            "repair": 1171,
+            "issue": 5895,
+            "pr": 5896,
+            "job": "0fb60a88-bdd3-43a9-afe9-8868d4b60fec",
+            "assessment": "successful normal scan; 11 assessed overall"
+          },
+          "validation": "43 examples passed, including 1001-row batch boundary. Read-only final public-service comparisons preserved spend totals and 2079 warning IDs/hosts; 699.232ms versus 1377.232ms. Ordinary account/system totals and 44 warnings each also matched."
         },
         {
           "finding": "primary/slow_query/5334224157512396245",
@@ -5331,6 +5356,30 @@
         "primary/slow_query/7683496056364026771"
       ],
       "note": "Historical refresh before later ownership imports. Absent observations are not automatically resolved or closed. Baseline counts retain their original timestamp."
+    },
+    {
+      "captured_at": "2026-11-28T13:44:53Z",
+      "scope": "persisted observations from normal job 0fb60a88-bdd3-43a9-afe9-8868d4b60fec; no new collection",
+      "private_snapshot": "pending-rate-import-snapshot.json",
+      "current_findings": 248,
+      "native_owned": 219,
+      "native_unowned": 29,
+      "added_observations": [
+        {
+          "finding": "primary/slow_query/2347978940972469829",
+          "canonical_issue": null,
+          "claimed_prs": [],
+          "disposition": "query_text_unavailable_collection_investigation_needed",
+          "remaining_evidence": "Collector supplies an unable-to-filter-data placeholder, not SQL. Investigate collection/sanitization before identifying a repair; no privilege cause established."
+        }
+      ],
+      "no_longer_observed": [
+        "primary/slow_query/-5712419414682763869",
+        "primary/slow_query/1626970403696543657",
+        "primary/slow_query/5334224157512396245",
+        "primary/slow_query/7683496056364026771"
+      ],
+      "note": "Persisted observation scope from the terminal normal scan, not a new collection. Absence does not establish acceptance."
     }
   ],
   "implementation_ref_refreshes": [
@@ -5409,6 +5458,22 @@
       "incomplete_categories": [],
       "duration_ms": 122043,
       "recurring_observation": "primary/slow_query/7066093402514660234"
+    },
+    {
+      "job": "0fb60a88-bdd3-43a9-afe9-8868d4b60fec",
+      "finished_at": "2026-11-28T13:38:34Z",
+      "findings": 248,
+      "created": 0,
+      "updated": 2,
+      "reopened": 0,
+      "closed": 0,
+      "deferred": 29,
+      "assessed": 11,
+      "planning_error": null,
+      "incomplete_categories": [],
+      "duration_ms": 126519,
+      "native_owned_after_import": 219,
+      "native_unowned_after_import": 29
     }
   ]
 }

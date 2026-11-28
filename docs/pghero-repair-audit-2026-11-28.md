@@ -1907,3 +1907,85 @@ scanner remained at that read. The additional observation is recurrence of
 7066093402514660234 (readiness_evaluated_at primary-key update), already present
 in the original ledger; its earlier absence was not treated as resolution.
 It remains independently deferred for causal evidence.
+
+## Pending infrastructure rate evaluation
+
+Source #5895 (waiting) and draft paid-automation PR #5896 contain the substantive
+repair at `db04d854eddd9a5df4c79a1e1a891d97a1f99aa5`, worktree
+`/tmp/paid-pghero-pending-rate-evaluation`, branch
+`fix/pghero-pending-rate-evaluation`. Missing-rate diagnostics materialize their
+final eligible run source before numeric rate parsing. PostgreSQL previously
+parsed invalid metadata from an already recorded/excluded cycle and aborted
+spend calculation. The failing-first regression reproduced that error. Eligible
+invalid rates still fail visibly; ordinary spend aggregation, per-run warnings,
+planned-host fallback and tenant policies remain unchanged. No index or RLS
+policy change was made. This is distinct from token-window and watermark work.
+
+Final scope/spend/guard/project-cost suites passed 42 examples, seed 34537.
+Cases cover excluded invalid metadata, eligible invalid-rate failure, host
+fallback and cross-tenant denial. Staged lint/hooks and coherence completed;
+existing advisory gaps remain. INFRA-SPEND-006 links intent. Simplicity review
+retained one evaluation boundary inside the existing warning query, rather than
+adding a service or database abstraction. Operating source/settings/schema were
+not changed. Private pending-rate-validation.json records the revision/checks.
+
+A representative read-only account plan scanned 12,920 candidate runs and made
+11,723 repeated execution-usage visibility checks. Initial timings were
+6,791.210 ms account-scoped versus 924.389 ms system access; cache/order effects
+make these diagnostic rather than sustained acceptance. Materializing eligibility
+preserved the first 1,000 rows: a warm comparison measured 566.617 versus
+269.287 ms. A reverse-order actual-feature comparison measured 368.285 versus
+125.836 ms, with shared-buffer accesses 202,260 versus 156,170. Ordinary
+account/system queries retained rows and buffer accesses at roughly 33–36 ms.
+Private pending-cost-{query-plans,materialized-probe}.json and
+pending-rate-feature-plans.json retain plans and parity evidence, not real rate
+metadata exports.
+
+Latency acceptance remains incomplete: 125.836 ms still exceeds the 100 ms
+threshold. Full pagination, remaining visibility/eligibility cost, representative
+sustained performance and absence of replacement slow queries remain required,
+as do CI/review and operating exercise. Materialization repeats per page;
+large eligible sets and temp-file cost remain unverified. Do not close the issue
+merely because the original SQL shape disappears. Normal import job
+0fb60a88-bdd3-43a9-afe9-8868d4b60fec was queued at 13:36:26 UTC; ownership and
+assessment result remain unverified.
+
+The same PR #5896 was refined at `b20cb3e895fdb19965abc91df5c66d02a81a1aff`:
+eligibility is batched before materialization and only ID/container-host/planned-
+host metadata returns to Ruby. An intermediate full-pass comparison preserved
+2,079 warnings but exposed repeated whole-set work on the final small page;
+that observation drove the batching change. Final suites passed 43 examples,
+seed 34386, including exact warning coverage across 1,001 inserted missing-rate
+rows. An initial batch fixture duplicated its proxy token and failed setup;
+removing that unique field fixed the fixture, then the full suite passed.
+
+Final read-only repeatable-read public-service comparisons preserved spend totals
+and all warning IDs/hosts: pending project, 2,079 warnings, 699.232 ms candidate
+versus 1,377.232 ms original; ordinary account, 44 warnings, 93.632 versus
+103.867 ms; ordinary system, 44 warnings, 89.975 versus 88.129 ms. Warning capture
+was confined to the disposable probe process, not operating workers. Private
+pending-rate-final-public-parity.json records exact per-query timings. Some
+eligibility/diagnostic queries and unchanged spend aggregation still exceed
+100 ms. Complete pagination is now verified for this snapshot, while sustained
+latency, larger-set/temp-file behavior, CI/review and operating exercise remain.
+Updated staged lint/hooks and coherence completed with existing advisory gaps.
+The current source/validation hashes and initial revision evidence are retained
+separately; the operating source/schema/settings remain unchanged.
+
+Normal import job 0fb60a88-bdd3-43a9-afe9-8868d4b60fec completed successfully at
+13:38:34 UTC: 248 findings, 11 assessed, two updates, zero creates/reopens/
+closures, 29 deferred, nil planning error, all categories collected, 126,519 ms.
+Native ownership is repair 1171 / #5895 / PR #5896. A post-terminal read of that
+job's persisted observation range contains exactly 248 rows, 219 owned and 29
+unowned. The scan revisited several audit writes and unused indexes without
+inventing coverage: preserved run-counter auditing does not establish a latency
+repair, and unknown unused-index definitions do not prove safe removal.
+Private pending-rate-import-{snapshot,assessments}.json records this evidence.
+
+The newly observed query 2347978940972469829 has an unable-to-filter-data
+placeholder rather than SQL. Collection/sanitization needs investigation before
+any repair can be identified; a privilege cause was not established. The ledger
+records this observation explicitly instead of opening a blind issue. Missing
+catalog context on unused-index assessments is also actionable: investigate
+whether definitions already fetched by the collector can reach the AI assessment
+rather than treating available evidence as an external blocker.
