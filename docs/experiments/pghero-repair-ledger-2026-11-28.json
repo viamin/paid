@@ -5136,7 +5136,7 @@
       "canonical_issue": null,
       "claimed_prs": [],
       "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "Obtain safe complete normalized SQL, representative bindings and tenant-scoped query-plan, timing, buffers and wait/trigger evidence before choosing a repair. Existing index names alone do not establish coverage.",
+      "remaining_evidence": "Source-confirmed DISTINCT ON recovery query and a read-only generic EXPLAIN are recorded in recovery-query-source-confirmed-plan.json (estimated Limit cost 2526.54). Obtain representative bindings and tenant-scoped execution timing, buffers, and wait evidence before choosing a repair; an estimated plan does not prove a performance cause or acceptance.",
       "index_removal_prs": [],
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
     },
@@ -5431,6 +5431,92 @@
       "disposition": "implemented_style_guide_aggregation_awaiting_operating_acceptance",
       "remaining_evidence": "Diagnostic EXPLAIN alias already owned by style aggregate repair1167. Retain CI/review and operating latency acceptance requirements.",
       "index_removal_prs": []
+    },
+    {
+      "finding": "primary/slow_query/6720649225742237249",
+      "type": "slow_query",
+      "canonical_issue": null,
+      "claimed_prs": [],
+      "disposition": "requires_causal_row_lock_evidence",
+      "remaining_evidence": "Actual primary-key plan uses agent_runs_pkey under LockRows; no custom audit/other triggers.31650 rows; selected stored column maxima streaming557B,metadata13700B,MCP5B do not identify historical row payload. Last120MB of dev log contains no SQL timing/source trace for this shape. Need actual caller transaction and historical wait/blocker/output evidence; no missing index or shared Project repair established.",
+      "index_removal_prs": [],
+      "added_at": "2026-11-28T15:45:25Z",
+      "causal_evidence": {
+        "artifact": "agent-run-lock-evidence.json",
+        "log_artifact": "agent-run-lock-log-sources.json",
+        "plan": "primary-key Index Scan under LockRows; EXPLAIN only",
+        "rows": 31650,
+        "custom_triggers": 0,
+        "estimated_width": 5428,
+        "matching_logged_calls": 0,
+        "operating_mutation": false
+      }
+    },
+    {
+      "finding": "primary/slow_query/-3869745111973387693",
+      "type": "slow_query",
+      "canonical_issue": 5893,
+      "claimed_prs": [
+        5894
+      ],
+      "disposition": "implemented_shared_project_history_loading_awaiting_operating_acceptance",
+      "remaining_evidence": "Normal scan imported repair1170/issue5893/PR5894. Both-order account/system polling-batch comparisons preserve all business attributes and omit only history. Retain fullCI/review and sustained operating acceptance; no operating source change.",
+      "index_removal_prs": [],
+      "added_at": "2026-11-28T15:45:25Z",
+      "implementation_head": "72836138779c6355ff51a9fd8180f8c63f7a2234",
+      "repair_id": 1170
+    },
+    {
+      "finding": "primary/slow_query/8151313578038048706",
+      "type": "slow_query",
+      "canonical_issue": null,
+      "claimed_prs": [],
+      "disposition": "requires_resource_profile_query_plan_evidence",
+      "remaining_evidence": "Specific profile source identified and already uses minimal projection/bounded batches. Representative latest claude/create_pr definition returned500 rows in13.468ms account and8.961ms system; original slow bindings are unknown. Need exact slow-profile bindings, output-size/cache/wait evidence before a causal repair; no new index justified.",
+      "index_removal_prs": [],
+      "added_at": "2026-11-28T15:45:25Z",
+      "causal_evidence": {
+        "artifact": "resource-profile-query-plans.json",
+        "definition": {
+          "profile_level": "specific",
+          "runner_key": "claude",
+          "goal": "create_pr",
+          "project_id": 19,
+          "account_id": 3
+        },
+        "rows": 500,
+        "account_ms": 13.468,
+        "system_ms": 8.961,
+        "limitations": "EXPLAIN on representative latest-run definition, not confirmed historical slow bindings or output hydration; no operating mutation."
+      }
+    },
+    {
+      "finding": "primary/slow_query/370808435578396608",
+      "type": "slow_query",
+      "canonical_issue": null,
+      "claimed_prs": [],
+      "disposition": "requires_safe_original_query_evidence",
+      "remaining_evidence": "Normalized SQL unavailable (<unable to filter data>),144.2ms over16calls. Need safe original normalized text on recurrence; distinct query identity alone does not establish shared cause with another unavailable-text finding.",
+      "index_removal_prs": [],
+      "added_at": "2026-11-28T15:45:25Z"
+    },
+    {
+      "finding": "primary/slow_query/-8785970690191523311",
+      "type": "slow_query",
+      "canonical_issue": null,
+      "claimed_prs": [],
+      "disposition": "requires_safe_original_query_evidence",
+      "remaining_evidence": "The normal collector returned <unable to filter data>. Obtain safe original query evidence and representative bindings before assessing repair coverage. The shared placeholder establishes no common cause or duplication.",
+      "index_removal_prs": []
+    },
+    {
+      "finding": "primary/slow_query/450430670760067790",
+      "type": "slow_query",
+      "canonical_issue": null,
+      "claimed_prs": [],
+      "disposition": "requires_safe_original_query_evidence",
+      "remaining_evidence": "The normal collector returned <unable to filter data>. Obtain safe original query evidence and representative bindings before assessing repair coverage. The shared placeholder establishes no common cause or duplication.",
+      "index_removal_prs": []
     }
   ],
   "implementation_updates": [
@@ -5653,6 +5739,34 @@
       "unowned_current": 22,
       "all_categories_collected": true,
       "note": "Exact collected identities intersected with persisted owners. All have ledger dispositions. Absent observations retained without closure."
+    },
+    {
+      "captured_at": "2026-11-28T07:45:25-08:00",
+      "snapshot": "post-requirements-finding-accounting.json",
+      "current_findings": 248,
+      "owned_current": 224,
+      "unowned_current": 24,
+      "all_categories_collected": true,
+      "added_to_ledger": [
+        "primary/slow_query/6720649225742237249",
+        "primary/slow_query/-3869745111973387693",
+        "primary/slow_query/8151313578038048706",
+        "primary/slow_query/370808435578396608"
+      ],
+      "note": "Four newly crossed query identities accounted for; polling batch shares PR5894, other three require evidence. Metadata coverage published, native import pending."
+    },
+    {
+      "at": "2026-11-28T15:59:26Z",
+      "findings": 246,
+      "owned": 224,
+      "unowned": 22,
+      "all_current_findings_have_dispositions": true,
+      "closed_aliases_verified": 27,
+      "evidence_blocked_owned_without_pr": [
+        5803,
+        5804
+      ],
+      "evidence": "final-finding-accounting.json; closed-alias-final-audit.json; recent-handoff-final-audit.json"
     }
   ],
   "implementation_ref_refreshes": [
@@ -5886,6 +6000,47 @@
           "primary/slow_query/-4533198132302516838"
         ]
       }
+    },
+    {
+      "job_id": "9b255342-cc5a-472b-88dd-3b173fe8d3b5",
+      "finished_at": "2026-11-28T15:44:31Z",
+      "findings": 247,
+      "assessed": 5,
+      "updated": 1,
+      "created": 0,
+      "reopened": 0,
+      "closed": 0,
+      "deferred": 23,
+      "planning_error": null,
+      "incomplete_categories": [],
+      "duration_ms": 105153,
+      "canonical_bodies_verified_unchanged": [
+        5891,
+        5895,
+        5897
+      ]
+    },
+    {
+      "job_id": "8549724d-486f-4b5e-93bb-9defe5a92586",
+      "finished_at": "2026-11-28T15:51:15Z",
+      "findings": 247,
+      "assessed": 4,
+      "updated": 0,
+      "created": 0,
+      "reopened": 0,
+      "closed": 0,
+      "deferred": 22,
+      "planning_error": null,
+      "incomplete_categories": [],
+      "duration_ms": 94613,
+      "verified_ownership": {
+        "repair": 1170,
+        "issue": 5893,
+        "pr": 5894,
+        "findings": [
+          "primary/slow_query/-3869745111973387693"
+        ]
+      }
     }
   ],
   "scanner_updates": [
@@ -5932,6 +6087,18 @@
       "runtime_changed": false,
       "operating_workspace": "Three contextual test/LLD fixes mirrored; ten scanner runtime sources remain identical. No restart/schema/physical repair changes.",
       "validation": "lint/hooks and coherence passed; new full CI pending publication"
+    },
+    {
+      "revision": "c81ee5b743b35767fbe8f6f21c7961644f75bdc2",
+      "ci_run": 46160882022,
+      "result": "all seven workflows passed; all five CI shards and final test gate passed",
+      "combined_coverage_percent": 95.01,
+      "evidence": "scanner-green-workflows-final.json",
+      "environment": "GitHub Actions; operating acceptance uses development GoodJob",
+      "remaining_integration_dependencies": {
+        "5892": 5605,
+        "5898": 5605
+      }
     }
   ]
 }

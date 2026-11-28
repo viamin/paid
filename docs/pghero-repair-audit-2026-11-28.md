@@ -1,18 +1,31 @@
 # PgHero repair audit — 2026-11-28
 
-The audit remains in progress. Findings are grouped by the repair that resolves
-them; matching titles or tables do not establish overlap.
+The latest finding snapshot is fully accounted for by repair coverage or a
+specific evidence blocker. Matching titles or tables do not establish overlap.
+Operating acceptance remains outstanding for proposed physical repairs.
 
-Latest verified evidence (15:13–15:14 UTC): 248 current findings, 226 owned and
-22 unowned, all with explicit ledger dispositions. Four unowned findings are
-required retained coverers; the other 18 await specific evidence. The live review checked 209
-trusted open PRs: 169 index-removal PRs target 201 distinct indexes, with no
-repeated removal or removal of an observed retained coverer. All 27 consolidated
-issue aliases remain closed. Distinct implementations and evidence blockers
-remain open; no operating physical repairs or merges were performed. Recent repair CI has
-a verified baseline-clock blocker; its existing correction is in PR #5605,
-whose prior full CI found two targeted integration-test gaps, now corrected
-locally; its next full run is pending publication.
+At 15:59 UTC, the collector reported 246 findings: 224 owned and 22 unowned.
+Every finding has an explicit ledger disposition. Four unowned observations are
+required retained coverers; the other 18 await specific evidence. Issues #5803
+and #5804 own two additional evidence-blocked unused-index observations and
+have no repair PR. Ownership alone does not establish an implemented repair.
+
+The 15:13 immutable review checked 209 trusted open PRs, including 169
+index-removal PRs targeting 201 distinct indexes. No removal target repeats and
+no observed required coverer is removed. All 27 consolidated issue aliases
+were verified closed at 15:59 UTC; superseded PRs #5844, #5847 and #5877 are
+closed and unmerged with canonical links. Repository totals at that snapshot
+were 357 open issues, 183 scanner-labeled issues and 210 open PRs; those totals
+include unrelated work.
+
+Scanner PR #5605 passed all seven workflows at
+`c81ee5b743b35767fbe8f6f21c7961644f75bdc2`. Full
+[CI run 46160882022](https://github.com/viamin/paid/actions/runs/46160882022)
+passed all five shards and the final gate, with 95.01% combined coverage.
+Subsequent documentation-only commits do not change that tested code. PRs
+PRs #5892 and #5898 retain their explicit dependency on #5605; integration and full
+CI on their resulting revisions remain necessary. No merge, operating physical
+repair or production deployment was performed.
 
 ## Scanner implementation
 
@@ -2450,3 +2463,117 @@ and targeted test fixes. All five old shards were allowed to finish before a
 new push. New full CI must still complete successfully; the old failed checks
 are not waived or described as green. Private routing-inventory red/green logs,
 bounded failure excerpts and current runtime-source manifest retain the evidence.
+
+## Canonical requirements preserved; four newly crossed query identities
+
+Normal job 9b255342-cc5a-472b-88dd-3b173fe8d3b5 completed at 15:44:31 UTC:
+247 findings, five assessed, one update, no creates/reopens/closures, 23 deferred,
+nil planning error, all categories collected, 105,153 ms. Direct before/after
+GitHub reads confirmed canonical bodies #5891, #5895 and #5897 byte-for-byte
+unchanged, preserving explicit scanner dependencies and pagination acceptance
+notes. These authored bodies contain no managed repair section; the existing
+imported-work guard preserves their complete content when coverage is complete.
+No current managed issue had authored content after the generated footer in the
+reviewed snapshot. No speculative body-rewrite change was introduced. Private
+canonical-requirements-refresh-proof.json retains this actual publication proof.
+
+The 15:45:25 UTC collection found 248 identities, 224 owned and 24 unowned, with
+all categories collected. Four newly crossed slow-query identities now have
+explicit ledger dispositions. Query -3869745111973387693 is the polling form
+of the existing Project history-loading repair. Source call sites are
+PollWorkflowHealthCheckJob and ProjectWorkflowManager. The actual PR #5894
+revision preserved all business attributes for 24 account-visible and 25
+system-visible rows in both execution orders: candidate 2.471–4.812 ms versus
+147.860–199.679 ms explicit history loading. SQL omitted history only in the
+candidate; no polling predicate changed. Its fourth coverage marker and
+evidence were added to source #5893 and PR #5894, without creating new work.
+Normal-path import was requested and remains pending.
+
+AgentRun row-lock query 6720649225742237249 requires causal transaction/row-width/
+wait evidence. Resource-profile query 8151313578038048706 comes from
+RefreshForRun#source_runs_for and needs a representative tenant-scoped plan.
+Query 370808435578396608 has unavailable normalized SQL; safe original text is
+required before inferring any shared repair. No speculative issues were opened.
+Private new-query-shapes-1545.json and polling-project-history-parity.json retain
+complete sanitized shapes and actual feature results.
+
+A direct GitHub count check found 357 total open issues and 183 scanner-labeled
+open issues. There are 210 total open PRs; the 209-item trusted audit omits only
+existing release-bot PR #5403. Every audited PR remains open. Repository totals
+and scanner-labeled counts are distinct measures; no reduction from an unknown
+initial repository total is inferred.
+
+## Polling read ownership imported; resource-profile plan narrowed
+
+Normal scan 8549724d-486f-4b5e-93bb-9defe5a92586 completed at 15:51:15 UTC:
+247 findings, four assessed, no creates/updates/reopens/closures, 22 deferred,
+nil planning error, all categories collected, 94,613 ms. Independent persisted
+ownership confirms polling-read finding -3869745111973387693 joined repair 1170 /
+issue #5893 / PR #5894. The existing repair now owns four read shapes without
+new work items. No observation is closed merely because that proposed code
+would stop emitting its old SQL.
+
+Resource-profile query 8151313578038048706 already projects only memory-sample
+fields and uses bounded batches (RAILS-CONTROL-PLANE-011). A read-only actual
+source plan for the latest finished-run definition (specific claude/create_pr,
+project 19/account 3) returned 500 rows in 13.468 ms account and 8.961 ms system.
+Those are representative bindings, not confirmed bindings for the historical
+398 ms sample. EXPLAIN excludes output hydration; output size, cache/waits and
+the actual slow definition remain necessary before choosing a causal repair.
+No index, RLS or profile persistence change was made. Private
+resource-profile-query-plans.json retains the plans.
+
+New full scanner CI run 46160882022 has passed shard 0, which previously exposed
+the missing caller inventory entry. Its other four shards were still running
+at verification. No full CI success is claimed.
+
+## AgentRun row-lock cause remains unestablished
+
+Read-only evidence for query 6720649225742237249 confirms an agent_runs_pkey
+Index Scan under LockRows and no custom table triggers. The operating table has
+31,650 rows. Maximum stored sizes for the three inspected columns were
+557 bytes streaming turns, 13,700 bytes external metadata and 5 bytes MCP server
+snapshot. Those aggregates do not identify the historical slow row, cover all
+columns, or measure output hydration. Estimated plan width was 5,428 bytes.
+EXPLAIN was not run with ANALYZE, so no operating row lock was acquired.
+
+The last 120 MB of development log contained no matching SQL timing/source
+trace for this shape. Absence of that logging does not rule out waits or
+identify the caller transaction. Historical caller/blocker and representative
+row/output evidence remain required before assigning this to another repair or
+proposing a new one. No index, trigger, logging configuration or source change
+was made. Private agent-run-lock-evidence.json and log-sources companion retain
+only plans and safe aggregates; no transcript, prompt or metadata values were
+exported.
+
+## Final reconciliation and publication evidence
+
+The 15:59 snapshot has no finding absent from the ledger. Query identities
+-8785970690191523311 and 450430670760067790 each returned the collector's
+unavailable-SQL placeholder. They remain separate evidence blockers; the shared
+placeholder proves no shared repair. Recovery query 7683496056364026771 already
+has source-confirmed SQL and a valid estimated plan. Representative bindings,
+execution timing, buffers and wait evidence remain missing; its ledger now
+states that narrower requirement.
+
+The latest successful normal scan, 8549724d-486f-4b5e-93bb-9defe5a92586,
+completed at 15:51:15 UTC with four assessments, no publication changes, no
+planning error and every category collected. It imported the additional polling
+read into repair 1170 without creating another issue. The preceding successful
+scan preserved source requirements byte for byte, including dependencies and
+pagination coverage. Failed historical inference attempts are not counted as
+successful acceptance.
+
+All eight recent repair handoffs (#5882, #5886, #5888, #5890, #5892, #5894,
+PRs #5896 and #5898) were checked for substantive diffs, draft status, closing
+references, paid-automation and source waiting labels. Waiting is configured
+as an auto-pick blocker. No active source run was present at the final handoff
+check. Queued work was not treated as active execution.
+
+Private audit artifacts retain exact finding accounting, alias states, handoff
+heads, immutable migration equivalence, normal scan receipts and the seven
+successful workflow results. The durable ledger preserves each remaining
+acceptance or evidence requirement. Physical repairs require review and
+operating acceptance; unknown query bindings, historical waits and index usage
+require the specified evidence. No unresolved finding was closed to reduce the
+backlog count.
