@@ -43,7 +43,10 @@ RSpec.describe MutationWorkflowFile, :no_db do
     paths = workflow.fetch(true).fetch("pull_request").fetch("paths")
 
     expect(classes).to match_array(MutationWorkflowFile::SUBJECT_SOURCE_PATHS.keys)
-    expect(paths).to include(*MutationWorkflowFile::SUBJECT_SOURCE_PATHS.values)
+
+    MutationWorkflowFile::SUBJECT_SOURCE_PATHS.each do |subject_class, source_path|
+      expect(paths).to include(source_path), "#{subject_class} must map to a filtered source path"
+    end
   end
 
   # @spec POSTGRESQL-PERSISTENCE-002
