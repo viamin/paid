@@ -1294,3 +1294,12 @@ dequeue, and leaves the notification in place until assessment reconciliation
 records sufficient evidence. Current assessments and unchanged retry
 generations do not create another audit. A notification that also records
 unresolved external prerequisites keeps its gate until those states clear.
+
+### Stalled candidate evidence query
+
+The stalled-closeout SQL prefilter reuses
+`Issue.merged_paid_generated_pull_request_source_issue_ids` as a project-scoped
+set. This retains canonical PR URL and null-URL fallback semantics while avoiding
+an agent-run evidence scan per candidate. Parent-linked merged PRs and no-code
+outcomes remain separate evidence paths; all admission exclusions remain in the
+same candidate relation. This applies equally to one project and project lists.

@@ -72,10 +72,10 @@ module Issues
         .where(runner_retry_abandoned_at: nil)
         .where.not(id: blocking_issue_ids)
         .where.not(id: IssueContinuationRequest.open.where(project: project).select(:issue_id))
-        .where(closeout_candidate_sql, "open")
+        .where(closeout_candidate_sql(project), "open")
     end
 
-    def self.closeout_candidate_sql
+    def self.closeout_candidate_sql(project)
       <<~SQL.squish
         (issues.no_code_required_at IS NOT NULL
         OR EXISTS (
@@ -85,8 +85,8 @@ module Issues
             AND merged_prs.is_pull_request = TRUE
             AND merged_prs.pr_review_phase = 'merged'
         )
-        OR EXISTS (
-          #{Issue::AUTO_PICK_MERGED_PR_CORRELATED_SUBQUERY}
+        OR issues.id IN (
+          #{Issue.merged_paid_generated_pull_request_source_issue_ids(project: project).to_sql}
         ))
         AND issues.github_state = ?
       SQL
