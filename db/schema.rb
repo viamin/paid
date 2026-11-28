@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_28_141910) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_28_145958) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -7252,7 +7252,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_141910) do
   SQL
 
   create_trigger :logidze_on_user_settings, sql_definition: <<-SQL
-      CREATE TRIGGER logidze_on_user_settings BEFORE INSERT OR UPDATE ON public.user_settings FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
+      CREATE TRIGGER logidze_on_user_settings BEFORE INSERT OR UPDATE ON public.user_settings FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at', '{runner_round_robin_state,updated_at}')
   SQL
 
   create_trigger :logidze_on_users, sql_definition: <<-SQL

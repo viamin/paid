@@ -148,3 +148,13 @@ policies, and production `pg_stat_statements` monitoring. The development
 PostgreSQL container preloads `pg_stat_statements` for PgHero's current query
 stats; production monitoring remains operational evolution.
 These steps are not blockers to the implemented PostgreSQL foundation.
+
+### User scheduling cursor audit
+
+The user-settings round-robin cursor is operational scheduling state, independent
+of the user's selection mode, runner configuration and weights. Persist cursor
+advancement normally but exclude `runner_round_robin_state` and `updated_at`
+from version changes. Continue auditing preferences with timestamp metadata.
+Use a versioned reversible trigger update; preserve all existing history without
+compaction or rewriting old versions. The logger's business-row optimization
+prevents retained historical cursor versions from dominating excluded writes.

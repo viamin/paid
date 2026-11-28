@@ -145,3 +145,12 @@
   behavior. A reversible function update SHALL preserve existing histories.
   *Tests:* `spec/migrations/optimize_logidze_business_row_conversions_spec.rb`.
   *Code:* `OptimizeLogidzeBusinessRowConversions`, `logidze_logger_v06.sql`.
+
+- [x] **POSTGRESQL-PERSISTENCE-047** — User-settings audit history SHALL ignore
+  round-robin scheduling cursor changes and timestamp-only touches while
+  persisting those fields normally. Preference changes SHALL remain audited
+  with version timestamp metadata. Trigger updates and rollback SHALL preserve
+  existing history; rollback SHALL restore auditing of cursor changes.
+  *Tests:* `spec/migrations/exclude_user_settings_operational_audit_changes_spec.rb`.
+  *Code:* `ExcludeUserSettingsOperationalAuditChanges`,
+  `logidze_on_user_settings_v02.sql`.
