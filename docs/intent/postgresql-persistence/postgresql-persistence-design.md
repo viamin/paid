@@ -132,6 +132,14 @@ remain audited. The versioned projects trigger changes future recording only;
 it does not compact or rewrite existing history. Its migration restores the
 previous trigger on rollback (POSTGRESQL-PERSISTENCE-044).
 
+Inline Logidze updates use typed row copies with a null journal for business-row
+conversion, preserving hstore serialization while avoiding repeated conversion
+of the existing history. Journal equality is checked separately when business
+attributes are unchanged. Detached logging retains its original row shape.
+The versioned function preserves filters, overflow fallback, timestamp and
+history-management behavior; rollback restores v05 without rewriting stored
+history (POSTGRESQL-PERSISTENCE-046).
+
 ## Deferred Work
 
 Scale-triggered follow-ups identified in the RDR remain deferred: partitioning

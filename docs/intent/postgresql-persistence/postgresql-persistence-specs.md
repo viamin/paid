@@ -137,3 +137,11 @@
   audit behavior.
   *Tests:* `spec/migrations/exclude_project_audit_timestamp_changes_spec.rb`.
   *Code:* `ExcludeProjectAuditTimestampChanges`, `logidze_on_projects_v03.sql`.
+
+- [x] **POSTGRESQL-PERSISTENCE-046** — For inline audit updates, business-row
+  JSON and hstore conversion SHALL exclude the journal payload. Typed changes,
+  timestamp metadata, include/exclude filters, overflow fallback, compaction,
+  debounce, manual history changes and detached logging SHALL preserve existing
+  behavior. A reversible function update SHALL preserve existing histories.
+  *Tests:* `spec/migrations/optimize_logidze_business_row_conversions_spec.rb`.
+  *Code:* `OptimizeLogidzeBusinessRowConversions`, `logidze_logger_v06.sql`.
