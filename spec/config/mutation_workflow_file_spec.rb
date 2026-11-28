@@ -4,15 +4,6 @@ require "rails_helper"
 require "psych"
 
 class MutationWorkflowFile < Pathname
-  SUBJECT_SOURCE_PATHS = {
-    "ApplicationPolicy" => "app/policies/application_policy.rb",
-    "ApplicationPolicy::Scope" => "app/policies/application_policy.rb",
-    "OperatorConsole::BasePolicy" => "app/policies/operator_console/base_policy.rb",
-    "OperatorConsole::BasePolicy::Scope" => "app/policies/operator_console/base_policy.rb",
-    "Prompts::BuildForIssue" => "app/services/prompts/build_for_issue.rb",
-    "Prompts::BuildForPr" => "app/services/prompts/build_for_pr.rb",
-    "TenantContext" => "app/services/tenant_context.rb"
-  }.freeze
 end
 
 RSpec.describe MutationWorkflowFile, :no_db do
@@ -37,15 +28,13 @@ RSpec.describe MutationWorkflowFile, :no_db do
   end
 
   # @spec MUTATION-CI-003
-  it "requires path-filter review when the configured subject classes change" do
-    config = Psych.safe_load_file(Rails.root.join(".mutant.yml"))
-    classes = config.fetch("matcher").fetch("subjects").map { |subject| subject.split(/[.#]/).first }.uniq
+  it "requires path-filter coverage for every configured mutation subject" do
+    subjects = Psych.safe_load_file(Rails.root.join(".mutant.yml")).fetch("matcher").fetch("subjects")
     paths = workflow.fetch(true).fetch("pull_request").fetch("paths")
 
-    expect(classes).to match_array(MutationWorkflowFile::SUBJECT_SOURCE_PATHS.keys)
-
-    MutationWorkflowFile::SUBJECT_SOURCE_PATHS.each do |subject_class, source_path|
-      expect(paths).to include(source_path), "#{subject_class} must map to a filtered source path"
+    subjects.each do |subject|
+      source_path = subject_source_path(subject)
+      expect(paths).to include(source_path), "#{subject} mutates #{source_path}, which the filter must cover"
     end
   end
 
@@ -67,5 +56,21 @@ RSpec.describe MutationWorkflowFile, :no_db do
       expect(role_creation_index).to be < database_prepare_index
       expect(steps.fetch(role_creation_index).fetch("run")).to include("ALTER ROLE paid CREATEDB CREATEROLE NOSUPERUSER NOBYPASSRLS;")
     end
+  end
+
+  private
+
+  # Subject syntax is "Owner.singleton_method" or "Owner#instance_method".
+  # Resolving the subject's method derives the file mutant mutates, so filter
+  # coverage is verified against the real definition file instead of a
+  # hand-maintained class list that can drift from .mutant.yml.
+  def subject_source_path(subject)
+    owner_name, method_name = subject.split(/[.#]/, 2)
+    owner = owner_name.constantize
+    definition = subject.include?("#") ? owner.instance_method(method_name) : owner.method(method_name)
+    location = definition.source_location
+    expect(location).to be_present, "#{subject} must resolve to a Ruby source file"
+
+    Pathname.new(location.first).relative_path_from(Rails.root).to_s
   end
 end
