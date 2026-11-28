@@ -61,6 +61,9 @@
   publish readiness or poll when source changed across that startup boundary.
   The real development and production worker entrypoints SHALL capture the
   initial identity before Rails or Active Support is loaded.
+  CLI-only `--mode=poll` and `--mode=agent` launches SHALL bind the validated
+  mode before readiness resolves its role-specific file; conflicting CLI and
+  environment modes SHALL fail before Rails boot.
   *Code:* `app/models/worker_readiness_observation.rb`,
   `lib/paid/worker_readiness/heartbeat.rb`,
   `lib/paid/worker_readiness/startup_identity.rb`,

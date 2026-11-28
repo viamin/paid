@@ -73,14 +73,37 @@ RSpec.describe Paid::WorkerReadiness::StartupIdentity do
     expect(output).to include("reached Rails boot")
   end
 
-  def run_until_rails_boot(environment)
+  it "binds CLI-only role launches to distinct readiness paths before Rails boots" do
+    %w[poll agent].each do |mode|
+      status, output = run_until_rails_boot(
+        { "TEMPORAL_WORKER_MODE" => nil }, [ "--mode=#{mode}" ]
+      )
+
+      expect(status).to be_success
+      expect(output).to include("paid-worker-ready-temporal_worker-#{mode}")
+    end
+  end
+
+  it "rejects conflicting launch modes before Rails boots" do
+    status, output = run_until_rails_boot(
+      { "TEMPORAL_WORKER_MODE" => "agent" }, [ "--mode=poll" ]
+    )
+
+    expect(status).not_to be_success
+    expect(output).to include("conflicts")
+    expect(output).not_to include("reached Rails boot")
+  end
+
+  def run_until_rails_boot(environment, arguments = [])
     Dir.mktmpdir do |directory|
       prelude = File.join(directory, "stop_before_rails.rb")
       File.write(prelude, <<~RUBY)
         module Kernel
           def require_relative(path)
             if path == "../config/environment"
+              require "active_support/core_ext/object/blank"
               puts "reached Rails boot"
+              puts Paid::WorkerReadiness.default_file_name
               exit 0
             end
 
@@ -89,7 +112,7 @@ RSpec.describe Paid::WorkerReadiness::StartupIdentity do
           end
         end
       RUBY
-      command = [ RbConfig.ruby, "-r#{prelude}", Rails.root.join("bin/temporal_worker").to_s ]
+      command = [ RbConfig.ruby, "-r#{prelude}", Rails.root.join("bin/temporal_worker").to_s, *arguments ]
       output, error, status = Open3.capture3(environment, *command, chdir: Rails.root.to_s)
       [ status, output + error ]
     end

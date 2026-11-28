@@ -1,6 +1,16 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require_relative "../lib/paid/temporal_worker_config"
+
+begin
+  worker_mode = Paid::TemporalWorkerConfig.launch_mode(ARGV)
+rescue ArgumentError => error
+  warn error.message
+  exit 1
+end
+ENV["TEMPORAL_WORKER_MODE"] = worker_mode
+
 require_relative "../app/services/trusted_measurements/deployment_signal"
 require_relative "../lib/paid/worker_readiness"
 require_relative "../lib/paid/worker_readiness/startup_identity"
@@ -48,13 +58,6 @@ workflows = Workflows.constants.map { |c| Workflows.const_get(c) }
 # GitHubPollWorkflow runs on the poll queue; everything else on the agent queue.
 poll_workflows = workflows.select { |w| w == Workflows::GitHubPollWorkflow }
 agent_workflows = workflows.reject { |w| w == Workflows::GitHubPollWorkflow }
-begin
-  worker_mode = Paid::TemporalWorkerConfig.launch_mode(ARGV)
-rescue ArgumentError => error
-  warn error.message
-  exit 1
-end
-
 puts "Starting Temporal worker..."
 puts "Worker mode: #{worker_mode}"
 puts "Activities: #{activities.map(&:name).join(", ")}"
