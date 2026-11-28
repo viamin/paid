@@ -50,6 +50,44 @@ RSpec.describe Tools::TriggerAgentRun do
 
       run = AgentRun.find(result[:id])
       expect(run.agent_type).to be_present
+      expect(run.source_pull_request_number).to be_nil
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-005
+    it "binds a confirmed review to the selected pull request" do
+      pr = create(:issue, :pull_request, project:, github_number: 5899)
+
+      result = tool.call(project_id: project.id, issue_id: pr.id, goal: "review", confirmed: true)
+
+      expect(AgentRun.find(result.fetch(:id))).to have_attributes(
+        goal: "review", source_pull_request_number: 5899, issue_id: pr.id,
+        initiating_user_id: user.id, status: "queued", trigger_type: "manual"
+      )
+      expect(ProcessRunQueueJob).to have_been_enqueued
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-005
+    it "rejects an ordinary issue review before activating it or creating a run" do
+      allow(Issues::ActivatePaid).to receive(:call).and_call_original
+
+      expect {
+        tool.call(project_id: project.id, issue_id: issue.id, goal: "review", confirmed: true)
+      }.to raise_error(ArgumentError, /pull request issue/)
+
+      expect(AgentRun.where(project:)).to be_empty
+      expect(Issues::ActivatePaid).not_to have_received(:call)
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-005
+    it "rejects another project's pull request" do
+      other_project = create(:project, account:)
+      pr = create(:issue, :pull_request, project: other_project)
+
+      expect {
+        tool.call(project_id: project.id, issue_id: pr.id, goal: "review", confirmed: true)
+      }.to raise_error(ActiveRecord::RecordNotFound)
+
+      expect(AgentRun.where(project:)).to be_empty
     end
 
     it "creates a scoped continuation grant and returns the effective-policy notice" do # @spec AUTOMATION-PHASES-005 @spec AUTOMATION-PHASES-010

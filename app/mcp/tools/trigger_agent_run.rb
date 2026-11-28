@@ -52,6 +52,10 @@ module Tools
 
       project = project_for(project_id)
       issue = issue_id ? project.issues.find(issue_id) : nil
+      source_pr_number = issue.github_number if goal == "review" && issue&.is_pull_request?
+      if goal == "review" && source_pr_number.nil?
+        raise ArgumentError, "Review runs require a pull request issue"
+      end
       plan = manual_start_plan(project:, goal:, continuation_authorized:, continuation_endpoint:)
       plan&.call
       return policy_review(plan) if plan && plan.policy_changed_since?(continuation_notice_signature)
@@ -87,6 +91,7 @@ module Tools
         run = AgentRun.create!(
           project: project,
           issue: issue,
+          source_pull_request_number: source_pr_number,
           initiating_user: current_user,
           runner_id: runner_id,
           agent_type: agent_type,
