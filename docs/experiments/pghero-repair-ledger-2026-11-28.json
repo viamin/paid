@@ -5243,6 +5243,56 @@
       "disposition": "requires_representative_usage_and_dependency_evidence",
       "remaining_evidence": "Establish a representative observation window and catalog/query dependencies, including covering and search roles, before proposing removal or retention.",
       "index_removal_prs": []
+    },
+    {
+      "finding": "primary/slow_query/-4157710383741500545",
+      "type": "slow_query",
+      "canonical_issue": 5895,
+      "claimed_prs": [
+        5896
+      ],
+      "repair_id": 1171,
+      "disposition": "implemented_pending_rate_evaluation_awaiting_operating_acceptance",
+      "remaining_evidence": "PR5896 preserves warning/spend parity; larger-set tempfile, individual latency, CI and operating acceptance remain.",
+      "index_removal_prs": [],
+      "added_at": "2026-11-28T06:39:24-08:00"
+    },
+    {
+      "finding": "primary/slow_query/-5712419414682763869",
+      "type": "slow_query",
+      "canonical_issue": 5885,
+      "claimed_prs": [
+        5886
+      ],
+      "repair_id": 1167,
+      "disposition": "implemented_style_guide_aggregation_awaiting_operating_acceptance",
+      "remaining_evidence": "Diagnostic alias of the existing style aggregate, not a distinct application repair; CI and operating acceptance remain.",
+      "index_removal_prs": [],
+      "added_at": "2026-11-28T06:39:24-08:00"
+    },
+    {
+      "finding": "primary/slow_query/2347978940972469829",
+      "type": "slow_query",
+      "canonical_issue": null,
+      "claimed_prs": [],
+      "repair_id": null,
+      "disposition": "requires_safe_original_query_evidence",
+      "remaining_evidence": "Collector returns <unable to filter data>; current query text does not identify a repair. Obtain safe normalized original SQL on recurrence; no raw SQL exported and no privilege cause established.",
+      "index_removal_prs": [],
+      "added_at": "2026-11-28T06:39:24-08:00"
+    },
+    {
+      "finding": "primary/slow_query/5334224157512396245",
+      "type": "slow_query",
+      "canonical_issue": 5893,
+      "claimed_prs": [
+        5894
+      ],
+      "repair_id": 1170,
+      "disposition": "implemented_shared_project_history_loading_awaiting_operating_acceptance",
+      "remaining_evidence": "Third Project batch-read shape already marked on PR5894; business payload/history access tested. CI and operating acceptance remain.",
+      "index_removal_prs": [],
+      "added_at": "2026-11-28T06:39:24-08:00"
     }
   ],
   "implementation_updates": [
@@ -5405,6 +5455,22 @@
         "primary/slow_query/7683496056364026771"
       ],
       "note": "Persisted observation scope from the terminal normal scan, not a new collection. Absence does not establish acceptance."
+    },
+    {
+      "captured_at": "2026-11-28T06:39:24-08:00",
+      "snapshot": "post-logger-implementation-refresh/snapshot.json",
+      "current_findings": 245,
+      "owned_current": 222,
+      "unowned_current": 23,
+      "open_pghero_issues": 182,
+      "all_categories_collected": true,
+      "added_to_ledger": [
+        "primary/slow_query/-4157710383741500545",
+        "primary/slow_query/-5712419414682763869",
+        "primary/slow_query/2347978940972469829",
+        "primary/slow_query/5334224157512396245"
+      ],
+      "note": "Read-only live collection and GitHub work refresh, not a publication scan. Older absent observations retained; absence is not resolution. No active agent runs in refreshed state."
     }
   ],
   "implementation_ref_refreshes": [

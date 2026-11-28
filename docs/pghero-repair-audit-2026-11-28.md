@@ -2113,3 +2113,20 @@ No operating logger migration, source change, history compaction or closeout was
 performed. Full CI/review, representative operating latency/lock acceptance and
 collector disappearance remain outstanding. Audited counter/readiness writes
 still took about 185–192 ms in the synthetic experiment and remain separate.
+
+## Post-implementation current finding reconciliation
+
+The read-only 14:39:24 UTC collection and GitHub/native-state refresh found
+245 current observations: 222 owned and 23 unowned, with every collector category
+complete. The trusted snapshot contained 182 open scanner-labeled issues and no
+active agent runs. Historical waiting-recovery runs remain distinct from active
+execution. These are a new snapshot, not replacements for earlier dated counts.
+
+All current identities now have explicit ledger entries. Four identities missing
+from the baseline finding array were added: the pending-rate query already owned
+by PR #5896, the diagnostic style-aggregate alias owned by PR #5886, the third
+Project batch-read shape owned by PR #5894, and query 2347978940972469829 whose
+normalized text is unavailable. The last remains evidence-blocked; no invented
+repair or issue was created. Earlier absent observations remain recorded without
+a resolution claim. Private post-logger-implementation-refresh/snapshot.json
+retains the full observation/work/ownership evidence.
