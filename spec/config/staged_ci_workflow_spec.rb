@@ -19,6 +19,8 @@ RSpec.describe StagedCiWorkflow, :no_db do
     %w[ci mutation codeql].each do |name|
       expect(workflow(name).fetch(true).fetch("pull_request").fetch("types"))
         .to include("ready_for_review", "synchronize", "converted_to_draft")
+      expect(workflow(name).fetch(true).fetch("pull_request")).not_to have_key("paths")
+      expect(workflow(name).fetch(true).fetch("pull_request")).not_to have_key("paths-ignore")
     end
   end
 
@@ -57,13 +59,15 @@ RSpec.describe StagedCiWorkflow, :no_db do
   end
 
   # @spec STAGED-CI-005
-  it "never treats skipped mutation or CodeQL analysis as success" do
+  it "requires selected mutation and CodeQL analysis to succeed" do
     %w[mutation codeql].each do |name|
       job = workflow(name).fetch("jobs").fetch("ready-validation")
       expect(job.fetch("if")).to include("draft == false", "!cancelled()")
       script = job.fetch("steps").first.fetch("run")
       %w[success failure skipped cancelled].each do |result|
-        _out, _err, status = Open3.capture3({ "RESULT" => result }, "bash", "-e", "-c", script)
+        env = { "RESULT" => result }
+        env.merge!("SCOPE_RESULT" => "success", "RELEVANT" => "true") if name == "mutation"
+        _out, _err, status = Open3.capture3(env, "bash", "-e", "-c", script)
         expect(status.success?).to eq(result == "success")
       end
     end
