@@ -756,6 +756,8 @@ class GithubClient
       all_check_runs.map do |cr|
         {
           id: cr.id,
+          head_sha: cr[:head_sha],
+          app_slug: cr[:app]&.[](:slug),
           name: cr.name,
           status: cr.status,
           conclusion: cr.conclusion,

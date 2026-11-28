@@ -1010,7 +1010,7 @@ RSpec.describe GithubClient do
       let(:check_runs_payload) do
         [
           {
-            id: 1, name: "rspec", status: "completed", conclusion: "failure",
+            id: 1, head_sha: "abc123", app: { slug: "github-actions" }, name: "rspec", status: "completed", conclusion: "failure",
             html_url: "https://github.com/owner/repo/runs/1",
             details_url: "https://github.com/owner/repo/actions/runs/100/job/1",
             output: { title: "RSpec", summary: "1 failure", text: "role root does not exist" }
@@ -1046,6 +1046,8 @@ RSpec.describe GithubClient do
         expect(result.first).to include(
           id: 1,
           name: "rspec",
+          head_sha: "abc123",
+          app_slug: "github-actions",
           conclusion: "failure",
           job_id: "1"
         )

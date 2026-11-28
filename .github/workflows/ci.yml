@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [ main ]
 
@@ -1329,10 +1330,12 @@ jobs:
 
   # @spec MOBILE-API-018
   schemathesis:
+    # @spec STAGED-CI-005
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login))
+      && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -1657,10 +1660,12 @@ jobs:
         run: bundle exec fasterer
 
   performance:
+    # @spec STAGED-CI-005
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login))
+      && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
@@ -1897,3 +1902,33 @@ jobs:
 
       - name: Print performance report
         run: cat tmp/performance/report.md
+
+  ready-validation:
+    name: CI ready validation
+    needs: [lint, schemathesis, performance]
+    # @spec STAGED-CI-005
+    if: >-
+      always() && !cancelled()
+      && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+      && (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require ready validation
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          SCHEMA_RESULT: ${{ needs.schemathesis.result }}
+          PERFORMANCE_RESULT: ${{ needs.performance.result }}
+          CONTRACTS_CHANGED: ${{ needs.lint.outputs.contracts_changed }}
+          PERFORMANCE_CHANGED: ${{ needs.lint.outputs.performance_changed }}
+        run: |
+          [ "$LINT_RESULT" = success ] || exit 1
+          if [ "$SCHEMA_RESULT" != success ]; then
+            [ "$SCHEMA_RESULT" = skipped ] && [ "$CONTRACTS_CHANGED" = false ] || exit 1
+          fi
+          if [ "$PERFORMANCE_RESULT" != success ]; then
+            [ "$PERFORMANCE_RESULT" = skipped ] && [ "$PERFORMANCE_CHANGED" = false ] || exit 1
+          fi

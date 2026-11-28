@@ -4,7 +4,7 @@ require "rails_helper"
 require "ostruct"
 
 RSpec.describe Automation::Signals::PullRequestCollector do
-  let(:project) { instance_double(Project, id: 7, full_name: "acme/widgets") }
+  let(:project) { instance_double(Project, id: 7, full_name: "acme/widgets", review_settings: {}) }
   let(:repository_provider) { instance_double(Automation::Providers::Github::RepositoryProvider) }
   let(:review_provider) { instance_double(Automation::Providers::Github::ReviewProvider) }
   let(:work_item_provider) { instance_double(Automation::Providers::Github::WorkItemProvider) }

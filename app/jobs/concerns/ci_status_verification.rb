@@ -79,6 +79,9 @@ module CiStatusVerification
   end
 
   def all_checks_green_internal(client, project, pr_data, raise_on_github_error:)
+    # @spec STAGED-CI-003
+    return false unless Ci::StagePolicy.merge_ready?(project: project, client: client, pr_data: pr_data)
+
     sha = pr_head_sha(pr_data)
     checks = client.check_runs_for_ref(project.full_name, sha)
 

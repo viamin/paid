@@ -2,6 +2,7 @@ name: Mutation
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [ main ]
   schedule:
     - cron: "17 9 * * *"
@@ -33,7 +34,13 @@ env:
 
 jobs:
   incremental:
-    if: github.event_name == 'pull_request'
+    # @spec STAGED-CI-005
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.draft == false
+      && (
+        contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -216,3 +223,21 @@ jobs:
         with:
           name: mutation-full-log
           path: ${{ env.MUTANT_OUTPUT_FILE }}
+
+  ready-validation:
+    name: Mutation ready validation
+    needs: incremental
+    # @spec STAGED-CI-005
+    if: >-
+      always() && !cancelled() && github.event_name == 'pull_request'
+      && github.event.pull_request.draft == false
+      && (
+        contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require mutation validation
+        env:
+          RESULT: ${{ needs.incremental.result }}
+        run: test "$RESULT" = success
