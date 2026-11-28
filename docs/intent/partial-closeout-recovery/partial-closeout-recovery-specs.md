@@ -1533,8 +1533,9 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/closeout_verifications/execute_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-066** — When prefiltering stalled-closeout candidates,
-  Paid SHALL compute run-recorded merged-PR evidence as a project-scoped set
-  rather than rescan agent-run evidence for each issue. It SHALL preserve
+  Paid SHALL bound run-recorded merged-PR evidence to the source issue before
+  joining and filtering evidence, preventing repeated broad goal-index scans.
+  It SHALL preserve
   parent-linked and no-code evidence, repository-qualified PR URL matching,
   tenant isolation, and every existing admission exclusion.
   *Code:* `app/services/issues/stalled_closeouts.rb`.

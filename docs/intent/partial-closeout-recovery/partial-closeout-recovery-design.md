@@ -1297,9 +1297,11 @@ unresolved external prerequisites keeps its gate until those states clear.
 
 ### Stalled candidate evidence query
 
-The stalled-closeout SQL prefilter reuses
-`Issue.merged_paid_generated_pull_request_source_issue_ids` as a project-scoped
-set. This retains canonical PR URL and null-URL fallback semantics while avoiding
-an agent-run evidence scan per candidate. Parent-linked merged PRs and no-code
-outcomes remain separate evidence paths; all admission exclusions remain in the
-same candidate relation. This applies equally to one project and project lists.
+The stalled-closeout SQL prefilter first limits run-recorded evidence to each
+source issue, then applies the existing project, goal and canonical PR URL
+conditions. An OFFSET 0 optimization boundary prevents PostgreSQL from replacing
+this narrow issue lookup with repeated intersections of a broad project/goal
+index. Tenant policies remain active inside the source lookup. This avoids
+loading historical merged evidence across all projects for a small open-issue
+candidate set. Parent-linked and no-code evidence and admission exclusions stay
+unchanged for one project and project lists.
