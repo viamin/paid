@@ -14,6 +14,10 @@ workflows:
     create-sub-issues-idempotent-retry-v1:
       introduced_on: "2026-07-04"
   Workflows::GitHubPollWorkflow:
+    github-poll-pr-handoff-progress-v1:
+      introduced_on: "2026-11-28"
+    github-poll-pr-scan-pages-v1:
+      introduced_on: "2026-11-28"
     github-poll-activity-heartbeats-v1:
       introduced_on: "2026-07-08"
   Workflows::AgentExecutionWorkflow:
