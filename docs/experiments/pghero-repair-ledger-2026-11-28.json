@@ -4972,22 +4972,32 @@
     {
       "finding": "primary/slow_query/1974317521208013964",
       "type": "slow_query",
-      "canonical_issue": null,
-      "claimed_prs": [],
-      "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "The observed SQL body is truncated before its predicates, joins, ordering, and scope are established. No concrete causal repair or index/query change can be safely assigned from the supplied evidence.",
+      "canonical_issue": 5893,
+      "claimed_prs": [
+        5894
+      ],
+      "disposition": "implemented_shared_project_history_loading_awaiting_operating_acceptance",
+      "remaining_evidence": "CI/review, native ownership import, operating process exercise, repeated representative timings and successful collector disappearance without replacement regression.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "implementation_head": "72836138779c6355ff51a9fd8180f8c63f7a2234",
+      "native_ownership_import": "unverified",
+      "validation": "453 examples passed; read-only repository and 24-project batch comparisons preserved business attributes and reduced payload latency."
     },
     {
       "finding": "primary/slow_query/-8364764731333282224",
       "type": "slow_query",
-      "canonical_issue": null,
-      "claimed_prs": [],
-      "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "The observations establish slow project queries but not a concrete shared cause or repair. No plans, row/cardinality data, relevant projects indexes, call sites, or representative workload evidence identify whether filtering, wide-row retrieval, locking, or another cause is responsible. Existing issue #5354 concerns dashboard eligibility-breakdown queries, but the supplied evidence does not establish that these query shapes are emitted by that endpoint; its body is also truncated. The FOR UPDATE primary-key query especially cannot be assumed to share the repair of the three active-project scans.",
+      "canonical_issue": 5893,
+      "claimed_prs": [
+        5894
+      ],
+      "disposition": "implemented_shared_project_history_loading_awaiting_operating_acceptance",
+      "remaining_evidence": "CI/review, native ownership import, operating process exercise, repeated representative timings and successful collector disappearance without replacement regression.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "implementation_head": "72836138779c6355ff51a9fd8180f8c63f7a2234",
+      "native_ownership_import": "unverified",
+      "validation": "453 examples passed; read-only repository and 24-project batch comparisons preserved business attributes and reduced payload latency."
     },
     {
       "finding": "primary/slow_query/1626970403696543657",
@@ -5233,6 +5243,118 @@
       "pr": 5892,
       "head": "6882373cfe3594c72930af1c025307909b7c3d8d",
       "note": "Distinct timestamp-only audit-bloat repair; no historical query finding coverage claimed. 454 tests passed; operating migration/latency acceptance unrun."
+    },
+    {
+      "recorded_at": "2026-11-28T13:24:55.134179+00:00",
+      "issue": 5893,
+      "pr": 5894,
+      "head": "72836138779c6355ff51a9fd8180f8c63f7a2234",
+      "note": "One shared history-payload repair for three nonlocking Project query observations. Native import and sustained operating acceptance unverified; excludes lock-wait finding."
+    }
+  ],
+  "observation_refreshes": [
+    {
+      "captured_at": "2026-11-28T05:12:02-08:00",
+      "private_snapshot": "post-audit-timestamp-repair/snapshot.json",
+      "current_findings": 248,
+      "native_owned_at_capture": 216,
+      "native_unowned_at_capture": 32,
+      "open_scanner_issues_at_capture": 182,
+      "coverage": {
+        "replication": "collected",
+        "long_running": "collected",
+        "connections": "collected",
+        "maintenance": "collected",
+        "constraints": "collected",
+        "sequences": "collected",
+        "indexes": "collected",
+        "query_stats": "collected",
+        "suggested_indexes": "collected",
+        "extended": "collected"
+      },
+      "added_observations": [
+        {
+          "finding": "primary/slow_query/-5712419414682763869",
+          "canonical_issue": 5885,
+          "claimed_prs": [
+            5886
+          ],
+          "disposition": "diagnostic_variant_of_existing_style_guide_repair",
+          "remaining_evidence": "Native ownership import and existing repair acceptance; diagnostic probe occurrence is not a new application call site."
+        },
+        {
+          "finding": "primary/slow_query/-4157710383741500545",
+          "canonical_issue": null,
+          "claimed_prs": [],
+          "disposition": "distinct_pending_execution_usage_query_needs_causal_evidence",
+          "remaining_evidence": "Representative bindings, execution plan, table/index catalog and predicate selectivity. Do not infer coverage from token-cost-window or closeout-watermark repairs."
+        },
+        {
+          "finding": "primary/slow_query/5334224157512396245",
+          "canonical_issue": 5893,
+          "claimed_prs": [
+            5894
+          ],
+          "disposition": "implemented_shared_project_history_loading_awaiting_operating_acceptance",
+          "implementation_head": "72836138779c6355ff51a9fd8180f8c63f7a2234",
+          "remaining_evidence": "CI/review, native ownership import, operating process exercise, repeated representative timings and successful collector disappearance without replacement regression."
+        }
+      ],
+      "no_longer_observed": [
+        "primary/slow_query/1626970403696543657",
+        "primary/slow_query/7066093402514660234",
+        "primary/slow_query/7683496056364026771"
+      ],
+      "note": "Historical refresh before later ownership imports. Absent observations are not automatically resolved or closed. Baseline counts retain their original timestamp."
+    }
+  ],
+  "implementation_ref_refreshes": [
+    {
+      "finished_at": "2026-11-28T13:24:16Z",
+      "trusted_open_prs": 206,
+      "index_removal_prs": 169,
+      "distinct_removed_indexes": 201,
+      "duplicate_removals": 0,
+      "removed_observed_coverers": 0,
+      "changed_index_prs_with_identical_migration_sources": [
+        {
+          "pr": 5771,
+          "previous_head": "b0935b449b871f9e038677258ee8e21a8374aef0",
+          "current_head": "76f2d72a3483381c4b2c04454eee567174096ab9",
+          "migration_sources_identical": true,
+          "migration_sha256": {
+            "db/migrate/20261127213648_remove_redundant_index_for_pg_hero5668.rb": "49f9f3e2dc8d086e3ea52a210f8b2fc9fada4a05f5f3637d274246d0c1628d04"
+          }
+        },
+        {
+          "pr": 5770,
+          "previous_head": "e8d26d656e9cce57e60f6b82f37c8e40efe65a2f",
+          "current_head": "21d1f6d4e1ccfa7fbd653d5db89acb19dd433db0",
+          "migration_sources_identical": true,
+          "migration_sha256": {
+            "db/migrate/20261127213552_remove_redundant_index_for_pg_hero5667.rb": "5178be639adf00a2aaa98bde9478d1c4c5679774e2a4f542fa328536460bedf7"
+          }
+        },
+        {
+          "pr": 5706,
+          "previous_head": "1ec7a749cf72ccb510cf3c59caa5751d4843e0e3",
+          "current_head": "0aa3709f441ff34904fd9b20c18603d8d96d3259",
+          "migration_sources_identical": true,
+          "migration_sha256": {
+            "db/migrate/20261127205004_remove_redundant_index_for_pg_hero5539.rb": "e68799d2f9ba96d4f04bf21c6a4527f8f42df8fd4bf42d3329346b4d88936b83"
+          }
+        },
+        {
+          "pr": 5702,
+          "previous_head": "bbd437b93b73f4dc173442dfcae02204fa54572c",
+          "current_head": "4208f3c8549d4f9a59a03c21141dc5e8273cdea6",
+          "migration_sources_identical": true,
+          "migration_sha256": {
+            "db/migrate/20261127204654_remove_redundant_index_for_pg_hero5532.rb": "96dd9d7f4a188012e6e7824c050e4a693371ad903b188a1643a9f6d985cc0b95"
+          }
+        }
+      ],
+      "note": "Listing fetched before PR5894 publication; its later non-migration implementation is recorded incrementally. Static review and migration source equivalence do not establish whole-PR acceptance."
     }
   ]
 }

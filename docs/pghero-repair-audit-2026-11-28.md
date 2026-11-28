@@ -1813,3 +1813,86 @@ zero assessed, all categories collected, AgentHarness timeout after 110,780 ms.
 This is failed assessment evidence, not a healthy duplicate-prevention scan.
 A terminal native read verified repair 1169 / #5889 / PR #5890 and no unfinished
 PgHero scan at that read. Operating acceptance of the repair remains unverified.
+
+## Project history payload repair and refreshed observations
+
+Draft paid-automation PR #5894, Fixes #5893 (waiting), implements one shared
+repair at `72836138779c6355ff51a9fd8180f8c63f7a2234`, worktree
+`/tmp/paid-pghero-project-history-loading`, branch
+`fix/pghero-project-history-loading`. Project uses the existing Logidze
+ignore_log_data option. Ordinary reads and locked reloads omit history;
+with_log_data and reload_log_data retain explicit access. Business changes
+remain audited. No application caller directly reads Project history; future
+consumers must opt in. POSTGRESQL-PERSISTENCE-045 records that contract.
+
+This covers the unnecessary history payload in nonlocking repository and active
+batch queries 1974317521208013964, -8364764731333282224 and 5334224157512396245.
+It does not claim resolution of FOR UPDATE waits or the timestamp-write findings.
+PR #5892 prevents future timestamp-only growth; it does not remove the existing
+payload from reads, so these repairs are complementary rather than duplicates.
+
+Read-only account-scoped repeatable-read comparisons preserved business
+attributes. Original ID reads took 155.165/220.053 ms versus 4.946/5.383 ms without
+history. The actual feature option retained explicit access to 91,295 versions:
+226.336 ms including history versus 4.547 ms ordinary read. Repository lookup
+measured 217.258 versus 6.609 ms; active batch (24 rows), 375.254 versus 27.476 ms.
+Private project-read-{probe,feature-probe,scope-probe}.json retains metadata only.
+Sequential timing/cache-order bias and sustained operating acceptance remain.
+An initial feature probe failed before comparison because its account association
+was not preloaded across the tenant boundary; the corrected explicit-own-account
+probe passed. No failed probe is counted as acceptance.
+
+Final history-loading plus full Project model suite passed 453 examples, seed
+33245. A corrected failing-first regression failed on eager history loading.
+Tests exercise ordinary/locked reads, explicit history and version access,
+continued audit recording, unsaved changes and cross-tenant denial. Initial
+suite failures in test query-count setup were corrected; the final full suite
+passed. Staged lint/hooks and coherence completed with existing advisory gaps.
+Simplicity review retained one library option, no wrapper/index/migration.
+CI/review, normal ownership import and operating process use remain unverified;
+operating source, settings and schema were not changed.
+
+A full observation/work refresh at 13:12:02 UTC found 248 observations, 216
+natively owned and 32 unowned; 182 open scanner issues and all categories
+collected. Three observations entered and three left the dated ledger snapshot.
+The durable ledger records these deltas without treating absence as resolution.
+New query -4157710383741500545 concerns pending execution-usage infrastructure
+billing; it needs actual bindings, plans, catalog and selectivity, not inference
+from the separate token-window or closeout-watermark repairs.
+
+New query -5712419414682763869 came from the prior read-only style-guide probe.
+The probe script establishes its diagnostic origin; its joins, predicates,
+single-version aggregate, distinct count and average match the existing repair,
+with aliases, predicate/parameter order and redundant aggregate LIMIT differing.
+PR #5886 now explicitly covers it and the prior EXPLAIN variant
+-3655233945749086634. No new issue or application call site was invented.
+Native import of the additional SELECT marker remains pending a normal scan.
+
+Normal job e403a2da-a710-4c92-b1f1-a7de0399d1ae completed successfully: 248
+findings, two assessed, two updates, zero creates/reopens/closures, 32 deferred,
+nil planning error, all categories collected, duration 114,925 ms. Native
+assessment state proves progress: it assessed the new pending-usage query and
+revisited the older unused knowledge-chunks index. The latter was retained
+because PR #5746 requires it to cover two prefix removals; zero scans alone do
+not justify deleting it. Timeout logs from the preceding failed scan include
+managed-credential lease contention, not proof of oversized detail input.
+Routing and credential safeguards were unchanged.
+
+Repeat normal job 3bf5282d-7d1c-4b55-a004-d6cc7d5f28c3 was queued at 13:16:39
+UTC. Native reads confirmed it still queued, while other GoodJob jobs progressed;
+no restart or duplicate enqueue was used. Its result remains unverified.
+
+Repeat job 3bf5282d-7d1c-4b55-a004-d6cc7d5f28c3 started at 13:23:43 UTC;
+its earlier queued observation was not treated as a stopped worker.
+
+The refreshed immutable PR audit finished at 13:24:16 UTC: 206 trusted open PRs,
+169 index-removal PRs, 201 distinct removals, zero duplicate removals and zero
+removals of observed covering indexes. Nine heads changed versus the prior audit.
+Four index-removal PRs (#5771, #5770, #5706, #5702) have byte-identical added
+migration sources to the earlier isolated replay, despite updated heads; private
+pr-all-post-audit/migration-equivalence.json records both heads and hashes.
+This transfers migration-source evidence only, not updated whole-PR test results
+or operating acceptance. The work listing was fetched before #5894 publication;
+that later PR is recorded incrementally and adds no migration or index removal.
+Active Paid PRs were read, not changed. The existing full 169-migration replay
+remains execution evidence for its recorded source hashes; no replay was invented.
