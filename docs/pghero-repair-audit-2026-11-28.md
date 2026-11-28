@@ -1775,3 +1775,41 @@ an inference timeout (117,379 ms). This is not successful assessment evidence.
 A post-terminal native read verified repair 1168 / #5887 / PR #5888 nonetheless.
 The durable ledger records that distinction and the later live-counter
 implementation incrementally against its dated observation snapshot.
+
+## Timestamp-only project audit growth
+
+Source #5891 and draft paid-automation PR #5892 implement the narrow audit-bloat
+repair at `6882373cfe3594c72930af1c025307909b7c3d8d`, branch
+`fix/pghero-project-audit-timestamps`, worktree
+`/tmp/paid-pghero-project-audit-timestamps`. The projects trigger v03 adds
+updated_at to the existing exclusion list. Operational writes no longer append
+versions containing only updated_at; business changes and agent-run counters
+remain audited with version timestamp metadata. Existing history is unchanged;
+rollback restores v02. No historical slow-query finding is claimed covered.
+
+A read-only 13:08:42 UTC operating sample found 91,286 project history versions,
+54,749 containing only updated_at, and 7,929,531 serialized bytes. No real history
+values were exported. The private rollback-only PostgreSQL probe seeded 1,500
+synthetic versions: five writes produced five timestamp-only versions before,
+zero after; a business change retained its timestamp metadata. Sequential sample
+times of 94.334 versus 81.054 ms do not establish sustained latency acceptance.
+Private `project-history-shape-current.json` and
+`logidze-project-exclusion-probe.json` retain aggregate evidence.
+
+Failing-first tests produced five examples/four failures on the original trigger.
+Final migration plus full Project model suite passed 454 examples, seed 23604,
+in the devcontainer against fresh private database paid_test_pghero_project_audit.
+Actual trigger up/down checks preserve existing history and restore the exact
+prior trigger. Rails applied the migration and regenerated schema only in that
+private database. Staged lint, secret-scan hooks and coherence completed; existing
+coherence advisory gaps remain. POSTGRESQL-PERSISTENCE-044 owns the contract.
+Simplicity review of the committed diff retained one versioned trigger update
+through existing fx helpers. CI/review and operating acceptance remain open.
+No physical migration was applied to the operating database.
+
+Live-counter import job `e89707b6-e95e-4c05-af8e-5e4ee0f3081b` finished at
+12:55:11 UTC: 247 findings, zero creates/updates/reopens/closures, 31 deferred,
+zero assessed, all categories collected, AgentHarness timeout after 110,780 ms.
+This is failed assessment evidence, not a healthy duplicate-prevention scan.
+A terminal native read verified repair 1169 / #5889 / PR #5890 and no unfinished
+PgHero scan at that read. Operating acceptance of the repair remains unverified.

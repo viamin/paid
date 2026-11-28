@@ -4956,11 +4956,17 @@
         5890
       ],
       "disposition": "implemented_live_counter_input_scope_awaiting_operating_acceptance",
-      "remaining_evidence": "CI/review, normal ownership import, operating process exercise, repeated representative performance and collector disappearance without replacement regression.",
+      "remaining_evidence": "CI/review, operating process exercise, repeated representative performance and collector disappearance without replacement regression.",
       "index_removal_prs": [],
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
       "implementation_head": "20c3d06514666eafd3cce7993f7e96a6a3b2c6e5",
-      "native_ownership_import": "unverified",
+      "native_ownership_import": {
+        "repair": 1169,
+        "issue": 5889,
+        "pr": 5890,
+        "job": "e89707b6-e95e-4c05-af8e-5e4ee0f3081b",
+        "assessment": "timeout; ownership imported independently"
+      },
       "validation": "7 focused examples passed; actual EXPLAIN input reduced from five fixture rows to one, full account-scoped read-only public payload preserved."
     },
     {
@@ -5220,6 +5226,13 @@
       "pr": 5890,
       "head": "20c3d06514666eafd3cce7993f7e96a6a3b2c6e5",
       "note": "Incremental implementation after the dated full-ref audit; normal ownership import unverified."
+    },
+    {
+      "recorded_at": "2026-11-28T13:10:30.141761+00:00",
+      "issue": 5891,
+      "pr": 5892,
+      "head": "6882373cfe3594c72930af1c025307909b7c3d8d",
+      "note": "Distinct timestamp-only audit-bloat repair; no historical query finding coverage claimed. 454 tests passed; operating migration/latency acceptance unrun."
     }
   ]
 }
