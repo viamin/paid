@@ -2150,3 +2150,35 @@ to blame storage or expand another repair's coverage. Historical blocker/
 transaction evidence or a representative concurrent reproduction is required.
 Private runner-state-lock-evidence.json and wal-read-evidence.json retain the
 plans, catalog and safe aggregates without raw metadata or SQL contents.
+
+## Stalled-closeout repair handoff and performance refinement gap
+
+The complete query -4959457864729497765 comes from StalledCloseouts, not the
+dashboard eligibility breakdown. Its correlated merged-PR evidence ran 238 times
+and repeatedly intersected a broad agent-run index. Revision
+64bcffe6284426ebe4ffb4f7458b166a7430980e reuses the existing project-scoped merged
+evidence set. All 56 candidate/evidence/status tests passed (seed 44516), along
+with lint/hooks and coherence; project-list isolation and existing fork/upstream
+URL cases remain covered. An attempted small-fixture plan-loop guard did not
+reproduce operating behavior and was removed; it is not a red-test claim.
+
+Source issue #5897 has waiting; substantive draft PR #5898 has paid-automation
+and Fixes #5897. Normal scan a8bf38b6-6a8b-4c80-be64-38ce5f7f6dbf completed
+14:47:52 UTC: 247 findings, two assessed, one update, zero creates/reopens/
+closures, 23 deferred, nil planning error, all categories collected, 99,475 ms.
+Persisted ownership independently confirms repair 1173 / issue #5897 / PR #5898.
+
+Actual-revision reverse-order read-only comparison preserved all IDs: account
+single 74.088 vs 103.631 ms (87 rows); system single 25.906 vs 81.844 ms;
+account multi-project 151.348 vs 97.516 ms (94 rows). The multi-project regression
+is a concrete acceptance failure and is recorded on both source and PR. A bounded
+materialized prototype preserved IDs and measured 65.958/56.153/29.868 ms versus
+76.009/93.343/73.356 across those three contexts, but buffer accesses increased
+substantially. It is experimental and unimplemented; no accepted fix is claimed.
+Simple bounded and OFFSET variants also failed at least one context.
+
+Private stalled-closeout-feature-parity.json and materialized-parity companion
+retain plans/results. The feature worktree is
+/tmp/paid-pghero-stalled-closeout-evidence. Operating source, schema and settings
+were unchanged. Resolve the measured regression and repeat representative
+performance, CI/review and operating acceptance before closeout.

@@ -4931,12 +4931,16 @@
     {
       "finding": "primary/slow_query/-4959457864729497765",
       "type": "slow_query",
-      "canonical_issue": null,
-      "claimed_prs": [],
-      "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "The supplied query text is truncated and does not establish the complete predicates, subqueries, ordering, or actual plan. Obtain the full query, representative development bindings, and EXPLAIN (ANALYZE, BUFFERS) evidence before selecting a causal repair or associating it with an index change.",
+      "canonical_issue": 5897,
+      "claimed_prs": [
+        5898
+      ],
+      "disposition": "implemented_stalled_closeout_evidence_requires_performance_refinement",
+      "remaining_evidence": "Resolve measured multi-project regression (151.348ms candidate vs97.516ms original); reverse-order actual-revision single-project parity passed. Materialized bounded prototype faster in all3 contexts but has higher buffer accesses and is not implemented. Full CI/review and sustained operating acceptance remain.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "repair_id": 1173,
+      "implementation_head": "64bcffe6284426ebe4ffb4f7458b166a7430980e"
     },
     {
       "finding": "primary/slow_query/-5712770983695573652",
@@ -5364,6 +5368,13 @@
       "pr": 5892,
       "head": "5dfe5aa86f7a2f1efea32f5f3afe461ccf55e34e",
       "note": "Reversible logger v06, dependent trigger/history preservation, 665 passing examples seed38033 including90 history comparisons; three operational write findings share repair1172. Operating latency/CI acceptance outstanding."
+    },
+    {
+      "recorded_at": "2026-11-28T14:48:46Z",
+      "issue": 5897,
+      "pr": 5898,
+      "head": "64bcffe6284426ebe4ffb4f7458b166a7430980e",
+      "note": "Project-scoped merged evidence replaces repeated correlated scans.56tests passed seed44516. Actual-revision multi-project regression explicitly recorded; refinement required. Source waiting; draft PR paid-automation; no operating source change."
     }
   ],
   "observation_refreshes": [
@@ -5630,6 +5641,28 @@
           "primary/slow_query/-6394872564134977196",
           "primary/slow_query/6329919537469590063",
           "primary/slow_query/6978383573504602750"
+        ]
+      }
+    },
+    {
+      "job_id": "a8bf38b6-6a8b-4c80-be64-38ce5f7f6dbf",
+      "finished_at": "2026-11-28T14:47:52Z",
+      "findings": 247,
+      "assessed": 2,
+      "updated": 1,
+      "created": 0,
+      "reopened": 0,
+      "closed": 0,
+      "deferred": 23,
+      "planning_error": null,
+      "incomplete_categories": [],
+      "duration_ms": 99475,
+      "verified_ownership": {
+        "repair": 1173,
+        "issue": 5897,
+        "pr": 5898,
+        "findings": [
+          "primary/slow_query/-4959457864729497765"
         ]
       }
     }
