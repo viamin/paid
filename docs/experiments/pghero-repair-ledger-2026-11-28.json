@@ -4935,12 +4935,12 @@
       "claimed_prs": [
         5898
       ],
-      "disposition": "implemented_stalled_closeout_evidence_requires_performance_refinement",
-      "remaining_evidence": "Resolve measured multi-project regression (151.348ms candidate vs97.516ms original); reverse-order actual-revision single-project parity passed. Materialized bounded prototype faster in all3 contexts but has higher buffer accesses and is not implemented. Full CI/review and sustained operating acceptance remain.",
+      "disposition": "implemented_bounded_stalled_closeout_evidence_awaiting_operating_acceptance",
+      "remaining_evidence": "Final issue-first optimization avoids broad goal-index scans.359examples pass. IDs identical in both execution orders/account single/account multi/system. Warm multi18.827ms vs90.362; cold96.399vs93.271 and buffer accesses higher. Full CI/review and sustained workload/operating acceptance remain; no closeout.",
       "index_removal_prs": [],
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
       "repair_id": 1173,
-      "implementation_head": "64bcffe6284426ebe4ffb4f7458b166a7430980e"
+      "implementation_head": "5b0da413c85a6d17aeab211309c21ae092aa4d10"
     },
     {
       "finding": "primary/slow_query/-5712770983695573652",
@@ -5375,6 +5375,13 @@
       "pr": 5898,
       "head": "64bcffe6284426ebe4ffb4f7458b166a7430980e",
       "note": "Project-scoped merged evidence replaces repeated correlated scans.56tests passed seed44516. Actual-revision multi-project regression explicitly recorded; refinement required. Source waiting; draft PR paid-automation; no operating source change."
+    },
+    {
+      "recorded_at": "2026-11-28T14:57:00Z",
+      "issue": 5897,
+      "pr": 5898,
+      "head": "5b0da413c85a6d17aeab211309c21ae092aa4d10",
+      "note": "Final repair bounds runs to source issue before goal/PR filtering with OFFSET0; initial set-based regression superseded.359tests passed (56seed58638,303seed49090); both-order exactID parity. Cold-cache and sustained latency acceptance remain. No operating changes."
     }
   ],
   "observation_refreshes": [

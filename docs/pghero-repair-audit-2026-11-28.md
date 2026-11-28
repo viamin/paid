@@ -2182,3 +2182,33 @@ retain plans/results. The feature worktree is
 /tmp/paid-pghero-stalled-closeout-evidence. Operating source, schema and settings
 were unchanged. Resolve the measured regression and repeat representative
 performance, CI/review and operating acceptance before closeout.
+
+## Bounded source-issue repair supersedes project-wide evidence set
+
+PR #5898 now points to 5b0da413c85a6d17aeab211309c21ae092aa4d10. Its final
+diff bounds the existing correlated evidence source to issue_id before applying
+goal/PR predicates. OFFSET 0 preserves that optimization boundary. Existing
+project, URL/null-URL fallback, RLS and admission predicates are unchanged. There
+is no project-wide historical evidence set, added service, index or dependency.
+This supersedes the preceding set-based implementation and failed bounded/set
+prototypes, while retaining their dated evidence.
+
+Final acceptance in the private devcontainer database passed 56 closeout
+candidate/evidence/status examples (seed 58638) and 303 Issue model examples
+(seed 49090). Lint/hooks and coherence passed. Public source/PR metadata describe
+the final repair; waiting and paid-automation handoff labels remain. The private
+final-validation manifest ties tested source hashes to the committed revision.
+
+Both-order read-only repeatable-read comparisons retained identical candidate
+IDs (87 single-project, 94 account project-set). Original-first timings were
+98.572 to 2.999 ms account single, 90.362 to 18.827 ms account multi, and 81.103
+to 2.166 ms system single. Candidate-first timings were 4.779 vs 78.129, 96.399
+vs 93.271, and 2.142 vs 74.237 ms. The cold multi-project candidate read 514
+blocks and was close to the original; sustained performance is not proven.
+All candidate plans use the narrow issue_id index for repeated evidence lookups
+instead of the broad project/goal bitmap scan. Multi-project buffer accesses
+remain higher. Full CI/review and representative sustained operating acceptance
+are still required; no source/settings/schema change or closure was performed
+in the operating environment. Private stalled-closeout-final-candidate-first.json
+and original-first companion retain full plans; these measurements ran against
+the exact subsequently committed source patch.
