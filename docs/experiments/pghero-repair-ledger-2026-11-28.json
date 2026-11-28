@@ -4837,9 +4837,20 @@
       "canonical_issue": null,
       "claimed_prs": [],
       "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "The complete INSERT shape establishes a slow bulk insert observation, but supplies no execution plan, constraints/conflict target definition, index-maintenance analysis, representative workload comparison, or causal evidence identifying a repair. Existing partial-closeout index-removal work does not establish that it improves this insert and must not be expanded without evidence.",
+      "remaining_evidence": "Capture representative operating insert/wait/storage and payload-size evidence. Private 87-row real-schema probe:4.714ms system,6.342ms account; all87 rows inserted, both FKs and issue-project guard active. Historical855ms cause not reproduced, so no index/guard change justified. Fixture has smaller unrelated tables and simple synthetic payloads; no operating writes.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "causal_evidence": {
+        "artifact": "closeout-insert-private-probe.json",
+        "system_ms": 4.714,
+        "account_ms": 6.342,
+        "rows": 87,
+        "reference_guard_ms": {
+          "system": 3.163,
+          "account": 4.273
+        },
+        "note": "Rollback-only synthetic fixture with real schema/constraints/RLS; cannot establish historical operating cause."
+      }
     },
     {
       "finding": "primary/slow_query/-6394872564134977196",
@@ -5330,10 +5341,11 @@
       "claimed_prs": [
         5896
       ],
-      "disposition": "implemented_pending_rate_pagination_repair_awaiting_import_and_acceptance",
-      "remaining_evidence": "Same original missing-rate SQL plus id>cursor pagination; marked on source/PR.43tests include1001-row boundary; public parity2079warnings. Native import pending; individual latency/fullCI/review/operating acceptance remain.",
+      "disposition": "implemented_pending_rate_pagination_repair_awaiting_operating_acceptance",
+      "remaining_evidence": "Normal scan imported repair1171/issue5895/PR5896. Retain individual latency, larger-set/tempfile, full CI/review and operating acceptance gaps; no closeout claim.",
       "implementation_head": "b20cb3e895fdb19965abc91df5c66d02a81a1aff",
-      "index_removal_prs": []
+      "index_removal_prs": [],
+      "repair_id": 1171
     },
     {
       "finding": "primary/slow_query/-3655233945749086634",
@@ -5749,6 +5761,28 @@
         "pr": 5892,
         "findings": [
           "primary/slow_query/-177091446449937240"
+        ]
+      }
+    },
+    {
+      "job_id": "0419876b-f435-4650-afc3-536ada7bfdce",
+      "finished_at": "2026-11-28T15:09:21Z",
+      "findings": 249,
+      "assessed": 4,
+      "updated": 0,
+      "created": 0,
+      "reopened": 0,
+      "closed": 0,
+      "deferred": 22,
+      "planning_error": null,
+      "incomplete_categories": [],
+      "duration_ms": 93239,
+      "verified_ownership": {
+        "repair": 1171,
+        "issue": 5895,
+        "pr": 5896,
+        "findings": [
+          "primary/slow_query/-4533198132302516838"
         ]
       }
     }

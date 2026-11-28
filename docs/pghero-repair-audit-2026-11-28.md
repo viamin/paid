@@ -2277,3 +2277,35 @@ execution evidence, not full CI success. Connector commit-status endpoints
 returned empty lists; check-run/workflow APIs supplied the actual job state.
 Private recent-repair-ci.json retains immutable heads and run/job links.
 Do not restart live jobs merely because they remain queued or in progress.
+
+## Pagination import and private bulk-insert cause check
+
+Normal job 0419876b-f435-4650-afc3-536ada7bfdce completed at 15:09:21 UTC:
+249 findings, four assessed, zero creates/updates/reopens/closures, 22 deferred,
+nil planning error, all categories collected, 93,239 ms. Independent persisted
+ownership confirms later-page pending-rate finding -4533198132302516838 joined
+repair 1171 / issue #5895 / PR #5896. This adds normal-path ownership reuse
+evidence without closing the unresolved latency acceptance.
+
+The projection insert 6564859218421093421 originates in
+StalledCloseoutProjection#replace_projection, which deletes and replaces the
+checkpoint's entries under its project advisory transaction lock. The table has
+two foreign keys, tenant RLS and the issue/project reference guard; no audit
+trigger. No evidence establishes that another index-removal repair resolves
+this bulk insert, or that replacement semantics may be skipped safely.
+
+A private rollback-only probe inserted 87 synthetic rows using the actual schema
+and guards: 4.714 ms system and 6.342 ms account, with all rows inserted. Foreign
+key checks together took under 0.9 ms per mode; the issue-project guard took
+3.163/4.273 ms across 87 calls. This does not reproduce the historical 855 ms
+observation. The fixture's unrelated tables and simple status/blocker payloads
+are smaller than operating workload; historical waits, storage and payload costs
+remain unestablished. No index or guard change, production-like latency claim,
+or new issue was made. No operating insert was executed.
+
+The scoped ephemeral acceptance probe passed one example (seed 10730) and was
+removed afterward; the feature worktree remains clean. An initial invocation
+from /tmp passed its behavior assertion but failed the global coverage floor;
+the supported .ephemeral-tests invocation then passed without changing coverage
+policy. Private closeout-insert-private-probe.json and final log retain the
+plans, trigger timings and successful scoped result.
