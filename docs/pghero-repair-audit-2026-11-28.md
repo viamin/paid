@@ -2080,3 +2080,36 @@ accepted. The initial state and final full schema/data snapshots both matched
 the accepted 169-migration after-down snapshot exactly. The private database's
 original 256 MiB memory and swap caps were restored. The operating database,
 application source and audit history were untouched by these probes.
+
+## Implemented audit conversion repair and normal ownership import
+
+PR #5892 now contains the real reversible logger v06 migration at revision
+5dfe5aa86f7a2f1efea32f5f3afe461ccf55e34e, alongside the Project operational
+timestamp exclusions. It caches typed business-row conversions while excluding
+inline journal payloads; detached history retains its original row semantics.
+CREATE OR REPLACE preserves dependent trigger identities. Up/down tests verify
+trigger definitions and existing histories, and rollback still records changes.
+
+The original implementation failed the conversion guard before the fix. The
+final private devcontainer acceptance run, with v06 installed before testing,
+passed 665 examples (seed 38033), including 90 exact history comparisons across
+18 inline/detached scenarios. Lint and commit hooks passed; coherence completed
+with existing advisory gaps. Private validation evidence is retained in
+logidze-row-conversions-validation.json. The previously timed prototype matches
+the implemented function after name/version and explanatory-comment removal.
+The preceding prototype-only compatibility limitation is superseded by these
+implementation tests, not by timing results alone.
+
+Normal GoodJob scan 9e21fe84-f3a6-4350-9fdc-ec2e464f1847 ran from
+14:34:31 to 14:36:09 UTC: 246 observations, three assessed, two updates,
+zero creates/reopens/closures, 23 deferred, nil planning error, no incomplete
+categories, 97,913 ms. Independent persisted ownership reads confirm all three
+operational-write findings (6978383573504602750, -6394872564134977196,
+6329919537469590063) belong to repair 1172, issue #5891, PR #5892.
+No unfinished scan remained at verification. This proves normal-path ownership
+import for this scope, not full backlog completion.
+
+No operating logger migration, source change, history compaction or closeout was
+performed. Full CI/review, representative operating latency/lock acceptance and
+collector disappearance remain outstanding. Audited counter/readiness writes
+still took about 185–192 ms in the synthetic experiment and remain separate.

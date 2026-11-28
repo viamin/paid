@@ -4831,13 +4831,17 @@
     {
       "finding": "primary/slow_query/-6394872564134977196",
       "type": "slow_query",
-      "canonical_issue": null,
-      "claimed_prs": [],
-      "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "Full payload/type/detached-history compatibility, reversible function migration, representative operating latency and lock checks. Prototype preserves history counts and takes 17\u201318ms on a larger synthetic journal; no coverage/closeout claim yet.",
+      "canonical_issue": 5891,
+      "claimed_prs": [
+        5892
+      ],
+      "disposition": "implemented_shared_repair_awaiting_operating_acceptance",
+      "remaining_evidence": "Full CI/review, representative operating latency and lock acceptance, and collector disappearance. No operating migration or verified closeout.",
       "index_removal_prs": [],
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
-      "candidate_shared_repair": "Temporary audit business-row conversion optimization plus existing timestamp exclusions; unimplemented; related PR5892."
+      "candidate_shared_repair": "Implemented logger v06 business-row conversion optimization plus Project operational timestamp exclusions in PR5892; imported by normal scan.",
+      "repair_id": 1172,
+      "implementation_head": "5dfe5aa86f7a2f1efea32f5f3afe461ccf55e34e"
     },
     {
       "finding": "primary/slow_query/-5925980023722500190",
@@ -4879,13 +4883,17 @@
     {
       "finding": "primary/slow_query/6978383573504602750",
       "type": "slow_query",
-      "canonical_issue": null,
-      "claimed_prs": [],
-      "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "Full payload/type/detached-history compatibility, reversible function migration, representative operating latency and lock checks. Prototype preserves history counts and takes 17\u201318ms on a larger synthetic journal; no coverage/closeout claim yet.",
+      "canonical_issue": 5891,
+      "claimed_prs": [
+        5892
+      ],
+      "disposition": "implemented_shared_repair_awaiting_operating_acceptance",
+      "remaining_evidence": "Full CI/review, representative operating latency and lock acceptance, and collector disappearance. No operating migration or verified closeout.",
       "index_removal_prs": [],
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
-      "candidate_shared_repair": "Temporary audit business-row conversion optimization plus existing timestamp exclusions; unimplemented; related PR5892."
+      "candidate_shared_repair": "Implemented logger v06 business-row conversion optimization plus Project operational timestamp exclusions in PR5892; imported by normal scan.",
+      "repair_id": 1172,
+      "implementation_head": "5dfe5aa86f7a2f1efea32f5f3afe461ccf55e34e"
     },
     {
       "finding": "primary/slow_query/-177091446449937240",
@@ -4934,13 +4942,17 @@
     {
       "finding": "primary/slow_query/6329919537469590063",
       "type": "slow_query",
-      "canonical_issue": null,
-      "claimed_prs": [],
-      "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "Full payload/type/detached-history compatibility, reversible function migration, representative operating latency and lock checks. Prototype preserves history counts and takes 17\u201318ms on a larger synthetic journal; no coverage/closeout claim yet.",
+      "canonical_issue": 5891,
+      "claimed_prs": [
+        5892
+      ],
+      "disposition": "implemented_shared_repair_awaiting_operating_acceptance",
+      "remaining_evidence": "Full CI/review, representative operating latency and lock acceptance, and collector disappearance. No operating migration or verified closeout.",
       "index_removal_prs": [],
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
-      "candidate_shared_repair": "Temporary audit business-row conversion optimization plus existing timestamp exclusions; unimplemented; related PR5892."
+      "candidate_shared_repair": "Implemented logger v06 business-row conversion optimization plus Project operational timestamp exclusions in PR5892; imported by normal scan.",
+      "repair_id": 1172,
+      "implementation_head": "5dfe5aa86f7a2f1efea32f5f3afe461ccf55e34e"
     },
     {
       "finding": "primary/slow_query/-6638057598781140217",
@@ -5282,6 +5294,13 @@
       "pr": 5896,
       "head": "b20cb3e895fdb19965abc91df5c66d02a81a1aff",
       "note": "Same repair refined with eligibility-first Rails batching and minimal host metadata. 43 tests/public-service parity passed; individual latency acceptance still incomplete."
+    },
+    {
+      "recorded_at": "2026-11-28T14:36:09Z",
+      "issue": 5891,
+      "pr": 5892,
+      "head": "5dfe5aa86f7a2f1efea32f5f3afe461ccf55e34e",
+      "note": "Reversible logger v06, dependent trigger/history preservation, 665 passing examples seed38033 including90 history comparisons; three operational write findings share repair1172. Operating latency/CI acceptance outstanding."
     }
   ],
   "observation_refreshes": [
@@ -5510,6 +5529,30 @@
       "planning_error": null,
       "incomplete_categories": [],
       "duration_ms": 100014
+    },
+    {
+      "job_id": "9e21fe84-f3a6-4350-9fdc-ec2e464f1847",
+      "finished_at": "2026-11-28T14:36:09Z",
+      "findings": 246,
+      "assessed": 3,
+      "updated": 2,
+      "created": 0,
+      "reopened": 0,
+      "closed": 0,
+      "deferred": 23,
+      "planning_error": null,
+      "incomplete_categories": [],
+      "duration_ms": 97913,
+      "verified_ownership": {
+        "repair": 1172,
+        "issue": 5891,
+        "pr": 5892,
+        "findings": [
+          "primary/slow_query/-6394872564134977196",
+          "primary/slow_query/6329919537469590063",
+          "primary/slow_query/6978383573504602750"
+        ]
+      }
     }
   ],
   "scanner_updates": [
