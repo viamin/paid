@@ -128,3 +128,11 @@
   `spec/migrations/restore_complete_tenant_policy_catalog_spec.rb`.
   *Code:* `RestoreNonrecursiveStrategyTenantPolicies`, strategy reference `fx`
   functions and triggers.
+
+- [x] **POSTGRESQL-PERSISTENCE-045** — Ordinary Project reads, including locked
+  reloads, SHALL omit audit history while retaining business attributes. Explicit
+  `with_log_data` and `reload_log_data` access SHALL retain complete history and
+  tenant enforcement. Loading history SHALL preserve pending business changes;
+  audit triggers SHALL continue recording substantive changes.
+  *Tests:* `spec/models/project_history_loading_spec.rb`.
+  *Code:* `Project`.
