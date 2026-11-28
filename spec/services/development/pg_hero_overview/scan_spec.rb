@@ -13,13 +13,13 @@ RSpec.describe Development::PgHeroOverview::Scan do
   end
   let(:now) { Time.utc(2026, 11, 21, 12) }
 
-  def scanner(findings: [], coverage: nil, collector: nil, target_project: project, target_client: client)
+  def scanner(findings: [], coverage: nil, collector: nil, target_project: project, target_client: client, scan_time: now)
     resolved_collector = collector || -> do
       Development::PgHeroOverview::Collect::Result.new(findings: findings, coverage: coverage || complete_coverage)
     end
     described_class.new(project: target_project, client: target_client, environment: "development",
       database: database, collector: resolved_collector,
-      dashboard_base_url: "http://localhost:3000", now: -> { now })
+      dashboard_base_url: "http://localhost:3000", now: -> { scan_time })
   end
 
   def structural_finding(key: "invalid_index/public/idx_broken")
@@ -147,9 +147,8 @@ RSpec.describe Development::PgHeroOverview::Scan do
     scan = scanner(findings: [ transient_finding ])
     scan.call
 
-    travel_to(Time.current + PgHeroOverviewFinding::STALE_AFTER + 1.day) do
-      expect(scan.call.created).to eq(0)
-    end
+    later = scanner(findings: [ transient_finding ], scan_time: now + PgHeroOverviewFinding::STALE_AFTER + 1.day)
+    expect(later.call.created).to eq(0)
   end
 
   # @spec RAILS-CONTROL-PLANE-027 RAILS-CONTROL-PLANE-029

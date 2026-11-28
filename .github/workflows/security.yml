@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BUNDLE_FROZEN: "true"
+      BUNDLE_WITHOUT: temporal
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -39,9 +40,6 @@ jobs:
         with:
           path: tmp/tools/gitleaks
           key: gitleaks-${{ runner.os }}-${{ hashFiles('bin/install-gitleaks') }}
-
-      - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby

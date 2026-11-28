@@ -55,7 +55,7 @@ gem "faraday-http-cache"
 # Defer loading — 139 MB gem with native Rust extensions only needed for
 # Temporal client/worker code, not the web process boot path.
 # Remove the source pin after a release contains sdk-ruby#699.
-gem "temporalio", "~> 1.12.0", require: false,
+gem "temporalio", "~> 1.12.0", group: :temporal, require: false,
   git: "https://github.com/viamin/sdk-ruby.git",
   branch: "paid/heartbeat-gvl-source-build",
   ref: "a49ec2218474991a94ee2bb3cd47194d2bbf98b1", glob: "temporalio/*.gemspec", submodules: true, force_ruby_platform: true

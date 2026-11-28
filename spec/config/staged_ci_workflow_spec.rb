@@ -67,4 +67,24 @@ RSpec.describe StagedCiWorkflow, :no_db do
       end
     end
   end
+
+  # @spec STAGED-CI-007
+  it "keeps the native SDK out of static jobs and in runtime jobs" do
+    ci_jobs = workflow("ci").fetch("jobs")
+    static_jobs = [ ci_jobs.fetch("lint"), ci_jobs.fetch("fasterer"), workflow("security").fetch("jobs").fetch("audit") ]
+    static_jobs.each do |job|
+      expect(job.fetch("env").fetch("BUNDLE_WITHOUT")).to eq("temporal")
+      expect(job.fetch("steps").none? { |step| step["run"].to_s.include?("bin/install-temporal-build-tools") }).to be(true)
+    end
+    %w[mcp-write-tool-inventory test-shards migrations pact-provider-verification].each do |name|
+      expect(ci_jobs.fetch(name).fetch("env", {}).fetch("BUNDLE_WITHOUT", "")).not_to include("temporal")
+    end
+  end
+
+  # @spec STAGED-CI-007
+  it "can load static analyzers with the SDK excluded from Bundler" do
+    script = 'abort "native SDK installed in static bundle" if Gem.loaded_specs.key?("temporalio"); require "rubocop"; require "brakeman"'
+    output, error, status = Open3.capture3({ "BUNDLE_WITHOUT" => "temporal" }, "bundle", "exec", "ruby", "-e", script)
+    expect(status.success?).to be(true), "#{output}#{error}"
+  end
 end

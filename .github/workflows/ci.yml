@@ -45,15 +45,13 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BUNDLE_FROZEN: "true"
+      BUNDLE_WITHOUT: temporal
       RUBOCOP_CACHE_ROOT: tmp/rubocop
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-
-      - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
@@ -1628,14 +1626,12 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BUNDLE_FROZEN: "true"
+      BUNDLE_WITHOUT: temporal
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-
-      - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby

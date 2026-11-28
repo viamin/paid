@@ -55,3 +55,12 @@ switch CodeQL from default to advanced setup, and confirm all three ready gates
 can report. Enabling the policy first safely blocks existing PR merges, but
 cannot create remote Actions runs. Local acceptance uses a separate test database
 and exercises the draft/ready transition and final provider merge boundary.
+
+## Dependency installation
+
+Lint, Fasterer and the static security audit exclude the `temporal` Bundler
+group. They retain the same checks and complete lockfile audit without compiling
+or installing Temporal's native bridge. Runtime checks and normal development
+install the group by default. Native build tools are installed only for jobs
+that install the SDK. Bundler caches distinguish excluded groups; a static
+bundle cannot establish runtime dependency readiness.

@@ -11,3 +11,5 @@ prefix: STAGED-CI
 - [x] **STAGED-CI-004** — When a project has no staged CI policy, Paid SHALL preserve its existing behavior; malformed policy SHALL fail validation and SHALL never establish ready coverage.
 - [x] **STAGED-CI-005** — When a PR becomes ready or its non-draft head changes, workflows SHALL execute deferred validation and successful aggregate gates; drafts SHALL allocate no runner for deferred jobs, while main and scheduled validation remain available.
 - [x] **STAGED-CI-006** — When project review settings are edited, web and agent interfaces SHALL preserve explicit staged CI policy unless the authorized edit changes it.
+
+- [x] **STAGED-CI-007** — Static lint, Fasterer and dependency/security audit jobs SHALL retain their checks while excluding installation of the native Temporal SDK; runtime checks and normal development SHALL retain the SDK.
