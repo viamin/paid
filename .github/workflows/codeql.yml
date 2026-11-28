@@ -45,6 +45,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Select CodeQL result upload mode
+        id: upload_mode
+        # @spec STAGED-CI-008
+        env:
+          REHEARSAL: ${{ vars.PAID_CODEQL_REHEARSAL }}
+        run: |
+          case "$REHEARSAL" in
+            true) upload=never ;;
+            false|"") upload=always ;;
+            *) echo "::error::PAID_CODEQL_REHEARSAL must be true, false or unset"; exit 1 ;;
+          esac
+          echo "upload=$upload" >> "$GITHUB_OUTPUT"
+          echo "CodeQL result upload: $upload" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@bf58c2ac1f8060aa73f1225f461c80391348076a # v4
         with:
@@ -54,6 +68,7 @@ jobs:
         uses: github/codeql-action/analyze@bf58c2ac1f8060aa73f1225f461c80391348076a # v4
         with:
           category: '/language:${{ matrix.language }}'
+          upload: ${{ steps.upload_mode.outputs.upload }}
 
   ready-validation:
     name: CodeQL ready validation

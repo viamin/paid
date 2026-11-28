@@ -12,4 +12,8 @@ prefix: STAGED-CI
 - [x] **STAGED-CI-005** — When a PR becomes ready or its non-draft head changes, workflows SHALL execute deferred validation and successful aggregate gates; drafts SHALL allocate no runner for deferred jobs, while main and scheduled validation remain available.
 - [x] **STAGED-CI-006** — When project review settings are edited, web and agent interfaces SHALL preserve explicit staged CI policy unless the authorized edit changes it.
 
-- [x] **STAGED-CI-007** — Static lint, Fasterer and dependency/security audit jobs SHALL retain their checks while excluding installation of the native Temporal SDK; runtime checks and normal development SHALL retain the SDK.
+- [x] **STAGED-CI-007** — Static lint, Fasterer, dependency/security audit and agent-image metadata jobs SHALL retain their checks while excluding installation of the native Temporal SDK; runtime checks and normal development SHALL retain the SDK.
+
+- [x] **STAGED-CI-008** — During CodeQL migration, an explicit repository-owned rehearsal flag SHALL select analysis without uploading, while unset or false SHALL select published analysis; invalid flag values SHALL fail. The existing default scanner SHALL remain enabled and verified during rehearsal, and uploaded replacement results SHALL be verified before enabling staged project policy.
+
+- [x] **STAGED-CI-009** — When a PR is converted back to draft, CI SHALL cancel superseded validation without allocating new core-check runners for that conversion; a later ready transition SHALL run core and deferred validation normally.

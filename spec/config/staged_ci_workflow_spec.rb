@@ -4,6 +4,7 @@ require "spec_helper"
 require "psych"
 require "open3"
 require "pathname"
+require "tempfile"
 
 class StagedCiWorkflow < Pathname
 end
@@ -71,7 +72,8 @@ RSpec.describe StagedCiWorkflow, :no_db do
   # @spec STAGED-CI-007
   it "keeps the native SDK out of static jobs and in runtime jobs" do
     ci_jobs = workflow("ci").fetch("jobs")
-    static_jobs = [ ci_jobs.fetch("lint"), ci_jobs.fetch("fasterer"), workflow("security").fetch("jobs").fetch("audit") ]
+    static_jobs = [ ci_jobs.fetch("lint"), ci_jobs.fetch("fasterer"), workflow("security").fetch("jobs").fetch("audit"),
+      *workflow("agent-image").fetch("jobs").values ]
     static_jobs.each do |job|
       expect(job.fetch("env").fetch("BUNDLE_WITHOUT")).to eq("temporal")
       expect(job.fetch("steps").none? { |step| step["run"].to_s.include?("bin/install-temporal-build-tools") }).to be(true)
@@ -86,5 +88,45 @@ RSpec.describe StagedCiWorkflow, :no_db do
     script = 'abort "native SDK installed in static bundle" if Gem.loaded_specs.key?("temporalio"); require "rubocop"; require "brakeman"'
     output, error, status = Open3.capture3({ "BUNDLE_WITHOUT" => "temporal" }, "bundle", "exec", "ruby", "-e", script)
     expect(status.success?).to be(true), "#{output}#{error}"
+  end
+
+  # @spec STAGED-CI-007
+  it "preserves runner install contracts without the native control-plane SDK" do
+    command = [ "bundle", "exec", "ruby", "scripts/extract-runner-install-contract.rb", "opencode" ]
+    full, full_error, full_status = Open3.capture3(*command)
+    static, static_error, static_status = Open3.capture3({ "BUNDLE_WITHOUT" => "temporal" }, *command)
+    expect(full_status.success?).to be(true), full_error
+    expect(static_status.success?).to be(true), static_error
+    expect(static).to eq(full)
+    expect(static).to include("INSTALL_COMMAND=", "PACKAGE=")
+  end
+
+  # @spec STAGED-CI-008
+  it "rehearses CodeQL before switching uploads and fails closed on invalid mode" do
+    steps = workflow("codeql").fetch("jobs").fetch("analyze").fetch("steps")
+    upload_mode = steps.find { |step| step["name"] == "Select CodeQL result upload mode" }
+    expect(upload_mode).not_to be_nil
+    expect(upload_mode.fetch("env").fetch("REHEARSAL")).to eq("${{ vars.PAID_CODEQL_REHEARSAL }}")
+    analyze = steps.find { |step| step["name"] == "Analyze code" }
+    expect(analyze.fetch("with").fetch("upload")).to eq("${{ steps.upload_mode.outputs.upload }}")
+    Tempfile.create("codeql-upload-mode") do |output_file|
+      { "true" => "never", "false" => "always", "" => "always", "unexpected" => nil }.each do |mode, upload|
+        File.write(output_file.path, "")
+        env = { "REHEARSAL" => mode, "GITHUB_OUTPUT" => output_file.path, "GITHUB_STEP_SUMMARY" => File::NULL }
+        _out, _error, status = Open3.capture3(env, "bash", "-e", "-o", "pipefail", "-c", upload_mode.fetch("run"))
+        expect(status.success?).to eq(!upload.nil?)
+        expect(File.read(output_file.path)).to eq(upload ? "upload=#{upload}\n" : "")
+      end
+    end
+  end
+
+  # @spec STAGED-CI-009
+  it "cancels on conversion to draft without starting a replacement core suite" do
+    jobs = workflow("ci").fetch("jobs")
+    expect(workflow("ci").fetch("concurrency").fetch("cancel-in-progress")).to include("pull_request")
+    %w[lint mcp-write-tool-inventory test-shards pact-provider-verification migrations fasterer].each do |name|
+      expect(jobs.fetch(name).fetch("if").strip).to end_with("&& github.event.action != 'converted_to_draft'")
+    end
+    expect(jobs.fetch("test").fetch("if")).to include("needs.mcp-write-tool-inventory.result != 'skipped'")
   end
 end

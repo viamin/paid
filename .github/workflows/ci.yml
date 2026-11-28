@@ -39,9 +39,12 @@ jobs:
 
   lint:
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-latest
     env:
       BUNDLE_FROZEN: "true"
@@ -214,9 +217,12 @@ jobs:
   mcp-write-tool-inventory:
     name: MCP write-tool inventory
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -311,9 +317,12 @@ jobs:
   test-shards:
     name: test-shard (${{ matrix.shard }})
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-24.04
     needs: mcp-write-tool-inventory
     strategy:
@@ -1170,9 +1179,12 @@ jobs:
   # @spec MOBILE-API-017
   pact-provider-verification:
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -1528,9 +1540,12 @@ jobs:
 
   migrations:
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -1620,9 +1635,12 @@ jobs:
 
   fasterer:
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-latest
     env:
       BUNDLE_FROZEN: "true"

@@ -56,11 +56,35 @@ can report. Enabling the policy first safely blocks existing PR merges, but
 cannot create remote Actions runs. Local acceptance uses a separate test database
 and exercises the draft/ready transition and final provider merge boundary.
 
+Conversion back to draft triggers cancellation of the superseded CI run but
+allocates no new core-validation runners for the unchanged head. A later ready
+transition runs core and deferred validation again; skipped conversion checks
+never establish ready evidence.
+
 ## Dependency installation
 
-Lint, Fasterer and the static security audit exclude the `temporal` Bundler
-group. They retain the same checks and complete lockfile audit without compiling
-or installing Temporal's native bridge. Runtime checks and normal development
+Lint, Fasterer, the static security audit and agent-image metadata tooling
+exclude the `temporal` Bundler group while retaining their existing checks.
+The security audit still examines the complete lockfile. These jobs do not
+compile or install Temporal's native bridge. Runtime checks and normal development
 install the group by default. Native build tools are installed only for jobs
 that install the SDK. Bundler caches distinguish excluded groups; a static
 bundle cannot establish runtime dependency readiness.
+
+## CodeQL handoff
+
+The repository owner may set `PAID_CODEQL_REHEARSAL=true` while the existing
+default CodeQL scanner remains enabled. Advanced ready-stage analysis then runs
+with `upload: never`, avoiding conflicting uploads while the default scanner
+continues publishing alerts. Unset or `false` selects `upload: always`;
+unrecognized values fail the job. The flag is repository-owned data, not PR
+input. The flag avoids granting CI administrative access to inspect scanner
+configuration.
+
+Before merging, verify successful advanced analysis and published default scans
+for the PR head. After merge, remove the rehearsal flag, disable default setup,
+and dispatch advanced analysis on main. Verify uploaded results for every
+language before enabling staged project policy. If publishing fails, restore
+default setup and the rehearsal flag while correcting the replacement workflow.
+Default scans must remain available throughout rehearsal; never use rehearsal
+as a permanent substitute for published security results.
