@@ -128,3 +128,12 @@
   `spec/migrations/restore_complete_tenant_policy_catalog_spec.rb`.
   *Code:* `RestoreNonrecursiveStrategyTenantPolicies`, strategy reference `fx`
   functions and triggers.
+
+- [x] **POSTGRESQL-PERSISTENCE-044** — Project audit history SHALL ignore
+  timestamp-only touches and the existing excluded operational fields, including
+  when those writes change `updated_at`. Business attributes and agent run counts
+  SHALL remain audited with version timestamp metadata. Updating or rolling back
+  the trigger SHALL preserve existing history; rollback SHALL restore the prior
+  audit behavior.
+  *Tests:* `spec/migrations/exclude_project_audit_timestamp_changes_spec.rb`.
+  *Code:* `ExcludeProjectAuditTimestampChanges`, `logidze_on_projects_v03.sql`.

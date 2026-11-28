@@ -124,6 +124,14 @@ a historical rollback must restore the exact pre-example catalog, including
 policies and enable/force flags added by later migrations; replaying only an
 older migration list is not sufficient cleanup for a randomized suite.
 
+Project audit history excludes operational activity timestamps, cost/token totals,
+and `updated_at` itself. Logidze retains each substantive version's timestamp in
+its `ts` metadata, so ignoring `updated_at` prevents otherwise excluded writes
+from appending timestamp-only versions. Business attributes and agent run counts
+remain audited. The versioned projects trigger changes future recording only;
+it does not compact or rewrite existing history. Its migration restores the
+previous trigger on rollback (POSTGRESQL-PERSISTENCE-044).
+
 ## Deferred Work
 
 Scale-triggered follow-ups identified in the RDR remain deferred: partitioning
