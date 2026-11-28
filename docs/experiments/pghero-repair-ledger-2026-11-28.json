@@ -4775,9 +4775,22 @@
       "canonical_issue": null,
       "claimed_prs": [],
       "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "The SELECT ... FOR UPDATE observation establishes slowness but not its cause or a concrete repair scope. Lock contention, transaction duration, and the blocking workload must be investigated before proposing a repair.",
+      "remaining_evidence": "Identify the historical blocking transaction or reproduce representative concurrent waits. Current EXPLAIN uses runner_states_pkey; 13 rows, max metadata260 bytes, no custom triggers. Reviewed locks perform local updates, with VerifiedModels also reloading Project/checking model permission. No causal repair established. Lock-wait logging and IO/WAL timing are disabled; a current WALSync sample alone is not a cause.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "causal_evidence": {
+        "captured_at": "2026-11-28T14:40:51Z",
+        "files": [
+          "runner-state-lock-evidence.json",
+          "wal-read-evidence.json"
+        ],
+        "operating_mutation": false,
+        "plan": "primary-key index scan under LockRows; EXPLAIN only",
+        "rows": 13,
+        "max_metadata_bytes": 260,
+        "custom_triggers": 0,
+        "current_wait_observation": "one WALSync session; no historical cause established"
+      }
     },
     {
       "finding": "primary/slow_query/8349511972625029525",

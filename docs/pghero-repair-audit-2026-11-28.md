@@ -2130,3 +2130,23 @@ normalized text is unavailable. The last remains evidence-blocked; no invented
 repair or issue was created. Earlier absent observations remain recorded without
 a resolution claim. Private post-logger-implementation-refresh/snapshot.json
 retains the full observation/work/ownership evidence.
+
+## Runner-state lock cause narrowed without a speculative repair
+
+Read-only evidence at 14:40:51 UTC found 13 runner-state rows, maximum metadata
+size 260 bytes, no custom triggers, and a primary-key Index Scan under LockRows
+for the reported SELECT FOR UPDATE. EXPLAIN was not executed with ANALYZE: no
+operating row lock or write was introduced. Existing model locks perform local
+state transitions; VerifiedModels also reloads a Project and checks model
+permission while locked. This inspection does not identify the historical
+blocking transaction or establish which caller caused the 6.4-second average.
+
+One current paid-role session waited on WALSync. Settings show synchronous
+commit/fsync/full-page writes enabled, IO and WAL timing disabled, and lock-wait
+logging disabled. WAL write/sync time zero therefore cannot prove fast storage.
+Cumulative counters show zero deadlocks; this does not rule out ordinary waits.
+No durability or logging setting was changed. A current WAL wait is insufficient
+to blame storage or expand another repair's coverage. Historical blocker/
+transaction evidence or a representative concurrent reproduction is required.
+Private runner-state-lock-evidence.json and wal-read-evidence.json retain the
+plans, catalog and safe aggregates without raw metadata or SQL contents.
