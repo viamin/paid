@@ -1989,3 +1989,49 @@ records this observation explicitly instead of opening a blind issue. Missing
 catalog context on unused-index assessments is also actionable: investigate
 whether definitions already fetched by the collector can reach the AI assessment
 rather than treating available evidence as an external blocker.
+
+## Unused-index catalog context and scan-clock consistency
+
+Scanner revision `3a3d9511b35b53b0a6d723ca0389f4dc66d2a4a8` in draft PR #5605
+now supplies the already-fetched same-schema/table catalog to unused-index
+assessments as well as duplicate-index assessments. Full definitions, validity,
+uniqueness and stable name order remain evidence for AI, not mechanical removal
+or ownership rules. An unavailable catalog is explicitly distinguished from an
+empty one. The shared catalog transformation adds no database query. This fixes
+an observed assessment gap: available definitions were absent from the unused
+finding inputs, so assessments repeatedly requested them.
+
+Focused red tests failed on missing context/availability metadata. Broader tests
+also exposed mixed clocks: observations used the supplied scan clock but stale
+gaps used wall-clock time. The dedicated clock regression failed before the
+one-line correction; a gap test now advances its injected clock consistently.
+These changes follow RAILS-CONTROL-PLANE-040 and -028. Full scanner service/job
+suites passed 109 examples in publication (seed 50211) and operating workspace
+(31469), against isolated paid_test_pghero_repair_filing. Staged lint/hooks and
+coherence completed with existing advisory gaps. Simplicity review retained one
+shared transformation and one clock correction. Private unused-catalog-validation
+and scan-clock-red artifacts record exact source hashes and failures/results.
+
+The tested patch was applied to the operating workspace using git apply --check;
+pre-existing scanner source/tests matched the prior publication and unrelated
+edits were preserved. Root remains uncommitted on main. No schema change or
+worker restart occurred. Read-only feature collection supplied target definitions
+for all 17 unused observations among 248 findings, with all categories collected;
+this preview did not publish work.
+
+Normal job 5cf68adb-3494-47a9-af94-a2929b1333de started at 13:54:12 UTC and
+finished 13:56:20: 249 findings, four updates, zero creates/reopens/closures,
+29 deferred, zero assessed, all categories collected, AgentHarness timeout after
+124,476 ms. It is failed assessment evidence. A post-terminal native read proved
+all 17 unused observations contain their target catalog definition, with up to
+11 catalog entries per table. This confirms the worker loaded the new code
+through the normal path without a restart; inference/publication acceptance is
+not implied. Private unused-catalog-worker-proof.json retains this evidence.
+A repeat normal job was requested after terminal verification; its receipt is
+unused-catalog-repeat-receipt.json and its result remains pending.
+
+Query 2347978940972469829 had no current pg_stat_statements row in the same
+operating database when checked at 13:55:46 UTC. No raw SQL was exported. Its
+placeholder is produced when query normalization fails; lack of current source
+text does not establish a privilege failure. Safe diagnostic evidence on a later
+recurrence or retained original text is still needed to identify a repair.
