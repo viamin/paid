@@ -2212,3 +2212,40 @@ are still required; no source/settings/schema change or closure was performed
 in the operating environment. Private stalled-closeout-final-candidate-first.json
 and original-first companion retain full plans; these measurements ran against
 the exact subsequently committed source patch.
+
+## Round-robin cursor shares the operational audit repair
+
+A read-only aggregate at 14:59:21 UTC found that 55,354 of 55,359 user-settings
+versions contained only scheduling cursor changes (9,878,617 history text bytes).
+The observed update -177091446449937240 writes that cursor through update_columns.
+The existing shared logger optimization alone still appends versions and therefore
+does not fully address it. PR #5892 now includes the complementary reversible
+user-settings trigger v02 migration at 95d4343437fe8b9f3b74cb189135bd4f1c917c49.
+It excludes runner_round_robin_state and updated_at while persisting advancement
+and retaining preference audit/version timestamps. Existing histories are never
+rewritten; rollback restores the prior trigger and cursor auditing.
+
+Four focused examples first produced three actual behavior failures (seed 25515)
+under the original trigger, then passed after implementation (seed 20747). The
+broader migration/logger/Project/User/UserSetting suite passed 652 examples
+(seed 1617) with the real trigger installed before testing. Schema was generated
+by migrating the private test database. Lint/hooks and coherence passed.
+POSTGRESQL-PERSISTENCE-047 records the contract.
+
+A rollback-only private synthetic journal of 55,359 versions (11,946,457 text
+bytes; larger than the real sample) measured three cursor writes per variant:
+original 320.677 ms mean; logger-only 115.764; exclusions-only 200.834; combined
+3.723. Every cursor update persisted. Original/logger-only added three versions;
+combined/exclusions added none. This establishes complementary repair coverage
+without concurrent locks or RLS; it does not prove operating latency. Public
+result metadata is in pghero-cursor-audit-write-results-2026-11-28.json. Private
+round-robin-audit-evidence.json and write-probe companion retain safe aggregates
+and results, without exporting actual history or cursor values.
+
+The source issue and existing draft PR now carry all four operational-write
+markers. No new issue/PR was created. Waiting/paid-automation handoff remains.
+Normal-path ownership import was requested; round-robin-audit-import-receipt.json
+retains its exact handle. Its result is pending, not implied by publication.
+Operating source/schema/settings are unchanged. CI/review, operating migration/
+exercise and sustained representative latency/collector acceptance remain.
+Counter/readiness and row-lock findings stay separate.

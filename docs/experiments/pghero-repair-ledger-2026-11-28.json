@@ -4854,7 +4854,7 @@
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
       "candidate_shared_repair": "Implemented logger v06 business-row conversion optimization plus Project operational timestamp exclusions in PR5892; imported by normal scan.",
       "repair_id": 1172,
-      "implementation_head": "5dfe5aa86f7a2f1efea32f5f3afe461ccf55e34e"
+      "implementation_head": "95d4343437fe8b9f3b74cb189135bd4f1c917c49"
     },
     {
       "finding": "primary/slow_query/-5925980023722500190",
@@ -4906,17 +4906,28 @@
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
       "candidate_shared_repair": "Implemented logger v06 business-row conversion optimization plus Project operational timestamp exclusions in PR5892; imported by normal scan.",
       "repair_id": 1172,
-      "implementation_head": "5dfe5aa86f7a2f1efea32f5f3afe461ccf55e34e"
+      "implementation_head": "95d4343437fe8b9f3b74cb189135bd4f1c917c49"
     },
     {
       "finding": "primary/slow_query/-177091446449937240",
       "type": "slow_query",
-      "canonical_issue": null,
-      "claimed_prs": [],
-      "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "The full statement is a primary-key update, but no plan, lock/wait evidence, trigger analysis, or representative development measurement establishes the actual repair scope.",
+      "canonical_issue": 5891,
+      "claimed_prs": [
+        5892
+      ],
+      "disposition": "implemented_shared_operational_audit_repair_awaiting_import_and_acceptance",
+      "remaining_evidence": "Normal scanner ownership import pending. Full CI/review, operating migration/exercise, representative sustained latency and collector acceptance without replacement regressions remain. No operating changes or history compaction.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "implementation_head": "95d4343437fe8b9f3b74cb189135bd4f1c917c49",
+      "causal_evidence": {
+        "history_versions": 55359,
+        "cursor_only_versions": 55354,
+        "text_bytes": 9878617,
+        "synthetic_original_ms": 320.677,
+        "synthetic_combined_ms": 3.723,
+        "synthetic_versions_added": 0
+      }
     },
     {
       "finding": "primary/slow_query/-188668504759291600",
@@ -4969,7 +4980,7 @@
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
       "candidate_shared_repair": "Implemented logger v06 business-row conversion optimization plus Project operational timestamp exclusions in PR5892; imported by normal scan.",
       "repair_id": 1172,
-      "implementation_head": "5dfe5aa86f7a2f1efea32f5f3afe461ccf55e34e"
+      "implementation_head": "95d4343437fe8b9f3b74cb189135bd4f1c917c49"
     },
     {
       "finding": "primary/slow_query/-6638057598781140217",
@@ -5382,6 +5393,13 @@
       "pr": 5898,
       "head": "5b0da413c85a6d17aeab211309c21ae092aa4d10",
       "note": "Final repair bounds runs to source issue before goal/PR filtering with OFFSET0; initial set-based regression superseded.359tests passed (56seed58638,303seed49090); both-order exactID parity. Cold-cache and sustained latency acceptance remain. No operating changes."
+    },
+    {
+      "recorded_at": "2026-11-28T15:04:24.965548+00:00",
+      "issue": 5891,
+      "pr": 5892,
+      "head": "95d4343437fe8b9f3b74cb189135bd4f1c917c49",
+      "note": "Shared audit repair extends to round-robin cursor without new issue/PR. Versioned trigger excludes cursor/updated_at but preserves preference audit/history and rollback.652tests pass seed1617; red4examples3failuresseed25515. Synthetic320.677msoriginal to3.723combined; native import pending."
     }
   ],
   "observation_refreshes": [
