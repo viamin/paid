@@ -11,6 +11,16 @@ RSpec.describe RemoveRedundantIndexForPgHero5668 do
   let(:removed_name) { "index_onboarding_steps_on_account_id" }
   let(:covering_name) { "index_onboarding_steps_on_account_id_and_step" }
 
+  # The canonical schema ships without the removed index, so rebuild the
+  # pre-migration catalog before the example and restore canonical state after.
+  around do |example|
+    connection.execute("DROP INDEX IF EXISTS #{connection.quote_table_name(removed_name)}")
+    connection.add_index :onboarding_steps, :account_id, name: removed_name
+    example.run
+  ensure
+    connection.execute("DROP INDEX IF EXISTS #{connection.quote_table_name(removed_name)}")
+  end
+
   def indexes
     connection.indexes(:onboarding_steps).to_h { |index| [ index.name, index ] }
   end
@@ -30,7 +40,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5668 do
     expect(connection.select_value("SELECT COUNT(*) FROM onboarding_steps")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
