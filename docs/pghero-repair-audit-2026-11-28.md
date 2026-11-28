@@ -2249,3 +2249,31 @@ retains its exact handle. Its result is pending, not implied by publication.
 Operating source/schema/settings are unchanged. CI/review, operating migration/
 exercise and sustained representative latency/collector acceptance remain.
 Counter/readiness and row-lock findings stay separate.
+
+## Cursor ownership import, current snapshot and pagination coverage
+
+Normal scan dacd0fde-6a68-4cc0-8cc9-3cd713078c46 completed at 15:05:21 UTC:
+249 findings, two assessed, three updates, zero creates/reopens/closures,
+23 deferred, nil planning error, all categories collected, 91,880 ms. Independent
+persisted reads confirm the cursor finding joined repair 1172 / issue #5891 /
+PR #5892, alongside the three Project operational writes. No unfinished scan
+remained at verification.
+
+The read-only refresh at 15:06:15 UTC found 249 current findings, 226 owned and
+23 unowned, 183 open scanner-labeled issues, and no active native agent runs.
+Every current identity has an explicit ledger disposition. The diagnostic style
+EXPLAIN alias -3655233945749086634 remains owned by repair 1167 / PR #5886.
+The other added identity -4533198132302516838 is the original pending-rate query
+with only an id>cursor later-page boundary. Actual source/diff and existing
+1,001-row and complete 2,079-warning evidence establish the same repair as PR #5896; its
+marker and rationale were added to source #5895 and that PR. No new work item
+was created. Its normal-path import was requested and remains pending.
+
+CI was inspected at the exact latest repair heads: #5892 at 95d434343 had
+17 successful checks, five skipped, seven in progress, one queued and one
+neutral CodeQL configuration warning; #5898 at 5b0da413 had 21 successful, five
+skipped and five in progress. No failed checks were observed. This is live
+execution evidence, not full CI success. Connector commit-status endpoints
+returned empty lists; check-run/workflow APIs supplied the actual job state.
+Private recent-repair-ci.json retains immutable heads and run/job links.
+Do not restart live jobs merely because they remain queued or in progress.

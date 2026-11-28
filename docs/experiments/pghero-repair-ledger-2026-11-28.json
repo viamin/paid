@@ -4915,8 +4915,8 @@
       "claimed_prs": [
         5892
       ],
-      "disposition": "implemented_shared_operational_audit_repair_awaiting_import_and_acceptance",
-      "remaining_evidence": "Normal scanner ownership import pending. Full CI/review, operating migration/exercise, representative sustained latency and collector acceptance without replacement regressions remain. No operating changes or history compaction.",
+      "disposition": "implemented_shared_operational_audit_repair_awaiting_operating_acceptance",
+      "remaining_evidence": "Native normal scan imported repair1172/issue5891/PR5892. Full CI/review, operating migration/exercise and sustained latency/collector acceptance remain; no operating changes or history compaction.",
       "index_removal_prs": [],
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
       "implementation_head": "95d4343437fe8b9f3b74cb189135bd4f1c917c49",
@@ -4927,7 +4927,8 @@
         "synthetic_original_ms": 320.677,
         "synthetic_combined_ms": 3.723,
         "synthetic_versions_added": 0
-      }
+      },
+      "repair_id": 1172
     },
     {
       "finding": "primary/slow_query/-188668504759291600",
@@ -5321,6 +5322,30 @@
       "remaining_evidence": "Third Project batch-read shape already marked on PR5894; business payload/history access tested. CI and operating acceptance remain.",
       "index_removal_prs": [],
       "added_at": "2026-11-28T06:39:24-08:00"
+    },
+    {
+      "finding": "primary/slow_query/-4533198132302516838",
+      "type": "slow_query",
+      "canonical_issue": 5895,
+      "claimed_prs": [
+        5896
+      ],
+      "disposition": "implemented_pending_rate_pagination_repair_awaiting_import_and_acceptance",
+      "remaining_evidence": "Same original missing-rate SQL plus id>cursor pagination; marked on source/PR.43tests include1001-row boundary; public parity2079warnings. Native import pending; individual latency/fullCI/review/operating acceptance remain.",
+      "implementation_head": "b20cb3e895fdb19965abc91df5c66d02a81a1aff",
+      "index_removal_prs": []
+    },
+    {
+      "finding": "primary/slow_query/-3655233945749086634",
+      "type": "slow_query",
+      "canonical_issue": 5885,
+      "claimed_prs": [
+        5886
+      ],
+      "repair_id": 1167,
+      "disposition": "implemented_style_guide_aggregation_awaiting_operating_acceptance",
+      "remaining_evidence": "Diagnostic EXPLAIN alias already owned by style aggregate repair1167. Retain CI/review and operating latency acceptance requirements.",
+      "index_removal_prs": []
     }
   ],
   "implementation_updates": [
@@ -5520,6 +5545,20 @@
         "primary/slow_query/5334224157512396245"
       ],
       "note": "Read-only live collection and GitHub work refresh, not a publication scan. Older absent observations retained; absence is not resolution. No active agent runs in refreshed state."
+    },
+    {
+      "captured_at": "2026-11-28T07:06:15-08:00",
+      "snapshot": "post-cursor-repair-refresh/snapshot.json",
+      "current_findings": 249,
+      "owned_current": 226,
+      "unowned_current": 23,
+      "open_pghero_issues": 183,
+      "all_categories_collected": true,
+      "added_to_ledger": [
+        "primary/slow_query/-4533198132302516838",
+        "primary/slow_query/-3655233945749086634"
+      ],
+      "note": "Every current identity accounted for; old absences retained without closure. No active native agent runs. Pagination alias source/PR coverage added after snapshot; import pending."
     }
   ],
   "implementation_ref_refreshes": [
@@ -5688,6 +5727,28 @@
         "pr": 5898,
         "findings": [
           "primary/slow_query/-4959457864729497765"
+        ]
+      }
+    },
+    {
+      "job_id": "dacd0fde-6a68-4cc0-8cc9-3cd713078c46",
+      "finished_at": "2026-11-28T15:05:21Z",
+      "findings": 249,
+      "assessed": 2,
+      "updated": 3,
+      "created": 0,
+      "reopened": 0,
+      "closed": 0,
+      "deferred": 23,
+      "planning_error": null,
+      "incomplete_categories": [],
+      "duration_ms": 91880,
+      "verified_ownership": {
+        "repair": 1172,
+        "issue": 5891,
+        "pr": 5892,
+        "findings": [
+          "primary/slow_query/-177091446449937240"
         ]
       }
     }
