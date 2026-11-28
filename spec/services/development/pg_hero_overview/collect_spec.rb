@@ -366,6 +366,37 @@ RSpec.describe Development::PgHeroOverview::Collect do
     end
 
     # @spec RAILS-CONTROL-PLANE-040
+    it "supplies the same complete table catalog to unused-index assessment" do
+      allow(database).to receive(:unused_indexes).and_return([
+        { schema: "public", table: "issues", index: chosen.fetch(:name), size_bytes: 20.megabytes, index_scans: 0 }
+      ])
+
+      allow(database).to receive(:indexes).and_return(
+        catalog + [ alternate.merge(schema: "other"), alternate.merge(table: "other") ], catalog.reverse)
+
+      finding = collect.call.findings.find { |entry| entry.type == :unused_index }
+      expect(finding.observed).to include(index_catalog_available: true,
+        table_indexes: catalog.sort_by { |index| index.fetch(:name) }.map { |index| index.slice(:name, :definition, :valid, :unique) })
+      expect(database).to have_received(:indexes).once
+      expect(collect.call.findings.find { |entry| entry.type == :unused_index }.fingerprint).to eq(finding.fingerprint)
+    end
+
+    # @spec RAILS-CONTROL-PLANE-040
+    it "distinguishes an unavailable catalog from an empty catalog for unused indexes" do
+      allow(database).to receive(:unused_indexes).and_return([
+        { schema: "public", table: "issues", index: chosen.fetch(:name), size_bytes: 20.megabytes, index_scans: 0 }
+      ])
+      allow(database).to receive(:indexes).and_raise(ActiveRecord::QueryCanceled, "statement timeout")
+
+      result = collect.call
+      evidence = result.findings.find { |entry| entry.type == :unused_index }.observed
+      expect(evidence).to include(index_catalog_available: false)
+      expect(evidence).not_to have_key(:table_indexes)
+      expect(result.coverage.fetch(:indexes)).to eq(:timeout)
+      expect(result.coverage.fetch(:extended)).to eq(:collected)
+    end
+
+    # @spec RAILS-CONTROL-PLANE-040
     it "keeps identity and fingerprint stable when catalog rows arrive in another order" do
       first = collect.call.findings.find { |entry| entry.type == :duplicate_index }
       allow(database).to receive(:indexes).and_return(catalog.reverse)

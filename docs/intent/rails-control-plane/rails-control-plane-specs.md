@@ -304,11 +304,13 @@ failures when no tmux socket responds.
   autovacuum workers), connection pressure, idle-in-transaction connections,
   or a below-threshold cache hit rate — it SHALL file an issue only after
   the finding persists across consecutive scans, using persisted observation
-  state that survives restarts; cumulative `pg_stat_statements` totals and
+  state that survives restarts. Continuity and stale-gap decisions SHALL use the
+  same scan clock. Cumulative `pg_stat_statements` totals and
   counter resets SHALL be judged through PgHero's windowed aggregation
   rather than raw lifetime counters. The scan SHALL cap new issues per run
   and defer excess findings — without dropping them — to the next scan.
   *Tests:* `spec/services/development/pg_hero_overview/scan_spec.rb`,
+  `spec/services/development/pg_hero_overview/state_store_spec.rb`,
   `spec/services/development/pg_hero_overview/issue_filer_spec.rb`.
   *Design:* `rails-control-plane-design.md`, Development PgHero Overview
   finding issues.
@@ -425,9 +427,11 @@ failures when no tmux socket responds.
   *Code:* `Development::PgHeroOverview::Scan`.
   *Design:* `rails-control-plane-design.md`, Scheduling and concurrency.
 
-- [x] **RAILS-CONTROL-PLANE-040** — Duplicate-index assessment SHALL receive
+- [x] **RAILS-CONTROL-PLANE-040** — Duplicate- and unused-index assessment SHALL receive
   definitions, validity and uniqueness for every catalog index on the same schema
   and table, including partial or invalid alternatives as untrusted evidence.
+  Unused-index evidence SHALL distinguish an unavailable catalog from an empty
+  catalog without another catalog read.
   With unchanged chosen-pair evidence, catalog context order SHALL NOT change
   finding identity or fingerprint. Code SHALL NOT
   select alternate coverers or group repairs by table names; AI SHALL assess

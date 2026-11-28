@@ -268,7 +268,7 @@ from the assessor's evidence when the sanitized query fits. Oversized or redacte
 queries can still require more evidence; the existing assessment budgets and
 readiness checks continue to apply. Finding identity remains the query hash.
 
-Duplicate-index evidence includes every index on the same schema and table,
+Duplicate- and unused-index evidence includes every index on the same schema and table,
 with complete definitions, validity and uniqueness in stable name order. PgHero's
 chosen pair remains evidence, not the only possible covering relation. Partial
 and invalid alternatives are retained as facts, not endorsed as coverers. AI
@@ -276,6 +276,7 @@ compares actual definitions and shared repair scope; collection performs no
 semantic eligibility or grouping. Existing assessment budgets remain enforced.
 
 Stable finding identities track observations independently of work ownership.
+Observation continuity and stale-gap checks use the same scan clock.
 A project-scoped repair owns a selected set of observations and one canonical
 issue or pull request. Several findings may share a repair, including different
 finding types resolved by the same action. An observation alone does not publish
@@ -317,8 +318,10 @@ Failures and previews do not advance assessment history.
 
 Publication requires an explicit affirmative readiness decision with supporting
 evidence and no missing prerequisites. Conditional proposals remain deferred
-with their missing evidence. Duplicate-index assessment includes the actual catalog definitions, validity and
-uniqueness flags for both the candidate and retained covering index. Zero
+with their missing evidence. Duplicate- and unused-index assessment includes
+actual definitions, validity and uniqueness for every index on the same schema
+and table, reusing the collected catalog. Unused-index evidence explicitly marks
+an unavailable catalog rather than implying no alternatives exist. Zero
 recorded index scans alone do not establish a safe removal: representative workload, catalog redundancy or measured query
 behavior must support the repair. Retaining a needed covering or search index
 is part of assessing the repair, not a reason to delete it to clear a warning.

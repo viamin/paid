@@ -59,7 +59,7 @@ module Development
         indexes = collect_indexes(findings, coverage)
         query_stats = collect_query_stats(findings, coverage)
         collect_suggested_indexes(findings, coverage, query_stats: query_stats, indexes: indexes)
-        collect_extended(findings, coverage)
+        collect_extended(findings, coverage, indexes: indexes)
 
         Result.new(findings: findings, coverage: coverage, skipped: false, database_id: database.id.to_s)
       end
@@ -181,9 +181,7 @@ module Development
             title: "Invalid index #{index.fetch(:name)} on #{index.fetch(:schema)}.#{index.fetch(:table)}",
             observed: { schema: index.fetch(:schema), table: index.fetch(:table), index: index.fetch(:name), valid: false })
         end
-        table_indexes = indexes.group_by { |index| index.values_at(:schema, :table) }.transform_values do |entries|
-          entries.sort_by { |index| index.fetch(:name) }.map { |index| index.slice(:name, :definition, :valid, :unique) }
-        end
+        table_indexes = catalog_by_table(indexes)
         database.duplicate_indexes(indexes: indexes).each do |pair|
           unneeded = pair.fetch(:unneeded_index)
           covering = pair.fetch(:covering_index)
@@ -197,6 +195,12 @@ module Development
                         table_indexes: table_indexes.fetch(unneeded.values_at(:schema, :table), []) }.compact)
         end
         indexes
+      end
+
+      def catalog_by_table(indexes)
+        indexes.group_by { |index| index.values_at(:schema, :table) }.transform_values do |entries|
+          entries.sort_by { |index| index.fetch(:name) }.map { |index| index.slice(:name, :definition, :valid, :unique) }
+        end
       end
 
       # @spec RAILS-CONTROL-PLANE-025 RAILS-CONTROL-PLANE-038
@@ -253,7 +257,7 @@ module Development
         end
       end
 
-      def collect_extended(findings, coverage)
+      def collect_extended(findings, coverage, indexes:)
         coverage[:extended] = :collected
         threshold_pct = database.cache_hit_rate_threshold
 
@@ -268,12 +272,15 @@ module Development
             observed: { "#{kind}_rate_pct".to_sym => (rate * 100).round(1), threshold_pct: threshold_pct })
         end
 
+        table_indexes = catalog_by_table(indexes || [])
         database.unused_indexes(max_scans: 0, min_size: database.unused_index_bytes).each do |index|
           add_finding(findings, type: :unused_index, key: "unused_index/#{index.fetch(:schema)}/#{index.fetch(:index)}",
             title: "Unused index #{index.fetch(:index)} (#{index[:size_bytes]} bytes)",
             observed: { table: "#{index.fetch(:schema)}.#{index.fetch(:table)}", index: index.fetch(:index),
                         size_bytes: index.fetch(:size_bytes), index_scans: index[:index_scans],
-                        threshold_bytes: database.unused_index_bytes })
+                        threshold_bytes: database.unused_index_bytes,
+                        index_catalog_available: !indexes.nil?,
+                        table_indexes: indexes && table_indexes.fetch(index.values_at(:schema, :table), []) }.compact)
         end
       end
 
