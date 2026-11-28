@@ -82,9 +82,12 @@ module Capacity
     end
 
     def runs_missing_rate
-      overlapping_runs
-        .where(rate_cents_per_hour_expression.lteq(0))
-        .select(:id, :container_host, :external_metadata)
+      eligible = overlapping_runs.select(:id, :container_host, :external_metadata)
+      source = <<~SQL.squish
+        (WITH eligible_runs AS MATERIALIZED (#{eligible.to_sql})
+         SELECT * FROM eligible_runs) AS agent_runs
+      SQL
+      AgentRun.unscoped.from(source).where(rate_cents_per_hour_expression.lteq(0))
     end
 
     def spend_cents_sql
