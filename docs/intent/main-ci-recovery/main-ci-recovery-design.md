@@ -59,8 +59,10 @@ PR execution only after the failure/blocker/repair/full-green/unblock rehearsal.
 
 ## Owner configuration
 
-Configuration is an owner console operation; ordinary review-setting edits
-preserve it. Set `review_settings["main_ci_recovery"]` to an object with
+Configuration is an authorized project-settings console operation. The PR review
+settings form exposes the opt-in, required workflow paths, and executor revision;
+ordinary callers that omit the recovery settings preserve the existing policy. Set
+`review_settings["main_ci_recovery"]` to an object with
 `enabled: true`, `required_workflows: [".github/workflows/ci.yml", ...]`, and
 `executor_revision: "<40-character known-good control-plane revision>"`.
 The running control plane must have matching `PAID_EXECUTOR_REVISION`. That

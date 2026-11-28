@@ -820,6 +820,7 @@ class ProjectsController < ApplicationController
     rs = params.require(:project).permit(
       review_settings: [
         :enabled, :wait_for_reviews, :address_all_bot_reviews,
+        { main_ci_recovery: [ :enabled, :executor_revision, :required_workflows_text ] },
         { methods: {
           copilot: [ :enabled, termination_permit ],
           paid_agent: [ :enabled, :review_depth, termination_permit ],
@@ -833,7 +834,7 @@ class ProjectsController < ApplicationController
     return {} unless rs
 
     settings = rs.to_h
-    if @project.review_settings.is_a?(Hash) && @project.review_settings.key?("main_ci_recovery")
+    if !settings.key?("main_ci_recovery") && @project.review_settings.is_a?(Hash) && @project.review_settings.key?("main_ci_recovery")
       settings["main_ci_recovery"] = @project.review_settings["main_ci_recovery"]
     end
     cast_review_settings(settings)
@@ -843,6 +844,7 @@ class ProjectsController < ApplicationController
     settings["enabled"] = ActiveModel::Type::Boolean.new.cast(settings["enabled"]) if settings.key?("enabled")
     settings["wait_for_reviews"] = ActiveModel::Type::Boolean.new.cast(settings["wait_for_reviews"]) if settings.key?("wait_for_reviews")
     settings["address_all_bot_reviews"] = ActiveModel::Type::Boolean.new.cast(settings["address_all_bot_reviews"]) if settings.key?("address_all_bot_reviews")
+    normalize_main_ci_recovery_settings(settings)
 
     if settings["methods"].is_a?(Hash)
       settings["methods"].each_value do |config|
@@ -877,6 +879,17 @@ class ProjectsController < ApplicationController
     end
 
     settings
+  end
+
+  # @spec MAIN-CI-007
+  def normalize_main_ci_recovery_settings(settings)
+    recovery = settings["main_ci_recovery"]
+    return unless recovery.is_a?(Hash)
+
+    recovery["enabled"] = ActiveModel::Type::Boolean.new.cast(recovery["enabled"]) if recovery.key?("enabled")
+    recovery["executor_revision"] = recovery["executor_revision"].to_s.strip.presence if recovery.key?("executor_revision")
+    workflow_paths = recovery.delete("required_workflows_text")
+    recovery["required_workflows"] = workflow_paths.to_s.lines.map(&:strip).reject(&:blank?) unless workflow_paths.nil?
   end
 
   def build_screenshot_settings
