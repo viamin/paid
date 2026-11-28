@@ -55,6 +55,7 @@ prefix: INFRA-SPEND
   metadata only for runs in the final eligible spend scope, including caller
   exclusions of recorded cycles. Excluded cycle metadata SHALL NOT affect the
   spend result. Eligible missing-rate warnings, host fallback, SQL spend totals
-  and tenant enforcement SHALL remain unchanged.
+  and tenant enforcement SHALL remain unchanged. Diagnostics SHALL batch eligible
+  runs and return only IDs, container hosts and planned-host metadata to Ruby.
   *Tests:* `spec/services/capacity/infrastructure_spend_scope_spec.rb`.
   *Code:* `Capacity::InfrastructureSpend`.

@@ -49,6 +49,19 @@ RSpec.describe Capacity::InfrastructureSpend do
     expect(Rails.logger).not_to have_received(:warn)
   end
 
+  # @spec INFRA-SPEND-006
+  it "warns once for every eligible missing-rate run across batch boundaries" do
+    template = costed_run(120)
+    attributes = template.attributes.except("id", "proxy_token").merge(
+      "external_metadata" => { "planned_container_host" => "remote-worker" })
+    inserted_ids = AgentRun.insert_all!(Array.new(1001) { attributes }, returning: %w[id]).rows.flatten
+    warned_ids = []
+    allow(Rails.logger).to receive(:warn) { |payload| warned_ids << payload.fetch(:agent_run_id) }
+
+    expect(spent_cents).to eq(120)
+    expect(warned_ids.sort).to eq(inserted_ids.sort)
+  end
+
   def costed_run(rate, project: self.project)
     create(:agent_run, :completed, project: project,
       provisioning_started_at: starts_at, started_at: starts_at,
