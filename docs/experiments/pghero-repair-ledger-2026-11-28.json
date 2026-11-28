@@ -4977,11 +4977,17 @@
         5894
       ],
       "disposition": "implemented_shared_project_history_loading_awaiting_operating_acceptance",
-      "remaining_evidence": "CI/review, native ownership import, operating process exercise, repeated representative timings and successful collector disappearance without replacement regression.",
+      "remaining_evidence": "CI/review, operating process exercise, repeated representative timings and successful collector disappearance without replacement regression.",
       "index_removal_prs": [],
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
       "implementation_head": "72836138779c6355ff51a9fd8180f8c63f7a2234",
-      "native_ownership_import": "unverified",
+      "native_ownership_import": {
+        "repair": 1170,
+        "issue": 5893,
+        "pr": 5894,
+        "job": "3bf5282d-7d1c-4b55-a004-d6cc7d5f28c3",
+        "assessment": "timeout; ownership imported independently"
+      },
       "validation": "453 examples passed; read-only repository and 24-project batch comparisons preserved business attributes and reduced payload latency."
     },
     {
@@ -4992,11 +4998,17 @@
         5894
       ],
       "disposition": "implemented_shared_project_history_loading_awaiting_operating_acceptance",
-      "remaining_evidence": "CI/review, native ownership import, operating process exercise, repeated representative timings and successful collector disappearance without replacement regression.",
+      "remaining_evidence": "CI/review, operating process exercise, repeated representative timings and successful collector disappearance without replacement regression.",
       "index_removal_prs": [],
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
       "implementation_head": "72836138779c6355ff51a9fd8180f8c63f7a2234",
-      "native_ownership_import": "unverified",
+      "native_ownership_import": {
+        "repair": 1170,
+        "issue": 5893,
+        "pr": 5894,
+        "job": "3bf5282d-7d1c-4b55-a004-d6cc7d5f28c3",
+        "assessment": "timeout; ownership imported independently"
+      },
       "validation": "453 examples passed; read-only repository and 24-project batch comparisons preserved business attributes and reduced payload latency."
     },
     {
@@ -5280,7 +5292,13 @@
             5886
           ],
           "disposition": "diagnostic_variant_of_existing_style_guide_repair",
-          "remaining_evidence": "Native ownership import and existing repair acceptance; diagnostic probe occurrence is not a new application call site."
+          "remaining_evidence": "Existing repair acceptance; diagnostic occurrence is not an additional application call site.",
+          "native_ownership_import": {
+            "repair": 1167,
+            "issue": 5885,
+            "pr": 5886,
+            "job": "3bf5282d-7d1c-4b55-a004-d6cc7d5f28c3"
+          }
         },
         {
           "finding": "primary/slow_query/-4157710383741500545",
@@ -5297,7 +5315,14 @@
           ],
           "disposition": "implemented_shared_project_history_loading_awaiting_operating_acceptance",
           "implementation_head": "72836138779c6355ff51a9fd8180f8c63f7a2234",
-          "remaining_evidence": "CI/review, native ownership import, operating process exercise, repeated representative timings and successful collector disappearance without replacement regression."
+          "remaining_evidence": "CI/review, operating process exercise, repeated representative timings and successful collector disappearance without replacement regression.",
+          "native_ownership_import": {
+            "repair": 1170,
+            "issue": 5893,
+            "pr": 5894,
+            "job": "3bf5282d-7d1c-4b55-a004-d6cc7d5f28c3",
+            "assessment": "timeout; ownership imported independently"
+          }
         }
       ],
       "no_longer_observed": [
@@ -5355,6 +5380,35 @@
         }
       ],
       "note": "Listing fetched before PR5894 publication; its later non-migration implementation is recorded incrementally. Static review and migration source equivalence do not establish whole-PR acceptance."
+    }
+  ],
+  "normal_scan_updates": [
+    {
+      "job": "e403a2da-a710-4c92-b1f1-a7de0399d1ae",
+      "findings": 248,
+      "created": 0,
+      "updated": 2,
+      "reopened": 0,
+      "closed": 0,
+      "deferred": 32,
+      "assessed": 2,
+      "planning_error": null,
+      "incomplete_categories": [],
+      "duration_ms": 114925
+    },
+    {
+      "job": "3bf5282d-7d1c-4b55-a004-d6cc7d5f28c3",
+      "findings": 249,
+      "created": 0,
+      "updated": 1,
+      "reopened": 0,
+      "closed": 0,
+      "deferred": 29,
+      "assessed": 0,
+      "planning_error": "AgentHarness::TimeoutError",
+      "incomplete_categories": [],
+      "duration_ms": 122043,
+      "recurring_observation": "primary/slow_query/7066093402514660234"
     }
   ]
 }

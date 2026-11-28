@@ -1896,3 +1896,14 @@ or operating acceptance. The work listing was fetched before #5894 publication;
 that later PR is recorded incrementally and adds no migration or index removal.
 Active Paid PRs were read, not changed. The existing full 169-migration replay
 remains execution evidence for its recorded source hashes; no replay was invented.
+
+Repeat job 3bf5282d-7d1c-4b55-a004-d6cc7d5f28c3 finished at 13:25:49 UTC:
+249 findings, one update, zero creates/reopens/closures, 29 deferred, zero
+assessed, all categories collected, AgentHarness timeout after 122,043 ms.
+It is not a second successful assessment. A post-terminal native read verified
+all three Project-read findings owned by repair 1170 / #5893 / PR #5894, and
+the diagnostic style-guide SELECT owned by 1167 / #5885 / PR #5886. No unfinished
+scanner remained at that read. The additional observation is recurrence of
+7066093402514660234 (readiness_evaluated_at primary-key update), already present
+in the original ledger; its earlier absence was not treated as resolution.
+It remains independently deferred for causal evidence.
