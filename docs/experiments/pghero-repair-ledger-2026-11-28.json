@@ -4827,9 +4827,25 @@
       "canonical_issue": null,
       "claimed_prs": [],
       "disposition": "requires_causal_query_repair_evidence",
-      "remaining_evidence": "Obtain safe complete normalized SQL, representative bindings and tenant-scoped query-plan, timing, buffers and wait/trigger evidence before choosing a repair. Existing index names alone do not establish coverage.",
+      "remaining_evidence": "Actual INSERT shape/source is known. Need representative operating size, contention/storage and insert-plan evidence. Private synthetic one-row insert with real constraints/RLS took0.222ms system and0.232ms account; no causal repair established. Fixture smaller than operating tables and uses insert_all conflict-skip form; no operating write.",
       "index_removal_prs": [],
-      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established."
+      "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
+      "causal_evidence": {
+        "artifact": "container-metric-private-probe.json",
+        "system_ms": 0.222,
+        "account_ms": 0.232,
+        "rows": 1,
+        "foreign_key_ms": {
+          "system": 0.07,
+          "account": 0.065
+        },
+        "test": {
+          "examples": 1,
+          "failures": 0,
+          "seed": 61887
+        },
+        "operating_write": false
+      }
     },
     {
       "finding": "primary/slow_query/6564859218421093421",
@@ -4865,7 +4881,12 @@
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
       "candidate_shared_repair": "Implemented logger v06 business-row conversion optimization plus Project operational timestamp exclusions in PR5892; imported by normal scan.",
       "repair_id": 1172,
-      "implementation_head": "95d4343437fe8b9f3b74cb189135bd4f1c917c49"
+      "implementation_head": "95d4343437fe8b9f3b74cb189135bd4f1c917c49",
+      "ci_blocker": {
+        "dependency_pr": 5605,
+        "reason": "Inherited wall-clock versus injected-clock scanner persistence failures, reproduced and corrected by existing shared fix. Integrate prerequisite then rerun full CI.",
+        "manifest": "shared-clock-ci-blocker.json"
+      }
     },
     {
       "finding": "primary/slow_query/-5925980023722500190",
@@ -4917,7 +4938,12 @@
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
       "candidate_shared_repair": "Implemented logger v06 business-row conversion optimization plus Project operational timestamp exclusions in PR5892; imported by normal scan.",
       "repair_id": 1172,
-      "implementation_head": "95d4343437fe8b9f3b74cb189135bd4f1c917c49"
+      "implementation_head": "95d4343437fe8b9f3b74cb189135bd4f1c917c49",
+      "ci_blocker": {
+        "dependency_pr": 5605,
+        "reason": "Inherited wall-clock versus injected-clock scanner persistence failures, reproduced and corrected by existing shared fix. Integrate prerequisite then rerun full CI.",
+        "manifest": "shared-clock-ci-blocker.json"
+      }
     },
     {
       "finding": "primary/slow_query/-177091446449937240",
@@ -4939,7 +4965,12 @@
         "synthetic_combined_ms": 3.723,
         "synthetic_versions_added": 0
       },
-      "repair_id": 1172
+      "repair_id": 1172,
+      "ci_blocker": {
+        "dependency_pr": 5605,
+        "reason": "Inherited wall-clock versus injected-clock scanner persistence failures, reproduced and corrected by existing shared fix. Integrate prerequisite then rerun full CI.",
+        "manifest": "shared-clock-ci-blocker.json"
+      }
     },
     {
       "finding": "primary/slow_query/-188668504759291600",
@@ -4963,7 +4994,12 @@
       "index_removal_prs": [],
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
       "repair_id": 1173,
-      "implementation_head": "5b0da413c85a6d17aeab211309c21ae092aa4d10"
+      "implementation_head": "5b0da413c85a6d17aeab211309c21ae092aa4d10",
+      "ci_blocker": {
+        "dependency_pr": 5605,
+        "reason": "Inherited wall-clock versus injected-clock scanner persistence failures, reproduced and corrected by existing shared fix. Integrate prerequisite then rerun full CI.",
+        "manifest": "shared-clock-ci-blocker.json"
+      }
     },
     {
       "finding": "primary/slow_query/-5712770983695573652",
@@ -4992,7 +5028,12 @@
       "lock_sample_note": "12:33:56\u201312:34:29 UTC: 12 samples, 48 visible paid-role session observations, zero lock waits. Other roles not fully visible; no historical causal blocker established.",
       "candidate_shared_repair": "Implemented logger v06 business-row conversion optimization plus Project operational timestamp exclusions in PR5892; imported by normal scan.",
       "repair_id": 1172,
-      "implementation_head": "95d4343437fe8b9f3b74cb189135bd4f1c917c49"
+      "implementation_head": "95d4343437fe8b9f3b74cb189135bd4f1c917c49",
+      "ci_blocker": {
+        "dependency_pr": 5605,
+        "reason": "Inherited wall-clock versus injected-clock scanner persistence failures, reproduced and corrected by existing shared fix. Integrate prerequisite then rerun full CI.",
+        "manifest": "shared-clock-ci-blocker.json"
+      }
     },
     {
       "finding": "primary/slow_query/-6638057598781140217",
@@ -5140,27 +5181,51 @@
       "type": "unused_index",
       "canonical_issue": null,
       "claimed_prs": [],
-      "disposition": "requires_representative_usage_and_dependency_evidence",
-      "remaining_evidence": "Zero scans alone is insufficient to establish safe removal. No catalog redundancy, representative usage evidence, or measured plans establish that removal preserves required query paths.",
-      "index_removal_prs": []
+      "disposition": "retain_required_coverer_under_existing_repair_contract",
+      "remaining_evidence": "Retain under current repair contracts. Reassess removal only after a proven retained replacement or changed workload contract; zero scans alone is insufficient. This does not resolve the unused observation or assign it to a removal repair.",
+      "index_removal_prs": [],
+      "required_by_prs": [
+        5746
+      ],
+      "retention_evidence": {
+        "artifact": "pghero-required-coverer-retention-2026-11-28.json",
+        "definition": "CREATE INDEX idx_knowledge_chunks_project_status_artifact_sequence ON public.knowledge_chunks USING btree (project_id, status, knowledge_artifact_id, sequence)",
+        "replay": "Valid definition unchanged after169 migrations and five corresponding prefix removals."
+      }
     },
     {
       "finding": "primary/unused_index/public/idx_knowledge_audit_events_on_project_created_at_id",
       "type": "unused_index",
       "canonical_issue": null,
       "claimed_prs": [],
-      "disposition": "requires_representative_usage_and_dependency_evidence",
-      "remaining_evidence": "Zero index scans alone does not establish safe removal. No catalog definition, retained covering index, representative query evidence, or measured plans establish that this index is redundant or unused by required development workload paths. It is also the retained covering index for the existing open repair, so it must not be removed without resolving that dependency.",
-      "index_removal_prs": []
+      "disposition": "retain_required_coverer_under_existing_repair_contract",
+      "remaining_evidence": "Retain under current repair contracts. Reassess removal only after a proven retained replacement or changed workload contract; zero scans alone is insufficient. This does not resolve the unused observation or assign it to a removal repair.",
+      "index_removal_prs": [],
+      "required_by_prs": [
+        5745
+      ],
+      "retention_evidence": {
+        "artifact": "pghero-required-coverer-retention-2026-11-28.json",
+        "definition": "CREATE INDEX idx_knowledge_audit_events_on_project_created_at_id ON public.knowledge_audit_events USING btree (project_id, created_at DESC, id DESC)",
+        "replay": "Valid definition unchanged after169 migrations and five corresponding prefix removals."
+      }
     },
     {
       "finding": "primary/unused_index/public/idx_knowledge_artifacts_on_project_type_scope_id_ctype_status",
       "type": "unused_index",
       "canonical_issue": null,
       "claimed_prs": [],
-      "disposition": "requires_representative_usage_and_dependency_evidence",
-      "remaining_evidence": "Zero index scans alone do not establish safe removal. No catalog redundancy or representative query/plan evidence is supplied, and the existing open repair explicitly retains this index as a covering index for its owned duplicate-index repair. Removing it would overlap and potentially undermine that established repair.",
-      "index_removal_prs": []
+      "disposition": "retain_required_coverer_under_existing_repair_contract",
+      "remaining_evidence": "Retain under current repair contracts. Reassess removal only after a proven retained replacement or changed workload contract; zero scans alone is insufficient. This does not resolve the unused observation or assign it to a removal repair.",
+      "index_removal_prs": [],
+      "required_by_prs": [
+        5744
+      ],
+      "retention_evidence": {
+        "artifact": "pghero-required-coverer-retention-2026-11-28.json",
+        "definition": "CREATE INDEX idx_knowledge_artifacts_on_project_type_scope_id_ctype_status ON public.knowledge_artifacts USING btree (project_id, artifact_type, scope_path, identifier, collector_type, status)",
+        "replay": "Valid definition unchanged after169 migrations and five corresponding prefix removals."
+      }
     },
     {
       "finding": "primary/unused_index/public/index_knowledge_audit_events_on_target_type_and_target_id",
@@ -5203,9 +5268,17 @@
       "type": "unused_index",
       "canonical_issue": null,
       "claimed_prs": [],
-      "disposition": "requires_representative_usage_and_dependency_evidence",
-      "remaining_evidence": "Establish a representative observation window and catalog/query dependencies, including covering and search roles, before proposing removal or retention.",
-      "index_removal_prs": []
+      "disposition": "retain_required_coverer_under_existing_repair_contract",
+      "remaining_evidence": "Retain under current repair contracts. Reassess removal only after a proven retained replacement or changed workload contract; zero scans alone is insufficient. This does not resolve the unused observation or assign it to a removal repair.",
+      "index_removal_prs": [],
+      "required_by_prs": [
+        5876
+      ],
+      "retention_evidence": {
+        "artifact": "pghero-required-coverer-retention-2026-11-28.json",
+        "definition": "CREATE INDEX index_service_container_metrics_on_container_and_recorded ON public.service_container_metrics USING btree (service_container_id, recorded_at)",
+        "replay": "Valid definition unchanged after169 migrations and five corresponding prefix removals."
+      }
     },
     {
       "finding": "primary/unused_index/public/index_knowledge_audit_events_on_event_type",
@@ -5571,6 +5644,15 @@
         "primary/slow_query/-3655233945749086634"
       ],
       "note": "Every current identity accounted for; old absences retained without closure. No active native agent runs. Pagination alias source/PR coverage added after snapshot; import pending."
+    },
+    {
+      "captured_at": "2026-11-28T07:13:56-08:00",
+      "snapshot": "latest-finding-accounting.json",
+      "current_findings": 248,
+      "owned_current": 226,
+      "unowned_current": 22,
+      "all_categories_collected": true,
+      "note": "Exact collected identities intersected with persisted owners. All have ledger dispositions. Absent observations retained without closure."
     }
   ],
   "implementation_ref_refreshes": [
@@ -5620,6 +5702,25 @@
         }
       ],
       "note": "Listing fetched before PR5894 publication; its later non-migration implementation is recorded incrementally. Static review and migration source equivalence do not establish whole-PR acceptance."
+    },
+    {
+      "captured_at": "2026-11-28T15:13:44Z",
+      "audit": "pr-all-final-review/repair-map.json",
+      "trusted_open_prs": 209,
+      "index_removal_prs": 169,
+      "distinct_removed_indexes": 201,
+      "duplicate_removals": 0,
+      "removed_observed_coverers": 0,
+      "changed_heads": [
+        5898,
+        5896,
+        5894,
+        5892,
+        5705,
+        5605
+      ],
+      "all_index_migration_sources_unchanged": true,
+      "note": "All169 added migration sources match previous audited sources. PR5705 changed head but migration unchanged. Does not reverify updated tests/other source or operating acceptance."
     }
   ],
   "normal_scan_updates": [
@@ -5792,6 +5893,45 @@
       "revision": "3a3d9511b35b53b0a6d723ca0389f4dc66d2a4a8",
       "scope": "Unused catalog evidence and consistent scan clock",
       "validation": "109 examples pass in publication and operating workspaces; new metadata verified by normal external worker. Assessment timed out, not a successful validation scan."
+    },
+    {
+      "recorded_at": "2026-11-28T15:29:56.666219+00:00",
+      "head_under_ci": "1821e9ec5e9eb7e510146e495523bb2a04d3e59c",
+      "ci_run": 46158573047,
+      "clock_shard_1": "passed",
+      "shard_2": {
+        "examples": 6182,
+        "failures": 1,
+        "seed": 51770,
+        "job": 141021026353,
+        "failure": "LocalDockerRunner ownership-label timestamp expectation"
+      },
+      "local_fix": "freeze_time only in the equality example; full label assertion retained",
+      "local_validation": {
+        "examples": 163,
+        "failures": 0,
+        "seed": 51770
+      },
+      "publication": "local pending batch; other shards remain executing; no full CI success claimed"
+    },
+    {
+      "recorded_at": "2026-11-28T15:37:05.269997+00:00",
+      "revision": "c8fbd8a0dc524a23de5f5a41afd0a8e8243f8bb3",
+      "previous_ci_run": 46158573047,
+      "completed_ci_shards": {
+        "0": "one caller-inventory failure;6242examples,4pending,seed55569",
+        "1": "passed",
+        "2": "one ownership-label test clock failure;6182examples,seed51770",
+        "3": "passed",
+        "4": "passed"
+      },
+      "fixes": [
+        "a124de320: freeze ownership-label example clock;163examples pass seed51770",
+        "c8fbd8a0d: register PlanRepairs and classify project-owned isolated routing; inventory red1failure then routing/planner/scanner83examples pass seed37314"
+      ],
+      "runtime_changed": false,
+      "operating_workspace": "Three contextual test/LLD fixes mirrored; ten scanner runtime sources remain identical. No restart/schema/physical repair changes.",
+      "validation": "lint/hooks and coherence passed; new full CI pending publication"
     }
   ]
 }

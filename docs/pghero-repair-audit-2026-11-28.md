@@ -3,6 +3,17 @@
 The audit remains in progress. Findings are grouped by the repair that resolves
 them; matching titles or tables do not establish overlap.
 
+Latest verified evidence (15:13–15:14 UTC): 248 current findings, 226 owned and
+22 unowned, all with explicit ledger dispositions. Four unowned findings are
+required retained coverers; the other 18 await specific evidence. The live review checked 209
+trusted open PRs: 169 index-removal PRs target 201 distinct indexes, with no
+repeated removal or removal of an observed retained coverer. All 27 consolidated
+issue aliases remain closed. Distinct implementations and evidence blockers
+remain open; no operating physical repairs or merges were performed. Recent repair CI has
+a verified baseline-clock blocker; its existing correction is in PR #5605,
+whose prior full CI found two targeted integration-test gaps, now corrected
+locally; its next full run is pending publication.
+
 ## Scanner implementation
 
 Commit `4022f5aa558e5c1777abfea4e6a3c0bc6dadba7a` on
@@ -2309,3 +2320,133 @@ from /tmp passed its behavior assertion but failed the global coverage floor;
 the supported .ephemeral-tests invocation then passed without changing coverage
 policy. Private closeout-insert-private-probe.json and final log retain the
 plans, trigger timings and successful scoped result.
+
+## Complete immutable reference and closed-alias re-audit
+
+At 15:13:44 UTC, the live reference audit completed for all 209 trusted open PRs.
+Six heads changed since the preceding complete audit:
+PRs #5898, #5896, #5894, #5892, #5705 and #5605. The current map contains 169 index-removal PRs and 201
+distinct target indexes, with zero duplicate removals and zero removed observed
+coverers. Every added migration source in those 169 PRs matches its preceding
+audited source. PR #5705 changed head but its explicit-preference index migration
+remained identical. This preserves the migration-source replay chain; it does
+not claim updated PR tests or unrelated changes were executed.
+
+A fresh GitHub snapshot at 15:12:57 UTC verified all 27 consolidated issue
+aliases still closed, with none missing. Current collection/accounting at
+15:13:56 UTC found 248 observations, 226 owned and 22 unowned, every category
+collected and every identity present in the ledger. No closure is inferred from
+the one observation no longer present. Private pr-all-final-review/{heads,
+repair-map,migration-equivalence}.json, closed-alias-latest-audit.json and
+latest-finding-accounting.json retain exact refs, source hashes and states.
+
+## Shared baseline clock failure blocks two repair CI runs
+
+PR #5898 CI shard 1 completed 6,036 examples with two failures (seed 12917);
+PR #5892 shard 1 completed 6,015 examples with the same two failures and one
+preexisting pending example (seed 57008). Both failures are the inherited
+scanner persistence examples at scan_spec.rb:81 and :124, not the new repair
+examples. StateStore's unchanged baseline source compares injected observation
+times against wall-clock STALE_AFTER. Local reproduction produced both failures.
+The existing #5605 clock correction plus its matching observation-gap test
+update made all 12 baseline scanner examples pass at seed 12917. Applying the
+clock line alone exposed the old gap test's inconsistent clock, so the final
+verification included both parts of the already published fix. Temporary
+verification edits were restored; the closeout feature branch remains clean,
+and its StateStore source matches the baseline byte for byte.
+
+Both source issues and repair PRs now explicitly depend on #5605. Integrate that
+shared prerequisite and rerun full CI; no new fix issue, copied patch, waived
+check, hold-review label or merge was introduced. Scanner run 46158573047 at
+1821e9ec5 was verified executing the Run tests step on all five shards. Its
+migrations, performance, lint, API contracts and other completed jobs passed.
+A rate-limited local GitHub credential prevented initial log retrieval until
+15:26:17 UTC; the connected GitHub tool supplied the exact job logs instead.
+Private shared-clock-ci-blocker.json and the two bounded failure excerpts retain
+immutable heads, job links and local reproduction evidence.
+
+The container-metrics insert 7870786573814768013 was separately checked in the
+private test database: one synthetic row with actual constraints and RLS took
+0.222 ms system and 0.232 ms account; its foreign-key check took 0.070/0.065 ms.
+The scoped ephemeral example passed (seed 61887) and was removed. This smaller
+fixture uses insert_all's conflict-skip form, so it does not establish operating
+latency or the historical cause. No operating metric was inserted. Actual table
+size, contention/storage and representative insert evidence remain required;
+no speculative index/guard change or new issue was made.
+
+## Four unused observations are required retained coverers
+
+Catalog definitions, immutable removal sources and the actual combined replay
+establish a positive retention disposition for four current unused observations:
+
+| Retained index | Required by | Removed prefixes |
+| --- | --- | --- |
+| idx_knowledge_chunks_project_status_artifact_sequence | PR #5746 | project_id; project_id/status |
+| idx_knowledge_audit_events_on_project_created_at_id | PR #5745 | project_id |
+| idx_knowledge_artifacts_on_project_type_scope_id_ctype_status | PR #5744 | project_id |
+| index_service_container_metrics_on_container_and_recorded | PR #5876 | service_container_id |
+
+All five prefix indexes existed before and were absent after the 169-migration
+private replay; the four coverers remained valid with unchanged definitions.
+The ledger now records explicit retention under these proposed repair contracts.
+This does not claim the zero-scan observations resolved, attach them as closing
+coverage to a removal PR, or authorize removing the retained indexes. Reassess
+only after a proven retained replacement or changed workload contract.
+
+At the latest collected snapshot, four of 22 unowned observations have this
+required-retention disposition; 18 remain evidence investigations. Scanner
+ownership counts are unchanged. Public
+pghero-required-coverer-retention-2026-11-28.json records definitions, dependent
+PR heads and exact prefix targets; the private proof retains immutable diff and
+before/after snapshot references.
+
+## Scanner CI clock correction passed; ownership test clock isolated
+
+In scanner run 46158573047 at 1821e9ec5, shard 1 completed successfully,
+providing actual CI evidence for the shared scanner clock correction. Shard 2
+completed 6,182 examples with one failure (seed 51770): the LocalDockerRunner
+ownership-label equality expectation at local_docker_runner_spec.rb:880. The
+expected tag map and provisioning tag map read live timestamps separately.
+The existing runtime uses one recorded timestamp for ledger/provider labels;
+the test expectation can cross a second boundary while preparing its fixture.
+
+The pending fix freezes time only for that example and retains the complete
+ownership label comparison. All 163 LocalDockerRunner examples passed locally
+at the CI seed in the private repair-filing database. This is a test clock fix,
+with no provisioning or scanner runtime change and no relaxed assertion. The
+other scanner shards remain live; full CI is not declared successful. Collect
+their results before publishing the pending test/documentation batch. Private
+scanner-ci-ownership-clock-failure-excerpt.log and green log retain evidence.
+
+Fresh reads also confirm superseded PRs #5844, #5847 and #5877 remain closed
+and unmerged, with canonical links to #5834 and #5872. Their preserved guard
+and combined-prefix requirements remain recorded in the earlier consolidation
+evidence. These are three verified PR consolidations alongside the 27 closed
+issue aliases, not acceptance closures for the underlying physical repairs.
+
+## Completed scanner CI results and publication batch
+
+Scanner run 46158573047 completed: shards 1, 3 and 4 passed; shard 2 had only
+the ownership-label timestamp expectation failure described above. Shard 0 ran
+6,242 examples with one failure and four pending examples (seed 55569):
+PlanRepairs was missing from the source-checked isolated LLM caller inventory.
+The existing guard correctly rejected the new direct caller. Local reproduction
+failed the inventory example before correction. The fix explicitly registers
+the path and classifies project-owned development diagnostics in the LLM-routing
+LLD under existing LLM-ROUTING-009. The exact caller-set check is retained.
+
+Local validation of the inventory, shared Llm::Request routing, repair planner
+and scanner passed 83 examples (seed 37314). The ownership-label fix separately
+passed 163 examples (seed 51770). Lint/hooks and coherence passed. Commits
+a124de320 and c8fbd8a0d contain the two targeted fixes. No scanner/provisioning
+runtime behavior, new service, provider route or dependency was added. The
+contextual test and classification fixes were also applied to the operating
+workspace without replacing unrelated edits. Ten scanner runtime source files
+were independently verified identical to the published runtime at 1821e9ec5.
+
+This publication batches the accumulated immutable-reference audit, current
+finding dispositions, retained-coverer proof, shared CI prerequisite evidence
+and targeted test fixes. All five old shards were allowed to finish before a
+new push. New full CI must still complete successfully; the old failed checks
+are not waived or described as green. Private routing-inventory red/green logs,
+bounded failure excerpts and current runtime-source manifest retain the evidence.
