@@ -9,10 +9,10 @@ end
 
 RSpec.describe TemporalSdkDependencyContract, :no_db do
   # @spec TOOLCHAIN-PIN-055
-  JSON_3_MINIMUM = Gem::Version.new("3.1").freeze
-  JSON_3_MAXIMUM = Gem::Version.new("4").freeze
-
   subject(:gemfile_source) { Rails.root.join("Gemfile").read }
+
+  let(:json_3_minimum) { Gem::Version.new("3.1") }
+  let(:json_3_maximum) { Gem::Version.new("4") }
 
   it "preserves the JSON 3 and MultiJson contracts required by the application" do
     expect(gemfile_source).to include('gem "json", "~> 3.1"')
@@ -54,16 +54,16 @@ RSpec.describe TemporalSdkDependencyContract, :no_db do
     case operator
     when "=" then true
     when "!=" then json_3_version?(version)
-    when ">" then version >= JSON_3_MINIMUM
-    when ">=" then version > JSON_3_MINIMUM
-    when "<", "<=" then version < JSON_3_MAXIMUM
-    when "~>" then version > JSON_3_MINIMUM || pessimistic_upper_bound(version) < JSON_3_MAXIMUM
+    when ">" then version >= json_3_minimum
+    when ">=" then version > json_3_minimum
+    when "<", "<=" then version < json_3_maximum
+    when "~>" then version > json_3_minimum || pessimistic_upper_bound(version) < json_3_maximum
     else raise ArgumentError, "unsupported JSON dependency operator: #{operator}"
     end
   end
 
   def json_3_version?(version)
-    version >= JSON_3_MINIMUM && version < JSON_3_MAXIMUM
+    version >= json_3_minimum && version < json_3_maximum
   end
 
   def pessimistic_upper_bound(version)
