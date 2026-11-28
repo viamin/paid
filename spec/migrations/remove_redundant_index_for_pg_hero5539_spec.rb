@@ -11,6 +11,14 @@ RSpec.describe RemoveRedundantIndexForPgHero5539 do
   let(:removed_name) { "index_external_connector_events_on_account_id" }
   let(:covering_name) { "idx_connector_events_account_connector" }
 
+  before do
+    connection.add_index :external_connector_events, :account_id, name: removed_name
+  end
+
+  after do
+    connection.remove_index :external_connector_events, name: removed_name if indexes.key?(removed_name)
+  end
+
   def indexes
     connection.indexes(:external_connector_events).to_h { |index| [ index.name, index ] }
   end
@@ -30,7 +38,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5539 do
     expect(connection.select_value("SELECT COUNT(*) FROM external_connector_events")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
