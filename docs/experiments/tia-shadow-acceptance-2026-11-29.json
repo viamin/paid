@@ -263,5 +263,37 @@
     "green": "26 baseline contracts passed, seed25708, including an added inherited override, a changed mixin and an ordinary method-body edit remaining eligible.",
     "environment": "Separate isolated pure-Ruby helper snapshot in paid-tia-crystalball-dev, fork spec_helper; no operating or acceptance database access.",
     "limitations": "Does not establish safety for arbitrary dynamic Ruby binding or a complete source-inspection audit. No selective execution is enabled."
+  },
+  "committed_collector_full_shard": {
+    "paid_revision": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+    "fork_revision": "8fec1fab2f42b19dfe1ec7143ef63696ee00c8a6",
+    "supervisor_exit": 1,
+    "timeout_seconds": 2700,
+    "attempts": 1,
+    "expected_examples": 6154,
+    "reported_examples": 4153,
+    "summary": {
+      "duration": 2671.164670513,
+      "example_count": 4153,
+      "failure_count": 0,
+      "pending_count": 1,
+      "errors_outside_of_examples_count": 0
+    },
+    "reported_outcomes_match_control_subset": false,
+    "oom_kill_events": 0,
+    "complete_scope": false,
+    "baseline_published": false,
+    "decision": "Reject this collector candidate for Paid adoption: bounded full-shard acceptance failed; small-workload timings did not establish acceptable full-shard cost.",
+    "limitations": "Shared devcontainer with concurrent host work and brief helper probes; not an isolated hosted-CI performance comparison.",
+    "reported_status_counts": {
+      "passed": 4151,
+      "pending": 1,
+      "": 1
+    },
+    "unreported_examples": 2001,
+    "interrupted_or_unresolved_examples": 1,
+    "completed_examples": 4152,
+    "not_completed_examples": 2002,
+    "outcome_difference": "One interrupted example has empty status; all completed reported outcomes match the control."
   }
 }

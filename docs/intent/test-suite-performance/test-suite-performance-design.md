@@ -199,9 +199,9 @@ collection timestamp, shard count/index, scope and content digest. Candidate
 artifacts from failed, cancelled or incomplete runs remain diagnostic material.
 They cannot replace a trusted baseline.
 
-### Project-line collection candidate
+### Rejected project-line collection candidate
 
-The native Coverage strategy remains the default. The candidate in
+The native Coverage strategy remains the default. The rejected candidate in
 [Crystalball PR #8](https://github.com/viamin/crystalball/pull/8),
 commit `8fec1fab2f42b19dfe1ec7143ef63696ee00c8a6`, adds an opt-in strategy to
 count project-file line events without reading, resetting or replacing the
@@ -219,8 +219,11 @@ This strategy must pass preloaded/dynamic code, nested blocks, threads, shared
 hooks, repeated sessions and unchanged SimpleCov counter regressions before
 adoption. The dependency pin and recipe change together. The 227-example
 private prototype measured 30.46s native, 5.73s targeted and 3.69s uncollected,
-with identical outcomes and no omitted native entries; it is not whole-suite
-acceptance or an approved selective-execution baseline.
+with identical outcomes and no omitted native entries. The committed candidate
+then exhausted a 45-minute full-shard attempt: 4,153 of 6,154 expected examples
+were reported, including one interrupted example. Exit status was 1, with no OOM.
+This candidate is not adopted for Paid; its small-workload result did not
+establish acceptable full-shard cost. No trusted baseline was produced.
 
 ### Verified baseline publication
 
