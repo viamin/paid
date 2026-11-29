@@ -211,3 +211,27 @@ enablement so the image can be built and verified while selection remains off.
 Only after build, fresh nonroot native/boot checks and exact publication can an
 explicitly authorized current-head pilot review proceed. General rollout and
 SDK worker adoption remain separate, evidence-gated steps.
+
+## Approved preparation bootstrap
+
+Local implementation `f8e3190e7` separates preparation/registration from review
+selection and applies the approved 1,800/1,830-second ceilings. The focused
+preparation slice passed 61 examples (seed 57246); flag and trigger regressions
+passed another 59 (seed 57832). Lint passed. Coherence still reports the five
+existing reverse orphans and 116 unchecked gaps, including the operating pilot.
+
+The two named additive receipt migrations, `20261129044832` and
+`20261129052959`, completed in `paid_development` at 08:19UTC. The operator ran
+from a separate immutable checkout in the existing development app container,
+using its existing encrypted configuration through the normal Rails key-file
+lookup. No secret was copied into a build, no shared source file was replaced,
+and no worker was restarted. Routine schema dumping was suppressed; the feature
+schema had already been generated and checked in its private test database.
+
+Admission at 08:20:43UTC denied `project_hard_ceiling` with three active runs;
+Docker sampling additionally reported `container_sample_failed`. Both flags
+remain off and the approved native attempt remains unspent. The older operating
+queue code does not yet account for build receipts, so preparation also needs
+verified queue coordination before execution. The public #5905 head/base remain
+unchanged while review run 32660 is live. These are preparation records, not
+native acceptance, publication, adoption or issue-closeout evidence.
