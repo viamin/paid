@@ -4,6 +4,37 @@
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
+- [x] **CONTAINER-RUNTIME-059** — Agent containers SHALL receive read-only
+  rootfs, dropped capabilities except `NET_RAW`, and no-new-privileges through
+  Docker's `HostConfig`. Writable workspace and tmpfs paths SHALL remain usable
+  by the configured non-root agent. Docker inspection SHALL report the effective
+  restrictions, and ordinary agent execs SHALL NOT gain setup privileges.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/services/containers/provision_for_chat_spec.rb`,
+  `spec/services/containers/mcp_provisioner_tool_install_arm_spec.rb`.
+  *Code:* `Containers::Provision#host_config`, `Containers::ProvisionForChat#host_config`,
+  `Containers::McpProvisioner#create_hardened_tool_sidecar_container`.
+
+- [x] **CONTAINER-RUNTIME-060** — Trusted ownership, credential-directory,
+  sealing, and firewall setup SHALL execute with bounded temporary root
+  privileges on the owning backend. Setup SHALL use absolute trusted executable
+  paths and clear inherited container environment values before execution,
+  including loader and shell startup variables. Missing inspection data,
+  exhausted deadlines, failed commands, and unavailable exit status SHALL fail
+  explicitly without logging command arguments or inherited environment values.
+  *Tests:* `spec/services/containers/exec_trusted_setup_spec.rb`,
+  `spec/services/network_policy_spec.rb`.
+  *Code:* `Containers::ExecTrustedSetup`, `NetworkPolicy.apply_firewall_rules`.
+
+- [x] **CONTAINER-RUNTIME-061** — A restricted remote run SHALL fail closed
+  when its firewall or required egress gateway cannot be established, including
+  in the operating development environment. Cleanup SHALL preserve the failure
+  and remove only the run's resources. Open-network intents SHALL retain their
+  explicit policy, and existing local development compatibility SHALL remain.
+  *Tests:* `spec/services/execution_runners/local_docker_runner_spec.rb`,
+  `spec/services/containers/provision_spec.rb`.
+  *Code:* `ExecutionRunners::LocalDockerRunner`, `Containers::Provision`.
+
 - [x] **CONTAINER-RUNTIME-048** — When a failed workflow retains its Docker
   environment for diagnostics, retention SHALL reserve its container and
   workspace volumes against cleanup before a bounded stop on the recorded

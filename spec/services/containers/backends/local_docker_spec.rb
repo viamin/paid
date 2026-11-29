@@ -316,6 +316,21 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
     expect(Docker::Container).to have_received(:create).with({ "Image" => "paid-agent:latest" }, timed_connection)
   end
 
+  # @spec CONTAINER-RUNTIME-060
+  it "uses a scoped Docker transport deadline when inspecting a container" do
+    connection = instance_double(Docker::Connection, url: "unix:///var/run/docker.sock", options: { read_timeout: 60 })
+    timed_connection = instance_double(Docker::Connection)
+    allow(Docker).to receive(:connection).and_return(connection)
+    allow(Docker::Connection).to receive(:new)
+      .with("unix:///var/run/docker.sock", { read_timeout: 60, timeout: 0.1, retry_limit: 0 })
+      .and_return(timed_connection)
+    allow(Docker::Container).to receive(:get).and_return(container)
+
+    backend.get_container("abc123", deadline: 0.1)
+
+    expect(Docker::Container).to have_received(:get).with("abc123", {}, timed_connection)
+  end
+
   # @spec LLM-ROUTING-013
   it "does not require a mutable connection when stopping without a deadline" do
     allow(container).to receive(:stop).with(timeout: 0)

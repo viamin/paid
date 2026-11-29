@@ -32,6 +32,21 @@ matches the implementation rather than the older worktree-first design text.
 
 ### Isolation and workspace provisioning
 
+Docker isolation settings belong in `HostConfig`: a read-only root filesystem,
+all capabilities dropped except `NET_RAW`, and `no-new-privileges`. The agent
+continues to run as its configured non-root user. Runtime inspection, rather
+than the presence of keys in a create request, establishes these settings.
+
+Ownership initialization, credential-directory preparation, report-only sealing,
+and firewall installation are trusted control-plane setup operations. They use
+bounded root execs with temporary privileges, absolute trusted executables, and
+an environment rebuilt from a fresh inspection with inherited values cleared.
+Setup executes image-owned tools and fixed control-plane commands, never checkout
+programs. Agent commands never receive these exec options. Setup failures remain explicit;
+an unavailable or failed restricted remote firewall prevents execution even when
+the control plane runs in development. Explicit subscription and direct-outbound
+network intents retain their existing behavior.
+
 `Containers::Provision` owns the normal agent-run container lifecycle. It:
 
 - validates backend compatibility before provisioning,

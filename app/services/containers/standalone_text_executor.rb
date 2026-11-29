@@ -311,13 +311,9 @@ module Containers
       NetworkPolicy.ensure_network!(network: NetworkPolicy::INFRA_NETWORK_NAME, backend: Containers.backend, **backend_deadline)
       @container = Containers.backend.create_container(container_config, **backend_deadline)
       Containers.backend.start_container(@container, **backend_deadline)
-      result = Containers.backend.exec_in_container(@container,
-        [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ],
-        user: "root", **backend_deadline)
-      status = Array(result).last
-      raise AgentHarness::Error, "Isolated text home preparation exit status unavailable" if status.nil?
-      raise AgentHarness::ConfigurationError, "Unable to prepare isolated text home" unless status == 0
-
+      result = Containers::ExecTrustedSetup.call(container: @container,
+        command: [ "sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ],
+        backend: Containers.backend, timeout: [ 30, backend_deadline.fetch(:deadline, 30) ].min)
       owner = Array(Array(result).first).join.match(/\A(\d+):(\d+)\s*\z/)
       raise AgentHarness::Error, "Isolated text home ownership unavailable" unless owner
 
@@ -466,9 +462,10 @@ module Containers
     def container_config
       {
         "Image" => DEFAULTS[:image], "name" => "paid-text-#{account.id}-#{SecureRandom.hex(4)}",
-        "User" => "agent", "ReadonlyRootfs" => true, "CapDrop" => [ "ALL" ],
-        "SecurityOpt" => [ "no-new-privileges:true" ], "WorkingDir" => "/home/agent",
+        "User" => "agent", "WorkingDir" => "/home/agent",
         "HostConfig" => {
+          "ReadonlyRootfs" => true, "CapDrop" => [ "ALL" ],
+          "SecurityOpt" => [ "no-new-privileges:true" ],
           "Memory" => DEFAULTS[:memory_bytes], "MemorySwap" => DEFAULTS[:memory_bytes],
           "CpuPeriod" => 100_000, "CpuQuota" => DEFAULTS[:cpu_quota], "PidsLimit" => DEFAULTS[:pids_limit],
           "Tmpfs" => { "/tmp" => "exec,size=#{64 * 1024 * 1024},mode=1777", "/home/agent" => "size=#{256 * 1024 * 1024},mode=0700,uid=1000,gid=1000" },

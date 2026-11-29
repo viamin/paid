@@ -472,10 +472,14 @@ module Containers
       workspace_mount = Shellwords.escape(options[:workspace_mount])
       commands = [
         [ [ "git", "config", "--global", "--add", "safe.directory", options[:workspace_mount] ], options[:user] ],
-        [ [ "sh", "-lc", "chown -R root:agent #{workspace_mount} && chmod -R g+rX,a-w #{workspace_mount}" ], "root" ]
+        [ [ "sh", "-ec", "chown -R root:agent #{workspace_mount} && chmod -R g+rX,a-w #{workspace_mount}" ], "root" ]
       ]
       commands.each do |command, user|
-        _stdout, stderr, status = backend.exec_in_container(container, command, user:)
+        _stdout, stderr, status = if user == "root"
+          ExecTrustedSetup.call(container: container, command: command, backend: backend)
+        else
+          backend.exec_in_container(container, command, user: user)
+        end
         unless status == 0
           raise ProvisionError, "Could not seal report-only workspace: #{Array(stderr).join.strip}"
         end
@@ -2198,17 +2202,14 @@ module Containers
     def seed_opencode_database!
       return unless opencode_runner_requested?
 
-      result = backend.exec_in_container(
-        container,
-        [ "sh", "-c",
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "sh", "-ec",
           "if [ -d /opt/opencode-seed ]; then " \
           "cp -a /opt/opencode-seed/. /home/agent/.local/share/opencode/ && " \
           "chown -R agent:agent /home/agent/.local/share/opencode; " \
-          "fi" ],
-        user: "root"
+          "fi" ]
       )
-      exit_code = result.is_a?(Array) ? result[2].to_i : 0
-      raise Docker::Error::DockerError, "opencode database seed exited with #{exit_code}" unless exit_code == 0
 
       log_system("container.opencode_database_seeded")
     rescue Docker::Error::DockerError => e
@@ -2244,17 +2245,14 @@ module Containers
     def seed_kilo_database!
       return unless kilocode_runner_requested?
 
-      result = backend.exec_in_container(
-        container,
-        [ "sh", "-c",
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "sh", "-ec",
           "if [ -d /opt/kilo-seed ]; then " \
           "cp -a /opt/kilo-seed/. /home/agent/.local/share/kilo/ && " \
           "chown -R agent:agent /home/agent/.local/share/kilo; " \
-          "fi" ],
-        user: "root"
+          "fi" ]
       )
-      exit_code = result.is_a?(Array) ? result[2].to_i : 0
-      raise Docker::Error::DockerError, "kilo database seed exited with #{exit_code}" unless exit_code == 0
 
       log_system("container.kilo_database_seeded")
     rescue Docker::Error::DockerError => e
@@ -2446,7 +2444,7 @@ module Containers
         "cp #{Shellwords.escape("#{staging_path}/#{filename}")} #{Shellwords.escape("#{target_path}/#{filename}")} 2>/dev/null"
       end
 
-      backend.exec_in_container(container, [ "chown", "-R", "agent:agent", target_path ], user: "root")
+      ExecTrustedSetup.call(container: container, command: [ "chown", "-R", "agent:agent", target_path ], backend: backend)
       backend.exec_in_container(container, [ "sh", "-c", "#{copy_commands.join('; ')}; true" ], user: "agent")
       log_system(success_log_key, **auth_source_log_payload(auth_source))
       true
@@ -2458,7 +2456,7 @@ module Containers
     def seed_local_credentials!(source_path:, target_path:, files:, success_log_key:, failure_log_key:, auth_source: nil)
       return false if source_path.blank?
 
-      backend.exec_in_container(container, [ "chown", "-R", "agent:agent", target_path ], user: "root")
+      ExecTrustedSetup.call(container: container, command: [ "chown", "-R", "agent:agent", target_path ], backend: backend)
 
       write_commands = []
       files.each do |filename|
@@ -2521,7 +2519,7 @@ module Containers
       recursive_script = dirs.map { |d| "chown -R agent:agent #{Shellwords.escape(d)}" }.join("; ")
       script = "#{recursive_script}; chown agent:agent /home/agent/.codex"
 
-      backend.exec_in_container(container, [ "sh", "-c", script ], user: "root")
+      ExecTrustedSetup.call(container: container, command: [ "sh", "-ec", script ], backend: backend)
       log_system("container.ownership_batch_fixed", dirs_count: dirs.size + 1)
     rescue Docker::Error::DockerError => e
       log_system("container.ownership_batch_failed", error: e.message)
@@ -2552,10 +2550,9 @@ module Containers
     # Docker bind mounts inherit host ownership which may not match the container
     # user. Running chown as root inside the container fixes this portably.
     def fix_workspace_ownership!
-      backend.exec_in_container(
-        container,
-        [ "chown", "-R", "agent:agent", options[:workspace_mount] ],
-        user: "root"
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "chown", "-R", "agent:agent", options[:workspace_mount] ]
       )
     rescue Docker::Error::DockerError => e
       log_system("container.workspace_chown_failed", error: e.message)
@@ -2565,10 +2562,9 @@ module Containers
     # write to it. Tmpfs mounts are created as root-owned; tools like Codex CLI,
     # npm, and others expect to cache data here.
     def fix_cache_tmpfs_ownership!
-      backend.exec_in_container(
-        container,
-        [ "chown", "-R", "agent:agent", "/home/agent/.cache" ],
-        user: "root"
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "chown", "-R", "agent:agent", "/home/agent/.cache" ]
       )
     rescue Docker::Error::DockerError => e
       log_system("container.cache_chown_failed", error: e.message)
@@ -2579,10 +2575,9 @@ module Containers
     # Only chown the directory entry itself so host-backed auth/config file
     # binds keep their original ownership.
     def fix_codex_tmpfs_ownership!
-      backend.exec_in_container(
-        container,
-        [ "chown", "agent:agent", "/home/agent/.codex" ],
-        user: "root"
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "chown", "agent:agent", "/home/agent/.codex" ]
       )
     rescue Docker::Error::DockerError => e
       log_system("container.codex_chown_failed", error: e.message)
@@ -2660,10 +2655,9 @@ module Containers
     #   (e.g. ".config/opencode" → "config_opencode", ".local/share/opencode" → "local_share_opencode").
     def fix_tmpfs_ownership!(subdir, log_key: nil)
       log_key ||= subdir.delete_prefix(".").tr("/", "_")
-      backend.exec_in_container(
-        container,
-        [ "chown", "-R", "agent:agent", "/home/agent/#{subdir}" ],
-        user: "root"
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "chown", "-R", "agent:agent", "/home/agent/#{subdir}" ]
       )
     rescue Docker::Error::DockerError => e
       log_system("container.#{log_key}_chown_failed", error: e.message)
@@ -2940,10 +2934,6 @@ module Containers
         "Image" => options[:image],
         "name" => container_name,
         "User" => options[:user],
-        "ReadonlyRootfs" => true,
-        "CapDrop" => [ "ALL" ],
-        "CapAdd" => [ "NET_RAW" ],
-        "SecurityOpt" => [ "no-new-privileges:true" ],
         "HostConfig" => host_config,
         "Env" => environment_variables,
         "WorkingDir" => options[:workspace_mount],
@@ -3083,6 +3073,10 @@ module Containers
       tmpfs["/home/agent/.copilot"] = "size=#{64 * 1024 * 1024},mode=0700"
 
       {
+        "ReadonlyRootfs" => true,
+        "CapDrop" => [ "ALL" ],
+        "CapAdd" => [ "NET_RAW" ],
+        "SecurityOpt" => [ "no-new-privileges:true" ],
         "Memory" => options[:memory_bytes],
         # MemorySwap == Memory disables swap. Containers exceeding the memory
         # limit are OOM-killed immediately rather than swapping to disk.
@@ -5345,9 +5339,9 @@ module Containers
       # Firewall rules are defense-in-depth — they restrict outbound traffic
       # but the container is already on a restricted Docker network. Raising
       # in dev/test/CI would block local development on hosts without iptables
-      # (e.g., macOS Docker Desktop, some CI runners). Production always
-      # raises: a firewall gap on a live deployment is a security incident.
-      raise ProvisionError, "Firewall setup failed: #{e.message}" if Rails.env.production?
+      # (e.g., macOS Docker Desktop, some CI runners). Remote backends and
+      # production always fail closed.
+      raise ProvisionError, "Firewall setup failed: #{e.message}" if Rails.env.production? || backend.remote?
     end
 
     def fetch_exit_code
