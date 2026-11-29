@@ -52,6 +52,81 @@ RSpec.describe Tools::TriggerAgentRun do
       expect(run.agent_type).to be_present
     end
 
+    # @spec CHAT-API-020
+    it "attaches the selected pull request to a confirmed review run" do
+      pull_request = create(:issue, project: project, is_pull_request: true)
+
+      result = tool.call(project_id: project.id, issue_id: pull_request.id, goal: "review", confirmed: true)
+
+      expect(AgentRun.find(result.fetch(:id))).to have_attributes(
+        issue: pull_request, source_pull_request_number: pull_request.github_number,
+        goal: "review", status: "queued", initiating_user: user
+      )
+      expect(ProcessRunQueueJob).to have_been_enqueued
+    end
+
+    # @spec CHAT-API-020
+    it "rejects review requests for ordinary issues before activating them" do
+      project.update!(label_integration_mode: "ignored")
+      activation = issue.paid_activation_state
+
+      expect {
+        expect {
+          tool.call(project_id: project.id, issue_id: issue.id, goal: "review", confirmed: true)
+        }.to raise_error(ArgumentError, "Select an existing pull request for review.")
+      }.not_to change(AgentRun, :count)
+      expect(issue.reload.paid_activation_state).to eq(activation)
+    end
+
+    # @spec CHAT-API-020
+    it "rejects review requests with only a custom prompt" do
+      expect {
+        expect {
+          tool.call(project_id: project.id, goal: "review", custom_prompt: "Review this code", confirmed: true)
+        }.to raise_error(ArgumentError, "Select an existing pull request for review.")
+      }.not_to change(AgentRun, :count)
+    end
+
+    # @spec CHAT-API-020
+    it "reports an active review attached only by pull request number" do
+      pull_request = create(:issue, project: project, is_pull_request: true)
+      create(:agent_run, project: project, goal: "review", source_pull_request_number: pull_request.github_number, status: "queued")
+
+      expect {
+        expect {
+          tool.call(project_id: project.id, issue_id: pull_request.id, goal: "review", confirmed: true)
+        }.to raise_error(ArgumentError, "An agent run is already queued or in progress for this issue")
+      }.not_to change(AgentRun, :count)
+    end
+
+    [ :issue, :source_pull_request_number ].each do |identity|
+      # @spec CHAT-API-020
+      it "rejects a review while a coding run holds the PR by #{identity}" do
+        project.update!(label_integration_mode: "ignored")
+        pull_request = create(:issue, project: project, is_pull_request: true)
+        attributes = identity == :issue ? { issue: pull_request } : { source_pull_request_number: pull_request.github_number }
+        create(:agent_run, project: project, goal: "create_pr", status: "queued", **attributes)
+        activation = pull_request.paid_activation_state
+
+        expect {
+          expect {
+            tool.call(project_id: project.id, issue_id: pull_request.id, goal: "review", confirmed: true)
+          }.to raise_error(ArgumentError, "An agent run is already queued or in progress for this issue")
+        }.not_to change(AgentRun, :count)
+        expect(pull_request.reload.paid_activation_state).to eq(activation)
+      end
+    end
+
+    # @spec CHAT-API-020
+    it "allows a review after the PR coding run has completed" do
+      pull_request = create(:issue, project: project, is_pull_request: true)
+      create(:agent_run, :completed, project: project, source_pull_request_number: pull_request.github_number)
+
+      result = tool.call(project_id: project.id, issue_id: pull_request.id, goal: "review", confirmed: true)
+
+      expect(AgentRun.find(result.fetch(:id))).to have_attributes(goal: "review", status: "queued")
+    end
+
     it "creates a scoped continuation grant and returns the effective-policy notice" do # @spec AUTOMATION-PHASES-005 @spec AUTOMATION-PHASES-010
       FeatureFlags.enable!(:automation_phases, project:)
       project.update!(Automation::PhaseSettings::SETTINGS_KEY => {
