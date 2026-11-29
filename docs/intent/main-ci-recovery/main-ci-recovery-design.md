@@ -47,6 +47,10 @@ recorded result head, after complete current-head verification and the existing
 review/authorization gates. It is not a label-based bypass. Recovery is prioritized
 using existing coding priority and capacity, without changing account fairness.
 
+Reconciliation rechecks active opt-in after locking and reloading the project,
+before provider calls or state changes. Stale queued work cannot bypass an owner
+disabling recovery.
+
 Dispatch refreshes persisted policy before claiming a repair or infrastructure
 retry and requires recovery to remain enabled. The same policy snapshot supplies
 the required workflows in the repair prompt and metadata.

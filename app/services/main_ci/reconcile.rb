@@ -18,6 +18,8 @@ module MainCi
     def call
       state = nil
       @project.with_lock do
+        return unless @project.active? && Policy.new(@project).enabled?
+
         snapshot = Snapshot.new(project: @project, client: @client)
         failures = snapshot.failures
         if failures.empty? && !snapshot.green?

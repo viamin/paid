@@ -63,6 +63,15 @@ RSpec.describe MainCi::Reconcile do
     expect(MainCiState.find_by(project: project)).to be_nil
   end
 
+  # @spec MAIN-CI-007
+  it "does no provider work when the owner disables recovery after the project was loaded" do
+    held_project = project
+    Project.find(project.id).update!(review_settings: {})
+    expect(client).not_to receive(:default_branch_head)
+
+    expect { described_class.call(project: held_project, client: client) }.not_to change(MainCiState, :count)
+  end
+
   # @spec MAIN-CI-002 MAIN-CI-003 MAIN-CI-004 MAIN-CI-005 MAIN-CI-006
   it "rehearses failure, deduplicated repair, narrow PR admission and full-main recovery" do
     stub_const("ENV", ENV.to_h.merge("PAID_EXECUTOR_REVISION" => "e" * 40))
