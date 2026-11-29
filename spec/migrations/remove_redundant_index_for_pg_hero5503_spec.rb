@@ -11,6 +11,20 @@ RSpec.describe RemoveRedundantIndexForPgHero5503 do
   let(:removed_name) { "idx_on_coordination_experiment_id_73eaaefa30" }
   let(:covering_name) { "idx_coordination_experiment_assignments_unique" }
 
+  before do
+    connection.add_index :coordination_experiment_assignments,
+      :coordination_experiment_id,
+      name: removed_name,
+      algorithm: :concurrently
+  end
+
+  after do
+    connection.remove_index :coordination_experiment_assignments,
+      name: removed_name,
+      algorithm: :concurrently,
+      if_exists: true
+  end
+
   def indexes
     connection.indexes(:coordination_experiment_assignments).to_h { |index| [ index.name, index ] }
   end
@@ -30,7 +44,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5503 do
     expect(connection.select_value("SELECT COUNT(*) FROM coordination_experiment_assignments")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
