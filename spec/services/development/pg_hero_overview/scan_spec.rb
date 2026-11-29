@@ -14,13 +14,13 @@ RSpec.describe Development::PgHeroOverview::Scan do
   let(:remote) { [] }
   let(:now) { Time.utc(2026, 11, 21, 12) }
 
-  def scanner(findings: [], coverage: nil, collector: nil, target_project: project, target_client: client, dry_run: false, scan_time: now)
+  def scanner(findings: [], coverage: nil, collector: nil, target_project: project, target_client: client, dry_run: false, scan_time: -> { now })
     resolved_collector = collector || -> do
       Development::PgHeroOverview::Collect::Result.new(findings: findings, coverage: coverage || complete_coverage)
     end
     described_class.new(project: target_project, client: target_client, environment: "development",
       database: database, collector: resolved_collector, dry_run: dry_run,
-      dashboard_base_url: "http://localhost:3000", now: -> { scan_time })
+      dashboard_base_url: "http://localhost:3000", now: scan_time)
   end
 
   def structural_finding(key: "invalid_index/public/idx_broken")
@@ -180,11 +180,12 @@ RSpec.describe Development::PgHeroOverview::Scan do
 
   # @spec RAILS-CONTROL-PLANE-028
   it "resets persistence counters after a long observation gap" do
-    scan = scanner(findings: [ transient_finding ])
+    observed_at = now
+    scan = scanner(findings: [ transient_finding ], scan_time: -> { observed_at })
     scan.call
 
-    later = scanner(findings: [ transient_finding ], scan_time: now + PgHeroOverviewFinding::STALE_AFTER + 1.day)
-    expect(later.call.created).to eq(0)
+    observed_at += PgHeroOverviewFinding::STALE_AFTER + 1.day
+    expect(scan.call.created).to eq(0)
   end
 
   # @spec RAILS-CONTROL-PLANE-027 RAILS-CONTROL-PLANE-029
