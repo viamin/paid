@@ -2104,6 +2104,8 @@ module Containers
     end
 
     def with_subscription_managed_auth_lock(runner_key:, runner_credential:, lockfile:, skipped_event:)
+      # $! can belong to a caller's rescue rather than this operation.
+      primary_error = nil
       lock_timeout = subscription_auth_lock_timeout
       lease_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
@@ -2124,15 +2126,20 @@ module Containers
             metadata: { lockfile: lockfile })
           begin
             yield
+          rescue Exception => error
+            primary_error = error
+            raise
           ensure
-            execution_error = $!
             begin
               harvest_managed_subscription_credential!(runner_key)
             rescue StandardError => harvest_error
-              raise unless execution_error
+              unless primary_error
+                primary_error = harvest_error
+                raise
+              end
 
               log_system("container.#{runner_key}_managed_harvest_failed",
-                error_class: harvest_error.class.name, execution_error_class: execution_error.class.name)
+                error_class: harvest_error.class.name, execution_error_class: primary_error.class.name)
             end
           end
         else
@@ -2154,6 +2161,9 @@ module Containers
           log_system("container.#{runner_key}_auth_lock.released", lockfile: lockfile)
         end
       end
+    rescue Exception => error
+      primary_error ||= error
+      raise primary_error, cause: primary_error.cause
     end
 
     def record_codex_lease_attempt!(state:, started_at:, auth_source: :host_forwarded,

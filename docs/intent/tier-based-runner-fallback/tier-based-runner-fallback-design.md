@@ -20,7 +20,9 @@ run to a tier and resolves the concrete model per runner attempt.
 An explicitly selected runner can be pinned for a controlled run using
 `external_metadata.runner_selection_mode = "selected_only"`. This requires a
 saved runner and disables queue rerouting, execution fallback, and rate-limit
-fallback for that run. Provisioning evaluates only that runner and excludes
+fallback for that run, including associated text assessments. Explicit text
+runner overrides must match the saved runner; a missing selected runner fails
+before credential materialization. Provisioning evaluates only that runner and excludes
 unrelated subscription credentials. Runs without this marker retain existing
 fallback behavior. Remote subscription eligibility still applies.
 

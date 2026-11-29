@@ -301,6 +301,8 @@ restrictions and mTLS are both required; neither makes a stolen client key harml
 6. Test retry behavior: explicit placement and selected-only routing should persist.
    The retry form allows an intentional host/runner change and clearing the pin.
    A missing selected runner must fail clearly, without selecting a default.
+   Verify the pin also applies to text assessments; configured fallbacks and
+   explicit overrides must not change a selected-only run’s runner.
 7. Test OpenAI Codex CLI subscription authentication separately **only after its
    remote credential refresh/rotation acceptance gate passes**. That gate remains
    disabled today. Do not override it to run this experiment. Verify exclusive
@@ -323,7 +325,12 @@ required 292 seconds. New source-closure commands allow 420 seconds for the
 primary within a 480-second shared request budget and a 540-second activity
 deadline. Keep the tested agent-harness correction pinned until a containing
 release is adopted: it makes OpenCode honor text-only requests and avoids an
-extra title-generation call. Exit code 0 without valid assessment text still
+extra title-generation call. The reviewed compatibility pin is
+`5d17cb49f4e4a44d5dfeaec74d040b333b9aadfb` (harness 0.46.3, OpenCode 1.19.5).
+Text requests use a fresh private agent and enforced inline configuration, ignore
+project configuration, and reject session/attach/command flags. Supply custom
+provider definitions through runtime metadata. Prompts are positional arguments,
+including text beginning with a dash. Exit code 0 without valid assessment text still
 fails the gate. Preserve pushed work and use normal bounded recovery rather than
 resetting counters or rerunning coding blindly.
 
@@ -374,3 +381,8 @@ multi-customer isolation.
 - At trial end drain runs, verify cleanup, remove unused tailnet grants/devices,
   revoke keys, and delete unwanted servers, disks, snapshots, and billable IPs.
   Confirm billing has stopped. Retain sanitized measurements and encrypted backups.
+
+Setup private keys appear once and are excluded from Turbo history snapshots.
+After leaving the key page, generate replacement material rather than relying on
+browser Back. Managed-auth cleanup preserves execution failures and cancellation;
+when execution succeeds, a credential-harvest failure must still fail visibly.

@@ -5,7 +5,10 @@
 
 - [x] **RUNNER-FALLBACK-016** — When a run explicitly requests selected-only
   routing, the system SHALL require a saved runner, retain that runner when
-  unavailable, and disable execution and rate-limit fallbacks. Provisioning
+  unavailable, and disable execution and rate-limit fallbacks, including
+  run-associated text assessments. Explicit text-runner overrides SHALL match
+  the saved runner; a missing selected runner SHALL fail before materializing
+  any credential or executor. Provisioning
   SHALL consider only that runner and SHALL exclude subscription credentials
   for unselected runners or API-key selections. Remote subscription safety
   checks SHALL remain enforced. Runs without this selection SHALL preserve
@@ -17,7 +20,7 @@
   replacement runner rather than resolving a default.
   *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
   `spec/temporal/activities/run_agent_activity_spec.rb`,
-  `spec/services/containers/provision_spec.rb`.
+  `spec/services/containers/provision_spec.rb`, `spec/services/llm/request_spec.rb`.
 
 - [x] **RUNNER-FALLBACK-001** — When a run has a requested model tier, the
   system SHALL treat that tier as the fallback compatibility contract and SHALL

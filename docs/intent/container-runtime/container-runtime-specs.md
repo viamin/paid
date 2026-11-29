@@ -13,6 +13,7 @@
   SHALL reuse one runtime per source and host within the same account.
   A differing runtime configuration SHALL fail explicitly until drained and
   recreated. Source deletion SHALL be rejected while runtimes reference it.
+  Account teardown SHALL remove runtime children before their configured sources.
   *Tests:* `spec/services/containers/service_provisioner_spec.rb`,
   `spec/models/service_container_spec.rb`, `spec/requests/service_containers_spec.rb`.
 
@@ -715,7 +716,9 @@
   originating helper controls, target that feedback on redirect, and expose
   success as a status and failure as an alert without rendering external text
   as HTML. One-time server private keys SHALL remain limited to their immediate
-  response with cache prevention. Browser submissions SHALL display that response
+  response with cache prevention, including exclusion from Turbo history snapshots.
+  Browser Back restoration SHALL NOT redisplay the private key.
+  Browser submissions SHALL display that response
   rather than discard it through a redirect-only Turbo submission.
   Every editable setup input SHALL have an associated label. Docker hosts SHALL be
   discoverable through Operations on desktop and mobile. Setup and inventory

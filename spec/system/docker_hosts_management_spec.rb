@@ -94,6 +94,10 @@ RSpec.describe "Docker host management", system_driver: :rack_test, type: :syste
 
     expect(page).to have_content("One-time server private key")
     expect(page).to have_content("Copy the private key now")
+    click_link "Back to host"
+    expect(page).to have_current_path(docker_host_path(docker_host))
+    page.go_back
+    expect(page.has_no_css?("#generated-server-private-key")).to be(true)
     visit setup_docker_host_path(docker_host)
     expect(page).not_to have_content("One-time server private key")
   end

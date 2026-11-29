@@ -237,3 +237,35 @@ The operating code includes reviewed revisions `ae40fbda3` and `c87e759dc` plus
 the immutable harness correction above. This completes the first remote GLM
 agent-to-PR test in the development control plane. It is not a production
 deployment or a completed provider comparison.
+
+## Follow-up code review
+
+The review corrected five reproduced defects:
+
+- Ambient OpenCode configuration and session flags could bypass tool-free text
+  execution. Fresh private agents, enforced inline configuration, rejected session
+  flags, and positional prompt delimiters close those paths.
+- Selected-only text assessments could materialize a fallback or explicit override.
+  The request boundary now requires the saved runner before resolving credentials.
+- Browser Back restored the one-time server private key from Turbo history. Its
+  section is now temporary; a browser regression verifies it disappears.
+- Managed-auth harvest used a caller's rescued exception as execution state, and
+  cleanup diagnostics could replace the real failure. Explicit operation state
+  preserves execution/cancellation errors and exposes harvest failure after success.
+- Account service teardown encountered the configured source before its dependent
+  runtime. Runtime children are now destroyed first; direct source deletion remains
+  restricted.
+
+The harness fix is upstream draft #585 at `9f46d52`, backported to immutable
+`5d17cb49f4e4a44d5dfeaec74d040b333b9aadfb`. It retains harness 0.46.3 and
+OpenCode 1.19.5 in Paid. The compatibility suite passed **3,002 examples** and
+Standard, including real pinned-CLI loopback tests with conflicting project, global
+JSONC, and inline configuration. Current-main harness 0.46.9/OpenCode 1.19.6 also
+passed **3,002 examples**. Paid browser/request/navigation checks passed **24
+examples**. Each defect had a failing regression before its correction.
+
+These are isolated devcontainer checks, not a new live GLM acceptance run. The
+completed run above used the previous harness pin. Active workers were not
+restarted during this review. A managed security scan rejected the linked worktree
+before starting; security conclusions here come from direct source and regression
+review. Full network, subscription, and provider-comparison gates remain open.

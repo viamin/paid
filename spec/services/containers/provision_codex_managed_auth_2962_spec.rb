@@ -407,6 +407,55 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
   describe "per-credential lease serialization (AC3)" do
     let(:credential) { create_codex_credential(token: valid_codex_auth) }
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "does not mistake a caller's rescued error for a failed execution" do
+      svc = lease_service
+      reset_lockfile(svc)
+      allow(svc).to receive(:harvest_codex_managed_credential!).and_raise(IOError, "harvest unavailable")
+
+      begin
+        raise ArgumentError, "caller recovered"
+      rescue ArgumentError
+        expect do
+          svc.send(:with_codex_managed_auth_lock) { :ran }
+        end.to raise_error(IOError, "harvest unavailable")
+      end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "preserves cancellation when harvest also raises" do
+      svc = lease_service
+      reset_lockfile(svc)
+      allow(svc).to receive(:harvest_codex_managed_credential!).and_raise(IOError, "harvest unavailable")
+
+      expect do
+        svc.send(:with_codex_managed_auth_lock) { raise Interrupt, "execution interrupted" }
+      end.to raise_error(Interrupt, "execution interrupted")
+      expect(svc).to have_received(:harvest_codex_managed_credential!).once
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "preserves the execution failure when cleanup diagnostics cannot be recorded" do
+      svc = lease_service
+      reset_lockfile(svc)
+      executing = false
+      allow(svc).to receive(:log_system).and_wrap_original do |original, *args, **kwargs|
+        raise ActiveRecord::ConnectionNotEstablished, "diagnostics unavailable" if executing
+
+        original.call(*args, **kwargs)
+      end
+      allow(svc).to receive(:harvest_codex_managed_credential!).and_raise(IOError, "harvest unavailable")
+
+      expect do
+        svc.send(:with_codex_managed_auth_lock) do
+          executing = true
+          raise Containers::Provision::TimeoutError, "execution timed out"
+        end
+      end.to raise_error(Containers::Provision::TimeoutError, "execution timed out") do |error|
+        expect(error.cause).to be_nil
+      end
+    end
+
     it "preserves the execution error when lease cleanup also fails" do
       svc = lease_service
       reset_lockfile(svc)

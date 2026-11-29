@@ -99,6 +99,8 @@ module Llm
 
     # @spec LLM-ROUTING-008 PARTIAL-CLOSEOUT-049 RUNNER-USAGE-001 RUNNER-USAGE-002
     def self.fallback_runner_identifiers_for(agent_run)
+      return [] if agent_run.selected_runner_only?
+
       owner = agent_run.project.effective_owner
       settings = owner&.settings
       return [] unless settings&.fallback_enabled?

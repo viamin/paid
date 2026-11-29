@@ -93,7 +93,7 @@ gem "aws-sdk-s3", require: false
 # correction (viamin/agent-harness#563).
 # Temporary text-only OpenCode correction; remove the ref after viamin/agent-harness#585 releases.
 gem "agent-harness", "0.46.3", git: "https://github.com/viamin/agent-harness.git",
-  ref: "bae4f87b55b277791288c14ef96ea30293a238b8"
+  ref: "5d17cb49f4e4a44d5dfeaec74d040b333b9aadfb"
 
 
 # Runtime model registry for canonical model metadata, pricing, and capabilities.

@@ -71,6 +71,17 @@ RSpec.describe ServiceContainer do
       expect(source.destroy).to be(false)
       expect(source.errors[:base]).to be_present
     end
+
+    # @spec CONTAINER-RUNTIME-058
+    it "removes dependent runtimes before configured services during account collection teardown" do
+      source = create(:service_container)
+      runtime = create(:service_container, account: source.account,
+        source_service_container_id: source.id, runtime_host: "remote")
+
+      source.account.service_containers.destroy_all
+
+      expect(described_class.where(id: [ source.id, runtime.id ])).to be_empty
+    end
   end
 
   describe "associations" do

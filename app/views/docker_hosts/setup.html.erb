@@ -262,7 +262,7 @@
       <% end %>
 
       <% if @generated_server_private_key_pem.present? %>
-        <section class="rounded-3xl border border-amber-200 bg-amber-50 p-6 shadow-sm">
+        <section data-turbo-temporary class="rounded-3xl border border-amber-200 bg-amber-50 p-6 shadow-sm">
           <h2 class="text-xl font-semibold text-gray-900">One-time server private key</h2>
           <p class="mt-2 text-sm text-gray-700">Copy this key now and install it on the remote daemon host. Paid will not show it again on later visits; regenerate the server material if you lose it.</p>
           <label for="generated-server-private-key" class="mt-4 block text-sm font-medium text-gray-900">Server private key (copy now)</label>

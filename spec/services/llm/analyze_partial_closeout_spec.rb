@@ -36,6 +36,18 @@ RSpec.describe Llm::AnalyzePartialCloseout do
   end
 
   describe ".call" do
+    # @spec RUNNER-FALLBACK-016 LLM-ROUTING-008
+    it "excludes configured audit fallbacks when the run is selected-only" do
+      fallback = create(:runner, user: project.effective_owner, runner_key: "gemini")
+      project.effective_owner.settings.update!(fallback_enabled: true,
+        issue_analysis_fallback_runners: [ "gemini" ])
+      expect(described_class.fallback_runner_identifiers_for(agent_run)).to include(fallback.routing_key)
+
+      agent_run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+
+      expect(described_class.fallback_runner_identifiers_for(agent_run)).to eq([])
+    end
+
     # @spec PARTIAL-CLOSEOUT-044
     it "accepts a slow primary assessment within the explicit shared budget" do
       allow(provider).to receive(:send_message) do |timeout:, **|

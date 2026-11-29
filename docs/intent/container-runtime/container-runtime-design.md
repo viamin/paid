@@ -135,6 +135,8 @@ paths. They require HTTP 200 within a bounded request rather than testing the
 UI root or accepting a login redirect. Network creation is repeatable and still
 rejects an incompatible existing network. Operations links expose the host
 inventory on desktop and mobile; setup controls have associated labels.
+One-time server keys are excluded from Turbo history snapshots so browser Back
+cannot redisplay them after leaving the response.
 
 ### Service-container orchestration
 
@@ -175,6 +177,8 @@ the actual runtime IDs for database isolation and cleanup. Declarations and
 environment keys retain the configured service name. Configuration changes
 require draining and recreating a differing runtime, rather than silently
 replacing its stateful container.
+Account teardown removes runtime children before configured services so the
+source-deletion restriction does not block deleting the whole account.
 
 Reconciliation treats a container image mismatch or an old PostgreSQL default
 as observable configuration drift, not permission to replace a stateful
