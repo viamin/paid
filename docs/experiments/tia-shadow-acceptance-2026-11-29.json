@@ -136,5 +136,65 @@
     "scope_limitation": "per-file conservative guard may run full scope for a method-only edit in a constant-defining file",
     "literal_path_example": 1,
     "literal_path_failures": 0
+  },
+  "collector_profiling": {
+    "tested_revision": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+    "environment": "same private 2 CPU / 3 GiB acceptance container and existing dedicated database",
+    "scope": "spec/services/containers/git_operations_spec.rb",
+    "seed": 40147,
+    "examples_per_run": 168,
+    "failures_per_run": 0,
+    "supervisor_exits": [
+      0,
+      0,
+      0
+    ],
+    "native": {
+      "measurements": {
+        "peek_result": {
+          "calls": 419,
+          "seconds": 9.316708130470943
+        },
+        "yaml_dump": {
+          "calls": 4,
+          "seconds": 0.11953152602654882
+        },
+        "execution_detector": {
+          "calls": 251,
+          "seconds": 3.721010422013933
+        }
+      },
+      "first_snapshot": {
+        "total_files": 4586,
+        "project_files": 423
+      },
+      "instrumented_wall_seconds": 82.92328879600973,
+      "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+      "collector": "CoverageStrategy"
+    },
+    "prefilter_diagnostic": {
+      "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+      "environment": "isolated paid-tia-recovery-check devcontainer; existing paid_tia_shadow_d58 database",
+      "examples": 168,
+      "failures": 0,
+      "seed": 40147,
+      "supervisor_exit": 0,
+      "exact_detector_parity": true,
+      "detector_calls": 251,
+      "original_detector_seconds": 4.79723901397665,
+      "prefiltered_detector_seconds": 2.4722077879705466,
+      "detector_reduction_percent": 48.466028464126474,
+      "snapshot_seconds": 13.604345802013995,
+      "conclusion": "Prefiltering reduces detector cost but leaves global coverage snapshots expensive. Diagnostic executes both implementations; overall run duration is not an optimized-runtime comparison. No production implementation or CI speedup claim."
+    },
+    "line_events_experiment": {
+      "rspec_seconds": 72.39,
+      "native_rspec_seconds": 75.25,
+      "coverage_running_at_finalize": true,
+      "missing_native_dependencies": 0,
+      "extra_dependency_occurrences": 2017,
+      "status": "not adopted; single sequential slice provides no convincing speedup and does not establish whole-suite dependency safety"
+    },
+    "interpretation": "Global snapshots dominate the measured collector suboperations; YAML output is negligible. Prefiltering nearly halves detector time but does not address global snapshot cost. Both experiments are private hooks; production source and dependency pin are unchanged. Host contention and boot differences prevent a CI speedup claim."
   }
 }
