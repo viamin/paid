@@ -139,3 +139,13 @@
   `spec/services/quality_metrics/trend_analysis_spec.rb`,
   `spec/services/prompt_evolution/sample_runs_spec.rb`.
   *Code:* `RemoveRedundantQualityMetricIndexes`.
+
+- [x] **POSTGRESQL-PERSISTENCE-029** — Removing the redundant
+  `index_knowledge_chunks_on_project_id` and
+  `index_knowledge_chunks_on_project_id_and_status` prefixes SHALL preserve the
+  retained `idx_knowledge_chunks_project_status_artifact_sequence` compound
+  index, every other `knowledge_chunks` index, chunk rows, and foreign keys.
+  Removal and rollback SHALL use concurrent index operations, and rollback
+  SHALL restore both original index definitions exactly.
+  *Tests:* `spec/migrations/remove_redundant_knowledge_chunk_indexes_spec.rb`.
+  *Code:* `RemoveRedundantKnowledgeChunkIndexes`.
