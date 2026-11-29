@@ -133,4 +133,4 @@
   redundant non-unique index, it SHALL preserve the verified covering index
   and application rows, use concurrent index operations, and recreate the
   original index definition on rollback.
-  *Tests:* Duplicate-index repair migration specs carrying this ID.
+  *Tests:* `spec/migrations/remove_redundant_index_for_pg_hero5435_spec.rb`.
