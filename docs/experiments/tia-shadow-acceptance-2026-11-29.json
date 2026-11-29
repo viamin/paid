@@ -75,5 +75,21 @@
     "main-CI recovery enablement and rehearsal before selective promotion"
   ],
   "executed_ci_savings_seconds": null,
-  "selective_execution_enabled": false
+  "selective_execution_enabled": false,
+  "source_inspection_regression": {
+    "base_revision": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+    "environment": "named policy/test overlays in the isolated devcontainer; private Git fixtures, no application database",
+    "seed": 25708,
+    "red_examples": 1,
+    "red_failures": 1,
+    "helper_examples": 26,
+    "helper_failures": 0,
+    "raw_prediction_omits_guard": true,
+    "effective_selection_detects_injected_failure": true,
+    "added_scope": "script/CLI tests and nine known cross-file source contracts",
+    "repository_inventory_audit_complete": false,
+    "coverage": "five real RSpec/SimpleCov collections; raw prediction omits a source-only MCP guard; effective policy retains it and executes the failing guard",
+    "policy_sha256": "7e8ad910445093871d601ef792dcdc06865a1e9a5d624222d3ca699136154281",
+    "ci_savings_verified": false
+  }
 }

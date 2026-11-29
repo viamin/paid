@@ -75,6 +75,20 @@ RSpec.describe Paid::RspecImpact do
     end
   end
 
+  def add_source_inspection_guard
+    guard = "spec/mcp/tools/base_tool_no_system_access_spec.rb"
+    write(guard, <<~RUBY)
+      RSpec.describe 'source inspection' do
+        it 'rejects a system access bypass' do
+          expect(File.read('app/shared.rb')).not_to include('TenantContext.with_system_access')
+        end
+      end
+    RUBY
+    git("add", "--", guard)
+    git("commit", "-qm", "source inspection fixture")
+    guard
+  end
+
   # @spec TEST-SUITE-031 TEST-SUITE-034 TEST-SUITE-037
   it "exports five real reporter-bound shards and catches an injected context-only dependency regression" do
     source = setup_source
@@ -91,6 +105,31 @@ RSpec.describe Paid::RspecImpact do
       RbConfig.ruby, "-S", "rspec", "-I", "spec", *prediction.fetch(:spec_files), chdir: root)
     expect(status).not_to be_success
     expect(output).to include("regression", "1 example, 1 failure")
+  end
+
+  # @spec TEST-SUITE-035
+  it "retains a source-inspection guard that raw Ruby coverage cannot select" do
+    setup_source
+    guard = add_source_inspection_guard
+    source = git("rev-parse", "HEAD")
+    paths = collect_shards(source)
+    evidence = { map_paths: paths, recipe: described_class.recipe(root, source), collection_id: "41:1",
+      shard_count: 5, expected_spec_files: described_class.inventory(root, source), max_age_seconds: 600 }
+    write("app/shared.rb", "# TenantContext.with_system_access\nmodule SharedProbe; def self.value; 'original'; end; end\n")
+    git("add", "--", "app/shared.rb")
+    git("commit", "-qm", "injected source-only regression")
+    candidate = git("rev-parse", "HEAD")
+    prediction = Crystalball::CI::Prediction.call(repository: root, baseline_sha: source, candidate_sha: candidate, evidence: evidence)
+    expect(prediction.fetch(:status)).to eq("selected")
+    expect(prediction.fetch(:spec_files)).not_to include(guard)
+    policy = described_class::Policy.new(JSON.parse(File.read(File.join(root, described_class::POLICY_PATH))))
+    selected = (prediction.fetch(:spec_files) + policy.always_run(described_class.inventory(root, candidate))).uniq
+    expect(selected).to include(guard)
+
+    output, status = Open3.capture2e({ "PROBE_COVERAGE" => File.join(directory, "source-regression-coverage") },
+      RbConfig.ruby, "-S", "rspec", "-I", "spec", *selected, chdir: root)
+    expect(status).not_to be_success
+    expect(output).to include("source inspection", "1 failure")
   end
 
   # @spec TEST-SUITE-038

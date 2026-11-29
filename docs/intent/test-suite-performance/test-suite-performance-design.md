@@ -273,7 +273,12 @@ JavaScript/assets/templates, passive data/document inputs, and any unmapped,
 invalid or unsupported path. Ruby line traces do not establish dependencies for
 native code, subprocesses, external data or file-content inspection. Preserve
 an explicitly reviewed always-run inventory for structural/source-inspection
-specs; an incomplete inventory remains a rollout blocker. Mapped Ruby source
+specs; an incomplete inventory remains a rollout blocker. The policy retains
+script/CLI tests plus known cross-file guards for MCP tenant access, LLM routing,
+Temporal patches, source contracts and dashboard dispatch. A real five-shard
+fixture demonstrates a source-only regression missed by raw coverage prediction
+and detected by the effective always-run selection. This closes known gaps without
+claiming the repository-wide inventory audit is complete. Mapped Ruby source
 changes can produce a shadow proposal, while the full run checks its omissions.
 Policy fallbacks retain both the raw proposal and the effective full plan so
 reports do not misstate potential selection as an authorized reduction.
