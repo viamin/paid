@@ -73,6 +73,17 @@ schema-loaded or newer database retains enforcement without duplicate-trigger
 failures. Corrective rollback retains the current guards rather than
 restoring weaker legacy enforcement.
 
+Operational PgHero duplicate-index findings are repaired by scoped reversible
+migrations rather than catalog edits: only the redundant index named by the
+finding is dropped, concurrently and outside a DDL transaction, while the
+covering composite index, unrelated indexes and constraints, and application
+rows stay untouched; rollback recreates the removed index and the canonical
+schema dump reflects the repaired catalog. The shipped instance removes
+`idx_on_facet_confidence_evaluation_id_2126f02a77` from
+`facet_confidence_evaluation_labels`, whose `facet_confidence_evaluation_id`
+leading-column lookups are covered by the unique
+`idx_facet_confidence_evaluation_labels_case` index.
+
 Tenant isolation is enforced in PostgreSQL with helper functions driven by
 `paid.current_account_id` and `paid.bypass_tenant_rls`. The application also
 guards against unsafe runtime roles that would bypass those policies. The

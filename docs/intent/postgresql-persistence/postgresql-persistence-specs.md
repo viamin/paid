@@ -128,3 +128,15 @@
   `spec/migrations/restore_complete_tenant_policy_catalog_spec.rb`.
   *Code:* `RestoreNonrecursiveStrategyTenantPolicies`, strategy reference `fx`
   functions and triggers.
+
+## Redundant Index Repairs
+
+- [x] **POSTGRESQL-PERSISTENCE-014** — When an operational index audit
+  (PgHero) reports a duplicate single-column index whose column is the leading
+  column of a retained composite index, a scoped reversible migration SHALL
+  remove only the duplicate index, concurrently and outside a DDL transaction,
+  and SHALL preserve the covering composite index, unrelated indexes,
+  constraints, and application rows; rollback SHALL recreate the removed
+  index, and the canonical schema dump SHALL reflect the repaired catalog.
+  *Tests:* `spec/migrations/remove_redundant_facet_confidence_evaluation_label_index_spec.rb`.
+  *Code:* `RemoveRedundantFacetConfidenceEvaluationLabelIndex`.
