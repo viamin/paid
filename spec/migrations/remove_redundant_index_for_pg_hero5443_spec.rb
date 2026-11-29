@@ -10,6 +10,17 @@ RSpec.describe RemoveRedundantIndexForPgHero5443 do
   let(:migration) { described_class.new }
   let(:removed_name) { "index_agent_coordination_signals_on_target_agent_run_id" }
   let(:covering_name) { "idx_coordination_signals_target_type" }
+  let!(:redundant_index_existed) { indexes.key?(removed_name) }
+
+  before do
+    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless redundant_index_existed
+  end
+
+  after do
+    if !redundant_index_existed && indexes.key?(removed_name)
+      ActiveRecord::Migration.suppress_messages { migration.migrate(:up) }
+    end
+  end
 
   def indexes
     connection.indexes(:agent_coordination_signals).to_h { |index| [ index.name, index ] }
@@ -30,7 +41,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5443 do
     expect(connection.select_value("SELECT COUNT(*) FROM agent_coordination_signals")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
