@@ -402,6 +402,9 @@ The shadow report states an explicit decision and its supporting revisions,
 observations, gaps and rollback path. Enabling selective execution belongs to
 issue #5474 and requires this evidence plus #5473's enabled/rehearsed recovery path.
 Until then, full tests and full coverage remain required on every normal PR.
+Automatic collection and baseline publication remain disabled unless the repository
+variable `PAID_TIA_SHADOW_ENABLED` is explicitly `true`. Keep it disabled until
+issue #5472 retains the paired full-run acceptance, coverage and cost evidence.
 An owner kill switch disables prediction/collection without changing those
 requirements. Draft/ready CI policy, human holds, review requirements, merge
 permissions and infrastructure spend remain governed by their existing owners.

@@ -22,7 +22,7 @@ RSpec.describe RspecImpactWorkflow do
     expect(tests.fetch("run")).to include("bin/rspec-shard", "--format json")
     expect(tests).not_to have_key("continue-on-error")
     expect(tests.fetch("run")).not_to include("rspec-impact", "selected")
-    expect(job.fetch("env").fetch("RSPEC_IMPACT_COLLECT")).to include("github.event_name == 'push'", "refs/heads/main")
+    expect(job.fetch("env").fetch("RSPEC_IMPACT_COLLECT")).to include("github.event_name == 'push'", "refs/heads/main", "vars.PAID_TIA_SHADOW_ENABLED == 'true'")
     expect(ci.fetch("jobs").keys.grep(/impact/)).to be_empty
   end
 
@@ -65,7 +65,7 @@ RSpec.describe RspecImpactWorkflow do
     expect(report).to include("if" => "always() && !cancelled()", "continue-on-error" => true)
     expect(job.fetch("steps").first.fetch("run")).to include("exit 1")
     %w[test-shards shard-recovery].each do |name|
-      expect(ci.fetch("jobs").fetch(name).fetch("env").fetch("RSPEC_IMPACT_DISABLED")).to include("vars.PAID_TIA_DISABLED")
+      expect(ci.fetch("jobs").fetch(name).fetch("env").fetch("RSPEC_IMPACT_DISABLED")).to include("vars.PAID_TIA_DISABLED", "vars.PAID_TIA_SHADOW_ENABLED != 'true'")
     end
   end
 end
