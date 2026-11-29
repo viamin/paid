@@ -91,5 +91,50 @@
     "coverage": "five real RSpec/SimpleCov collections; raw prediction omits a source-only MCP guard; effective policy retains it and executes the failing guard",
     "policy_sha256": "7e8ad910445093871d601ef792dcdc06865a1e9a5d624222d3ca699136154281",
     "ci_savings_verified": false
+  },
+  "paired_collection_measurement": {
+    "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+    "seed": 40147,
+    "shard_index": 0,
+    "shard_count": 5,
+    "resource_limits": {
+      "cpus": 2,
+      "memory_gib": 3
+    },
+    "identical_example_ids_and_outcomes": true,
+    "examples": 6154,
+    "failures": 0,
+    "pending": 1,
+    "collected_rspec_seconds": 2229.498920216,
+    "control_rspec_seconds": 1026.1427439,
+    "difference_seconds": 1203.356176316,
+    "ratio": 2.172698616707531,
+    "extra_rspec_percent": 117.26986167075309,
+    "collection_wrapper_status": 1,
+    "control_wrapper_status": 0,
+    "collection_wrapper_failure": "Dead zombie descendants; reproduced and corrected separately in PR5899",
+    "caveats": [
+      "One sequential paired devcontainer shard, not whole CI savings",
+      "Collected first; warm state and brief concurrent focused probes differed",
+      "Full RSpec outcomes and IDs match; no trusted selection baseline published"
+    ]
+  },
+  "constant_read_regression": {
+    "base_revision": "da7c000fd032060125ea5fe90cee919491696e61",
+    "raw_selected_files": [
+      "spec/a_spec.rb"
+    ],
+    "raw_selection_passed": true,
+    "full_run_detected_failure": "spec/b_spec.rb constant-only read",
+    "planner_red_examples": 3,
+    "planner_red_failures": 3,
+    "corrected_helper_examples": 30,
+    "corrected_helper_failures": 0,
+    "seed": 25708,
+    "corrected_behavior": "full scope for explicit constant assignments in either committed version, including changed specs; raw proposal retained",
+    "invalid_or_oversized_ruby": "full fallback; source limit 1 MiB",
+    "scope_limitation": "per-file conservative guard may run full scope for a method-only edit in a constant-defining file",
+    "literal_path_example": 1,
+    "literal_path_failures": 0
   }
 }

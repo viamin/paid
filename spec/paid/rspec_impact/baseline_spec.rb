@@ -143,6 +143,72 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(plan.fetch("raw_prediction")).to be_a(Hash)
   end
 
+  # @spec TEST-SUITE-035
+  it "uses full scope for constant-defining Ruby inputs despite a narrower coverage proposal" do
+    api = published_client
+    [ "SETTING = 'changed'\n", "Configuration::SETTING = 'changed'\n", "FIRST, SECOND = 1, 2\n" ].each do |source|
+      write("app/a.rb", source)
+      git("add", "--", "app/a.rb")
+      git("commit", "-qm", "constant input")
+      plan = Paid::RspecImpact::Plan.new(root: root, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+  end
+
+  # @spec TEST-SUITE-035
+  it "retains full scope for shared constants declared in a changed spec" do
+    api = published_client
+    write("spec/a_spec.rb", "SHARED_SETTING = 'changed'\n")
+    git("add", "--", "spec/a_spec.rb")
+    git("commit", "-qm", "shared spec constant")
+    plan = Paid::RspecImpact::Plan.new(root: root, client: api, candidate: git("rev-parse", "HEAD")).call
+
+    expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+  end
+
+  # @spec TEST-SUITE-035
+  it "retains full scope when a constant definition is removed" do
+    write("app/a.rb", "SETTING = 'original'\n")
+    git("add", "--", "app/a.rb")
+    git("commit", "-qm", "constant baseline")
+    fixture_state[:sha] = git("rev-parse", "HEAD")
+    api = published_client
+    write("app/a.rb", "def value = 'changed'\n")
+    git("add", "--", "app/a.rb")
+    git("commit", "-qm", "remove constant")
+
+    plan = Paid::RspecImpact::Plan.new(root: root, client: api, candidate: git("rev-parse", "HEAD")).call
+
+    expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+  end
+
+  # @spec TEST-SUITE-035
+  it "falls back when a mapped Ruby source cannot be safely parsed within the input budget" do
+    api = published_client
+    { "def broken(\n" => "unparsed_ruby", "#" + "x" * (1024 * 1024) => "ruby_source_too_large" }.each do |source, reason|
+      write("app/a.rb", source)
+      git("add", "--", "app/a.rb")
+      git("commit", "-qm", "unavailable Ruby classification")
+      plan = Paid::RspecImpact::Plan.new(root: root, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ reason ])
+    end
+  end
+
+  # @spec TEST-SUITE-034 TEST-SUITE-035
+  it "classifies literal committed Ruby paths containing spaces, tabs or glob characters" do
+    paths = [ "app/space name.rb", "app/tab\tname.rb", "app/name[abc].rb" ]
+    paths.each { |path| write(path, "SETTING = 'original'\n") }
+    git("add", "--", *paths)
+    git("commit", "-qm", "literal Ruby paths")
+
+    paths.each do |path|
+      expect(Paid::RspecImpact::RubyInputs.constant_defining?(root: root, revisions: [ git("rev-parse", "HEAD") ], paths: [ path ])).to be(true), path
+    end
+  end
+
   # @spec TEST-SUITE-038
   it "honors the kill switch before reading provider evidence" do
     allow(ENV).to receive(:[]).and_call_original

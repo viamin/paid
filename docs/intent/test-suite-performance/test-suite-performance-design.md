@@ -273,7 +273,13 @@ JavaScript/assets/templates, passive data/document inputs, and any unmapped,
 invalid or unsupported path. Ruby line traces do not establish dependencies for
 native code, subprocesses, external data or file-content inspection. Preserve
 an explicitly reviewed always-run inventory for structural/source-inspection
-specs; an incomplete inventory remains a rollout blocker. The policy retains
+specs; an incomplete inventory remains a rollout blocker. Constant assignments
+can change a test without executing the defining file during that example.
+Inspect bounded, committed Ruby sources at both revisions with Prism; changes to
+files containing explicit constant assignments use full fallback, including
+removed assignments. Invalid syntax or sources over 1 MiB also fall back. This
+per-file rule may retain full scope for an unrelated method edit in the same
+file; the raw proposal remains visible for measurement. The policy retains
 script/CLI tests plus known cross-file guards for MCP tenant access, LLM routing,
 Temporal patches, source contracts and dashboard dispatch. A real five-shard
 fixture demonstrates a source-only regression missed by raw coverage prediction
