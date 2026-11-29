@@ -11,6 +11,15 @@ RSpec.describe RemoveRedundantIndexForPgHero5449 do
   let(:removed_name) { "index_agent_run_anomalies_on_project_id" }
   let(:covering_name) { "index_agent_run_anomalies_on_project_id_and_created_at" }
 
+  # CI schema-loads the database at the post-migration state, so recreate the
+  # removed index before the example and restore that state afterwards.
+  around do |example|
+    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
+    example.run
+  ensure
+    ActiveRecord::Migration.suppress_messages { migration.migrate(:up) } if indexes.key?(removed_name)
+  end
+
   def indexes
     connection.indexes(:agent_run_anomalies).to_h { |index| [ index.name, index ] }
   end
@@ -30,7 +39,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5449 do
     expect(connection.select_value("SELECT COUNT(*) FROM agent_run_anomalies")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
