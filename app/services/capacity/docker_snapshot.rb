@@ -355,6 +355,7 @@ module Capacity
       references = inventory.build_references
       buckets = deep_dup_buckets
       degraded_reasons = []
+      stopped_container_ids = Set.new
       sampling_deadline = monotonic_now + DOCKER_SAMPLING_BUDGET
       running_containers = inventory.list_running_containers(timeout: DOCKER_LIST_TIMEOUT)
 
@@ -374,6 +375,11 @@ module Capacity
         end
 
         if result.error
+          if container_terminal?(result.container, deadline: sampling_deadline)
+            stopped_container_ids << result.container.id
+            next
+          end
+
           record_container_sample_failure(result.error, degraded_reasons)
           accumulate_bucket(buckets.fetch(classification), memory_bytes: 0, cpu_percent: 0.0)
           next
@@ -386,6 +392,11 @@ module Capacity
           cpu_percent: parsed.fetch(:cpu_percent, 0.0).to_f.round(2)
         )
       rescue Containers::DockerStatsParser::InvalidStatsError => error
+        if container_terminal?(result.container, deadline: sampling_deadline)
+          stopped_container_ids << result.container.id
+          next
+        end
+
         record_container_sample_failure(error, degraded_reasons)
         accumulate_bucket(buckets.fetch(classification), memory_bytes: 0, cpu_percent: 0.0)
       end
@@ -398,7 +409,7 @@ module Capacity
       # after sampling is cheap (bounded by DOCKER_LIST_TIMEOUT) and catches
       # that drift before a stale-but-confident snapshot reaches admission.
       if degraded_reasons.empty?
-        drift_check = container_list_drift_during_sampling(inventory, running_containers)
+        drift_check = container_list_drift_during_sampling(inventory, running_containers, stopped_container_ids:)
         if drift_check[:changed]
           log_container_list_drift(
             original_container_count: running_containers.size,
@@ -445,10 +456,11 @@ module Capacity
       { reason: "backing_storage_unavailable" }
     end
 
-    def container_list_drift_during_sampling(inventory, original_containers)
+    def container_list_drift_during_sampling(inventory, original_containers, stopped_container_ids:)
       current_containers = inventory.list_running_containers(timeout: DOCKER_LIST_TIMEOUT)
       current_ids = current_containers.map(&:id).to_set
-      original_ids = original_containers.map(&:id).to_set
+      # An excluded container that restarts has no valid sample either.
+      original_ids = original_containers.map(&:id).to_set - stopped_container_ids
       return { changed: true, current_container_count: current_containers.size } if (current_ids - original_ids).any?
 
       { changed: false }
@@ -496,14 +508,28 @@ module Capacity
       degraded_reasons << "container_sample_failed"
     end
 
+    def container_terminal?(container, deadline:)
+      remaining = deadline - monotonic_now
+      return false unless remaining.positive?
+
+      inspected = with_timeout([ DOCKER_LIST_TIMEOUT, remaining ].min) { backend.get_container(container.id) }
+      state = inspected.info["State"]
+      state.is_a?(Hash) && state["Running"] == false
+    rescue Docker::Error::NotFoundError
+      true
+    rescue StandardError, NotImplementedError
+      false
+    end
+
     # @spec CONTAINER-RUNTIME-049
     def remaining_memory(system_info:, buckets:)
       used_memory = buckets.values.sum(&:memory_bytes)
-      docker_remaining = [ system_info.fetch("MemTotal", 0).to_i - used_memory, 0 ].max
+      reserved_builds = ReviewDependencyBuild.reserved_memory_for(backend.identifier)
+      docker_remaining = [ system_info.fetch("MemTotal", 0).to_i - used_memory - reserved_builds, 0 ].max
       host_available = system_info["PaidHostMemAvailable"]
       return docker_remaining unless classify_backend_kind(backend) == "local" && host_available
 
-      [ docker_remaining, [ host_available.to_i, 0 ].max ].min
+      [ docker_remaining, [ host_available.to_i - reserved_builds, 0 ].max ].min
     end
 
     def confidence_for(reasons)

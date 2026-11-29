@@ -254,6 +254,12 @@ only exception types supplied by the pinned client libraries; unexpected
 collection failures follow the same cached/degraded fallback without replacing
 the original failure with rescue-time constant resolution.
 
+A failed sample can be excluded when a separate inspection confirms that exact
+container is absent or stopped. The inspection shares the existing sampling
+deadline and list timeout; an unavailable or still-running state stays degraded.
+The normal final inventory check still rejects newly started containers,
+including an excluded container that restarts before that check.
+
 For a local Unix-socket Docker daemon, Linux `MemAvailable` additionally caps
 the sampled free-memory budget when `/proc/meminfo` reports the same total
 memory as the daemon. This accounts for VM pressure outside Docker's container
@@ -926,6 +932,184 @@ and runs `warden run <base>..HEAD --fail-on high`. Warden's analysis lanes are
 model-backed; without a provider key in the container a run fails loudly
 rather than reporting clean code, which is why the matching pre-commit
 requirement defaults to warn mode.
+
+## Prepared Ruby review dependency images
+
+A prepared image supplies a project's locked Ruby dependencies to an explicitly
+selected review run. The first pilot targets Paid's public repository and one
+reviewed dependency identity. It starts disabled, does not replace the global
+agent image, and does not select environments for coding, automatic reviews or
+acceptance verification. Expanding that scope requires its own intent update.
+
+Preparation/registration and review selection have separate default-off guards.
+`prepared_review_dependency_builds` authorizes confirmed finite preparation for
+the named project; it does not permit selecting the result for a review.
+`prepared_review_dependencies` permits explicit review selection only after
+successful build, cleanup, fresh native/boot checks and exact publication.
+One authorized current-head pilot review completes the rollout evidence before
+broader use. The operating project owns its real build record; private diagnostic
+records from another project/database are not imported as operating successes.
+
+### Identity and lifecycle
+
+Reuse the tenant-scoped `AgentImage` registry and its active/deprecated/blocked
+lifecycle. Do not create a parallel image catalog. Add a versioned dependency
+manifest to its existing provenance. It binds the project ID and repository,
+base image content identity, Ruby version/ABI, architecture,
+Gemfile and lockfile hashes, every repository-local dependency input, the build
+recipe hash and the retained terminal build receipt. Repository-local inputs
+include Paid's vendored Ferrum gem. Unsupported external path dependencies are
+an explicit preparation refusal rather than an incomplete identity.
+
+The prepared bundle lives at `/opt/paid-review-dependencies/bundle`, outside the
+review container's `/tmp` tmpfs and mounted workspace. Selected reviews receive
+that Bundler path while retaining the normal writable per-run Bundler config;
+ordinary runs retain `/tmp/bundle`. The image-backed bundle remains read-only
+during reviews. The pilot passes read-only root, capability and no-new-privileges
+settings in Docker HostConfig; top-level copies are not enforcement. The
+bounding set retains CHOWN, DAC_OVERRIDE and FOWNER for Paid's trusted root
+execs that initialize writable mount ownership and seed files, plus the existing
+NET_RAW allowance. The nonroot agent has zero effective capabilities and
+no-new-privileges; the image-backed bundle stays read-only.
+
+The build record separately retains the exact source revision, so matching
+dependency inputs can be reused for a source-only head change without losing
+build provenance. An image's build receipt records the one attempt, assigned limits, actual
+start/end time, terminal exit, immutable artifact identity and cleanup result.
+A successful build and `bundle check` do not claim native tests passed. Mutable
+provenance is copied into the run's audited selection snapshot; alteration or
+revocation before provisioning invalidates selection instead of rewriting that
+snapshot. New dependency inputs produce a new image identity and review choice.
+Actor deletion nullifies the historical user reference without deleting build
+receipts. Deliberate project deletion removes terminal receipts; active or
+unreconciled owned work must finish or be reconciled first.
+A source-only PR update may reuse a matching dependency identity, but its new
+head still requires an ordinary current-head review.
+
+### Independent bounded preparation
+
+Preparation is a separately admitted operator action, not an automatic retry
+inside a review. A confirmed project-authorized tool exposes preparation and
+its receipt through the same service as the operator command. After enqueueing,
+the service reloads the persisted status and receipt so completed inline or fast
+worker execution is reported instead of the initial queued snapshot. Admission uses
+existing capacity/spend policy and the selected backend's measured storage,
+including the 5 GiB backing-store reserve. Unknown or stale capacity defers the
+build. Preparation acquires an exclusive project/dependency claim before any
+resource creation; concurrent requests cannot each spend a build attempt.
+
+The owner-approved ceiling is one CPU, 2 GiB RAM, 128 PIDs and 1,800 seconds
+wall time for the entire preparation, with no automatic retry. Admission must
+reserve that memory in addition to existing work and preserve the physical
+backing-store reserve throughout preparation. An insufficient ceiling ends as
+unavailable; it does not silently expand. These are independent preparation
+limits, not additions to a review's idle, retry or spend allowance. Each phase
+has a 2 MiB output ceiling enforced during streaming, before Docker accumulates
+the full output in Paid. Exhaustion terminates owned work; transport failures
+retain partial output hashes, byte counts and sanitized diagnostics.
+
+Public inputs and repository installation code run only inside the isolated
+build container. The confirmed administrator action records the existing
+`explicit_internet` networking intent for public package/source downloads and
+uses its supported Docker network contract, without provider authentication. No provider credential, Docker socket or host source mount is
+passed into it. Before repository code runs, the trusted setup installs a
+namespace-local default-deny firewall: loopback/Docker DNS and public IPv4
+HTTP/HTTPS are allowed; private/reserved destinations are denied and IPv6 is
+disabled through the container sysctl. A failed enforcement command prevents
+repository execution. NET_ADMIN is available only to trusted root setup execs;
+repository installation runs as UID 1001 with zero effective capabilities and
+no-new-privileges. The build never uses host networking or a privileged container.
+The container fetches the exact public source revision and
+verifies dependency hashes before executing repository installation code. Native package
+preparation is separated from nonroot gem installation. A timed-out client must
+terminate the owned build workload, retain its real terminal state, and verify
+owned-container cleanup; killing the client alone is insufficient. Failed or
+incomplete builds publish no selectable image. Retained images contain reusable
+dependencies and provenance, never review credentials or another run's state.
+
+The first implementation supports only the measured local Docker backend at a
+configured infrastructure rate of zero. Billed backends refuse preparation until
+build usage participates in infrastructure spend accounting. Builds reserve
+concurrency, CPU, memory and estimated disk through normal admission; only one
+preparation may be active across the pilot. Preparation uses the `low_priority`
+queue, leaving default workers available for admission and control tasks.
+Build admission acquires the normal
+queue admission lock nonblockingly while recording its reservation. Queued work
+also reserves its provisioning-rate permit until execution or release, without
+recording a false execution start. A queued build owns its reservation
+until verified cleanup is recorded, including failed builds whose owned work
+may still exist. Before resource creation, the worker
+rechecks the verified backing store and authoritative local-VM available memory
+against all queued/running reservations; it does not admit its own reservation
+as a second candidate. Unknown physical memory remains a deferral. A capacity
+deferral before resource creation releases the reservation and retains its
+receipt without consuming the native attempt. Only a new confirmed preparation
+request may requeue that deferred identity. Enqueue failures also release the
+unspent reservation; reconciliation uses the latest confirmed queue time and
+does not mistake cleanup from an earlier deferral for current completion.
+Failed or exhausted executions are
+never requeued. Build-only Git, Bundler and compiler environment variables are
+passed to execution, not baked into the reusable image.
+Unsupported backends refuse this explicit preparation/selection rather than
+falling back to a different backend or mutable tag. A locally built image ID
+remains diagnostic evidence, not an OCI registry manifest digest. Normal review
+selection requires the published OCI identity and an active `AgentImage` row;
+registry publication is a separate confirmed action after inspecting the built
+artifact. Diagnostic container tests may use the exact local image ID before
+publication. Multi-host rollout remains outside the pilot.
+
+### Explicit run selection and verification
+
+`trigger_agent_run` accepts an optional prepared-image record ID only for a
+confirmed PR review. Authorization scopes both project and image to the tenant;
+the manifest must additionally name that project/repository. The normal
+confirmation, continuation-policy, source-PR identity and admission checks
+remain mandatory. The tool lists eligible identities and their limitations;
+`get_agent_run` exposes the selected snapshot and capability outcome. Selection
+does not enable a project-wide default or dispatch another review implicitly.
+
+Provisioning uses the selected exact image through the existing image option
+and backend path. Pool acquisition must match that image, never the base image.
+Reconnection retains the actual provisioned image identity. A revoked identity,
+wrong host/architecture or absent image ends with an actionable unavailable
+outcome before provider execution, with no build-on-demand retry.
+
+After cloning the actual PR head and before repository validation commands,
+Paid compares all dependency input hashes and the actual runtime ABI/platform
+with the snapshot. It verifies the image's real content identity and runs a
+bounded `bundle check` inside that fresh nonroot container. Any mismatch or
+failed check prevents use as a prepared environment; it does not silently
+substitute another bundle, install again or claim local test coverage. The
+existing review policy governs whether an honest limited review is possible.
+The review's single visible 120-second preparation allowance is unchanged.
+Each review writes only into its own container/workspace, never a shared
+writable dependency cache.
+
+### Decisions and alternatives
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Reuse `AgentImage` and existing provisioning | Separate dependency image registry and scheduler | Preserve tenant/lifecycle auditing and avoid competing placement paths |
+| Explicit per-review selection | Project-wide automatic selection | Bound the pilot and make identity choice inspectable before execution |
+| Immutable dependency image with isolated writes | Shared writable bundle cache | Prevent one review from altering another review's dependency state |
+| Separately admitted finite build | Longer/repeated review installation | Keep review limits and account for preparation as real work |
+| Verify inputs after actual checkout | Trust the PR's earlier cached head | Detect head races and repository-local dependency changes |
+
+### Design probe and verification plan
+
+The decisive pilot is the exact dependency identity used by PR #5899, followed
+by a fresh nonroot checkout, `bundle check`, native worker lifecycle/boot tests
+and one separately authorized current-head review. Record the actual revision,
+image, platform, commands, limits, terminal results and cleanup in the
+available devcontainer; no production environment is implied.
+
+Before enabling selection, test a source-only head change, changed Gemfile or
+vendored input, other-project/account image, revocation between confirmation
+and provisioning, pool image mismatch, reconnect, missing image/tools, wrong
+ABI/platform, silent setup, terminal failure, timeout, cleanup failure and
+concurrent/exhausted preparation. A cleanup failure leaves the attempt failed
+and prevents selection even if an image was partially produced. Historical
+reviews and canonical acceptance attempt histories remain intact.
 
 ## References
 

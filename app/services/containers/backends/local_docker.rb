@@ -126,6 +126,10 @@ module Containers
         Docker::Image.get(name)
       end
 
+      def commit_container(container, deadline: nil, **options)
+        with_deadline(container, deadline) { container.commit(options) }
+      end
+
       def build_image(dockerfile, opts = {}, &block)
         Docker::Image.build(dockerfile, opts, &block)
       end
@@ -205,9 +209,10 @@ module Containers
         hostname = Socket.gethostname
         return false unless hostname.match?(/\A[a-f0-9]{12,64}\z/)
 
-        info = get_container(hostname).info
+        container = get_container(hostname)
+        info = container.info
         return false unless info.is_a?(Hash)
-        return false unless info["Id"].to_s.start_with?(hostname) && info.dig("Config", "Hostname") == hostname
+        return false unless container.id.to_s.start_with?(hostname) && info.dig("Config", "Hostname") == hostname
 
         Array(info["Mounts"]).any? do |mount|
           mount.is_a?(Hash) && mount["Type"] == "bind" && mount["RW"] == false &&

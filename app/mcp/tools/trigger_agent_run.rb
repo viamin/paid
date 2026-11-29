@@ -33,6 +33,7 @@ module Tools
           issue_id: { type: "integer", description: "The issue ID. Omit when goal is create_issue and custom_prompt is provided instead." },
           goal: { type: "string", description: "Run goal", enum: triggerable_goals, default: "create_pr" },
           custom_prompt: { type: "string", description: "Description of the work for the agent to do. For goal=create_feature, pass the structured feature brief as a JSON object; when it includes problem_framing.selected_framing, set selected_framing_confirmed true only if the user confirmed that framing — it is stored verbatim and rendered as proposed unless confirmed." },
+          prepared_review_image_id: { type: "integer", description: "Optional registered prepared dependency image for this confirmed PR review only." },
           plan_docs: {
             type: "array",
             description: "Named plan docs to weight the prompt (used by lid_planning). Each entry is an object with a 'name' key.",
@@ -49,7 +50,7 @@ module Tools
 
     # @spec CHAT-API-020 LAYERED-VERIFY-012
     # @spec AUTOMATION-PHASES-004 @spec AUTOMATION-PHASES-005 @spec AUTOMATION-PHASES-010 @spec AUTOMATION-PHASES-011
-    def perform(project_id:, confirmed: false, issue_id: nil, goal: "create_pr", custom_prompt: nil, plan_docs: [], continuation_authorized: false, continuation_endpoint: nil, continuation_notice_signature: nil, runner_id: nil, selected_runner_only: false, container_host: nil)
+    def perform(project_id:, confirmed: false, issue_id: nil, goal: "create_pr", custom_prompt: nil, plan_docs: [], continuation_authorized: false, continuation_endpoint: nil, continuation_notice_signature: nil, runner_id: nil, selected_runner_only: false, container_host: nil, prepared_review_image_id: nil)
       raise ArgumentError, "Confirmation required: set confirmed=true to trigger an agent run" unless confirmed
       raise ArgumentError, "Layered-verification runs must be started from their dedicated entry point" if layered_verification_goal?(goal)
 
@@ -70,6 +71,10 @@ module Tools
           raise ArgumentError, "An agent run is already queued or in progress for this issue"
         end
       end
+      if prepared_review_image_id && goal != "review"
+        raise ArgumentError, "Prepared dependency images require a PR review"
+      end
+      prepared_image = ReviewDependencyImages::Selection.for_review(project: project, image_id: prepared_review_image_id) if prepared_review_image_id
       plan = manual_start_plan(project:, goal:, continuation_authorized:, continuation_endpoint:)
       plan&.call
       return policy_review(plan) if plan && plan.policy_changed_since?(continuation_notice_signature)
@@ -107,6 +112,7 @@ module Tools
         {}
       end
       external_metadata.merge!(host_attributes.delete(:external_metadata).to_h)
+      external_metadata[ReviewDependencyImages::Selection::KEY] = prepared_image if prepared_image
 
       # @spec LABEL-CONTROL-007 — In ignored mode the MCP trigger marks the
       # targeted issue/PR as paid-activated, mirroring the controller path

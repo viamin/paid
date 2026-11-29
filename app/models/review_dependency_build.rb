@@ -1,0 +1,55 @@
+# frozen_string_literal: true
+
+class ReviewDependencyBuild < ApplicationRecord
+  MEMORY_BYTES = 2.gigabytes
+  TIMEOUT_SECONDS = 1800
+  LIMITS = { "memory_bytes" => MEMORY_BYTES, "cpu_quota" => 100_000, "pids" => 128, "timeout_seconds" => TIMEOUT_SECONDS }.freeze
+  STATUSES = %w[queued running deferred succeeded failed].freeze
+
+  belongs_to :account
+  belongs_to :project
+  belongs_to :user, optional: true
+  belongs_to :agent_image, optional: true
+  validates :dependency_key, :source_revision, :base_image, :container_host, presence: true
+  validates :status, inclusion: { in: STATUSES }
+  validates :dependency_key, uniqueness: { scope: :project_id }
+  before_destroy :require_terminal_build
+  validate :matching_tenant
+
+  scope :active, lambda {
+    where(status: %w[queued running]).or(
+      where(status: "failed").where("receipt->>'cleanup_verified' IS DISTINCT FROM 'true'")
+        .where("container_id IS NOT NULL OR receipt->>'container_name' IS NOT NULL")
+    )
+  }
+
+  # Capacity observes builds across tenants on the selected physical backend.
+  def self.reserved_memory_for(host)
+    TenantContext.with_system_access { active.where(container_host: host).count * MEMORY_BYTES }
+  end
+
+  def self.active_count(**filters)
+    TenantContext.with_system_access { active.where(filters).count }
+  end
+
+  def self.requested_resources(**filters)
+    count = active_count(**filters)
+    { cpu_quota: count * 100_000, memory_bytes: count * MEMORY_BYTES, disk_bytes: count * 3.gigabytes }
+  end
+
+  private
+
+  def require_terminal_build
+    unsettled = receipt["cleanup_verified"] != true && (container_id.present? || receipt["container_name"].present?)
+    return unless %w[queued running].include?(status) || unsettled
+
+    errors.add(:base, "Dependency preparation must finish or be reconciled before deletion")
+    throw :abort
+  end
+
+  def matching_tenant
+    errors.add(:project, "must belong to the account") if project && project.account_id != account_id
+    errors.add(:user, "must belong to the account") if user && user.account_id != account_id
+    errors.add(:agent_image, "must belong to the account") if agent_image && agent_image.account_id != account_id
+  end
+end

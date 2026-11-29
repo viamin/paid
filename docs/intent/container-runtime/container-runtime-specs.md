@@ -94,6 +94,11 @@
   that retain classification/counting and deny an available-memory budget rather
   than representing unknown memory as zero; measured zeros and optional metrics
   SHALL remain valid observations.
+  A failed sample MAY be excluded only when a bounded independent inspection
+  confirms that exact container is absent or stopped. Unknown or still-running
+  containers SHALL retain degraded sampling, and newly started containers SHALL
+  continue to invalidate the observation. An excluded container that is running
+  again at the final inventory check SHALL also invalidate the observation.
   Supported Docker/Excon transport failures and unexpected collection failures
   SHALL return the existing cached/degraded observation without rescue-time
   exception-constant failures masking the original error.
@@ -1027,3 +1032,76 @@
   *Tests:* `spec/services/containers/provision_spec.rb`.
   *Code:* `Containers::Provision#materialize_preparation_file`,
   `#materialize_script`, `#rollback_partial_preparation`, `#cleanup_script`.
+
+## Opt-in prepared review dependencies
+
+Implementation contracts below are covered by
+`spec/services/review_dependency_images/`,
+`spec/models/review_dependency_build_spec.rb`,
+`spec/mcp/tools/manage_review_dependency_image_spec.rb` and the capacity,
+cleanup and Temporal activity regression tests. The real operating pilot
+remains separately unchecked in CONTAINER-RUNTIME-062.
+
+- [x] **CONTAINER-RUNTIME-056** — When a project owner confirms dependency
+  preparation for the Paid pilot, Paid SHALL admit at most one isolated build
+  per project/dependency identity, record its finite limits and terminal receipt,
+  and retain failed/exhausted attempts without automatic renewal. Preparation
+  SHALL use the `low_priority` queue. A pre-execution capacity deferral or enqueue
+  failure SHALL remain unspent and require a new confirmed request
+  to requeue. Reconciliation SHALL preserve an unspent deferral's requeue
+  eligibility and original failure reason. Queue expiry SHALL use the latest confirmed enqueue time, and
+  prior deferral cleanup SHALL NOT prevent expired reservation reconciliation.
+  Reservation SHALL serialize with normal queue admission and reserve its
+  provisioning-rate permit until execution or release. Path dependencies outside
+  the hashed vendor tree SHALL be refused. Unknown or
+  insufficient physical storage or memory SHALL defer before resource creation.
+- [x] **CONTAINER-RUNTIME-057** — When preparing a review dependency image,
+  Paid SHALL execute public source only inside the admitted local container,
+  without host mounts, provider credentials or a daemon socket, with a maximum
+  of one CPU, 2 GiB RAM, 128 PIDs and 1,800 seconds. Before repository execution,
+  Paid SHALL enforce public HTTP/HTTPS egress, block private/reserved IPv4
+  destinations and disable IPv6; enforcement failure SHALL stop the build.
+  Loopback and Docker DNS SHALL remain available. Timeout or failure SHALL
+  terminate owned work and record cleanup; phase output SHALL be bounded before
+  accumulation in the control plane, with partial diagnostics retained on transport
+  failure. Unresolved cleanup SHALL retain capacity and block deletion until
+  reconciled. No incomplete image SHALL be selectable.
+- [x] **CONTAINER-RUNTIME-058** — When registering a prepared review image,
+  Paid SHALL require a successful cleaned-up build and the exact published OCI
+  artifact, retain its project/input/runtime/recipe identity in AgentImage
+  provenance and reject unpublished local IDs as registry manifest digests.
+- [x] **CONTAINER-RUNTIME-059** — When a confirmed PR review explicitly selects
+  a prepared AgentImage, Paid SHALL enforce tenant/project identity and active
+  status, snapshot provenance, use the exact published image through existing
+  provisioning and pool matching, and reject revoked or changed provenance.
+- [x] **CONTAINER-RUNTIME-060** — After cloning a PR selected for a prepared
+  environment, Paid SHALL verify actual image, dependency inputs, Ruby ABI and
+  platform, and a bounded nonroot bundle check before provider execution. The
+  prepared bundle SHALL remain visible through normal runtime tmpfs mounts and
+  a read-only root filesystem. Docker privilege and read-only flags SHALL be
+  supplied through HostConfig so the daemon enforces them. A mismatch SHALL stop as unavailable without
+  renewing installation or review authority. A source-only head change SHALL remain reusable when all
+  dependency inputs match, without reusing an old review result.
+- [x] **CONTAINER-RUNTIME-061** — Paid SHALL expose preparation receipts,
+  eligible prepared image identities and selected run capability through
+  project-authorized operator tools. Preparation SHALL return the persisted
+  status and receipt after enqueueing, including updates from inline execution.
+  These operations SHALL remain opt-in and
+  SHALL NOT enable automatic review defaults, merge, worker adoption or
+  acceptance mapping approval.
+
+- [ ] **CONTAINER-RUNTIME-062** — Before enabling an operating pilot review,
+  Paid SHALL retain its successful real build, verified cleanup, a fresh nonroot
+  matching checkout with actual native/boot test results and the exact published
+  OCI identity. Pilot completion SHALL additionally require an authorized
+  current-head submitted review before broader use. Private diagnostic evidence
+  SHALL remain distinct from operating rollout.
+
+- [x] **CONTAINER-RUNTIME-063** — Confirmed dependency preparation and artifact
+  registration SHALL use a separate default-off project guard from review
+  selection. Preparation MAY run with review selection disabled, and SHALL NOT
+  enable selection as a side effect. Disabling preparation SHALL NOT revoke an
+  already registered image's separately authorized review selection.
+  *Tests:* `spec/services/review_dependency_images/prepare_spec.rb`,
+  `spec/services/review_dependency_images/register_spec.rb`,
+  `spec/services/review_dependency_images/selection_spec.rb`.
