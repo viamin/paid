@@ -10,38 +10,29 @@ RSpec.describe CreateIntentConformanceVerdicts, :aggregate_failures do
   # @spec INTENT-CONFORMANCE-001 @spec INTENT-CONFORMANCE-008
   self.use_transactional_tests = false
 
-  let(:verdicts_migration) { described_class.new }
-  let(:decisions_migration) { CreateIntentConformanceDecisions.new }
-  let(:rls_migration) { EnableRlsOnIntentConformanceTables.new }
-  let(:alignment_migration) { AlignIntentConformanceVerdictsWithApprovedDesign.new }
+  let(:verdicts_migration) { described_class.new("CreateIntentConformanceVerdicts", 20260917030434) }
+  let(:decisions_migration) { CreateIntentConformanceDecisions.new("CreateIntentConformanceDecisions", 20260917030435) }
+  let(:rls_migration) { EnableRlsOnIntentConformanceTables.new("EnableRlsOnIntentConformanceTables", 20260917040153) }
+  let(:alignment_migration) { AlignIntentConformanceVerdictsWithApprovedDesign.new("AlignIntentConformanceVerdictsWithApprovedDesign", 20260918000007) }
   let(:connection) { ActiveRecord::Base.connection }
 
+  # @spec POSTGRESQL-PERSISTENCE-014
   around do |example|
-    tables_existed = connection.table_exists?(:intent_conformance_verdicts)
-    rls_existed = {
-      verdicts: tenant_policy_present?("intent_conformance_verdicts"),
-      decisions: tenant_policy_present?("intent_conformance_decisions")
-    }
+    connection.transaction(requires_new: true) do
+      teardown_intent_conformance_tables!
+      clear_schema_metadata!
 
-    teardown_intent_conformance_tables!
-    clear_schema_metadata!
-
-    example.run
-  ensure
-    teardown_intent_conformance_tables!
-
-    if tables_existed
-      verdicts_migration.migrate(:up)
-      decisions_migration.migrate(:up)
-      rls_migration.up if rls_existed.values.any?
+      example.run
+      raise ActiveRecord::Rollback
     end
+  ensure
     clear_schema_metadata!
   end
 
   it "creates the verdict and decision tables with indexes and tenant RLS" do
     verdicts_migration.migrate(:up)
     decisions_migration.migrate(:up)
-    rls_migration.up
+    rls_migration.migrate(:up)
 
     expect(connection.data_source_exists?("intent_conformance_verdicts")).to be(true)
     expect(connection.data_source_exists?("intent_conformance_decisions")).to be(true)
@@ -55,9 +46,9 @@ RSpec.describe CreateIntentConformanceVerdicts, :aggregate_failures do
   it "rolls back cleanly" do
     verdicts_migration.migrate(:up)
     decisions_migration.migrate(:up)
-    rls_migration.up
+    rls_migration.migrate(:up)
 
-    expect { rls_migration.down }.not_to raise_error
+    expect { rls_migration.migrate(:down) }.not_to raise_error
     expect { decisions_migration.migrate(:down) }.not_to raise_error
     expect { verdicts_migration.migrate(:down) }.not_to raise_error
     expect(connection.data_source_exists?("intent_conformance_verdicts")).to be(false)
@@ -83,10 +74,10 @@ RSpec.describe CreateIntentConformanceVerdicts, :aggregate_failures do
 
       # The legacy table already carries a same-named tenant_isolation policy;
       # re-enabling RLS must replace it, not crash.
-      expect { rls_migration.up }.not_to raise_error
+      expect { rls_migration.migrate(:up) }.not_to raise_error
       expect_rls_on("intent_conformance_verdicts", actor_constrained: false)
 
-      expect { alignment_migration.up }.not_to raise_error
+      expect { alignment_migration.migrate(:up) }.not_to raise_error
 
       expect_verdict_schema
       expect_decision_schema
@@ -98,10 +89,10 @@ RSpec.describe CreateIntentConformanceVerdicts, :aggregate_failures do
     it "rolls the reshape back to the earlier shape" do
       create_legacy_verdicts_table!
       decisions_migration.migrate(:up)
-      rls_migration.up
-      alignment_migration.up
+      rls_migration.migrate(:up)
+      alignment_migration.migrate(:up)
 
-      expect { alignment_migration.down }.not_to raise_error
+      expect { alignment_migration.migrate(:down) }.not_to raise_error
 
       columns = connection.columns(:intent_conformance_verdicts).map(&:name)
       expect(columns).to include("recorded_at", "cited_design_claims", "reviewer_model")
@@ -125,7 +116,7 @@ RSpec.describe CreateIntentConformanceVerdicts, :aggregate_failures do
   end
 
   def teardown_intent_conformance_tables!
-    rls_migration.down
+    rls_migration.migrate(:down)
     connection.drop_table(:intent_conformance_decisions, if_exists: true)
     connection.drop_table(:intent_conformance_verdicts, if_exists: true)
   end
