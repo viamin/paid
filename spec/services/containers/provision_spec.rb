@@ -1472,6 +1472,28 @@ RSpec.describe Containers::Provision do
         service.provision
       end
 
+      # @spec CONTAINER-RUNTIME-059 CONTAINER-RUNTIME-060
+      it "keeps prepared review gems visible outside the ephemeral tmpfs" do
+        FeatureFlags.enable!(:prepared_review_dependencies, project: project)
+        build = create(:review_dependency_build, project: project, status: "succeeded",
+          receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+        image = create(:agent_image, :arm64, account: project.account, provenance: { "review_dependencies" => build.manifest })
+        build.update!(agent_image: image)
+        pr = create(:issue, :pull_request, project: project)
+        snapshot = ReviewDependencyImages::Selection.for_review(project: project, image_id: image.id)
+        agent_run.update!(goal: "review", issue: pr, source_pull_request_number: pr.github_number,
+          external_metadata: { "review_dependency_image" => snapshot })
+        expect(Docker::Container).to receive(:create) do |config|
+          expect(config["Env"]).to include("BUNDLE_PATH=/opt/paid-review-dependencies/bundle")
+          expect(config["HostConfig"]["Tmpfs"]).to have_key("/tmp")
+          expect(config["HostConfig"]["Tmpfs"]).not_to have_key("/opt/paid-review-dependencies")
+          expect(config["HostConfig"]).to include("ReadonlyRootfs" => true, "CapDrop" => [ "ALL" ],
+            "CapAdd" => %w[CHOWN DAC_OVERRIDE FOWNER NET_RAW], "SecurityOpt" => [ "no-new-privileges:true" ])
+          mock_container
+        end
+        service.provision
+      end
+
       it "sets writable Bundler and Yarn cache paths for all agent containers" do
         expect(Docker::Container).to receive(:create) do |config|
           env = config["Env"]

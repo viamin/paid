@@ -29,15 +29,33 @@ module ReviewDependencyImages
         return existing if existing && existing.status != "deferred"
 
         raise ArgumentError, "Another dependency preparation is active" if ReviewDependencyBuild.active_count.positive?
+        # Serialize reservation with ordinary queue starts, without blocking an operator request.
+        unless ReviewDependencyBuild.connection.exec_query("SELECT pg_try_advisory_xact_lock(#{ProcessRunQueueJob::ADVISORY_LOCK_KEY})").rows.dig(0, 0)
+          raise DeferredError, "Build deferred: queue admission is busy"
+        end
         ensure_capacity!(project: project, user: user, backend: backend)
         result = existing || ReviewDependencyBuild.new(account: project.account, project: project, user: user,
           dependency_key: manifest.key, source_revision: revision, base_image: base.id,
           container_host: backend.identifier, manifest: manifest.data, receipt: { "limits" => ReviewDependencyBuild::LIMITS })
-        result.update!(status: "queued", user: user, started_at: nil, completed_at: nil)
+        result.update!(status: "queued", user: user, started_at: nil, completed_at: nil,
+          receipt: result.receipt.except("failure", "error_class", "error_message", "cleanup_verified").merge("queued_at" => Time.current.utc.iso8601(6), "attempt_consumed" => false))
         Accounts::RecordActivity.call(account: project.account, actor: user, subject: result, action: "review_dependencies.prepared", metadata: { dependency_key: manifest.key })
         Rails.cache.delete(Capacity::DockerSnapshot.cache_key(backend.identifier))
       end
-      BuildReviewDependencyImageJob.perform_later(result.id)
+      begin
+        raise ActiveJob::EnqueueError, "Dependency build was not enqueued" unless BuildReviewDependencyImageJob.perform_later(result.id)
+      rescue StandardError => error
+        result.with_lock do
+          if result.status == "queued"
+            message = AgentRun::ErrorMessageSanitizer.call(text: error.message)
+            result.update!(status: "deferred", completed_at: Time.current,
+              receipt: result.receipt.merge("attempt_consumed" => false, "cleanup_verified" => true,
+                "failure" => "enqueue_failed", "error_class" => error.class.name, "error_message" => message,
+                "deferrals" => (Array(result.receipt["deferrals"]) + [ { "at" => Time.current.utc.iso8601, "reason" => message } ]).last(10)))
+          end
+        end
+        raise
+      end
       result
     end
 

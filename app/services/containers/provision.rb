@@ -3082,7 +3082,7 @@ module Containers
       # Ownership is fixed by fix_copilot_tmpfs_ownership! after container start.
       tmpfs["/home/agent/.copilot"] = "size=#{64 * 1024 * 1024},mode=0700"
 
-      {
+      config = {
         "Memory" => options[:memory_bytes],
         # MemorySwap == Memory disables swap. Containers exceeding the memory
         # limit are OOM-killed immediately rather than swapping to disk.
@@ -3094,6 +3094,12 @@ module Containers
         "Binds" => binds,
         "NetworkMode" => container_network
       }
+      if prepared_review_dependencies?
+        # Trusted root execs initialize mounted ownership; the agent retains no effective capabilities.
+        config.merge!("ReadonlyRootfs" => true, "CapDrop" => [ "ALL" ], "CapAdd" => %w[CHOWN DAC_OVERRIDE FOWNER NET_RAW],
+          "SecurityOpt" => [ "no-new-privileges:true" ])
+      end
+      config
     end
 
     # Returns the mount mode for the workspace bind. The platform must clone
@@ -3225,8 +3231,13 @@ module Containers
       @resolved_user_settings ||= AgentRuns::UserSettingsResolver.call(project: project, strict: false)
     end
 
+    def prepared_review_dependencies?
+      agent_run&.external_metadata.to_h[ReviewDependencyImages::Selection::KEY].present?
+    end
+
     def environment_variables
       proxy_base = proxy_base_url
+      bundle_path = prepared_review_dependencies? ? ReviewDependencyImages::Manifest::BUNDLE_PATH : "/tmp/bundle"
 
       env = [
         "PAID_PROXY_URL=#{proxy_base}",
@@ -3234,7 +3245,7 @@ module Containers
         "KNOWLEDGE_SEARCH_URL=#{proxy_base}/api/proxy/knowledge/search",
         "PROJECT_ID=#{project.id}",
         "HOME=/home/agent",
-        "BUNDLE_PATH=/tmp/bundle",
+        "BUNDLE_PATH=#{bundle_path}",
         "BUNDLE_APP_CONFIG=/tmp/bundle-config",
         "YARN_CACHE_FOLDER=/workspace/.yarn-cache"
       ]

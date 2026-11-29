@@ -43,4 +43,33 @@ RSpec.describe ReviewDependencyBuild do # @spec CONTAINER-RUNTIME-056
     record.update!(receipt: { "cleanup_verified" => true })
     expect(described_class.active_count).to eq(0)
   end
+
+  it "reserves a provisioning-rate permit while queued without claiming execution started" do
+    record = create(:review_dependency_build, created_at: 1.day.ago, receipt: { "attempt_consumed" => false })
+    now = Time.current
+    window = Capacity::ProvisioningRateWindow.call(account: record.account, project: record.project, window_seconds: 600, now: now)
+    expect(window).to include(global_count: 1, account_count: 1, project_count: 1, next_available_at: now + 600)
+    expect(record.reload.started_at).to be_nil
+    snapshot = Capacity::AdmissionSnapshot.capture(window_seconds: 600, now: now)
+    expect(snapshot.provisioning_window(account: record.account, project: record.project)).to eq(window)
+    record.update!(status: "deferred")
+    expect(Capacity::ProvisioningRateWindow.call(account: record.account, project: record.project, window_seconds: 600)[:global_count]).to eq(0)
+  end
+
+  it "keeps the rate permit when execution begins during a capacity sample" do
+    record = create(:review_dependency_build, receipt: { "attempt_consumed" => false })
+    transitioned = false
+    observer = lambda do |*event|
+      sql = event.last[:sql]
+      next unless !transitioned && sql.start_with?("SELECT") && sql.include?("review_dependency_builds")
+      transitioned = true
+      record.update!(status: "running", started_at: Time.current, receipt: record.receipt.merge("attempt_consumed" => true))
+    end
+    window = nil
+    ActiveSupport::Notifications.subscribed(observer, "sql.active_record") do
+      window = Capacity::ProvisioningRateWindow.call(account: record.account, project: record.project, window_seconds: 600)
+    end
+    expect(transitioned).to be(true)
+    expect(window).to include(global_count: 1, account_count: 1, project_count: 1)
+  end
 end

@@ -48,6 +48,14 @@ module ReviewDependencyImages
       bytes = @client.file_content(@project.full_name, path: path, ref: @revision)
       raise ArgumentError, "Missing dependency input" unless bytes.is_a?(String)
 
+      # Inspect lockfile metadata without evaluating project code.
+      if path == "Gemfile.lock"
+        bytes.scan(/^PATH\r?\n(.*?)(?=^\S|\z)/m).each do |section|
+          paths = section.first.lines.filter_map { |line| line.delete_prefix("  remote: ").strip if line.start_with?("  remote: ") }
+          valid = paths.one? && paths.first.match?(%r{\Avendor/[a-zA-Z0-9_./-]+\z}) && paths.first.split("/").none? { |part| [ ".", "..", "" ].include?(part) }
+          raise ArgumentError, "Unsupported path dependency outside hashed vendor inputs" unless valid
+        end
+      end
       @inputs[path] = Digest::SHA256.hexdigest(bytes)
     end
   end

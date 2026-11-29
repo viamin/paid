@@ -19,4 +19,18 @@ RSpec.describe ReviewDependencyImages::Reconcile do # @spec CONTAINER-RUNTIME-05
     expect(backend).not_to receive(:get_container)
     expect { described_class.call(build: record, user: record.user, backend: backend) }.to raise_error(ArgumentError, /deadline/)
   end
+
+  it "uses the latest confirmed queue time for a requeued deferral" do
+    record.update!(status: "queued", created_at: 1.day.ago, started_at: nil,
+      receipt: { "queued_at" => Time.current.utc.iso8601(6), "cleanup_verified" => true, "attempt_consumed" => false })
+    expect(backend).not_to receive(:get_container)
+    expect { described_class.call(build: record, user: record.user, backend: backend) }.to raise_error(ArgumentError, /deadline/)
+  end
+
+  it "releases an expired queued reservation even when a prior deferral verified cleanup" do
+    record.update!(status: "queued", created_at: 1.day.ago, started_at: nil, container_id: nil,
+      receipt: { "queued_at" => 20.minutes.ago.utc.iso8601(6), "cleanup_verified" => true, "attempt_consumed" => false })
+    described_class.call(build: record, user: record.user, backend: backend)
+    expect(record.reload.status).to eq("failed")
+  end
 end

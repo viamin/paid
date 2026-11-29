@@ -1,18 +1,32 @@
 # frozen_string_literal: true
 
 require "base64"
-require "shellwords"
 require "timeout"
 
 module ReviewDependencyImages
   # @spec CONTAINER-RUNTIME-057
   class Build
+    MAX_OUTPUT_BYTES = 2.megabytes
+    class OutputLimitError < StandardError; end
+
     # The supervisor's lifetime bounds work even if the API client disappears.
     SETUP = <<~SH.freeze
       set -eu
       apt-get update -qq
-      apt-get install -y --no-install-recommends libclang-dev unzip
-      install -d -o 1001 -g 1001 /workspace/review-build /tmp/bundle /tmp/bundle-config
+      apt-get install -y --no-install-recommends libclang-dev unzip iptables
+      install -d -o 1001 -g 1001 /workspace/review-build #{Manifest::BUNDLE_PATH} /tmp/bundle-config
+    SH
+    NETWORK_SETUP = <<~SH.freeze
+      set -eu
+      test "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6)" = 1
+      iptables -P OUTPUT DROP
+      iptables -F OUTPUT
+      iptables -A OUTPUT -o lo -j ACCEPT
+      iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+      for range in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4; do
+        iptables -A OUTPUT -d "$range" -j DROP
+      done
+      iptables -A OUTPUT -p tcp -m multiport --dports 80,443 -j ACCEPT
     SH
     RECIPE = <<~SH.freeze
       set -eu
@@ -79,7 +93,9 @@ module ReviewDependencyImages
         @backend.start_container(@container, deadline: remaining)
         monitor_storage
         execute!(SETUP, user: "0", phase: "native_tools", env: [ "DEBIAN_FRONTEND=noninteractive" ])
-        execute!(RECIPE, user: "1001:1001", phase: "dependencies", env: [ "SOURCE_REVISION=#{@build.source_revision}", "INPUT_VERIFIER=#{self.class.verifier(@build.manifest)}", "BUNDLE_PATH=/tmp/bundle", "BUNDLE_APP_CONFIG=/tmp/bundle-config", "BUNDLE_FROZEN=true", "CARGO_BUILD_JOBS=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0" ])
+        execute!(NETWORK_SETUP, user: "0", phase: "network_isolation")
+        @build.update!(receipt: @build.receipt.merge("network_enforcement" => "public_http_https_only"))
+        execute!(RECIPE, user: "1001:1001", phase: "dependencies", env: [ "SOURCE_REVISION=#{@build.source_revision}", "INPUT_VERIFIER=#{self.class.verifier(@build.manifest)}", "BUNDLE_PATH=#{Manifest::BUNDLE_PATH}", "BUNDLE_APP_CONFIG=/tmp/bundle-config", "BUNDLE_FROZEN=true", "CARGO_BUILD_JOBS=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0" ])
         raise ArgumentError, @storage_failure if @storage_failure
 
         # No review credentials were ever materialized in this container.
@@ -113,19 +129,33 @@ module ReviewDependencyImages
        "User" => "0", "Env" => [ "HOME=/home/agent" ],
        "Labels" => { "dev.paid.review-dependency-build" => @build.id.to_s, "dev.paid.review-dependency-owner" => @build.receipt.fetch("ownership_token") },
        "HostConfig" => { "NetworkMode" => @network.network, "Memory" => ReviewDependencyBuild::MEMORY_BYTES, "CpuPeriod" => 100_000, "CpuQuota" => 100_000,
-                        "PidsLimit" => 128, "SecurityOpt" => [ "no-new-privileges:true" ], "CapDrop" => [ "ALL" ], "CapAdd" => %w[CHOWN DAC_OVERRIDE FOWNER SETUID SETGID] } }
+                        "PidsLimit" => 128, "SecurityOpt" => [ "no-new-privileges:true" ], "CapDrop" => [ "ALL" ], "CapAdd" => %w[CHOWN DAC_OVERRIDE FOWNER SETUID SETGID NET_ADMIN], "Sysctls" => { "net.ipv6.conf.all.disable_ipv6" => "1" } } }
     end
 
     def execute!(script, user:, phase:, env: [])
-      deadline = remaining
-      out, err, code = @backend.exec_in_container(@container, [ "/bin/bash", "-c", script ], user: user, "Env" => env, wait: deadline, deadline: deadline)
-      text = Array(out).join + Array(err).join
-      phases = Array(@build.receipt["phases"]) + [ { "phase" => phase, "exit_code" => code,
-        "output_sha256" => Digest::SHA256.hexdigest(text), "output_tail" => sanitized_tail(text) } ]
-      @build.update!(receipt: @build.receipt.merge("last_exit_code" => code, "phases" => phases))
-      raise ArgumentError, "Dependency preparation exited #{code.inspect}" unless code == 0
-
-      out
+      text = +"".b
+      digest = Digest::SHA256.new
+      bytes = 0
+      complete = false
+      code = nil
+      begin
+        deadline = remaining
+        _, _, code = @backend.exec_in_container(@container, [ "/bin/bash", "-c", script ], user: user, "Env" => env, wait: deadline, deadline: deadline) do |_stream, chunk|
+          chunk = chunk.to_s.b
+          digest.update(chunk)
+          bytes += chunk.bytesize
+          room = MAX_OUTPUT_BYTES - text.bytesize
+          text << chunk.byteslice(0, room) if room.positive?
+          raise OutputLimitError, "Preparation phase output exceeded #{MAX_OUTPUT_BYTES} bytes" if bytes > MAX_OUTPUT_BYTES
+        end
+        complete = true
+        raise ArgumentError, "Dependency preparation exited #{code.inspect}" unless code == 0
+      ensure
+        phases = Array(@build.receipt["phases"]) + [ { "phase" => phase, "exit_code" => code,
+          "output_sha256" => digest.hexdigest, "output_bytes" => bytes, "output_complete" => complete,
+          "output_tail" => sanitized_tail(text) } ]
+        @build.update!(receipt: @build.receipt.merge("last_exit_code" => code, "phases" => phases))
+      end
     end
 
     def sanitized_tail(text)

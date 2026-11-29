@@ -9,8 +9,9 @@ module ReviewDependencyImages
       raise ArgumentError, "Build backend changed" unless backend.is_a?(Containers::Backends::LocalDocker) && backend.identifier == build.container_host
 
       build.with_lock do
-        raise ArgumentError, "Preparation is still within its deadline" if (build.status == "queued" && build.created_at > ReviewDependencyBuild::TIMEOUT_SECONDS.seconds.ago) || (build.status == "running" && build.started_at && build.started_at > ReviewDependencyBuild::TIMEOUT_SECONDS.seconds.ago)
-        return build if build.status == "succeeded" || build.receipt["cleanup_verified"] == true
+        queued_at = build.receipt["queued_at"] ? Time.iso8601(build.receipt["queued_at"]) : build.created_at
+        raise ArgumentError, "Preparation is still within its deadline" if (build.status == "queued" && queued_at > ReviewDependencyBuild::TIMEOUT_SECONDS.seconds.ago) || (build.status == "running" && build.started_at && build.started_at > ReviewDependencyBuild::TIMEOUT_SECONDS.seconds.ago)
+        return build if build.status == "succeeded" || (build.status == "failed" && build.receipt["cleanup_verified"] == true)
 
         identifier = build.container_id.presence || build.receipt["container_name"].presence
         if identifier

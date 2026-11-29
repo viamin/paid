@@ -14,8 +14,9 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-056 CO
     allow(backend).to receive_messages(
       system_info: { "MemTotal" => 32.gigabytes, "NCPU" => 8, "PaidHostMemAvailable" => 16.gigabytes },
       list_containers: [], get_network: instance_double(Docker::Network), create_container: container, start_container: nil,
-      exec_in_container: [ "complete", "", 0 ], commit_container: image, delete_container: nil
+      commit_container: image, delete_container: nil
     )
+    allow(backend).to receive(:exec_in_container).and_yield(:stdout, "complete").and_return([ "complete", "", 0 ])
     allow(backend).to receive(:backing_storage_observation) { { scope: "verified", available_bytes: 20.gigabytes, observed_at: Time.current } }
     allow(backend).to receive(:get_container).and_raise(Docker::Error::NotFoundError.new("gone"))
   end
@@ -35,10 +36,10 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-056 CO
   it "builds once with finite isolation limits and verifies owned cleanup" do
     described_class.call(build: record, backend: backend)
     expect(record.reload.status).to eq("succeeded"), record.receipt.inspect
-    expect(record.receipt).to include("cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => image.id)
-    expect(backend).to have_received(:create_container).with(hash_including("Image" => record.base_image, "HostConfig" => hash_including("Memory" => 2.gigabytes, "CpuQuota" => 100_000, "PidsLimit" => 128)), deadline: a_value <= 900)
+    expect(record.receipt).to include("cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => image.id, "network_enforcement" => "public_http_https_only")
+    expect(backend).to have_received(:create_container).with(hash_including("Image" => record.base_image, "HostConfig" => hash_including("Memory" => 2.gigabytes, "CpuQuota" => 100_000, "PidsLimit" => 128, "Sysctls" => { "net.ipv6.conf.all.disable_ipv6" => "1" })), deadline: a_value <= 900)
     expect(backend).to have_received(:delete_container).with(container, force: true, deadline: 10)
-    expect(backend).to have_received(:exec_in_container).with(container, anything, hash_including(user: "1001:1001", wait: a_value > 60, "Env" => array_including("BUNDLE_PATH=/tmp/bundle"), deadline: a_value <= 900))
+    expect(backend).to have_received(:exec_in_container).with(container, anything, hash_including(user: "1001:1001", wait: a_value > 60, "Env" => array_including("BUNDLE_PATH=/opt/paid-review-dependencies/bundle"), deadline: a_value <= 900))
   end
 
   it "retains failure and never commits after a nonzero install result" do
@@ -53,7 +54,7 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-056 CO
 
   it "retains bounded diagnostics through the existing secret scrubber" do
     secret = "ghp_" + "a" * 36
-    allow(backend).to receive(:exec_in_container).and_return([ "package error #{secret}", "", 1 ])
+    allow(backend).to receive(:exec_in_container).and_yield(:stdout, "package error #{secret}").and_return([ "package error #{secret}", "", 1 ])
     described_class.call(build: record, backend: backend)
     expect(record.receipt.to_json).not_to include(secret)
     expect(record.receipt.fetch("phases").first.fetch("output_tail")).to include("REDACTED")
@@ -92,5 +93,37 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-056 CO
     described_class.call(build: record, backend: backend)
     expect(record.reload.status).to eq("deferred")
     expect(backend).not_to have_received(:create_container)
+  end
+
+  it "stops excessive install output before it can fill control-plane memory" do
+    allow(backend).to receive(:exec_in_container).and_yield(:stdout, "x" * (2.megabytes + 1)).and_return([ "", "", 0 ])
+    described_class.call(build: record, backend: backend)
+    expect(record.reload.status).to eq("failed")
+    expect(record.receipt.fetch("phases").first).to include("output_complete" => false, "exit_code" => nil)
+    expect(backend).not_to have_received(:commit_container)
+    expect(backend).to have_received(:delete_container).with(container, force: true, deadline: 10)
+  end
+
+  it "retains partial install diagnostics when the transport times out" do
+    allow(backend).to receive(:exec_in_container) do |*args, **options, &block|
+      block.call(:stdout, "compiling native extension")
+      raise Docker::Error::TimeoutError, "deadline"
+    end
+    described_class.call(build: record, backend: backend)
+    phase = record.reload.receipt.fetch("phases").first
+    expect(phase).to include("output_complete" => false, "exit_code" => nil, "output_tail" => "compiling native extension")
+  end
+
+  it "never executes repository code when public-download isolation fails" do
+    scripts = []
+    allow(backend).to receive(:exec_in_container) do |_container, command, **_options, &block|
+      scripts << command.last
+      block.call(:stdout, "setup")
+      [ "", "", command.last.include?("iptables -P OUTPUT DROP") ? 1 : 0 ]
+    end
+    described_class.call(build: record, backend: backend)
+    expect(record.reload.status).to eq("failed")
+    expect(scripts.none? { |script| script.include?("bundle install") }).to be(true)
+    expect(backend).not_to have_received(:commit_container)
   end
 end

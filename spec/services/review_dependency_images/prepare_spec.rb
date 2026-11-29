@@ -57,4 +57,65 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-056
     expect(resumed.id).to eq(record.id)
     expect(resumed.status).to eq("queued")
   end
+
+  it "retains an enqueue failure as unspent and requires an explicit request to requeue" do
+    allow(BuildReviewDependencyImageJob).to receive(:perform_later).and_raise(ActiveJob::EnqueueError, "queue unavailable")
+    expect {
+      described_class.call(project: project, user: owner, revision: revision, backend: backend)
+    }.to raise_error(ActiveJob::EnqueueError)
+    record = ReviewDependencyBuild.sole
+    expect(record.status).to eq("deferred")
+    expect(record.receipt).to include("attempt_consumed" => false, "cleanup_verified" => true, "failure" => "enqueue_failed")
+    allow(BuildReviewDependencyImageJob).to receive(:perform_later).and_call_original
+    expect(described_class.call(project: project, user: owner, revision: revision, backend: backend).id).to eq(record.id)
+    expect(record.reload.status).to eq("queued")
+    expect(record.receipt).not_to include("failure", "error_class", "error_message", "cleanup_verified")
+    expect(record.receipt.fetch("deferrals").last.fetch("reason")).to eq("queue unavailable")
+  end
+
+  it "does not leave a reservation queued when the adapter rejects enqueueing" do
+    allow(BuildReviewDependencyImageJob).to receive(:perform_later).and_return(false)
+    expect {
+      described_class.call(project: project, user: owner, revision: revision, backend: backend)
+    }.to raise_error(ActiveJob::EnqueueError)
+    expect(ReviewDependencyBuild.sole.status).to eq("deferred")
+  end
+
+  it "accepts and hashes a vendored path dependency with CRLF lock metadata" do
+    entry = Data.define(:path, :type)
+    allow(client).to receive(:file_content).with("viamin/paid", path: "Gemfile.lock", ref: revision)
+      .and_return("PATH\r\n  remote: vendor/ferrum\r\n  specs:\r\n    ferrum (1.0)\r\n")
+    allow(client).to receive(:contents).with("viamin/paid", path: "vendor", ref: revision)
+      .and_return([ entry.new(path: "vendor/ferrum", type: "dir") ])
+    allow(client).to receive(:contents).with("viamin/paid", path: "vendor/ferrum", ref: revision)
+      .and_return([ entry.new(path: "vendor/ferrum/ferrum.gemspec", type: "file") ])
+    allow(client).to receive(:file_content).with("viamin/paid", path: "vendor/ferrum/ferrum.gemspec", ref: revision).and_return("gemspec bytes")
+    record = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+    expect(record.manifest.fetch("inputs")).to include("vendor/ferrum/ferrum.gemspec" => Digest::SHA256.hexdigest("gemspec bytes"))
+  end
+
+  [ "../shared", "/tmp/shared", "vendor/../shared" ].each do |path|
+    it "rejects an unhashed path dependency at #{path} before queueing" do
+      allow(client).to receive(:file_content).with("viamin/paid", path: "Gemfile.lock", ref: revision)
+        .and_return("PATH\n  remote: #{path}\n  specs:\n    local (1.0)\n")
+      expect {
+        described_class.call(project: project, user: owner, revision: revision, backend: backend)
+      }.to raise_error(ArgumentError, /path dependency/)
+      expect(ReviewDependencyBuild.count).to eq(0)
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    end
+  end
+
+  it "defers while normal queue admission owns the shared capacity lock" do
+    key = ProcessRunQueueJob::ADVISORY_LOCK_KEY
+    connection = PG.connect(ActiveRecord::Base.connection.raw_connection.conninfo_hash.compact_blank)
+    connection.exec("SELECT pg_advisory_lock(#{key})")
+    expect {
+      described_class.call(project: project, user: owner, revision: revision, backend: backend)
+    }.to raise_error(described_class::DeferredError, /admission.*busy/)
+    expect(ReviewDependencyBuild.count).to eq(0)
+  ensure
+    connection&.exec("SELECT pg_advisory_unlock(#{key})")
+    connection&.close
+  end
 end

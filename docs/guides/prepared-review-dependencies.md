@@ -24,8 +24,14 @@ PROJECT_ID=19 USER_ID=3 ACTION=prepare CONFIRMED=true \
 Preparation records its public input hashes, runtime/base identity, recipe hash,
 limits, actor and terminal receipt. It uses the existing explicit-internet
 network contract for package downloads, without provider credentials or a
-Docker socket inside the build. Native package setup precedes nonroot gem
-installation. Build-only environment overrides do not enter the reusable image.
+Docker socket inside the build. Before repository code runs, a namespace-local
+firewall allows public HTTP/HTTPS, blocks private/reserved IPv4 destinations
+and disables IPv6. Loopback/Docker DNS remain available; enforcement failure
+stops preparation. Native package setup precedes nonroot gem
+installation. Gems live at `/opt/paid-review-dependencies/bundle`, outside the
+review's ephemeral `/tmp` and workspace mounts. Selected reviews use that path
+with a read-only root filesystem and Docker-enforced privilege restrictions.
+Build-only environment overrides do not enter the reusable image.
 
 Inspect receipts using `get_review_dependency_images`, or:
 
@@ -36,7 +42,7 @@ PROJECT_ID=19 USER_ID=3 bin/rails review_dependencies:list
 | Status | Meaning |
 | --- | --- |
 | `queued` / `running` | Capacity is reserved; an active attempt cannot be duplicated. |
-| `deferred` | Capacity stopped preparation before resource creation; a new confirmed preparation request may requeue this unspent identity. |
+| `deferred` | Capacity or enqueue failure stopped preparation before resource creation; a new confirmed preparation request may requeue this unspent identity. |
 | `failed` | The execution attempt remains spent. Unverified cleanup retains capacity until reconciliation. |
 | `succeeded` | A local artifact exists with verified build-container cleanup; publication and review checks remain separate. |
 
@@ -44,7 +50,9 @@ The ceiling is 900 seconds, one CPU, 2 GiB RAM and 128 PIDs. The initial
 admission requires verified physical storage with at least 8 GiB free and
 sufficient memory. The reserved worker rechecks authoritative VM memory and
 storage before creation. Storage-reserve loss or execution controls terminate
-owned work. No automatic retry increases these limits or resets spent history.
+owned work. Phase output is limited to 2 MiB during streaming; a transport
+failure retains partial diagnostic evidence. No automatic retry increases these
+limits or resets spent history.
 
 For an expired or failed attempt whose cleanup remains unverified, use the
 confirmed `reconcile` action and build ID. Reconciliation checks the owned

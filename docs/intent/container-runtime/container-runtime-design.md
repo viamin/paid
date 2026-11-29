@@ -905,13 +905,26 @@ acceptance verification. Expanding that scope requires its own intent update.
 Reuse the tenant-scoped `AgentImage` registry and its active/deprecated/blocked
 lifecycle. Do not create a parallel image catalog. Add a versioned dependency
 manifest to its existing provenance. It binds the project ID and repository,
-source revision, base image content identity, Ruby version/ABI, architecture,
+base image content identity, Ruby version/ABI, architecture,
 Gemfile and lockfile hashes, every repository-local dependency input, the build
 recipe hash and the retained terminal build receipt. Repository-local inputs
 include Paid's vendored Ferrum gem. Unsupported external path dependencies are
 an explicit preparation refusal rather than an incomplete identity.
 
-An image's build receipt records the one attempt, assigned limits, actual
+The prepared bundle lives at `/opt/paid-review-dependencies/bundle`, outside the
+review container's `/tmp` tmpfs and mounted workspace. Selected reviews receive
+that Bundler path while retaining the normal writable per-run Bundler config;
+ordinary runs retain `/tmp/bundle`. The image-backed bundle remains read-only
+during reviews. The pilot passes read-only root, capability and no-new-privileges
+settings in Docker HostConfig; top-level copies are not enforcement. The
+bounding set retains CHOWN, DAC_OVERRIDE and FOWNER for Paid's trusted root
+execs that initialize writable mount ownership and seed files, plus the existing
+NET_RAW allowance. The nonroot agent has zero effective capabilities and
+no-new-privileges; the image-backed bundle stays read-only.
+
+The build record separately retains the exact source revision, so matching
+dependency inputs can be reused for a source-only head change without losing
+build provenance. An image's build receipt records the one attempt, assigned limits, actual
 start/end time, terminal exit, immutable artifact identity and cleanup result.
 A successful build and `bundle check` do not claim native tests passed. Mutable
 provenance is copied into the run's audited selection snapshot; alteration or
@@ -938,13 +951,24 @@ wall time for the entire preparation, with no automatic retry. Admission must
 reserve that memory in addition to existing work and preserve the physical
 backing-store reserve throughout preparation. An insufficient ceiling ends as
 unavailable; it does not silently expand. These are independent preparation
-limits, not additions to a review's idle, retry or spend allowance.
+limits, not additions to a review's idle, retry or spend allowance. Each phase
+has a 2 MiB output ceiling enforced during streaming, before Docker accumulates
+the full output in Paid. Exhaustion terminates owned work; transport failures
+retain partial output hashes, byte counts and sanitized diagnostics.
 
 Public inputs and repository installation code run only inside the isolated
 build container. The confirmed administrator action records the existing
 `explicit_internet` networking intent for public package/source downloads and
 uses its supported Docker network contract, without provider authentication. No provider credential, Docker socket or host source mount is
-passed into it. Only the reviewed input archive is uploaded. Native package
+passed into it. Before repository code runs, the trusted setup installs a
+namespace-local default-deny firewall: loopback/Docker DNS and public IPv4
+HTTP/HTTPS are allowed; private/reserved destinations are denied and IPv6 is
+disabled through the container sysctl. A failed enforcement command prevents
+repository execution. NET_ADMIN is available only to trusted root setup execs;
+repository installation runs as UID 1001 with zero effective capabilities and
+no-new-privileges. The build never uses host networking or a privileged container.
+The container fetches the exact public source revision and
+verifies dependency hashes before executing repository installation code. Native package
 preparation is separated from nonroot gem installation. A timed-out client must
 terminate the owned build workload, retain its real terminal state, and verify
 owned-container cleanup; killing the client alone is insufficient. Failed or
@@ -955,7 +979,10 @@ The first implementation supports only the measured local Docker backend at a
 configured infrastructure rate of zero. Billed backends refuse preparation until
 build usage participates in infrastructure spend accounting. Builds reserve
 concurrency, CPU, memory and estimated disk through normal admission; only one
-preparation may be active across the pilot. A queued build owns its reservation
+preparation may be active across the pilot. Build admission acquires the normal
+queue admission lock nonblockingly while recording its reservation. Queued work
+also reserves its provisioning-rate permit until execution or release, without
+recording a false execution start. A queued build owns its reservation
 until verified cleanup is recorded, including failed builds whose owned work
 may still exist. Before resource creation, the worker
 rechecks the verified backing store and authoritative local-VM available memory
@@ -963,7 +990,10 @@ against all queued/running reservations; it does not admit its own reservation
 as a second candidate. Unknown physical memory remains a deferral. A capacity
 deferral before resource creation releases the reservation and retains its
 receipt without consuming the native attempt. Only a new confirmed preparation
-request may requeue that deferred identity; failed or exhausted executions are
+request may requeue that deferred identity. Enqueue failures also release the
+unspent reservation; reconciliation uses the latest confirmed queue time and
+does not mistake cleanup from an earlier deferral for current completion.
+Failed or exhausted executions are
 never requeued. Build-only Git, Bundler and compiler environment variables are
 passed to execution, not baked into the reusable image.
 Unsupported backends refuse this explicit preparation/selection rather than

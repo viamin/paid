@@ -993,15 +993,24 @@ remains separately unchecked in CONTAINER-RUNTIME-062.
   preparation for the Paid pilot, Paid SHALL admit at most one isolated build
   per project/dependency identity, record its finite limits and terminal receipt,
   and retain failed/exhausted attempts without automatic renewal. A pre-execution
-  capacity deferral SHALL remain unspent and require a new confirmed request
-  to requeue. Unknown or
+  capacity deferral or enqueue failure SHALL remain unspent and require a new confirmed request
+  to requeue. Queue expiry SHALL use the latest confirmed enqueue time, and
+  prior deferral cleanup SHALL NOT prevent expired reservation reconciliation.
+  Reservation SHALL serialize with normal queue admission and reserve its
+  provisioning-rate permit until execution or release. Path dependencies outside
+  the hashed vendor tree SHALL be refused. Unknown or
   insufficient physical storage or memory SHALL defer before resource creation.
 - [x] **CONTAINER-RUNTIME-057** — When preparing a review dependency image,
   Paid SHALL execute public source only inside the admitted local container,
   without host mounts, provider credentials or a daemon socket, with a maximum
-  of one CPU, 2 GiB RAM, 128 PIDs and 900 seconds. Timeout or failure SHALL
-  terminate owned work and record cleanup; unresolved cleanup SHALL retain
-  capacity and block deletion until reconciled. No incomplete image SHALL be selectable.
+  of one CPU, 2 GiB RAM, 128 PIDs and 900 seconds. Before repository execution,
+  Paid SHALL enforce public HTTP/HTTPS egress, block private/reserved IPv4
+  destinations and disable IPv6; enforcement failure SHALL stop the build.
+  Loopback and Docker DNS SHALL remain available. Timeout or failure SHALL
+  terminate owned work and record cleanup; phase output SHALL be bounded before
+  accumulation in the control plane, with partial diagnostics retained on transport
+  failure. Unresolved cleanup SHALL retain capacity and block deletion until
+  reconciled. No incomplete image SHALL be selectable.
 - [x] **CONTAINER-RUNTIME-058** — When registering a prepared review image,
   Paid SHALL require a successful cleaned-up build and the exact published OCI
   artifact, retain its project/input/runtime/recipe identity in AgentImage
@@ -1012,9 +1021,11 @@ remains separately unchecked in CONTAINER-RUNTIME-062.
   provisioning and pool matching, and reject revoked or changed provenance.
 - [x] **CONTAINER-RUNTIME-060** — After cloning a PR selected for a prepared
   environment, Paid SHALL verify actual image, dependency inputs, Ruby ABI and
-  platform, and a bounded nonroot bundle check before provider execution. A
-  mismatch SHALL stop as unavailable without renewing installation or review
-  authority. A source-only head change SHALL remain reusable when all
+  platform, and a bounded nonroot bundle check before provider execution. The
+  prepared bundle SHALL remain visible through normal runtime tmpfs mounts and
+  a read-only root filesystem. Docker privilege and read-only flags SHALL be
+  supplied through HostConfig so the daemon enforces them. A mismatch SHALL stop as unavailable without
+  renewing installation or review authority. A source-only head change SHALL remain reusable when all
   dependency inputs match, without reusing an old review result.
 - [x] **CONTAINER-RUNTIME-061** — Paid SHALL expose preparation receipts,
   eligible prepared image identities and selected run capability through

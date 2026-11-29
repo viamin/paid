@@ -121,3 +121,57 @@ remain intact; no unchanged retry or operating adoption was started.
 The next build requires a revised finite resource plan. Any approved limits must
 be part of its recipe identity; approval must not reset or renew a spent record.
 CONTAINER-RUNTIME-062 remains an operating gate.
+
+## Code review corrections
+
+The review of #5905 at `324565e7a` traced build admission, background delivery,
+Docker transport, image registration, normal provisioning and post-clone
+verification. Substantive corrections are covered by regression tests:
+
+- Prepared gems move from `/tmp/bundle` to
+  `/opt/paid-review-dependencies/bundle`; the normal review tmpfs previously
+  hid the built dependencies. Selected reviews enforce their read-only root,
+  capability and privilege settings through Docker HostConfig.
+- Phase output is capped during streaming, before Docker buffers an unlimited
+  log in Paid. Transport failures retain partial sanitized diagnostics and
+  explicitly incomplete hashes rather than losing the failed phase.
+- Enqueue failures release unspent reservations as deferred; renewed queue
+  entries retain their latest queue time and archived deferral reason without
+  displaying stale failure or cleanup state. Reconciliation handles expired
+  queued work even when an earlier deferral had verified cleanup.
+- Build reservation serializes with normal queue admission. Pending builds
+  also reserve provisioning-rate permits without inventing execution starts.
+- Before repository installation, build-container egress is restricted to
+  public HTTP/HTTPS with private/reserved IPv4 destinations denied and IPv6
+  disabled. Failure to establish this policy stops before repository execution.
+- Lockfile path dependencies outside the fully hashed vendor tree are refused
+  before build admission, including absolute and escaping paths.
+
+A synthetic gem probe used a fresh nonroot container with a read-only root and
+`/tmp` tmpfs. The image-backed bundle passed `bundle check` and loaded the gem;
+Docker Engine exec receipts independently confirmed completion and exit zero.
+The installed Docker SDK also propagated an output-limit interruption after
+2,097,153 bytes. A separate daemon metadata probe confirmed top-level security
+flags are ignored while HostConfig flags are enforced. All probe containers and
+the synthetic image were removed with independent absence evidence. A root-helper
+probe additionally reproduced failed mount ownership setup with the intended
+NET_RAW-only set, then verified ownership/file initialization with CHOWN,
+DAC_OVERRIDE and FOWNER retained for trusted root execs. The agent still ran
+with UID 1001, zero effective capabilities, no-new-privileges and a read-only
+root. A separate egress probe verified its disposable private HTTP fixture was
+reachable before filtering and blocked afterward, while public HTTP/HTTPS
+returned 301/200. The installer ran as UID 1001 with zero effective capabilities,
+no-new-privileges and IPv6 disabled. No operating service data was queried.
+Receipts
+remain under `.git/paid-review-dependency-20261129/review-*-probe*.json`.
+
+These probes are environment/transport checks. They do not renew the failed
+native build, run native SDK acceptance, publish an image or authorize rollout.
+The default-off pilot and CONTAINER-RUNTIME-062 gate remain in place.
+
+Validation after review corrections: 773 regression examples passed (seed
+61513), including all 385 provisioning examples. After the build-only egress
+correction, all 53 prepared-image service/model examples passed (seed 28082),
+and the real bounded egress probe passed with verified cleanup. Successful SDK build, native/boot tests, publication and current-head review
+evidence remain missing. The preserved failed preparation does not close the
+operating gate.

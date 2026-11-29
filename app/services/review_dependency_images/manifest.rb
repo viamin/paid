@@ -8,6 +8,7 @@ module ReviewDependencyImages
   # Also loaded by the isolated checkout verifier without Rails.
   # @spec CONTAINER-RUNTIME-056 CONTAINER-RUNTIME-060
   class Manifest
+    BUNDLE_PATH = "/opt/paid-review-dependencies/bundle"
     HEX = /\A[0-9a-f]{64}\z/
     attr_reader :data
 
