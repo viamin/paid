@@ -140,5 +140,6 @@
   `spec/services/pull_requests/conflict_repair_scope_gate_spec.rb`,
   `spec/models/shared_delivery_evidence_association_spec.rb`.
   *Code:* `SecureConflictRepairScopeEvidences`,
-  `ConflictRepairScopeEvidence`, `EnableTenantRlsOnSharedDeliveryEvidenceAssociations`,
+  `EnforceConflictRepairScopeEvidenceRevision`, `ConflictRepairScopeEvidence`,
+  `EnableTenantRlsOnSharedDeliveryEvidenceAssociations`,
   `SharedDeliveryEvidenceAssociation`.

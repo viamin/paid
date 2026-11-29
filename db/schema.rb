@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_25_140337) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -7151,12 +7151,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_140337) do
       CREATE TRIGGER logidze_on_pre_commit_requirements BEFORE INSERT OR UPDATE ON public.pre_commit_requirements FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
-  SQL
-
   create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
       CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
+  SQL
+
+  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
   SQL
 
   create_trigger :logidze_on_project_memberships, sql_definition: <<-SQL
@@ -7211,12 +7211,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_140337) do
       CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
   SQL
 
-  create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
-      CREATE TRIGGER enforce_supervisor_incident_snapshot_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_snapshot_tenant()
-  SQL
-
   create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
       CREATE TRIGGER enforce_supervisor_incident_status_audit BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_status_audit()
+  SQL
+
+  create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
+      CREATE TRIGGER enforce_supervisor_incident_snapshot_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_snapshot_tenant()
   SQL
 
   create_trigger :logidze_on_tenant_settings, sql_definition: <<-SQL
@@ -8966,7 +8966,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_140337) do
    FROM issues
   WHERE ((issues.id = conflict_repair_scope_evidences.issue_id) AND (issues.project_id = conflict_repair_scope_evidences.project_id)))) AND (EXISTS ( SELECT 1
    FROM agent_runs
-  WHERE ((agent_runs.id = conflict_repair_scope_evidences.agent_run_id) AND (agent_runs.project_id = conflict_repair_scope_evidences.project_id) AND (agent_runs.issue_id = conflict_repair_scope_evidences.issue_id)))) AND ((requested_by_id IS NULL) OR (EXISTS ( SELECT 1
+  WHERE ((agent_runs.id = conflict_repair_scope_evidences.agent_run_id) AND (agent_runs.project_id = conflict_repair_scope_evidences.project_id) AND (agent_runs.issue_id = conflict_repair_scope_evidences.issue_id) AND ((agent_runs.external_metadata ->> 'pre_run_head_sha'::text) = (conflict_repair_scope_evidences.pre_run_sha)::text)))) AND ((requested_by_id IS NULL) OR (EXISTS ( SELECT 1
    FROM users
   WHERE ((users.id = conflict_repair_scope_evidences.requested_by_id) AND (users.account_id = paid_current_account_id()))))))))
       WITH CHECK ((paid_tenant_bypass() OR ((account_id = paid_current_account_id()) AND (EXISTS ( SELECT 1
@@ -8975,7 +8975,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_140337) do
    FROM issues
   WHERE ((issues.id = conflict_repair_scope_evidences.issue_id) AND (issues.project_id = conflict_repair_scope_evidences.project_id)))) AND (EXISTS ( SELECT 1
    FROM agent_runs
-  WHERE ((agent_runs.id = conflict_repair_scope_evidences.agent_run_id) AND (agent_runs.project_id = conflict_repair_scope_evidences.project_id) AND (agent_runs.issue_id = conflict_repair_scope_evidences.issue_id)))) AND ((requested_by_id IS NULL) OR (EXISTS ( SELECT 1
+  WHERE ((agent_runs.id = conflict_repair_scope_evidences.agent_run_id) AND (agent_runs.project_id = conflict_repair_scope_evidences.project_id) AND (agent_runs.issue_id = conflict_repair_scope_evidences.issue_id) AND ((agent_runs.external_metadata ->> 'pre_run_head_sha'::text) = (conflict_repair_scope_evidences.pre_run_sha)::text)))) AND ((requested_by_id IS NULL) OR (EXISTS ( SELECT 1
    FROM users
   WHERE ((users.id = conflict_repair_scope_evidences.requested_by_id) AND (users.account_id = paid_current_account_id()))))))));
   SQL
