@@ -21,9 +21,21 @@ RSpec.describe RemoveRedundantIndexForPgHero5454 do
     [ index.columns, index.unique, index.using, index.where, index.orders, index.opclasses, index.comment ]
   end
 
-  before do
+  def create_index(name, columns)
+    connection.add_index :agent_runs, columns, name: name, algorithm: :concurrently unless indexes.key?(name)
+  end
+
+  def drop_index(name)
+    connection.remove_index :agent_runs, name: name, algorithm: :concurrently if indexes.key?(name)
+  end
+
+  around do |example|
+    preexisting = removed_columns.keys.select { |name| indexes.key?(name) }
+    removed_columns.each { |name, columns| create_index(name, columns) }
+    example.run
+  ensure
     removed_columns.each do |name, columns|
-      connection.add_index :agent_runs, columns, name: name, algorithm: :concurrently unless indexes.key?(name)
+      preexisting.include?(name) ? create_index(name, columns) : drop_index(name)
     end
   end
 
@@ -38,9 +50,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5454 do
     expect(connection.select_value("SELECT COUNT(*) FROM agent_runs")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(original.keys.to_h { |name| [ name, definition(indexes.fetch(name)) ] }).to eq(original)
-  ensure
-    removed_columns.each do |name, columns|
-      connection.add_index :agent_runs, columns, name: name, algorithm: :concurrently unless indexes.key?(name)
-    end
   end
 end
