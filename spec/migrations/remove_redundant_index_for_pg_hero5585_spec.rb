@@ -19,6 +19,25 @@ RSpec.describe RemoveRedundantIndexForPgHero5585 do
     [ index.columns, index.unique, index.using, index.where, index.orders, index.opclasses, index.comment ]
   end
 
+  def stage_redundant_index
+    connection.remove_index :issue_merge_subscriptions, name: removed_name, if_exists: true
+    connection.add_index :issue_merge_subscriptions, :issue_id, name: removed_name
+  end
+
+  def restore_canonical_catalog
+    connection.remove_index :issue_merge_subscriptions, name: removed_name, if_exists: true
+  end
+
+  # db:schema:load at this branch's head no longer defines the removed index,
+  # so the pre-migration catalog is staged explicitly and the canonical
+  # post-migration catalog is restored after the example.
+  around do |example|
+    stage_redundant_index
+    example.run
+  ensure
+    restore_canonical_catalog
+  end
+
   # @spec POSTGRESQL-PERSISTENCE-022
   it "removes only the redundant index and recreates its definition on rollback" do
     original = definition(indexes.fetch(removed_name))
@@ -30,7 +49,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5585 do
     expect(connection.select_value("SELECT COUNT(*) FROM issue_merge_subscriptions")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
