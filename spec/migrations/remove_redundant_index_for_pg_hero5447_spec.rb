@@ -19,6 +19,16 @@ RSpec.describe RemoveRedundantIndexForPgHero5447 do
     [ index.columns, index.unique, index.using, index.where, index.orders, index.opclasses, index.comment ]
   end
 
+  # CI loads the regenerated schema, which no longer defines the removed index,
+  # so the pre-migration state is constructed here instead of assumed.
+  around do |example|
+    connection.execute("DROP INDEX IF EXISTS #{connection.quote_table_name(removed_name)}")
+    connection.add_index :agent_planning_holds, [ :project_id ], name: removed_name
+    example.run
+  ensure
+    connection.execute("DROP INDEX IF EXISTS #{connection.quote_table_name(removed_name)}")
+  end
+
   # @spec POSTGRESQL-PERSISTENCE-022
   it "removes only the redundant index and recreates its definition on rollback" do
     original = definition(indexes.fetch(removed_name))
