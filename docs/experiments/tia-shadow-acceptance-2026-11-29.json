@@ -1,0 +1,74 @@
+{
+  "tested_revision": "4c898d2992b3c7a5778c0c90499d21fd99815d27",
+  "environment": {
+    "kind": "private Docker acceptance environment in the operating devcontainer",
+    "ruby": "3.4.13",
+    "postgresql": "16.15",
+    "cpu_limit": 2,
+    "memory_limit_gib": 3,
+    "host_mounts": false,
+    "host_docker_socket": false,
+    "production_deployment": false
+  },
+  "dependency": {
+    "repository": "viamin/crystalball",
+    "revision": "20e7f76844205e514eb937df4eb280c14b2626c1",
+    "frozen_install": "passed",
+    "non_test_dependency_boot": "passed; default Psych and ActiveRecord loaded without Crystalball"
+  },
+  "focused_contracts": {
+    "source": "named changed files over the existing isolated recovery snapshot",
+    "seed": 25708,
+    "examples": 68,
+    "failures": 0,
+    "includes": [
+      "five real RSpec/SimpleCov shard collections and reporter-bound exports",
+      "selected spec detects injected nested shared-context dependency regression",
+      "baseline workflow and publisher attempt provenance",
+      "independent tracked inventory and artifact digests",
+      "traversal, duplicate, symlink and oversized archive rejection",
+      "provider pagination, redirect credential isolation and response limits",
+      "kill switch and unchanged full workflow/shard contracts"
+    ]
+  },
+  "exact_source_paid_compatibility": {
+    "source": "clean checkout from a Git bundle at tested_revision",
+    "command": "RSPEC_IMPACT_COLLECT=true RSPEC_SHARD_INDEX=0 RSPEC_SHARD_COUNT=5 bundle exec rspec --require ./scripts/lib/rspec_impact/collection_hook.rb spec/services/containers/git_operations_spec.rb --format progress --format json --out tmp/tia-paid-acceptance.json",
+    "seed": 37879,
+    "examples": 168,
+    "failures": 0,
+    "raw_map_rows": 168,
+    "reporter_checked_compatibility_map_bytes": 5425,
+    "simplecov_result_present": true,
+    "project_model_and_factory_dependencies_present": true,
+    "rspec_seconds": 56.69,
+    "load_seconds": 48.94,
+    "instrumented_session_seconds": 104.87601199999335,
+    "overhead_seconds": null,
+    "scope": "compatibility slice, not a complete normal shard or publishable baseline"
+  },
+  "exact_source_cli": {
+    "kill_switch": "passed",
+    "full_scope_files": 2233,
+    "provider_requests_required": false,
+    "full_verification_required": true
+  },
+  "static_checks": {
+    "changed_file_lint": "passed",
+    "explicit_ruby_lint_including_executables": "15 files; no offenses",
+    "secret_scan_and_commit_hooks": "passed",
+    "lid_coherence": "exit 0; five existing orphan IDs",
+    "publisher_actionlint_shellcheck": "passed",
+    "ci_actionlint_shellcheck": "same eight warnings on base and candidate; no new warnings"
+  },
+  "remaining_acceptance": [
+    "current pinned fork prerequisite reviews and merges",
+    "complete hosted main shard collection and trusted baseline publication",
+    "representative historical and injected regression campaign, including factory and teardown cases",
+    "whole-workflow runtime and runner-minute measurements including publisher costs",
+    "source-inspection always-run inventory audit",
+    "main-CI recovery enablement and rehearsal before selective promotion"
+  ],
+  "executed_ci_savings_seconds": null,
+  "selective_execution_enabled": false
+}
