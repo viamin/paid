@@ -14,7 +14,11 @@
     "repository": "viamin/crystalball",
     "revision": "20e7f76844205e514eb937df4eb280c14b2626c1",
     "frozen_install": "passed",
-    "non_test_dependency_boot": "passed; default Psych and ActiveRecord loaded without Crystalball"
+    "non_test_dependency_boot": "passed; default Psych and ActiveRecord loaded without Crystalball",
+    "adopted_merged_revision": "56a53b355df2978975cecb43af62d155c123d6d8",
+    "merged_revision_equivalence": "library and gemspec bytes match the originally tested revision; only one workflow blank line differs",
+    "merged_revision_frozen_install": "passed",
+    "merged_revision_end_to_end": "five real shard collections, reporter-bound exports and injected shared-context regression detection passed; one integration example, seed 25708"
   },
   "focused_contracts": {
     "source": "named changed files over the existing isolated recovery snapshot",
@@ -63,7 +67,7 @@
     "workflow_security_scan": "passed with a narrow documented workflow_run exception for the trusted read-only JSON evaluator"
   },
   "remaining_acceptance": [
-    "current pinned fork prerequisite reviews and merges",
+    "current Paid PR review and full-head hosted verification after merged-pin adoption",
     "complete hosted main shard collection and trusted baseline publication",
     "representative historical and injected regression campaign, including factory and teardown cases",
     "whole-workflow runtime and runner-minute measurements including publisher costs",
