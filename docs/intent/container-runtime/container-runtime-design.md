@@ -1013,7 +1013,7 @@ including the 5 GiB backing-store reserve. Unknown or stale capacity defers the
 build. Preparation acquires an exclusive project/dependency claim before any
 resource creation; concurrent requests cannot each spend a build attempt.
 
-The owner-approved ceiling is one CPU, 2 GiB RAM, 128 PIDs and 1,800 seconds
+The owner-approved ceiling is one CPU, 3 GiB RAM, 128 PIDs and 2,700 seconds
 wall time for the entire preparation, with no automatic retry. Admission must
 reserve that memory in addition to existing work and preserve the physical
 backing-store reserve throughout preparation. An insufficient ceiling ends as
@@ -1022,6 +1022,12 @@ limits, not additions to a review's idle, retry or spend allowance. Each phase
 has a 2 MiB output ceiling enforced during streaming, before Docker accumulates
 the full output in Paid. Exhaustion terminates owned work; transport failures
 retain partial output hashes, byte counts and sanitized diagnostics.
+
+The revised ceiling authorizes one fresh pilot attempt after the 900-second
+and 1,800-second attempts were exhausted. Its limits change the recipe identity;
+prior receipts, deadlines and consumed attempts remain unchanged.
+Memory reservation accounting reads each receipt's admitted ceiling, with the
+configured ceiling as a fallback when historical limits are unavailable.
 
 Public inputs and repository installation code run only inside the isolated
 build container. The confirmed administrator action records the existing

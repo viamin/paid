@@ -1071,7 +1071,7 @@ Implementation contracts below are covered by
 `spec/models/review_dependency_build_spec.rb`,
 `spec/mcp/tools/manage_review_dependency_image_spec.rb` and the capacity,
 cleanup and Temporal activity regression tests. The real operating pilot
-remains separately unchecked in CONTAINER-RUNTIME-062.
+remains separately unchecked in CONTAINER-RUNTIME-070.
 
 - [x] **CONTAINER-RUNTIME-064** — When a project owner confirms dependency
   preparation for the Paid pilot, Paid SHALL admit at most one isolated build
@@ -1083,13 +1083,17 @@ remains separately unchecked in CONTAINER-RUNTIME-062.
   eligibility and original failure reason. Queue expiry SHALL use the latest confirmed enqueue time, and
   prior deferral cleanup SHALL NOT prevent expired reservation reconciliation.
   Reservation SHALL serialize with normal queue admission and reserve its
-  provisioning-rate permit until execution or release. Path dependencies outside
+  provisioning-rate permit until execution or release. Memory reservations SHALL
+  use each receipt's admitted ceiling, with a conservative configured fallback
+  when that value is unavailable. Path dependencies outside
   the hashed vendor tree SHALL be refused. Unknown or
   insufficient physical storage or memory SHALL defer before resource creation.
 - [x] **CONTAINER-RUNTIME-065** — When preparing a review dependency image,
   Paid SHALL execute public source only inside the admitted local container,
   without host mounts, provider credentials or a daemon socket, with a maximum
-  of one CPU, 2 GiB RAM, 128 PIDs and 1,800 seconds. Before repository execution,
+  of one CPU, 3 GiB RAM, 128 PIDs and 2,700 seconds. A changed approved envelope
+  SHALL create a new recipe identity without renewing spent receipts or their
+  original deadlines. Before repository execution,
   Paid SHALL enforce public HTTP/HTTPS egress, block private/reserved IPv4
   destinations and disable IPv6; enforcement failure SHALL stop the build.
   Loopback and Docker DNS SHALL remain available. Timeout or failure SHALL

@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 class ReviewDependencyBuild < ApplicationRecord
-  MEMORY_BYTES = 2.gigabytes
-  TIMEOUT_SECONDS = 1800
+  MEMORY_BYTES = 3.gigabytes
+  TIMEOUT_SECONDS = 2700
   LIMITS = { "memory_bytes" => MEMORY_BYTES, "cpu_quota" => 100_000, "pids" => 128, "timeout_seconds" => TIMEOUT_SECONDS }.freeze
   STATUSES = %w[queued running deferred succeeded failed].freeze
 
@@ -25,7 +25,7 @@ class ReviewDependencyBuild < ApplicationRecord
 
   # Capacity observes builds across tenants on the selected physical backend.
   def self.reserved_memory_for(host)
-    TenantContext.with_system_access { active.where(container_host: host).count * MEMORY_BYTES }
+    requested_resources(container_host: host)[:memory_bytes]
   end
 
   def self.active_count(**filters)
@@ -33,8 +33,13 @@ class ReviewDependencyBuild < ApplicationRecord
   end
 
   def self.requested_resources(**filters)
-    count = active_count(**filters)
-    { cpu_quota: count * 100_000, memory_bytes: count * MEMORY_BYTES, disk_bytes: count * 3.gigabytes }
+    receipts = TenantContext.with_system_access { active.where(filters).pluck(:receipt) }
+    memory = receipts.sum do |receipt|
+      limits = receipt.is_a?(Hash) ? receipt["limits"] : nil
+      bytes = limits.is_a?(Hash) ? limits["memory_bytes"] : nil
+      bytes.is_a?(Integer) && bytes.positive? ? bytes : MEMORY_BYTES
+    end
+    { cpu_quota: receipts.size * 100_000, memory_bytes: memory, disk_bytes: receipts.size * 3.gigabytes }
   end
 
   private

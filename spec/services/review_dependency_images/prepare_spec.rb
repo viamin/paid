@@ -38,6 +38,32 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-064
     expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
   end
 
+  # @spec CONTAINER-RUNTIME-065
+  it "reserves a fresh approved envelope without renewing a spent historical build" do
+    spent = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+    old_limits = ReviewDependencyBuild::LIMITS.merge("memory_bytes" => 2.gigabytes, "timeout_seconds" => 1800)
+    old_recipe = Digest::SHA256.hexdigest(
+      File.read(Rails.root.join("app/services/review_dependency_images/build.rb")) +
+      File.read(Rails.root.join("app/services/review_dependency_images/manifest.rb")) + JSON.generate(old_limits)
+    )
+    old_manifest = ReviewDependencyImages::Manifest.new(spent.manifest.merge("recipe" => old_recipe))
+    spent.update!(status: "failed", dependency_key: old_manifest.key, manifest: old_manifest.data,
+      started_at: 35.minutes.ago, completed_at: 5.minutes.ago,
+      receipt: spent.receipt.merge("limits" => old_limits, "attempt_consumed" => true, "cleanup_verified" => true))
+    history = spent.attributes
+
+    fresh = nil
+    expect {
+      fresh = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+    }.to change(ReviewDependencyBuild, :count).by(1)
+
+    expect(fresh.id).not_to eq(spent.id)
+    expect(fresh.receipt.fetch("limits")).to include("memory_bytes" => 3.gigabytes, "timeout_seconds" => 2700)
+    expect(fresh.receipt["attempt_consumed"]).to be(false)
+    expect(spent.reload.attributes).to eq(history)
+    expect(BuildReviewDependencyImageJob).to have_been_enqueued.with(fresh.id).once
+  end
+
   # @spec CONTAINER-RUNTIME-069
   it "returns the persisted deferral when execution completes during enqueueing" do
     allow(BuildReviewDependencyImageJob).to receive(:perform_later) do |build_id|

@@ -4,7 +4,7 @@ class BuildReviewDependencyImageJob < ApplicationJob
   queue_as :low_priority
 
   self.max_attempts = 1
-  self.perform_timeout = 1830
+  self.perform_timeout = 2730
 
   def perform(build_id)
     build = ReviewDependencyBuild.find(build_id)

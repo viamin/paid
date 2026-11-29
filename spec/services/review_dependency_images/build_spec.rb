@@ -37,7 +37,7 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
     described_class.call(build: record, backend: backend)
     expect(record.reload.status).to eq("succeeded"), record.receipt.inspect
     expect(record.receipt).to include("cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => image.id, "network_enforcement" => "public_http_https_only")
-    expect(backend).to have_received(:create_container).with(hash_including("Image" => record.base_image, "HostConfig" => hash_including("Memory" => 2.gigabytes, "CpuQuota" => 100_000, "PidsLimit" => 128, "Sysctls" => { "net.ipv6.conf.all.disable_ipv6" => "1" })), deadline: a_value <= ReviewDependencyBuild::TIMEOUT_SECONDS)
+    expect(backend).to have_received(:create_container).with(hash_including("Image" => record.base_image, "HostConfig" => hash_including("Memory" => 3.gigabytes, "CpuQuota" => 100_000, "PidsLimit" => 128, "Sysctls" => { "net.ipv6.conf.all.disable_ipv6" => "1" })), deadline: a_value <= ReviewDependencyBuild::TIMEOUT_SECONDS)
     expect(backend).to have_received(:delete_container).with(container, force: true, deadline: 10)
     expect(backend).to have_received(:exec_in_container).with(container, anything, hash_including(user: "1001:1001", wait: a_value > 60, "Env" => array_including("BUNDLE_PATH=/opt/paid-review-dependencies/bundle"), deadline: a_value <= ReviewDependencyBuild::TIMEOUT_SECONDS))
   end

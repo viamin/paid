@@ -120,7 +120,7 @@ remain intact; no unchanged retry or operating adoption was started.
 
 The next build requires a revised finite resource plan. Any approved limits must
 be part of its recipe identity; approval must not reset or renew a spent record.
-CONTAINER-RUNTIME-062 remains an operating gate.
+CONTAINER-RUNTIME-070 remains an operating gate.
 
 ## Code review corrections
 
@@ -167,7 +167,7 @@ remain under `.git/paid-review-dependency-20261129/review-*-probe*.json`.
 
 These probes are environment/transport checks. They do not renew the failed
 native build, run native SDK acceptance, publish an image or authorize rollout.
-The default-off pilot and CONTAINER-RUNTIME-062 gate remain in place.
+The default-off pilot and CONTAINER-RUNTIME-070 gate remain in place.
 
 Validation after review corrections: 773 regression examples passed (seed
 61513), including all 385 provisioning examples. After the build-only egress
@@ -344,3 +344,114 @@ it. All 64 dependency-image service, model and tool examples passed (seed
 58847). An earlier regression command included a nonexistent job-spec filename
 and loaded no examples; it is retained as a failed invocation, not validation.
 The operating receipt remains unspent and is not reset by this correction.
+
+At 18:14 UTC, read-only registry resolution confirmed recipe 21 and the
+`worker_adoption` version 7 implementation still match both historical mapping
+proposals. The available root collector has the same implementation digest.
+Both roles publish fresh heartbeats, but their boot deployment identities
+differ from the current root deployment signal; a read-only collector call
+returned `poll_revision_mismatch`. No measurement attempt or mapping was written.
+
+The development deployment signal includes local source changes and untracked
+files. The adoption/collection window must therefore preserve its exact source
+snapshot; raw receipts can stay under the ignored `.git` evidence directory
+until collection and its acceptance audit finish. Neither a fresh heartbeat nor
+the shared Git HEAD alone proves adoption of the current dirty checkout.
+
+## Stale reservation reconciliation
+
+At 19:16 UTC, Temporal reported executions for runs 32541 and 32542 as failed,
+closed at 18:43:40 and 18:42:43 respectively, with no pending activities. Paid
+still marked both running and reserved 8 GiB for them. Neither had an actor
+container. Run 32543 remained genuinely active and was left untouched.
+
+At 19:24 UTC, a bounded scheduler admission window rechecked both execution
+UUIDs, failed status and container absence, then used `AgentRun#fail!` to
+reconcile their state. Execution identity and attempt metadata were preserved.
+Normal callbacks were captured with public `GoodJob::Bulk` and dispatched
+after releasing the scheduler lock. No workflow was cancelled or retried by
+the reconciliation.
+
+Build 1's reservation committed at 19:24:46 and the scheduler lock was released.
+Its final capacity check deferred at 19:26:13 after the preceding callbacks ran.
+The receipt remained unspent with cleanup verified; independent Docker
+observation found no build container. Both flags were off at 19:26:25.
+The next bounded admission handoff prioritizes the captured build job before
+callbacks while retaining the same source, recipe, limits and capacity checks.
+
+The priority admission window expired at 19:32:03 without another preparation
+request. Its scheduler lock was released, both flags were off, and independent
+Docker inventory was empty at 19:32:25. Run 32543 left the inflight cohort
+normally; run 32754 remained reserved. The final physical sample was
+6,071,287,808 bytes against 6,710,886,400 required. No actual build attempt was
+consumed. Neither native acceptance nor artifact publication is claimed.
+
+At 19:36:22, the existing project scheduler pause began a bounded drain for
+project 19, with an independent restoration watchdog and a 19:50:37 deadline.
+Active workflows continue; new queued runs wait. The global scheduler advisory
+lock was released immediately after the project pause was set, preserving
+other projects. The controller restores only its own pause reason on failure
+or reservation commit; the watchdog provides a separate deadline restoration.
+This is an operating coordination step, not native acceptance. Both pilot
+flags remain off while waiting; build 1 retains its original unspent budget.
+
+The first drain reservation committed at 19:38:10, but restoring scheduling
+waited behind a PgHero scan transaction holding the project row. The scan
+finished normally; scheduling resumed at 19:40:30. Final memory admission
+deferred at 19:40:33 without resource creation. Its receipt remains preserved.
+
+Within the original drain deadline, the next handoff dispatched the build
+before restoring scheduling. An independent Docker watcher performed the
+normal restore after confirming the native resource was running. Operating
+build 1 actually started at 19:47:34 in container `6d41948834ea`, on base
+`85a97f0ee379`, with Docker-confirmed 1 CPU, 2 GiB and 128 PIDs. The original
+1,800-second build ceiling is unchanged. This actual attempt is now consumed
+and must not be automatically retried. Scheduling was restored at 19:47:48;
+the watcher exited 0. Preparation remains enabled for the running build and
+selection remains off. Build success, cleanup, native tests and publication
+are still unverified.
+
+The isolated native-preflight observer now retries Docker `wait` observation
+failures against the same container. A stubbed Docker regression first
+reproduced premature cleanup after a transient wait error (exit 125), then
+passed with one create, two waits and cleanup only after terminal observation.
+Bash syntax passed. This checks operator observation behavior; it is not a
+native acceptance run and does not change the running build or its ceiling.
+
+Operating build 1 exhausted its approved 1,800-second ceiling. At 20:17:44
+the controller reported failed with `Docker::Error::TimeoutError`, incomplete
+dependency output and no accepted image. Setup and network isolation completed
+with exit 0. Observations recorded a 2 GiB memory peak, repeated limit events
+and no OOM kills. Removal was initially asynchronous; independent absence was
+confirmed at 20:18:18. Normal reconciliation at 20:19:09 verified cleanup while
+preserving failed status, consumed attempt, original limits, phase evidence and
+start/completion timestamps. Active build reservations are zero; both flags
+are off and project scheduling is restored. Native acceptance and publication
+remain unrun.
+
+A single fresh 45-minute / 3 GiB / 1 CPU / 128 PID attempt is proposed, not
+authorized. It fits the observed configured per-execution ceilings but still
+requires fresh normal admission. Neither the operating budget nor the spent
+receipts were changed. The goal explicitly requires approval for a revised
+budget; no further execution will begin before that decision.
+
+The owner approved one fresh attempt at 45 minutes, 3 GiB, one CPU and 128
+PIDs. The new envelope receives a new recipe identity; private build 4 and
+operating build 1 remain spent with their original receipts and ceilings.
+No new build has been admitted or executed at this point.
+
+The revised envelope first reproduced the expected missing fresh identity
+against the old profile. A separate mixed-budget regression reproduced a
+6 GiB reservation for admitted 2+3 GiB receipts instead of 5 GiB. Accounting
+now sums admitted receipt memory, with a configured fallback for missing or
+invalid historical values. The dependency-image, model, tool and selected
+DockerSnapshot/RunAdmission slice passed 158 examples (seed 58847) in the
+private devcontainer test database. An earlier command named two nonexistent
+spec files and executed zero examples; that invocation is not validation.
+
+During revalidation, #5899 and #5905 were closed without merging and superseded
+by #5914 at e21e5d20. Its Gemfile and lockfile differ from DCD, so the approved
+fresh attempt must use the replacement current head and complete dependency
+fingerprint. No native build, adoption or review of the replacement was
+authorized merely by another session identifying it. The standing goal and
+approved finite budget remain the authority for this pilot.

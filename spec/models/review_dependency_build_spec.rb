@@ -6,7 +6,7 @@ RSpec.describe ReviewDependencyBuild do # @spec CONTAINER-RUNTIME-064
   it "retains a queued build's full concurrency and resource reservation" do
     record = create(:review_dependency_build)
     expect(described_class.active_count(user_id: record.user_id)).to eq(1)
-    expect(described_class.requested_resources(container_host: record.container_host)).to eq(cpu_quota: 100_000, memory_bytes: 2.gigabytes, disk_bytes: 3.gigabytes)
+    expect(described_class.requested_resources(container_host: record.container_host)).to eq(cpu_quota: 100_000, memory_bytes: 3.gigabytes, disk_bytes: 3.gigabytes)
     record.update!(status: "failed")
     expect(described_class.active_count).to eq(0)
   end
@@ -15,6 +15,21 @@ RSpec.describe ReviewDependencyBuild do # @spec CONTAINER-RUNTIME-064
     record = create(:review_dependency_build, started_at: 1.minute.ago, status: "failed")
     window = Capacity::ProvisioningRateWindow.call(account: record.account, project: record.project, window_seconds: 600)
     expect(window).to include(global_count: 1, account_count: 1, project_count: 1)
+  end
+
+  it "reserves each admitted memory envelope when old and new budgets coexist" do
+    older = create(:review_dependency_build, receipt: { "limits" => { "memory_bytes" => 2.gigabytes } })
+    create(:review_dependency_build, project: older.project, user: older.user,
+      receipt: { "limits" => { "memory_bytes" => 3.gigabytes } })
+
+    expect(described_class.reserved_memory_for("local")).to eq(5.gigabytes)
+    expect(described_class.requested_resources(user_id: older.user_id)).to eq(
+      cpu_quota: 200_000, memory_bytes: 5.gigabytes, disk_bytes: 6.gigabytes)
+  end
+
+  it "retains the configured reserve when historical memory limits are unavailable" do
+    create(:review_dependency_build, receipt: { "limits" => { "memory_bytes" => 0 } })
+    expect(described_class.reserved_memory_for("local")).to eq(3.gigabytes)
   end
 
   it "enforces the tenant boundary on ordinary reads" do
