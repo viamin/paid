@@ -19,6 +19,16 @@ RSpec.describe RemoveRedundantIndexForPgHero5448 do
     [ index.columns, index.unique, index.using, index.where, index.orders, index.opclasses, index.comment ]
   end
 
+  # CI loads db/schema.rb, which already omits the removed index, so the
+  # migration's pre-state is arranged here and restored afterwards.
+  around do |example|
+    preexisting = indexes.key?(removed_name)
+    connection.add_index :agent_run_anomalies, [ :agent_run_id ], name: removed_name unless preexisting
+    example.run
+  ensure
+    restore_removed_index(preexisting)
+  end
+
   # @spec POSTGRESQL-PERSISTENCE-022
   it "removes only the redundant index and recreates its definition on rollback" do
     original = definition(indexes.fetch(removed_name))
@@ -30,7 +40,15 @@ RSpec.describe RemoveRedundantIndexForPgHero5448 do
     expect(connection.select_value("SELECT COUNT(*) FROM agent_run_anomalies")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
+  end
+
+  private
+
+  def restore_removed_index(preexisting)
+    if preexisting
+      ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
+    elsif indexes.key?(removed_name)
+      connection.remove_index :agent_run_anomalies, name: removed_name
+    end
   end
 end
