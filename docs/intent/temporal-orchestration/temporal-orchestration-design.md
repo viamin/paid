@@ -40,6 +40,11 @@ fixed `SimpleMaximum` behavior so the SDK's autoscaling defaults cannot change
 admission's poll budgets. Worker boot activates Bundler before readiness helpers
 load dependencies such as JSON.
 
+Native lifecycle acceptance runs in its dedicated subprocess. Its fixture stays
+outside Rails' automatically loaded spec support, so loading ordinary service
+tests does not initialize native acceptance classes. The lifecycle test still
+requires the real pinned bridge and retains its completion assertions.
+
 Workflow and activity code lives under `app/temporal/workflows` and
 `app/temporal/activities`. This is the intentional shipped path layout,
 replacing the earlier illustrative `app/workflows` and `app/activities`

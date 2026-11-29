@@ -24,8 +24,18 @@ class ReviewDependencyBuild < ApplicationRecord
   }
 
   # Capacity observes builds across tenants on the selected physical backend.
-  def self.reserved_memory_for(host)
-    requested_resources(container_host: host)[:memory_bytes]
+  def self.reserved_memory_for(host, observed_builds: {})
+    builds = TenantContext.with_system_access { active.where(container_host: host).pluck(:id, :status, :container_id, :receipt) }
+    builds.sum do |id, status, container_id, receipt|
+      reserved = receipt_memory_bytes(receipt)
+      observed = observed_builds[container_id]
+      token = receipt.is_a?(Hash) ? receipt["ownership_token"] : nil
+      next reserved unless status == "running" && container_id.present? && token.present? && observed.is_a?(Hash)
+      next reserved unless observed[:build_id] == id.to_s && observed[:ownership_token] == token
+
+      bytes = observed[:memory_bytes]
+      bytes.is_a?(Integer) && bytes >= 0 ? [ reserved - bytes, 0 ].max : reserved
+    end
   end
 
   def self.active_count(**filters)
@@ -34,13 +44,16 @@ class ReviewDependencyBuild < ApplicationRecord
 
   def self.requested_resources(**filters)
     receipts = TenantContext.with_system_access { active.where(filters).pluck(:receipt) }
-    memory = receipts.sum do |receipt|
-      limits = receipt.is_a?(Hash) ? receipt["limits"] : nil
-      bytes = limits.is_a?(Hash) ? limits["memory_bytes"] : nil
-      bytes.is_a?(Integer) && bytes.positive? ? bytes : MEMORY_BYTES
-    end
+    memory = receipts.sum { |receipt| receipt_memory_bytes(receipt) }
     { cpu_quota: receipts.size * 100_000, memory_bytes: memory, disk_bytes: receipts.size * 3.gigabytes }
   end
+
+  def self.receipt_memory_bytes(receipt)
+    limits = receipt.is_a?(Hash) ? receipt["limits"] : nil
+    bytes = limits.is_a?(Hash) ? limits["memory_bytes"] : nil
+    bytes.is_a?(Integer) && bytes.positive? ? bytes : MEMORY_BYTES
+  end
+  private_class_method :receipt_memory_bytes
 
   private
 

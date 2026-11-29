@@ -64,6 +64,22 @@ RSpec.describe Capacity::DockerSnapshot do
   end
 
   describe ".call" do
+    # @spec CONTAINER-RUNTIME-064
+    it "counts a running build's owned sampled memory toward its reservation in both headroom limits" do
+      build = create(:review_dependency_build, project: project, status: "running", container_id: "prepared-build",
+        receipt: { "ownership_token" => "owned-build", "limits" => { "memory_bytes" => 3_000 } })
+      container = build_container(id: build.container_id,
+        labels: { "dev.paid.review-dependency-build" => build.id.to_s, "dev.paid.review-dependency-owner" => "owned-build" })
+      allow(backend).to receive(:list_containers).and_return(containers + [ container ])
+      allow(backend).to receive(:container_stats).with(container, stream: false)
+        .and_return(stats_payload(memory_bytes: 1_000, cpu_percent: 0))
+
+      [ [ nil, 4_400 ], [ 4_500, 2_500 ] ].each do |host_available, expected|
+        system_info["PaidHostMemAvailable"] = host_available
+        expect(described_class.call(backend:, now:, cache:, force_refresh: true).available_memory_bytes).to eq(expected)
+      end
+    end
+
     # @spec CONTAINER-RUNTIME-049
     it "caps Docker headroom by available VM memory without double-counting usage" do
       system_info["PaidHostMemAvailable"] = 2_000

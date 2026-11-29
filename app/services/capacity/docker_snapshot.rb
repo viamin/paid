@@ -354,6 +354,7 @@ module Capacity
       backing_storage = backing_storage_observation
       references = inventory.build_references
       buckets = deep_dup_buckets
+      observed_builds = {}
       degraded_reasons = []
       stopped_container_ids = Set.new
       sampling_deadline = monotonic_now + DOCKER_SAMPLING_BUDGET
@@ -386,6 +387,12 @@ module Capacity
         end
 
         parsed = Containers::DockerStatsParser.parse_stats(result.raw_stats)
+        labels = result.container.info["Labels"].presence || result.container.info.dig("Config", "Labels") || {}
+        observed_builds[result.container.id] = {
+          build_id: labels["dev.paid.review-dependency-build"],
+          ownership_token: labels["dev.paid.review-dependency-owner"],
+          memory_bytes: parsed.fetch(:memory_bytes, 0).to_i
+        }
         accumulate_bucket(
           buckets.fetch(classification),
           memory_bytes: parsed.fetch(:memory_bytes, 0).to_i,
@@ -419,7 +426,7 @@ module Capacity
         end
       end
 
-      available_memory_bytes = degraded_reasons.empty? ? remaining_memory(system_info: system_info, buckets: buckets) : 0
+      available_memory_bytes = degraded_reasons.empty? ? remaining_memory(system_info:, buckets:, observed_builds:) : 0
 
       Snapshot.new(
         backend_identifier: backend.identifier,
@@ -522,9 +529,9 @@ module Capacity
     end
 
     # @spec CONTAINER-RUNTIME-049
-    def remaining_memory(system_info:, buckets:)
+    def remaining_memory(system_info:, buckets:, observed_builds:)
       used_memory = buckets.values.sum(&:memory_bytes)
-      reserved_builds = ReviewDependencyBuild.reserved_memory_for(backend.identifier)
+      reserved_builds = ReviewDependencyBuild.reserved_memory_for(backend.all_host_identifiers, observed_builds:)
       docker_remaining = [ system_info.fetch("MemTotal", 0).to_i - used_memory - reserved_builds, 0 ].max
       host_available = system_info["PaidHostMemAvailable"]
       return docker_remaining unless classify_backend_kind(backend) == "local" && host_available
