@@ -256,3 +256,24 @@ and execution eligibility, including when independent cleanup is needed.
 The review's own dependency preparation failed and it ran no tests; it is not a
 clean review or native acceptance evidence. The updated source can now be
 published without changing a live review's head, with #5905 targeting main.
+
+## Full CI follow-up
+
+CI run 46243296096 on `b44d51351` completed its five shards: shards 3 and 4
+passed; shards 0, 1 and 2 exposed five test failures. The failures identified a
+database-free provisioning fixture missing the normal empty metadata field,
+omitted authorization-parity scenarios for the two new tools, and a missing
+build-job queue declaration. Each was reproduced locally before correction.
+
+The fixture now supplies its metadata default, parity scenarios exercise
+cross-tenant reads and member-level management denial, and preparation runs on
+`low_priority` rather than occupying default control-plane threads. The three
+focused slices passed 9, 7 and 28 examples respectively (seeds 43856, 13258 and
+639). Lint passed; coherence retains its existing five reverse orphans and 116
+unchecked gaps. System tests, agent-image checks and the other completed
+workflow checks passed on the earlier head; a new head still needs fresh CI.
+
+A read-only mapping refresh found no approved records for #5293/#5306/#5326/#5552.
+Both named runtime assessments are stale. #5293's current intent revision also
+differs from its stored draft, so that draft cannot be approved unchanged.
+No mapping, assessment or retry history was mutated by the refresh.

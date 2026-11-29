@@ -988,7 +988,9 @@ The first implementation supports only the measured local Docker backend at a
 configured infrastructure rate of zero. Billed backends refuse preparation until
 build usage participates in infrastructure spend accounting. Builds reserve
 concurrency, CPU, memory and estimated disk through normal admission; only one
-preparation may be active across the pilot. Build admission acquires the normal
+preparation may be active across the pilot. Preparation uses the `low_priority`
+queue, leaving default workers available for admission and control tasks.
+Build admission acquires the normal
 queue admission lock nonblockingly while recording its reservation. Queued work
 also reserves its provisioning-rate permit until execution or release, without
 recording a false execution start. A queued build owns its reservation

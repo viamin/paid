@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class BuildReviewDependencyImageJob < ApplicationJob
+  queue_as :low_priority
+
   self.max_attempts = 1
   self.perform_timeout = 1830
 

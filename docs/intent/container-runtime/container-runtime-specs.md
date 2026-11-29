@@ -992,8 +992,9 @@ remains separately unchecked in CONTAINER-RUNTIME-062.
 - [x] **CONTAINER-RUNTIME-056** — When a project owner confirms dependency
   preparation for the Paid pilot, Paid SHALL admit at most one isolated build
   per project/dependency identity, record its finite limits and terminal receipt,
-  and retain failed/exhausted attempts without automatic renewal. A pre-execution
-  capacity deferral or enqueue failure SHALL remain unspent and require a new confirmed request
+  and retain failed/exhausted attempts without automatic renewal. Preparation
+  SHALL use the `low_priority` queue. A pre-execution capacity deferral or enqueue
+  failure SHALL remain unspent and require a new confirmed request
   to requeue. Reconciliation SHALL preserve an unspent deferral's requeue
   eligibility and original failure reason. Queue expiry SHALL use the latest confirmed enqueue time, and
   prior deferral cleanup SHALL NOT prevent expired reservation reconciliation.
