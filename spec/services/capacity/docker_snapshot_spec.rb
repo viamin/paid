@@ -60,6 +60,7 @@ RSpec.describe Capacity::DockerSnapshot do
       list_containers: containers,
       backing_storage_observation: { reason: "backing_storage_probe_unconfigured" }
     )
+    allow(backend).to receive(:get_container) { |id| containers.find { |container| container.id == id } }
   end
 
   describe ".call" do
@@ -394,6 +395,81 @@ RSpec.describe Capacity::DockerSnapshot do
       )
     end
 
+    it "excludes a missing sample only after independently confirming container removal" do # @spec CONTAINER-RUNTIME-005
+      removed = containers.first
+      allow(backend).to receive(:container_stats).with(removed, stream: false).and_return(nil)
+      allow(backend).to receive(:get_container).with(removed.id).and_raise(Docker::Error::NotFoundError.new("gone"))
+      allow(backend).to receive(:list_containers).and_return(containers, containers.drop(1))
+
+      snapshot = described_class.call(backend:, now:, cache:, force_refresh: true)
+
+      expect(snapshot).not_to be_degraded
+      expect(snapshot.available_memory_bytes).to eq(10_400)
+      expect(snapshot.bucket(:paid_agents)).to have_attributes(container_count: 1, memory_bytes: 500)
+    end
+
+    it "excludes a timed-out container only after confirming it stopped" do # @spec CONTAINER-RUNTIME-005
+      stopped = containers.first
+      allow(backend).to receive(:container_stats).with(stopped, stream: false).and_raise(Timeout::Error)
+      inspected = instance_double(Docker::Container, info: { "State" => { "Running" => false } })
+      allow(backend).to receive(:get_container).with(stopped.id).and_return(inspected)
+      allow(backend).to receive(:list_containers).and_return(containers, containers.drop(1))
+
+      snapshot = described_class.call(backend:, now:, cache:, force_refresh: true)
+
+      expect(snapshot).not_to be_degraded
+      expect(snapshot.available_memory_bytes).to eq(10_400)
+    end
+
+    it "retains degradation when a failed sample's terminal state cannot be confirmed" do # @spec CONTAINER-RUNTIME-005
+      failed = containers.first
+      allow(backend).to receive(:container_stats).with(failed, stream: false).and_return(nil)
+      allow(backend).to receive(:get_container).with(failed.id).and_raise(Timeout::Error)
+
+      snapshot = described_class.call(backend:, now:, cache:, force_refresh: true)
+
+      expect(snapshot).to be_degraded
+      expect(snapshot.available_memory_bytes).to eq(0)
+    end
+
+    it "retains degradation when an inspected container is still running" do # @spec CONTAINER-RUNTIME-005
+      running = containers.first
+      allow(backend).to receive(:container_stats).with(running, stream: false).and_return(nil)
+      inspected = instance_double(Docker::Container, info: { "State" => { "Running" => true } })
+      allow(backend).to receive(:get_container).with(running.id).and_return(inspected)
+
+      snapshot = described_class.call(backend:, now:, cache:, force_refresh: true)
+
+      expect(snapshot).to be_degraded
+      expect(snapshot.available_memory_bytes).to eq(0)
+    end
+
+    it "invalidates an excluded container that restarts before final inventory" do # @spec CONTAINER-RUNTIME-005
+      restarted = containers.first
+      allow(backend).to receive(:container_stats).with(restarted, stream: false).and_return(nil)
+      inspected = instance_double(Docker::Container, info: { "State" => { "Running" => false } })
+      allow(backend).to receive(:get_container).with(restarted.id).and_return(inspected)
+
+      snapshot = described_class.call(backend:, now:, cache:, force_refresh: true)
+
+      expect(snapshot).to be_degraded
+      expect(snapshot.available_memory_bytes).to eq(0)
+      expect(snapshot.degraded_reasons).to include("container_list_changed_during_sampling")
+    end
+
+    it "still invalidates new arrivals after excluding a removed container" do # @spec CONTAINER-RUNTIME-005
+      removed = containers.first
+      arrival = build_container(id: "new-arrival", labels: {})
+      allow(backend).to receive(:container_stats).with(removed, stream: false).and_return(nil)
+      allow(backend).to receive(:get_container).with(removed.id).and_raise(Docker::Error::NotFoundError.new("gone"))
+      allow(backend).to receive(:list_containers).and_return(containers, containers.drop(1) + [ arrival ])
+
+      snapshot = described_class.call(backend:, now:, cache:, force_refresh: true)
+
+      expect(snapshot).to be_degraded
+      expect(snapshot.available_memory_bytes).to eq(0)
+    end
+
     it "does not re-list containers when the sample is already degraded" do
       stub_const("Capacity::DockerSnapshot::DOCKER_SAMPLING_BUDGET", 0.05)
       stub_const("Capacity::ConcurrentStatsSampler::MAX_THREADS", 1)
@@ -669,6 +745,7 @@ RSpec.describe Capacity::DockerSnapshot do
       list_containers: containers,
       backing_storage_observation: { reason: "backing_storage_unsupported" }
     )
+    allow(backend_double).to receive(:get_container) { |id| containers.find { |container| container.id == id } }
     backend_double
   end
 

@@ -34,6 +34,8 @@ RSpec.describe Capacity::RunAdmission do
   end
 
   before do
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
     user.settings.update!(
       run_concurrency_mode: "auto",
       max_concurrent_runs: nil,

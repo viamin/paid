@@ -277,3 +277,30 @@ A read-only mapping refresh found no approved records for #5293/#5306/#5326/#555
 Both named runtime assessments are stale. #5293's current intent revision also
 differs from its stored draft, so that draft cannot be approved unchanged.
 No mapping, assessment or retry history was mutated by the refresh.
+
+## Resumed control-plane adoption
+
+Published head `eae2b9924` passed all five CI shards and the aggregate in run
+46245197995, plus the system, image and remaining workflow checks. After runtime
+coordination, one normal `overmind restart jobs` replaced PID 1174021 with
+2169820 at 15:53 UTC. The jobs readiness receipt, process heartbeat and a normal
+post-boot queue completion were observed; web and both Temporal workers kept
+their existing process identities. Development reloading remains disabled.
+This establishes the new jobs boot, not successful native preparation.
+
+The subsequent immutable-operator preflight still rejected preparation: Docker
+sampling failed while a short-lived ordinary collector disappeared. Independent
+inspection later confirmed its absence. Both feature flags remained off and no
+operating build attempt was created.
+
+A local correction excludes a failed sample only after independent inspection
+proves the container stopped or disappeared. Final inventory still rejects new
+containers and excluded containers that restart. Unknown or running containers
+retain the conservative admission failure. The existing deadlines are unchanged.
+Failing-first cases were reproduced; the corrected sampling, concurrency and
+preparation slice passed 65 examples (seed 43978), with lint and coherence checks
+passing. After capacity became available, the full capacity suite exposed five
+unit tests inheriting the host's configured Docker backing-store probe. Isolating
+that environment setting produced 154 passing examples (seed 28508). A healthy
+live preflight remains pending. No native build,
+artifact acceptance, selection enablement or source-issue closure is claimed.

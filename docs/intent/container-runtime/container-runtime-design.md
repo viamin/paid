@@ -222,6 +222,12 @@ only exception types supplied by the pinned client libraries; unexpected
 collection failures follow the same cached/degraded fallback without replacing
 the original failure with rescue-time constant resolution.
 
+A failed sample can be excluded when a separate inspection confirms that exact
+container is absent or stopped. The inspection shares the existing sampling
+deadline and list timeout; an unavailable or still-running state stays degraded.
+The normal final inventory check still rejects newly started containers,
+including an excluded container that restarts before that check.
+
 For a local Unix-socket Docker daemon, Linux `MemAvailable` additionally caps
 the sampled free-memory budget when `/proc/meminfo` reports the same total
 memory as the daemon. This accounts for VM pressure outside Docker's container

@@ -77,6 +77,11 @@
   that retain classification/counting and deny an available-memory budget rather
   than representing unknown memory as zero; measured zeros and optional metrics
   SHALL remain valid observations.
+  A failed sample MAY be excluded only when a bounded independent inspection
+  confirms that exact container is absent or stopped. Unknown or still-running
+  containers SHALL retain degraded sampling, and newly started containers SHALL
+  continue to invalidate the observation. An excluded container that is running
+  again at the final inventory check SHALL also invalidate the observation.
   Supported Docker/Excon transport failures and unexpected collection failures
   SHALL return the existing cached/degraded observation without rescue-time
   exception-constant failures masking the original error.
