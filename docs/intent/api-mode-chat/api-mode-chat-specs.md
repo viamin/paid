@@ -83,7 +83,8 @@
   through Paid argument validation before an agent run is created.
   For `goal: review`, the tool SHALL require an existing pull-request record,
   retain its PR number on the queued run, reject invalid targets before
-  activation, and report an already-active PR review without creating another.
+  activation, and reject a PR already held by a blocking run of any goal,
+  whether attached by issue or PR number, without creating or activating work.
   *Tests:* `spec/mcp/tools/trigger_agent_run_spec.rb`,
   `spec/mcp/tools/registry_spec.rb`,
   `spec/services/chat_sessions/build_llm_client_spec.rb`.

@@ -52,8 +52,13 @@ module Tools
 
       project = project_for(project_id)
       issue = issue_id ? project.issues.find(issue_id) : nil
-      if goal == "review" && !issue&.is_pull_request?
-        raise ArgumentError, "Select an existing pull request for review."
+      if goal == "review"
+        raise ArgumentError, "Select an existing pull request for review." unless issue&.is_pull_request?
+
+        active_runs = project.agent_runs.where(status: AgentRun::DEDUP_BLOCKING_STATUSES)
+        if active_runs.where(issue: issue).or(active_runs.where(source_pull_request_number: issue.github_number)).exists?
+          raise ArgumentError, "An agent run is already queued or in progress for this issue"
+        end
       end
       plan = manual_start_plan(project:, goal:, continuation_authorized:, continuation_endpoint:)
       plan&.call
