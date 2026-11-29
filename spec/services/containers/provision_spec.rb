@@ -1528,7 +1528,7 @@ RSpec.describe Containers::Provision do
           expect(config["HostConfig"]["Tmpfs"]).to have_key("/tmp")
           expect(config["HostConfig"]["Tmpfs"]).not_to have_key("/opt/paid-review-dependencies")
           expect(config["HostConfig"]).to include("ReadonlyRootfs" => true, "CapDrop" => [ "ALL" ],
-            "CapAdd" => %w[CHOWN DAC_OVERRIDE FOWNER NET_RAW], "SecurityOpt" => [ "no-new-privileges:true" ])
+            "CapAdd" => [ "NET_RAW" ], "SecurityOpt" => [ "no-new-privileges:true" ])
           mock_container
         end
         service.provision
