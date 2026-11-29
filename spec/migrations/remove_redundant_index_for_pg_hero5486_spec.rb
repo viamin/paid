@@ -19,6 +19,14 @@ RSpec.describe RemoveRedundantIndexForPgHero5486 do
     [ index.columns, index.unique, index.using, index.where, index.orders, index.opclasses, index.comment ]
   end
 
+  around do |example|
+    prepared = !indexes.key?(removed_name)
+    migration.migrate(:down) if prepared
+    example.run
+  ensure
+    migration.migrate(:up) if prepared && indexes.key?(removed_name)
+  end
+
   # @spec POSTGRESQL-PERSISTENCE-022
   it "removes only the redundant index and recreates its definition on rollback" do
     original = definition(indexes.fetch(removed_name))
