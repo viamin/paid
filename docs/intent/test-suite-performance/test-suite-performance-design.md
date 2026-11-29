@@ -161,11 +161,12 @@ hosted service time to settle. Any other failure exits immediately, and
 exhaustion of the bounded attempts still fails the job. The recovery does not
 skip examples or reinterpret assertion failures.
 
-System-test workflow runs do not use GitHub Actions workflow concurrency. GitHub
-keeps at most one pending run in a concurrency group and cancels a superseded
-pending run even when cancellation of in-progress work is disabled. Leaving
-these required runs ungrouped ensures each pull-request check can reach a
-terminal result rather than being cancelled while queued.
+System-test workflow concurrency is scoped by workflow and pull-request ref.
+A newer run for the same pull request cancels its queued or in-progress predecessor,
+so obsolete revisions do not consume browser-runner capacity. Different pull
+requests remain independent. Pushes to main use their own ref group and do not
+cancel in-progress work. A cancelled run supplies no passing evidence; the latest
+pull-request run must complete successfully for the current revision.
 
 Allow the system-test job GitHub's six-hour maximum at the job boundary.
 Dependency setup is separately bounded, while the browser suite can exceed the
@@ -218,8 +219,8 @@ Apple preflight and project lookup retain Rails and database checks.
 Reuse stable persisted setup graphs in profiled hotspot groups with the installed
 test-prof `let_it_be` recipe and `refind: true`. Normal factories create the graph
 inside a group transaction; each example refetches fresh model instances and
-rolls its mutations back. Provisioning shares setup only in its provisioning
-scenarios. Other cases retain lazy per-example setup. Preserve the existing system
+rolls its mutations back. Provisioning and command-execution scenarios share
+project setup. Other cases retain lazy per-example setup. Preserve the existing system
 access context during group initialization. Keep issues, agent runs and
 scenario-specific records/settings per example, including creation overrides
 under active-run uniqueness constraints. Preserve association identity within
@@ -289,6 +290,11 @@ Effective-provider value tests instantiate a run directly because they only
 exercise attribute normalization; the legacy alias integration retains a
 persisted run and verifies its effective provider after reloading.
 
+Prometheus status-matrix specs reuse seven distinct project/account graphs,
+refinding each project per example. Runs, issues and scenario-specific terminal
+records remain per example, preserving aggregation across accounts and mutation
+rollback. Cache clearing and real collector queries remain enabled.
+
 Git operations, partial-closeout analysis, dependency parsing, issue creation,
 existing-PR completion, and issue enhancement reuse uncustomized project
 configuration through the stable project context. Auto-pick service specs use
@@ -301,6 +307,13 @@ accounts. Each named scope is checked against competing statuses, and by_status
 is checked for every matrix entry. Active and finished membership use explicit
 expected sets. Specialized claim, recovery, timeout, synthetic-run, and tenant
 cases remain independent; all matrix rows use normal status factory traits.
+
+AgentRun retry/planning lookup, broadcast/dispatch callbacks, synthetic-run
+visibility/finish callbacks, execution-usage scopes and counter-cache groups reuse
+only their uncustomized project configuration. Counter-cache sharing is scoped
+to its two counter groups; unrelated workspace cases retain lazy setup. Each
+example gets a fresh project instance and keeps its runs, issues and usage rows
+local. Custom actor/TDD/priority fixtures and single-example graphs are unchanged.
 
 ## Prepared query plans
 

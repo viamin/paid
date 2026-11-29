@@ -878,6 +878,8 @@ RSpec.describe ExecutionRunners::LocalDockerRunner do
     end
 
     it "passes the stable Paid ownership labels through to Containers::Provision" do
+      freeze_time
+
       expect(Containers::Provision).to receive(:new).with(
         hash_including(ownership_labels: ownership_label_map)
       ).and_return(provision_service)
