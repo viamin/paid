@@ -309,14 +309,27 @@ restrictions and mTLS are both required; neither makes a stolen client key harml
    reboot, worker restart, and restored client credentials. Start the 30-day clock
    only when both providers meet the same acceptance bar.
 
-The initial Hetzner run reached remote PostgreSQL successfully but later failed
-because `/workspace` was incorrectly treated as a host bind mount. This change
-adds a regression fix. Retry run 32658 subsequently completed its remote GLM coding
-step and pushed a commit, but source-closure assessment timed out before PR
-creation. It remains in `waiting_recovery`; a pushed commit alone does not count
-as a successful run. Preserve the branch and use the normal bounded source-closure
-recovery path. Full run completion, merged PRs, egress acceptance, and remote
-Codex remain open gates.
+The initial Hetzner run reached remote PostgreSQL but failed because `/workspace`
+was classified as a host bind mount. Retry **32658** later completed its OpenCode
+GLM-5.3 coding step on Hetzner and pushed its commit. After the text-assessment
+correction and measured timeout budget were installed, normal bounded recovery
+accepted the assessment and created [draft PR #5909](https://github.com/viamin/paid/pull/5909).
+Its head matched the pushed commit, the recovery workflow completed, and its
+remote container was removed. The assessment retained three remaining gaps;
+the source issue and PR merge are not complete.
+
+A full diagnostic assessment required 345 seconds; the successful live activity
+required 292 seconds. New source-closure commands allow 420 seconds for the
+primary within a 480-second shared request budget and a 540-second activity
+deadline. Keep the tested agent-harness correction pinned until a containing
+release is adopted: it makes OpenCode honor text-only requests and avoids an
+extra title-generation call. Exit code 0 without valid assessment text still
+fails the gate. Preserve pushed work and use normal bounded recovery rather than
+resetting counters or rerunning coding blindly.
+
+Next, complete the real runtime network-isolation checks and review the draft
+PR. Remote Codex refresh/rotation acceptance, DigitalOcean acceptance, merged-PR
+measurement, and the month-long comparison remain open.
 
 ## 7. Measure for 30 days
 

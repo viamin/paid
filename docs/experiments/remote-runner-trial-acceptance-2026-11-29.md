@@ -1,9 +1,12 @@
 # Remote runner trial acceptance — 2026-11-29
 
-Tested HEAD: `244145b1b7deb3a39f035956af8f59e660db086b`, with uncommitted
+Initial tested HEAD: `244145b1b7deb3a39f035956af8f59e660db086b`, with uncommitted
 workspace changes. Environment: Paid's development container and the Hetzner
 Linux/amd64 runner. This is the available production-like acceptance environment;
 the control plane has not been deployed to production.
+
+Current result: run **32658 completed** and opened [draft PR #5909](https://github.com/viamin/paid/pull/5909).
+The final verification below supersedes the earlier pending snapshots.
 
 ## Changes exercised
 
@@ -40,7 +43,9 @@ enabled. The entire repository test suite was not run.
 The coherence checker was run with nested worktrees and the CodeGraph cache
 excluded from its recursive grep. It reported five pre-existing unresolved
 CREATE-FEATURE/FEAT-NAME references and 115 uncovered gap specifications.
-No actual Temporal history replay was performed; workflow commands were unchanged.
+At this initial snapshot, no actual Temporal history replay was performed;
+workflow commands were unchanged. Later budget verification below includes
+actual history replays.
 
 ## Live trial
 
@@ -155,9 +160,80 @@ diagnostic executed on Hetzner. These probes establish connectivity, not a valid
 assessment or completed task. No diagnostic response was persisted as acceptance
 evidence. A temporary 90-second primary allowance also failed and was removed.
 
-The installed agent-harness 0.46.3 does not implement OpenCode `tools: :none`;
-it also allows the CLI to generate a title through an additional model call. A
-candidate upstream native text-agent fix passed 2,995 harness examples with the
-contract-pinned OpenCode 1.19.6 CLI. It has not been integrated into the operating
-Paid environment, and equivalent live configuration did not resolve the
-180-second assessment timeout. No end-to-end success is claimed.
+The original RubyGems agent-harness 0.46.3 ignored OpenCode `tools: :none` and
+allowed an extra model call for title generation. A native text-only profile
+produced a contract-valid full assessment on Hetzner in **344.74 seconds**.
+The original CLI profile later exited successfully after **401.34 seconds** but
+returned no assessment text. Exit code 0 alone is not acceptance evidence.
+
+Paid now pins immutable upstream correction
+`bae4f87b55b277791288c14ef96ea30293a238b8`
+([agent-harness #585](https://github.com/viamin/agent-harness/pull/585)). It retains
+the installed OpenCode 1.19.5 contract. Its full harness suite passed **2,995
+examples** and Standard with that exact CLI. A real CLI loopback test checks one
+request, no tools, preserved privacy routing, and returned text. The upstream PR
+also integrates current main; **83 examples** and changed-file Standard passed
+with that branch's OpenCode 1.19.6 contract. Paid remains pinned to the older
+compatibility commit until a containing release can be adopted deliberately.
+
+New source-closure commands allow 420 seconds for the primary within a
+480-second shared request budget, a 540-second activity deadline, and a
+1,800-second schedule deadline for three attempts. Registered patch guards
+retain older commands and request budgets. Recovery limits and semantic
+validation remain unchanged. The disposable text container's existing ten-minute
+TTL exceeds the new request budget.
+
+Budget verification in the isolated review worktree passed **304 examples**,
+including saved workflow histories, plus **74 overlapping examples** for the
+final cases. The actual original trial history (127 events) and recovery history
+(37 events) replayed successfully with the branch's Temporal SDK 1.9.0. With the
+pinned harness dependency, **119 focused Paid examples** passed. Changed Ruby
+lint and commit hooks passed; coherence retains its baseline five missing IDs
+and 115 uncovered gaps. Bundler pruned unused generic Nokogiri/mini_portile2
+lock entries; platform-specific versions and listed platforms remain unchanged.
+
+Reviewed implementation revisions are `ae40fbda3` (budget) and `c87e759dc`
+(dependency pin), synced into the operating development workspace. That workspace
+also contains unrelated changes, including Temporal SDK 1.12.0. This is the only
+operating control plane; no separate production environment is claimed.
+
+The first worker reload snapshot contained 125 unfinished runs. No records went
+missing, but run 32665 exhausted RunAgent heartbeat retries during the reload
+window and became failed. It had observable work and no automatic retry job; no blind
+retry or counter reset was performed. It must not be described as a
+failure-free restart.
+The later agent-worker-only reload snapshot contained 121 unfinished runs and
+showed no missing or newly failed records at its post-restart check.
+
+Recovery workflow `source-closure-recovery-32658-4` started through the existing
+scheduler with the extended budget input. Its recorded assessment deadlines are
+540/1,800 seconds with three activity attempts. This consumes the third automatic
+claim; the operator claim remains used. No claim counters were reset. The final
+verification follows.
+
+## Final GLM verification
+
+Fresh database and Temporal reads verified run **32658 completed**, using final
+runner `runner:7` (OpenCode GLM-5.3), with normal PR publication:
+
+- [Draft PR #5909](https://github.com/viamin/paid/pull/5909) has head
+  `79b47fe256d6c9b1cc0ba518eb5af5c9546af86f`, matching the pushed coding result.
+- The source-closure activity completed in **291.84 seconds** on its first
+  activity attempt in this recovery workflow. The persisted assessment has five
+  criteria, three gaps, and complete input coverage. Those gaps remain tracked;
+  this is not proof that the source issue is fully closed.
+- `source-closure-recovery-32658-4` completed with 71 history events. PR creation,
+  reconciliation, post-publication steps, and cleanup used the normal workflow.
+  The completed 71-event history also replayed successfully against the review
+  branch with Temporal SDK 1.9.0, covering the new patch-marker path.
+- Paid cleared the trial container ID and service references. The remote Docker
+  daemon no longer listed recovery container `eea995c33c0b`; the trial's local
+  disposable assessment container was also removed. Unrelated containers were not
+  removed to obtain a clean result.
+- The PR is open and draft, not merged. Full runtime network isolation, Codex
+  subscription rotation, DigitalOcean, and the 30-day clock remain unverified.
+
+The operating code includes reviewed revisions `ae40fbda3` and `c87e759dc` plus
+the immutable harness correction above. This completes the first remote GLM
+agent-to-PR test in the development control plane. It is not a production
+deployment or a completed provider comparison.
