@@ -147,6 +147,185 @@ Dependency setup is separately bounded, while the browser suite can exceed the
 former four-hour allowance on a hosted runner. The larger limit remains a
 bounded failure window and does not change spec-level failure or retry behavior.
 
+## Shadow test impact analysis
+
+Contributor CI evaluates Crystalball predictions while all existing test shards,
+query-performance checks, system tests and the 80% combined coverage gate retain
+their authority. Shadow results are diagnostic evidence. A prediction failure
+cannot turn a failing test into a pass or prevent the normal full run. The
+reviewed fork is a `require: false` test dependency pinned to an immutable
+revision in `Gemfile.lock`; a collector or
+policy change changes the collection recipe and invalidates incompatible maps.
+
+### Interfaces
+
+`bin/rspec-impact` exposes plan, export and report operations over primitive JSON
+files. It reuses `Paid::RspecShards` for scope and invokes the fork's CI API;
+it never invokes Crystalball's custom RSpec runner. An opt-in collection hook
+registers the strategy within the existing `bin/rspec-shard` execution. These
+helpers run without booting Rails solely for planning or artifact validation.
+
+`.github/test-impact-policy.json` on the trusted default-branch revision holds
+mode, required full-workflow paths, freshness and the reviewed always-run spec
+inventory. Its digest is part of the recipe. Candidate policy edits trigger
+full fallback and cannot replace this trusted configuration. The proposed
+initial workflow set is `.github/workflows/ci.yml` and
+`.github/workflows/system_tests.yml`, plus any additional workflow the owner
+requires for full verification.
+
+### Collection through existing shards
+
+Full main push runs register the coverage strategy after the existing
+`spec_helper` starts SimpleCov and before shared setup executes. Keep the normal
+RSpec runner, TestProf adapters, FactoryBot definitions, transactional fixtures,
+tenant enforcement and coverage counters. Collection retains raw example rows;
+compaction cannot substitute for proof that every passed example was recorded.
+
+Each shard records the exact scheduled spec-file inventory and exports only
+after normal RSpec JSON results exist. Export compares map rows with reporter
+IDs, including examples within a file, and retains zero-example scheduled files.
+The five inventories must form the complete disjoint non-system/non-performance
+scope. A dropped-leg recovery uses the same collection/export recipe and shard
+identity. Results from different producing runs or attempts cannot be combined.
+Only primitive JSON maps accompany the existing shard artifacts; raw YAML maps
+remain local to their producing job. Consumers reconstruct the expected baseline
+inventory independently from its verified Git tree and pinned scope recipe,
+then compare every shard's declaration with that inventory.
+
+The recipe binds the fork revision, Ruby/tool versions, locked dependencies,
+collector options, shard algorithm, exclusions and conservative prediction
+policy. Each record also binds repository, source SHA, CI run and attempt,
+collection timestamp, shard count/index, scope and content digest. Candidate
+artifacts from failed, cancelled or incomplete runs remain diagnostic material.
+They cannot replace a trusted baseline.
+
+### Verified baseline publication
+
+A small post-completion workflow verifies main push evidence and publishes a
+complete baseline manifest with the five JSON maps. It runs only for this
+repository's default-branch push runs and checks out trusted default-branch
+code. It treats downloaded producer artifacts as bounded data and never executes
+their code, scripts or dependency definitions. Its GitHub token needs only
+contents/actions read permission; the existing artifact upload action publishes
+within the evaluator's run. Candidate jobs receive no repository-write token.
+
+Publication requires the exact repository, default branch, source SHA, producing
+CI run/attempt and every required full-verification workflow to be complete and
+successful. Missing, skipped, neutral, unavailable and truncated evidence are
+unverified. A newer attempt supersedes older success. Recheck the default-branch
+head and attempts immediately before publication and abort on observed movement.
+The manifest identifies the verified revision; it does not assert that revision
+is still the current head after publication. An incomplete or failed publication leaves the prior baseline available.
+
+The verification proof uses the same required workflow identity and exact-head
+contract as main-CI recovery (#5473): source revision, workflow paths, run IDs,
+attempts and successful terminal results. Publication and recovery must agree on
+that proof before selective execution can be enabled. The reviewed repository
+policy declares the required workflows; rollout must verify it against the
+project's recovery policy and retain their identities in the manifest. A policy
+change invalidates its recipe. A PR-supplied workflow list is never authority.
+The recovery state remains responsible for its verified revision, failure
+sequence and merge blocker; a published map cannot clear that blocker.
+
+Consumers discover baselines by the reviewed publisher workflow identity and
+successful default-branch run provenance, then verify artifact IDs and digests.
+Revalidate the producing workflows' latest attempts and terminal results before
+trusting the manifest; unavailable or superseded proof causes full fallback.
+An artifact name or producer-supplied success flag alone establishes no trust.
+Archive handling accepts only the expected JSON entries, rejects traversal,
+symlinks and duplicate entries, and bounds decompressed bytes before writing or
+parsing. Retain the fork's 128-shard/64-MiB aggregate limits and reject excess.
+The initial map freshness limit is seven days, with seven-day artifact retention.
+Missing or expired artifacts cause full fallback. No CI dependency on the
+operating devcontainer is added.
+
+### Candidate prediction
+
+Shard zero computes one plan before its normal RSpec command, including when
+that leg executes through dropped-shard recovery. The other shards continue
+their normal full work. Planning uses only the verified baseline maps,
+reviewed policy and committed source delta; current candidate test results or
+coverage cannot influence selection. The plan uploads with existing shard-zero
+artifacts. Its absence is visible as unavailable shadow evidence in the final
+report and never changes normal test execution.
+
+Bind the plan to the exact candidate Git SHA, PR head, integration/base SHA,
+baseline SHA, map/run digests, recipe and policy. Use GitHub's tested merge commit
+for PR runs, so base integration changes are included. Compare complete trees
+from the last verified green main revision to that candidate; never reduce the
+delta to the latest commit, a PR-only merge base, or the working tree. Require
+the baseline to be an ancestor of the candidate. Retrieve missing committed inputs with bounded, read-only Git operations and
+record that cost; an incomplete fetch cannot justify narrowing the delta.
+Unavailable commits, changed identity, divergent history or unverified provenance
+cause full fallback.
+
+The effective plan always includes changed/new spec files and omits deleted
+spec files. Normalized file arguments preserve spaces and pass through an argv
+array. No example or file cap may truncate a selection. Valid empty selections
+remain distinguishable from unavailable evidence. Shadow mode still runs the
+complete normal scope for either outcome.
+
+### Conservative input policy
+
+Use full fallback for schema/migrations, dependencies and lockfiles,
+configuration, CI/build/collector scripts, shared test support/factories,
+JavaScript/assets/templates, passive data/document inputs, and any unmapped,
+invalid or unsupported path. Ruby line traces do not establish dependencies for
+native code, subprocesses, external data or file-content inspection. Preserve
+an explicitly reviewed always-run inventory for structural/source-inspection
+specs; an incomplete inventory remains a rollout blocker. Mapped Ruby source
+changes can produce a shadow proposal, while the full run checks its omissions.
+Policy fallbacks retain both the raw proposal and the effective full plan so
+reports do not misstate potential selection as an authorized reduction.
+
+### Evidence and promotion
+
+Record selected files and fraction, changed paths, fallback reasons, immutable
+identities and elapsed times for collection, export, publication, download,
+prediction, boot and test execution. Compare whole workflow wall time and runner
+minutes, including the publisher. Summing selected example durations is an
+estimate and cannot stand in for an executed selected run. Measurements use
+normal runners and include baseline freshness, warm/cold state and contention.
+
+Use representative historical changes across input classes and baseline gaps.
+Retain known failing-example evidence where available; a passing historical run
+does not prove missed-failure detection. Inject bounded regressions in isolated
+local acceptance runs, including suite/context setup, nested inheritance,
+context teardown and shared factories. Compare predictions with the normal full
+run and execute selected tests to verify detection. A failed example outside
+the selection is a miss; missing or incomplete result evidence is unknown, not
+zero misses. Real Paid SimpleCov/TestProf/FactoryBot acceptance retains existing
+fixture semantics.
+
+The shadow report states an explicit decision and its supporting revisions,
+observations, gaps and rollback path. Enabling selective execution belongs to
+issue #5474 and requires this evidence plus #5473's enabled/rehearsed recovery path.
+Until then, full tests and full coverage remain required on every normal PR.
+An owner kill switch disables prediction/collection without changing those
+requirements. Draft/ready CI policy, human holds, review requirements, merge
+permissions and infrastructure spend remain governed by their existing owners.
+
+### Decisions and alternatives
+
+| Decision | Chosen | Alternatives considered | Rationale |
+| --- | --- | --- | --- |
+| Prediction placement | Existing shard-zero setup, before tests | Another prediction job; prediction after full results | Avoids another PR job and freezes inputs before results are available. |
+| Trusted publication | Small default-branch post-completion workflow | Publication inside the producing workflow; callback to Paid | Terminal workflow proof exists after completion; CI retains its normal availability and credential boundary. |
+| Baseline storage | Existing GitHub Actions artifacts with verified manifest | Mutable cache key; new application database/blob store | Artifacts already carry run identity and retention; immutable IDs/digests bind consumed bytes. |
+| Scope | File selection through normal RSpec | Crystalball's custom runner; example truncation | Retains existing execution, reporting and coverage behavior. |
+| Evidence loss | Visible full fallback | Reuse incomplete maps; skip the report | Missing evidence cannot authorize a narrower verification scope. |
+
+### Open rollout decisions
+
+- Confirm seven days as the initial freshness/retention policy; a shorter window
+  increases conservative fallback on quiet branches.
+- Confirm the required full-workflow set and its proof contract with #5473
+  before implementation crosses that segment. CI proof must not diverge from
+  recovery's verified revision/attempt interpretation.
+- Decide the representative campaign and observation window from available CI
+  history before declaring a go decision; the scoped local compatibility probe
+  does not establish a CI runtime improvement.
+
 ## Individual test costs
 
 Certificate behavior specs use the existing explicit test key-size parameter
