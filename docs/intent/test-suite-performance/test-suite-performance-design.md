@@ -199,6 +199,29 @@ collection timestamp, shard count/index, scope and content digest. Candidate
 artifacts from failed, cancelled or incomplete runs remain diagnostic material.
 They cannot replace a trusted baseline.
 
+### Project-line collection candidate
+
+The native Coverage strategy remains the default. The candidate in
+[Crystalball PR #8](https://github.com/viamin/crystalball/pull/8),
+commit `8fec1fab2f42b19dfe1ec7143ef63696ee00c8a6`, adds an opt-in strategy to
+count project-file line events without reading, resetting or replacing the
+existing SimpleCov session. It reuses the same group lifecycle, including suite
+setup, nested context setup and teardown updates to already-flushed maps.
+
+On supported MRI Ruby, attach line traces to project instruction sequences and
+their children. Discover already-loaded project methods and procs before the
+suite, and attach to later project compilations before execution. Restrict paths
+to the repository directory boundary; empty code objects need no trace. Stop
+all owned traces on finalization or registration failure. Unsupported runtimes
+make collection unavailable rather than silently producing a partial map.
+
+This strategy must pass preloaded/dynamic code, nested blocks, threads, shared
+hooks, repeated sessions and unchanged SimpleCov counter regressions before
+adoption. The dependency pin and recipe change together. The 227-example
+private prototype measured 30.46s native, 5.73s targeted and 3.69s uncollected,
+with identical outcomes and no omitted native entries; it is not whole-suite
+acceptance or an approved selective-execution baseline.
+
 ### Verified baseline publication
 
 A small post-completion workflow verifies main push evidence and publishes a

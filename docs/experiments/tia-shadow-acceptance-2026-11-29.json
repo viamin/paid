@@ -205,5 +205,37 @@
     "correction": "Include bin/rspec-impact bytes in the immutable recipe inputs",
     "checks": "RuboCop passed for both changed Ruby files; coherence exit 0 with existing five reverse orphans",
     "coverage_scope": "Focused contracts only; no combined suite coverage or full hosted CI claim"
+  },
+  "short_example_collector_experiment": {
+    "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+    "environment": "same isolated2CPU/3GiB container and existing dedicated database",
+    "seed": 40147,
+    "examples": 227,
+    "failures": 0,
+    "all_supervisor_exits": 0,
+    "same_example_ids_and_statuses": true,
+    "rspec_seconds": {
+      "native": 30.460569947,
+      "targeted": 5.727220129,
+      "control": 3.691226639
+    },
+    "map_comparison": {
+      "missing_native_dependencies": 0,
+      "extra_dependency_occurrences": 2
+    },
+    "limitations": "One sequential small workload, native first; host contention and boot differences remain. Whole-shard cost and dependency safety not established. Private hooks only; no production adoption.",
+    "committed_implementation": {
+      "fork_revision": "8fec1fab2f42b19dfe1ec7143ef63696ee00c8a6",
+      "paid_revision": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+      "examples": 227,
+      "failures": 0,
+      "supervisor_exit": 0,
+      "same_ids_and_statuses_as_native_and_control": true,
+      "rspec_seconds": 8.800096282,
+      "coverage_running": true,
+      "missing_native_dependencies": 0,
+      "extra_dependency_occurrences": 2,
+      "scope": "Committed implementation loaded from separate immutable fork library archive; Paid source/dependency pin unchanged. Sequential short workload only, not whole-shard acceptance."
+    }
   }
 }
