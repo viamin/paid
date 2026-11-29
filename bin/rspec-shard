@@ -14,5 +14,8 @@ if ARGV == [ "--list" ]
   puts files
 else
   Dir.chdir(root)
+  if ENV["RSPEC_IMPACT_COLLECT"] == "true" && ENV["RSPEC_IMPACT_DISABLED"] != "1"
+    ARGV.concat([ "--require", File.join(root, "scripts/lib/rspec_impact/collection_hook.rb") ])
+  end
   exec(RbConfig.ruby, File.join(root, "bin/rspec"), *files, *ARGV)
 end

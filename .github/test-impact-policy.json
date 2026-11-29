@@ -1,0 +1,27 @@
+{
+  "mode": "shadow",
+  "max_age_seconds": 604800,
+  "required_workflows": {
+    ".github/workflows/ci.yml": ["test"],
+    ".github/workflows/system_tests.yml": ["system"]
+  },
+  "always_run": [
+    "spec/config/**/*_spec.rb",
+    "spec/paid/**/*_spec.rb",
+    "spec/db/**/*_spec.rb",
+    "spec/migrations/**/*_spec.rb",
+    "spec/lib/**/*_spec.rb",
+    "spec/bin/**/*_spec.rb",
+    "spec/scripts/**/*_spec.rb",
+    "spec/mcp/tools/base_tool_no_system_access_spec.rb",
+    "spec/models/supervisor_incident_spec.rb",
+    "spec/services/automation/operations/contract_catalog_spec.rb",
+    "spec/services/config/production_validator_spec.rb",
+    "spec/services/llm/request_caller_inventory_spec.rb",
+    "spec/services/llm/request_spec.rb",
+    "spec/services/temporal_patch_guards/registry_spec.rb",
+    "spec/temporal/activities/create_followup_run_activity_spec.rb",
+    "spec/views/dashboard/inbox_detail_navigation_intent_spec.rb"
+  ],
+  "source_inspection_audit_complete": false
+}

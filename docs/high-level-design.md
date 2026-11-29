@@ -505,6 +505,22 @@ Performance improvements must preserve behavior, tenant isolation and mandatory
 checks. See `docs/intent/test-suite-performance/` for partitioning, coverage
 aggregation and measurement intent.
 
+Test impact analysis starts as a shadow measurement within contributor CI. The
+existing full test runs and 80% whole-suite coverage gate remain authoritative.
+A reviewed, immutable Crystalball fork revision records dependencies through the
+normal RSpec runner, including shared setup. Only complete, fully verified main
+runs may supply trusted maps. Predictions bind the cumulative committed change
+from the last verified green main revision to the exact candidate, with explicit
+fallbacks when evidence is unavailable or cannot cover a changed input.
+
+Shadow results report predicted selections, fallback reasons, missed regressions
+and total elapsed cost, including collection and artifact handling. Enabling
+selective PR execution requires a separate measured rollout decision and an
+accepted main-verification recovery path. Draft/ready CI policy and normal merge
+authority continue to apply. The
+[test-suite performance design](intent/test-suite-performance/test-suite-performance-design.md)
+owns contributor execution and these measurements.
+
 ## LID adoption posture
 
 This repository adopts LID in **Full** mode on a **going-forward** basis. The
