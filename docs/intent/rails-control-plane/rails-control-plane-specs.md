@@ -382,3 +382,34 @@ failures when no tmux socket responds.
   shutdown watchdog and readiness withdrawal.
   *Tests:* `spec/lib/paid/good_job_worker_spec.rb`.
   *Code:* `lib/paid/good_job_worker.rb`, `bin/jobs`.
+
+- [x] **RAILS-CONTROL-PLANE-041** — In development, a degraded GoodJob
+  observation SHALL withdraw readiness immediately, and SHALL request graceful
+  recovery only after degradation persists across fresh observations for thirty
+  seconds. A healthy observation before recovery SHALL reset confirmation and
+  restore readiness with its original boot revision; draining SHALL NOT restore
+  readiness. Recovery SHALL retain GoodJob's existing drain deadline and
+  job-ownership rules. Development SHALL
+  restart only the exited GoodJob child, with increasing backoff and at most
+  three restarts within five minutes. Exhaustion SHALL leave GoodJob stopped and
+  unready while web and Temporal services remain running. Operator shutdown
+  SHALL stop the wrapper and child without restarting, including during backoff.
+  Supervisor process-group signals SHALL request only one graceful child drain.
+  The wrapper SHALL bound its wait beyond the child's forced-exit deadline and
+  reap the child before exiting; the supervisor's stop timeout SHALL cover that
+  bound. Shutdown during capsule startup SHALL NOT publish readiness afterward.
+  *Tests:* `spec/lib/dev_good_job_worker_spec.rb`,
+  `spec/lib/paid/good_job_worker_spec.rb`, `spec/lib/dev_script_spec.rb`,
+  `spec/lib/paid/good_job_worker_shutdown_spec.rb`,
+  `spec/lib/paid/worker_readiness_spec.rb`.
+  *Code:* `bin/dev-good-job-worker`, `bin/dev`, `Procfile.dev`, `bin/jobs`,
+  `Paid::GoodJobWorker::RecoveryCoordinator`, `Paid::WorkerReadiness.mark_ready!`.
+
+- [x] **RAILS-CONTROL-PLANE-042** — In development, the dedicated GoodJob
+  entrypoint SHALL boot with application constant reloading disabled and eager
+  loading enabled, so background threads retain stable job and model classes.
+  The web process SHALL retain development reloading. Development file logging
+  SHALL rotate at twenty MiB using Rails' bounded backup policy. Recovery SHALL
+  preserve GoodJob ownership and restart only the jobs role.
+  *Tests:* `spec/config/development_good_job_boot_spec.rb`.
+  *Code:* `bin/jobs`, `config/environments/development.rb`.

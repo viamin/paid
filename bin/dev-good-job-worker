@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+
+set -u
+set +m
+
+# @spec RAILS-CONTROL-PLANE-041
+APP_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$APP_ROOT" || exit 1
+export WORKER_READINESS_FILE="${WORKER_READINESS_FILE:-/tmp/paid-worker-ready-jobs}"
+rm -f -- "$WORKER_READINESS_FILE" || exit 1
+restart_delay="${PAID_GOOD_JOB_RESTART_DELAY_SECONDS:-2}"
+if ! [[ "$restart_delay" =~ ^[0-9]+$ ]]; then
+  echo "PAID_GOOD_JOB_RESTART_DELAY_SECONDS must be a non-negative integer" >&2
+  exit 2
+fi
+restart_delay=$((10#$restart_delay))
+shutdown_timeout="${GOOD_JOB_SHUTDOWN_TIMEOUT:-25}"
+force_exit_buffer="${GOOD_JOB_FORCE_EXIT_BUFFER_SECONDS:-10}"
+if ! [[ "$shutdown_timeout" =~ ^[0-9]+$ && "$force_exit_buffer" =~ ^[0-9]+$ ]]; then
+  echo "GoodJob shutdown timeouts must be non-negative integers" >&2
+  exit 2
+fi
+stop_timeout=$((10#$shutdown_timeout + 10#$force_exit_buffer + 5))
+
+child_pid=""
+restart_count=0
+first_exit_at=0
+stopping=0
+
+force_stop() {
+  kill -KILL -- "-$child_pid" 2>/dev/null || true
+  kill -KILL "$child_pid" 2>/dev/null || true
+}
+
+stop_worker() {
+  trap 'force_stop' INT TERM
+  if [ -n "$child_pid" ]; then
+    # The worker has its own session so a terminal INT reaches it only once.
+    env -u RUBYOPT -u RUBYLIB ruby --disable-gems -e 'sleep Integer(ARGV[0]); Process.kill("KILL", -Integer(ARGV[1])) rescue Errno::ESRCH' \
+      "$stop_timeout" "$child_pid" &
+    watchdog_pid=$!
+    kill -TERM "$child_pid" 2>/dev/null || true
+    while kill -0 "$child_pid" 2>/dev/null; do
+      wait "$child_pid" 2>/dev/null || true
+    done
+    kill -KILL "$watchdog_pid" 2>/dev/null || true
+    wait "$watchdog_pid" 2>/dev/null || true
+    kill -KILL -- "-$child_pid" 2>/dev/null || true
+  fi
+  rm -f -- "$WORKER_READINESS_FILE" || exit 1
+  exit 0
+}
+request_stop() {
+  stopping=1
+  if [ -n "$child_pid" ]; then
+    stop_worker
+  fi
+}
+trap 'request_stop' INT TERM
+
+while true; do
+  if [ "$stopping" -eq 1 ]; then stop_worker; fi
+  rm -f -- "$WORKER_READINESS_FILE" || exit 1
+  setsid ruby bin/jobs "$@" &
+  child_pid=$!
+  if [ "$stopping" -eq 1 ]; then stop_worker; fi
+  wait "$child_pid"
+  exit_code=$?
+  kill -KILL -- "-$child_pid" 2>/dev/null || true
+  child_pid=""
+  rm -f -- "$WORKER_READINESS_FILE" || exit 1
+
+  now=$(date +%s)
+  if [ "$first_exit_at" -eq 0 ] || (( now - first_exit_at >= 300 )); then
+    first_exit_at=$now
+    restart_count=0
+  fi
+  if [ "$restart_count" -ge 3 ]; then
+    echo "GoodJob exited four times within five minutes; stopping automatic recovery; jobs remain unready" >&2
+    exit 1
+  fi
+
+  restart_count=$((restart_count + 1))
+  echo "GoodJob exited ${exit_code}; restarting in $((restart_count * restart_delay))s (attempt ${restart_count}/3)" >&2
+  sleep "$((restart_count * restart_delay))" &
+  child_pid=$!
+  if [ "$stopping" -eq 1 ]; then stop_worker; fi
+  wait "$child_pid"
+  child_pid=""
+done

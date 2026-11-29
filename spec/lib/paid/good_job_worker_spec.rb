@@ -125,6 +125,58 @@ RSpec.describe Paid::GoodJobWorker do
     end
   end
 
+  # @spec RAILS-CONTROL-PLANE-041
+  describe "confirmed GoodJob recovery" do
+    let(:events) { [] }
+    let(:readiness) do
+      recorded_events = events
+      Object.new.tap do |object|
+        object.define_singleton_method(:mark_not_ready!) { recorded_events << :not_ready }
+        object.define_singleton_method(:mark_ready!) { recorded_events << :ready }
+      end
+    end
+    let(:coordinator) do
+      Paid::GoodJobWorker::RecoveryCoordinator.new(readiness:, confirmation_window: 30,
+        shutdown: -> { events << :shutdown })
+    end
+    let(:degraded) { Paid::GoodJobWorker::HealthMonitor::Result.new(status: :degraded,
+      reason: :stale_process_heartbeat, observed_at: Time.now, runnable_jobs: 1) }
+    let(:healthy) { degraded.with(status: :healthy, reason: :healthy) }
+
+    it "withdraws readiness immediately but waits for sustained degradation" do
+      expect(coordinator.observe(degraded, now: 0)).to be(false)
+      expect(events).to eq([ :not_ready ])
+      expect(coordinator.observe(degraded, now: 29)).to be(false)
+      expect(coordinator.observe(degraded, now: 30)).to be(true)
+      expect(coordinator.observe(degraded, now: 90)).to be(false)
+      expect(events.count(:shutdown)).to eq(1)
+    end
+
+    it "restores readiness on actual recovery and resets confirmation" do
+      coordinator.observe(degraded, now: 0)
+      coordinator.observe(healthy, now: 29)
+      expect(events).to eq(%i[not_ready ready])
+      expect(coordinator.observe(degraded, now: 31)).to be(false)
+      expect(coordinator.observe(degraded, now: 60)).to be(false)
+      expect(events).not_to include(:shutdown)
+    end
+
+    it "retains immediate recovery when no confirmation window is configured" do
+      immediate = Paid::GoodJobWorker::RecoveryCoordinator.new(readiness:,
+        shutdown: -> { events << :shutdown })
+
+      expect(immediate.observe(degraded, now: 0)).to be(true)
+      expect(events.last).to eq(:shutdown)
+    end
+
+    it "never restores readiness after starting a shutdown" do
+      coordinator.observe(degraded, now: 0)
+      coordinator.observe(degraded, now: 30)
+      coordinator.observe(healthy, now: 31)
+      expect(events).not_to include(:ready)
+    end
+  end
+
   describe ".min_required_db_pool" do
     it "adds the capsule overhead to the configured thread count" do
       expect(described_class.min_required_db_pool(max_threads: 11)).to eq(11 + described_class::DB_POOL_OVERHEAD)

@@ -11,12 +11,19 @@ RSpec.describe "GoodJob worker shutdown" do # rubocop:disable RSpec/DescribeClas
   let(:worker_source) do
     <<~RUBY
       require "active_support/core_ext/object/blank"
+      require "monitor"
       require #{File.join(root, "lib/paid/good_job_worker").inspect}
       require #{File.join(root, "lib/paid/good_job_worker/health_snapshot").inspect}
       require #{File.join(root, "lib/paid/worker_readiness").inspect}
       module GoodJob
         def self.capsule = self
-        def self.start = nil
+        def self.start
+          return unless ENV.fetch("SHUTDOWN_TEST_TRIGGER") == "boot"
+
+          puts "boot-started"
+          $stdout.flush
+          STDIN.gets
+        end
         def self.shutdown(timeout:)
           puts "shutdown-entered"
           $stdout.flush
@@ -24,6 +31,9 @@ RSpec.describe "GoodJob worker shutdown" do # rubocop:disable RSpec/DescribeClas
           reader.read
           writer.close
         end
+      end
+      module Rails
+        def self.env = Struct.new(:development?).new(false)
       end
       shutdown_timeout = 1
       forced_exit_timeout = Float(ENV.fetch("SHUTDOWN_TEST_TIMEOUT"))
@@ -38,7 +48,7 @@ RSpec.describe "GoodJob worker shutdown" do # rubocop:disable RSpec/DescribeClas
         $stdout.flush
         STDIN.gets
       end
-      health_recovery.recover
+      health_recovery.recover unless ENV.fetch("SHUTDOWN_TEST_TRIGGER") == "boot"
       puts "health-recovery-returned"
       $stdout.flush
       STDIN.read
@@ -78,6 +88,29 @@ RSpec.describe "GoodJob worker shutdown" do # rubocop:disable RSpec/DescribeClas
     end
   end
 
+  # @spec RAILS-CONTROL-PLANE-041
+  it "publishes real readiness after an uninterrupted capsule boot" do
+    with_worker(timeout: 0.1, trigger: "signal") do |readiness, stdout, _stderr, waiter|
+      expect(stdout.each_line.find { |line| line == "ready-for-signal\n" }).to eq("ready-for-signal\n")
+      expect(JSON.parse(File.read(readiness)).fetch("pid")).to eq(waiter.pid)
+      Process.kill("TERM", waiter.pid)
+      expect_shutdown_started(stdout)
+      expect(waiter.value.exitstatus).to eq(1)
+    end
+  end
+
+  # @spec RAILS-CONTROL-PLANE-041
+  it "does not publish readiness when a shutdown starts during capsule boot" do
+    with_worker(timeout: 60, trigger: "boot") do |readiness, stdout, _stderr, waiter, stdin|
+      expect(stdout.gets).to eq("boot-started\n")
+      Process.kill("TERM", waiter.pid)
+      expect_shutdown_started(stdout)
+      stdin.puts("finish boot")
+      expect(stdout.each_line.find { |line| line == "health-recovery-returned\n" }).to eq("health-recovery-returned\n")
+      expect(File.exist?(readiness)).to be(false)
+    end
+  end
+
   def expect_shutdown_started(stdout)
     expect(stdout.each_line.find { |line| line == "shutdown-entered\n" }).to eq("shutdown-entered\n")
   end
@@ -85,7 +118,7 @@ RSpec.describe "GoodJob worker shutdown" do # rubocop:disable RSpec/DescribeClas
   def with_worker(timeout:, trigger: "health")
     Dir.mktmpdir("good-job-shutdown") do |dir|
       readiness = File.join(dir, "ready")
-      env = { "WORKER_READINESS_FILE" => readiness, "SHUTDOWN_TEST_TIMEOUT" => timeout.to_s,
+      env = { "WORKER_READINESS_FILE" => readiness, "PAID_DEPLOYED_REVISION" => "a" * 40, "SHUTDOWN_TEST_TIMEOUT" => timeout.to_s,
               "SHUTDOWN_TEST_TRIGGER" => trigger }
       Open3.popen3(env, RbConfig.ruby, "-e", worker_source) do |stdin, stdout, stderr, waiter|
         Timeout.timeout(5) { yield readiness, stdout, stderr, waiter, stdin }
