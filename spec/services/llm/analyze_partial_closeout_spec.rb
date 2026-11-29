@@ -36,6 +36,20 @@ RSpec.describe Llm::AnalyzePartialCloseout do
   end
 
   describe ".call" do
+    # @spec PARTIAL-CLOSEOUT-044
+    it "accepts a slow primary assessment within the explicit shared budget" do
+      allow(provider).to receive(:send_message) do |timeout:, **|
+        raise AgentHarness::TimeoutError, "Primary needs 345 seconds" if timeout < 345
+
+        llm_response
+      end
+
+      result = described_class.call(agent_run: agent_run, timeout: 480, per_runner_timeout: 420)
+
+      expect(result.fetch("gaps").first.fetch("criterion")).to eq("dispatch")
+      expect(provider).to have_received(:send_message).once.with(hash_including(timeout: be_between(345, 480)))
+    end
+
     # @spec STAGED-CLOSEOUT-ADOPTION-012
     it "uses observed trusted measurements as measured values rather than criterion verdicts" do
       described_class.call(agent_run:)
