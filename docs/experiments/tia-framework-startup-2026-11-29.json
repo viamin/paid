@@ -136,7 +136,7 @@
   "selective_execution_enabled": false,
   "executed_ci_savings_seconds": null,
   "limitations": "Sequential warmed devcontainer checks with other host workloads active. Timing includes profiling overhead. The focused improvement does not establish full-shard or whole-CI savings. The rejected project-line tracing strategy remains unadopted.",
-  "candidate_status": "rails/all variant rejected; individual-framework correction passes startup, native replay and scoped collection checks; full-shard acceptance remains outstanding",
+  "candidate_status": "Configured-framework correction passes focused startup/replay/probe checks and implementation-revision hosted CI, but current clean full native collection exhausted its 45-minute budget and remains unaccepted. The matched control awaits available CPU.",
   "full_startup_rejection": {
     "source_sha": "30bf4f65b6d5a838cc609a81bebaee51e869c31f",
     "shard_index": 0,
@@ -208,5 +208,101 @@
       },
       "limitations": "Working-tree diagnostic; compared with retained earlier controls on unchanged workload files. Host contention and load time vary. Not a clean-revision full-shard acceptance or whole-CI savings measurement."
     }
+  },
+  "bounded_full_native_collection": {
+    "source_sha": "2241b8f32e5591b1080db6dd36705dc18acf80cd",
+    "supervisor_status": 1,
+    "wall_seconds": 2730.1393884479767,
+    "deadline_seconds": 2700,
+    "attempts": 1,
+    "expected_examples": 6244,
+    "reporter_summary": {
+      "duration": 2667.532081568,
+      "example_count": 3288,
+      "failure_count": 0,
+      "pending_count": 1,
+      "errors_outside_of_examples_count": 0
+    },
+    "reporter_rows": 3288,
+    "missing_examples": 2956,
+    "unexpected_examples": 0,
+    "scheduled_files": 445,
+    "scope_sha256": "a49f8adc1fd23033e0d89dc55cb632ec96d87887dca77d3159bb01b6ebe53c6f",
+    "executed_example_id_files": 276,
+    "accepted": false,
+    "reason": "deadline_exhausted_incomplete_shard",
+    "coverage_accepted": false,
+    "raw_maps_trusted": false,
+    "baseline_published": false,
+    "selective_execution_enabled": false,
+    "environment": {
+      "cpu_limit": 2,
+      "memory_limit_gib": 2,
+      "init": true,
+      "schema_reset": false,
+      "native_sdk_build": false,
+      "memory_peak_bytes": 1168285696,
+      "oom_events": 0,
+      "oom_kill_events": 0,
+      "memory_max_events": 0
+    },
+    "live_test_processes_after_terminal": 0,
+    "owned_qdrant_removed": true,
+    "finished_at": "2026-11-29 13:17:14 UTC",
+    "source_state": "Clean immutable checkout at the tested revision; no project source overlays",
+    "artifact_digests": {
+      "started.json": "174393686ad5bd05aeb7dc42706bec91ffa4540b1cd82f8ccbf946b246ce77a9",
+      "receipt.json": "da93723cc4c2ab12a62d38039ae7424fde656d37761dae8db8659ea89260c5ce",
+      "status.txt": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "run.log": "7677fad1b654f00c6c578e8eb8b29eeeb125421d2f4b8028f7e452586ffc7f22",
+      "driver.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "scope.txt": "a49f8adc1fd23033e0d89dc55cb632ec96d87887dca77d3159bb01b6ebe53c6f",
+      "reporter.json": "996d3915c738b72c875eaeeaa6fabd9c14763c0a7ab8d03a57e824a750f59152",
+      "raw-native-map.yml": "49a4faac6a3f557f16fdec1bd3a2826cfb0166e05b4c418b357a825e308dddd7",
+      "coverage-resultset.json": "7ca481c099c238603dac8eefbb3f38fd40f791bd86519e7bc9ae527a60e52838"
+    },
+    "control": {
+      "state": "prepared, not admitted",
+      "tested_revision": "2241b8f32e5591b1080db6dd36705dc18acf80cd",
+      "scope": "Same 445 scheduled files and 6244 independently discovered IDs, seed 40147, collection disabled",
+      "admission_checks": [
+        {
+          "sampled_at": "2026-11-29T13:19:36.092849+00:00",
+          "window_seconds": 30,
+          "available_cpu_equivalent": 2.665143105887474,
+          "minimum_available_memory_gib": 6.389942169189453,
+          "available_memory_gib": 6.49755859375,
+          "test_cpu_limit": 2,
+          "qdrant_cpu_limit": 0.25,
+          "test_memory_limit_gib": 2,
+          "qdrant_memory_limit_gib": 0.25,
+          "minimum_cpu_reserve": 1,
+          "minimum_memory_reserve_gib": 4,
+          "headroom_sufficient": false
+        },
+        {
+          "sampled_at": "2026-11-29T13:22:25.384797+00:00",
+          "window_seconds": 30,
+          "available_cpu_equivalent": 2.6528863660704722,
+          "minimum_available_memory_gib": 6.2730865478515625,
+          "available_memory_gib": 6.355579376220703,
+          "test_cpu_limit": 2,
+          "qdrant_cpu_limit": 0.25,
+          "test_memory_limit_gib": 2,
+          "qdrant_memory_limit_gib": 0.25,
+          "minimum_cpu_reserve": 1,
+          "minimum_memory_reserve_gib": 4,
+          "headroom_sufficient": false
+        }
+      ]
+    },
+    "limitations": [
+      "Partial zero-failure reporter is not a complete passing shard",
+      "Retained coverage is diagnostic only; SimpleCov reported interrupted processing",
+      "Older full-leg timings used a different file-size-balanced shard and cannot establish current overhead",
+      "No matched current-source uncollected timing is available",
+      "The collector clears its old raw map before suite execution; retained dry-run files are not reused as map input",
+      "Partial results do not establish preserved application coverage, dependency equivalence or whole-CI savings"
+    ]
   }
 }
