@@ -19,18 +19,25 @@ RSpec.describe RemoveRedundantIndexForPgHero5564 do
     [ index.columns, index.unique, index.using, index.where, index.orders, index.opclasses, index.comment ]
   end
 
+  around do |example|
+    provisioned = !indexes.key?(removed_name)
+    connection.add_index :feature_intents, :project_id, name: removed_name if provisioned
+
+    example.run
+  ensure
+    connection.remove_index :feature_intents, name: removed_name if provisioned && indexes.key?(removed_name)
+  end
+
   # @spec POSTGRESQL-PERSISTENCE-022
   it "removes only the redundant index and recreates its definition on rollback" do
     original = definition(indexes.fetch(removed_name))
     covering = definition(indexes.fetch(covering_name))
     count = connection.select_value("SELECT COUNT(*) FROM feature_intents")
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:up) }
+    migration.migrate(:up)
     expect(indexes).not_to have_key(removed_name)
     expect(definition(indexes.fetch(covering_name))).to eq(covering)
     expect(connection.select_value("SELECT COUNT(*) FROM feature_intents")).to eq(count)
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
+    migration.migrate(:down)
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
