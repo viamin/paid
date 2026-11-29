@@ -700,12 +700,12 @@ jobs:
   # expected leg from this run's job list: a missing job is recoverable, a job
   # that ran and did not succeed is failing, and an unavailable jobs API fails
   # closed instead of guessing.
-  # @spec TEST-SUITE-018
+  # @spec TEST-SUITE-018 @spec TEST-SUITE-025
   shard-status:
     name: Classify test shard outcomes
     needs: test-shards
     if: >-
-      always() && needs.test-shards.result != 'success' && needs.test-shards.result != 'skipped'
+      always() && !cancelled() && needs.test-shards.result != 'success' && needs.test-shards.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1132,7 +1132,7 @@ jobs:
   # @spec TEST-SUITE-004 @spec TEST-SUITE-005 @spec TEST-SUITE-006 @spec TEST-SUITE-018 @spec TEST-SUITE-025 @spec TEST-SUITE-026
   test:
     needs: [ mcp-write-tool-inventory, test-shards, shard-status, shard-recovery ]
-    if: ${{ always() && needs.mcp-write-tool-inventory.result != 'skipped' }}
+    if: ${{ always() && !cancelled() && needs.mcp-write-tool-inventory.result != 'skipped' }}
     runs-on: ubuntu-24.04
     env:
       BUNDLE_FROZEN: "true"
