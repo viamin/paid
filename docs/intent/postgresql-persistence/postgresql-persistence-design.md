@@ -33,6 +33,13 @@ check compares their checked-in schema files and rejects shared tables, so a
 dump from a contaminated database cannot silently commit cable tables into
 the primary schema.
 
+The `fx` trigger dumper orders triggers by table oid with no within-table
+sort key, so the order of same-table triggers in a dump follows that query's
+row order for the dumped database, not a deterministic creation order. A
+regenerated `db/schema.rb` can therefore swap adjacent same-table triggers
+even when no migration touched them; such swaps are dump noise, not catalog
+changes, and have flipped trigger pairs in prior regenerations.
+
 Routine `bin/dev-update` setup and migration commands consume committed schema
 artifacts without automatically dumping local database state back into them.
 They set `PAID_SKIP_AUTO_SCHEMA_DUMP=1` only for those commands. Normal migration
@@ -123,6 +130,10 @@ Migration replay tests isolate their DDL in rollback-only transactions. Testing
 a historical rollback must restore the exact pre-example catalog, including
 policies and enable/force flags added by later migrations; replaying only an
 older migration list is not sufficient cleanup for a randomized suite.
+
+Project delegation posture levels are validated for existing rows as well as
+new writes. Validation preserves the allowed-level predicate and application
+data; rollback retains validation.
 
 ## Deferred Work
 
