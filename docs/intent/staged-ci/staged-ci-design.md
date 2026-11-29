@@ -72,7 +72,8 @@ supersession; a newer pending, cancelled or failed run still blocks merging.
 
 ## Dependency installation
 
-Lint, Fasterer, the static security audit and agent-image metadata tooling
+Lint, Fasterer, the static security audit, combined coverage aggregation and
+agent-image metadata tooling
 exclude the `temporal` Bundler group while retaining their existing checks.
 The security audit still examines the complete lockfile. These jobs do not
 compile or install Temporal's native bridge. Runtime checks and normal development

@@ -76,7 +76,7 @@ RSpec.describe StagedCiWorkflow, :no_db do
   # @spec STAGED-CI-007
   it "keeps the native SDK out of static jobs and in runtime jobs" do
     ci_jobs = workflow("ci").fetch("jobs")
-    static_jobs = [ ci_jobs.fetch("lint"), ci_jobs.fetch("fasterer"), workflow("security").fetch("jobs").fetch("audit"),
+    static_jobs = [ ci_jobs.fetch("lint"), ci_jobs.fetch("fasterer"), ci_jobs.fetch("test"), workflow("security").fetch("jobs").fetch("audit"),
       *workflow("agent-image").fetch("jobs").values ]
     static_jobs.each do |job|
       expect(job.fetch("env").fetch("BUNDLE_WITHOUT")).to eq("temporal")

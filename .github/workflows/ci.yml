@@ -1146,6 +1146,7 @@ jobs:
     env:
       BUNDLE_FROZEN: "true"
       RSPEC_SHARD_COUNT: "5"
+      BUNDLE_WITHOUT: temporal
     steps:
       - name: Require every test shard to succeed
         # A shard that ran and failed (or was cancelled) always fails this
@@ -1185,9 +1186,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-
-      - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
