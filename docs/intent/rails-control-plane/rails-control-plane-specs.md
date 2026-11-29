@@ -394,3 +394,12 @@ failures when no tmux socket responds.
   `spec/lib/paid/worker_readiness_spec.rb`.
   *Code:* `bin/dev-good-job-worker`, `bin/dev`, `Procfile.dev`, `bin/jobs`,
   `Paid::GoodJobWorker::RecoveryCoordinator`, `Paid::WorkerReadiness.mark_ready!`.
+
+- [x] **RAILS-CONTROL-PLANE-042** — In development, the dedicated GoodJob
+  entrypoint SHALL boot with application constant reloading disabled and eager
+  loading enabled, so background threads retain stable job and model classes.
+  The web process SHALL retain development reloading. Development file logging
+  SHALL rotate at twenty MiB using Rails' bounded backup policy. Recovery SHALL
+  preserve GoodJob ownership and restart only the jobs role.
+  *Tests:* `spec/config/development_good_job_boot_spec.rb`.
+  *Code:* `bin/jobs`, `config/environments/development.rb`.

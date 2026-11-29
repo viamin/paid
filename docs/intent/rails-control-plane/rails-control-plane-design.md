@@ -347,3 +347,13 @@ siblings, including after retry exhaustion or wrapper failure. An exhausted jobs
 role stays stopped and unready; supervisor diagnostics and the missing readiness
 marker expose the outage while web and Temporal remain available. Explicit later
 Dev startup retains its existing unhealthy-session recovery policy.
+
+## Stable GoodJob development boot and bounded logs
+
+The dedicated `bin/jobs` entrypoint sets a process-role flag before Rails boots.
+Development configuration disables class reloading and eager loads application
+code only for that role. A long-lived notifier, scheduler, or health observer
+must not retain references into an unloaded GoodJob namespace. Source changes
+require a jobs restart; web development retains hot reloading. Rails' native
+file logger rotates development output at twenty MiB with one retained backup,
+so a repeated runtime error cannot consume the workspace filesystem indefinitely.

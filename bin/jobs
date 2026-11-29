@@ -12,6 +12,7 @@
 # graceful shutdown (pending jobs complete within GOOD_JOB_SHUTDOWN_TIMEOUT)
 # and a second signal forces an immediate exit.
 ENV["GOOD_JOB_EXECUTION_MODE"] = "external"
+ENV["PAID_GOOD_JOB_WORKER"] = "1"
 
 require_relative "../config/environment"
 require "good_job"
