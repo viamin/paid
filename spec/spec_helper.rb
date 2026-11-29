@@ -21,8 +21,8 @@ require_relative "support/spec_coverage_decision"
 
 coverage_enabled = SpecCoverageDecision.call(env: ENV, mutant_defined: defined?(::Mutant))
 
-# Native collection copies every covered file around each example. Load only
-# framework code first; application startup must remain under SimpleCov.
+# Keep framework code outside collection's coverage session. Application startup
+# must remain under SimpleCov.
 # @spec TEST-SUITE-040
 if SpecCoverageDecision.preload_frameworks?(env: ENV, coverage_enabled: coverage_enabled)
   ENV["RAILS_ENV"] ||= "test"

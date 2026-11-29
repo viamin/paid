@@ -69,6 +69,8 @@ RSpec.describe Paid::RspecImpact do
       output, status = Open3.capture2e(env, RbConfig.ruby, "-S", "rspec", "-I", "spec", "--require", hook,
         "--format", "json", "--out", report, *scope, chdir: root)
       expect(status).to be_success, output
+      timing = JSON.parse(File.read(File.join(root, "tmp/rspec-impact-collection-#{index}.json")))
+      expect(timing.fetch("collector")).to eq("Crystalball::MapGenerator::CallStrategy")
       destination = File.join(directory, "map-#{index}.json")
       Paid::RspecImpact.export(root: root, index: index, report: report, output: destination, context: context)
       destination
@@ -89,7 +91,7 @@ RSpec.describe Paid::RspecImpact do
     guard
   end
 
-  # @spec TEST-SUITE-031 TEST-SUITE-034 TEST-SUITE-037
+  # @spec TEST-SUITE-031 TEST-SUITE-034 TEST-SUITE-037 TEST-SUITE-041
   it "exports five real reporter-bound shards and catches an injected context-only dependency regression" do
     source = setup_source
     paths = collect_shards(source)

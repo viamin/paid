@@ -240,6 +240,38 @@ were reported, including one interrupted example. Exit status was 1, with no OOM
 This candidate is not adopted for Paid; its small-workload result did not
 establish acceptable full-shard cost. No trusted baseline was produced.
 
+### Project-call collection candidate
+
+[Fork PR #9](https://github.com/viamin/crystalball/pull/9) implements this
+candidate. Paid's shadow implementation retains native collection until the
+acceptance below is complete.
+
+An opt-in MRI collector may record project method, block and class-entry events
+in scalar per-file counters instead of copying global Coverage snapshots. Target
+project instruction sequences, including nested code; discover preloaded methods
+and procs, retained precompiled scripts, and later compilations. A targeted
+script-entry line covers top-level execution without call events; it does not
+enable unrestricted project-line callbacks. Scripts without positive VM entry
+line locations remain conservative dependencies of every example; they cannot
+silently disappear from the map. Record project compilation as a
+conservative file dependency even when its code has no entry events. Resolve
+absolute paths within the repository directory boundary and include all threads.
+
+Reuse the existing example and shared-setup lifecycle, including suite/context
+setup and updates to maps flushed before context teardown. Keep one uninterrupted
+SimpleCov session and preserve application counters. Stop every owned trace after
+finalization or failed registration. Unsupported runtimes make collection
+unavailable; they do not enable a broader global trace or partial baseline.
+
+Entry events do not establish constant-read, passive-data or source-inspection
+dependencies. Existing conservative input policy and always-run guards retain
+their authority. The default native collector and Paid dependency pin remain
+unchanged until the candidate passes complete reporter-bound shard execution,
+application coverage comparison, shared-setup regression injections and measured
+collection-cost acceptance. Partial native maps can support diagnostics but
+cannot establish complete dependency equivalence. Platform feasibility and small
+probes do not establish full-shard or whole-CI savings (TEST-SUITE-041).
+
 ### Verified baseline publication
 
 A small post-completion workflow verifies main push evidence and publishes a
@@ -371,6 +403,7 @@ permissions and infrastructure spend remain governed by their existing owners.
 | Scope | File selection through normal RSpec | Crystalball's custom runner; example truncation | Retains existing execution, reporting and coverage behavior. |
 | Evidence loss | Visible full fallback | Reuse incomplete maps; skip the report | Missing evidence cannot authorize a narrower verification scope. |
 | Native snapshot cost | Preload Rails frameworks before coverage during collection | Full gem snapshots; a separate tracing strategy | Retains native shared-hook handling and application counters. Dependency changes invalidate the recipe; full-shard cost still needs acceptance. |
+| Call-collection experiment | Opt-in targeted project entry events; no adoption before acceptance | Native global snapshots; targeted project line events | Entry events may reduce counter-copy and callback work while preserving coarse file dependencies. Full shard, coverage and regression evidence must justify adoption. |
 
 ### Open rollout decisions
 
