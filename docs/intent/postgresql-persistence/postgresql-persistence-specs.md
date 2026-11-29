@@ -134,3 +134,4 @@
   and application rows, use concurrent index operations, and recreate the
   original index definition on rollback.
   *Tests:* Duplicate-index repair migration specs carrying this ID.
+  *Code:* `RemoveRedundantIndexForPgHero5460`.
