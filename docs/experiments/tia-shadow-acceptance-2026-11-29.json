@@ -295,5 +295,104 @@
     "completed_examples": 4152,
     "not_completed_examples": 2002,
     "outcome_difference": "One interrupted example has empty status; all completed reported outcomes match the control."
+  },
+  "native_framework_preload_experiment": {
+    "paid_revision": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+    "collector_revision": "56a53b355df2978975cecb43af62d155c123d6d8",
+    "environment": "same isolated2CPU/3GiB recovery container, existing dedicated database, sequential runs",
+    "scope": "227 short examples, seed40147",
+    "same_example_ids_and_outcomes": true,
+    "all_supervisor_exits": 0,
+    "rspec_seconds": {
+      "native": 27.321891756,
+      "preloaded": 14.716295856,
+      "guarded": 18.821424092
+    },
+    "profiles": {
+      "native": {
+        "measurements": {
+          "peek_result": {
+            "calls": 575,
+            "seconds": 14.329163455957314
+          },
+          "yaml_dump": {
+            "calls": 4,
+            "seconds": 0.0241077319951728
+          },
+          "execution_detector": {
+            "calls": 348,
+            "seconds": 5.580461539997486
+          }
+        },
+        "first_snapshot": {
+          "total_files": 4589,
+          "project_files": 426
+        },
+        "instrumented_wall_seconds": 36.24055229400983,
+        "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+        "collector": "CoverageStrategy"
+      },
+      "preloaded": {
+        "measurements": {
+          "peek_result": {
+            "calls": 575,
+            "seconds": 8.025617490027798
+          },
+          "yaml_dump": {
+            "calls": 4,
+            "seconds": 0.029720441001700237
+          },
+          "execution_detector": {
+            "calls": 348,
+            "seconds": 3.1333224951231387
+          }
+        },
+        "first_snapshot": {
+          "total_files": 3670,
+          "project_files": 452
+        },
+        "instrumented_wall_seconds": 19.880115844978718,
+        "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+        "collector": "CoverageStrategy"
+      },
+      "guarded": {
+        "measurements": {
+          "peek_result": {
+            "calls": 575,
+            "seconds": 9.931458890991053
+          },
+          "yaml_dump": {
+            "calls": 4,
+            "seconds": 0.053733422013465315
+          },
+          "execution_detector": {
+            "calls": 348,
+            "seconds": 3.5981458708411083
+          }
+        },
+        "first_snapshot": {
+          "total_files": 3670,
+          "project_files": 452
+        },
+        "instrumented_wall_seconds": 28.34794206600054,
+        "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+        "collector": "CoverageStrategy"
+      }
+    },
+    "startup_observation": {
+      "preloaded_framework_seconds": 4.287465843022801,
+      "project_features_before_coverage": [],
+      "compiled_project_files_before_coverage": [],
+      "rails_application_loaded_before_coverage": false,
+      "coverage_running_before_runner": false,
+      "rails_environment": "test"
+    },
+    "map_difference": {
+      "missing_native_dependency": "app/models/account_membership.rb in one TenantSetting example",
+      "native_observation": "File was first loaded there; permission_level and at_least? body counters both stayed zero. Difference reflects class-load timing, not an observed method invocation.",
+      "remaining_requirement": "Full load-order, coverage, fixture and dependency acceptance remains required; this is not proof of complete map safety."
+    },
+    "decision": "Promising dependency-preload experiment only. No normal runner/source/dependency changes and no trusted baseline or executed CI savings claim.",
+    "limitations": "Warm order and host contention varied; startup cost is reported separately and the timings do not establish whole-CI improvement."
   }
 }
