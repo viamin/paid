@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe ReviewDependencyBuild do # @spec CONTAINER-RUNTIME-056
+RSpec.describe ReviewDependencyBuild do # @spec CONTAINER-RUNTIME-064
   it "retains a queued build's full concurrency and resource reservation" do
     record = create(:review_dependency_build)
     expect(described_class.active_count(user_id: record.user_id)).to eq(1)

@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe ReviewDependencyImages::Verify do # @spec CONTAINER-RUNTIME-060
+RSpec.describe ReviewDependencyImages::Verify do # @spec CONTAINER-RUNTIME-068
   let(:record) { create(:review_dependency_build, status: "succeeded", receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" }) }
   let(:image) { create(:agent_image, architecture: "arm64", account: record.account, provenance: { "review_dependencies" => record.manifest }) }
   let(:service) { instance_double(Containers::Provision) }

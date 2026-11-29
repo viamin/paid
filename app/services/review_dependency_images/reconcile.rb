@@ -2,7 +2,7 @@
 
 module ReviewDependencyImages
   # Cleanup only: this operation cannot renew or execute a build attempt.
-  # @spec CONTAINER-RUNTIME-056 CONTAINER-RUNTIME-057
+  # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-065
   class Reconcile
     def self.call(build:, user:, backend: Containers.backend)
       raise Pundit::NotAuthorizedError unless ProjectPolicy.new(user, build.project).update?

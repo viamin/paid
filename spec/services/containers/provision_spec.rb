@@ -340,6 +340,7 @@ RSpec.describe Containers::Provision do
       container_host_for: "worker-1",
       create_volume: mock_volume,
       create_container: mock_container,
+      get_container: mock_container,
       start_container: true,
       exec_in_container: [ [], [], 0 ],
       delete_container: true,
@@ -378,8 +379,8 @@ RSpec.describe Containers::Provision do
       stop: true,
       delete: true,
       refresh!: true,
-      info: { "State" => { "Running" => true, "ExitCode" => 0 } },
-      exec: nil
+      info: { "Config" => { "Env" => [] }, "State" => { "Running" => true, "ExitCode" => 0 } },
+      exec: [ [], [], 0 ]
     )
   end
 
@@ -388,8 +389,11 @@ RSpec.describe Containers::Provision do
   let(:mock_volume) { instance_double(Docker::Volume, remove: true) }
 
   before do
+    allow(mock_container).to receive(:connection).and_return(Docker.connection)
+    allow(mock_container).to receive(:connection=)
     allow(Docker::Container).to receive(:create).and_return(mock_container)
     allow(Docker::Container).to receive(:get).and_raise(Docker::Error::NotFoundError)
+    allow(Docker::Container).to receive(:get).with("abc123container", {}, anything).and_return(mock_container)
     allow(Docker::Volume).to receive(:create).and_return(mock_volume)
     allow(Docker::Volume).to receive(:get).and_raise(Docker::Error::NotFoundError)
     allow(NetworkPolicy).to receive_messages(ensure_network!: mock_network, apply_firewall_rules: nil)
@@ -651,6 +655,7 @@ RSpec.describe Containers::Provision do
     before do
       service.instance_variable_set(:@container, mock_container)
       allow(service).to receive(:backend).and_return(backend)
+      allow(backend).to receive(:get_container).and_return(mock_container)
       allow(backend).to receive(:exec_in_container).with(mock_container,
         [ "git", "config", "--global", "--add", "safe.directory", "/workspace" ], user: "agent")
         .and_return([ [], [], 0 ])
@@ -662,7 +667,7 @@ RSpec.describe Containers::Provision do
         [ "git", "config", "--global", "--add", "safe.directory", "/workspace" ], user: "agent")
         .ordered.and_return([ [], [], 0 ])
       expect(backend).to receive(:exec_in_container).with(mock_container,
-        [ "sh", "-lc", "chown -R root:agent /workspace && chmod -R g+rX,a-w /workspace" ], user: "root")
+        [ "/bin/sh", "-ec", "chown -R root:agent /workspace && chmod -R g+rX,a-w /workspace" ], hash_including(user: "root", Privileged: true))
         .ordered.and_return([ [], [], 0 ])
 
       service.make_workspace_read_only!
@@ -672,8 +677,8 @@ RSpec.describe Containers::Provision do
     it "removes agent write access to the prepared checkout" do
       expect(backend).to receive(:exec_in_container).with(
         mock_container,
-        [ "sh", "-lc", "chown -R root:agent /workspace && chmod -R g+rX,a-w /workspace" ],
-        user: "root"
+        [ "/bin/sh", "-ec", "chown -R root:agent /workspace && chmod -R g+rX,a-w /workspace" ],
+        hash_including(user: "root", Privileged: true)
       ).and_return([ [], [], 0 ])
 
       expect(service.make_workspace_read_only!).to be_nil
@@ -1133,8 +1138,8 @@ RSpec.describe Containers::Provision do
         service.provision
 
         expect(mock_container).not_to have_received(:exec).with(
-          [ "sh", "-c", include("/opt/opencode-seed") ],
-          user: "root"
+          [ "/bin/sh", "-ec", include("/opt/opencode-seed") ],
+          hash_including(user: "root", Privileged: true)
         )
       end
 
@@ -1142,7 +1147,7 @@ RSpec.describe Containers::Provision do
         service.provision
 
         expect(mock_container).to have_received(:exec).with(
-          [ "sh", "-c", satisfy { |script|
+          [ "/bin/sh", "-ec", satisfy { |script|
             script.include?("chown -R agent:agent") &&
               script.include?("/home/agent/.cache") &&
               script.include?("/home/agent/.gemini") &&
@@ -1150,7 +1155,7 @@ RSpec.describe Containers::Provision do
               script.include?("/home/agent/.config/omp") &&
               script.include?("chown agent:agent /home/agent/.codex")
           } ],
-          user: "root"
+          hash_including(user: "root", Privileged: true)
         )
       end
 
@@ -1159,9 +1164,10 @@ RSpec.describe Containers::Provision do
         exec_count = 0
         allow(mock_container).to receive(:exec) do |cmd, **_opts|
           exec_count += 1
-          if exec_count == 1 && cmd.is_a?(Array) && cmd[0] == "sh" && cmd[1] == "-c"
+          if exec_count == 1 && cmd.is_a?(Array) && cmd[0] == "/bin/sh" && cmd[1] == "-ec"
             raise Docker::Error::DockerError, "batch failed"
           end
+          [ [], [], 0 ]
         end
 
         expect(service).to receive(:fix_ownership_individually!).and_call_original
@@ -1169,12 +1175,14 @@ RSpec.describe Containers::Provision do
         service.provision
       end
 
+      # @spec CONTAINER-RUNTIME-059
       it "configures container with security hardening" do
         expect(Docker::Container).to receive(:create) do |config|
-          expect(config["ReadonlyRootfs"]).to be true
-          expect(config["CapDrop"]).to eq([ "ALL" ])
-          expect(config["CapAdd"]).to eq([ "NET_RAW" ])
-          expect(config["SecurityOpt"]).to eq([ "no-new-privileges:true" ])
+          expect(config).not_to have_key("ReadonlyRootfs")
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          expect(config.dig("HostConfig", "CapDrop")).to eq([ "ALL" ])
+          expect(config.dig("HostConfig", "CapAdd")).to eq([ "NET_RAW" ])
+          expect(config.dig("HostConfig", "SecurityOpt")).to eq([ "no-new-privileges:true" ])
           expect(config["User"]).to eq("agent")
           mock_container
         end
@@ -1504,7 +1512,7 @@ RSpec.describe Containers::Provision do
         service.provision
       end
 
-      # @spec CONTAINER-RUNTIME-059 CONTAINER-RUNTIME-060
+      # @spec CONTAINER-RUNTIME-067 CONTAINER-RUNTIME-068
       it "keeps prepared review gems visible outside the ephemeral tmpfs" do
         FeatureFlags.enable!(:prepared_review_dependencies, project: project)
         build = create(:review_dependency_build, project: project, status: "succeeded",
@@ -2791,11 +2799,11 @@ RSpec.describe Containers::Provision do
         service.provision
 
         expect(mock_container).to have_received(:exec).with(
-          [ "sh", "-c", satisfy { |script|
+          [ "/bin/sh", "-ec", satisfy { |script|
             script.include?("chown agent:agent /home/agent/.codex") &&
               !script.include?("chown -R agent:agent /home/agent/.codex")
           } ],
-          user: "root"
+          hash_including(user: "root", Privileged: true)
         )
       end
     end
@@ -3096,6 +3104,19 @@ RSpec.describe Containers::Provision do
       end
     end
 
+    # @spec CONTAINER-RUNTIME-061
+    it "rejects a failed restricted remote firewall in the legacy provisioning path" do
+      remote_backend = instance_double(Containers::Backends::Base, remote?: true)
+      service.instance_variable_set(:@container, mock_container)
+      allow(agent_run).to receive(:log!)
+      allow(service).to receive_messages(backend: remote_backend, firewall_service_destinations: [],
+        network_contract: NetworkPolicy.contract_for_policy(ExecutionRunners::NetworkingPolicy.no_outbound))
+      allow(NetworkPolicy).to receive(:apply_firewall_rules).and_raise(NetworkPolicy::Error, "Permission denied")
+
+      expect { service.send(:apply_network_restrictions!) }
+        .to raise_error(described_class::ProvisionError, /Firewall setup failed/)
+    end
+
     context "with kilocode agent runs" do
       let(:agent_run) { create(:agent_run, project: project, agent_type: "kilocode") }
 
@@ -3144,12 +3165,12 @@ RSpec.describe Containers::Provision do
       service.provision
 
       expect(mock_container).to have_received(:exec).with(
-        [ "sh", "-c",
+        [ "/bin/sh", "-ec",
           satisfy { |script|
             script.include?("/opt/opencode-seed") &&
               script.include?("/home/agent/.local/share/opencode")
           } ],
-        user: "root"
+        hash_including(user: "root", Privileged: true)
       )
     end
 
@@ -3166,18 +3187,18 @@ RSpec.describe Containers::Provision do
       service.provision
 
       expect(mock_container).not_to have_received(:exec).with(
-        [ "sh", "-c", include("/opt/opencode-seed") ],
-        user: "root"
+        [ "/bin/sh", "-ec", include("/opt/opencode-seed") ],
+        hash_including(user: "root", Privileged: true)
       )
     end
 
     context "when Docker exec fails during opencode seed" do
       before do
         allow(mock_container).to receive(:exec) do |cmd, **opts|
-          if cmd.is_a?(Array) && cmd[0] == "sh" && cmd[1] == "-c" && cmd.last.include?("/opt/opencode-seed")
+          if cmd.is_a?(Array) && cmd[0] == "/bin/sh" && cmd[1] == "-ec" && cmd.last.include?("/opt/opencode-seed")
             raise Docker::Error::DockerError, "copy failed"
           end
-          nil
+          [ [], [], 0 ]
         end
       end
 
@@ -3192,10 +3213,10 @@ RSpec.describe Containers::Provision do
     context "when the cp command exits non-zero" do
       before do
         allow(mock_container).to receive(:exec) do |cmd, **opts|
-          if cmd.is_a?(Array) && cmd[0] == "sh" && cmd[1] == "-c" && cmd.last.include?("/opt/opencode-seed")
+          if cmd.is_a?(Array) && cmd[0] == "/bin/sh" && cmd[1] == "-ec" && cmd.last.include?("/opt/opencode-seed")
             [ [], [], 1 ]
           else
-            nil
+            [ [], [], 0 ]
           end
         end
       end
@@ -3204,7 +3225,7 @@ RSpec.describe Containers::Provision do
         expect { service.provision }.not_to raise_error
 
         expect(agent_run).to have_received(:log!).with("system", "container.opencode_database_seed_failed",
-          metadata: hash_including(error: "opencode database seed exited with 1"))
+          metadata: hash_including(error: "Trusted setup exited with 1"))
       end
     end
   end
@@ -3237,12 +3258,12 @@ RSpec.describe Containers::Provision do
       service.provision
 
       expect(mock_container).to have_received(:exec).with(
-        [ "sh", "-c",
+        [ "/bin/sh", "-ec",
           satisfy { |script|
             script.include?("/opt/kilo-seed") &&
               script.include?("/home/agent/.local/share/kilo")
           } ],
-        user: "root"
+        hash_including(user: "root", Privileged: true)
       )
     end
 
@@ -3259,18 +3280,18 @@ RSpec.describe Containers::Provision do
       service.provision
 
       expect(mock_container).not_to have_received(:exec).with(
-        [ "sh", "-c", include("/opt/kilo-seed") ],
-        user: "root"
+        [ "/bin/sh", "-ec", include("/opt/kilo-seed") ],
+        hash_including(user: "root", Privileged: true)
       )
     end
 
     context "when Docker exec fails during kilo seed" do
       before do
         allow(mock_container).to receive(:exec) do |cmd, **opts|
-          if cmd.is_a?(Array) && cmd[0] == "sh" && cmd[1] == "-c" && cmd.last.include?("/opt/kilo-seed")
+          if cmd.is_a?(Array) && cmd[0] == "/bin/sh" && cmd[1] == "-ec" && cmd.last.include?("/opt/kilo-seed")
             raise Docker::Error::DockerError, "copy failed"
           end
-          nil
+          [ [], [], 0 ]
         end
       end
 
@@ -3285,10 +3306,10 @@ RSpec.describe Containers::Provision do
     context "when the cp command exits non-zero" do
       before do
         allow(mock_container).to receive(:exec) do |cmd, **opts|
-          if cmd.is_a?(Array) && cmd[0] == "sh" && cmd[1] == "-c" && cmd.last.include?("/opt/kilo-seed")
+          if cmd.is_a?(Array) && cmd[0] == "/bin/sh" && cmd[1] == "-ec" && cmd.last.include?("/opt/kilo-seed")
             [ [], [], 1 ]
           else
-            nil
+            [ [], [], 0 ]
           end
         end
       end
@@ -3297,7 +3318,7 @@ RSpec.describe Containers::Provision do
         expect { service.provision }.not_to raise_error
 
         expect(agent_run).to have_received(:log!).with("system", "container.kilo_database_seed_failed",
-          metadata: hash_including(error: "kilo database seed exited with 1"))
+          metadata: hash_including(error: "Trusted setup exited with 1"))
       end
     end
   end

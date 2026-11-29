@@ -69,7 +69,7 @@ RSpec.describe Tools::Registry do
         }
       },
       {
-        tool_name: "get_review_dependency_images", # @spec CONTAINER-RUNTIME-061
+        tool_name: "get_review_dependency_images", # @spec CONTAINER-RUNTIME-069
         denied_user: -> { create(:user, :member, account: other_account) },
         arguments: -> { { project_id: project.id } },
         ui_call: ->(user) {
@@ -78,7 +78,7 @@ RSpec.describe Tools::Registry do
         }
       },
       {
-        tool_name: "manage_review_dependency_image", # @spec CONTAINER-RUNTIME-061
+        tool_name: "manage_review_dependency_image", # @spec CONTAINER-RUNTIME-069
         denied_user: -> { create(:user, :member, account: account) },
         arguments: -> { { project_id: project.id, action: "prepare", source_revision: "a" * 40, confirmed: true } },
         ui_call: ->(user) {

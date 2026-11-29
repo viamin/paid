@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe ReviewDependencyImages::Selection do # @spec CONTAINER-RUNTIME-059
+RSpec.describe ReviewDependencyImages::Selection do # @spec CONTAINER-RUNTIME-067
   let(:project) { create(:project) }
   let(:image) { create(:agent_image, architecture: "arm64", account: project.account, provenance: { "review_dependencies" => dependency_build.manifest }) }
   let(:dependency_build) { create(:review_dependency_build, project: project, status: "succeeded", receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" }) }
@@ -18,7 +18,7 @@ RSpec.describe ReviewDependencyImages::Selection do # @spec CONTAINER-RUNTIME-05
     expect(snapshot).to include("image" => image.digest_reference, "manifest" => dependency_build.manifest, "host" => "local")
   end
 
-  it "does not authorize selection when only preparation is enabled" do # @spec CONTAINER-RUNTIME-063
+  it "does not authorize selection when only preparation is enabled" do # @spec CONTAINER-RUNTIME-071
     FeatureFlags.enable!(:prepared_review_dependency_builds, project: project)
     FeatureFlags.disable!(:prepared_review_dependencies, project: project)
     expect { described_class.for_review(project: project, image_id: image.id) }.to raise_error(ArgumentError, /disabled/)

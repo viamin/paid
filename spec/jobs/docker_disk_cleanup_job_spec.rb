@@ -63,7 +63,7 @@ RSpec.describe DockerDiskCleanupJob do
     ))
   end
 
-  # @spec CONTAINER-RUNTIME-058
+  # @spec CONTAINER-RUNTIME-066
   it "retains successful unpublished preparation artifacts" do
     ENV["PAID_DOCKER_DISK_CLEANUP_ENABLED"] = "true"
     identity = "sha256:#{'e' * 64}"

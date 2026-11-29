@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module ReviewDependencyImages
-  # @spec CONTAINER-RUNTIME-056 CONTAINER-RUNTIME-061
+  # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-069
   class Prepare
     class DeferredError < ArgumentError; end
 

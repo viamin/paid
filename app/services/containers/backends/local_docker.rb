@@ -61,8 +61,10 @@ module Containers
         identifier
       end
 
-      def get_container(id)
-        Docker::Container.get(id)
+      def get_container(id, deadline: nil)
+        return Docker::Container.get(id) unless deadline
+
+        Docker::Container.get(id, {}, connection_with_deadline(Docker.connection, deadline))
       end
 
       def create_container(config = nil, deadline: nil, **keyword_config)

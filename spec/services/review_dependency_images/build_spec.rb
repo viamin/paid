@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-056 CONTAINER-RUNTIME-057
+RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-065
   let(:project) { create(:project) }
   let(:record) { create(:review_dependency_build, project: project) }
   let(:backend) { Containers::Backends::LocalDocker.new }

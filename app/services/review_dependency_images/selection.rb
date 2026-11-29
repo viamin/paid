@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module ReviewDependencyImages
-  # @spec CONTAINER-RUNTIME-059
+  # @spec CONTAINER-RUNTIME-067
   class Selection
     class UnavailableError < ArgumentError; end
 

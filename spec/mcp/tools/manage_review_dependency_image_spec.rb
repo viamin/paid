@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Tools::ManageReviewDependencyImage do # @spec CONTAINER-RUNTIME-061
+RSpec.describe Tools::ManageReviewDependencyImage do # @spec CONTAINER-RUNTIME-069
   let(:account) { create(:account) }
   let(:owner) { create(:user, :owner, account: account) }
   let(:project) { create(:project, account: account, created_by: owner) }

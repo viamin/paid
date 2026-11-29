@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe ReviewDependencyImages::Register do # @spec CONTAINER-RUNTIME-058
+RSpec.describe ReviewDependencyImages::Register do # @spec CONTAINER-RUNTIME-066
   let(:record) { create(:review_dependency_build, status: "succeeded", completed_at: Time.current, receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" }) }
   let(:backend) { Containers::Backends::LocalDocker.new }
   let(:reference) { "ghcr.io/viamin/paid-review-dependencies@sha256:#{'b' * 64}" }

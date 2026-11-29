@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-056
+RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-064
   let(:account) { create(:account) }
   let(:owner) { create(:user, :owner, account: account) }
   let(:project) { create(:project, account: account, created_by: owner, owner: "viamin", repo: "paid") }
@@ -38,7 +38,7 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-056
     expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
   end
 
-  # @spec CONTAINER-RUNTIME-061
+  # @spec CONTAINER-RUNTIME-069
   it "returns the persisted deferral when execution completes during enqueueing" do
     allow(BuildReviewDependencyImageJob).to receive(:perform_later) do |build_id|
       build = ReviewDependencyBuild.find(build_id)
@@ -61,7 +61,7 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-056
     expect(backend).not_to have_received(:get_image)
   end
 
-  it "prepares without enabling review selection" do # @spec CONTAINER-RUNTIME-063
+  it "prepares without enabling review selection" do # @spec CONTAINER-RUNTIME-071
     expect(FeatureFlags.enabled?(:prepared_review_dependencies, project: project)).to be(false)
     result = described_class.call(project: project, user: owner, revision: revision, backend: backend)
     expect(result.status).to eq("queued")

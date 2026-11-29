@@ -17,6 +17,37 @@
   *Tests:* `spec/services/containers/service_provisioner_spec.rb`,
   `spec/models/service_container_spec.rb`, `spec/requests/service_containers_spec.rb`.
 
+- [x] **CONTAINER-RUNTIME-059** — Agent containers SHALL receive read-only
+  rootfs, dropped capabilities except `NET_RAW`, and no-new-privileges through
+  Docker's `HostConfig`. Writable workspace and tmpfs paths SHALL remain usable
+  by the configured non-root agent. Docker inspection SHALL report the effective
+  restrictions, and ordinary agent execs SHALL NOT gain setup privileges.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/services/containers/provision_for_chat_spec.rb`,
+  `spec/services/containers/mcp_provisioner_tool_install_arm_spec.rb`.
+  *Code:* `Containers::Provision#host_config`, `Containers::ProvisionForChat#host_config`,
+  `Containers::McpProvisioner#create_hardened_tool_sidecar_container`.
+
+- [x] **CONTAINER-RUNTIME-060** — Trusted ownership, credential-directory,
+  sealing, and firewall setup SHALL execute with bounded temporary root
+  privileges on the owning backend. Setup SHALL use absolute trusted executable
+  paths and clear inherited container environment values before execution,
+  including loader and shell startup variables. Missing inspection data,
+  exhausted deadlines, failed commands, and unavailable exit status SHALL fail
+  explicitly without logging command arguments or inherited environment values.
+  *Tests:* `spec/services/containers/exec_trusted_setup_spec.rb`,
+  `spec/services/network_policy_spec.rb`.
+  *Code:* `Containers::ExecTrustedSetup`, `NetworkPolicy.apply_firewall_rules`.
+
+- [x] **CONTAINER-RUNTIME-061** — A restricted remote run SHALL fail closed
+  when its firewall or required egress gateway cannot be established, including
+  in the operating development environment. Cleanup SHALL preserve the failure
+  and remove only the run's resources. Open-network intents SHALL retain their
+  explicit policy, and existing local development compatibility SHALL remain.
+  *Tests:* `spec/services/execution_runners/local_docker_runner_spec.rb`,
+  `spec/services/containers/provision_spec.rb`.
+  *Code:* `ExecutionRunners::LocalDockerRunner`, `Containers::Provision`.
+
 - [x] **CONTAINER-RUNTIME-048** — When a failed workflow retains its Docker
   environment for diagnostics, retention SHALL reserve its container and
   workspace volumes against cleanup before a bounded stop on the recorded
@@ -1042,7 +1073,7 @@ Implementation contracts below are covered by
 cleanup and Temporal activity regression tests. The real operating pilot
 remains separately unchecked in CONTAINER-RUNTIME-062.
 
-- [x] **CONTAINER-RUNTIME-056** — When a project owner confirms dependency
+- [x] **CONTAINER-RUNTIME-064** — When a project owner confirms dependency
   preparation for the Paid pilot, Paid SHALL admit at most one isolated build
   per project/dependency identity, record its finite limits and terminal receipt,
   and retain failed/exhausted attempts without automatic renewal. Preparation
@@ -1055,7 +1086,7 @@ remains separately unchecked in CONTAINER-RUNTIME-062.
   provisioning-rate permit until execution or release. Path dependencies outside
   the hashed vendor tree SHALL be refused. Unknown or
   insufficient physical storage or memory SHALL defer before resource creation.
-- [x] **CONTAINER-RUNTIME-057** — When preparing a review dependency image,
+- [x] **CONTAINER-RUNTIME-065** — When preparing a review dependency image,
   Paid SHALL execute public source only inside the admitted local container,
   without host mounts, provider credentials or a daemon socket, with a maximum
   of one CPU, 2 GiB RAM, 128 PIDs and 1,800 seconds. Before repository execution,
@@ -1066,15 +1097,15 @@ remains separately unchecked in CONTAINER-RUNTIME-062.
   accumulation in the control plane, with partial diagnostics retained on transport
   failure. Unresolved cleanup SHALL retain capacity and block deletion until
   reconciled. No incomplete image SHALL be selectable.
-- [x] **CONTAINER-RUNTIME-058** — When registering a prepared review image,
+- [x] **CONTAINER-RUNTIME-066** — When registering a prepared review image,
   Paid SHALL require a successful cleaned-up build and the exact published OCI
   artifact, retain its project/input/runtime/recipe identity in AgentImage
   provenance and reject unpublished local IDs as registry manifest digests.
-- [x] **CONTAINER-RUNTIME-059** — When a confirmed PR review explicitly selects
+- [x] **CONTAINER-RUNTIME-067** — When a confirmed PR review explicitly selects
   a prepared AgentImage, Paid SHALL enforce tenant/project identity and active
   status, snapshot provenance, use the exact published image through existing
   provisioning and pool matching, and reject revoked or changed provenance.
-- [x] **CONTAINER-RUNTIME-060** — After cloning a PR selected for a prepared
+- [x] **CONTAINER-RUNTIME-068** — After cloning a PR selected for a prepared
   environment, Paid SHALL verify actual image, dependency inputs, Ruby ABI and
   platform, and a bounded nonroot bundle check before provider execution. The
   prepared bundle SHALL remain visible through normal runtime tmpfs mounts and
@@ -1082,7 +1113,7 @@ remains separately unchecked in CONTAINER-RUNTIME-062.
   supplied through HostConfig so the daemon enforces them. A mismatch SHALL stop as unavailable without
   renewing installation or review authority. A source-only head change SHALL remain reusable when all
   dependency inputs match, without reusing an old review result.
-- [x] **CONTAINER-RUNTIME-061** — Paid SHALL expose preparation receipts,
+- [x] **CONTAINER-RUNTIME-069** — Paid SHALL expose preparation receipts,
   eligible prepared image identities and selected run capability through
   project-authorized operator tools. Preparation SHALL return the persisted
   status and receipt after enqueueing, including updates from inline execution.
@@ -1090,14 +1121,14 @@ remains separately unchecked in CONTAINER-RUNTIME-062.
   SHALL NOT enable automatic review defaults, merge, worker adoption or
   acceptance mapping approval.
 
-- [ ] **CONTAINER-RUNTIME-062** — Before enabling an operating pilot review,
+- [ ] **CONTAINER-RUNTIME-070** — Before enabling an operating pilot review,
   Paid SHALL retain its successful real build, verified cleanup, a fresh nonroot
   matching checkout with actual native/boot test results and the exact published
   OCI identity. Pilot completion SHALL additionally require an authorized
   current-head submitted review before broader use. Private diagnostic evidence
   SHALL remain distinct from operating rollout.
 
-- [x] **CONTAINER-RUNTIME-063** — Confirmed dependency preparation and artifact
+- [x] **CONTAINER-RUNTIME-071** — Confirmed dependency preparation and artifact
   registration SHALL use a separate default-off project guard from review
   selection. Preparation MAY run with review selection disabled, and SHALL NOT
   enable selection as a side effect. Disabling preparation SHALL NOT revoke an

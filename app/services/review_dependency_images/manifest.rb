@@ -6,7 +6,7 @@ require "rbconfig"
 
 module ReviewDependencyImages
   # Also loaded by the isolated checkout verifier without Rails.
-  # @spec CONTAINER-RUNTIME-056 CONTAINER-RUNTIME-060
+  # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-068
   class Manifest
     BUNDLE_PATH = "/opt/paid-review-dependencies/bundle"
     HEX = /\A[0-9a-f]{64}\z/

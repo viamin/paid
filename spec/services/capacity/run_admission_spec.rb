@@ -44,7 +44,7 @@ RSpec.describe Capacity::RunAdmission do
     allow(Capacity::InfrastructureLimits).to receive(:current).and_return(infra_limits)
   end
 
-  # @spec CONTAINER-RUNTIME-056
+  # @spec CONTAINER-RUNTIME-064
   it "admits the explicit build request rather than the user's agent default" do
     infra_limits[:max_execution_memory_bytes_limit] = 2.gigabytes
     decision = described_class.call(user: user, project: project, docker_snapshot: docker_snapshot,
@@ -52,7 +52,7 @@ RSpec.describe Capacity::RunAdmission do
     expect(decision[:allowed]).to be(true)
   end
 
-  # @spec CONTAINER-RUNTIME-056
+  # @spec CONTAINER-RUNTIME-064
   it "rejects nonpositive resource overrides before admission" do
     expect {
       described_class.call(user: user, requested_resources: { cpu_quota: -1, memory_bytes: 1, disk_bytes: 1 })

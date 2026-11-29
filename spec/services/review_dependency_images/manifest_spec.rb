@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe ReviewDependencyImages::Manifest do # @spec CONTAINER-RUNTIME-056 CONTAINER-RUNTIME-060
+RSpec.describe ReviewDependencyImages::Manifest do # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-068
   let(:inputs) { { "Gemfile" => "a" * 64, "Gemfile.lock" => "b" * 64, "vendor/ferrum/ferrum.gemspec" => "c" * 64 } }
   let(:manifest) { { "version" => 1, "project_id" => 19, "repository" => "viamin/paid", "inputs" => inputs, "base_image" => "sha256:#{'d' * 64}", "ruby_version" => "3.4.13", "ruby_abi" => "3.4.0", "platform" => "aarch64-linux", "architecture" => "arm64", "recipe" => "e" * 64 } }
 

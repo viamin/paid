@@ -643,11 +643,8 @@ module Containers
         "Image" => service_container.image,
         "name" => host,
         "Env" => env.map { |k, v| "#{k}=#{v}" },
-        "ReadonlyRootfs" => hardening[:readonly_rootfs],
-        "CapDrop" => cap_drop,
-        "CapAdd" => cap_add,
-        "SecurityOpt" => security_opt,
         "HostConfig" => {
+          "ReadonlyRootfs" => hardening[:readonly_rootfs],
           "NetworkMode" => @network,
           "Memory" => limits[:memory],
           "MemorySwap" => limits[:memory],

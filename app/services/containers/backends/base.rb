@@ -63,7 +63,7 @@ module Containers
         identifier
       end
 
-      def get_container(_id)
+      def get_container(_id, deadline: nil)
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
       end
 

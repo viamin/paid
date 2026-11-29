@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module ReviewDependencyImages
-  # @spec CONTAINER-RUNTIME-058
+  # @spec CONTAINER-RUNTIME-066
   class Register
     def self.call(build:, user:, reference:, backend: Containers.backend)
       raise Pundit::NotAuthorizedError unless ProjectPolicy.new(user, build.project).update?

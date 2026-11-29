@@ -134,7 +134,7 @@ RSpec.describe Tools::TriggerAgentRun do
       expect(ProcessRunQueueJob).to have_been_enqueued
     end
 
-    # @spec CONTAINER-RUNTIME-059
+    # @spec CONTAINER-RUNTIME-067
     it "retains a registered prepared image for one confirmed PR review" do
       FeatureFlags.enable!(:prepared_review_dependencies, project: project)
       dependency_build = create(:review_dependency_build, project: project, user: user, status: "succeeded",
@@ -150,7 +150,7 @@ RSpec.describe Tools::TriggerAgentRun do
       expect(ProcessRunQueueJob).to have_been_enqueued
     end
 
-    # @spec CONTAINER-RUNTIME-061
+    # @spec CONTAINER-RUNTIME-069
     it "rejects prepared images for coding without creating a run" do
       expect {
         tool.call(project_id: project.id, issue_id: issue.id, confirmed: true, prepared_review_image_id: 1)

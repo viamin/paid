@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module ReviewDependencyImages
-  # @spec CONTAINER-RUNTIME-060
+  # @spec CONTAINER-RUNTIME-068
   class Verify
     def self.call(run:, container_service:)
       snapshot = Selection.current!(run)

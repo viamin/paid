@@ -16,13 +16,13 @@ RSpec.describe Containers::StandaloneTextExecutor do
 
   before do
     allow(Containers).to receive(:backend).and_return(backend)
-    allow(backend).to receive(:remote?).and_return(false)
-    allow(container).to receive(:id).and_return("standalone-text-container")
+    allow(backend).to receive_messages(remote?: false, get_container: container)
+    allow(container).to receive_messages(id: "standalone-text-container", info: { "Config" => { "Env" => [] } })
     allow(NetworkPolicy).to receive(:ensure_network!)
     allow(backend).to receive_messages(create_container: container, start_container: true,
       stop_container: true, delete_container: true)
     allow(backend).to receive(:exec_in_container).with(container,
-      [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ],
+      [ "/bin/sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ],
       hash_including(user: "root"))
       .and_return([ [ agent_owner ], [], 0 ])
     allow(backend).to receive(:exec_in_container_with_stdin) do |_selected, _command, **options|
@@ -71,7 +71,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
     expect(input_header_of(payload.call)).to include("command" => [ "codex", "exec", "hello" ])
     expect(text_options(inputs).fetch(:stdin)).to be_a(StringIO)
     expect(backend).to have_received(:exec_in_container).with(container,
-      [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], user: "root")
+      [ "/bin/sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], hash_including(user: "root", Privileged: true))
   end
 
   # @spec LLM-ROUTING-006
@@ -81,7 +81,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
 
     described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
 
-    expect(backend).to have_received(:create_container).with(hash_including("ReadonlyRootfs" => true))
+    expect(backend).to have_received(:create_container).with(hash_including("HostConfig" => hash_including("ReadonlyRootfs" => true)))
     expect(input_header_of(captured_inputs.last)).to include("command" => [ "codex", "exec", "hello" ])
   end
 
@@ -145,7 +145,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
     expect(backend).to have_received(:create_container).with(anything, deadline: 7.0)
     expect(backend).to have_received(:start_container).with(container, deadline: 7.0)
     expect(backend).to have_received(:exec_in_container).with(container, anything,
-      user: "root", deadline: 6.0)
+      hash_including(user: "root", Privileged: true, deadline: a_value_within(0.1).of(6.0)))
   end
 
   # @spec LLM-ROUTING-013
@@ -170,7 +170,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
 
   # @spec LLM-ROUTING-013
   it "supports the deadline contract when isolated text uses the Swarm backend" do
-    swarm_backend = instance_double(Containers::Backends::Swarm, remote?: false)
+    swarm_backend = instance_double(Containers::Backends::Swarm, remote?: false, get_container: container)
     allow(Containers).to receive(:backend).and_return(swarm_backend)
     allow(swarm_backend).to receive_messages(create_container: container, start_container: true,
       stop_container: true, delete_container: true,
@@ -184,7 +184,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
     expect(swarm_backend).to have_received(:create_container).with(anything, deadline: 7.0)
     expect(swarm_backend).to have_received(:start_container).with(container, deadline: 7.0)
     expect(swarm_backend).to have_received(:exec_in_container).with(container, anything,
-      user: "root", deadline: 7.0)
+      hash_including(user: "root", Privileged: true, deadline: a_value_within(0.1).of(7.0)))
     expect(swarm_backend).to have_received(:stop_container).with(container, deadline: 7.0, timeout: 0)
     expect(swarm_backend).to have_received(:delete_container).with(container, deadline: 7.0, force: true)
   end
@@ -375,8 +375,8 @@ RSpec.describe Containers::StandaloneTextExecutor do
     described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
 
     expect(backend).to have_received(:create_container).with(hash_including(
-      "ReadonlyRootfs" => true,
       "HostConfig" => hash_including(
+        "ReadonlyRootfs" => true,
         "Tmpfs" => {
           "/tmp" => "exec,size=#{64 * 1024 * 1024},mode=1777",
           "/home/agent" => "size=#{256 * 1024 * 1024},mode=0700,uid=1000,gid=1000"
@@ -420,12 +420,12 @@ RSpec.describe Containers::StandaloneTextExecutor do
   # @spec LLM-ROUTING-006
   it "classifies incomplete home preparation as a transport failure and removes the container" do
     allow(backend).to receive(:exec_in_container).with(container,
-      [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], user: "root")
+      [ "/bin/sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], hash_including(user: "root", Privileged: true))
       .and_return([ [], [], nil ])
 
     expect do
       described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
-    end.to raise_error(AgentHarness::Error, /home preparation exit status unavailable/)
+    end.to raise_error(AgentHarness::ConfigurationError, /Trusted setup failed/)
 
     expect(backend).to have_received(:delete_container).with(container, force: true)
   end
@@ -433,7 +433,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
   # @spec LLM-ROUTING-006
   it "classifies a Docker home preparation timeout as a request timeout" do
     allow(backend).to receive(:exec_in_container).with(container,
-      [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], user: "root")
+      [ "/bin/sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], hash_including(user: "root", Privileged: true))
       .and_raise(Docker::Error::TimeoutError, "read timeout")
 
     expect do

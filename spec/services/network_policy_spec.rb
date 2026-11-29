@@ -17,7 +17,7 @@ RSpec.describe NetworkPolicy, :no_db do
   end
 
   let(:mock_container) do
-    instance_double(Docker::Container, id: "abc123", exec: [ [], [], 0 ])
+    instance_double(Docker::Container, id: "abc123", info: { "Config" => { "Env" => [] } }, exec: [ [], [], 0 ])
   end
 
   describe ".ensure_network!" do
@@ -293,6 +293,10 @@ RSpec.describe NetworkPolicy, :no_db do
   end
 
   describe ".apply_firewall_rules" do
+    before do
+      allow(backend).to receive(:get_container).with("abc123", deadline: 30).and_return(mock_container)
+    end
+
     around do |example|
       original_proxy_external_url = ENV["PAID_PROXY_EXTERNAL_URL"]
       original_host_proxy_external_url = ENV["PAID_PROXY_EXTERNAL_URL_WORKER_1"]
@@ -308,10 +312,10 @@ RSpec.describe NetworkPolicy, :no_db do
       end
 
       it "executes a shell script via exec" do
-        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array)) do |_container, cmd|
+        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array), hash_including(user: "root", Privileged: true)) do |_container, cmd|
           expect(cmd.length).to eq(3)
-          expect(cmd[0]).to eq("sh")
-          expect(cmd[1]).to eq("-c")
+          expect(cmd[0]).to eq("/bin/sh")
+          expect(cmd[1]).to eq("-ec")
           expect(cmd[2]).to be_a(String)
           [ [], [], 0 ]
         end
@@ -320,7 +324,7 @@ RSpec.describe NetworkPolicy, :no_db do
       end
 
       it "includes all required iptables rules in the script" do
-        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array)) do |_container, cmd|
+        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array), hash_including(user: "root", Privileged: true)) do |_container, cmd|
           script = cmd[2]
           expect(script).to include("iptables -P OUTPUT DROP")
           expect(script).to include("iptables -A OUTPUT -o lo -j ACCEPT")
@@ -335,7 +339,7 @@ RSpec.describe NetworkPolicy, :no_db do
       end
 
       it "includes GitHub IP rules" do
-        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array)) do |_container, cmd|
+        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array), hash_including(user: "root", Privileged: true)) do |_container, cmd|
           script = cmd[2]
           described_class::DEFAULT_GITHUB_IPS.each do |cidr|
             expect(script).to include("-d #{cidr} -p tcp --dport 443")
@@ -350,7 +354,7 @@ RSpec.describe NetworkPolicy, :no_db do
       it "accepts custom GitHub IPs" do
         custom_ips = [ "10.0.0.0/8" ]
 
-        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array)) do |_container, cmd|
+        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array), hash_including(user: "root", Privileged: true)) do |_container, cmd|
           script = cmd[2]
           expect(script).to include("-d 10.0.0.0/8 -p tcp --dport 443")
           expect(script).not_to include("140.82.112.0/20")
@@ -361,7 +365,7 @@ RSpec.describe NetworkPolicy, :no_db do
       end
 
       it "accepts custom proxy host" do
-        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array)) do |_container, cmd|
+        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array), hash_including(user: "root", Privileged: true)) do |_container, cmd|
           script = cmd[2]
           expect(script).to include("-d 10.0.0.1 -p tcp --dport #{described_class::SECRETS_PROXY_PORT}")
           [ [], [], 0 ]
@@ -371,7 +375,7 @@ RSpec.describe NetworkPolicy, :no_db do
       end
 
       it "omits GitHub rules entirely when github_ips is empty (RDR-062 :no_outbound/:proxy_only)" do
-        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array)) do |_container, cmd|
+        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array), hash_including(user: "root", Privileged: true)) do |_container, cmd|
           script = cmd[2]
           described_class::DEFAULT_GITHUB_IPS.each do |cidr|
             expect(script).not_to include("-d #{cidr}"), "expected #{cidr} rule to be omitted"
@@ -383,7 +387,7 @@ RSpec.describe NetworkPolicy, :no_db do
       end
 
       it "omits the proxy allow rule entirely when proxy_host is false (RDR-062 :no_outbound)" do
-        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array)) do |_container, cmd|
+        expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array), hash_including(user: "root", Privileged: true)) do |_container, cmd|
           script = cmd[2]
           expect(script).not_to include("-d paid-proxy")
           expect(script).not_to include("--dport #{described_class::SECRETS_PROXY_PORT}")
@@ -398,11 +402,12 @@ RSpec.describe NetworkPolicy, :no_db do
           Containers::Backends::Base,
           identifier: "worker-1",
           remote?: true,
+          get_container: mock_container,
           exec_in_container: [ [], [], 0 ]
         )
         ENV["PAID_PROXY_EXTERNAL_URL"] = "https://proxy.example.test:3443"
 
-        expect(remote_backend).to receive(:exec_in_container).with(mock_container, kind_of(Array)) do |_container, cmd|
+        expect(remote_backend).to receive(:exec_in_container).with(mock_container, kind_of(Array), hash_including(user: "root", Privileged: true)) do |_container, cmd|
           expect(cmd[2]).to include("-d proxy.example.test -p tcp --dport 3443")
           [ [], [], 0 ]
         end
@@ -415,12 +420,13 @@ RSpec.describe NetworkPolicy, :no_db do
           Containers::Backends::Base,
           identifier: "worker-1",
           remote?: true,
+          get_container: mock_container,
           exec_in_container: [ [], [], 0 ]
         )
         ENV["PAID_PROXY_EXTERNAL_URL"] = "https://proxy.example.test:3443"
         ENV["PAID_PROXY_EXTERNAL_URL_WORKER_1"] = "https://worker-1-proxy.example.test:3555"
 
-        expect(remote_backend).to receive(:exec_in_container).with(mock_container, kind_of(Array)) do |_container, cmd|
+        expect(remote_backend).to receive(:exec_in_container).with(mock_container, kind_of(Array), hash_including(user: "root", Privileged: true)) do |_container, cmd|
           expect(cmd[2]).to include("-d worker-1-proxy.example.test -p tcp --dport 3555")
           [ [], [], 0 ]
         end
@@ -437,7 +443,7 @@ RSpec.describe NetworkPolicy, :no_db do
 
       it "raises NetworkPolicy::Error" do
         expect { described_class.apply_firewall_rules(mock_container) }
-          .to raise_error(described_class::Error, /Failed to apply firewall rules/)
+          .to raise_error(described_class::Error, /Firewall setup failed/)
       end
     end
 

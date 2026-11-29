@@ -1050,11 +1050,9 @@ RSpec.describe Containers::ServiceProvisioner do
 
       expect(Docker::Container).to have_received(:create).with(
         hash_including(
-          "ReadonlyRootfs" => true,
           "User" => "postgres",
-          "CapDrop" => [ "ALL" ],
-          "SecurityOpt" => [ "no-new-privileges:true" ],
           "HostConfig" => hash_including(
+            "ReadonlyRootfs" => true,
             "CapDrop" => [ "ALL" ],
             "SecurityOpt" => [ "no-new-privileges:true" ]
           )
@@ -1072,7 +1070,6 @@ RSpec.describe Containers::ServiceProvisioner do
       expect(Docker::Container).to have_received(:create).with(
         hash_including(
           "User" => "postgres",
-          "CapAdd" => [ "CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID" ],
           "HostConfig" => hash_including(
             "CapAdd" => [ "CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID" ],
             "Tmpfs" => hash_including(
@@ -1182,11 +1179,8 @@ RSpec.describe Containers::ServiceProvisioner do
 
         expect(Docker::Container).to have_received(:create).with(
           hash_including(
-            "ReadonlyRootfs" => false,
-            "CapDrop" => [ "ALL" ],
-            "CapAdd" => [],
-            "SecurityOpt" => [ "no-new-privileges:true" ],
             "HostConfig" => hash_including(
+              "ReadonlyRootfs" => false,
               "CapDrop" => [ "ALL" ],
               "CapAdd" => [],
               "SecurityOpt" => [ "no-new-privileges:true" ],
@@ -1208,10 +1202,9 @@ RSpec.describe Containers::ServiceProvisioner do
         expect(Docker::Container).to have_received(:create).with(
           hash_including(
             "Env" => [ "APP_MODE=test" ],
-            "ReadonlyRootfs" => true,
             "User" => "1000:1000",
-            "CapAdd" => [ "NET_BIND_SERVICE" ],
             "HostConfig" => hash_including(
+              "ReadonlyRootfs" => true,
               "CapAdd" => [ "NET_BIND_SERVICE" ],
               "Tmpfs" => {
                 "/var/lib/custom" => "size=65536,mode=0750,uid=1000,gid=1000"

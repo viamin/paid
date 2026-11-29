@@ -4,7 +4,7 @@ require "base64"
 require "timeout"
 
 module ReviewDependencyImages
-  # @spec CONTAINER-RUNTIME-057
+  # @spec CONTAINER-RUNTIME-065
   class Build
     MAX_OUTPUT_BYTES = 2.megabytes
     class OutputLimitError < StandardError; end
