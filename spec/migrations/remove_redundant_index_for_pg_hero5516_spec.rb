@@ -11,6 +11,19 @@ RSpec.describe RemoveRedundantIndexForPgHero5516 do
   let(:removed_name) { "index_dependabot_alert_coverages_on_project_id" }
   let(:covering_name) { "idx_on_project_id_alert_number_4aee5d2590" }
 
+  # A test database loaded from db/schema.rb reflects the repaired catalog and
+  # lacks the removed index, so arrange the pre-migration duplicate before each
+  # example and restore the schema state afterwards regardless of outcome.
+  around do |example|
+    connection.execute(<<~SQL.squish)
+      CREATE INDEX IF NOT EXISTS #{connection.quote_table_name(removed_name)}
+      ON dependabot_alert_coverages (project_id)
+    SQL
+    example.run
+  ensure
+    connection.execute("DROP INDEX IF EXISTS #{connection.quote_table_name(removed_name)}")
+  end
+
   def indexes
     connection.indexes(:dependabot_alert_coverages).to_h { |index| [ index.name, index ] }
   end
@@ -30,7 +43,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5516 do
     expect(connection.select_value("SELECT COUNT(*) FROM dependabot_alert_coverages")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
