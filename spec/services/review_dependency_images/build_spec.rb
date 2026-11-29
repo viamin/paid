@@ -20,6 +20,12 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-056 CO
     allow(backend).to receive(:get_container).and_raise(Docker::Error::NotFoundError.new("gone"))
   end
 
+  it "binds the approved resource limits to the recipe identity" do
+    original = described_class.recipe_digest
+    stub_const("ReviewDependencyBuild::LIMITS", ReviewDependencyBuild::LIMITS.merge("timeout_seconds" => 901))
+    expect(described_class.recipe_digest).not_to eq(original)
+  end
+
   it "never repeats a terminal attempt" do
     record.update!(status: "failed")
     expect(described_class.call(build: record, backend: backend)).to eq(record)

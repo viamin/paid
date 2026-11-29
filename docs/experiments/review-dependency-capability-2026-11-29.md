@@ -100,3 +100,24 @@ prerequisite integrates rather than duplicating it in the dispatch patch.
 
 The acceptance mappings for #5293 and #5306 remain blocked by fresh assessments
 and their runtime dependencies, including #5326. None were approved or replayed.
+
+## Implementation and bounded build result
+
+Draft [PR #5905](https://github.com/viamin/paid/pull/5905) implements the approved
+pilot and is stacked on #5902. The implementation regression run passed 422
+examples; the timeout/dispatch follow-up passed 113. Lint and normal commit hooks
+passed. These checks do not establish a usable native dependency image.
+
+A real private devcontainer build of #5899 head
+`f3b3c57f71642cd7b7987cccf9ff24aca27f33f0` installed native tools and reached
+`temporalio_bridge` compilation. Build 4 started at 05:55:17UTC on 2026-11-29 and
+recorded terminal failure at 06:10:22UTC after the 900-second deadline. Its receipt
+retains `Docker::Error::TimeoutError`, `attempt_consumed: true` and
+`cleanup_verified: true`; an independent Docker inspect also confirmed absence.
+No local image was committed, so fresh-checkout native/boot tests, OCI publication
+and the authorized current-head review have not run. Earlier failed attempts
+remain intact; no unchanged retry or operating adoption was started.
+
+The next build requires a revised finite resource plan. Any approved limits must
+be part of its recipe identity; approval must not reset or renew a spent record.
+CONTAINER-RUNTIME-062 remains an operating gate.

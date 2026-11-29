@@ -34,7 +34,7 @@ module ReviewDependencyImages
     SH
 
     def self.recipe_digest
-      Digest::SHA256.hexdigest(File.read(__FILE__) + File.read(Rails.root.join("app/services/review_dependency_images/manifest.rb")))
+      Digest::SHA256.hexdigest(File.read(__FILE__) + File.read(Rails.root.join("app/services/review_dependency_images/manifest.rb")) + JSON.generate(ReviewDependencyBuild::LIMITS))
     end
 
     def self.verifier(manifest)
