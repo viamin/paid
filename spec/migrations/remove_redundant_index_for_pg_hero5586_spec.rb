@@ -21,6 +21,9 @@ RSpec.describe RemoveRedundantIndexForPgHero5586 do
 
   # @spec POSTGRESQL-PERSISTENCE-022
   it "removes only the redundant index and recreates its definition on rollback" do
+    # A database loaded from db/schema.rb already reflects this migration, so
+    # recreate the pre-migration index before exercising removal and rollback.
+    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
     original = definition(indexes.fetch(removed_name))
     covering = definition(indexes.fetch(covering_name))
     count = connection.select_value("SELECT COUNT(*) FROM issues")
