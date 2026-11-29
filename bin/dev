@@ -187,6 +187,20 @@ if [ "${SKIP_DEV_CLEANUP:-0}" != "1" ]; then
   bin/rake dev:cleanup 2>/dev/null || true
 fi
 
+# @spec RAILS-CONTROL-PLANE-041
+# Give the jobs wrapper time to reap its child after GoodJob's drain watchdog.
+job_shutdown_timeout="${GOOD_JOB_SHUTDOWN_TIMEOUT:-25}"
+job_force_exit_buffer="${GOOD_JOB_FORCE_EXIT_BUFFER_SECONDS:-10}"
+overmind_timeout="${OVERMIND_TIMEOUT:-5}"
+if ! [[ "$job_shutdown_timeout" =~ ^[0-9]+$ && "$job_force_exit_buffer" =~ ^[0-9]+$ && "$overmind_timeout" =~ ^[0-9]+$ ]]; then
+  echo "Development shutdown timeouts must be non-negative integers" >&2
+  exit 2
+fi
+job_supervisor_timeout=$((10#$job_shutdown_timeout + 10#$job_force_exit_buffer + 10))
+if (( 10#$overmind_timeout > job_supervisor_timeout )); then
+  job_supervisor_timeout=$((10#$overmind_timeout))
+fi
+
 dev_supervisor_snapshot_state "bin-dev-before-start"
 
 dev_supervisor_monitor_overmind "$$" "bin-dev-monitor" &
@@ -194,7 +208,7 @@ DEV_SUPERVISOR_MONITOR_PID=$!
 dev_supervisor_log_line "$(dev_supervisor_overmind_log)" \
   "started overmind monitor pid=${DEV_SUPERVISOR_MONITOR_PID}"
 
-if dev_supervisor_run_overmind overmind start -f Procfile.dev -F "$(dev_supervisor_tmux_config)" "$@" \
+if dev_supervisor_run_overmind overmind start --timeout "$job_supervisor_timeout" --can-die "jobs${OVERMIND_CAN_DIE:+,$OVERMIND_CAN_DIE}" -f Procfile.dev -F "$(dev_supervisor_tmux_config)" "$@" \
   > >(tee -a "$(dev_supervisor_overmind_log)") \
   2> >(tee -a "$(dev_supervisor_overmind_log)" >&2); then
   :

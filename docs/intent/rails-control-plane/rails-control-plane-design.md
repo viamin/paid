@@ -65,8 +65,14 @@ work look stalled, and another pool's completions cannot hide a stalled pool.
 The progress window resets when the pool has no eligible waiting work or no
 available thread. When eligible work continuously waits for an available
 thread in its pool without a bounded GoodJob dispatch or completion update, or when the GoodJob process heartbeat is stale, the
-worker withdraws readiness and requests GoodJob's graceful shutdown.  This
-preserves active execution ownership during the configured drain window; a
+worker withdraws readiness. In development, it requests GoodJob's graceful shutdown
+only after degradation persists across fresh observations for thirty seconds;
+a healthy observation resets confirmation and restores readiness with its original
+boot revision before recovery.
+Outside development, existing immediate recovery remains unchanged. Both health
+recovery and signal shutdown start the same forced-exit watchdog before invoking
+GoodJob, and a later signal forces exit even when health recovery began shutdown.
+This preserves active execution ownership during the configured drain window; a
 replacement must let GoodJob's normal ownership and expiry mechanisms decide
 when work is eligible again.  The health monitor never marks readiness healthy
 or renews audit allowances to manufacture progress, and it records only counts,
@@ -322,3 +328,22 @@ the issues it already created instead of duplicating them.
 The RDR's earlier Phlex preference remains deferred. Any future view-layer
 migration should update this segment and the representative ERB evidence rather
 than assuming component-layer adoption already happened.
+
+## Development GoodJob recovery isolation
+
+`bin/dev-good-job-worker` owns one `bin/jobs` child at a time. An unexpected exit,
+including a completed health-triggered shutdown, receives increasing backoff and
+at most three restarts within five minutes. A replacement starts only after the
+previous child exits and removes the jobs readiness marker; it never clears
+GoodJob records or job locks. Operator INT/TERM stops the child or backoff without
+restarting. The child has its own process group so terminal interrupts cannot
+also reach it directly and turn a forwarded signal into a forced second signal.
+The wrapper bounds its stop wait to the configured GoodJob shutdown timeout plus
+force-exit buffer and five seconds, then reaps the child. Dev gives Overmind at
+least another five seconds (45 seconds with defaults), preserving larger explicit
+`OVERMIND_TIMEOUT` values. Shutdown during capsule startup cannot republish a ready
+marker. Overmind permits only the jobs role to exit without stopping its
+siblings, including after retry exhaustion or wrapper failure. An exhausted jobs
+role stays stopped and unready; supervisor diagnostics and the missing readiness
+marker expose the outage while web and Temporal remain available. Explicit later
+Dev startup retains its existing unhealthy-session recovery policy.

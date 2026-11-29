@@ -53,6 +53,17 @@ RSpec.describe Paid::WorkerReadiness do
   end
 
   describe ".mark_ready!" do
+    # @spec RAILS-CONTROL-PLANE-041
+    it "retains the actual boot revision when readiness returns after degradation" do
+      env = { "WORKER_READINESS_FILE" => file_path, "PAID_DEPLOYED_REVISION" => "a" * 40 }
+      described_class.mark_ready!(env)
+      described_class.mark_not_ready!(env)
+      env["PAID_DEPLOYED_REVISION"] = "b" * 40
+      described_class.mark_ready!(env)
+
+      expect(JSON.parse(File.read(file_path)).fetch("revision")).to eq("a" * 40)
+    end
+
     it "retains one admission boot identity through observations and changed checkout signals" do # @spec TEMPORAL-ORCHESTRATION-021
       fields = %w[activity_slots activity_task_polls local_activity_slots workflow_slots workflow_task_polls]
       identity = Paid::WorkerAdmission.boot_identity(

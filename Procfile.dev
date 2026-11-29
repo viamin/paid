@@ -1,5 +1,5 @@
 web: bin/dev-web
-jobs: bin/jobs
+jobs: bin/dev-good-job-worker
 js: yarn build --watch
 css: yarn build:css --watch
 preview_tunnel: bin/preview-tunnel-server

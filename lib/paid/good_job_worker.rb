@@ -150,11 +150,30 @@ module Paid
     # Starts one graceful recovery without touching GoodJob job ownership. The
     # GoodJob shutdown path remains responsible for draining or retaining locks.
     class RecoveryCoordinator
-      def initialize(readiness:, shutdown:)
+      def initialize(readiness:, shutdown:, confirmation_window: 0)
         @readiness = readiness
         @shutdown = shutdown
+        @confirmation_window = confirmation_window
+        @degraded_since = nil
         @mutex = Mutex.new
         @started = false
+      end
+
+      # @spec RAILS-CONTROL-PLANE-041
+      def observe(health, now: Process.clock_gettime(Process::CLOCK_MONOTONIC))
+        return false if @started
+
+        if health.healthy?
+          @readiness.mark_ready! if @degraded_since
+          @degraded_since = nil
+          return false
+        end
+
+        @readiness.mark_not_ready! unless @degraded_since
+        @degraded_since ||= now
+        return false if now - @degraded_since < @confirmation_window
+
+        recover
       end
 
       def recover
@@ -184,6 +203,13 @@ module Paid
       def initialize
         @mutex = Mutex.new
         @started = false
+      end
+
+      # @spec RAILS-CONTROL-PLANE-032
+      def install_signal_handlers(&handler)
+        %w[INT TERM].each do |signal|
+          Signal.trap(signal) { Thread.new { handler.call(trigger, signal) } }
+        end
       end
 
       # @return [Symbol] :graceful on the first trigger, :force_exit after that.

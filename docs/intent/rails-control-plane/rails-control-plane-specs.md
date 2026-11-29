@@ -96,7 +96,11 @@
   visibility, its heartbeat becomes stale, or runnable work waits beyond the
   configured progress window while a thread in that work's eligible scheduler
   pool is available, the worker
-  SHALL withdraw readiness and request the existing graceful GoodJob shutdown;
+  SHALL withdraw readiness and request the existing graceful GoodJob shutdown
+  with the same forced-exit deadline as signal shutdown. A blocked shutdown
+  SHALL not prevent the watchdog from exiting the process, and a subsequent
+  signal SHALL force exit. A health observation during signal-driven draining
+  SHALL NOT shorten that drain's existing deadline;
   it SHALL preserve active job ownership and SHALL not log job payloads or
   credentials.
   Queue eligibility SHALL honor GoodJob queue expressions, pauses, scheduling,
@@ -105,6 +109,7 @@
   next continuously waiting window. A GoodJob dispatch timestamp SHALL reset
   the eligible pool's progress window before that execution completes.
   *Tests:* `spec/lib/paid/good_job_worker_spec.rb`,
+  `spec/lib/paid/good_job_worker_shutdown_spec.rb`,
   `spec/lib/paid/good_job_worker/health_snapshot_spec.rb`,
   `spec/lib/paid/worker_readiness_spec.rb`.
   *Code:* `lib/paid/good_job_worker.rb`, `lib/paid/worker_readiness.rb`,
@@ -360,3 +365,32 @@ failures when no tmux socket responds.
 - [D] **RAILS-CONTROL-PLANE-005** — When a Phlex migration is approved, the
   control plane SHALL update this segment to replace the ERB-specific claim with
   the new shipped component-layer behavior.
+
+- [x] **RAILS-CONTROL-PLANE-032** — When GoodJob receives INT or TERM, its
+  signal handler SHALL dispatch graceful shutdown outside trap context. A
+  subsequent signal SHALL force exit, and the graceful path SHALL retain its
+  shutdown watchdog and readiness withdrawal.
+  *Tests:* `spec/lib/paid/good_job_worker_spec.rb`.
+  *Code:* `lib/paid/good_job_worker.rb`, `bin/jobs`.
+
+- [x] **RAILS-CONTROL-PLANE-041** — In development, a degraded GoodJob
+  observation SHALL withdraw readiness immediately, and SHALL request graceful
+  recovery only after degradation persists across fresh observations for thirty
+  seconds. A healthy observation before recovery SHALL reset confirmation and
+  restore readiness with its original boot revision; draining SHALL NOT restore
+  readiness. Recovery SHALL retain GoodJob's existing drain deadline and
+  job-ownership rules. Development SHALL
+  restart only the exited GoodJob child, with increasing backoff and at most
+  three restarts within five minutes. Exhaustion SHALL leave GoodJob stopped and
+  unready while web and Temporal services remain running. Operator shutdown
+  SHALL stop the wrapper and child without restarting, including during backoff.
+  Supervisor process-group signals SHALL request only one graceful child drain.
+  The wrapper SHALL bound its wait beyond the child's forced-exit deadline and
+  reap the child before exiting; the supervisor's stop timeout SHALL cover that
+  bound. Shutdown during capsule startup SHALL NOT publish readiness afterward.
+  *Tests:* `spec/lib/dev_good_job_worker_spec.rb`,
+  `spec/lib/paid/good_job_worker_spec.rb`, `spec/lib/dev_script_spec.rb`,
+  `spec/lib/paid/good_job_worker_shutdown_spec.rb`,
+  `spec/lib/paid/worker_readiness_spec.rb`.
+  *Code:* `bin/dev-good-job-worker`, `bin/dev`, `Procfile.dev`, `bin/jobs`,
+  `Paid::GoodJobWorker::RecoveryCoordinator`, `Paid::WorkerReadiness.mark_ready!`.
