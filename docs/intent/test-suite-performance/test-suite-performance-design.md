@@ -23,6 +23,15 @@ the sections they assert, while default-response and cross-account integration
 examples retain complete dashboard assembly. Avoid recomputing unrelated
 sections in every component example.
 
+Agent-execution activity specs scope persisted run lookup and container reconnect
+setup to examples that execute an agent. Pure runner-name, fallback-order and
+harness-command checks retain every scenario and assertion without inheriting
+project/run factories. Other method-level examples retain their own persisted
+scenario records and external-boundary setup as required.
+Set the execution group's stable Ruby language and disabled-fallback defaults once
+inside its fixture transaction; per-example refetch and rollback restore them
+after scenario-specific language or fallback changes.
+
 ## Execution
 
 The runner startup-budget regression freezes its wall clock within the example,
@@ -144,11 +153,12 @@ hosted service time to settle. Any other failure exits immediately, and
 exhaustion of the bounded attempts still fails the job. The recovery does not
 skip examples or reinterpret assertion failures.
 
-System-test workflow runs do not use GitHub Actions workflow concurrency. GitHub
-keeps at most one pending run in a concurrency group and cancels a superseded
-pending run even when cancellation of in-progress work is disabled. Leaving
-these required runs ungrouped ensures each pull-request check can reach a
-terminal result rather than being cancelled while queued.
+System-test workflow concurrency is scoped by workflow and pull-request ref.
+A newer run for the same pull request cancels its queued or in-progress predecessor,
+so obsolete revisions do not consume browser-runner capacity. Different pull
+requests remain independent. Pushes to main use their own ref group and do not
+cancel in-progress work. A cancelled run supplies no passing evidence; the latest
+pull-request run must complete successfully for the current revision.
 
 Allow the system-test job GitHub's six-hour maximum at the job boundary.
 Dependency setup is separately bounded, while the browser suite can exceed the
@@ -289,6 +299,13 @@ accounts. Each named scope is checked against competing statuses, and by_status
 is checked for every matrix entry. Active and finished membership use explicit
 expected sets. Specialized claim, recovery, timeout, synthetic-run, and tenant
 cases remain independent; all matrix rows use normal status factory traits.
+
+AgentRun retry/planning lookup, broadcast/dispatch callbacks, synthetic-run
+visibility/finish callbacks, execution-usage scopes and counter-cache groups reuse
+only their uncustomized project configuration. Counter-cache sharing is scoped
+to its two counter groups; unrelated workspace cases retain lazy setup. Each
+example gets a fresh project instance and keeps its runs, issues and usage rows
+local. Custom actor/TDD/priority fixtures and single-example graphs are unchanged.
 
 ## Prepared query plans
 

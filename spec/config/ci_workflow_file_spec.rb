@@ -63,7 +63,7 @@ RSpec.describe CiWorkflowFile, :no_db do
     expect(shards.fetch("if")).not_to include("always()")
   end
 
-  # @spec TEST-SUITE-031
+  # @spec TEST-SUITE-035
   it "runs the exhaustive job queue inventory before expensive shards" do
     preflight = workflow.fetch("jobs").fetch("job-queue-assignment-inventory")
     inventory_step = preflight.fetch("steps").find { |step| step["name"] == "Check ApplicationJob queue assignments" }
@@ -76,7 +76,7 @@ RSpec.describe CiWorkflowFile, :no_db do
     expect(shards.fetch("if")).not_to include("always()")
   end
 
-  # @spec TEST-SUITE-031
+  # @spec TEST-SUITE-035
   it "fails the stable test check when the queue inventory preflight fails" do
     job = workflow.fetch("jobs").fetch("test")
     gate = job.fetch("steps").first.fetch("run")

@@ -305,7 +305,7 @@ jobs:
   # Run the explicit ApplicationJob queue inventory before the shard matrix
   # allocates its services and dependency budgets. A failure causes dependent
   # shard jobs to be skipped, preserving their truthful GitHub Actions state.
-  # @spec TEST-SUITE-031
+  # @spec TEST-SUITE-035
   job-queue-assignment-inventory:
     name: ApplicationJob queue inventory
     if: >-
@@ -1130,7 +1130,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # @spec TEST-SUITE-004 @spec TEST-SUITE-005 @spec TEST-SUITE-006 @spec TEST-SUITE-018 @spec TEST-SUITE-025 @spec TEST-SUITE-026 @spec TEST-SUITE-031
+  # @spec TEST-SUITE-004 @spec TEST-SUITE-005 @spec TEST-SUITE-006 @spec TEST-SUITE-018 @spec TEST-SUITE-025 @spec TEST-SUITE-026 @spec TEST-SUITE-035
   test:
     needs: [ mcp-write-tool-inventory, job-queue-assignment-inventory, test-shards, shard-status, shard-recovery ]
     if: ${{ always() && needs.mcp-write-tool-inventory.result != 'skipped' && needs.job-queue-assignment-inventory.result != 'skipped' }}

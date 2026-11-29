@@ -6,7 +6,7 @@ class CiConfiguration < Pathname
 end
 
 RSpec.describe CiConfiguration, :no_db do
-  # @spec TEST-SUITE-031
+  # @spec TEST-SUITE-035
   it "runs the ApplicationJob queue inventory before expensive local verification" do
     configuration = Rails.root.join("config/ci.rb").read
 
