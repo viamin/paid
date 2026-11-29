@@ -45,6 +45,15 @@ RSpec.describe StagedCiWorkflow, :no_db do
     end
   end
 
+  # @spec EPHEMERAL-CI-003
+  it "cancels obsolete comment reconciliation while retaining ordinary result cleanup" do
+    job = workflow("ephemeral_tests").fetch("jobs").fetch("comment-results")
+    expect(job.fetch("if")).to include("always()", "!cancelled()")
+    expect(job.fetch("needs")).to eq(%w[detect run-tests])
+    script = job.fetch("steps").first.fetch("run")
+    expect(script).to include('if [ "$HAS_TESTS" != "true" ]; then', "--method DELETE")
+  end
+
   # @spec STAGED-CI-005
   it "requires all selected CI jobs before the ready gate passes" do
     job = workflow("ci").fetch("jobs").fetch("ready-validation")

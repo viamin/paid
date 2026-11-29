@@ -259,7 +259,7 @@ jobs:
     name: Reconcile ephemeral test PR comment
     needs: [detect, run-tests]
     if: >-
-      always()
+      always() && !cancelled()
       && (
         contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
         || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
