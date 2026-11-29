@@ -3,6 +3,8 @@
 require "spec_helper"
 require "psych"
 require "pathname"
+require "json"
+require "open3"
 
 class RspecImpactWorkflow < Pathname; end
 
@@ -56,6 +58,26 @@ RSpec.describe RspecImpactWorkflow do
     upload = job.fetch("steps").find { |step| step["name"] == "Publish verified baseline" }
     expect(upload.fetch("if")).to eq("steps.verify.outputs.published == 'true'")
     expect(upload.dig("with", "retention-days")).to eq(7)
+  end
+
+  # @spec TEST-SUITE-038
+  it "requires opt-in and honors the kill switch for manual and automatic baseline publication" do
+    condition = publisher.fetch("jobs").fetch("publish").fetch("if")
+    script = <<~JS
+      const [condition, vars, github] = process.argv.slice(1);
+      const evaluate = new Function("vars", "github", `return (${condition})`);
+      process.stdout.write(String(evaluate(JSON.parse(vars), JSON.parse(github))));
+    JS
+    [ "workflow_dispatch", "workflow_run" ].each do |event|
+      github = { event_name: event, repository: "viamin/paid",
+        event: { workflow_run: { event: "push", head_repository: { full_name: "viamin/paid" } } } }
+      [ [ {}, false ], [ { PAID_TIA_SHADOW_ENABLED: "true" }, true ],
+       [ { PAID_TIA_SHADOW_ENABLED: "true", PAID_TIA_DISABLED: "true" }, false ] ].each do |vars, expected|
+        output, error, status = Open3.capture3("node", "-e", script, condition, JSON.generate(vars), JSON.generate(github))
+        expect(status.success?).to be(true), error
+        expect(output).to eq(expected.to_s), "#{event} with #{vars} must require both rollout guards"
+      end
+    end
   end
 
   # @spec TEST-SUITE-037 TEST-SUITE-038
