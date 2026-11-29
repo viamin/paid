@@ -17,6 +17,8 @@ RSpec.describe ProcessRunQueueJob do
   end
 
   before do
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
     allow(Paid).to receive_messages(temporal_client: temporal_client, agent_task_queue: "paid-agent-tasks")
     allow(temporal_client).to receive(:start_workflow).and_return(workflow_handle)
   end
@@ -462,6 +464,129 @@ RSpec.describe ProcessRunQueueJob do
         fallback_policy: "first_healthy",
         fallback_chain: [ "elguapo", "local", "aws-runner-1" ]
       )
+    end
+
+    # @spec CONTAINER-RUNTIME-061
+    %w[project user memory].each do |constraint|
+      it "uses fallback after a host-local #{constraint} denial" do
+        stub_multi_host_registry(build_host_registry)
+        project = create(:project)
+        user = project.created_by
+        user.settings.update!(run_concurrency_mode: constraint == "memory" ? "auto" : "manual",
+          max_concurrent_runs: constraint == "user" ? 1 : 10,
+          max_parallel_agents_per_project: constraint == "project" ? 1 : 10)
+        create(:agent_run, :running, project: project, container_host: "local")
+        queued = create_preferred_host_run(project: project, host: "local")
+        if constraint == "memory"
+          stub_policy_decision(local_auto_decision)
+          allow(Capacity::DockerSnapshot).to receive(:fetch) do |backend:|
+            auto_mode_snapshot.merge(effective_agent_budget_bytes: backend.identifier == "local" ? 0 : 16.gigabytes)
+          end
+        end
+
+        described_class.new.perform
+
+        expect(queued.reload.temporal_workflow_id).to be_present
+        expect(queued.external_metadata["planned_container_host"]).to eq("elguapo")
+      end
+
+      context "when every host denies its #{constraint} budget" do
+        let(:project) { create(:project) }
+        let(:other_user) { constraint == "project" ? project.created_by : create(:user, account: project.account) }
+        let(:other_project) { create(:project, account: project.account, created_by: other_user) }
+        let(:eligible) { create_host_selected_run(project: other_project, host: "local", created_at: 1.minute.ago) }
+
+        before do
+          stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
+          stub_multi_host_registry(build_host_registry)
+          user = project.created_by
+          project.account.tenant_setting!.update!(queue_fairness_mode: "strict_priority")
+          user.settings.update!(run_concurrency_mode: constraint == "memory" ? "auto" : "manual",
+            max_concurrent_runs: constraint == "user" ? 1 : 10,
+            max_parallel_agents_per_project: constraint == "project" ? 1 : 10)
+          %w[local elguapo aws-runner-1].each do |host|
+            create(:agent_run, :running, project: project, container_host: host)
+          end
+          6.times do |index|
+            create(:agent_run, :queued, project: project, created_at: (20 - index).minutes.ago,
+              external_metadata: { "container_host_selection" => { "preferred_host" => "local", "fallback" => "first_healthy" } })
+          end
+          unless other_user == user
+            other_user.settings.update!(max_concurrent_runs: 1, container_memory_bytes: 1.gigabyte,
+              run_concurrency_mode: constraint == "memory" ? "auto" : "manual")
+          end
+          eligible
+          if constraint == "memory"
+            stub_policy_decision(local_auto_decision)
+            allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+              auto_mode_snapshot.merge(effective_agent_budget_bytes: 2.gigabytes, agent_memory_bytes: 4.gigabytes))
+          end
+        end
+
+        it "bulk-skips the denied fallback backlog" do
+          described_class.new.perform
+
+          expect(eligible.reload.temporal_workflow_id).to be_present
+        end
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-060
+    it "does not use fallback to evade a tenant owner quota" do
+      stub_multi_host_registry(build_host_registry)
+      project = create(:project)
+      project.account.tenant_setting!.update!(max_concurrent_runs: 1)
+      project.created_by.settings.update!(max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
+      create(:agent_run, :running, project: project, container_host: "local")
+      queued = create_preferred_host_run(project: project, host: "local")
+
+      expect(temporal_client).not_to receive(:start_workflow)
+      described_class.new.perform
+      expect(queued.reload.temporal_workflow_id).to be_nil
+    end
+
+    # @spec CONTAINER-RUNTIME-061
+    %w[project user memory legacy].each do |constraint|
+      context "with a saturated local #{constraint} backlog" do
+        let(:project) { create(:project) }
+        let(:eligible) { create_host_selected_run(project: project, host: "elguapo", created_at: 1.minute.ago) }
+        let(:blocked) do
+          Array.new(6) do |index|
+            if constraint == "legacy"
+              create(:agent_run, :queued, project: project, container_host: "elguapo",
+                external_metadata: {}, created_at: (20 - index).minutes.ago)
+            else
+              create_host_selected_run(project: project, host: "local", created_at: (20 - index).minutes.ago)
+            end
+          end
+        end
+
+        before do
+          stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
+          stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
+          user = project.created_by
+          user.settings.update!(run_concurrency_mode: constraint == "memory" ? "auto" : "manual",
+            max_concurrent_runs: constraint == "user" ? 1 : 10,
+            max_parallel_agents_per_project: %w[project legacy].include?(constraint) ? 1 : 10)
+          create(:agent_run, :running, project: project, container_host: "local")
+          blocked
+          eligible
+          if constraint == "memory"
+            stub_policy_decision(local_auto_decision)
+            allow(Capacity::DockerSnapshot).to receive(:fetch) do |backend:|
+              auto_mode_snapshot.merge(effective_agent_budget_bytes: backend.identifier == "local" ? 0 : 16.gigabytes)
+            end
+          end
+        end
+
+        it "starts the same owner's remote work without scanning the backlog" do
+          described_class.new.perform
+
+          expect(eligible.reload.temporal_workflow_id).to be_present
+          expect(eligible.external_metadata["planned_container_host"]).to eq("elguapo")
+          expect(blocked.map { |run| run.reload.temporal_workflow_id }).to all(be_nil)
+        end
+      end
     end
 
     it "keeps a host-saturated run queued without blocking other host candidates for the user" do
@@ -2692,6 +2817,7 @@ RSpec.describe ProcessRunQueueJob do
         allow(Capacity::DockerSnapshot).to receive(:call).and_return(snapshot)
         allow(ENV).to receive(:[]).and_call_original
         allow(ENV).to receive(:[]).with("CI").and_return("true")
+        allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
         expect(Capacity::Policy).to receive(:call).with(snapshot: snapshot, ci: true).and_return(ci_policy_decision)
         expect(Capacity::DockerSnapshot).not_to receive(:fetch)
         expect(temporal_client).to receive(:start_workflow)

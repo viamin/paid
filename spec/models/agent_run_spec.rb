@@ -3708,6 +3708,11 @@ RSpec.describe AgentRun do
   end
 
   describe ".has_run_capacity?" do
+    before do
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
+    end
+
     it "returns false without a user (fail closed)" do
       expect(described_class.has_run_capacity?).to be false
     end
@@ -3715,6 +3720,15 @@ RSpec.describe AgentRun do
     context "with user context" do
       let(:user) { create(:user) }
       let(:project) { create(:project, created_by: user, account: user.account) }
+
+      # @spec CONTAINER-RUNTIME-059
+      it "uses the selected host for the public capacity query" do
+        user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 1)
+        create(:agent_run, :running, project: project, container_host: "local")
+
+        expect(described_class.has_run_capacity?(user: user, container_host: "local")).to be(false)
+        expect(described_class.has_run_capacity?(user: user, container_host: "elguapo")).to be(true)
+      end
 
       it "returns false when user's active count reaches their max" do
         user.settings.update!(max_concurrent_runs: 1)
