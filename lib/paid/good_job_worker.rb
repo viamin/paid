@@ -187,9 +187,9 @@ module Paid
       end
 
       # @spec RAILS-CONTROL-PLANE-032
-      def install_signal_handlers(&handler)
+      def install_signal_handlers
         %w[INT TERM].each do |signal|
-          Signal.trap(signal) { Thread.new { handler.call(trigger, signal) } }
+          Signal.trap(signal) { Thread.new { yield(trigger, signal) } }
         end
       end
 
