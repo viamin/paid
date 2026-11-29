@@ -143,6 +143,22 @@ RSpec.describe Automation::Signals::PullRequestCollector do
       )
     end
 
+    # @spec STAGED-CI-010
+    it "excludes a proven superseded draft matrix placeholder without hiding current checks" do
+      old = { id: 1, name: 'test-shard (${{ matrix.shard }})', status: "completed", conclusion: "cancelled",
+        app_slug: "github-actions", head_sha: "abc123", workflow_run_id: 11 }
+      current = { id: 2, name: "test-shard (0)", status: "completed", conclusion: "success",
+        app_slug: "github-actions", head_sha: "abc123", workflow_run_id: 22 }
+      allow(client).to receive_messages(check_runs_for_ref: [ old, current ], workflow_runs_for_sha: [
+        { id: 22, workflow_id: 1, name: "CI", head_sha: "abc123", status: "completed", conclusion: "success", superseded_run_ids: [ 11 ] }
+      ])
+
+      result = collector.fetch_check_runs(pr_data: pr_snapshot)
+
+      expect(result).to include(current)
+      expect(result).not_to include(old)
+    end
+
     it "returns nil and logs a warning when the client raises" do
       allow(client).to receive(:check_runs_for_ref)
         .and_raise(GithubClient::Error, "boom")

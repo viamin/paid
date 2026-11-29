@@ -17,3 +17,5 @@ prefix: STAGED-CI
 - [x] **STAGED-CI-008** — During CodeQL migration, an explicit repository-owned rehearsal flag SHALL select analysis without uploading, while unset or false SHALL select published analysis; invalid flag values SHALL fail. The existing default scanner SHALL remain enabled and verified during rehearsal, and uploaded replacement results SHALL be verified before enabling staged project policy.
 
 - [x] **STAGED-CI-009** — When a PR is converted back to draft, CI SHALL cancel superseded validation without allocating new core-check runners for that conversion; a later ready transition SHALL run core and deferred validation normally.
+
+- [x] **STAGED-CI-010** — When a newer Actions run supersedes validation at the same PR head, scanning and final merge checks SHALL exclude older native check runs only with complete repository-scoped, exact-head workflow evidence proving supersession. Current failures, cancellations, pending or approval-blocked runs, third-party checks, and unknown or incomplete provenance SHALL remain blocking; required ready gates SHALL belong to the current workflow inventory.

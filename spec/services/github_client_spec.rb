@@ -1049,12 +1049,32 @@ RSpec.describe GithubClient do
           head_sha: "abc123",
           app_slug: "github-actions",
           conclusion: "failure",
+          workflow_run_id: 100,
           job_id: "1"
         )
         expect(result.first[:output_text]).to include("1 failure")
         expect(result.second).to include(job_id: nil)
         expect(result.third).to include(output_text: "")
       end
+    end
+
+    # @spec STAGED-CI-010
+    it "does not infer an Actions run from foreign or malformed job URLs" do
+      urls = [
+        "https://github.com/other/repo/actions/runs/100/job/1",
+        "https://github.com.evil.example/owner/repo/actions/runs/100/job/1",
+        "http://github.com/owner/repo/actions/runs/100/job/1",
+        "https://github.com/owner/repo/actions/runs/100/job/1/extra",
+        "https://github.com/owner/repo/actions/runs/0/job/1", nil
+      ]
+      stub_request(:get, "#{api_base}/repos/#{repo}/commits/#{ref}/check-runs")
+        .with(query: hash_including("per_page" => "100", "page" => "1"))
+        .to_return(status: 200, body: {
+          total_count: urls.size,
+          check_runs: urls.map.with_index { |url, id| { id: id, details_url: url } }
+        }.to_json, headers: { "Content-Type" => "application/json" })
+
+      expect(client.check_runs_for_ref(repo, ref).map { |check| check[:workflow_run_id] }).to all(be_nil)
     end
 
     context "when ref does not exist" do
@@ -1131,9 +1151,9 @@ RSpec.describe GithubClient do
 
         expect(result).to eq([
           { id: 11, workflow_id: 1, name: "CI", status: "completed", conclusion: "success",
-            head_sha: sha, html_url: "https://github.com/owner/repo/actions/runs/11" },
+            head_sha: sha, html_url: "https://github.com/owner/repo/actions/runs/11", superseded_run_ids: [] },
           { id: 12, workflow_id: 2, name: "Lint", status: "completed", conclusion: "failure",
-            head_sha: sha, html_url: "https://github.com/owner/repo/actions/runs/12" }
+            head_sha: sha, html_url: "https://github.com/owner/repo/actions/runs/12", superseded_run_ids: [] }
         ])
       end
     end
@@ -1155,8 +1175,36 @@ RSpec.describe GithubClient do
         result = client.workflow_runs_for_sha(repo, sha)
 
         expect(result.size).to eq(1)
-        expect(result.first).to include(id: 22, conclusion: "success")
+        expect(result.first).to include(id: 22, conclusion: "success", superseded_run_ids: [ 11 ])
       end
+    end
+
+    # @spec STAGED-CI-010
+    it "proves only same-workflow and exact-head supersession regardless of response order" do
+      stub_workflow_runs([
+        { id: 11, workflow_id: 1, head_sha: sha },
+        { id: 12, workflow_id: 1, head_sha: "other" },
+        { id: 13, workflow_id: 2, head_sha: sha },
+        { id: 22, workflow_id: 1, head_sha: sha }
+      ])
+
+      runs = client.workflow_runs_for_sha(repo, sha)
+
+      expect(runs.find { |run| run[:workflow_id] == 1 }).to include(id: 22, superseded_run_ids: [ 11 ])
+      expect(runs.find { |run| run[:workflow_id] == 2 }).to include(superseded_run_ids: [])
+    end
+
+    # @spec STAGED-CI-010
+    it "does not prove supersession from an incomplete response below the page limit" do
+      stub_workflow_runs([
+        { id: 11, workflow_id: 1, head_sha: sha },
+        { id: 22, workflow_id: 1, head_sha: sha }
+      ], total_count: 3)
+
+      runs = client.workflow_runs_for_sha(repo, sha)
+
+      expect(runs.first).to include(superseded_run_ids: [])
+      expect(runs.last).to include(name: "truncated_results_sentinel", conclusion: "failure")
     end
 
     context "when no workflow runs exist for the commit" do

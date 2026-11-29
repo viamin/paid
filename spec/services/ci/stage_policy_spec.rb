@@ -30,6 +30,14 @@ RSpec.describe Ci::StagePolicy, :no_db do
     expect(policy.ready?(checks: [ check, check.merge(id: 11, conclusion: "skipped") ], head_sha: "head")).to be(false)
   end
 
+  # @spec STAGED-CI-010
+  it "requires the ready gate to belong to the current workflow when inventory is supplied" do
+    runs = [ { id: 22 } ]
+    expect(policy.ready?(checks: [ check.merge(workflow_run_id: 11) ], head_sha: "head", workflow_runs: runs)).to be(false)
+    expect(policy.ready?(checks: [ check ], head_sha: "head", workflow_runs: runs)).to be(false)
+    expect(policy.ready?(checks: [ check.merge(workflow_run_id: 22) ], head_sha: "head", workflow_runs: runs)).to be(true)
+  end
+
   # @spec STAGED-CI-002
   it "defers only explicitly configured checks and ready gates during draft" do
     expect(policy.deferred?("fuzz")).to be(true)

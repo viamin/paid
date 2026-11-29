@@ -61,6 +61,15 @@ allocates no new core-validation runners for the unchanged head. A later ready
 transition runs core and deferred validation again; skipped conversion checks
 never establish ready evidence.
 
+GitHub's latest Checks response can retain checks from superseded workflow
+runs, including an unexpanded matrix placeholder left by draft cancellation.
+Retain old-run identities in the complete exact-head Actions inventory and
+exclude native checks only when that inventory proves a newer run of the same
+workflow replaced them. Use the same interpretation during scanning and final
+merge validation. Required ready gates must belong to the current inventory.
+Unknown URLs, third-party checks and incomplete inventories cannot establish
+supersession; a newer pending, cancelled or failed run still blocks merging.
+
 ## Dependency installation
 
 Lint, Fasterer, the static security audit and agent-image metadata tooling

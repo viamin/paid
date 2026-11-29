@@ -12,8 +12,14 @@ RSpec.describe Ci::StagePolicy, :no_db do
   end
   let(:client) { instance_double(GithubClient) }
   let(:pr) { OpenStruct.new(number: 42, draft: false, head: OpenStruct.new(sha: "abc")) }
-  let(:check) { { id: 1, name: "Ready CI", status: "completed", conclusion: "success", app_slug: "github-actions", head_sha: "abc" } }
+  let(:check) { { id: 1, name: "Ready CI", status: "completed", conclusion: "success", app_slug: "github-actions", head_sha: "abc", workflow_run_id: 22 } }
   let(:provider) { Automation::Providers::Github::RepositoryProvider.new(project, client: client) }
+
+  before do
+    allow(client).to receive(:workflow_runs_for_sha).and_return([
+      { id: 22, workflow_id: 1, head_sha: "abc", status: "completed", conclusion: "success", superseded_run_ids: [ 11 ] }
+    ])
+  end
 
   # @spec STAGED-CI-002
   it "allows draft exit for a deferred review but still requires success after draft exit" do

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "check_runs"
+
 module Ci
   # Project-owned stage requirements; skipped draft gates are not merge evidence.
   # @spec STAGED-CI-001 STAGED-CI-004
@@ -28,19 +30,21 @@ module Ci
       deferred_names.include?(name)
     end
 
-    def ready?(checks:, head_sha:)
+    def ready?(checks:, head_sha:, workflow_runs: nil)
       return true unless active?
       return false unless valid? && head_sha.is_a?(String) && !head_sha.empty?
 
       @settings["ready_checks"].all? do |name|
-        check = Array(checks).select { |item| item[:name] == name }.max_by { |item| item[:id].to_i }
+        candidates = Array(checks).select { |item| item[:name] == name }
+        candidates = candidates.select { |item| workflow_runs.any? { |run| run[:id] == item[:workflow_run_id] } } if workflow_runs
+        check = candidates.max_by { |item| item[:id].to_i }
         check && check[:status] == "completed" && check[:conclusion] == "success" &&
           check[:head_sha] == head_sha && check[:app_slug] == "github-actions"
       end
     end
 
     # @spec STAGED-CI-003
-    def self.merge_ready?(project:, client:, pr_data:)
+    def self.merge_ready?(project:, client:, pr_data:, checks: nil, workflow_runs: nil)
       policy = new(project.review_settings)
       return true unless policy.active?
       return false if pr_data.nil?
@@ -55,7 +59,17 @@ module Ci
       else
         pr_data.dig(:head, :sha)
       end
-      policy.ready?(checks: client.check_runs_for_ref(project.full_name, sha), head_sha: sha)
+      checks ||= client.check_runs_for_ref(project.full_name, sha)
+      return false if checks.nil? || checks.empty?
+
+      workflow_runs ||= client.workflow_runs_for_sha(project.full_name, sha)
+      return false unless workflow_runs.any? && workflow_runs.all? do |run|
+        run[:head_sha] == sha && run[:status] == "completed" && %w[success skipped neutral].include?(run[:conclusion]) &&
+          run[:id].is_a?(Integer) && run[:id].positive? && run[:workflow_id].is_a?(Integer) && run[:workflow_id].positive?
+      end
+
+      current = CheckRuns.current(checks: checks, workflow_runs: workflow_runs, head_sha: sha)
+      policy.ready?(checks: current, head_sha: sha, workflow_runs: workflow_runs)
     rescue GithubClient::Error
       false
     end
