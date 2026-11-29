@@ -188,7 +188,7 @@ requires for full verification.
 
 ### Collection through existing shards
 
-Full main push runs register the coverage strategy after the existing
+Opted-in full main push runs register the collection strategy after the existing
 `spec_helper` starts SimpleCov and before shared setup executes. Keep the normal
 RSpec runner, TestProf adapters, FactoryBot definitions, transactional fixtures,
 tenant enforcement and coverage counters. Collection retains raw example rows;
@@ -203,8 +203,8 @@ Native coverage snapshots then omit that framework
 startup work while retaining application files loaded afterward. Do not boot the
 Paid application, load its configuration or preload project code before coverage.
 Ordinary runs, disabled coverage and the impact kill switch retain their current
-startup order. Keep the existing native collector and one uninterrupted SimpleCov
-session; do not reset counters or substitute a new tracing strategy. Bind the
+startup order. Preserve one uninterrupted SimpleCov session without resetting
+counters. Collector changes require the acceptance below. Bind the
 startup decision helper into the recipe so maps from different startup behavior
 cannot be combined. Focused timing evidence is insufficient for full-shard
 acceptance or a claim of executed CI savings.
@@ -256,8 +256,8 @@ establish acceptable full-shard cost. No trusted baseline was produced.
 ### Project-call collection candidate
 
 [Fork PR #9](https://github.com/viamin/crystalball/pull/9) implements this
-candidate. Paid's shadow implementation retains native collection until the
-acceptance below is complete.
+candidate. The implementation pins it for acceptance; automatic collection
+remains disabled until the evidence below is complete.
 
 An opt-in MRI collector may record project method, block and class-entry events
 in scalar per-file counters instead of copying global Coverage snapshots. Target
@@ -278,8 +278,7 @@ unavailable; they do not enable a broader global trace or partial baseline.
 
 Entry events do not establish constant-read, passive-data or source-inspection
 dependencies. Existing conservative input policy and always-run guards retain
-their authority. The default native collector and Paid dependency pin remain
-unchanged until the candidate passes complete reporter-bound shard execution,
+their authority. Automatic collection remains disabled until the candidate passes complete reporter-bound shard execution,
 application coverage comparison, shared-setup regression injections and measured
 collection-cost acceptance. Partial native maps can support diagnostics but
 cannot establish complete dependency equivalence. Platform feasibility and small
