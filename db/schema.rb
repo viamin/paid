@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_28_092459) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -4304,6 +4304,30 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_092459) do
     t.index ["proposed_action"], name: "index_remediation_decisions_on_proposed_action"
   end
 
+  create_table "review_dependency_builds", comment: "Single-attempt isolated review dependency image preparation receipts.", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "agent_image_id"
+    t.string "base_image", null: false
+    t.datetime "completed_at"
+    t.string "container_host", null: false
+    t.string "container_id"
+    t.datetime "created_at", null: false
+    t.string "dependency_key", null: false
+    t.jsonb "manifest", default: {}, null: false
+    t.bigint "project_id", null: false
+    t.jsonb "receipt", default: {}, null: false
+    t.string "source_revision", null: false
+    t.datetime "started_at"
+    t.string "status", default: "queued", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "user_id"
+    t.index ["account_id"], name: "index_review_dependency_builds_on_account_id"
+    t.index ["agent_image_id"], name: "index_review_dependency_builds_on_agent_image_id"
+    t.index ["project_id", "dependency_key"], name: "idx_review_dependency_build_identity", unique: true
+    t.index ["project_id"], name: "index_review_dependency_builds_on_project_id"
+    t.index ["user_id"], name: "index_review_dependency_builds_on_user_id"
+  end
+
   create_table "roi_benchmarks", comment: "Customer-specific comparison baselines used in ROI dashboards and pilot reports.", force: :cascade do |t|
     t.integer "accepted_pr_count", default: 0, null: false, comment: "Accepted pull requests included in this benchmark window."
     t.decimal "average_cycle_time_hours", precision: 10, scale: 2, comment: "Average elapsed hours from issue intake to accepted pull request."
@@ -4570,10 +4594,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_092459) do
     t.bigint "peak_memory_bytes"
     t.integer "port", null: false
     t.jsonb "runner_handle", comment: "Persisted ExecutionRunners::RunnerHandle for service containers (RDR-054). Stored alongside docker_container_id."
+    t.string "runtime_host", limit: 64
+    t.bigint "source_service_container_id"
     t.string "status", default: "stopped", null: false
     t.datetime "updated_at", null: false
+    t.index ["account_id", "id"], name: "idx_service_containers_account_identity", unique: true
     t.index ["account_id", "name"], name: "index_service_containers_on_account_id_and_name", unique: true
     t.index ["account_id"], name: "index_service_containers_on_account_id"
+    t.index ["source_service_container_id", "runtime_host"], name: "idx_service_containers_source_runtime_host", unique: true
+    t.check_constraint "source_service_container_id IS NULL AND runtime_host IS NULL OR source_service_container_id IS NOT NULL AND runtime_host IS NOT NULL AND runtime_host::text <> ''::text AND source_service_container_id <> id", name: "service_containers_runtime_identity"
   end
 
   create_table "shared_delivery_evidence_associations", comment: "Operator-authorized, revision-bound use of a merged PR as delivery evidence for another issue.", force: :cascade do |t|
@@ -5782,6 +5811,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_092459) do
   add_foreign_key "quality_thresholds", "projects"
   add_foreign_key "remediation_decisions", "accounts"
   add_foreign_key "remediation_decisions", "users", column: "applied_by_id"
+  add_foreign_key "review_dependency_builds", "accounts"
+  add_foreign_key "review_dependency_builds", "agent_images"
+  add_foreign_key "review_dependency_builds", "projects"
+  add_foreign_key "review_dependency_builds", "users", on_delete: :nullify
   add_foreign_key "roi_benchmarks", "projects", on_delete: :cascade
   add_foreign_key "runner_auth_attempts", "accounts"
   add_foreign_key "runner_auth_attempts", "agent_runs", on_delete: :nullify
@@ -5806,6 +5839,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_092459) do
   add_foreign_key "scaling_observations", "projects", on_delete: :cascade
   add_foreign_key "service_container_metrics", "service_containers", on_delete: :cascade
   add_foreign_key "service_containers", "accounts"
+  add_foreign_key "service_containers", "service_containers", column: ["account_id", "source_service_container_id"], primary_key: ["account_id", "id"], name: "fk_service_containers_runtime_source"
   add_foreign_key "shared_delivery_evidence_associations", "accounts"
   add_foreign_key "shared_delivery_evidence_associations", "issues"
   add_foreign_key "shared_delivery_evidence_associations", "issues", column: "pull_request_id"
@@ -7149,12 +7183,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_092459) do
       CREATE TRIGGER logidze_on_pre_commit_requirements BEFORE INSERT OR UPDATE ON public.pre_commit_requirements FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
-  SQL
-
   create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
       CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
+  SQL
+
+  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
   SQL
 
   create_trigger :logidze_on_project_memberships, sql_definition: <<-SQL
@@ -7209,12 +7243,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_092459) do
       CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
   SQL
 
-  create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
-      CREATE TRIGGER enforce_supervisor_incident_snapshot_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_snapshot_tenant()
-  SQL
-
   create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
       CREATE TRIGGER enforce_supervisor_incident_status_audit BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_status_audit()
+  SQL
+
+  create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
+      CREATE TRIGGER enforce_supervisor_incident_snapshot_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_snapshot_tenant()
   SQL
 
   create_trigger :logidze_on_tenant_settings, sql_definition: <<-SQL
@@ -8058,6 +8092,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_092459) do
   execute <<~SQL
     ALTER TABLE "public"."remediation_decisions" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."remediation_decisions" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
+    ALTER TABLE "public"."review_dependency_builds" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."review_dependency_builds" FORCE ROW LEVEL SECURITY;
   SQL
 
   execute <<~SQL
@@ -10507,6 +10546,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_092459) do
 
   execute <<~SQL
     CREATE POLICY "tenant_isolation" ON "public"."remediation_decisions"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
+      WITH CHECK ((paid_tenant_bypass() OR (account_id = paid_current_account_id())));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."review_dependency_builds"
       AS PERMISSIVE
       FOR ALL
       USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
