@@ -20,6 +20,14 @@ RSpec.describe AgentRun do
     end
   end
 
+  # @spec RUNNER-FALLBACK-016
+  it "requires a saved runner for selected-only routing" do
+    run = build(:agent_run, runner: nil, external_metadata: { "runner_selection_mode" => "selected_only" })
+
+    expect(run).to be_invalid
+    expect(run.errors[:runner]).to include("can't be blank")
+  end
+
   # @spec LAYERED-VERIFY-013
   it "keeps layered-verification audit and repair goals distinct" do
     expect(described_class::GOALS).to include("layered_verification_audit", "layered_verification_repair")

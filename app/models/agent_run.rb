@@ -354,6 +354,12 @@ class AgentRun < ApplicationRecord
   after_commit :enqueue_partial_closeout_projection, on: [ :create, :update, :destroy ],
     if: :partial_closeout_projection_input_changed?
 
+  # @spec RUNNER-FALLBACK-016
+  def selected_runner_only?
+    external_metadata.to_h["runner_selection_mode"] == "selected_only"
+  end
+
+  validates :runner, presence: true, if: :selected_runner_only?, on: :create
   validates :agent_type, presence: true, inclusion: { in: AGENT_TYPES }
   validates :status, presence: true, inclusion: { in: STATUSES }
   validates :goal, presence: true, inclusion: { in: GOALS }

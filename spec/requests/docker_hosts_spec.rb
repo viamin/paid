@@ -11,6 +11,75 @@ RSpec.describe "DockerHosts", type: :request do
     sign_in user
   end
 
+  # @spec CONTAINER-RUNTIME-057
+  it "labels every editable setup input including server certificate controls" do
+    host = create(:docker_host, account: account)
+
+    get setup_docker_host_path(host)
+
+    document = Nokogiri::HTML(response.body)
+    %w[client_common_name server_common_name server_sans server_mode].each do |id|
+      expect(document.at_css(%(label[for="#{id}"]))).to be_present
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-056
+  it "shows readable Docker errors in the setup flash" do
+    host = create(:docker_host, account: account)
+    allow(DockerHosts::RemoteBackendSession).to receive(:with_backend)
+      .and_raise(Docker::Error::DockerError, '{"message":"network already exists"}')
+
+    post setup_helper_docker_host_path(host), params: { helper_action: "test_tls" }
+
+    expect(response).to redirect_to(setup_docker_host_path(host, anchor: "setup-verification-feedback"))
+    expect(flash[:alert]).to eq("network already exists")
+
+    follow_redirect!
+
+    feedback = Nokogiri::HTML(response.body).at_css("#setup-verification-feedback")
+    expect(feedback).to be_present
+    expect(feedback["role"]).to eq("alert")
+    expect(feedback.text).to include("network already exists")
+  end
+
+  # @spec CONTAINER-RUNTIME-057
+  it "shows successful helper feedback near verification controls" do
+    host = create(:docker_host, account: account)
+    result = DockerHosts::SetupActionRunner::Result.new(success?: true, message: "Dry-run provisioning succeeded.")
+    allow(DockerHosts::SetupActionRunner).to receive(:call).and_return(result)
+
+    post setup_helper_docker_host_path(host), params: { helper_action: "dry_run" }
+
+    expect(response).to redirect_to(setup_docker_host_path(host, anchor: "setup-verification-feedback"))
+    follow_redirect!
+
+    feedback = Nokogiri::HTML(response.body).at_css("#setup-verification-feedback")
+    expect(feedback).to be_present
+    expect(feedback["role"]).to eq("status")
+    expect(feedback.text).to include("Dry-run provisioning succeeded.")
+    expect(feedback.ancestors("section").first.text).to include("Dry-run disposable container")
+    expect(response.body.scan("Dry-run provisioning succeeded.").length).to eq(1)
+  end
+
+  # @spec CONTAINER-RUNTIME-057
+  it "escapes uploaded-bundle feedback beside its own form" do
+    host = create(:docker_host, account: account)
+    result = DockerHosts::SetupActionRunner::Result.new(success?: false, message: '<script>alert("external")</script>')
+    allow(DockerHosts::SetupActionRunner).to receive(:call).and_return(result)
+
+    post setup_helper_docker_host_path(host), params: { helper_action: "upload_client_bundle" }
+
+    expect(response).to redirect_to(setup_docker_host_path(host, anchor: "setup-upload-feedback"))
+    follow_redirect!
+
+    feedback = Nokogiri::HTML(response.body).at_css("#setup-upload-feedback")
+    expect(feedback).to be_present
+    expect(feedback["role"]).to eq("alert")
+    expect(feedback.text).to include(result.message)
+    expect(feedback.css("script")).to be_empty
+    expect(feedback.parent.at_css('input[type="submit"]')["value"]).to eq("Store uploaded client bundle")
+  end
+
   it "ignores readiness fields on create" do
     post docker_hosts_path, params: { docker_host: docker_host_params }
 
@@ -114,7 +183,7 @@ RSpec.describe "DockerHosts", type: :request do
       helper_action: "generate_client_bundle",
       client_common_name: "paid-client"
     }
-    expect(response).to redirect_to(setup_docker_host_path(host))
+    expect(response).to redirect_to(setup_docker_host_path(host, anchor: "setup-client-feedback"))
 
     post setup_helper_docker_host_path(host), params: {
       helper_action: "generate_server_material",

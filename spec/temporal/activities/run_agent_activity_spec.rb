@@ -2178,6 +2178,29 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#build_runner_order" do
+    # @spec RUNNER-FALLBACK-016
+    it "does not replace a missing selected-only runner with a default" do
+      primary = user.runners.find_by!(runner_key: "claude")
+      agent_run.update!(runner: primary, external_metadata: { "runner_selection_mode" => "selected_only" })
+      agent_run.update_column(:runner_id, nil)
+      agent_run.reload
+      user.settings.update!(fallback_enabled: true)
+
+      expect(activity.send(:build_runner_order, agent_run, user.settings)).to be_empty
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "keeps a selected-only run on its saved runner despite enabled fallbacks" do
+      primary = user.runners.find_by!(runner_key: "claude")
+      alternate = create(:runner, user: user, runner_key: "codex")
+      agent_run.update!(runner: primary, external_metadata: { "runner_selection_mode" => "selected_only" })
+      user.settings.update!(fallback_enabled: true, fallback_runners: [ alternate.routing_key ])
+
+      expect(activity.send(:build_runner_order, agent_run, user.settings)).to eq([ primary.routing_key ])
+      expect(activity.instance_variable_get(:@rate_limit_fallbacks)).to eq({})
+      expect(activity.send(:fallback_to_default_runner?, agent_run)).to be(false)
+    end
+
     def record_runner_quota!(runner_name:, remaining:, checked_at:)
       user.runner_states.find_or_create_by!(runner_name: runner_name).record_quota_status!(
         remaining: remaining,

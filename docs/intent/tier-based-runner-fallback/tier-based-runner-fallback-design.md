@@ -17,6 +17,13 @@ run to a tier and resolves the concrete model per runner attempt.
 
 ## Run-Level Contract
 
+An explicitly selected runner can be pinned for a controlled run using
+`external_metadata.runner_selection_mode = "selected_only"`. This requires a
+saved runner and disables queue rerouting, execution fallback, and rate-limit
+fallback for that run. Provisioning evaluates only that runner and excludes
+unrelated subscription credentials. Runs without this marker retain existing
+fallback behavior. Remote subscription eligibility still applies.
+
 `ModelSelection#tier` is the durable run-level routing contract. A concrete
 `llm_model_id` may still be present for the first attempt or for analytics, but
 fallback eligibility is driven by tier support rather than by matching a single

@@ -407,6 +407,43 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
   describe "per-credential lease serialization (AC3)" do
     let(:credential) { create_codex_credential(token: valid_codex_auth) }
 
+    it "preserves the execution error when lease cleanup also fails" do
+      svc = lease_service
+      reset_lockfile(svc)
+      allow(svc).to receive(:harvest_codex_managed_credential!).and_raise(IOError, "harvest unavailable")
+
+      expect do
+        svc.send(:with_codex_managed_auth_lock) { raise Containers::Provision::TimeoutError, "execution timed out" }
+      end.to raise_error(Containers::Provision::TimeoutError, "execution timed out")
+    end
+
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "does not execute when the managed lease times out" do
+      svc = lease_service
+      allow(svc).to receive(:acquire_lock_with_timeout).and_return(false)
+      executed = false
+
+      expect do
+        svc.send(:with_codex_managed_auth_lock) { executed = true }
+      end.to raise_error(Containers::Provision::ProvisionError, /credential lease/)
+
+      expect(executed).to be(false)
+      expect(svc).not_to have_received(:harvest_codex_managed_credential!)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "harvests rotations before releasing the lease when execution raises" do
+      svc = lease_service
+      reset_lockfile(svc)
+
+      expect do
+        svc.send(:with_codex_managed_auth_lock) { raise IOError, "connection lost" }
+      end.to raise_error(IOError, "connection lost")
+
+      expect(svc).to have_received(:harvest_codex_managed_credential!).once
+    end
+
     def lease_service(stub_lease_recorder: true)
       svc = build_service(credential: credential)
       allow(svc).to receive_messages(

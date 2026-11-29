@@ -149,13 +149,17 @@ class NetworkPolicy
     #   proxy-mode callback to PAID_PROXY_EXTERNAL_URL (issue #3545).
     # @spec CONTAINER-RUNTIME-047
     def ensure_network!(network: NETWORK_NAME, backend: Containers.backend, deadline: nil)
-      existing = deadline ? backend.get_network(network, deadline:) : backend.get_network(network)
-      reject_internal_remote_network!(existing, network_name: network, backend: backend)
-      existing
+      verify_network!(network: network, backend: backend, deadline: deadline)
     rescue Docker::Error::NotFoundError
       raise Error, "Docker network #{network} does not exist" unless network == NETWORK_NAME
 
       create_network(backend: backend, deadline: deadline)
+    end
+
+    def verify_network!(network: NETWORK_NAME, backend: Containers.backend, deadline: nil)
+      existing = deadline ? backend.get_network(network, deadline:) : backend.get_network(network)
+      reject_internal_remote_network!(existing, network_name: network, backend: backend)
+      existing
     end
 
     # Checks whether the agent network exists.

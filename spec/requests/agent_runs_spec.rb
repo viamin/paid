@@ -1558,6 +1558,18 @@ RSpec.describe "AgentRuns" do
   end
 
   describe "POST /projects/:project_id/agent_runs" do
+    # @spec RUNNER-FALLBACK-016
+    it "allows a manual run to opt out of runner fallback" do
+      sign_in user
+      issue = create(:issue, project: project)
+
+      post project_agent_runs_path(project), params: { issue_id: issue.id, selected_runner_only: "1" }
+
+      expect(response).to have_http_status(:redirect)
+      expect(AgentRun.last).to be_selected_runner_only
+      expect(AgentRun.last.runner).to be_present
+    end
+
     context "when not authenticated" do
       it "redirects to the sign in page" do
         post project_agent_runs_path(project), params: { issue_id: 1 }
@@ -3650,6 +3662,51 @@ RSpec.describe "AgentRuns" do
   end
 
   describe "POST /projects/:project_id/agent_runs/:id/retry" do
+    # @spec RUNNER-FALLBACK-016
+    it "keeps an unavailable explicit retry host visible rather than selecting inherit" do
+      sign_in user
+      host = create(:docker_host, :local, account: account, enabled: false)
+      original = create(:agent_run, :failed, project: project,
+        external_metadata: { "container_host_selection" => { "explicit_host" => host.identifier } })
+
+      get project_agent_run_path(project, original)
+
+      option = Nokogiri::HTML(response.body).at_css("#retry-host-#{original.id} option[selected]")
+      expect(option&.[]("value")).to eq(host.identifier)
+      expect(option&.text).to include("unavailable")
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "requires an explicit replacement when the selected-only runner was deleted" do
+      sign_in user
+      runner = project.effective_owner.runners.find_by!(runner_key: "claude")
+      original = create(:agent_run, :failed, project: project, runner: runner,
+        external_metadata: { "runner_selection_mode" => "selected_only" })
+      original.update_column(:runner_id, nil)
+
+      expect { post retry_project_agent_run_path(project, original) }.not_to change(AgentRun, :count)
+      expect(flash[:alert]).to include("Choose a replacement runner")
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "preserves selected-only routing and explicit placement on a plain retry" do
+      sign_in user
+      runner = project.effective_owner.runners.find_by!(runner_key: "claude")
+      host = create(:docker_host, :local, account: account)
+      original = create(:agent_run, :failed, project: project, runner: runner,
+        external_metadata: {
+          "runner_selection_mode" => "selected_only",
+          "container_host_selection" => { "explicit_host" => host.identifier }
+        })
+
+      post retry_project_agent_run_path(project, original)
+
+      retried = AgentRun.last
+      expect(retried.id).not_to eq(original.id)
+      expect(retried).to be_selected_runner_only
+      expect(retried.container_host_selection).to include("explicit_host" => host.identifier)
+    end
+
     context "when not authenticated" do
       it "redirects to the sign in page" do
         agent_run = create(:agent_run, :failed, project: project)

@@ -41,6 +41,74 @@ RSpec.describe Tools::TriggerAgentRun do
     let(:project) { create(:project, account: account) }
     let(:issue) { create(:issue, project: project) }
 
+    # @spec RUNNER-FALLBACK-016
+    it "creates a selected-only run using an enabled owned runner" do
+      runner = project.effective_owner.runners.find_by!(runner_key: "claude")
+
+      result = tool.call(project_id: project.id, issue_id: issue.id, confirmed: true,
+        runner_id: runner.id, selected_runner_only: true)
+
+      run = AgentRun.find(result.fetch(:id))
+      expect(run.runner).to eq(runner)
+      expect(run).to be_selected_runner_only
+      expect(result).to include(runner_id: runner.id, selected_runner_only: true)
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "rejects a non-boolean runner restriction" do
+      expect do
+        tool.call(project_id: project.id, issue_id: issue.id, confirmed: true, selected_runner_only: "false")
+      end.to raise_error(ArgumentError, /must be a boolean/)
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "requires an explicit runner for selected-only routing" do
+      expect do
+        tool.call(project_id: project.id, issue_id: issue.id, confirmed: true, selected_runner_only: true)
+      end.to raise_error(ArgumentError, /runner_id/)
+      expect(AgentRun.where(issue: issue)).to be_empty
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "rejects a runner owned by another user" do
+      other = create(:user, account: account)
+      runner = other.runners.find_by!(runner_key: "claude")
+
+      expect do
+        tool.call(project_id: project.id, issue_id: issue.id, confirmed: true,
+          runner_id: runner.id, selected_runner_only: true)
+      end.to raise_error(ActiveRecord::RecordNotFound)
+      expect(AgentRun.where(issue: issue)).to be_empty
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "rejects a disabled runner" do
+      owner = project.effective_owner
+      runner = create(:runner, user: owner, runner_key: "codex", enabled_for_agent_runs: false)
+
+      expect do
+        tool.call(project_id: project.id, issue_id: issue.id, confirmed: true,
+          runner_id: runner.id, selected_runner_only: true)
+      end.to raise_error(ArgumentError, /not enabled/)
+      expect(AgentRun.where(issue: issue)).to be_empty
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "persists an explicit host alongside selected-only routing" do
+      runner = project.effective_owner.runners.find_by!(runner_key: "claude")
+      host = create(:docker_host, :local, account: account)
+
+      result = tool.call(project_id: project.id, issue_id: issue.id, confirmed: true,
+        runner_id: runner.id, selected_runner_only: true, container_host: host.identifier)
+
+      run = AgentRun.find(result.fetch(:id))
+      expect(run.container_host).to eq(host.identifier)
+      expect(run.external_metadata).to include(
+        "runner_selection_mode" => "selected_only",
+        "container_host_selection" => { "explicit_host" => host.identifier }
+      )
+    end
+
     it "creates an agent run when confirmed" do
       result = tool.call(project_id: project.id, issue_id: issue.id, confirmed: true)
 

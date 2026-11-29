@@ -1789,6 +1789,8 @@ module Containers
     end
 
     def seed_codex_credentials!
+      return if agent_run&.selected_runner_only? && agent_run.runner&.runner_key != "codex"
+
       # Managed path (RDR-041 / #2962): materialize auth.json from the canonical
       # encrypted RunnerCredential. No host bind mount is required.
       if codex_managed_credential_active? && materialize_managed_codex_credentials!
@@ -2120,9 +2122,19 @@ module Containers
             materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
             runner_credential: runner_credential,
             metadata: { lockfile: lockfile })
-          result = yield
-          harvest_managed_subscription_credential!(runner_key)
-          result
+          begin
+            yield
+          ensure
+            execution_error = $!
+            begin
+              harvest_managed_subscription_credential!(runner_key)
+            rescue StandardError => harvest_error
+              raise unless execution_error
+
+              log_system("container.#{runner_key}_managed_harvest_failed",
+                error_class: harvest_error.class.name, execution_error_class: execution_error.class.name)
+            end
+          end
         else
           log_system("container.#{runner_key}_auth_lock.timeout", lockfile: lockfile, lock_timeout_seconds: lock_timeout)
           log_system(skipped_event, credential_id: runner_credential&.id)
@@ -2133,7 +2145,7 @@ module Containers
             materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
             runner_credential: runner_credential,
             metadata: { lockfile: lockfile, lock_timeout_seconds: lock_timeout })
-          yield
+          raise ProvisionError, "Could not acquire managed #{runner_key} credential lease"
         end
       ensure
         if acquired
@@ -2971,6 +2983,7 @@ module Containers
       # Credentials are copied into the writable /home/agent/.claude tmpfs
       # by seed_claude_credentials! after container start.
       if backend.supports_host_paths? &&
+         subscription_auth_allowed_for?("claude") &&
          claude_config_host_path.present? &&
          File.directory?(claude_config_host_path) &&
          File.file?(File.join(claude_config_host_path, ".credentials.json"))
@@ -3139,6 +3152,7 @@ module Containers
     def compute_direct_outbound_runner?
       settings = resolved_user_settings
       return true if primary_runner_requires_direct_outbound?(settings)
+      return false if agent_run&.selected_runner_only?
       return false unless settings
 
       return true if settings.fallback_enabled? && fallback_runners_require_direct_outbound?(settings)
@@ -3431,6 +3445,9 @@ module Containers
     # (e.g. during queue scheduling) to avoid N × DB-write + filesystem-probe
     # overhead per queue pass. The provision path always records telemetry.
     def validate_backend_mount_support!(record_telemetry: true)
+      if agent_run&.selected_runner_only? && agent_run.runner.nil?
+        raise ProvisionError, "The selected runner no longer exists. Choose a runner and retry."
+      end
       return if backend.supports_host_paths?
 
       rejections = []
@@ -3493,7 +3510,15 @@ module Containers
       end
     end
 
+    def subscription_auth_allowed_for?(runner_key)
+      return true unless agent_run&.selected_runner_only?
+
+      agent_run.runner&.subscription? && agent_run.runner.runner_key == runner_key.to_s
+    end
+
     def subscription_auth_host_sources
+      return [] if agent_run&.selected_runner_only? && !agent_run.runner&.subscription?
+
       @subscription_auth_host_sources ||= [
         { runner_key: "claude",
           host_path: claude_config_host_path,
@@ -3507,7 +3532,7 @@ module Containers
         { runner_key: "copilot",
           host_path: copilot_config_host_path,
           detected: host_only_auth_source?(copilot_config_host_path, "config.json", copilot_local_config_path) }
-      ].select { |entry| entry[:detected] }
+      ].select { |entry| entry[:detected] && subscription_auth_allowed_for?(entry[:runner_key]) }
     end
 
     # RDR-041 / #2960 — record a runner auth attempt for each detected
@@ -3594,6 +3619,8 @@ module Containers
 
     # @spec EXECUTION-ISOLATION-003
     def managed_subscription_credential_scope_for(runner_key)
+      return nil unless subscription_auth_allowed_for?(runner_key)
+
       return nil unless project.is_a?(Project)
 
       account = project.account
@@ -3608,6 +3635,8 @@ module Containers
     # Rotating runners may recover an expired record, but an unusable newer
     # expiry must not shadow an older fresh credential.
     def managed_rotating_runner_credential_for(runner_key)
+      return nil unless subscription_auth_allowed_for?(runner_key)
+
       return nil unless project.is_a?(Project)
 
       Runners::ManagedCredentialLifecycle.credential_for(account: project.account, runner_key:)
@@ -3705,6 +3734,8 @@ module Containers
     end
 
     def claude_subscription_auth?
+      return false unless subscription_auth_allowed_for?("claude")
+
       return true if claude_managed_secret && !claude_managed_secret.blank?
 
       paths = [ claude_config_host_path, claude_local_config_path ].compact
@@ -3912,6 +3943,8 @@ module Containers
     end
 
     def gemini_subscription_auth?
+      return false unless subscription_auth_allowed_for?("gemini")
+
       if managed_subscription_runner_auth_enabled_for?("gemini")
         return true if gemini_managed_secret && !gemini_managed_secret.blank?
       end
@@ -3942,6 +3975,8 @@ module Containers
     end
 
     def codex_subscription_auth?
+      return false unless subscription_auth_allowed_for?("codex")
+
       return true if codex_managed_credential_active?
 
       codex_subscription_auth_mount.present?
@@ -4114,6 +4149,8 @@ module Containers
     end
 
     def compute_resolved_run_runner_candidates
+      return [ agent_run.runner ].compact if agent_run&.selected_runner_only?
+
       return run_runner_candidates if agent_run.runner
 
       settings = resolved_user_settings
@@ -4130,6 +4167,8 @@ module Containers
 
     def run_runner_candidates
       runners = [ agent_run.runner ]
+      return runners if agent_run.selected_runner_only?
+
       settings = resolved_user_settings
       if settings&.fallback_enabled?
         runners.concat(runners_for_identifiers(
@@ -4158,6 +4197,8 @@ module Containers
     end
 
     def codex_subscription_auth_mount
+      return nil unless subscription_auth_allowed_for?("codex")
+
       return @codex_subscription_auth_mount if defined?(@codex_subscription_auth_mount)
 
       @codex_subscription_auth_mount = codex_subscription_auth_mount_candidates.find do |mount|
@@ -5157,6 +5198,8 @@ module Containers
     end
 
     def copilot_subscription_auth?
+      return false unless subscription_auth_allowed_for?("copilot")
+
       if managed_subscription_runner_auth_enabled_for?("copilot")
         return true if copilot_managed_secret && !copilot_managed_secret.blank?
       end
