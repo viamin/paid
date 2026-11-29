@@ -38,6 +38,23 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-056
     expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
   end
 
+  # @spec CONTAINER-RUNTIME-061
+  it "returns the persisted deferral when execution completes during enqueueing" do
+    allow(BuildReviewDependencyImageJob).to receive(:perform_later) do |build_id|
+      build = ReviewDependencyBuild.find(build_id)
+      build.update!(status: "deferred", receipt: build.receipt.merge(
+        "attempt_consumed" => false, "cleanup_verified" => true,
+        "failure" => "capacity_deferred_before_execution"))
+      BuildReviewDependencyImageJob.new(build_id)
+    end
+
+    result = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+
+    expect(result.status).to eq("deferred")
+    expect(result.receipt).to include("attempt_consumed" => false, "cleanup_verified" => true,
+      "failure" => "capacity_deferred_before_execution")
+  end
+
   it "refuses a disabled pilot before fetching source" do
     FeatureFlags.disable!(:prepared_review_dependency_builds, project: project)
     expect { described_class.call(project: project, user: owner, revision: revision, backend: backend) }.to raise_error(ArgumentError, /disabled/)

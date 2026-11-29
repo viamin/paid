@@ -274,8 +274,9 @@ unchecked gaps. System tests, agent-image checks and the other completed
 workflow checks passed on the earlier head; a new head still needs fresh CI.
 
 A read-only mapping refresh found no approved records for #5293/#5306/#5326/#5552.
-Both named runtime assessments are stale. #5293's current intent revision also
-differs from its stored draft, so that draft cannot be approved unchanged.
+Both named runtime assessments are stale. An initial comparison suggested
+intent drift for #5293; the later canonical hash comparison below corrected that
+finding. Neither draft can be approved while its assessment remains stale.
 No mapping, assessment or retry history was mutated by the refresh.
 
 ## Resumed control-plane adoption
@@ -304,3 +305,42 @@ unit tests inheriting the host's configured Docker backing-store probe. Isolatin
 that environment setting produced 154 passing examples (seed 28508). A healthy
 live preflight remains pending. No native build,
 artifact acceptance, selection enablement or source-issue closure is claimed.
+
+## Live sampling and preparation follow-up
+
+Published `4e625aacf` passed the immutable operator's live preflight at
+17:40:52 UTC: fresh, nondegraded Docker evidence, normal admission allowed,
+matching base image and architecture, and both flags off. Its hosted workflows
+were queued at the latest read; the preceding head's green CI is not reused.
+
+The first preparation controller denied CPU before confirmation. A subsequent
+30-second resource check passed, but the confirmed public preparation call
+deferred on the scheduler's admission lock at 17:45:03, before any build row or
+container existed. Both flags were restored to off. The scheduler job completed
+normally at 17:46:46; read-only observation confirmed the lock absent through
+17:49:31. No lock was cleared or worker restarted to obtain admission.
+
+The next controller passed CPU but denied memory before preparation at
+17:52:34: minimum available memory was 6,293,856,256 bytes against the required
+6,442,450,944. Its separate log is preserved. No operating execution attempt was
+consumed; the earlier private failures remain spent.
+
+Fresh GitHub and operating issue reads agree with the historical intent hashes
+for #5293 and #5306. Both proposed criterion strings remain present, but both
+canonical assessments are stale and neither source has an approved mapping.
+The dated runtime proposal refresh preserves the original drafts and approves
+nothing. Native acceptance, artifact publication, current-head SDK review,
+effective worker adoption and real automatic source closure remain unverified.
+
+The next confirmed request created operating receipt 1. Its inline job completed
+at 17:57:28 with `deferred`, `attempt_consumed: false` and verified cleanup:
+authoritative memory headroom prevented resource creation. Independent Docker
+observation found no build container. Both flags returned to off.
+
+The preparation response incorrectly retained the original `queued` snapshot
+after that job had already persisted its deferral. A regression reproduced
+expected `deferred` versus actual `queued`; reloading before return corrected
+it. All 64 dependency-image service, model and tool examples passed (seed
+58847). An earlier regression command included a nonexistent job-spec filename
+and loaded no examples; it is retained as a failed invocation, not validation.
+The operating receipt remains unspent and is not reset by this correction.

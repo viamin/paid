@@ -56,7 +56,7 @@ module ReviewDependencyImages
         end
         raise
       end
-      result
+      result.reload
     end
 
     def self.ensure_capacity!(project:, user:, backend:, already_admitted: false)

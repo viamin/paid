@@ -955,7 +955,9 @@ head still requires an ordinary current-head review.
 
 Preparation is a separately admitted operator action, not an automatic retry
 inside a review. A confirmed project-authorized tool exposes preparation and
-its receipt through the same service as the operator command. Admission uses
+its receipt through the same service as the operator command. After enqueueing,
+the service reloads the persisted status and receipt so completed inline or fast
+worker execution is reported instead of the initial queued snapshot. Admission uses
 existing capacity/spend policy and the selected backend's measured storage,
 including the 5 GiB backing-store reserve. Unknown or stale capacity defers the
 build. Preparation acquires an exclusive project/dependency claim before any

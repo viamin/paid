@@ -1036,7 +1036,9 @@ remains separately unchecked in CONTAINER-RUNTIME-062.
   dependency inputs match, without reusing an old review result.
 - [x] **CONTAINER-RUNTIME-061** — Paid SHALL expose preparation receipts,
   eligible prepared image identities and selected run capability through
-  project-authorized operator tools; these operations SHALL remain opt-in and
+  project-authorized operator tools. Preparation SHALL return the persisted
+  status and receipt after enqueueing, including updates from inline execution.
+  These operations SHALL remain opt-in and
   SHALL NOT enable automatic review defaults, merge, worker adoption or
   acceptance mapping approval.
 
