@@ -32,6 +32,45 @@ RSpec.describe ReviewDependencyBuild do # @spec CONTAINER-RUNTIME-064
     expect(described_class.reserved_memory_for("local")).to eq(3.gigabytes)
   end
 
+  it "deducts verified observed usage per running build without releasing another build's reserve" do
+    running = create(:review_dependency_build, status: "running", container_id: "owned",
+      receipt: { "ownership_token" => "token", "limits" => { "memory_bytes" => 2.gigabytes } })
+    create(:review_dependency_build, project: running.project, user: running.user)
+    sample = { build_id: running.id.to_s, ownership_token: "token", memory_bytes: 1.gigabyte }
+
+    expect(described_class.reserved_memory_for("local", observed_builds: { "owned" => sample })).to eq(4.gigabytes)
+    expect(described_class.reserved_memory_for([ "local", "local-alias" ], observed_builds: { "owned" => sample })).to eq(4.gigabytes)
+    sample[:memory_bytes] = 4.gigabytes
+    expect(described_class.reserved_memory_for("local", observed_builds: { "owned" => sample })).to eq(3.gigabytes)
+    expect(described_class.requested_resources(container_host: "local")[:memory_bytes]).to eq(5.gigabytes)
+  end
+
+  it "retains full reserve for missing, stale, unowned, or invalid samples" do
+    running = create(:review_dependency_build, status: "running", container_id: "owned",
+      receipt: { "ownership_token" => "token" })
+    sample = { build_id: running.id.to_s, ownership_token: "token", memory_bytes: 1.gigabyte }
+    invalid_observations = [ {}, { "stale" => sample },
+      { "owned" => sample.merge(build_id: "other") },
+      { "owned" => sample.merge(ownership_token: "other") },
+      { "owned" => sample.merge(memory_bytes: -1) },
+      { "owned" => sample.merge(memory_bytes: "1") } ]
+
+    invalid_observations.each do |observed_builds|
+      expect(described_class.reserved_memory_for("local", observed_builds:)).to eq(3.gigabytes)
+    end
+    running.update!(receipt: {})
+    expect(described_class.reserved_memory_for("local", observed_builds: { "owned" => sample })).to eq(3.gigabytes)
+  end
+
+  it "keeps queued and cleanup-unverified failed builds fully reserved despite matching samples" do
+    record = create(:review_dependency_build, container_id: "owned", receipt: { "ownership_token" => "token" })
+    observed_builds = { "owned" => { build_id: record.id.to_s, ownership_token: "token", memory_bytes: 1.gigabyte } }
+    expect(described_class.reserved_memory_for("local", observed_builds:)).to eq(3.gigabytes)
+    record.update!(status: "failed")
+    expect(described_class.reserved_memory_for("local", observed_builds:)).to eq(3.gigabytes)
+    expect(described_class.reserved_memory_for("remote", observed_builds:)).to eq(0)
+  end
+
   it "enforces the tenant boundary on ordinary reads" do
     record = create(:review_dependency_build)
     other = create(:account)

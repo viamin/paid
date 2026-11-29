@@ -1085,7 +1085,10 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   Reservation SHALL serialize with normal queue admission and reserve its
   provisioning-rate permit until execution or release. Memory reservations SHALL
   use each receipt's admitted ceiling, with a conservative configured fallback
-  when that value is unavailable. Path dependencies outside
+  when that value is unavailable. Physical headroom SHALL count a verified running
+  build's observed usage toward that ceiling exactly once in both Docker and
+  host-memory limits. Queued or unresolved builds and unverified samples SHALL
+  retain their full reservation. Path dependencies outside
   the hashed vendor tree SHALL be refused. Unknown or
   insufficient physical storage or memory SHALL defer before resource creation.
 - [x] **CONTAINER-RUNTIME-065** — When preparing a review dependency image,

@@ -278,7 +278,8 @@ unavailable; they do not enable a broader global trace or partial baseline.
 
 Entry events do not establish constant-read, passive-data or source-inspection
 dependencies. Existing conservative input policy and always-run guards retain
-their authority. Automatic collection remains disabled until the candidate passes complete reporter-bound shard execution,
+their authority. Automatic collection remains disabled until the candidate passes
+complete reporter-bound shard execution,
 application coverage comparison, shared-setup regression injections and measured
 collection-cost acceptance. Partial native maps can support diagnostics but
 cannot establish complete dependency equivalence. Platform feasibility and small
