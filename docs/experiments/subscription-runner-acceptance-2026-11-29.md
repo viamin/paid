@@ -179,6 +179,23 @@ Rebasing onto the two subsequent CI/test-only main commits left every changed
 Claude runtime and focused test file identical. No test pass is inferred for the
 unrun upstream activity or workflow-configuration tests.
 
+## Hetzner Claude trial queued
+
+At 19:57 UTC, selected-only Claude subscription run **32757** was queued for
+`viamin/paid` issue **#5709**, replacing unclaimed queued run 32551 through the
+normal cancel/trigger interfaces under a row lock. Its explicit host selection is
+`hetzner-trial`; fallback is disabled. The operating control plane is the shared,
+dirty development workspace at base `0025e982f80720193acf3e26982998e8214e9fd6`,
+including the reviewed Claude changes. This is not an immutable deployment test.
+
+Preflight selected an active managed Claude credential and found only Hetzner
+compatible, with no placement errors. Remote mTLS Docker inventory succeeded and
+showed no running containers. Normal admission reported `project_hard_ceiling`;
+local active runs and all capacity limits were preserved. At that check, run 32757 was
+queued, without a container or workflow. Credential selection and successful
+queueing do not prove Claude execution. Managed-auth provenance, remote tool use,
+result capture, and physical cleanup remain pending.
+
 ## Managed Claude execution on Hetzner
 
 Selected-only run **32757** for `viamin/paid` issue **#5709** reached
@@ -206,7 +223,84 @@ output. Before correction, three focused regressions failed. After correction,
 The tested development worktree is based on `e86e28f22aad1aa34431383f526549d5d571b4d7`
 with the named follow-up changes; this is not a production deployment.
 
-The source correction is present in the shared workspace. Agent-worker adoption
-and a fresh managed Claude execution remain pending. A bounded project scheduling
-pause holds new starts while active work drains; it does not interrupt active
-agents and restores its own pause on completion or timeout.
+At the source-install checkpoint, agent-worker adoption and a fresh managed
+Claude execution remained pending. Bounded project scheduling pauses restored
+their own state; no active coding run was interrupted.
+
+## Live managed-auth retest
+
+On 2026-11-29, the shared development workspace remained at base
+`0025e982f80720193acf3e26982998e8214e9fd6` with the named Claude provisioning
+changes from `d83b94c432abe3f9fe6d5f25e3721b8bfca616d7` and host-scoped
+admission changes from `c6d8265bb6a1971f57ecbe1678b1e835ab7dc221`, reconciled
+with the workspace's dependency-build reservations. This is a dirty-workspace
+acceptance run, not an immutable release or production deployment.
+
+After the existing read-only reviews finished, the agent worker exited normally
+and restarted alone. New Ruby PID 3269116 reported ready at **22:05:54 UTC**.
+Web, GoodJob, the polling worker, and asset/tunnel processes retained their PIDs.
+The admission lock was held from 22:05:11 to 22:06:28; its release and restoration
+of the project scheduling pause were verified. No running coding work was killed.
+
+The original issue #5709 had closed. Normal cancel/trigger/retry interfaces instead
+replaced unclaimed source run **32576** with selected-only Claude run **32782** for
+open issue **#5746**, explicitly on `hetzner-trial` without runner fallback. Its
+recorded resource host and Docker container both resolve to Hetzner.
+
+Managed-auth telemetry reports `managed`. Agent UID 1001 owns the Claude directory
+with mode `0700` and the credential file with mode `0600`; no credential contents
+were printed. The provider preflight returned a successful real Claude response
+(`is_error: false`, API duration 1780 ms, positive token usage). The subsequent
+Claude process executed build tools in the remote container. The main response
+finished successfully after 65 turns, with positive token usage and no runner
+switch or API fallback. It produced pushed commit
+`5acb3facdadb8b88afd4063a71c1a78add149914`.
+
+At 22:13 UTC the same project had **three local create-PR reservations plus one
+Hetzner create-PR reservation**, with a configured project limit of **three per
+host** and user limit of four. The normal fresh queue dispatcher admitted these
+runs without increasing either setting. This is live host-isolation evidence;
+background GoodJob code adoption remains a separate rollout step.
+
+Run 32782 failed at 22:26:16 UTC during partial-closeout assessment. The harness
+raised `AuthMismatchError`: this text assessment selected Anthropic's API
+transport, which requires an API key, despite the configured subscription
+credential. This is a transport mismatch, not evidence that the working OAuth
+credential needs reconnecting. The successful coding result is not a full
+workflow pass.
+
+The commit is preserved. No associated pull request was found at the checkpoint;
+the stopped remote container is retained for normal artifact recovery. The
+subscription text-transport correction remains isolated pending review and
+coordinated adoption. Publication, physical removal, and credential
+refresh/rotation acceptance remain unverified.
+
+### Isolated closeout assessment retest
+
+At 23:41 UTC, an isolated operator used harness
+`9d79ae0950238000606b58fcd105ecbd363b3b8e` and the Paid caller changes from
+`5f5c4493cb`. Its private bundle changed only the harness ref from the shared
+workspace's dependency lock. Shared dependency files and workers were not
+changed. The implementation and dependency selection are published on
+`fix/claude-subscription-assessment` at
+`1eafdd9804044e37bc2226f7e00a5cfb9332ed83`; harness review is
+[agent-harness #590](https://github.com/viamin/agent-harness/pull/590).
+
+Normal admission allowed the selected Hetzner host for a 1 CPU, 1 GiB text
+container. The controller used idle scheduling and CPUlimit at 45%, with a
+half-CPU budget including launcher overhead; the physical check retained the
+same 1 CPU and 4 GiB control-plane reserve. The actual assessment had a 120-second
+request budget. It returned a valid assessment of six criteria and two remaining
+gaps. The gaps were retained, not treated as completed work. Synthetic fixed-JSON
+probes were not accepted as evidence of assessment success.
+
+The assessment container `4d24108df8d2` was observed running on Hetzner. After the
+request, an independent exact-ID inspection returned no such object, and the
+remote standalone-text container inventory was empty. The local controller and
+CPUlimit processes also exited. This verifies isolated text execution and
+physical cleanup, not shared-worker adoption or source PR publication.
+
+Run 32782 remains failed and its commit remains unchanged. The public
+source-closure recovery action accepts only `waiting_recovery` runs, so it cannot
+resume this terminal failure. No status, workflow history, or retry counter was
+rewritten. A separately queued local follow-up is not Claude trial evidence.
