@@ -193,8 +193,8 @@ inventory independently from its verified Git tree and pinned scope recipe,
 then compare every shard's declaration with that inventory.
 
 The recipe binds the fork revision, Ruby/tool versions, locked dependencies,
-collector options, shard algorithm, exclusions and conservative prediction
-policy. Each record also binds repository, source SHA, CI run and attempt,
+collector options, the impact CLI, shard algorithm, exclusions and conservative
+prediction policy. Each record also binds repository, source SHA, CI run and attempt,
 collection timestamp, shard count/index, scope and content digest. Candidate
 artifacts from failed, cancelled or incomplete runs remain diagnostic material.
 They cannot replace a trusted baseline.

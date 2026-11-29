@@ -196,5 +196,14 @@
       "status": "not adopted; single sequential slice provides no convincing speedup and does not establish whole-suite dependency safety"
     },
     "interpretation": "Global snapshots dominate the measured collector suboperations; YAML output is negligible. Prefiltering nearly halves detector time but does not address global snapshot cost. Both experiments are private hooks; production source and dependency pin are unchanged. Host contention and boot differences prevent a CI speedup claim."
+  },
+  "cli_recipe_regression": {
+    "reviewed_remote_revision": "da7c000fd032060125ea5fe90cee919491696e61",
+    "environment": "named current helper and test overlays in isolated /tia-paid snapshot; no Rails database boot",
+    "red": "CLI-only committed change left recipe unchanged: 1 example, 1 failure, exit 1",
+    "green": "complete spec/paid/rspec_impact directory: 23 examples, 0 failures, seed 25708, exit 0",
+    "correction": "Include bin/rspec-impact bytes in the immutable recipe inputs",
+    "checks": "RuboCop passed for both changed Ruby files; coherence exit 0 with existing five reverse orphans",
+    "coverage_scope": "Focused contracts only; no combined suite coverage or full hosted CI claim"
   }
 }

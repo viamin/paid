@@ -56,7 +56,7 @@ module Paid
 
     def recipe(root, sha)
       inputs = %w[Gemfile.lock .tool-versions .rspec .github/workflows/ci.yml
-        spec/spec_helper.rb spec/rails_helper.rb bin/rspec-shard scripts/lib/rspec_shards.rb scripts/lib/rspec_impact.rb]
+        spec/spec_helper.rb spec/rails_helper.rb bin/rspec-shard bin/rspec-impact scripts/lib/rspec_shards.rb scripts/lib/rspec_impact.rb]
       inputs += git(root, "ls-tree", "-r", "--name-only", "-z", revision(sha), "--", "scripts/lib/rspec_impact").split("\0")
       inputs.concat([ POLICY_PATH, PUBLISHER ])
       digest = Digest::SHA256.new
