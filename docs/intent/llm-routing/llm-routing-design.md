@@ -167,3 +167,12 @@ credential mode, provenance, retries, and disposable-container cleanup.
 | Validate JSON locally | Subscription runners can perform text assessments | Requiring schema APIs excludes otherwise capable runners |
 | Reserve cleanup from candidate deadline | Prevents setup from receiving a second full execution allocation while retaining bounded removal and orphan-sweep recovery | Give cleanup unbounded time after execution |
 | Explicit failure without ownership | Prevents billing another tenant or silently using host credentials | Global vendor fallback hides incomplete configuration |
+
+### Subscription text transport
+
+Application text calls select the harness CLI text transport for subscription
+runners. API-key runners retain the provider's default text transport. The
+harness owns provider flags, tool isolation, output parsing, and failure handling;
+Paid does not wrap provider CLIs or fall back to API billing. A transport/auth-mode
+mismatch is a configuration error. Credential reconnect guidance is reserved for
+actual authentication failures.

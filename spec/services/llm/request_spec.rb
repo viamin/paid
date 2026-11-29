@@ -37,7 +37,7 @@ RSpec.describe Llm::Request do
       hash_including(account: project.account, runner: runner, timeout: 30, deadline: be_a(Numeric))
     )
     expect(provider).to have_received(:send_message).with(hash_including(prompt: "Assess",
-      mode: :text, tools: :none, dangerous_mode: false,
+      mode: :text, text_transport: :cli, tools: :none, dangerous_mode: false,
       provider_runtime: an_object_having_attributes(unset_env: [ "OPENAI_API_KEY" ])
     ))
     expect(AgentHarness.conductor).not_to have_received(:execute_direct)
