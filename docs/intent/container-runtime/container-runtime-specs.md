@@ -979,3 +979,51 @@
   *Tests:* `spec/services/containers/provision_spec.rb`.
   *Code:* `Containers::Provision#materialize_preparation_file`,
   `#materialize_script`, `#rollback_partial_preparation`, `#cleanup_script`.
+
+## Opt-in prepared review dependencies
+
+Implementation contracts below are covered by
+`spec/services/review_dependency_images/`,
+`spec/models/review_dependency_build_spec.rb`,
+`spec/mcp/tools/manage_review_dependency_image_spec.rb` and the capacity,
+cleanup and Temporal activity regression tests. The real operating pilot
+remains separately unchecked in CONTAINER-RUNTIME-062.
+
+- [x] **CONTAINER-RUNTIME-056** — When a project owner confirms dependency
+  preparation for the Paid pilot, Paid SHALL admit at most one isolated build
+  per project/dependency identity, record its finite limits and terminal receipt,
+  and retain failed/exhausted attempts without automatic renewal. A pre-execution
+  capacity deferral SHALL remain unspent and require a new confirmed request
+  to requeue. Unknown or
+  insufficient physical storage or memory SHALL defer before resource creation.
+- [x] **CONTAINER-RUNTIME-057** — When preparing a review dependency image,
+  Paid SHALL execute public source only inside the admitted local container,
+  without host mounts, provider credentials or a daemon socket, with a maximum
+  of one CPU, 2 GiB RAM, 128 PIDs and 900 seconds. Timeout or failure SHALL
+  terminate owned work and record cleanup; unresolved cleanup SHALL retain
+  capacity and block deletion until reconciled. No incomplete image SHALL be selectable.
+- [x] **CONTAINER-RUNTIME-058** — When registering a prepared review image,
+  Paid SHALL require a successful cleaned-up build and the exact published OCI
+  artifact, retain its project/input/runtime/recipe identity in AgentImage
+  provenance and reject unpublished local IDs as registry manifest digests.
+- [x] **CONTAINER-RUNTIME-059** — When a confirmed PR review explicitly selects
+  a prepared AgentImage, Paid SHALL enforce tenant/project identity and active
+  status, snapshot provenance, use the exact published image through existing
+  provisioning and pool matching, and reject revoked or changed provenance.
+- [x] **CONTAINER-RUNTIME-060** — After cloning a PR selected for a prepared
+  environment, Paid SHALL verify actual image, dependency inputs, Ruby ABI and
+  platform, and a bounded nonroot bundle check before provider execution. A
+  mismatch SHALL stop as unavailable without renewing installation or review
+  authority. A source-only head change SHALL remain reusable when all
+  dependency inputs match, without reusing an old review result.
+- [x] **CONTAINER-RUNTIME-061** — Paid SHALL expose preparation receipts,
+  eligible prepared image identities and selected run capability through
+  project-authorized operator tools; these operations SHALL remain opt-in and
+  SHALL NOT enable automatic review defaults, merge, worker adoption or
+  acceptance mapping approval.
+
+- [ ] **CONTAINER-RUNTIME-062** — Before enabling prepared images for operating
+  reviews, the pilot SHALL retain a successful real build, a fresh nonroot
+  checkout with matching dependencies and actual native/boot test results, the
+  exact published OCI identity and one authorized current-head submitted review.
+  Private diagnostic evidence SHALL remain distinct from operating rollout.

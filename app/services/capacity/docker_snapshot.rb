@@ -499,11 +499,12 @@ module Capacity
     # @spec CONTAINER-RUNTIME-049
     def remaining_memory(system_info:, buckets:)
       used_memory = buckets.values.sum(&:memory_bytes)
-      docker_remaining = [ system_info.fetch("MemTotal", 0).to_i - used_memory, 0 ].max
+      reserved_builds = ReviewDependencyBuild.reserved_memory_for(backend.identifier)
+      docker_remaining = [ system_info.fetch("MemTotal", 0).to_i - used_memory - reserved_builds, 0 ].max
       host_available = system_info["PaidHostMemAvailable"]
       return docker_remaining unless classify_backend_kind(backend) == "local" && host_available
 
-      [ docker_remaining, [ host_available.to_i, 0 ].max ].min
+      [ docker_remaining, [ host_available.to_i - reserved_builds, 0 ].max ].min
     end
 
     def confidence_for(reasons)

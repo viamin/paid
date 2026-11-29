@@ -1,0 +1,84 @@
+# Prepared review dependencies
+
+The opt-in Paid pilot prepares locked Ruby dependencies separately from a PR
+review. Preparation has its own single-attempt identity and resource ceiling;
+the review retains its existing 120-second installation allowance and normal
+review/merge policy. The pilot supports the public `viamin/paid` repository on
+the local development Docker backend at a configured infrastructure rate of zero.
+
+Enable `prepared_review_dependencies` only for an authorized pilot project.
+The flag is off by default. Enabling it does not dispatch a review or select a
+project-wide default image.
+
+## Prepare and inspect
+
+Use `manage_review_dependency_image` with `action: prepare`, the project ID,
+full source revision and `confirmed: true`. Only project administrators may
+prepare or register images. The equivalent operator command is:
+
+```sh
+PROJECT_ID=19 USER_ID=3 ACTION=prepare CONFIRMED=true \
+  SOURCE_REVISION=<full-commit-sha> bin/rails review_dependencies:manage
+```
+
+Preparation records its public input hashes, runtime/base identity, recipe hash,
+limits, actor and terminal receipt. It uses the existing explicit-internet
+network contract for package downloads, without provider credentials or a
+Docker socket inside the build. Native package setup precedes nonroot gem
+installation. Build-only environment overrides do not enter the reusable image.
+
+Inspect receipts using `get_review_dependency_images`, or:
+
+```sh
+PROJECT_ID=19 USER_ID=3 bin/rails review_dependencies:list
+```
+
+| Status | Meaning |
+| --- | --- |
+| `queued` / `running` | Capacity is reserved; an active attempt cannot be duplicated. |
+| `deferred` | Capacity stopped preparation before resource creation; a new confirmed preparation request may requeue this unspent identity. |
+| `failed` | The execution attempt remains spent. Unverified cleanup retains capacity until reconciliation. |
+| `succeeded` | A local artifact exists with verified build-container cleanup; publication and review checks remain separate. |
+
+The ceiling is 900 seconds, one CPU, 2 GiB RAM and 128 PIDs. The initial
+admission requires verified physical storage with at least 8 GiB free and
+sufficient memory. The reserved worker rechecks authoritative VM memory and
+storage before creation. Storage-reserve loss or execution controls terminate
+owned work. No automatic retry increases these limits or resets spent history.
+
+For an expired or failed attempt whose cleanup remains unverified, use the
+confirmed `reconcile` action and build ID. Reconciliation checks the owned
+resource label/token and independently verifies absence. It never builds an
+image or renews an attempt. Successful unpublished artifacts are retained by
+normal disk cleanup until their project records are deliberately removed.
+
+## Publish, register and select
+
+Inspect the successful artifact and its receipt before authorizing registry
+publication through the operator's existing process. A local image ID is not
+an OCI registry manifest digest. Registration requires a published digest
+reference resolving to the exact locally built image and architecture:
+
+```sh
+PROJECT_ID=19 USER_ID=3 ACTION=register CONFIRMED=true BUILD_ID=<build-id> \
+  PUBLISHED_REFERENCE=ghcr.io/viamin/paid-review-dependencies@sha256:<manifest-digest> \
+  bin/rails review_dependencies:manage
+```
+
+The tool returns an `agent_image_id`. For one confirmed PR review, pass it as
+`prepared_review_image_id` to `trigger_agent_run` with the PR's issue ID and
+`goal: review`. The effective-policy notice and ordinary review confirmation
+still apply. Coding, automatic reviews and acceptance recipes do not select
+this image implicitly.
+
+Provisioning checks the current registry status and provenance, selected host,
+architecture and actual image identity. After cloning the actual PR head, Paid
+checks the dependency files, complete vendored input set, runtime/ABI/platform
+and a bounded nonroot `bundle check`. A source-only head change can reuse the
+image when those inputs match; a prior review result cannot be reused for a
+new head. A mismatch stops with an explicit unavailable outcome.
+
+`get_agent_run` reports the selected identity and capability result. An
+available bundle is environment evidence, not evidence that any test ran.
+Record actual native/boot test commands and results independently, then retain
+the authorized current-head review and cleanup evidence before operating rollout.

@@ -1,0 +1,22 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe ReviewDependencyImages::Reconcile do # @spec CONTAINER-RUNTIME-056 CONTAINER-RUNTIME-057
+  let(:record) { create(:review_dependency_build, status: "running", started_at: 20.minutes.ago, container_id: "owned-expired-build") }
+  let(:backend) { Containers::Backends::LocalDocker.new }
+
+  it "releases an expired reservation only after independent absence evidence" do
+    allow(backend).to receive(:get_container).with(record.container_id).and_raise(Docker::Error::NotFoundError.new("gone"))
+    expect(backend).not_to receive(:create_container)
+    described_class.call(build: record, user: record.user, backend: backend)
+    expect(record.reload.status).to eq("failed")
+    expect(record.receipt).to include("cleanup_verified" => true, "failure" => "exhausted_attempt_reconciled")
+  end
+
+  it "does not disturb work still within its admitted deadline" do
+    record.update!(started_at: Time.current)
+    expect(backend).not_to receive(:get_container)
+    expect { described_class.call(build: record, user: record.user, backend: backend) }.to raise_error(ArgumentError, /deadline/)
+  end
+end

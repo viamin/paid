@@ -165,6 +165,10 @@ module Containers
       #   resolve consistently everywhere.
       # @return [Docker::Image, Array<Docker::Image>] the built image, or one
       #   built image per host for backends that build on multiple hosts
+      def commit_container(_container, deadline: nil, **)
+        raise NotImplementedError, "#{self.class} does not support image preparation"
+      end
+
       def build_image(_dockerfile, _opts = {})
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
       end

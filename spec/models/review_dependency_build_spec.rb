@@ -1,0 +1,46 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe ReviewDependencyBuild do # @spec CONTAINER-RUNTIME-056
+  it "retains a queued build's full concurrency and resource reservation" do
+    record = create(:review_dependency_build)
+    expect(described_class.active_count(user_id: record.user_id)).to eq(1)
+    expect(described_class.requested_resources(container_host: record.container_host)).to eq(cpu_quota: 100_000, memory_bytes: 2.gigabytes, disk_bytes: 3.gigabytes)
+    record.update!(status: "failed")
+    expect(described_class.active_count).to eq(0)
+  end
+
+  it "includes a started build in normal provisioning-rate history" do
+    record = create(:review_dependency_build, started_at: 1.minute.ago, status: "failed")
+    window = Capacity::ProvisioningRateWindow.call(account: record.account, project: record.project, window_seconds: 600)
+    expect(window).to include(global_count: 1, account_count: 1, project_count: 1)
+  end
+
+  it "enforces the tenant boundary on ordinary reads" do
+    record = create(:review_dependency_build)
+    other = create(:account)
+    TenantContext.with(other) { expect(described_class.find_by(id: record.id)).to be_nil }
+    TenantContext.with(record.account) { expect(described_class.find(record.id)).to eq(record) }
+  end
+
+  it "retains historical receipts when their actor is deleted" do
+    record = create(:review_dependency_build, status: "failed")
+    create(:user, :owner, account: record.account)
+    record.user.destroy!
+    expect(record.reload.user).to be_nil
+  end
+
+  it "does not delete an owned active preparation while it may execute" do
+    record = create(:review_dependency_build, status: "running")
+    expect(record.destroy).to be(false)
+    expect(record.reload.status).to eq("running")
+  end
+
+  it "keeps capacity reserved until failed work has independent cleanup evidence" do
+    record = create(:review_dependency_build, status: "failed", container_id: "owned", receipt: { "cleanup_verified" => false })
+    expect(described_class.active_count).to eq(1)
+    record.update!(receipt: { "cleanup_verified" => true })
+    expect(described_class.active_count).to eq(0)
+  end
+end

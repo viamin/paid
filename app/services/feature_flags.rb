@@ -29,6 +29,13 @@ class FeatureFlags
 
   # @spec SETTINGS-COPY-001
   DEFINITIONS = {
+    prepared_review_dependencies: Definition.new(
+      name: :prepared_review_dependencies,
+      owner: "container-runtime",
+      intent: "Opt individual Paid PR reviews into prepared locked dependency images.",
+      rollout_plan: "Default-off. Enable only for the authorized Paid pilot after isolated build, selection and cleanup checks.",
+      cleanup_criteria: "Remove after the prepared-image pilot is accepted as a supported default."
+    ),
     operational_supervisor: Definition.new(
       name: :operational_supervisor,
       owner: "operational-supervisor",

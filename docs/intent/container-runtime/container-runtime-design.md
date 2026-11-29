@@ -917,6 +917,9 @@ A successful build and `bundle check` do not claim native tests passed. Mutable
 provenance is copied into the run's audited selection snapshot; alteration or
 revocation before provisioning invalidates selection instead of rewriting that
 snapshot. New dependency inputs produce a new image identity and review choice.
+Actor deletion nullifies the historical user reference without deleting build
+receipts. Deliberate project deletion removes terminal receipts; active or
+unreconciled owned work must finish or be reconciled first.
 A source-only PR update may reuse a matching dependency identity, but its new
 head still requires an ordinary current-head review.
 
@@ -938,7 +941,9 @@ unavailable; it does not silently expand. These are independent preparation
 limits, not additions to a review's idle, retry or spend allowance.
 
 Public inputs and repository installation code run only inside the isolated
-build container. No provider credential, Docker socket or host source mount is
+build container. The confirmed administrator action records the existing
+`explicit_internet` networking intent for public package/source downloads and
+uses its supported Docker network contract, without provider authentication. No provider credential, Docker socket or host source mount is
 passed into it. Only the reviewed input archive is uploaded. Native package
 preparation is separated from nonroot gem installation. A timed-out client must
 terminate the owned build workload, retain its real terminal state, and verify
@@ -946,7 +951,21 @@ owned-container cleanup; killing the client alone is insufficient. Failed or
 incomplete builds publish no selectable image. Retained images contain reusable
 dependencies and provenance, never review credentials or another run's state.
 
-The first implementation supports the measured local Docker backend only.
+The first implementation supports only the measured local Docker backend at a
+configured infrastructure rate of zero. Billed backends refuse preparation until
+build usage participates in infrastructure spend accounting. Builds reserve
+concurrency, CPU, memory and estimated disk through normal admission; only one
+preparation may be active across the pilot. A queued build owns its reservation
+until verified cleanup is recorded, including failed builds whose owned work
+may still exist. Before resource creation, the worker
+rechecks the verified backing store and authoritative local-VM available memory
+against all queued/running reservations; it does not admit its own reservation
+as a second candidate. Unknown physical memory remains a deferral. A capacity
+deferral before resource creation releases the reservation and retains its
+receipt without consuming the native attempt. Only a new confirmed preparation
+request may requeue that deferred identity; failed or exhausted executions are
+never requeued. Build-only Git, Bundler and compiler environment variables are
+passed to execution, not baked into the reusable image.
 Unsupported backends refuse this explicit preparation/selection rather than
 falling back to a different backend or mutable tag. A locally built image ID
 remains diagnostic evidence, not an OCI registry manifest digest. Normal review

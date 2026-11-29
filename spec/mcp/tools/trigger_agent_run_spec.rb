@@ -66,6 +66,30 @@ RSpec.describe Tools::TriggerAgentRun do
       expect(ProcessRunQueueJob).to have_been_enqueued
     end
 
+    # @spec CONTAINER-RUNTIME-059
+    it "retains a registered prepared image for one confirmed PR review" do
+      FeatureFlags.enable!(:prepared_review_dependencies, project: project)
+      dependency_build = create(:review_dependency_build, project: project, user: user, status: "succeeded",
+        receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+      image = create(:agent_image, :arm64, account: account, provenance: { "review_dependencies" => dependency_build.manifest })
+      dependency_build.update!(agent_image: image)
+      pr = create(:issue, :pull_request, project: project)
+
+      result = tool.call(project_id: project.id, issue_id: pr.id, goal: "review", confirmed: true, prepared_review_image_id: image.id)
+
+      snapshot = AgentRun.find(result.fetch(:id)).external_metadata.fetch("review_dependency_image")
+      expect(snapshot).to include("agent_image_id" => image.id, "build_id" => dependency_build.id, "manifest" => dependency_build.manifest)
+      expect(ProcessRunQueueJob).to have_been_enqueued
+    end
+
+    # @spec CONTAINER-RUNTIME-061
+    it "rejects prepared images for coding without creating a run" do
+      expect {
+        tool.call(project_id: project.id, issue_id: issue.id, confirmed: true, prepared_review_image_id: 1)
+      }.to raise_error(ArgumentError, /PR review/)
+      expect(AgentRun.where(project: project)).to be_empty
+    end
+
     # @spec CHAT-TOOL-CONFIRMATION-005
     it "rejects an ordinary issue review before activating it or creating a run" do
       allow(Issues::ActivatePaid).to receive(:call).and_call_original

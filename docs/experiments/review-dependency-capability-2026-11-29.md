@@ -1,7 +1,8 @@
 # Review dependency capability proposal
 
 Status: architectural direction approved by the owner on 2026-11-29 against
-proposal revision c07d05237. The detailed design is pending review; no runtime
+proposal revision c07d05237. The detailed design and consolidated LID progression were approved on
+2026-11-29; no runtime
 selection or review policy changed.
 
 ## Observed problem
@@ -79,9 +80,9 @@ native tools or establish artifact provenance.
 
 The approved direction is reconciled into the HLD and the container-runtime
 LLD. The detailed design reuses `AgentImage`, binds repository-local dependencies
-and separates local image IDs from published OCI identities. Review the LLD's
-proposed 900-second/one-CPU/2-GiB/128-PID preparation ceiling before EARS and
-implementation. Architectural approval does not itself dispatch a review,
+and separates local image IDs from published OCI identities. The approved preparation ceiling is 900 seconds, one CPU, 2 GiB RAM and
+128 PIDs. EARS and implementation proceed together under the owner's
+consolidated phase approval. Architectural approval does not itself dispatch a review,
 restart workers or approve acceptance mappings.
 
 A fresh supported capacity observation at 04:41:40UTC on 2026-11-29 reported

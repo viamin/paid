@@ -11,7 +11,7 @@ module Capacity
         cutoff = now - window_seconds.to_i.seconds
 
         TenantContext.with_system_access do
-          AgentRun.left_outer_joins(:project)
+          runs = AgentRun.left_outer_joins(:project)
             .where(provisioning_started_at: cutoff..)
             .pluck(Arel.sql("projects.account_id"), :project_id, :provisioning_started_at)
             .map do |account_id, project_id, started_at|
@@ -21,6 +21,10 @@ module Capacity
                 started_at: started_at.in_time_zone
               }
             end
+          builds = ReviewDependencyBuild.where(started_at: cutoff..).where("receipt->>'attempt_consumed' IS DISTINCT FROM 'false'").pluck(:account_id, :project_id, :started_at).map do |account_id, project_id, started_at|
+            { account_id: account_id, project_id: project_id, started_at: started_at.in_time_zone }
+          end
+          runs + builds
         end
       end
     end
