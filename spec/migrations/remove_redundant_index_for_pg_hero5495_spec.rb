@@ -11,6 +11,17 @@ RSpec.describe RemoveRedundantIndexForPgHero5495 do
   let(:removed_name) { "idx_on_configuration_experiment_id_54cb3ed654" }
   let(:covering_name) { "index_config_experiment_variants_on_experiment_and_control" }
 
+  # CI prepares the test database from db/schema.rb, which no longer defines
+  # the redundant index, so the pre-migration catalog is recreated here and
+  # dropped afterward to leave the canonical schema in place.
+  around do |example|
+    connection.add_index :configuration_experiment_variants, [ :configuration_experiment_id ],
+      name: removed_name, if_not_exists: true
+    example.run
+  ensure
+    connection.remove_index :configuration_experiment_variants, name: removed_name, if_exists: true
+  end
+
   def indexes
     connection.indexes(:configuration_experiment_variants).to_h { |index| [ index.name, index ] }
   end
@@ -30,7 +41,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5495 do
     expect(connection.select_value("SELECT COUNT(*) FROM configuration_experiment_variants")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
