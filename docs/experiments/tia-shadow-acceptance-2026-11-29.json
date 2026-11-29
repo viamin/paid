@@ -59,7 +59,8 @@
     "secret_scan_and_commit_hooks": "passed",
     "lid_coherence": "exit 0; five existing orphan IDs",
     "publisher_actionlint_shellcheck": "passed",
-    "ci_actionlint_shellcheck": "same eight warnings on base and candidate; no new warnings"
+    "ci_actionlint_shellcheck": "same eight warnings on base and candidate; no new warnings",
+    "workflow_security_scan": "passed with a narrow documented workflow_run exception for the trusted read-only JSON evaluator"
   },
   "remaining_acceptance": [
     "current pinned fork prerequisite reviews and merges",
