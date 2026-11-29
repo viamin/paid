@@ -129,6 +129,12 @@
   *Code:* `RestoreNonrecursiveStrategyTenantPolicies`, strategy reference `fx`
   functions and triggers.
 
+- [x] **POSTGRESQL-PERSISTENCE-015** — The `projects.github_installation_id` foreign key
+  SHALL validate existing references without changing rows or its reference
+  definition. Migration rollback SHALL preserve the validated foreign key.
+  *Tests:* `spec/migrations/validate_projects_github_installation_foreign_key_spec.rb`.
+  *Code:* `ValidateProjectsGithubInstallationForeignKey`.
+
 - [x] **POSTGRESQL-PERSISTENCE-028** — Removing redundant quality-metric run
   and prompt-version prefixes SHALL preserve run/type uniqueness, full prompt
   history including unscored metrics, the partial recent-score index, all other
