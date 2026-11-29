@@ -6,6 +6,22 @@ RSpec.describe ReviewDependencyImages::Reconcile do # @spec CONTAINER-RUNTIME-05
   let(:record) { create(:review_dependency_build, status: "running", started_at: 40.minutes.ago, container_id: "owned-expired-build") }
   let(:backend) { Containers::Backends::LocalDocker.new }
 
+  it "preserves a cleaned-up unspent deferral without querying the daemon" do
+    record.update!(status: "deferred", receipt: record.receipt.merge("cleanup_verified" => true, "attempt_consumed" => false, "failure" => "enqueue_failed"))
+    expect(backend).not_to receive(:get_container)
+    described_class.call(build: record, user: record.user, backend: backend)
+    expect(record.reload.status).to eq("deferred")
+    expect(record.receipt).to include("attempt_consumed" => false, "failure" => "enqueue_failed")
+  end
+
+  it "verifies deferred cleanup without consuming its execution attempt" do
+    record.update!(status: "deferred", receipt: record.receipt.merge("cleanup_verified" => false, "attempt_consumed" => false, "failure" => "capacity_deferred_before_execution"))
+    allow(backend).to receive(:get_container).and_raise(Docker::Error::NotFoundError.new("gone"))
+    described_class.call(build: record, user: record.user, backend: backend)
+    expect(record.reload.status).to eq("deferred")
+    expect(record.receipt).to include("cleanup_verified" => true, "attempt_consumed" => false, "failure" => "capacity_deferred_before_execution")
+  end
+
   it "reconciles against the retained ceiling when the configured ceiling increases" do
     record.update!(started_at: 20.minutes.ago, receipt: record.receipt.deep_merge("limits" => { "timeout_seconds" => 900 }))
     stub_const("ReviewDependencyBuild::TIMEOUT_SECONDS", 1800)

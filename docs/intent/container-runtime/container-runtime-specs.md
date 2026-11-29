@@ -994,7 +994,8 @@ remains separately unchecked in CONTAINER-RUNTIME-062.
   per project/dependency identity, record its finite limits and terminal receipt,
   and retain failed/exhausted attempts without automatic renewal. A pre-execution
   capacity deferral or enqueue failure SHALL remain unspent and require a new confirmed request
-  to requeue. Queue expiry SHALL use the latest confirmed enqueue time, and
+  to requeue. Reconciliation SHALL preserve an unspent deferral's requeue
+  eligibility and original failure reason. Queue expiry SHALL use the latest confirmed enqueue time, and
   prior deferral cleanup SHALL NOT prevent expired reservation reconciliation.
   Reservation SHALL serialize with normal queue admission and reserve its
   provisioning-rate permit until execution or release. Path dependencies outside

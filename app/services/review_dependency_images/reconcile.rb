@@ -9,6 +9,9 @@ module ReviewDependencyImages
       raise ArgumentError, "Build backend changed" unless backend.is_a?(Containers::Backends::LocalDocker) && backend.identifier == build.container_host
 
       build.with_lock do
+        deferred = build.status == "deferred"
+        return build if deferred && build.receipt["cleanup_verified"] == true
+
         queued_at = build.receipt["queued_at"] ? Time.iso8601(build.receipt["queued_at"]) : build.created_at
         timeout = Integer(build.receipt.dig("limits", "timeout_seconds"), exception: false)
         timeout = ReviewDependencyBuild::TIMEOUT_SECONDS unless timeout&.positive?
@@ -29,8 +32,9 @@ module ReviewDependencyImages
             # The daemon independently confirms the owned resource is absent.
           end
         end
-        build.update!(status: "failed", completed_at: Time.current,
-          receipt: build.receipt.merge("cleanup_verified" => true, "failure" => "exhausted_attempt_reconciled", "reconciled_at" => Time.current.utc.iso8601))
+        receipt = build.receipt.merge("cleanup_verified" => true, "reconciled_at" => Time.current.utc.iso8601)
+        receipt["failure"] = "exhausted_attempt_reconciled" unless deferred
+        build.update!(status: deferred ? "deferred" : "failed", completed_at: build.completed_at || Time.current, receipt: receipt)
         build
       end
     end

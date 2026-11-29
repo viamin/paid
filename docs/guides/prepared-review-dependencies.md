@@ -61,6 +61,8 @@ confirmed `reconcile` action and build ID. Reconciliation checks the owned
 resource label/token and independently verifies absence. It never builds an
 image or renews an attempt. Successful unpublished artifacts are retained by
 normal disk cleanup until their project records are deliberately removed.
+Reconciling an unspent deferral preserves its eligibility for confirmed
+preparation and retains the original deferral reason.
 
 ## Publish, register and select
 
