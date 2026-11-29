@@ -19,18 +19,27 @@ RSpec.describe RemoveRedundantIndexForPgHero5451 do
     [ index.columns, index.unique, index.using, index.where, index.orders, index.opclasses, index.comment ]
   end
 
+  # Schema-loaded test databases already applied this migration, so recreate the
+  # pre-migration index first and restore the catalog state the run started from.
+  around do |example|
+    index_preexisted = indexes.key?(removed_name)
+    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless index_preexisted
+    example.run
+  ensure
+    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
+    ActiveRecord::Migration.suppress_messages { migration.migrate(:up) } unless index_preexisted
+  end
+
   # @spec POSTGRESQL-PERSISTENCE-022
   it "removes only the redundant index and recreates its definition on rollback" do
     original = definition(indexes.fetch(removed_name))
     covering = definition(indexes.fetch(covering_name))
     count = connection.select_value("SELECT COUNT(*) FROM agent_run_marketplace_entries")
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:up) }
+    migration.migrate(:up)
     expect(indexes).not_to have_key(removed_name)
     expect(definition(indexes.fetch(covering_name))).to eq(covering)
     expect(connection.select_value("SELECT COUNT(*) FROM agent_run_marketplace_entries")).to eq(count)
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
+    migration.migrate(:down)
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
