@@ -19,6 +19,14 @@ RSpec.describe RemoveRedundantIndexForPgHero5501 do
     [ index.columns, index.unique, index.using, index.where, index.orders, index.opclasses, index.comment ]
   end
 
+  before do
+    connection.add_index :context_intake_responses, :context_intake_session_id, name: removed_name
+  end
+
+  after do
+    connection.remove_index :context_intake_responses, name: removed_name if indexes.key?(removed_name)
+  end
+
   # @spec POSTGRESQL-PERSISTENCE-022
   it "removes only the redundant index and recreates its definition on rollback" do
     original = definition(indexes.fetch(removed_name))
