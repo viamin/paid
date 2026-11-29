@@ -11,7 +11,7 @@ RSpec.describe RspecImpactWorkflow do
   let(:ci) { Psych.safe_load_file(File.join(root, ".github/workflows/ci.yml"), aliases: true) }
   let(:publisher) { Psych.safe_load_file(File.join(root, ".github/workflows/test-impact-baseline.yml"), aliases: true) }
 
-  # @spec TEST-SUITE-031 TEST-SUITE-036
+  # @spec TEST-SUITE-042 TEST-SUITE-036
   it "plans only in existing shard zero and keeps normal full RSpec authoritative" do
     job = ci.fetch("jobs").fetch("test-shards")
     steps = job.fetch("steps")
@@ -26,7 +26,7 @@ RSpec.describe RspecImpactWorkflow do
     expect(ci.fetch("jobs").keys.grep(/impact/)).to be_empty
   end
 
-  # @spec TEST-SUITE-031 TEST-SUITE-036
+  # @spec TEST-SUITE-042 TEST-SUITE-036
   it "retains recovery shard identity and removes the API token from test processes" do
     recovery = ci.fetch("jobs").fetch("shard-recovery")
     run = recovery.fetch("steps").find { |step| step["name"] == "Run recovered shards" }.fetch("run")

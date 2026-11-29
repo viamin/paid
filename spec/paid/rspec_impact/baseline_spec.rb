@@ -107,7 +107,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     client
   end
 
-  # @spec TEST-SUITE-031 TEST-SUITE-034
+  # @spec TEST-SUITE-042 TEST-SUITE-034
   it "invalidates the collection recipe when only the impact CLI changes" do
     previous = recipe
     write("bin/rspec-impact", "# changed export contract\n")
@@ -127,7 +127,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(Paid::RspecImpact.recipe(root, git("rev-parse", "HEAD"))).not_to eq(previous)
   end
 
-  # @spec TEST-SUITE-031 TEST-SUITE-032 TEST-SUITE-033
+  # @spec TEST-SUITE-042 TEST-SUITE-032 TEST-SUITE-033
   it "publishes only complete verified maps and consumes their immutable proof" do
     api = published_client
     manifest, paths = described_class.new(root: root, client: api, policy: policy, policy_sha: sha)

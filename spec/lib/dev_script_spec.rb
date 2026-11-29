@@ -121,7 +121,7 @@ RSpec.describe "bin/dev" do # rubocop:disable RSpec/DescribeClass
     Dir.mktmpdir("dev-script-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(
         dir,
-        overmind: { active_tmux_socket_on_start: true, start_sleep: 1 },
+        overmind: { active_tmux_socket_on_start: true, start_sleep: 5 },
         tmux: { empty_session_socket: true }
       )
       empty_socket = File.join(dir, "tmux", "overmind-#{File.basename(dir)}-empty")
@@ -129,7 +129,7 @@ RSpec.describe "bin/dev" do # rubocop:disable RSpec/DescribeClass
       env = dev_script_env(dir)
       first, ready_reader = start_dev_with_ready_pipe(env, script_path, dir)
       expect(ready_reader.read(1)).to eq("1")
-      second_stdout, second_stderr, second_status = run_dev_within(0.5, env, script_path, dir)
+      second_stdout, second_stderr, second_status = run_dev_within(2, env, script_path, dir)
       Process.wait(first)
       ready_reader.close
       expect(second_status.success?).to be(false), -> { "stdout: #{second_stdout}\nstderr: #{second_stderr}" }

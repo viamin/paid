@@ -91,7 +91,7 @@ RSpec.describe Paid::RspecImpact do
     guard
   end
 
-  # @spec TEST-SUITE-031 TEST-SUITE-034 TEST-SUITE-037 TEST-SUITE-041
+  # @spec TEST-SUITE-042 TEST-SUITE-034 TEST-SUITE-037 TEST-SUITE-041
   it "exports five real reporter-bound shards and catches an injected context-only dependency regression" do
     source = setup_source
     paths = collect_shards(source)

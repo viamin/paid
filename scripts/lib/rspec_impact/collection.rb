@@ -6,7 +6,7 @@ module Paid
   module RspecImpact
     module_function
 
-    # @spec TEST-SUITE-031
+    # @spec TEST-SUITE-042
     def export(root:, index:, report:, output:, context: ENV)
       require "crystalball/ci"
       data = read_json(report)
