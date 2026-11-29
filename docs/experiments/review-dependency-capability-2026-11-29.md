@@ -1,6 +1,8 @@
 # Review dependency capability proposal
 
-Status: proposed; no runtime selection or review policy changed.
+Status: architectural direction approved by the owner on 2026-11-29 against
+proposal revision c07d05237. The detailed design is pending review; no runtime
+selection or review policy changed.
 
 ## Observed problem
 
@@ -75,10 +77,18 @@ native tools or establish artifact provenance.
 4. Submit one authorized current-head review using the supported prepared-image
    path, preserving its actual local-test and publication evidence.
 
-This is a proposal for owner review before changing architecture. After approval,
-walk HLD → container-runtime/review LLD → EARS → failing tests → implementation.
-No prepared-image implementation, new review, operating restart or mapping
-approval is authorized by this document.
+The approved direction is reconciled into the HLD and the container-runtime
+LLD. The detailed design reuses `AgentImage`, binds repository-local dependencies
+and separates local image IDs from published OCI identities. Review the LLD's
+proposed 900-second/one-CPU/2-GiB/128-PID preparation ceiling before EARS and
+implementation. Architectural approval does not itself dispatch a review,
+restart workers or approve acceptance mappings.
+
+A fresh supported capacity observation at 04:41:40UTC on 2026-11-29 reported
+12,684,042,240 bytes of memory budget. The physical backing-storage observation
+was unavailable with `backing_storage_probe_unverified`. This is not a build
+admission or proof of adequate disk space. The detailed design requires that
+missing observation to defer preparation.
 
 ## Related integration work
 

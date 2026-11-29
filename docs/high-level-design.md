@@ -87,6 +87,17 @@ resolved through the same Paid authority and network-policy path as agent
 containers, with Paid-controlled DNS and proxy enforcement rather than guest
 or repository-managed credentials.
 
+Prepared dependency images extend the same isolation boundary to expensive
+review setup. An owner may opt an individual review into a project-bound,
+immutable dependency environment assembled separately from provider execution.
+Reusing verified dependency artifacts reduces repeated setup without sharing a
+writable bundle across runs. Image identity and a successful dependency check
+establish environment capability; only executed tests establish test results.
+The ordinary review, acceptance and merge gates retain their authority. The
+[container runtime design](intent/container-runtime/container-runtime-design.md)
+owns preparation, invalidation and selection; the review-goal design owns
+truthful review outcomes when capability is unavailable.
+
 ## Approach: Human Final Say
 
 Every code change goes through a pull request. By default a human merges each

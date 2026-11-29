@@ -892,6 +892,122 @@ model-backed; without a provider key in the container a run fails loudly
 rather than reporting clean code, which is why the matching pre-commit
 requirement defaults to warn mode.
 
+## Prepared Ruby review dependency images
+
+A prepared image supplies a project's locked Ruby dependencies to an explicitly
+selected review run. The first pilot targets Paid's public repository and one
+reviewed dependency identity. It starts disabled, does not replace the global
+agent image, and does not select environments for coding, automatic reviews or
+acceptance verification. Expanding that scope requires its own intent update.
+
+### Identity and lifecycle
+
+Reuse the tenant-scoped `AgentImage` registry and its active/deprecated/blocked
+lifecycle. Do not create a parallel image catalog. Add a versioned dependency
+manifest to its existing provenance. It binds the project ID and repository,
+source revision, base image content identity, Ruby version/ABI, architecture,
+Gemfile and lockfile hashes, every repository-local dependency input, the build
+recipe hash and the retained terminal build receipt. Repository-local inputs
+include Paid's vendored Ferrum gem. Unsupported external path dependencies are
+an explicit preparation refusal rather than an incomplete identity.
+
+An image's build receipt records the one attempt, assigned limits, actual
+start/end time, terminal exit, immutable artifact identity and cleanup result.
+A successful build and `bundle check` do not claim native tests passed. Mutable
+provenance is copied into the run's audited selection snapshot; alteration or
+revocation before provisioning invalidates selection instead of rewriting that
+snapshot. New dependency inputs produce a new image identity and review choice.
+A source-only PR update may reuse a matching dependency identity, but its new
+head still requires an ordinary current-head review.
+
+### Independent bounded preparation
+
+Preparation is a separately admitted operator action, not an automatic retry
+inside a review. A confirmed project-authorized tool exposes preparation and
+its receipt through the same service as the operator command. Admission uses
+existing capacity/spend policy and the selected backend's measured storage,
+including the 5 GiB backing-store reserve. Unknown or stale capacity defers the
+build. Preparation acquires an exclusive project/dependency claim before any
+resource creation; concurrent requests cannot each spend a build attempt.
+
+The initial proposed ceiling is one CPU, 2 GiB RAM, 128 PIDs and 900 seconds
+wall time for the entire preparation, with no automatic retry. Admission must
+reserve that memory in addition to existing work and preserve the physical
+backing-store reserve throughout preparation. An insufficient ceiling ends as
+unavailable; it does not silently expand. These are independent preparation
+limits, not additions to a review's idle, retry or spend allowance.
+
+Public inputs and repository installation code run only inside the isolated
+build container. No provider credential, Docker socket or host source mount is
+passed into it. Only the reviewed input archive is uploaded. Native package
+preparation is separated from nonroot gem installation. A timed-out client must
+terminate the owned build workload, retain its real terminal state, and verify
+owned-container cleanup; killing the client alone is insufficient. Failed or
+incomplete builds publish no selectable image. Retained images contain reusable
+dependencies and provenance, never review credentials or another run's state.
+
+The first implementation supports the measured local Docker backend only.
+Unsupported backends refuse this explicit preparation/selection rather than
+falling back to a different backend or mutable tag. A locally built image ID
+remains diagnostic evidence, not an OCI registry manifest digest. Normal review
+selection requires the published OCI identity and an active `AgentImage` row;
+registry publication is a separate confirmed action after inspecting the built
+artifact. Diagnostic container tests may use the exact local image ID before
+publication. Multi-host rollout remains outside the pilot.
+
+### Explicit run selection and verification
+
+`trigger_agent_run` accepts an optional prepared-image record ID only for a
+confirmed PR review. Authorization scopes both project and image to the tenant;
+the manifest must additionally name that project/repository. The normal
+confirmation, continuation-policy, source-PR identity and admission checks
+remain mandatory. The tool lists eligible identities and their limitations;
+`get_agent_run` exposes the selected snapshot and capability outcome. Selection
+does not enable a project-wide default or dispatch another review implicitly.
+
+Provisioning uses the selected exact image through the existing image option
+and backend path. Pool acquisition must match that image, never the base image.
+Reconnection retains the actual provisioned image identity. A revoked identity,
+wrong host/architecture or absent image ends with an actionable unavailable
+outcome before provider execution, with no build-on-demand retry.
+
+After cloning the actual PR head and before repository validation commands,
+Paid compares all dependency input hashes and the actual runtime ABI/platform
+with the snapshot. It verifies the image's real content identity and runs a
+bounded `bundle check` inside that fresh nonroot container. Any mismatch or
+failed check prevents use as a prepared environment; it does not silently
+substitute another bundle, install again or claim local test coverage. The
+existing review policy governs whether an honest limited review is possible.
+The review's single visible 120-second preparation allowance is unchanged.
+Each review writes only into its own container/workspace, never a shared
+writable dependency cache.
+
+### Decisions and alternatives
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Reuse `AgentImage` and existing provisioning | Separate dependency image registry and scheduler | Preserve tenant/lifecycle auditing and avoid competing placement paths |
+| Explicit per-review selection | Project-wide automatic selection | Bound the pilot and make identity choice inspectable before execution |
+| Immutable dependency image with isolated writes | Shared writable bundle cache | Prevent one review from altering another review's dependency state |
+| Separately admitted finite build | Longer/repeated review installation | Keep review limits and account for preparation as real work |
+| Verify inputs after actual checkout | Trust the PR's earlier cached head | Detect head races and repository-local dependency changes |
+
+### Design probe and verification plan
+
+The decisive pilot is the exact dependency identity used by PR #5899, followed
+by a fresh nonroot checkout, `bundle check`, native worker lifecycle/boot tests
+and one separately authorized current-head review. Record the actual revision,
+image, platform, commands, limits, terminal results and cleanup in the
+available devcontainer; no production environment is implied.
+
+Before enabling selection, test a source-only head change, changed Gemfile or
+vendored input, other-project/account image, revocation between confirmation
+and provisioning, pool image mismatch, reconnect, missing image/tools, wrong
+ABI/platform, silent setup, terminal failure, timeout, cleanup failure and
+concurrent/exhausted preparation. A cleanup failure leaves the attempt failed
+and prevents selection even if an image was partially produced. Historical
+reviews and canonical acceptance attempt histories remain intact.
+
 ## References
 
 - `app/services/containers/provision.rb`
