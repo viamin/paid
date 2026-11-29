@@ -1,0 +1,139 @@
+{
+  "implementation_revision": "30bf4f65b6d5a838cc609a81bebaee51e869c31f",
+  "environment": {
+    "kind": "isolated Docker environment in the operating devcontainer",
+    "cpu_limit": 2,
+    "memory_limit_gib": 3,
+    "existing_database": "paid_tia_shadow_d58",
+    "schema_reset": false,
+    "new_native_build": false,
+    "operating_worker_restart": false,
+    "production_deployment": false
+  },
+  "probe_source": {
+    "base_revision": "6122125294435d456f48db0bda5b7eb5f61bfed1",
+    "kind": "named working-tree overlays; not a commit-bound full-shard acceptance run",
+    "patch_sha256": "d0134cdfbab36866b04239c1fae36c4fd1c33aff8c055ebd8a8159764245d763"
+  },
+  "failing_first": {
+    "startup_contract_examples": 8,
+    "startup_contract_failures": 2,
+    "recipe_regression_examples": 1,
+    "recipe_regression_failures": 1
+  },
+  "focused_verification": {
+    "seed": 24680,
+    "baseline_collection_startup_examples": 38,
+    "baseline_collection_startup_failures": 0,
+    "additional_policy_workflow_provider_startup_examples": 22,
+    "additional_failures": 0,
+    "overlapping_startup_examples": 8,
+    "lint": "passed",
+    "coherence": "exit 0; five existing orphan IDs"
+  },
+  "matched_probe": {
+    "seed": 40147,
+    "execution_order": [
+      "uncollected",
+      "preloaded_native",
+      "legacy_native"
+    ],
+    "examples_per_leg": 227,
+    "same_ids_and_outcomes": true,
+    "reporter_bound_raw_rows_per_collected_leg": 227,
+    "rspec_seconds": {
+      "control": 4.998072913,
+      "native": 15.539270796,
+      "legacy": 25.292408778
+    },
+    "process_receipts": {
+      "control": {
+        "status": 0,
+        "wall_seconds": 15.676533489022404
+      },
+      "native": {
+        "status": 0,
+        "wall_seconds": 31.739493171015056
+      },
+      "legacy": {
+        "status": 0,
+        "wall_seconds": 40.351831294974545
+      }
+    },
+    "profiles": {
+      "native": {
+        "measurements": {
+          "peek_result": {
+            "calls": 575,
+            "seconds": 8.58115683644428
+          },
+          "yaml_dump": {
+            "calls": 4,
+            "seconds": 0.026406474004033953
+          },
+          "execution_detector": {
+            "calls": 348,
+            "seconds": 3.088956139225047
+          }
+        },
+        "first_snapshot": {
+          "total_files": 3670,
+          "project_files": 452
+        },
+        "instrumented_wall_seconds": 19.461812290013768,
+        "source_base": "612212529",
+        "candidate": "framework_preload_working_tree",
+        "collector": "CoverageStrategy"
+      },
+      "legacy": {
+        "measurements": {
+          "peek_result": {
+            "calls": 575,
+            "seconds": 13.676856496866094
+          },
+          "yaml_dump": {
+            "calls": 4,
+            "seconds": 0.06546243000775576
+          },
+          "execution_detector": {
+            "calls": 348,
+            "seconds": 5.573930777987698
+          }
+        },
+        "first_snapshot": {
+          "total_files": 4589,
+          "project_files": 426
+        },
+        "instrumented_wall_seconds": 32.588490842987085,
+        "source_base": "612212529",
+        "candidate": "framework_preload_working_tree",
+        "collector": "CoverageStrategy"
+      }
+    }
+  },
+  "map_difference": {
+    "per_example": {
+      "spec/models/tenant_setting_spec.rb[1:14:1]": [
+        "app/models/account_membership.rb"
+      ]
+    },
+    "per_file": {
+      "spec/models/tenant_setting_spec.rb": [
+        "app/models/account_membership.rb"
+      ]
+    },
+    "extra_preloaded_dependencies": {},
+    "prior_line_counter_evidence": "The same source files at 0219442e67e918bc55a421688a12ef7a2a43ce19 showed class declarations and method headers executing, with permission_level and at_least? body counts both zero. These four source files are unchanged at implementation_revision. This explains the observed class-load-timing difference; it is not a complete map-safety proof."
+  },
+  "remaining_acceptance": [
+    "clean-revision complete native-collected shard and matched control",
+    "full application coverage and dependency comparison",
+    "current-head hosted verification and ordinary Paid review",
+    "complete main collection and trusted baseline publication",
+    "representative campaign and measured whole-CI savings"
+  ],
+  "baseline_published": false,
+  "selective_execution_enabled": false,
+  "executed_ci_savings_seconds": null,
+  "limitations": "Sequential warmed devcontainer checks with other host workloads active. Timing includes profiling overhead. The focused improvement does not establish full-shard or whole-CI savings. The rejected project-line tracing strategy remains unadopted."
+}
