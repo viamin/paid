@@ -13,13 +13,13 @@ module Paid
       module_function
 
       # @spec TEST-SUITE-035
-      def constant_defining?(root:, revisions:, paths:)
-        paths.select { |path| path.end_with?(".rb") }.any? do |path|
-          revisions.any? do |sha|
-            source = bounded_source(root, sha, path)
-            source && declares_constant?(source)
-          end
+      def fallback_reason(root:, revisions:, paths:)
+        paths.select { |path| path.end_with?(".rb") }.each do |path|
+          syntax = revisions.map { |sha| parse(bounded_source(root, sha, path)) }
+          return "constant_defining_ruby_input" if syntax.compact.any? { |node| declares_constant?(node) }
+          return "ruby_binding_changed" if syntax.map { |node| binding_signature(node) }.uniq.size > 1
         end
+        nil
       end
 
       def bounded_source(root, sha, path)
@@ -33,11 +33,37 @@ module Paid
         RspecImpact.git(root, "show", "#{sha}:#{path}")
       end
 
-      def declares_constant?(source)
+      def binding_signature(syntax)
+        signature = []
+        nodes = syntax ? [ [ syntax, [], false ] ] : []
+        until nodes.empty?
+          node, namespace, in_method = nodes.pop
+          if %i[class_node module_node singleton_class_node].include?(node.type)
+            name = node.type == :singleton_class_node ? node.expression.slice : node.constant_path.slice
+            namespace += [ [ node.type, name ] ]
+            signature << [ namespace, node.type == :class_node ? node.superclass&.slice : nil ]
+          elsif node.type == :def_node
+            signature << [ namespace, :method, node.name, node.receiver&.slice, node.parameters&.slice ]
+            in_method = true
+          elsif node.type == :call_node && namespace.any? && !in_method
+            signature << [ namespace, :class_body_call, node.slice ]
+          end
+          node.compact_child_nodes.reverse_each { |child| nodes << [ child, namespace, in_method ] }
+        end
+        signature
+      end
+
+      def parse(source)
+        return unless source
+
         require "prism"
         parsed = Prism.parse(source)
         RspecImpact.check(parsed.success?, "unparsed_ruby")
-        nodes = [ parsed.value ]
+        parsed.value
+      end
+
+      def declares_constant?(syntax)
+        nodes = [ syntax ]
         until nodes.empty?
           node = nodes.pop
           return true if ASSIGNMENTS.include?(node.type)

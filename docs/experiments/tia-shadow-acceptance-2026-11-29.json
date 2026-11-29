@@ -237,5 +237,31 @@
       "extra_dependency_occurrences": 2,
       "scope": "Committed implementation loaded from separate immutable fork library archive; Paid source/dependency pin unchanged. Sequential short workload only, not whole-shard acceptance."
     }
+  },
+  "ruby_binding_regression": {
+    "source_before_correction": "20e39899d",
+    "fork_revision": "8fec1fab2f42b19dfe1ec7143ef63696ee00c8a6",
+    "probe": {
+      "raw_prediction_status": "selected",
+      "raw_selected": [
+        "spec/a_spec.rb"
+      ],
+      "captured_dependencies": {
+        "spec/a_spec.rb[1:1]": [
+          "app/child.rb"
+        ],
+        "spec/b_spec.rb[1:1]": [
+          "app/parents.rb"
+        ]
+      },
+      "selected_passed": true,
+      "full_passed": false,
+      "full_detected_regression": true,
+      "corrected_fallback_reason": "ruby_binding_changed"
+    },
+    "red": "Four planner cases failed before the guard: superclass, module name, namespace move and removed class.",
+    "green": "26 baseline contracts passed, seed25708, including an added inherited override, a changed mixin and an ordinary method-body edit remaining eligible.",
+    "environment": "Separate isolated pure-Ruby helper snapshot in paid-tia-crystalball-dev, fork spec_helper; no operating or acceptance database access.",
+    "limitations": "Does not establish safety for arbitrary dynamic Ruby binding or a complete source-inspection audit. No selective execution is enabled."
   }
 }

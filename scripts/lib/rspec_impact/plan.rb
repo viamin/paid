@@ -37,7 +37,8 @@ module Paid
           @raw = prediction.transform_keys(&:to_s)
           return fallback("conservative_input", @raw) if @policy.conservative?(prediction.fetch(:changed_paths))
           return fallback(prediction.fetch(:reasons).first || "prediction_unavailable", @raw) unless prediction.fetch(:status) == "selected"
-          return fallback("constant_defining_ruby_input", @raw) if RubyInputs.constant_defining?(root: @root, revisions: [ @baseline_sha, @candidate ], paths: prediction.fetch(:changed_paths))
+          ruby_reason = RubyInputs.fallback_reason(root: @root, revisions: [ @baseline_sha, @candidate ], paths: prediction.fetch(:changed_paths))
+          return fallback(ruby_reason, @raw) if ruby_reason
 
           @raw.merge("spec_files" => (prediction.fetch(:spec_files) + @policy.always_run(@scope)).uniq.sort,
             "scope" => @scope, "manifest" => manifest, "raw_prediction" => @raw)

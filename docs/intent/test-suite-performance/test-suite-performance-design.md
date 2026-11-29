@@ -300,7 +300,11 @@ specs; an incomplete inventory remains a rollout blocker. Constant assignments
 can change a test without executing the defining file during that example.
 Inspect bounded, committed Ruby sources at both revisions with Prism; changes to
 files containing explicit constant assignments use full fallback, including
-removed assignments. Invalid syntax or sources over 1 MiB also fall back. This
+removed assignments. Changes to class/module declaration identity, nesting or
+superclass, method identities or class-body calls also retain full scope: inherited behavior can change without
+executing the subclass file. Compare declaration shapes at both revisions while
+keeping method-only edits eligible. Invalid syntax or sources over 1 MiB also
+fall back. This
 per-file rule may retain full scope for an unrelated method edit in the same
 file; the raw proposal remains visible for measurement. The policy retains
 script/CLI tests plus known cross-file guards for MCP tenant access, LLM routing,

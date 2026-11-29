@@ -194,6 +194,48 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
   end
 
+  [
+    [ "superclass", "class Child < Parent; end\n", "class Child < Other; end\n" ],
+    [ "module name", "module Original; end\n", "module Replacement; end\n" ],
+    [ "namespace", "module First; class Child; end; end; module Second; end\n", "module First; end; module Second; class Child; end; end\n" ],
+    [ "removed class", "class Child; end\n", "# removed class\n" ],
+    [ "new override", "class Child < Parent; end\n", "class Child < Parent; def self.value = 2; end\n" ],
+    [ "mixin", "class Child; include First; end\n", "class Child; include Second; end\n" ]
+  ].each do |change, before_source, after_source|
+    # @spec TEST-SUITE-035
+    it "retains full scope when class bindings change: #{change}" do
+      write("app/a.rb", before_source)
+      git("add", "--", "app/a.rb")
+      git("commit", "-qm", "binding baseline")
+      fixture_state[:sha] = git("rev-parse", "HEAD")
+      api = published_client
+      write("app/a.rb", after_source)
+      git("add", "--", "app/a.rb")
+      git("commit", "-qm", "binding change")
+
+      plan = Paid::RspecImpact::Plan.new(root: root, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "ruby_binding_changed" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+  end
+
+  # @spec TEST-SUITE-035
+  it "keeps method-only class edits eligible for prediction" do
+    write("app/a.rb", "class Child < Parent; def value = 1; end\n")
+    git("add", "--", "app/a.rb")
+    git("commit", "-qm", "class baseline")
+    fixture_state[:sha] = git("rev-parse", "HEAD")
+    api = published_client
+    write("app/a.rb", "class Child < Parent; def value = 2; end\n")
+    git("add", "--", "app/a.rb")
+    git("commit", "-qm", "method-only change")
+
+    plan = Paid::RspecImpact::Plan.new(root: root, client: api, candidate: git("rev-parse", "HEAD")).call
+
+    expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
+  end
+
   # @spec TEST-SUITE-035
   it "falls back when a mapped Ruby source cannot be safely parsed within the input budget" do
     api = published_client
@@ -215,7 +257,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     git("commit", "-qm", "literal Ruby paths")
 
     paths.each do |path|
-      expect(Paid::RspecImpact::RubyInputs.constant_defining?(root: root, revisions: [ git("rev-parse", "HEAD") ], paths: [ path ])).to be(true), path
+      expect(Paid::RspecImpact::RubyInputs.fallback_reason(root: root, revisions: [ git("rev-parse", "HEAD") ], paths: [ path ])).to eq("constant_defining_ruby_input"), path
     end
   end
 
