@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "tmpdir"
+require_relative "../rspec_impact"
 require_relative "github"
 
 module Paid
@@ -31,7 +32,7 @@ module Paid
       def publish(sha:, directory:, publisher:)
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         RspecImpact.check(%w[id run_attempt].all? { |key| publisher[key].is_a?(Integer) && publisher[key].positive? }, "invalid_publisher")
-        RspecImpact.check(@policy.enabled? && ENV["RSPEC_IMPACT_DISABLED"] != "1", "disabled")
+        RspecImpact.check(@policy.enabled? && !RspecImpact.disabled?, "disabled")
         RspecImpact.check(@policy_sha == sha, "evaluator_revision_mismatch")
         RspecImpact.check(@client.head(@branch) == sha, "main_moved")
         proof = verification(sha)

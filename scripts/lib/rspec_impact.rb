@@ -41,6 +41,8 @@ module Paid
       value
     end
 
+    def disabled? = ENV["PAID_TIA_DISABLED"] == "true" || ENV["RSPEC_IMPACT_DISABLED"] == "1"
+
     def git(root, *arguments)
       output, _error, status = Open3.capture3("git", "-C", root, *arguments)
       check(status.success?, "history_unavailable")

@@ -146,7 +146,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
   # @spec TEST-SUITE-038
   it "honors the kill switch before reading provider evidence" do
     allow(ENV).to receive(:[]).and_call_original
-    allow(ENV).to receive(:[]).with("RSPEC_IMPACT_DISABLED").and_return("1")
+    allow(ENV).to receive(:[]).with("PAID_TIA_DISABLED").and_return("true")
     expect(client).not_to receive(:repository)
     plan = Paid::RspecImpact::Plan.new(root: root, client: client, candidate: sha).call
     expect(plan).to include("status" => "fallback", "reasons" => [ "disabled" ], "spec_files" => scope.sort,

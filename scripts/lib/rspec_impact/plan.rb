@@ -13,7 +13,7 @@ module Paid
       def call
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         @scope = RspecImpact.inventory(@root, @candidate)
-        return fallback("disabled") if ENV["RSPEC_IMPACT_DISABLED"] == "1"
+        return fallback("disabled") if RspecImpact.disabled?
 
         branch = @client.repository.fetch("default_branch")
         @policy_sha = RspecImpact.revision(@client.head(branch))

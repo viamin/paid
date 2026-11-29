@@ -92,4 +92,17 @@ RSpec.describe Paid::RspecImpact do
     expect(status).not_to be_success
     expect(output).to include("regression", "1 example, 1 failure")
   end
+
+  # @spec TEST-SUITE-038
+  it "does not collect when the documented kill switch is enabled" do
+    source = setup_source
+    scope = Paid::RspecShards.select(root: root, count: 5, index: 0)
+    report = File.join(directory, "report.json")
+    output, status = Open3.capture2e({ "GITHUB_SHA" => source, "PAID_TIA_DISABLED" => "true", "RSPEC_IMPACT_COLLECT" => "true",
+      "RSPEC_SHARD_INDEX" => "0", "PROBE_COVERAGE" => File.join(directory, "coverage") }, RbConfig.ruby, "-S", "rspec", "-I", "spec",
+      "--require", hook, "--format", "json", "--out", report, *scope, chdir: root)
+
+    expect(status).to be_success, output
+    expect(File).not_to exist(File.join(root, "tmp/rspec-impact-raw-0.yml"))
+  end
 end

@@ -14,7 +14,7 @@ module Paid
       sha = revision(context.fetch("GITHUB_SHA"))
       check(git(root, "rev-parse", "HEAD").strip == sha, "source_mismatch")
       policy = Policy.new(read_json(File.join(root, POLICY_PATH)))
-      check(policy.enabled? && ENV["RSPEC_IMPACT_DISABLED"] != "1", "disabled")
+      check(policy.enabled? && !disabled?, "disabled")
       scope = inventory(root, sha)
       files = RspecShards.select(root: root, count: SHARDS, index: index)
       collection = { source_sha: sha, recipe: recipe(root, sha), collection_id: "#{context.fetch('GITHUB_RUN_ID')}:#{context.fetch('GITHUB_RUN_ATTEMPT')}",

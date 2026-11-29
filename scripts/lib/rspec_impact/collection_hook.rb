@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 # The existing runner loads this after spec_helper has started SimpleCov.
-if ENV["RSPEC_IMPACT_COLLECT"] == "true" && ENV["RSPEC_IMPACT_DISABLED"] != "1"
-  require_relative "../rspec_impact"
+require_relative "../rspec_impact" if ENV["RSPEC_IMPACT_COLLECT"] == "true"
+
+if ENV["RSPEC_IMPACT_COLLECT"] == "true" && !Paid::RspecImpact.disabled?
   begin
     policy = Paid::RspecImpact::Policy.new(Paid::RspecImpact.read_json(Paid::RspecImpact::POLICY_PATH))
     if policy.enabled? && defined?(Coverage) && Coverage.running?
