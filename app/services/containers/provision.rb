@@ -336,6 +336,7 @@ module Containers
     # because SignalException inherits from Exception, not StandardError.
     #
     # @return [Result] Result object with success/failure status
+    # @spec SUBSCRIPTION-RUNNER-AUTH-016
     def provision
       agent_run&.execution_ingress_policy&.validate_supported!
       log_system("container.provision.start", image: options[:image], backend: backend_identifier)
@@ -2528,6 +2529,7 @@ module Containers
       dirs = [
         options[:workspace_mount],
         "/home/agent/.cache",
+        "/home/agent/.claude",
         "/home/agent/.gemini",
         "/home/agent/.cursor-agent",
         "/home/agent/.kilocode",
@@ -2558,6 +2560,7 @@ module Containers
     def fix_ownership_individually!
       fix_workspace_ownership!
       fix_cache_tmpfs_ownership!
+      fix_tmpfs_ownership!(".claude")
       fix_codex_tmpfs_ownership!
       fix_gemini_tmpfs_ownership!
       fix_cursor_tmpfs_ownership!
@@ -2807,8 +2810,11 @@ module Containers
 
     def write_container_file(path, content)
       encoded = Base64.strict_encode64(content)
-      cmd = "echo #{Shellwords.escape(encoded)} | base64 -d > #{Shellwords.escape(path)}"
-      backend.exec_in_container(container, [ "sh", "-lc", cmd ], user: "agent")
+      cmd = "umask 077; echo #{Shellwords.escape(encoded)} | base64 -d > #{Shellwords.escape(path)}"
+      result = backend.exec_in_container(container, [ "sh", "-lc", cmd ], user: "agent")
+      raise ProvisionError, "Failed to write container file" unless result&.last == 0
+
+      result
     end
 
     def prepare_heartbeat_dir!

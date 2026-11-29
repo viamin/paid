@@ -43,6 +43,11 @@ parks the existing run for bounded recovery without executing unlocked.
 After execution starts, harvest is attempted before lease release even when
 execution raises. A failed execution can still produce a credential rotation.
 
+Provisioning initializes the private Claude config tmpfs for the non-root agent.
+Native credential writes use private file permissions and must succeed before
+materialization success is recorded; a failed or indeterminate write stops
+provisioning without exposing credential content.
+
 Provisioning records managed-versus-host-forwarded auth telemetry and preserves
 the legacy host-path fallback when managed rollout is disabled or when no
 managed credential exists.

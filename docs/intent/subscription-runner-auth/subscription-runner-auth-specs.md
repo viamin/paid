@@ -218,3 +218,11 @@
   deadline under its row lock before capturing credentials.
   *Tests:* `spec/services/claude_login_sessions/interactive_login_spec.rb`.
   *Code:* `ClaudeLoginSessions::InteractiveLogin`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-016** — When provisioning Claude native
+  credentials, Paid SHALL make the private config tmpfs writable by the non-root
+  agent, create credential files with private permissions, and reject failed or
+  indeterminate writes before recording materialization success. Error messages
+  SHALL NOT include credential contents or raw command output.
+  *Tests:* `spec/services/containers/provision_spec.rb`.
+  *Code:* `Containers::Provision`.

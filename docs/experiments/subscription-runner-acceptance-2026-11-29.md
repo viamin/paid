@@ -178,3 +178,35 @@ The 171-example check ran on `1bb342b7ab1cf17e7758bc5555a52d1ea336692c`.
 Rebasing onto the two subsequent CI/test-only main commits left every changed
 Claude runtime and focused test file identical. No test pass is inferred for the
 unrun upstream activity or workflow-configuration tests.
+
+## Managed Claude execution on Hetzner
+
+Selected-only run **32757** for `viamin/paid` issue **#5709** reached
+`hetzner-trial` after normal project capacity became available. It materialized
+only the managed Claude credential. The CLI returned `Not logged in` with zero
+API duration; no successful model execution is claimed. The normal workflow
+removed its container, confirmed independently by Docker's missing-container
+response.
+
+A network-disabled, credential-free remote probe reproduced a private config
+tmpfs owned by root with mode `0700`; agent UID 1001 could not write. Provisioning
+omitted this directory from both ownership setup paths. Managed writes also
+ignored the Docker exit status and could report success without saving the file.
+An ownership correction using trusted root initialization made the directory
+writable by the agent while its effective capabilities stayed zero. Probe
+containers were removed. The first probe lacked root directory-traversal
+capability and could not apply the correction; it is not counted as a positive
+fix check.
+
+Provisioning now includes Claude in batched and fallback ownership setup,
+requires a known successful file-write exit status, and creates new credential
+files under `umask 077`. Errors expose neither credential contents nor raw command
+output. Before correction, three focused regressions failed. After correction,
+**387 provisioning examples passed**, including failed and indeterminate writes.
+The tested development worktree is based on `e86e28f22aad1aa34431383f526549d5d571b4d7`
+with the named follow-up changes; this is not a production deployment.
+
+The source correction is present in the shared workspace. Agent-worker adoption
+and a fresh managed Claude execution remain pending. A bounded project scheduling
+pause holds new starts while active work drains; it does not interrupt active
+agents and restores its own pause on completion or timeout.

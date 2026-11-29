@@ -1106,7 +1106,7 @@ RSpec.describe Containers::Provision do
         expect(agent_run).to receive(:log!).with("system", "container.network.ready",
           metadata: hash_including(network: NetworkPolicy::NETWORK_NAME)).ordered
         expect(agent_run).to receive(:log!).with("system", "container.ownership_batch_fixed",
-          metadata: hash_including(dirs_count: 13)).ordered
+          metadata: hash_including(dirs_count: 14)).ordered
         expect(agent_run).to receive(:log!).with("system", "container.codex_config_seeded",
           metadata: hash_including(auth_source: "api_key_proxy")).ordered
         expect(agent_run).to receive(:log!).with("system", "container.firewall.applied",
@@ -1143,6 +1143,7 @@ RSpec.describe Containers::Provision do
         )
       end
 
+      # @spec SUBSCRIPTION-RUNNER-AUTH-016
       it "batches all ownership fixes into a single exec call" do
         service.provision
 
@@ -1150,6 +1151,7 @@ RSpec.describe Containers::Provision do
           [ "/bin/sh", "-ec", satisfy { |script|
             script.include?("chown -R agent:agent") &&
               script.include?("/home/agent/.cache") &&
+              script.include?("chown -R agent:agent /home/agent/.claude") &&
               script.include?("/home/agent/.gemini") &&
               script.include?("/home/agent/.cursor-agent") &&
               script.include?("/home/agent/.config/omp") &&
@@ -1173,6 +1175,10 @@ RSpec.describe Containers::Provision do
         expect(service).to receive(:fix_ownership_individually!).and_call_original
 
         service.provision
+
+        expect(mock_container).to have_received(:exec).with(
+          [ "chown", "-R", "agent:agent", "/home/agent/.claude" ], user: "root"
+        )
       end
 
       # @spec CONTAINER-RUNTIME-059
@@ -6095,6 +6101,22 @@ RSpec.describe Containers::Provision do
         expect(service).not_to have_received(:refresh_claude_credentials_if_near_expiry!)
         expect(service).not_to have_received(:seed_host_credentials!)
         expect(service).not_to have_received(:seed_local_credentials!)
+      end
+
+      [ 2, nil ].each do |exit_status|
+        # @spec SUBSCRIPTION-RUNNER-AUTH-016
+        it "rejects native credential write status #{exit_status.inspect} without recording materialization success" do
+        create(:runner_credential, account: project.account, created_by: project.created_by,
+          runner_key: "claude", auth_kind: "oauth_token",
+          token: file_fixture("claude_credentials_expired.json").read)
+        backend = instance_double(Containers::Backends::Base)
+        allow(backend).to receive(:exec_in_container).and_return([ [], [ "Permission denied" ], exit_status ])
+        provisioner = described_class.new(agent_run: agent_run, backend: backend)
+
+        expect { provisioner.send(:seed_claude_credentials!) }
+          .to raise_error(Containers::Provision::ProvisionError, "Failed to write container file")
+        expect(RunnerAuthAttempt.where(agent_run_id: agent_run.id, result: "materialized")).to be_empty
+        end
       end
 
       it "materializes expired but refreshable managed native credentials into the container" do
