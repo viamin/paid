@@ -139,6 +139,8 @@ module Llm
       raise
     rescue AgentHarness::TimeoutError
       raise assessment_failure("timeout")
+    rescue AgentHarness::AuthMismatchError
+      raise assessment_failure("configuration_error")
     rescue AgentHarness::AuthenticationError
       raise assessment_failure("authentication_unavailable")
     rescue AgentHarness::ConfigurationError
@@ -374,7 +376,7 @@ module Llm
       when "authentication_unavailable"
         "Partial closeout assessment could not authenticate with the configured runner. Reconnect its credential and retry."
       when "configuration_error"
-        "Partial closeout assessment could not use an eligible configured runner. Update runner configuration and retry."
+        "Partial closeout assessment could not use an eligible configured runner. Update its runtime or configuration and retry."
       when "unsuccessful_response"
         "partial closeout assessment failed: transport returned an unsuccessful response. Retry after runner recovery."
       when "timeout"
