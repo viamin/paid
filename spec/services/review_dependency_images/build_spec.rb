@@ -10,7 +10,7 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-056 CO
   let(:image) { instance_double(Docker::Image, id: "sha256:#{'a' * 64}") }
 
   before do
-    FeatureFlags.enable!(:prepared_review_dependencies, project: project)
+    FeatureFlags.enable!(:prepared_review_dependency_builds, project: project)
     allow(backend).to receive_messages(
       system_info: { "MemTotal" => 32.gigabytes, "NCPU" => 8, "PaidHostMemAvailable" => 16.gigabytes },
       list_containers: [], get_network: instance_double(Docker::Network), create_container: container, start_container: nil,
@@ -37,9 +37,9 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-056 CO
     described_class.call(build: record, backend: backend)
     expect(record.reload.status).to eq("succeeded"), record.receipt.inspect
     expect(record.receipt).to include("cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => image.id, "network_enforcement" => "public_http_https_only")
-    expect(backend).to have_received(:create_container).with(hash_including("Image" => record.base_image, "HostConfig" => hash_including("Memory" => 2.gigabytes, "CpuQuota" => 100_000, "PidsLimit" => 128, "Sysctls" => { "net.ipv6.conf.all.disable_ipv6" => "1" })), deadline: a_value <= 900)
+    expect(backend).to have_received(:create_container).with(hash_including("Image" => record.base_image, "HostConfig" => hash_including("Memory" => 2.gigabytes, "CpuQuota" => 100_000, "PidsLimit" => 128, "Sysctls" => { "net.ipv6.conf.all.disable_ipv6" => "1" })), deadline: a_value <= ReviewDependencyBuild::TIMEOUT_SECONDS)
     expect(backend).to have_received(:delete_container).with(container, force: true, deadline: 10)
-    expect(backend).to have_received(:exec_in_container).with(container, anything, hash_including(user: "1001:1001", wait: a_value > 60, "Env" => array_including("BUNDLE_PATH=/opt/paid-review-dependencies/bundle"), deadline: a_value <= 900))
+    expect(backend).to have_received(:exec_in_container).with(container, anything, hash_including(user: "1001:1001", wait: a_value > 60, "Env" => array_including("BUNDLE_PATH=/opt/paid-review-dependencies/bundle"), deadline: a_value <= ReviewDependencyBuild::TIMEOUT_SECONDS))
   end
 
   it "retains failure and never commits after a nonzero install result" do

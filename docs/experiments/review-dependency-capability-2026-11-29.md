@@ -196,10 +196,13 @@ and 74,097,221,632 bytes free on the verified Docker backing store. The operatin
 local infrastructure rate is zero. Admission must recheck these observations
 before a new build; this snapshot grants no execution authority.
 
-The proposed resource revision is 1,800 seconds for preparation and a
+The approved resource revision is 1,800 seconds for preparation and a
 1,830-second job backstop, retaining one CPU, 2 GiB RAM, 128 PIDs, the output
-ceiling and network isolation. It requires owner approval before application or
-execution. A new identity binds the revised limits; no failed row is reset.
+ceiling and network isolation. The owner explicitly approved one new build for
+`dcd0a05737b327730c2ef571e0a0a991bfdb0efa`, subject to fresh admission. A new
+identity binds the revised limits; no failed row is reset. Reconciliation uses
+each retained receipt's original ceiling, so the increase does not extend spent
+900-second attempts.
 
 The next usable artifact must be built for operating project 19 through its
 normal preparation record, rather than importing private project 2's diagnostic

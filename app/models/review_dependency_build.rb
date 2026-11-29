@@ -2,7 +2,7 @@
 
 class ReviewDependencyBuild < ApplicationRecord
   MEMORY_BYTES = 2.gigabytes
-  TIMEOUT_SECONDS = 900
+  TIMEOUT_SECONDS = 1800
   LIMITS = { "memory_bytes" => MEMORY_BYTES, "cpu_quota" => 100_000, "pids" => 128, "timeout_seconds" => TIMEOUT_SECONDS }.freeze
   STATUSES = %w[queued running deferred succeeded failed].freeze
 

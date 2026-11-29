@@ -6,9 +6,11 @@ the review retains its existing 120-second installation allowance and normal
 review/merge policy. The pilot supports the public `viamin/paid` repository on
 the local development Docker backend at a configured infrastructure rate of zero.
 
-Enable `prepared_review_dependencies` only for an authorized pilot project.
-The flag is off by default. Enabling it does not dispatch a review or select a
-project-wide default image.
+Enable `prepared_review_dependency_builds` for the authorized preparation project.
+Keep `prepared_review_dependencies` disabled until the build, cleanup, fresh
+nonroot native/boot tests and published OCI identity pass preflight. Both flags
+are off by default. Preparation and registration do not enable review selection
+or select a project-wide default image.
 
 ## Prepare and inspect
 
@@ -46,7 +48,7 @@ PROJECT_ID=19 USER_ID=3 bin/rails review_dependencies:list
 | `failed` | The execution attempt remains spent. Unverified cleanup retains capacity until reconciliation. |
 | `succeeded` | A local artifact exists with verified build-container cleanup; publication and review checks remain separate. |
 
-The ceiling is 900 seconds, one CPU, 2 GiB RAM and 128 PIDs. The initial
+The ceiling is 1800 seconds, one CPU, 2 GiB RAM and 128 PIDs. The initial
 admission requires verified physical storage with at least 8 GiB free and
 sufficient memory. The reserved worker rechecks authoritative VM memory and
 storage before creation. Storage-reserve loss or execution controls terminate
@@ -73,7 +75,8 @@ PROJECT_ID=19 USER_ID=3 ACTION=register CONFIRMED=true BUILD_ID=<build-id> \
   bin/rails review_dependencies:manage
 ```
 
-The tool returns an `agent_image_id`. For one confirmed PR review, pass it as
+The tool returns an `agent_image_id`. After recording preflight evidence, enable
+`prepared_review_dependencies` for the authorized pilot project. For one confirmed PR review, pass it as
 `prepared_review_image_id` to `trigger_agent_run` with the PR's issue ID and
 `goal: review`. The effective-policy notice and ordinary review confirmation
 still apply. Coding, automatic reviews and acceptance recipes do not select

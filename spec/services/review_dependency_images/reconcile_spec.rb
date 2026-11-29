@@ -3,8 +3,16 @@
 require "rails_helper"
 
 RSpec.describe ReviewDependencyImages::Reconcile do # @spec CONTAINER-RUNTIME-056 CONTAINER-RUNTIME-057
-  let(:record) { create(:review_dependency_build, status: "running", started_at: 20.minutes.ago, container_id: "owned-expired-build") }
+  let(:record) { create(:review_dependency_build, status: "running", started_at: 40.minutes.ago, container_id: "owned-expired-build") }
   let(:backend) { Containers::Backends::LocalDocker.new }
+
+  it "reconciles against the retained ceiling when the configured ceiling increases" do
+    record.update!(started_at: 20.minutes.ago, receipt: record.receipt.deep_merge("limits" => { "timeout_seconds" => 900 }))
+    stub_const("ReviewDependencyBuild::TIMEOUT_SECONDS", 1800)
+    allow(backend).to receive(:get_container).and_raise(Docker::Error::NotFoundError.new("gone"))
+    described_class.call(build: record, user: record.user, backend: backend)
+    expect(record.reload.status).to eq("failed")
+  end
 
   it "releases an expired reservation only after independent absence evidence" do
     allow(backend).to receive(:get_container).with(record.container_id).and_raise(Docker::Error::NotFoundError.new("gone"))
@@ -29,7 +37,7 @@ RSpec.describe ReviewDependencyImages::Reconcile do # @spec CONTAINER-RUNTIME-05
 
   it "releases an expired queued reservation even when a prior deferral verified cleanup" do
     record.update!(status: "queued", created_at: 1.day.ago, started_at: nil, container_id: nil,
-      receipt: { "queued_at" => 20.minutes.ago.utc.iso8601(6), "cleanup_verified" => true, "attempt_consumed" => false })
+      receipt: { "queued_at" => 40.minutes.ago.utc.iso8601(6), "cleanup_verified" => true, "attempt_consumed" => false })
     described_class.call(build: record, user: record.user, backend: backend)
     expect(record.reload.status).to eq("failed")
   end

@@ -5,7 +5,7 @@ module ReviewDependencyImages
   class Register
     def self.call(build:, user:, reference:, backend: Containers.backend)
       raise Pundit::NotAuthorizedError unless ProjectPolicy.new(user, build.project).update?
-      raise ArgumentError, "Prepared dependency pilot is disabled" unless FeatureFlags.enabled?(:prepared_review_dependencies, project: build.project)
+      raise ArgumentError, "Prepared dependency preparation is disabled" unless FeatureFlags.enabled?(:prepared_review_dependency_builds, project: build.project)
       raise ArgumentError, "Published OCI digest reference required" unless reference.match?(%r{\A([a-z0-9.-]+(?::[0-9]+)?)/([a-z0-9_./-]+)@(sha256:[0-9a-f]{64})\z})
 
       registry, repository, digest = reference.match(%r{\A([^/]+)/(.+)@(sha256:[0-9a-f]{64})\z}).captures

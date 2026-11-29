@@ -7,7 +7,7 @@ module ReviewDependencyImages
 
     def self.call(project:, user:, revision:, backend: Containers.backend, input_client: nil)
       raise Pundit::NotAuthorizedError unless ProjectPolicy.new(user, project).update?
-      raise ArgumentError, "Prepared review dependency pilot is disabled" unless FeatureFlags.enabled?(:prepared_review_dependencies, project: project)
+      raise ArgumentError, "Prepared review dependency preparation is disabled" unless FeatureFlags.enabled?(:prepared_review_dependency_builds, project: project)
       raise ArgumentError, "Only the local Docker backend is supported" unless backend.is_a?(Containers::Backends::LocalDocker)
 
       raise ArgumentError, "Prepared dependency pilot is development-only" if Rails.env.production?

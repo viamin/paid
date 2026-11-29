@@ -11,7 +11,7 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-056
   let(:revision) { "a" * 40 }
 
   before do
-    FeatureFlags.enable!(:prepared_review_dependencies, project: project)
+    FeatureFlags.enable!(:prepared_review_dependency_builds, project: project)
     allow(project).to receive(:client).and_return(client)
     allow(client).to receive(:file_content).with("viamin/paid", path: "Gemfile", ref: revision).and_return("source 'https://rubygems.org'")
     allow(client).to receive(:file_content).with("viamin/paid", path: "Gemfile.lock", ref: revision).and_return("locked")
@@ -39,9 +39,16 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-056
   end
 
   it "refuses a disabled pilot before fetching source" do
-    FeatureFlags.disable!(:prepared_review_dependencies, project: project)
+    FeatureFlags.disable!(:prepared_review_dependency_builds, project: project)
     expect { described_class.call(project: project, user: owner, revision: revision, backend: backend) }.to raise_error(ArgumentError, /disabled/)
     expect(backend).not_to have_received(:get_image)
+  end
+
+  it "prepares without enabling review selection" do # @spec CONTAINER-RUNTIME-063
+    expect(FeatureFlags.enabled?(:prepared_review_dependencies, project: project)).to be(false)
+    result = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+    expect(result.status).to eq("queued")
+    expect(FeatureFlags.enabled?(:prepared_review_dependencies, project: project)).to be(false)
   end
 
   it "honors project execution controls before source or image IO" do

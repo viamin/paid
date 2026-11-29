@@ -900,6 +900,15 @@ reviewed dependency identity. It starts disabled, does not replace the global
 agent image, and does not select environments for coding, automatic reviews or
 acceptance verification. Expanding that scope requires its own intent update.
 
+Preparation/registration and review selection have separate default-off guards.
+`prepared_review_dependency_builds` authorizes confirmed finite preparation for
+the named project; it does not permit selecting the result for a review.
+`prepared_review_dependencies` permits explicit review selection only after
+successful build, cleanup, fresh native/boot checks and exact publication.
+One authorized current-head pilot review completes the rollout evidence before
+broader use. The operating project owns its real build record; private diagnostic
+records from another project/database are not imported as operating successes.
+
 ### Identity and lifecycle
 
 Reuse the tenant-scoped `AgentImage` registry and its active/deprecated/blocked
@@ -946,7 +955,7 @@ including the 5 GiB backing-store reserve. Unknown or stale capacity defers the
 build. Preparation acquires an exclusive project/dependency claim before any
 resource creation; concurrent requests cannot each spend a build attempt.
 
-The initial proposed ceiling is one CPU, 2 GiB RAM, 128 PIDs and 900 seconds
+The owner-approved ceiling is one CPU, 2 GiB RAM, 128 PIDs and 1,800 seconds
 wall time for the entire preparation, with no automatic retry. Admission must
 reserve that memory in addition to existing work and preserve the physical
 backing-store reserve throughout preparation. An insufficient ceiling ends as

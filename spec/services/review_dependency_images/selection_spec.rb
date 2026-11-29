@@ -13,8 +13,15 @@ RSpec.describe ReviewDependencyImages::Selection do # @spec CONTAINER-RUNTIME-05
   end
 
   it "snapshots the exact active image and source identity" do
+    expect(FeatureFlags.enabled?(:prepared_review_dependency_builds, project: project)).to be(false)
     snapshot = described_class.for_review(project: project, image_id: image.id)
     expect(snapshot).to include("image" => image.digest_reference, "manifest" => dependency_build.manifest, "host" => "local")
+  end
+
+  it "does not authorize selection when only preparation is enabled" do # @spec CONTAINER-RUNTIME-063
+    FeatureFlags.enable!(:prepared_review_dependency_builds, project: project)
+    FeatureFlags.disable!(:prepared_review_dependencies, project: project)
+    expect { described_class.for_review(project: project, image_id: image.id) }.to raise_error(ArgumentError, /disabled/)
   end
 
   it "refuses an image registered for another project in the same account" do

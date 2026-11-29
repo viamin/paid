@@ -10,7 +10,10 @@ module ReviewDependencyImages
 
       build.with_lock do
         queued_at = build.receipt["queued_at"] ? Time.iso8601(build.receipt["queued_at"]) : build.created_at
-        raise ArgumentError, "Preparation is still within its deadline" if (build.status == "queued" && queued_at > ReviewDependencyBuild::TIMEOUT_SECONDS.seconds.ago) || (build.status == "running" && build.started_at && build.started_at > ReviewDependencyBuild::TIMEOUT_SECONDS.seconds.ago)
+        timeout = Integer(build.receipt.dig("limits", "timeout_seconds"), exception: false)
+        timeout = ReviewDependencyBuild::TIMEOUT_SECONDS unless timeout&.positive?
+        cutoff = timeout.seconds.ago
+        raise ArgumentError, "Preparation is still within its deadline" if (build.status == "queued" && queued_at > cutoff) || (build.status == "running" && build.started_at && build.started_at > cutoff)
         return build if build.status == "succeeded" || (build.status == "failed" && build.receipt["cleanup_verified"] == true)
 
         identifier = build.container_id.presence || build.receipt["container_name"].presence

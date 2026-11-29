@@ -8,7 +8,7 @@ RSpec.describe ReviewDependencyImages::Register do # @spec CONTAINER-RUNTIME-058
   let(:reference) { "ghcr.io/viamin/paid-review-dependencies@sha256:#{'b' * 64}" }
 
   before do
-    FeatureFlags.enable!(:prepared_review_dependencies, project: record.project)
+    FeatureFlags.enable!(:prepared_review_dependency_builds, project: record.project)
     allow(backend).to receive(:get_image).with(reference).and_return(instance_double(Docker::Image, id: record.receipt["local_image_id"], info: { "RepoDigests" => [ reference ], "Architecture" => "arm64" }))
   end
 
@@ -16,6 +16,7 @@ RSpec.describe ReviewDependencyImages::Register do # @spec CONTAINER-RUNTIME-058
     image = described_class.call(build: record, user: record.user, reference: reference, backend: backend)
     expect(image.provenance).to include("review_dependencies" => record.manifest, "review_dependency_build_id" => record.id)
     expect(record.reload.agent_image).to eq(image)
+    expect(FeatureFlags.enabled?(:prepared_review_dependencies, project: record.project)).to be(false)
     expect { described_class.call(build: record, user: record.user, reference: reference, backend: backend) }.not_to change(AgentImage, :count)
   end
 

@@ -80,7 +80,7 @@ module ReviewDependencyImages
         raise ArgumentError, "Build backend changed" unless @backend.is_a?(Containers::Backends::LocalDocker) && @backend.identifier == @build.container_host
         raise ArgumentError, "Recipe changed; this attempt cannot run" unless @build.manifest.fetch("recipe") == self.class.recipe_digest
         raise Pundit::NotAuthorizedError unless ProjectPolicy.new(@build.user, @build.project).update?
-        raise ArgumentError, "Pilot disabled" unless FeatureFlags.enabled?(:prepared_review_dependencies, project: @build.project)
+        raise ArgumentError, "Preparation disabled" unless FeatureFlags.enabled?(:prepared_review_dependency_builds, project: @build.project)
 
         Prepare.ensure_capacity!(project: @build.project, user: @build.user, backend: @backend, already_admitted: true)
         @network = NetworkPolicy.contract_for_policy(ExecutionRunners::NetworkingPolicy.explicit_internet)
