@@ -140,6 +140,12 @@ The versioned function preserves filters, overflow fallback, timestamp and
 history-management behavior; rollback restores v05 without rewriting stored
 history (POSTGRESQL-PERSISTENCE-046).
 
+Quality metrics retain unique run/type and full prompt-history compound
+indexes, including unscored metrics excluded from the partial recent-score
+index. A concurrent migration removes only the redundant run and prompt-version
+prefixes; concurrent rollback restores both. Other indexes, score data, foreign
+keys and tenant policies remain intact.
+
 ## Deferred Work
 
 Scale-triggered follow-ups identified in the RDR remain deferred: partitioning
