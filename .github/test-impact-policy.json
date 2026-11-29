@@ -1,0 +1,16 @@
+{
+  "mode": "shadow",
+  "max_age_seconds": 604800,
+  "required_workflows": {
+    ".github/workflows/ci.yml": ["test"],
+    ".github/workflows/system_tests.yml": ["system"]
+  },
+  "always_run": [
+    "spec/config/**/*_spec.rb",
+    "spec/paid/**/*_spec.rb",
+    "spec/db/**/*_spec.rb",
+    "spec/migrations/**/*_spec.rb",
+    "spec/lib/**/*_spec.rb"
+  ],
+  "source_inspection_audit_complete": false
+}

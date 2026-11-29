@@ -304,6 +304,9 @@ jobs:
 
   # @spec TEST-SUITE-003
   test-shards:
+    permissions:
+      contents: read
+      actions: read
     name: test-shard (${{ matrix.shard }})
     if: >-
       github.event_name != 'pull_request'
@@ -346,6 +349,8 @@ jobs:
       BUNDLE_FROZEN: "true"
       RSPEC_SHARD_INDEX: ${{ matrix.shard }}
       RSPEC_SHARD_COUNT: "5"
+      RSPEC_IMPACT_COLLECT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || 'false' }}
+      RSPEC_IMPACT_DISABLED: ${{ vars.PAID_TIA_DISABLED == 'true' && '1' || '0' }}
       RAILS_ENV: test
       SECRET_KEY_BASE: test-secret-key-base
       RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
@@ -607,6 +612,17 @@ jobs:
         run: |
           curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-connrefused "$QDRANT_URL/healthz"
 
+      - name: Plan test impact shadow
+        if: matrix.shard == 0
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEPENDENCY_SETUP_MAX_ATTEMPTS: "1"
+          DEPENDENCY_SETUP_TIMEOUT: "90s"
+        run: bin/retry-with-process-group bin/rspec-impact plan tmp/rspec-impact-plan.json
+
       - name: Run tests
         # System specs run in a separate workflow (.github/workflows/system_tests.yml)
         # because they need Chromium and built JS/CSS assets.
@@ -615,6 +631,14 @@ jobs:
           bin/rspec-shard
           --format progress --format json
           --out tmp/rspec-shard-${{ matrix.shard }}.json
+
+      - name: Export main test impact map
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          DEPENDENCY_SETUP_MAX_ATTEMPTS: "1"
+          DEPENDENCY_SETUP_TIMEOUT: "90s"
+        run: bin/retry-with-process-group bin/rspec-impact export tmp/rspec-impact-map-${{ matrix.shard }}.json
 
       # @spec TEST-SUITE-006
       - name: Run query performance benchmarks
@@ -629,6 +653,9 @@ jobs:
           path: |
             coverage/.resultset.json
             tmp/rspec-shard-${{ matrix.shard }}.json
+            tmp/rspec-impact-map-${{ matrix.shard }}.json
+            tmp/rspec-impact-collection-${{ matrix.shard }}.json
+            tmp/rspec-impact-plan.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -700,6 +727,9 @@ jobs:
   # `!cancelled()` to keep a superseded run from starting this expensive job.
   # @spec TEST-SUITE-018 @spec TEST-SUITE-025
   shard-recovery:
+    permissions:
+      contents: read
+      actions: read
     name: Recover dropped test shards
     needs: shard-status
     if: >-
@@ -733,6 +763,8 @@ jobs:
       BUNDLE_FROZEN: "true"
       RECOVERABLE: ${{ needs.shard-status.outputs.recoverable }}
       RSPEC_SHARD_COUNT: "5"
+      RSPEC_IMPACT_COLLECT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || 'false' }}
+      RSPEC_IMPACT_DISABLED: ${{ vars.PAID_TIA_DISABLED == 'true' && '1' || '0' }}
       RAILS_ENV: test
       SECRET_KEY_BASE: test-secret-key-base
       RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
@@ -993,17 +1025,33 @@ jobs:
         # keeps exactly one shard identity in its own report, then stage the
         # per-leg artifact layout the matrix job uploads.
         # @spec TEST-SUITE-018
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           for index in $RECOVERABLE; do
             export RSPEC_SHARD_INDEX="$index"
             rm -f coverage/.resultset.json
-            bin/rspec-shard --format progress --format json --out "tmp/rspec-shard-$index.json"
+            if [ "$index" = "0" ]; then
+              DEPENDENCY_SETUP_MAX_ATTEMPTS=1 DEPENDENCY_SETUP_TIMEOUT=90s bin/retry-with-process-group bin/rspec-impact plan tmp/rspec-impact-plan.json || true
+            fi
+            env -u GH_TOKEN bin/rspec-shard --format progress --format json --out "tmp/rspec-shard-$index.json"
+            if [ "${RSPEC_IMPACT_COLLECT:-false}" = "true" ]; then
+              DEPENDENCY_SETUP_MAX_ATTEMPTS=1 DEPENDENCY_SETUP_TIMEOUT=90s bin/retry-with-process-group bin/rspec-impact export "tmp/rspec-impact-map-$index.json" || true
+            fi
             mkdir -p "tmp/recovered/rspec-shard-$index/coverage" "tmp/recovered/rspec-shard-$index/tmp"
             mv coverage/.resultset.json "tmp/recovered/rspec-shard-$index/coverage/.resultset.json"
             mv "tmp/rspec-shard-$index.json" "tmp/recovered/rspec-shard-$index/tmp/rspec-shard-$index.json"
+            for diagnostic in "tmp/rspec-impact-map-$index.json" "tmp/rspec-impact-collection-$index.json"; do
+              if [ -f "$diagnostic" ]; then mv "$diagnostic" "tmp/recovered/rspec-shard-$index/tmp/"; fi
+            done
+            if [ "$index" = "0" ] && [ -f tmp/rspec-impact-plan.json ]; then
+              mv tmp/rspec-impact-plan.json "tmp/recovered/rspec-shard-$index/tmp/"
+            fi
             # Shard 0 also owns the query-performance slice.
             if [ "$index" = "0" ]; then
-              COVERAGE=false bin/rspec spec/performance
+              env -u GH_TOKEN COVERAGE=false bin/rspec spec/performance
             fi
           done
 
@@ -1015,6 +1063,7 @@ jobs:
           path: |
             tmp/recovered/rspec-shard-0/coverage/.resultset.json
             tmp/recovered/rspec-shard-0/tmp/rspec-shard-0.json
+            tmp/recovered/rspec-shard-0/tmp/rspec-impact-*.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1027,6 +1076,7 @@ jobs:
           path: |
             tmp/recovered/rspec-shard-1/coverage/.resultset.json
             tmp/recovered/rspec-shard-1/tmp/rspec-shard-1.json
+            tmp/recovered/rspec-shard-1/tmp/rspec-impact-*.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1039,6 +1089,7 @@ jobs:
           path: |
             tmp/recovered/rspec-shard-2/coverage/.resultset.json
             tmp/recovered/rspec-shard-2/tmp/rspec-shard-2.json
+            tmp/recovered/rspec-shard-2/tmp/rspec-impact-*.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1051,6 +1102,7 @@ jobs:
           path: |
             tmp/recovered/rspec-shard-3/coverage/.resultset.json
             tmp/recovered/rspec-shard-3/tmp/rspec-shard-3.json
+            tmp/recovered/rspec-shard-3/tmp/rspec-impact-*.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1063,6 +1115,7 @@ jobs:
           path: |
             tmp/recovered/rspec-shard-4/coverage/.resultset.json
             tmp/recovered/rspec-shard-4/tmp/rspec-shard-4.json
+            tmp/recovered/rspec-shard-4/tmp/rspec-impact-*.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1111,11 +1164,13 @@ jobs:
           exit 1
 
       - name: Checkout code
+        if: always() && !cancelled()
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
       - name: Set up Ruby
+        if: always() && !cancelled()
         id: setup_ruby
         continue-on-error: true
         uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
@@ -1124,21 +1179,36 @@ jobs:
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
-        if: steps.setup_ruby.outcome == 'failure'
+        if: always() && !cancelled() && steps.setup_ruby.outcome == 'failure'
         uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
         with:
           ruby-version: .tool-versions
           bundler-cache: false
 
       - name: Install Ruby dependencies after cache failure
-        if: steps.setup_ruby.outcome == 'failure'
+        if: always() && !cancelled() && steps.setup_ruby.outcome == 'failure'
         run: bundle install --jobs 4 --retry 3
 
       - name: Download all shard reports
+        if: always() && !cancelled()
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v4
         with:
           pattern: rspec-shard-*
           path: tmp/rspec-shards
+
+      - name: Compare test impact shadow with full results
+        if: always() && !cancelled()
+        continue-on-error: true
+        run: bin/rspec-impact report tmp/rspec-impact-report.json
+
+      - name: Upload test impact shadow report
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rspec-impact-shadow-report
+          path: tmp/rspec-impact-report.json
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Check combined coverage
         run: bin/rspec-coverage tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json

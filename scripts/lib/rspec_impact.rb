@@ -1,0 +1,121 @@
+# frozen_string_literal: true
+
+require "json"
+require "digest"
+require "fileutils"
+require "open3"
+require "pathname"
+require "time"
+require_relative "rspec_shards"
+
+module Paid
+  module RspecImpact
+    LIMIT = 64 * 1024 * 1024
+    POLICY_PATH = ".github/test-impact-policy.json"
+    PUBLISHER = ".github/workflows/test-impact-baseline.yml"
+    SHARDS = 5
+    class Unavailable < StandardError; end
+
+    module_function
+
+    def check(condition, reason)
+      raise Unavailable, reason unless condition
+    end
+
+    def read_json(path)
+      check(File.file?(path) && !File.symlink?(path) && File.size(path).between?(1, LIMIT), "invalid_json_file")
+      JSON.parse(File.binread(path, LIMIT + 1))
+    end
+
+    def write_json(path, value)
+      FileUtils.mkdir_p(File.dirname(path))
+      temporary = "#{path}.#{Process.pid}.tmp"
+      File.write(temporary, JSON.pretty_generate(value) + "\n")
+      File.rename(temporary, path)
+    ensure
+      FileUtils.rm_f(temporary) if temporary
+    end
+
+    def revision(value)
+      check(value.is_a?(String) && value.match?(/\A[0-9a-f]{40}\z/), "invalid_revision")
+      value
+    end
+
+    def git(root, *arguments)
+      output, _error, status = Open3.capture3("git", "-C", root, *arguments)
+      check(status.success?, "history_unavailable")
+      output
+    end
+
+    def inventory(root, sha)
+      git(root, "ls-tree", "-r", "--name-only", "-z", revision(sha), "--", "spec/")
+        .split("\0").select { |path| RspecShards.eligible?(path) }.sort
+    end
+
+    def recipe(root, sha)
+      inputs = %w[Gemfile.lock .tool-versions .rspec .github/workflows/ci.yml
+        spec/spec_helper.rb spec/rails_helper.rb bin/rspec-shard scripts/lib/rspec_shards.rb scripts/lib/rspec_impact.rb]
+      inputs += git(root, "ls-tree", "-r", "--name-only", "-z", revision(sha), "--", "scripts/lib/rspec_impact").split("\0")
+      inputs.concat([ POLICY_PATH, PUBLISHER ])
+      digest = Digest::SHA256.new
+      inputs.sort.each { |path| digest << path << "\0" << git(root, "show", "#{sha}:#{path}") << "\0" }
+      digest.hexdigest
+    end
+
+    # @spec TEST-SUITE-037
+    def report(plan, reports, expected_count: SHARDS)
+      examples = reports.flat_map { |data| data.fetch("examples") }
+      complete = reports.size == expected_count && reports.all? do |data|
+        summary = data.fetch("summary")
+        rows = data.fetch("examples")
+        summary["example_count"] == rows.size && summary["failure_count"] == rows.count { |row| row["status"] == "failed" } &&
+          summary["errors_outside_of_examples_count"] == 0
+      end
+      failures = examples.select { |example| example.fetch("status") == "failed" }
+        .map { |example| example.fetch("file_path").delete_prefix("./") }.uniq.sort
+      misses = failures - plan.fetch("spec_files")
+      plan.merge("failure_evidence" => complete ? "observed" : "unknown",
+        "observed_failing_files" => failures,
+        "missed_failing_file_fraction" => complete && failures.any? ? misses.size.fdiv(failures.size) : nil,
+        "missed_failing_files" => misses,
+        "full_rspec_seconds" => reports.sum { |data| data.fetch("summary").fetch("duration") },
+        "full_verification_required" => true)
+    end
+
+    class Policy
+      attr_reader :data
+
+      def initialize(data)
+        @data = data
+        RspecImpact.check(data.is_a?(Hash) && %w[shadow disabled].include?(data["mode"]), "invalid_policy")
+        age = data["max_age_seconds"]
+        workflows = data["required_workflows"]
+        RspecImpact.check(age.is_a?(Integer) && age.between?(1, 604_800), "invalid_policy")
+        RspecImpact.check(workflows.is_a?(Hash) && !workflows.empty? && workflows.all? do |path, jobs|
+          path.match?(%r{\A\.github/workflows/[a-zA-Z0-9_-]+\.ya?ml\z}) && jobs.is_a?(Array) && !jobs.empty? && jobs.all? { |job| job.is_a?(String) && !job.empty? }
+        end, "invalid_policy")
+        RspecImpact.check(workflows.fetch(".github/workflows/ci.yml", []).include?("test") &&
+          workflows.fetch(".github/workflows/system_tests.yml", []).include?("system"), "invalid_policy")
+        RspecImpact.check(data["always_run"].is_a?(Array) && data["always_run"].all? { |path| path.is_a?(String) && path.start_with?("spec/") && !path.include?("..") }, "invalid_policy")
+      end
+
+      def enabled? = data.fetch("mode") == "shadow"
+      def full_verification_required? = true
+      def age = data.fetch("max_age_seconds")
+      def workflows = data.fetch("required_workflows")
+
+      # @spec TEST-SUITE-035
+      def conservative?(paths)
+        paths.any? do |path|
+          !(RspecShards.eligible?(path) || (path.end_with?(".rb") && path.start_with?("app/", "lib/")))
+        end
+      end
+
+      def always_run(scope)
+        scope.select { |path| data.fetch("always_run").any? { |pattern| File.fnmatch?(pattern, path, File::FNM_PATHNAME) } }
+      end
+    end
+  end
+end
+
+require_relative "rspec_impact/verification"
