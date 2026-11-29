@@ -1,4 +1,14 @@
 GIT
+  remote: https://github.com/viamin/agent-harness.git
+  revision: bae4f87b55b277791288c14ef96ea30293a238b8
+  ref: bae4f87b55b277791288c14ef96ea30293a238b8
+  specs:
+    agent-harness (0.46.3)
+      json_schemer (~> 2.4)
+      logger (>= 1.6, < 2.0)
+      ruby_llm (~> 2.0)
+
+GIT
   remote: https://github.com/viamin/mutant.git
   revision: c88c80827493beedf50261310f01d16349518d6e
   branch: main
@@ -120,10 +130,6 @@ GEM
     addressable (2.10.0)
       public_suffix (>= 2.0.2, < 8.0)
     afm (1.0.1)
-    agent-harness (0.46.3)
-      json_schemer (~> 2.4)
-      logger (>= 1.6, < 2.0)
-      ruby_llm (~> 2.0)
     amazing_print (2.0.0)
     anima (0.3.2)
       abstract_type (~> 0.0.7)
@@ -386,7 +392,6 @@ GEM
     meta-tags (2.24.0)
       actionpack (>= 6.0.0)
     mini_mime (1.1.5)
-    mini_portile2 (2.8.9)
     minitest (6.1.0)
       drb (~> 2.0)
       prism (>= 1.5, < 3)
@@ -427,9 +432,6 @@ GEM
     net-ssh (7.3.10)
       logger
     nio4r (2.7.5)
-    nokogiri (1.19.7)
-      mini_portile2 (~> 2.8.2)
-      racc (~> 1.4)
     nokogiri (1.19.7-aarch64-linux-gnu)
       racc (~> 1.4)
     nokogiri (1.19.7-aarch64-linux-musl)
@@ -843,7 +845,7 @@ PLATFORMS
   x86_64-linux-musl
 
 DEPENDENCIES
-  agent-harness (= 0.46.3)
+  agent-harness (= 0.46.3)!
   avo (= 4.4.5)
   aws-sdk-s3
   bootsnap
@@ -937,7 +939,7 @@ CHECKSUMS
   adamantium (0.2.0) sha256=5379dc1090ec6ce115eaed4271a2056f3b72ee94d1ff866a169bbb37a3c8c504
   addressable (2.10.0) sha256=5e13b9c001adf01dd65ad6e0d2a91d2bc07885c0ff2b83f48cbcd95e08d9de62
   afm (1.0.1) sha256=4fc98c6ea9cad60c25ae12bad517513b0d6fdbedc099e25be88bf47977b7d879
-  agent-harness (0.46.3) sha256=d4af85e20f2279576a9f2bb82e2f97347e927b6b821b5663e4d9979c13fb8a63
+  agent-harness (0.46.3)
   amazing_print (2.0.0) sha256=2e36aba46ac78d37ed27ca0e2056afe3583183bb5c64f157c246b267355e5d6a
   anima (0.3.2) sha256=467f775e5c7721f1ac19c0efcef2ca56489b9673809371b12514a77e11cbfc00
   ast (2.4.3) sha256=954615157c1d6a382bc27d690d973195e79db7f55e9765ac7c481c60bdb4d383
@@ -1050,7 +1052,6 @@ CHECKSUMS
   memoizable (0.4.2) sha256=acf4d2280fea019318e61cfc5e69077dcb3c2126817ee596ffd76d0ddf5e826c
   meta-tags (2.24.0) sha256=3a8a7a1059a3f223d08f5364b9ffac6dd2bbbbbe9cbaf1f466d234d4c43f8ab6
   mini_mime (1.1.5) sha256=8681b7e2e4215f2a159f9400b5816d85e9d8c6c6b491e96a12797e798f8bccef
-  mini_portile2 (2.8.9) sha256=0cd7c7f824e010c072e33f68bc02d85a00aeb6fce05bb4819c03dfd3c140c289
   minitest (6.1.0) sha256=ff373595aa8888631e8a5463986a76b3845346ae6d7fa46e139c1633d418076e
   morpher (0.4.2) sha256=0a7afa16acfd8b619b0bc3dd9269c5fa42b502f496358e60e48027c58d1aa07b
   mprelude (0.1.0) sha256=d851de873ed07eb4b40ffb70f1da3afd5c22f62148a0178a03fe095b49c55dd4
@@ -1068,7 +1069,6 @@ CHECKSUMS
   net-smtp (0.5.2) sha256=35103cc04d6b2d94632f9928ede07483c24b70b9c0db1f231fea43909b678f3c
   net-ssh (7.3.10) sha256=8b54591acc8f9dbb63cd906add66a816c302f950cf92137b14155e809abea472
   nio4r (2.7.5) sha256=6c90168e48fb5f8e768419c93abb94ba2b892a1d0602cb06eef16d8b7df1dca1
-  nokogiri (1.19.7) sha256=abe94507c54cb18f872777b16bdca4aad32b1abdc4c52fe843f1c80fbdf992b8
   nokogiri (1.19.7-aarch64-linux-gnu) sha256=8f5e15d299602456406e1f03a9f3456cceb33a0722811e818d2ee2214eb4c84a
   nokogiri (1.19.7-aarch64-linux-musl) sha256=efe0c3602e6e54521bc21c681930ce5568e2d11203de17400710b2b3ca2e4cb4
   nokogiri (1.19.7-arm-linux-gnu) sha256=7fd1907125691aa89e838cc91161761c758b4e17bb32f0dd9b5515a82cc759af
