@@ -164,7 +164,7 @@ class AutoReleaseEvaluationJob < ApplicationJob
 
     # @spec STAGED-CI-003
     merge_options = { merge_method: project.merge_method }
-    if Ci::StagePolicy.new(project.review_settings).active?
+    if Ci::StagePolicy.for_merge(project).active?
       pr_data = client.pull_request(project.full_name, result.pr_number)
       return unless Ci::StagePolicy.merge_ready?(project: project, client: client, pr_data: pr_data)
 

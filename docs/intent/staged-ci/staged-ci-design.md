@@ -19,7 +19,11 @@ pending, stale-head, and superseded successes do not establish ready coverage.
 The collector exposes incomplete ready coverage as pending CI, not a human hold.
 
 Final provider merges and direct dependency/release merge paths recheck the
-policy immediately before merge I/O. The requested head remains protected by
+persisted project policy immediately before merge I/O, including when policy
+was enabled after the project instance loaded. A failed refresh cannot authorize
+a merge. Read policy without rebinding the observed repository; a deleted or
+repointed project cannot authorize a merge for the previous repository.
+The requested head remains protected by
 the provider's expected-head comparison. Policy is project-owned data; PR
 contents cannot weaken it. Existing project-settings MCP supports the JSON
 configuration; web review-settings edits preserve it unless explicitly changed.

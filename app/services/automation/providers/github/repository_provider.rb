@@ -101,7 +101,7 @@ module Automation
           end
 
           # @spec STAGED-CI-003
-          if Ci::StagePolicy.new(project.review_settings).active?
+          if Ci::StagePolicy.for_merge(project).active?
             pr = with_errors { client.pull_request(repo, number) }
             unless (expected_head_sha.nil? || pr.head.sha == expected_head_sha) &&
                 Ci::StagePolicy.merge_ready?(project: project, client: client, pr_data: pr)

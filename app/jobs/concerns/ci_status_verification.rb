@@ -90,7 +90,7 @@ module CiStatusVerification
     workflow_runs_green_internal(client, project, sha, checks: checks, pr_data: pr_data, raise_on_github_error:)
   rescue GithubClient::ApiError => e
     raise unless e.status == 403
-    return false if Ci::StagePolicy.new(project.review_settings).active?
+    return false if Ci::StagePolicy.for_merge(project).active?
 
     Rails.logger.info(
       message: "#{ci_log_component}.check_runs_forbidden",

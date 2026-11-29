@@ -44,8 +44,17 @@ module Ci
     end
 
     # @spec STAGED-CI-003
+    def self.for_merge(project)
+      return new(project.review_settings) unless project.respond_to?(:new_record?) && !project.new_record?
+
+      settings = project.class.where(id: project.id, owner: project.owner, repo: project.repo).pick(:review_settings)
+      # Missing or repointed rows cannot become an unconfigured policy.
+      new(settings.is_a?(Hash) ? settings : { "ci_stages" => nil })
+    end
+
+    # @spec STAGED-CI-003
     def self.merge_ready?(project:, client:, pr_data:, checks: nil, workflow_runs: nil)
-      policy = new(project.review_settings)
+      policy = for_merge(project)
       return true unless policy.active?
       return false if pr_data.nil?
 
