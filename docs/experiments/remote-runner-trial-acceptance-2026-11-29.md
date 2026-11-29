@@ -269,3 +269,15 @@ completed run above used the previous harness pin. Active workers were not
 restarted during this review. A managed security scan rejected the linked worktree
 before starting; security conclusions here come from direct source and regression
 review. Full network, subscription, and provider-comparison gates remain open.
+
+Final Paid checks at `39149ad56` passed **183 examples**, covering service runtime
+models, managed-auth lease cleanup, text routing, and source-closure fallback
+selection. All three actual histories (127, 37, and 71 events) replayed under the
+new pin with Temporal SDK 1.9.0. Changed Ruby lint, staged secret scan, Markdown,
+instruction navigation, and ERB hooks passed. Coherence retains the existing five
+missing IDs and 115 uncovered gaps. The full repository suite was not run.
+
+The operating workspace received the named-path corrections and the new harness
+pin without a restart. A cold Bundler check resolved harness 0.46.3 at the new
+commit; the root lock retained Temporal 1.12.0 and JSON 2.21.2. Source installation
+does not establish that existing worker processes have loaded the new harness.
