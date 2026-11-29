@@ -19,6 +19,20 @@ RSpec.describe RemoveRedundantIndexForPgHero5565 do
     [ index.columns, index.unique, index.using, index.where, index.orders, index.opclasses, index.comment ]
   end
 
+  # A fresh test database loads this branch's schema, where the migration has
+  # already removed the index. Recreate the pre-migration index from main's
+  # schema definition (not the migration's own down, which the rollback
+  # assertion must verify independently) and restore the starting state after.
+  around do |example|
+    had_index = indexes.key?(removed_name)
+    connection.add_index :github_installations, :account_id, name: removed_name unless had_index
+    example.run
+  ensure
+    still_present = indexes.key?(removed_name)
+    connection.remove_index :github_installations, name: removed_name if still_present && !had_index
+    connection.add_index :github_installations, :account_id, name: removed_name if had_index && !still_present
+  end
+
   # @spec POSTGRESQL-PERSISTENCE-022
   it "removes only the redundant index and recreates its definition on rollback" do
     original = definition(indexes.fetch(removed_name))
@@ -30,7 +44,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5565 do
     expect(connection.select_value("SELECT COUNT(*) FROM github_installations")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
