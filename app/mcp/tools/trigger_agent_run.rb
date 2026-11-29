@@ -14,7 +14,7 @@ module Tools
       "Start an agent run on a project. Pass issue_id to target an existing issue. To open a brand-new " \
         "GitHub issue, use goal=create_issue with custom_prompt instead of issue_id — custom_prompt tells " \
         "the agent what to investigate or implement; the agent writes the resulting issue title and body " \
-        "from its own output. Requires explicit confirmation."
+        "from its own output. For review, issue_id must select a pull request. Requires explicit confirmation."
     end
 
     def self.available_to?(user:)
@@ -45,7 +45,7 @@ module Tools
       }
     end
 
-    # @spec LAYERED-VERIFY-012
+    # @spec CHAT-API-020 LAYERED-VERIFY-012
     # @spec AUTOMATION-PHASES-004 @spec AUTOMATION-PHASES-005 @spec AUTOMATION-PHASES-010 @spec AUTOMATION-PHASES-011
     def perform(project_id:, confirmed: false, issue_id: nil, goal: "create_pr", custom_prompt: nil, plan_docs: [], continuation_authorized: false, continuation_endpoint: nil, continuation_notice_signature: nil, prepared_review_image_id: nil)
       raise ArgumentError, "Confirmation required: set confirmed=true to trigger an agent run" unless confirmed
@@ -53,9 +53,13 @@ module Tools
 
       project = project_for(project_id)
       issue = issue_id ? project.issues.find(issue_id) : nil
-      source_pr_number = issue.github_number if goal == "review" && issue&.is_pull_request?
-      if goal == "review" && source_pr_number.nil?
-        raise ArgumentError, "Review runs require a pull request issue"
+      if goal == "review"
+        raise ArgumentError, "Select an existing pull request for review." unless issue&.is_pull_request?
+
+        active_runs = project.agent_runs.where(status: AgentRun::DEDUP_BLOCKING_STATUSES)
+        if active_runs.where(issue: issue).or(active_runs.where(source_pull_request_number: issue.github_number)).exists?
+          raise ArgumentError, "An agent run is already queued or in progress for this issue"
+        end
       end
       if prepared_review_image_id && goal != "review"
         raise ArgumentError, "Prepared dependency images require a PR review"
@@ -97,7 +101,7 @@ module Tools
         run = AgentRun.create!(
           project: project,
           issue: issue,
-          source_pull_request_number: source_pr_number,
+          source_pull_request_number: (issue.github_number if goal == "review"),
           initiating_user: current_user,
           runner_id: runner_id,
           agent_type: agent_type,
@@ -131,7 +135,7 @@ module Tools
         effective_policy_notice: plan&.notice&.selection_summary
       }
     rescue ActiveRecord::RecordNotUnique => e
-      raise unless duplicate_active_issue_run?(e)
+      raise unless duplicate_active_run?(e)
 
       raise ArgumentError, "An agent run is already queued or in progress for this issue"
     rescue Automation::ManualStart::Plan::Error => e
@@ -153,8 +157,9 @@ module Tools
       @projects_by_id[project_id] ||= policy_scope(Project).find(project_id)
     end
 
-    def duplicate_active_issue_run?(error)
-      (error.cause&.message || error.message).include?("idx_agent_runs_unique_active_issue")
+    def duplicate_active_run?(error)
+      message = error.cause&.message || error.message
+      message.include?("idx_agent_runs_unique_active_issue") || message.include?("idx_agent_runs_unique_active_pr")
     end
 
     def manual_start_plan(project:, goal:, continuation_authorized:, continuation_endpoint:)

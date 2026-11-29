@@ -175,3 +175,36 @@ correction, all 53 prepared-image service/model examples passed (seed 28082),
 and the real bounded egress probe passed with verified cleanup. Successful SDK build, native/boot tests, publication and current-head review
 evidence remain missing. The preserved failed preparation does not close the
 operating gate.
+
+## Goal continuation and integration order
+
+Main `0025e982f` merged #5903, which supplies review PR identity, cross-goal
+collision checks and the PgHero clock correction. Those capabilities supersede
+PR #5902's implementation prerequisite. #5905 can target main directly without
+waiting for the SDK pin in #5899. Integration retained main's stronger review
+guards and the prepared-image parameter; the combined trigger/base-tool/registry,
+image-tool and scan slice passed 116 examples (seed 21201).
+
+The SDK owner confirmed #5899 head
+`dcd0a05737b327730c2ef571e0a0a991bfdb0efa` and no planned dependency-input changes.
+An independent Git-object comparison matched all 59 retained dependency input
+hashes and the complete vendor file set against the failed `f3b3c57f7` build.
+Earlier failures remain terminal with verified cleanup and no local image.
+
+A fresh read at 07:59:59UTC reported 17,607,081,984 bytes of available VM memory
+and 74,097,221,632 bytes free on the verified Docker backing store. The operating
+local infrastructure rate is zero. Admission must recheck these observations
+before a new build; this snapshot grants no execution authority.
+
+The proposed resource revision is 1,800 seconds for preparation and a
+1,830-second job backstop, retaining one CPU, 2 GiB RAM, 128 PIDs, the output
+ceiling and network isolation. It requires owner approval before application or
+execution. A new identity binds the revised limits; no failed row is reset.
+
+The next usable artifact must be built for operating project 19 through its
+normal preparation record, rather than importing private project 2's diagnostic
+history. Preparation authorization must be separable from review-selection
+enablement so the image can be built and verified while selection remains off.
+Only after build, fresh nonroot native/boot checks and exact publication can an
+explicitly authorized current-head pilot review proceed. General rollout and
+SDK worker adoption remain separate, evidence-gated steps.
