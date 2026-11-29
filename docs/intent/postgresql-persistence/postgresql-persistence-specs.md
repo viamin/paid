@@ -135,3 +135,11 @@
   Removal and rollback SHALL use concurrent index operations.
   *Tests:* `spec/migrations/remove_redundant_strategy_indexes_spec.rb`.
   *Code:* `RemoveRedundantStrategyIndexes`.
+
+- [x] **POSTGRESQL-PERSISTENCE-014** — When a regression test replays a
+  historical schema-creation migration, it SHALL execute the direction through
+  Rails' migration runner and roll back its fixture DDL, preserving the
+  pre-example rows and complete catalog, including later indexes, constraints,
+  policies, and triggers.
+  *Tests:* `spec/migrations/create_strategies_and_strategy_versions_spec.rb`,
+  `spec/migrations/create_configuration_bundles_spec.rb`.

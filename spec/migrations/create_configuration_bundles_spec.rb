@@ -7,35 +7,32 @@ require Rails.root.join("db/migrate/20260508020000_add_runtime_fields_to_configu
 RSpec.describe CreateConfigurationBundles, :aggregate_failures do
   self.use_transactional_tests = false
 
-  let(:migration) { described_class.new }
-  let(:runtime_fields_migration) { AddRuntimeFieldsToConfigurationBundles.new }
+  let(:migration) { described_class.new(described_class.name, 20260508014445) }
+  let(:runtime_fields_migration) { AddRuntimeFieldsToConfigurationBundles.new("AddRuntimeFieldsToConfigurationBundles", 20260508020000) }
   let(:connection) { ActiveRecord::Base.connection }
 
   around do |example|
-    configuration_bundles_table_existed = connection.table_exists?(:configuration_bundles)
-    bundle_outcomes_table_existed = connection.table_exists?(:bundle_outcomes)
-    configuration_bundle_id_existed = connection.column_exists?(:agent_runs, :configuration_bundle_id)
+    connection.transaction(requires_new: true) do
+      connection.remove_reference :agent_runs, :configuration_bundle if connection.column_exists?(:agent_runs, :configuration_bundle_id)
+      connection.drop_table :bundle_outcomes, force: :cascade, if_exists: true
+      connection.drop_table :configuration_bundles, force: :cascade, if_exists: true
+      ConfigurationBundle.reset_column_information
+      BundleOutcome.reset_column_information
+      AgentRun.reset_column_information
 
-    teardown_optimizer_schema
-    ConfigurationBundle.reset_column_information
-    BundleOutcome.reset_column_information
-    AgentRun.reset_column_information
-
-    example.run
+      example.run
+      raise ActiveRecord::Rollback
+    end
   ensure
-    teardown_optimizer_schema
-
-    migration.up if configuration_bundles_table_existed || bundle_outcomes_table_existed
-    runtime_fields_migration.up if configuration_bundle_id_existed
-
     ConfigurationBundle.reset_column_information
     BundleOutcome.reset_column_information
     AgentRun.reset_column_information
   end
 
+  # @spec POSTGRESQL-PERSISTENCE-014
   it "creates configuration bundle and outcome tables for optimization lookups" do
-    migration.up
-    runtime_fields_migration.up
+    migration.migrate(:up)
+    runtime_fields_migration.migrate(:up)
 
     expect(connection.table_exists?(:configuration_bundles)).to be(true)
     expect(connection.table_exists?(:bundle_outcomes)).to be(true)
@@ -51,11 +48,6 @@ RSpec.describe CreateConfigurationBundles, :aggregate_failures do
   end
 
   private
-
-  def teardown_optimizer_schema
-    runtime_fields_migration.down if connection.column_exists?(:agent_runs, :configuration_bundle_id)
-    migration.down if connection.table_exists?(:bundle_outcomes) || connection.table_exists?(:configuration_bundles)
-  end
 
   def expect_configuration_bundle_schema
     columns = connection.columns(:configuration_bundles).index_by(&:name)

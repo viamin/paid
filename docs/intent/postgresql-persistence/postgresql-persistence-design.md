@@ -119,7 +119,9 @@ attributes, and the token records retain change history through Logidze.
 Knowledge search uses PostgreSQL text-search features (`tsvector`, `pg_trgm`,
 GIN indexes, trigger-maintained search vectors) for the shipped full-text path.
 
-Migration replay tests isolate their DDL in rollback-only transactions. Testing
+Schema-creation migration replay tests isolate their DDL in rollback-only transactions. They
+execute directions through Rails' migration runner so `change` migrations
+actually run; direct calls to their default `up` and `down` methods do not. Testing
 a historical rollback must restore the exact pre-example catalog, including
 policies and enable/force flags added by later migrations; replaying only an
 older migration list is not sufficient cleanup for a randomized suite.
