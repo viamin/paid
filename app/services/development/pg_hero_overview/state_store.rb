@@ -52,7 +52,7 @@ module Development
       end
 
       def stale?(row)
-        row.last_seen_at.present? && row.last_seen_at < PgHeroOverviewFinding::STALE_AFTER.ago
+        row.last_seen_at.present? && row.last_seen_at < @now.call - PgHeroOverviewFinding::STALE_AFTER
       end
     end
   end
