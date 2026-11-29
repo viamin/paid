@@ -11,6 +11,14 @@ RSpec.describe RemoveRedundantIndexForPgHero5440 do
   let(:removed_name) { "index_account_memberships_on_account_id" }
   let(:covering_name) { "index_account_memberships_on_account_id_and_role" }
 
+  before do
+    connection.add_index :account_memberships, :account_id, name: removed_name
+  end
+
+  after do
+    connection.remove_index :account_memberships, name: removed_name, if_exists: true
+  end
+
   def indexes
     connection.indexes(:account_memberships).to_h { |index| [ index.name, index ] }
   end
@@ -30,7 +38,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5440 do
     expect(connection.select_value("SELECT COUNT(*) FROM account_memberships")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
