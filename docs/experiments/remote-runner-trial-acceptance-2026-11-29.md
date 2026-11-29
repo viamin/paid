@@ -132,3 +132,32 @@ cases were rerun afterward: **48 examples, 0 failures**. The final simplicity
 pass retained existing runtime, policy, and credential boundaries without adding
 provider wrappers or dependencies. Coherence still reports the same five missing
 spec IDs and 115 uncovered gaps described above.
+
+## GLM retry: coding succeeded, PR closeout pending
+
+On November 29, run 32658 used the selected OpenCode GLM-5.3 runner on Hetzner.
+Its Temporal history records successful coding with changes and output, followed
+by a successful push of `79b47fe256d6c9b1cc0ba518eb5af5c9546af86f`. The remote
+branch head was checked against that SHA. The original workflow completed after
+parking the run for source-closure recovery; workflow completion alone is not
+AgentRun success.
+
+The run remains `waiting_recovery`, with no PR. Source-closure assessment timed
+out through the normal recovery path. At the diagnostic snapshot, two automatic
+recovery claims and one operator claim had been used; the next automatic job was
+deferred while investigating. Counters and assessment gates were not reset or
+bypassed. Failed recovery containers were cleaned up.
+
+A minimal GLM request returned `OK` in 18.71 seconds. A diagnostic containing the
+full approximately 20 KB input as opaque data returned `OK` in 30.03 seconds.
+Actual source-closure assessment still timed out at 180 seconds, including a
+diagnostic executed on Hetzner. These probes establish connectivity, not a valid
+assessment or completed task. No diagnostic response was persisted as acceptance
+evidence. A temporary 90-second primary allowance also failed and was removed.
+
+The installed agent-harness 0.46.3 does not implement OpenCode `tools: :none`;
+it also allows the CLI to generate a title through an additional model call. A
+candidate upstream native text-agent fix passed 2,995 harness examples with the
+contract-pinned OpenCode 1.19.6 CLI. It has not been integrated into the operating
+Paid environment, and equivalent live configuration did not resolve the
+180-second assessment timeout. No end-to-end success is claimed.

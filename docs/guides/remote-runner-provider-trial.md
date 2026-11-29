@@ -311,8 +311,12 @@ restrictions and mTLS are both required; neither makes a stolen client key harml
 
 The initial Hetzner run reached remote PostgreSQL successfully but later failed
 because `/workspace` was incorrectly treated as a host bind mount. This change
-adds a regression fix; it does not establish a completed live GLM run. Full agent
-completion, merged PRs, egress acceptance, and remote Codex remain open gates.
+adds a regression fix. Retry run 32658 subsequently completed its remote GLM coding
+step and pushed a commit, but source-closure assessment timed out before PR
+creation. It remains in `waiting_recovery`; a pushed commit alone does not count
+as a successful run. Preserve the branch and use the normal bounded source-closure
+recovery path. Full run completion, merged PRs, egress acceptance, and remote
+Codex remain open gates.
 
 ## 7. Measure for 30 days
 
