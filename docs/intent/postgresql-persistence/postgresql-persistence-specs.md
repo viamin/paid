@@ -134,3 +134,11 @@
   and application rows, use concurrent index operations, and recreate the
   original index definition on rollback.
   *Tests:* Duplicate-index repair migration specs carrying this ID.
+
+- [x] **POSTGRESQL-PERSISTENCE-014** — When a regression test replays a
+  historical schema-creation migration, it SHALL execute the direction through
+  Rails' migration runner and roll back its fixture DDL, preserving the
+  pre-example rows and complete catalog, including later indexes, constraints,
+  policies, and triggers.
+  *Tests:* `spec/migrations/create_strategies_and_strategy_versions_spec.rb`,
+  `spec/migrations/create_configuration_bundles_spec.rb`.
