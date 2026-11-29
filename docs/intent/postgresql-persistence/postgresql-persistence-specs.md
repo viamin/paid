@@ -129,7 +129,8 @@
   *Code:* `RestoreNonrecursiveStrategyTenantPolicies`, strategy reference `fx`
   functions and triggers.
 
-- [x] **POSTGRESQL-PERSISTENCE-021** — The project delegation posture level check
+- [x] **POSTGRESQL-PERSISTENCE-014** — The project delegation posture level check
   SHALL validate existing rows without changing its allowed-level predicate or
   application data. Rollback SHALL preserve the validated check.
+  *Tests:* `spec/migrations/validate_project_delegation_postures_level_constraint_spec.rb`.
   *Code:* `ValidateProjectDelegationPosturesLevelConstraint`.

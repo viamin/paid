@@ -26,7 +26,7 @@ RSpec.describe ValidateProjectDelegationPosturesLevelConstraint do
     connection.validate_check_constraint :project_delegation_postures, name: name if original&.validated?
   end
 
-  # @spec POSTGRESQL-PERSISTENCE-021
+  # @spec POSTGRESQL-PERSISTENCE-014
   it "validates existing rows without changing the predicate or data" do
     original = reference.to_h
     count = connection.select_value("SELECT COUNT(*) FROM project_delegation_postures")
@@ -36,7 +36,7 @@ RSpec.describe ValidateProjectDelegationPosturesLevelConstraint do
     expect(connection.select_value("SELECT COUNT(*) FROM project_delegation_postures")).to eq(count)
   end
 
-  # @spec POSTGRESQL-PERSISTENCE-021
+  # @spec POSTGRESQL-PERSISTENCE-014
   it "preserves validation on rollback" do
     ActiveRecord::Migration.suppress_messages do
       migration.migrate(:up)
