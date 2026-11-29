@@ -4,6 +4,19 @@
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
+- [x] **CONTAINER-RUNTIME-058** — When a selected run host differs from a
+  configured service's host, Paid SHALL provision a separate host-scoped runtime
+  on the selected host without moving or stopping existing consumers. Runtime
+  identity SHALL survive cleanup; run references, database credentials,
+  metrics, and cleanup SHALL identify the actual runtime. Service declarations
+  and environment keys SHALL preserve the configured name. Concurrent requests
+  SHALL reuse one runtime per source and host within the same account.
+  A differing runtime configuration SHALL fail explicitly until drained and
+  recreated. Source deletion SHALL be rejected while runtimes reference it.
+  Account teardown SHALL remove runtime children before their configured sources.
+  *Tests:* `spec/services/containers/service_provisioner_spec.rb`,
+  `spec/models/service_container_spec.rb`, `spec/requests/service_containers_spec.rb`.
+
 - [x] **CONTAINER-RUNTIME-048** — When a failed workflow retains its Docker
   environment for diagnostics, retention SHALL reserve its container and
   workspace volumes against cleanup before a bounded stop on the recorded
@@ -27,8 +40,10 @@
 - [x] **CONTAINER-RUNTIME-001** — When an agent run is provisioned without an
   explicit `worktree_path`, the system SHALL use a per-run Docker named volume
   for `/workspace` so the repository clone happens inside the container. When a
-  `worktree_path` is supplied explicitly, the system SHALL treat it as a legacy
-  bind-mount compatibility path instead of the normal default.
+  distinct host `worktree_path` is supplied explicitly, the system SHALL treat
+  it as a legacy bind-mount compatibility path. A persisted container working
+  directory of `/workspace` SHALL retain named-volume semantics across queue
+  checks, provisioning retries, and reconnection.
   *Tests:* `spec/services/containers/provision_spec.rb`,
   `spec/models/agent_run_spec.rb`
   *Code:* `Containers::Provision`, `AgentRun#provision_execution_environment`
@@ -56,6 +71,8 @@
   startup, provision or reuse the services on the selected backend/network,
   inject per-service environment variables into the run, and stop services only
   after no in-flight runs still reference them.
+  Removing a project configuration link SHALL NOT hide an existing consumer
+  from cleanup's reference count. Counts SHALL remain account-scoped.
   *Tests:* `spec/services/containers/service_provisioner_spec.rb`
   *Code:* `Containers::ServiceProvisioner`
 
@@ -680,6 +697,37 @@
   regressing restricted-only remote placement.
   *Tests:* `spec/models/docker_host_spec.rb`, `spec/requests/agent_runs_spec.rb`, `spec/services/docker_hosts/setup_action_runner_spec.rb`, `spec/services/docker_hosts/setup_guide_spec.rb`.
   *Code:* `DockerHost`, `Containers::ResolveHostForRun`, `Projects::AgentRunsController`, `DockerHosts::SetupActionRunner`, `DockerHosts::SetupGuide`.
+- [x] **CONTAINER-RUNTIME-056** — When a remote setup callback or dry-run
+  probe executes, the system SHALL retain its container until its exit status
+  is read, verify the step only for a reported zero exit status, and explicitly
+  clean up after success or failure. Missing containers or exit statuses SHALL
+  remain failures. Setup feedback and recorded failures SHALL display the
+  message from Docker JSON error envelopes without the envelope, and preserve
+  plain-text errors.
+  Callback probes SHALL accept only HTTP(S) health URLs without embedded
+  credentials, use `/up` for a base URL, require HTTP 200, and bound their
+  connection and total request time. Repeating authorized network creation
+  SHALL verify an existing network instead of invalidating a healthy host.
+  *Tests:* `spec/services/docker_hosts/setup_action_runner_spec.rb`.
+  *Code:* `DockerHosts::SetupActionRunner`.
+
+- [x] **CONTAINER-RUNTIME-057** — When an operator submits a remote Docker
+  setup helper, the system SHALL show success or failure feedback beside the
+  originating helper controls, target that feedback on redirect, and expose
+  success as a status and failure as an alert without rendering external text
+  as HTML. One-time server private keys SHALL remain limited to their immediate
+  response with cache prevention, including exclusion from Turbo history snapshots.
+  Browser Back restoration SHALL NOT redisplay the private key.
+  Browser submissions SHALL display that response
+  rather than discard it through a redirect-only Turbo submission.
+  Every editable setup input SHALL have an associated label. Docker hosts SHALL be
+  discoverable through Operations on desktop and mobile. Setup and inventory
+  SHALL fit phone viewports while retaining access to overflowing table columns.
+  *Tests:* `spec/requests/docker_hosts_spec.rb`,
+  `spec/requests/navigation_spec.rb`, `spec/system/docker_hosts_management_spec.rb`.
+  *Code:* `DockerHostsController`, `app/views/docker_hosts/setup.html.erb`,
+  `app/views/docker_hosts/_setup_feedback.html.erb`.
+
 - [x] **CONTAINER-RUNTIME-031** — When a contract-owned CLI install block in
   the agent image fails a post-install Oh My Pi assertion, the Dockerfile
   SHALL identify which check failed and print enough local diagnostic state to

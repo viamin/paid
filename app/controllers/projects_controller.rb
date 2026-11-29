@@ -172,7 +172,7 @@ class ProjectsController < ApplicationController
     @github_installations = policy_scope(GithubInstallation).active
     @github_auth_source = selected_github_auth_source
     @paid_agents_installation = @project.paid_agents_installation(installations: @github_installations)
-    @available_service_containers = policy_scope(ServiceContainer).where.not(id: @project.service_container_ids).order(:name)
+    @available_service_containers = policy_scope(ServiceContainer).configured_services.where.not(id: @project.service_container_ids).order(:name)
     @available_mcp_server_definitions = policy_scope(McpServerDefinition).where.not(id: @project.mcp_server_definition_ids).order(:name)
     @project_mcp_servers = @project.project_mcp_servers.includes(:mcp_server_definition).to_a
     @upstream_prefill = load_upstream_prefill
@@ -241,7 +241,7 @@ class ProjectsController < ApplicationController
       alert: "Project settings were saved, but GitHub labels could not be synced: #{e.message}. Retry with Sync Labels to GitHub."
   rescue ActiveRecord::RecordInvalid
     ensure_github_app_installation_error
-    @available_service_containers = policy_scope(ServiceContainer).where.not(id: @project.service_container_ids).order(:name)
+    @available_service_containers = policy_scope(ServiceContainer).configured_services.where.not(id: @project.service_container_ids).order(:name)
     @available_mcp_server_definitions = policy_scope(McpServerDefinition).where.not(id: @project.mcp_server_definition_ids).order(:name)
     @project_mcp_servers = @project.project_mcp_servers.includes(:mcp_server_definition).to_a
     @upstream_prefill = load_upstream_prefill
@@ -1010,7 +1010,7 @@ class ProjectsController < ApplicationController
   def load_screenshot_settings_context
     @screenshot_settings = @project.effective_screenshot_settings
     @screenshot_status = @project.effective_screenshot_status
-    @screenshot_service_options = policy_scope(ServiceContainer).order(:name)
+    @screenshot_service_options = policy_scope(ServiceContainer).configured_services.order(:name)
     @screenshot_repo_config_result ||= load_screenshot_repo_config_result
     @screenshot_preview_config = @project.screenshot_preview_config(
       repo_config: @screenshot_repo_config_result.config

@@ -49,8 +49,11 @@ module Workflows
     end
 
     def assess_source_closure_or_park(agent_run_id, operator_authorized)
-      run_activity(Activities::AssessSourceClosureActivity, { agent_run_id: }, timeout: 120,
-        **assessment_schedule_options,
+      extended_budget = Temporalio::Workflow.patched("source-closure-recovery-cli-budget-v1")
+      assessment_input = { agent_run_id: }
+      assessment_input[:extended_cli_budget] = true if extended_budget
+      deadline = extended_budget ? { timeout: 540, schedule_to_close_timeout: 1800 } : { timeout: 120, **assessment_schedule_options }
+      run_activity(Activities::AssessSourceClosureActivity, assessment_input, **deadline,
         retry_policy: ASSESSMENT_RETRY_POLICY)
       true
     rescue => e

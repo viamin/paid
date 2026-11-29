@@ -2,6 +2,7 @@
 
 require "json"
 require "shellwords"
+require "uri"
 
 module DockerHosts
   class SetupActionRunner
@@ -36,15 +37,28 @@ module DockerHosts
       else
         Result.new(success?: false, message: "Unsupported setup helper action.")
       end
-    rescue ArgumentError, OpenSSL::OpenSSLError, Docker::Error::DockerError => e
+    rescue ArgumentError, OpenSSL::OpenSSLError, Docker::Error::DockerError, NetworkPolicy::Error => e
+      message = setup_error_message(e)
       downgrade_status_for_failure(step_key_for(action))
-      record_step_failure(step_key_for(action), e.message)
-      Result.new(success?: false, message: e.message)
+      record_step_failure(step_key_for(action), message)
+      Result.new(success?: false, message: message)
     end
 
     private
 
     attr_reader :host, :action, :params, :key_size
+
+    # @spec CONTAINER-RUNTIME-056
+    def setup_error_message(error)
+      return error.message unless error.is_a?(Docker::Error::DockerError)
+
+      payload = JSON.parse(error.message)
+      return payload["message"].strip if payload.is_a?(Hash) && payload["message"].is_a?(String)
+
+      error.message
+    rescue JSON::ParserError
+      error.message
+    end
 
     # Generates an RSA keypair at the configured size. Production uses the
     # 4096-bit default; specs override via the +key_size:+ kwarg to avoid the
@@ -154,7 +168,7 @@ module DockerHosts
       network_name = primary_network_name
 
       DockerHosts::RemoteBackendSession.with_backend(host) do |backend|
-        backend.get_network(network_name)
+        NetworkPolicy.verify_network!(network: network_name, backend: backend)
         host.required_network_name = network_name
         host.required_network_status = "ready"
         record_step_success("required_network", "Verified Docker network #{network_name.inspect}.")
@@ -170,7 +184,7 @@ module DockerHosts
       network_name = primary_network_name
 
       DockerHosts::RemoteBackendSession.with_backend(host) do |backend|
-        backend.create_network(network_name, docker_network_create_config(network_name))
+        create_or_verify_network!(backend, network_name)
         host.required_network_name = network_name
         host.required_network_status = "ready"
         record_step_success("required_network", "Created Docker network #{network_name.inspect}.")
@@ -185,7 +199,7 @@ module DockerHosts
       network_name = NetworkPolicy::INFRA_NETWORK_NAME
 
       DockerHosts::RemoteBackendSession.with_backend(host) do |backend|
-        backend.get_network(network_name)
+        NetworkPolicy.verify_network!(network: network_name, backend: backend)
         host.required_infra_network_status = "ready"
         record_step_success("required_infra_network", "Verified Docker network #{network_name.inspect}.")
       end
@@ -201,7 +215,7 @@ module DockerHosts
       network_name = NetworkPolicy::INFRA_NETWORK_NAME
 
       DockerHosts::RemoteBackendSession.with_backend(host) do |backend|
-        backend.create_network(network_name, docker_network_create_config(network_name))
+        create_or_verify_network!(backend, network_name)
         host.required_infra_network_status = "ready"
         record_step_success("required_infra_network", "Created Docker network #{network_name.inspect}.")
       end
@@ -224,6 +238,12 @@ module DockerHosts
       config = { "Driver" => "bridge" }
       config["IPAM"] = { "Config" => [ { "Subnet" => NetworkPolicy::NETWORK_SUBNET } ] } if network_name == NetworkPolicy::NETWORK_NAME
       config
+    end
+
+    def create_or_verify_network!(backend, network_name)
+      backend.create_network(network_name, docker_network_create_config(network_name))
+    rescue Docker::Error::ConflictError
+      NetworkPolicy.verify_network!(network: network_name, backend: backend)
     end
 
     def inspect_image
@@ -250,15 +270,17 @@ module DockerHosts
 
     def test_callback
       network_name = primary_network_name
-      url = host.callback_url.presence || required_param!(:callback_url)
-      command = [ "sh", "-lc", "wget -qO- #{Shellwords.escape(url)} >/dev/null || curl -fsSL #{Shellwords.escape(url)} >/dev/null" ]
+      url = callback_health_url
+      command = [ "sh", "-lc",
+        "status=$(curl --silent --show-error --fail --connect-timeout 5 --max-time 10 " \
+          "--output /dev/null --write-out '%{http_code}' --url #{Shellwords.escape(url)}) && test \"$status\" = 200" ]
 
       DockerHosts::RemoteBackendSession.with_backend(host) do |backend|
         host.required_network_name = network_name
         container = backend.create_container(
           "Image" => host.image_tag,
           "Cmd" => command,
-          "HostConfig" => { "AutoRemove" => true },
+          "HostConfig" => { "AutoRemove" => false },
           "NetworkingConfig" => { "EndpointsConfig" => { network_name => {} } }
         )
         backend.start_container(container)
@@ -272,6 +294,19 @@ module DockerHosts
       Result.new(success?: true, message: "Verified callback reachability from a disposable container.")
     end
 
+    def callback_health_url
+      value = host.callback_url.presence || required_param!(:callback_url)
+      uri = URI.parse(value)
+      unless uri.is_a?(URI::HTTP) && uri.host.present? && uri.userinfo.nil? && uri.fragment.nil?
+        raise ArgumentError, "Callback health URL must be an absolute HTTP(S) URL without credentials or a fragment."
+      end
+
+      uri.path = "/up" if uri.path.blank? || uri.path == "/"
+      uri.to_s
+    rescue URI::InvalidURIError
+      raise ArgumentError, "Callback health URL must be a valid absolute HTTP(S) URL."
+    end
+
     def dry_run
       network_name = primary_network_name
 
@@ -280,7 +315,7 @@ module DockerHosts
         container = backend.create_container(
           "Image" => host.image_tag,
           "Cmd" => [ "true" ],
-          "HostConfig" => { "AutoRemove" => true },
+          "HostConfig" => { "AutoRemove" => false },
           "NetworkingConfig" => { "EndpointsConfig" => { network_name => {} } }
         )
         backend.start_container(container)
@@ -374,8 +409,8 @@ module DockerHosts
     end
 
     def ensure_successful_container_exit!(container, step_key:, failure_prefix:)
-      status_code = container.wait(15).fetch("StatusCode", nil)
-      return if status_code.to_i.zero?
+      status_code = container.wait(15).fetch("StatusCode")
+      return if status_code == 0
 
       raise Docker::Error::DockerError, "#{failure_prefix} (exit status #{status_code || 'unknown'})."
     rescue KeyError

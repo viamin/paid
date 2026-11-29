@@ -196,6 +196,7 @@ module Containers
 
       @network = network
       requested_host = requested_container_host(agent_run)
+      service_containers = service_runtimes_for_host(service_containers, requested_host)
       Containers::Provision.ensure_network!(network: @network, backend: Containers.backend_for(requested_host))
 
       # Record association early so concurrent cleanup counts this run.
@@ -353,7 +354,7 @@ module Containers
 
     def service_declaration_for(service_container, env:)
       ExecutionRunners::ServiceDeclaration.new(
-        name: service_container.name,
+        name: configured_service_name(service_container),
         image: service_container.image,
         port: service_container.port,
         env: env,
@@ -389,10 +390,37 @@ module Containers
 
     # @spec EXECUTION-ISOLATION-002
     def selected_service_containers(project, service_names)
-      scope = project.service_containers
+      scope = project.service_containers.configured_services
       names = Array(service_names).map(&:to_s).map(&:strip).reject(&:blank?).uniq
       scope = scope.where(name: names) if names.any?
       scope.to_a
+    end
+
+    # @spec CONTAINER-RUNTIME-058
+    def service_runtimes_for_host(services, requested_host)
+      return services if requested_host.blank?
+
+      host = requested_host
+      services.map do |source|
+        source.with_lock do
+          source_host = source.container_host.presence || Containers.backend.identifier
+          next source if source_host == host
+
+          attributes = source.attributes.slice("image", "port", "env")
+          runtime = source.host_runtimes.find_or_create_by!(runtime_host: host, account_id: source.account_id) do |entry|
+            entry.assign_attributes(attributes.merge("name" => "#{source.name} [#{host}]"))
+          end
+          unless runtime.attributes.slice(*attributes.keys) == attributes
+            raise Error, "Service #{source.name} on #{host} has different configuration; drain and recreate its runtime"
+          end
+
+          runtime
+        end
+      end
+    end
+
+    def configured_service_name(service_container)
+      service_container.source_service_container&.name || service_container.name
     end
 
     def requested_container_host(agent_run)
@@ -400,7 +428,9 @@ module Containers
     end
 
     def resolve_backend(service_container:, requested_host: nil)
-      host = if service_container.docker_container_id.present? || service_container.running?
+      host = if service_container.runtime_host.present?
+        service_container.runtime_host
+      elsif service_container.docker_container_id.present? || service_container.running?
         service_container.container_host.presence || requested_host
       else
         requested_host.presence || service_container.container_host.presence
@@ -1065,7 +1095,7 @@ module Containers
       end
 
       # Fallback: generic SERVICE_<NAME>_HOST and SERVICE_<NAME>_PORT
-      key = service_container.name.upcase.tr("-", "_")
+      key = configured_service_name(service_container).upcase.tr("-", "_")
       {
         "SERVICE_#{key}_HOST" => host,
         "SERVICE_#{key}_PORT" => service_container.port.to_s

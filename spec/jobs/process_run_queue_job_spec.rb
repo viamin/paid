@@ -17,11 +17,41 @@ RSpec.describe ProcessRunQueueJob do
   end
 
   before do
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
     allow(Paid).to receive_messages(temporal_client: temporal_client, agent_task_queue: "paid-agent-tasks")
     allow(temporal_client).to receive(:start_workflow).and_return(workflow_handle)
   end
 
   describe "post-start provisioning bookkeeping" do
+    # @spec RUNNER-FALLBACK-016
+    it "fails a missing selected-only runner before admission or rebinding" do
+      run = create(:agent_run)
+      runner = run.project.effective_owner.runners.find_by!(runner_key: "claude")
+      run.update!(runner: runner, external_metadata: { "runner_selection_mode" => "selected_only" })
+      run.update_column(:runner_id, nil)
+
+      expect(AgentRuns::BindRunner).not_to receive(:call)
+      job.perform
+
+      expect(run.reload.status).to eq("failed")
+      expect(run.error_message).to include("selected runner")
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "does not rebind a selected-only run when its runner is unavailable" do
+      run = create(:agent_run)
+      selected_runner = create(:runner, user: run.project.effective_owner, runner_key: "codex")
+      run.update!(runner: selected_runner, external_metadata: { "runner_selection_mode" => "selected_only" })
+      skipped = Set.new
+
+      expect(AgentRuns::BindRunner).not_to receive(:call)
+      job.send(:reroute_unavailable_runner, run, [ selected_runner.id ], skipped, {})
+
+      expect(run.reload.runner_id).to eq(selected_runner.id)
+      expect(skipped).to include(run.id)
+    end
+
     # @spec TEMPORAL-ORCHESTRATION-019
     it "preserves a resume claim written after the scheduler loaded the run" do
       run = create(:agent_run, :running, external_metadata: { "existing" => "retained" })
@@ -2690,7 +2720,6 @@ RSpec.describe ProcessRunQueueJob do
         queued_run.project.created_by.settings.update!(run_concurrency_mode: "auto")
         snapshot = ci_policy_snapshot
         allow(Capacity::DockerSnapshot).to receive(:call).and_return(snapshot)
-        allow(ENV).to receive(:[]).and_call_original
         allow(ENV).to receive(:[]).with("CI").and_return("true")
         expect(Capacity::Policy).to receive(:call).with(snapshot: snapshot, ci: true).and_return(ci_policy_decision)
         expect(Capacity::DockerSnapshot).not_to receive(:fetch)

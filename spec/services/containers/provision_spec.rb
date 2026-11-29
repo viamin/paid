@@ -401,6 +401,38 @@ RSpec.describe Containers::Provision do
     FileUtils.rm_rf(worktree_path) if worktree_path && Dir.exist?(worktree_path)
   end
 
+  # @spec RUNNER-FALLBACK-016
+  describe "selected-only credentials" do
+    before do
+      owner = project.effective_owner
+      api_key = create(:provider_api_key, user: owner, api_service_type: "openai")
+      runner = create(:runner, :api_key, user: owner, runner_key: "codex", provider_api_key: api_key)
+      agent_run.update!(runner: runner, external_metadata: { "runner_selection_mode" => "selected_only" })
+    end
+
+    it "excludes unrelated subscription sources and managed credentials" do
+      allow(service).to receive(:host_only_auth_source?).and_return(true)
+
+      expect(service.send(:subscription_auth_host_sources)).to be_empty
+      expect(service.send(:managed_subscription_credential_scope_for, "claude")).to be_nil
+      expect(service.send(:managed_rotating_runner_credential_for, "codex")).to be_nil
+      expect(service.send(:claude_subscription_auth?)).to be(false)
+      expect(service.send(:run_runner_candidates)).to eq([ agent_run.runner ])
+    end
+
+    it "still rejects remote placement for an unsupported subscription runner" do
+      subscription = create(:runner, user: project.effective_owner, runner_key: "codex")
+      agent_run.update!(runner: subscription)
+      backend = instance_double(Containers::Backends::RemoteDocker, supports_host_paths?: false, identifier: "remote")
+      remote = described_class.new(agent_run: agent_run, backend: backend)
+      allow(remote).to receive(:codex_subscription_auth_host_mount_path).and_return("/host/codex")
+
+      expect do
+        remote.compatibility_validate_backend_mount_support!
+      end.to raise_error(described_class::ProvisionError, /codex/i)
+    end
+  end
+
   describe ".compatibility_for with execution ingress validation" do
     # @spec EXEC-INGRESS-001
     it "rejects unsupported inbound exposure before backend compatibility work" do

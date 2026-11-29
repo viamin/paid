@@ -3,6 +3,25 @@
 > Testable claims for tier-scoped fallback and resolved-model attempt logging.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
+- [x] **RUNNER-FALLBACK-016** — When a run explicitly requests selected-only
+  routing, the system SHALL require a saved runner, retain that runner when
+  unavailable, and disable execution and rate-limit fallbacks, including
+  run-associated text assessments. Explicit text-runner overrides SHALL match
+  the saved runner; a missing selected runner SHALL fail before materializing
+  any credential or executor. Provisioning
+  SHALL consider only that runner and SHALL exclude subscription credentials
+  for unselected runners or API-key selections. Remote subscription safety
+  checks SHALL remain enforced. Runs without this selection SHALL preserve
+  their existing fallback behavior.
+  A missing selected runner SHALL fail closed rather than bind a replacement.
+  Manual creation and retry SHALL expose this mode, and plain retries SHALL
+  preserve it and explicit host placement unless the operator changes them.
+  If the selected runner was deleted, a manual retry SHALL require an explicit
+  replacement runner rather than resolving a default.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`,
+  `spec/services/containers/provision_spec.rb`, `spec/services/llm/request_spec.rb`.
+
 - [x] **RUNNER-FALLBACK-001** — When a run has a requested model tier, the
   system SHALL treat that tier as the fallback compatibility contract and SHALL
   skip runners that cannot satisfy the tier instead of requiring every runner

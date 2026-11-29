@@ -316,7 +316,10 @@
   branch and commit, attempt count, sanitized category, and next retry time;
   it SHALL retain the issue/PR work slot, release its idle execution environment,
   and SHALL NOT mark the coding result terminally failed solely for that
-  transport outage. A typed activity timeout SHALL remain recoverable when
+  transport outage. New source-closure activity commands SHALL allow 420 seconds
+  for the primary within a 480-second shared request budget, a 540-second activity
+  deadline, and a 1,800-second schedule deadline for three attempts. Replay SHALL
+  retain pre-patch inputs and deadlines. A typed activity timeout SHALL remain recoverable when
   its retry state is either `TIMEOUT` or `MAXIMUM_ATTEMPTS_REACHED`; replay of
   executions predating the timeout-cause patch SHALL retain their recorded path.
   New histories SHALL publish that parking state through the existing bounded

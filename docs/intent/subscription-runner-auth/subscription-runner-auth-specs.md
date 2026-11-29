@@ -19,6 +19,11 @@
   keep the canonical credential state in Paid through harvest/writeback, and
   SHALL emit managed auth telemetry for materialization, harvest, and lease
   stages.
+  Execution SHALL NOT start without acquiring the managed credential lease.
+  Harvest SHALL be attempted before release even when execution raises.
+  A secondary harvest error SHALL NOT replace the original execution failure.
+  When execution succeeds, a raised harvest error SHALL remain visible even
+  when the caller is handling an unrelated exception.
   *Tests:* `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`,
   `spec/services/runners/managed_credential_lifecycle_spec.rb`.
   *Code:* `Runners::SubscriptionAuthProviders`, `Runners::ManagedCredentialLifecycle`,

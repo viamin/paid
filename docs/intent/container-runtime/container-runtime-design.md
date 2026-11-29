@@ -120,6 +120,24 @@ with cleanup's in-memory assignments and observes any concurrent persisted
 state; normal cancellation remains idempotent, and callers that already made a
 terminal lifecycle decision may request cleanup without another status update.
 
+### Remote setup probes
+
+Remote setup callback and dry-run probes retain their containers until Paid has
+read the exit status, then explicitly remove them on success or failure. Only a
+reported zero exit status verifies the step; a missing container or exit status
+is a failure. Docker JSON error envelopes are reduced to their message text for
+setup feedback and recorded failure details, while ordinary errors remain readable.
+Setup helper feedback appears in the originating control section, with redirects
+targeting that message so an operator submitting a lower-page action sees the
+result. Messages use accessible success/error roles and escape external text.
+Callback checks use `/up` when given a base URL and preserve explicit health
+paths. They require HTTP 200 within a bounded request rather than testing the
+UI root or accepting a login redirect. Network creation is repeatable and still
+rejects an incompatible existing network. Operations links expose the host
+inventory on desktop and mobile; setup controls have associated labels.
+One-time server keys are excluded from Turbo history snapshots so browser Back
+cannot redisplay them after leaving the response.
+
 ### Service-container orchestration
 
 PostgreSQL service bootstrap credentials remain with provisioning. Agent
@@ -143,10 +161,24 @@ backend/network as the agent run. It records `service_container_ids` on the run
 before startup so concurrent cleanup can count the run, reuses healthy running
 containers when possible, generates per-service environment variables, and only
 stops containers when no in-flight runs still reference them.
+Reference counting follows recorded run IDs within the service's account,
+including consumers whose project configuration link was subsequently removed.
 
 The backend decision for service containers follows the selected run backend or
 the persisted service-container host so reuse, metrics, reconciliation, and
 cleanup stay routed to the daemon that actually owns the container.
+
+A service already running on another host is not a reusable endpoint for the
+selected run. Paid creates a host-scoped runtime record from the configured
+service instead, retaining the source service and its consumers. Runtime
+identity (`source_service_container_id`, `runtime_host`) survives stop/start;
+`container_host` continues to record current Docker ownership. Runs reference
+the actual runtime IDs for database isolation and cleanup. Declarations and
+environment keys retain the configured service name. Configuration changes
+require draining and recreating a differing runtime, rather than silently
+replacing its stateful container.
+Account teardown removes runtime children before configured services so the
+source-deletion restriction does not block deleting the whole account.
 
 Reconciliation treats a container image mismatch or an old PostgreSQL default
 as observable configuration drift, not permission to replace a stateful
@@ -447,6 +479,9 @@ Workspace storage is expressed as a provider-neutral `WorkspaceStrategy` on
 `RunSpec`, isolating workspace assumptions from Docker volumes and bind mounts
 so a future remote runner (Fly, Cloud Run) can substitute object storage or
 ephemeral disk without changing orchestration code.
+The persisted `/workspace` working directory identifies the container's clone,
+not a control-plane bind mount. Queue and provision capability checks derive
+the same workspace strategy, while distinct host paths retain bind requirements.
 
 **This PR (implemented).** Volume and bind translation; volume-name isolation;
 orphan-cleanup delegation.
@@ -930,3 +965,10 @@ requirement defaults to warn mode.
 - `spec/services/containers/backend_scheduler_spec.rb`
 - `spec/requests/agent_runs_spec.rb`
 - `spec/jobs/process_run_queue_job_spec.rb`
+
+Stopped host-scoped service runtimes retain their `runtime_host` for administrative
+cleanup and reconciliation even when their active container ownership is cleared.
+
+The [remote runner provider trial guide](../../guides/remote-runner-provider-trial.md)
+owns the operator walkthrough. The [trial acceptance record](../../experiments/remote-runner-trial-acceptance-2026-11-29.md)
+tracks exercised behavior and remaining live checks.

@@ -1267,7 +1267,9 @@ module Activities
     #
     # @return [Array<String>] Runner names in priority order
     def build_runner_order(agent_run, user_settings)
-      if agent_run.runner
+      if agent_run.selected_runner_only?
+        runners = [ agent_run.runner&.routing_key ].compact
+      elsif agent_run.runner
         runners = [ agent_run.runner.routing_key ]
         if user_settings.fallback_enabled
           runners.concat(user_settings.fallback_priority_for(primary_runner: agent_run.runner.routing_key, identifiers: true))
@@ -1319,7 +1321,7 @@ module Activities
         runners = tier_capable
       end
 
-      @rate_limit_fallbacks = load_rate_limit_fallbacks(user_settings.user)
+      @rate_limit_fallbacks = agent_run.selected_runner_only? ? {} : load_rate_limit_fallbacks(user_settings.user)
       @inserted_rate_limit_fallbacks = Set.new
 
       # Reorder based on per-issue provider failure history so that runners
@@ -1704,6 +1706,8 @@ module Activities
     end
 
     def fallback_to_default_runner?(agent_run)
+      return false if agent_run.selected_runner_only?
+
       return true if agent_run.runner.present?
 
       runner_key = Runner.runner_key_for_agent_type(agent_run.agent_type)

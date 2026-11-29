@@ -1,4 +1,14 @@
 GIT
+  remote: https://github.com/viamin/agent-harness.git
+  revision: 5d17cb49f4e4a44d5dfeaec74d040b333b9aadfb
+  ref: 5d17cb49f4e4a44d5dfeaec74d040b333b9aadfb
+  specs:
+    agent-harness (0.46.3)
+      json_schemer (~> 2.4)
+      logger (>= 1.6, < 2.0)
+      ruby_llm (~> 2.0)
+
+GIT
   remote: https://github.com/viamin/mutant.git
   revision: c88c80827493beedf50261310f01d16349518d6e
   branch: main
@@ -133,10 +143,6 @@ GEM
     addressable (2.10.0)
       public_suffix (>= 2.0.2, < 8.0)
     afm (1.0.1)
-    agent-harness (0.46.3)
-      json_schemer (~> 2.4)
-      logger (>= 1.6, < 2.0)
-      ruby_llm (~> 2.0)
     amazing_print (2.0.0)
     anima (0.3.2)
       abstract_type (~> 0.0.7)
@@ -830,7 +836,7 @@ PLATFORMS
   x86_64-linux-musl
 
 DEPENDENCIES
-  agent-harness (= 0.46.3)
+  agent-harness (= 0.46.3)!
   avo (= 4.4.5)
   aws-sdk-s3
   bootsnap
@@ -924,7 +930,7 @@ CHECKSUMS
   adamantium (0.2.0) sha256=5379dc1090ec6ce115eaed4271a2056f3b72ee94d1ff866a169bbb37a3c8c504
   addressable (2.10.0) sha256=5e13b9c001adf01dd65ad6e0d2a91d2bc07885c0ff2b83f48cbcd95e08d9de62
   afm (1.0.1) sha256=4fc98c6ea9cad60c25ae12bad517513b0d6fdbedc099e25be88bf47977b7d879
-  agent-harness (0.46.3) sha256=d4af85e20f2279576a9f2bb82e2f97347e927b6b821b5663e4d9979c13fb8a63
+  agent-harness (0.46.3)
   amazing_print (2.0.0) sha256=2e36aba46ac78d37ed27ca0e2056afe3583183bb5c64f157c246b267355e5d6a
   anima (0.3.2) sha256=467f775e5c7721f1ac19c0efcef2ca56489b9673809371b12514a77e11cbfc00
   ast (2.4.3) sha256=954615157c1d6a382bc27d690d973195e79db7f55e9765ac7c481c60bdb4d383
