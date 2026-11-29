@@ -311,7 +311,8 @@ failures when no tmux socket responds.
   autovacuum workers), connection pressure, idle-in-transaction connections,
   or a below-threshold cache hit rate — it SHALL file an issue only after
   the finding persists across consecutive scans, using persisted observation
-  state that survives restarts; cumulative `pg_stat_statements` totals and
+  state that survives restarts and one supplied clock for observation and stale-gap
+  comparisons; cumulative `pg_stat_statements` totals and
   counter resets SHALL be judged through PgHero's windowed aggregation
   rather than raw lifetime counters. The scan SHALL cap new issues per run
   and defer excess findings — without dropping them — to the next scan.

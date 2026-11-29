@@ -820,6 +820,7 @@ class ProjectsController < ApplicationController
     rs = params.require(:project).permit(
       review_settings: [
         :enabled, :wait_for_reviews, :address_all_bot_reviews,
+        { ci_stages: { ready_checks: [], deferred_checks: [] } },
         { methods: {
           copilot: [ :enabled, termination_permit ],
           paid_agent: [ :enabled, :review_depth, termination_permit ],
@@ -832,7 +833,11 @@ class ProjectsController < ApplicationController
 
     return {} unless rs
 
+    # @spec STAGED-CI-006
     settings = rs.to_h
+    if !settings.key?("ci_stages") && @project.review_settings.is_a?(Hash) && @project.review_settings.key?("ci_stages")
+      settings["ci_stages"] = @project.review_settings["ci_stages"]
+    end
     cast_review_settings(settings)
   end
 

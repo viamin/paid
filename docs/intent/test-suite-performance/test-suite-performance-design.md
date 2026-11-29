@@ -58,7 +58,7 @@ mode. A stable final `test` job requires every shard to succeed, verifies all
 expected distinct coverage reports exist, then collates them with the original
 Rails filters and enforces the existing 80% minimum. Missing reports, failing
 shards, or insufficient combined coverage fail the final check. Separate query
-performance specs run once, and the system-test workflow remains unchanged.
+performance specs run once. System tests run in a separate workflow.
 Allow each shard and dropped-shard recovery execution path 360 minutes at the
 GitHub job boundary. This remains a bounded failure window while leaving
 headroom for hosted-runner contention beyond the normal shard duration and the
@@ -76,7 +76,10 @@ that acknowledgement so cancellation can terminate and reap startup ownership
 without waiting for an attempt timer. The setup leader is likewise supervised
 without a blocking wait that defers TERM or INT cleanup. The wrapper terminates
 and waits for owned watchdog state on every success, failure, timeout, and
-cancellation before returning. Retry
+cancellation before returning. An exited successful leader with only zombie
+descendants retains its exit status: those processes are already dead and belong
+to their adopting reaper. Remaining live descendants still require termination
+and prevent success. Retry
 backoff and termination-escalation timers are likewise owned children: cleanup
 terminates and reaps them before returning, including when the wrapper receives
 TERM or INT. The supervisor

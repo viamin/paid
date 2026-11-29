@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [ main ]
 
@@ -38,18 +39,73 @@ jobs:
 
   lint:
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-latest
+    outputs:
+      contracts_changed: ${{ steps.specialized_changes.outputs.contracts_changed }}
+      migrations_changed: ${{ steps.specialized_changes.outputs.migrations_changed }}
+      performance_changed: ${{ steps.specialized_changes.outputs.performance_changed }}
     env:
       BUNDLE_FROZEN: "true"
+      BUNDLE_WITHOUT: temporal
       RUBOCOP_CACHE_ROOT: tmp/rubocop
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Detect specialized CI inputs
+        id: specialized_changes
+        # @spec SPECIALIZED-CI-001 SPECIALIZED-CI-002 SPECIALIZED-CI-003
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          contracts=false
+          migrations=false
+          performance=false
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            contracts=true
+            migrations=true
+            performance=true
+          else
+            changed_files="$(mktemp)"
+            trap 'rm -f "$changed_files"' EXIT
+            git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$changed_files"
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                config/*|lib/*|db/*|bin/*|Gemfile|Gemfile.lock|Rakefile|config.ru|.tool-versions|.ruby-version|.rspec|.simplecov|package.json|yarn.lock|.yarnrc*|.yarn/*|docker-compose.yml|.github/workflows/ci.yml)
+                  contracts=true
+                  migrations=true
+                  performance=true
+                  ;;
+                app/*)
+                  contracts=true
+                  performance=true
+                  ;;
+                docs/api/*|.github/schemathesis-constraints.txt)
+                  contracts=true
+                  ;;
+                scripts/performance/*|spec/performance/*|docs/performance/*)
+                  performance=true
+                  ;;
+              esac
+            done < "$changed_files"
+          fi
+          {
+            echo "contracts_changed=$contracts"
+            echo "migrations_changed=$migrations"
+            echo "performance_changed=$performance"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up Ruby
         id: setup_ruby
@@ -212,11 +268,14 @@ jobs:
   mcp-write-tool-inventory:
     name: MCP write-tool inventory
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16.15
@@ -273,6 +332,9 @@ jobs:
             } >> "$GITHUB_ENV"
           fi
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
@@ -306,9 +368,12 @@ jobs:
   test-shards:
     name: test-shard (${{ matrix.shard }})
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-24.04
     needs: mcp-write-tool-inventory
     strategy:
@@ -406,6 +471,9 @@ jobs:
 
       - name: Prepare workspace cache directories
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
+
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
@@ -793,6 +861,9 @@ jobs:
       - name: Prepare workspace cache directories
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
@@ -1075,6 +1146,7 @@ jobs:
     env:
       BUNDLE_FROZEN: "true"
       RSPEC_SHARD_COUNT: "5"
+      BUNDLE_WITHOUT: temporal
     steps:
       - name: Require every test shard to succeed
         # A shard that ran and failed (or was cancelled) always fails this
@@ -1155,12 +1227,18 @@ jobs:
 
   # @spec MOBILE-API-017
   pact-provider-verification:
+    # @spec SPECIALIZED-CI-004
+    needs: lint
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && (github.event_name != 'pull_request' || needs.lint.outputs.contracts_changed == 'true')
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
 
     services:
       postgres:
@@ -1214,6 +1292,9 @@ jobs:
               echo "${delimiter}"
             } >> "$GITHUB_ENV"
           fi
+
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
@@ -1311,12 +1392,18 @@ jobs:
 
   # @spec MOBILE-API-018
   schemathesis:
+    # @spec SPECIALIZED-CI-004 STAGED-CI-005
+    needs: lint
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && (github.event_name != 'pull_request' || needs.lint.outputs.contracts_changed == 'true')
+      && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
 
     services:
       postgres:
@@ -1370,6 +1457,9 @@ jobs:
               echo "${delimiter}"
             } >> "$GITHUB_ENV"
           fi
+
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
@@ -1505,12 +1595,18 @@ jobs:
             --exclude-operation-id resolveChatToolCall
 
   migrations:
+    # @spec SPECIALIZED-CI-004
+    needs: lint
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && (github.event_name != 'pull_request' || needs.lint.outputs.migrations_changed == 'true')
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
 
     services:
       postgres:
@@ -1567,6 +1663,9 @@ jobs:
             } >> "$GITHUB_ENV"
           fi
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
@@ -1595,12 +1694,16 @@ jobs:
 
   fasterer:
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-latest
     env:
       BUNDLE_FROZEN: "true"
+      BUNDLE_WITHOUT: temporal
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -1630,10 +1733,16 @@ jobs:
         run: bundle exec fasterer
 
   performance:
+    # @spec SPECIALIZED-CI-004 STAGED-CI-005
+    needs: lint
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && (github.event_name != 'pull_request' || needs.lint.outputs.performance_changed == 'true')
+      && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
@@ -1704,6 +1813,9 @@ jobs:
 
       - name: Prepare workspace cache directories
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
+
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
@@ -1867,3 +1979,33 @@ jobs:
 
       - name: Print performance report
         run: cat tmp/performance/report.md
+
+  ready-validation:
+    name: CI ready validation
+    needs: [lint, schemathesis, performance]
+    # @spec STAGED-CI-005
+    if: >-
+      always() && !cancelled()
+      && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+      && (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require ready validation
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          SCHEMA_RESULT: ${{ needs.schemathesis.result }}
+          PERFORMANCE_RESULT: ${{ needs.performance.result }}
+          CONTRACTS_CHANGED: ${{ needs.lint.outputs.contracts_changed }}
+          PERFORMANCE_CHANGED: ${{ needs.lint.outputs.performance_changed }}
+        run: |
+          [ "$LINT_RESULT" = success ] || exit 1
+          if [ "$SCHEMA_RESULT" != success ]; then
+            [ "$SCHEMA_RESULT" = skipped ] && [ "$CONTRACTS_CHANGED" = false ] || exit 1
+          fi
+          if [ "$PERFORMANCE_RESULT" != success ]; then
+            [ "$PERFORMANCE_RESULT" = skipped ] && [ "$PERFORMANCE_CHANGED" = false ] || exit 1
+          fi
