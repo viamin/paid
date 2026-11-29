@@ -7,13 +7,14 @@
 
 ## Category-first tier structure
 
-- [x] **QUEUE-TIER-001** — The system SHALL rank queued runs by a 10-tier
-  category-first scheme in which manual runs and authorized acceptance-audit
-  requests pre-empt unconditionally, then
+- [x] **QUEUE-TIER-001** — The system SHALL rank queued runs by an 11-tier
+  scheme in which manual runs and authorized acceptance-audit requests pre-empt
+  unconditionally, followed by explicit operator coding requests and current
+  dependency bottlenecks, then
   PR-continuation runs (`source_pull_request_number` present) are ranked by
-  label (P1 > P2 > P3 > none) ahead of all fresh-issue runs ranked by the
-  same label order, so category is the primary discriminator and label the
-  secondary one within each category.
+  label (P1 > P2 > P3 > none) ahead of ordinary fresh-issue runs ranked by
+  the same label order, so category is the primary discriminator and label
+  the secondary one within each ordinary category.
   *Code:* `AgentRun::QUEUE_PRIORITIES`, `AgentRun::QUEUE_PRIORITY_CASE_SQL`,
   `AgentRun::LABEL_RANK_CASE_SQL`.
   *Test:* `spec/models/agent_run_spec.rb`,

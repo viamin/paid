@@ -20,26 +20,28 @@ open `paid-automation` PRs) sat idle. The defect was dequeue ordering: the
 priority `CASE` ranked work by *label* first and *work category* second, so
 a P1-labeled fresh issue leapt ahead of an unlabeled but ready PR follow-up.
 Making **work category** (PR continuation vs. fresh issue) the primary
-discriminator and **label** the secondary one fixes that without touching
-capacity gating.
+discriminator for ordinary work and **label** the secondary one fixes that
+without touching capacity gating. A bounded higher tier separately promotes
+fresh coding with current evidence that it unblocks active PR delivery.
 
-## The 10-tier, category-first scheme
+## The 11-tier, category-first scheme
 
-`AgentRun::QUEUE_PRIORITIES` defines ten tiers, evaluated in this order by
+`AgentRun::QUEUE_PRIORITIES` defines eleven tiers, evaluated in this order by
 `QUEUE_PRIORITY_CASE_SQL`:
 
 | Tier | Indicator | When |
 |---|---|---|
 | `manual` | 1 | Manual launch or an explicitly requested operator priority for a queued acceptance audit |
 | `operator_coding` | 2 | Explicitly prioritized existing automatic coding retry |
-| `pr_p1` | 3 | PR-continuation run carrying the configured P1 label |
-| `pr_p2` | 4 | PR-continuation run carrying the configured P2 label |
-| `pr_p3` | 5 | PR-continuation run carrying the configured P3 label |
-| `pr_continue` | 6 | PR-continuation run with no priority label |
-| `issue_p1` | 7 | Fresh-issue run carrying the configured P1 label |
-| `issue_p2` | 8 | Fresh-issue run carrying the configured P2 label |
-| `issue_p3` | 9 | Fresh-issue run carrying the configured P3 label |
-| `auto_pick` | 10 | Fresh-issue run with no priority label |
+| `dependency_bottleneck` | 3 | Fresh automatic coding run with current delivery-unblocking evidence |
+| `pr_p1` | 4 | PR-continuation run carrying the configured P1 label |
+| `pr_p2` | 5 | PR-continuation run carrying the configured P2 label |
+| `pr_p3` | 6 | PR-continuation run carrying the configured P3 label |
+| `pr_continue` | 7 | PR-continuation run with no priority label |
+| `issue_p1` | 8 | Fresh-issue run carrying the configured P1 label |
+| `issue_p2` | 9 | Fresh-issue run carrying the configured P2 label |
+| `issue_p3` | 10 | Fresh-issue run carrying the configured P3 label |
+| `auto_pick` | 11 | Fresh-issue run with no priority label |
 
 A run is PR-continuation when `source_pull_request_number IS NOT NULL`, and
 fresh-issue otherwise. Label matching is case-insensitive and reads the
@@ -48,8 +50,8 @@ label-rank `CASE` (`LABEL_RANK_CASE_SQL`) is defined once and interpolated
 into both category branches so PR and issue sides rank labels identically.
 
 The defining worked example: a P2-labeled, ready PR follow-up (tier `pr_p2`,
-indicator 4) dequeues ahead of a P1-labeled, not-yet-started fresh issue
-(tier `issue_p1`, indicator 7), because category beats label *across*
+indicator 5) dequeues ahead of a P1-labeled, not-yet-started fresh issue
+(tier `issue_p1`, indicator 8), because category beats label *across*
 categories.
 
 ### Explicit operator coding-retry requests
@@ -191,7 +193,7 @@ tier is only the **third** sort key:
 ```
 project_active_count   → cross-project fair-share (primary)
 user_active_count      → cross-user fairness within a project tie
-queue_priority         → the 10-tier category-first CASE (this segment)
+queue_priority         → the 11-tier category-first CASE (this segment)
 in_progress            → tie-break WITHIN the manual tier only
 goal_priority          → create_issue/enhance_issue/analyze_issue ahead of create_pr
 created_at, id         → FIFO tiebreaker
@@ -199,7 +201,7 @@ created_at, id         → FIFO tiebreaker
 
 Because the project/user fair-stride keys stay first, a single project's
 deep backlog of high-priority work cannot starve other projects. The
-`in_progress` tiebreak is now a true no-op for the nine non-manual tiers
+`in_progress` tiebreak is now a true no-op for the ten non-manual tiers
 (every PR tier fixes `source_pull_request_number` NOT NULL, every issue tier
 fixes it NULL) and only discriminates a manual PR-continuation run from a
 manual fresh-issue run; it is retained, scoped in comments to that one case.

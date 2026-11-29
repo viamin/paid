@@ -1231,24 +1231,16 @@ class AgentRun < ApplicationRecord
       stats[:count] >= STALE_RUNNING_HEALTHY_MIN_SAMPLE_SIZE &&
       stats[:p95].positive?
   end
-  # Priority ordering for the run queue (9 tiers). Work category (PR
-  # continuation vs. fresh issue) is the primary discriminator, with
-  # priority label (P1 > P2 > P3 > none) secondary within each category:
-  #   0 = manual runs (user pre-emption — highest, any category)
-  #   1 = PR continuation, P1 user-defined label
-  #   2 = PR continuation, P2 user-defined label
-  #   3 = PR continuation, P3 user-defined label
-  #   4 = PR continuation, no priority label (auto-continue)
-  #   5 = fresh issue, P1 user-defined label
-  #   6 = fresh issue, P2 user-defined label
-  #   7 = fresh issue, P3 user-defined label
-  #   8 = fresh issue, no priority label (auto-pick — lowest)
+  # Priority ordering for the run queue (11 tiers):
+  #   0 = manual runs and operator-requested audits
+  #   1 = operator-requested coding
+  #   2 = dependency bottlenecks
+  #   3..6 = PR continuations (P1, P2, P3, none)
+  #   7..10 = fresh issues (P1, P2, P3, none)
   #
-  # This ordering means the highest-priority *workable* PR continuation
-  # work is always scheduled before any fresh-issue work, and fresh issues
-  # are only considered once no PR continuation work remains queued. See
-  # RDR-047 for the rationale: labeling a fresh issue P1 must not let it
-  # leapfrog a ready, unlabeled PR follow-up.
+  # Ordinary PR-continuation work precedes ordinary fresh-issue work. The
+  # bounded dependency tier is the deliberate exception for fresh coding that
+  # unblocks active PR delivery. See RDR-047 for the category-first rationale.
   #
   # Explicit operator audit requests share the manual scheduling tier while
   # preserving the run's original trigger and execution authorization.
@@ -1906,7 +1898,11 @@ class AgentRun < ApplicationRecord
   # without a recorded scheduler pass has unobserved admission, not a denial.
   # @spec QUEUE-TIER-012
   def queue_admission_explanation(now: Time.current)
-    rejection = ExecutionAuditEvent.for_agent_run(self).by_event_name("execution.rejected").recent.first
+    rejection = ExecutionAuditEvent.for_agent_run(self)
+      .by_event_name("execution.rejected")
+      .where(occurred_at: queue_entered_at_for_current_episode..)
+      .recent
+      .first
     {
       queue_age_seconds: [ now - queue_entered_at_for_current_episode, 0 ].max.to_i,
       queue_priority: queue_priority_label,

@@ -4099,6 +4099,17 @@ RSpec.describe AgentRun do
       expect(run.queue_admission_explanation[:queue_age_seconds]).to be >= 300
     end
 
+    it "ignores admission denials from an earlier queue episode" do # @spec QUEUE-TIER-012
+      run = create(:agent_run, :queued, queue_entered_at: 10.minutes.ago)
+      create(:execution_audit_event, agent_run: run, project: run.project, account: run.project.account,
+        event_name: "execution.rejected", occurred_at: 5.minutes.ago,
+        metadata: { reason: "insufficient_docker_capacity" })
+
+      run.update!(queue_entered_at: 1.minute.ago)
+
+      expect(run.queue_admission_explanation[:admission]).to eq(state: "unobserved")
+    end
+
     it "prioritizes PR-continuation work within the same priority tier" do
       project = create(:project)
       _fresh = create(:agent_run, :queued, trigger_type: "manual", project: project, created_at: 2.minutes.ago)
@@ -4755,40 +4766,40 @@ RSpec.describe AgentRun do
       expect(run.queue_priority_label).to eq("1 - Manual")
     end
 
-    it "returns '6 - Auto-continue' for automatic runs with a source PR" do
+    it "returns '7 - Auto-continue' for automatic runs with a source PR" do
       run = create(:agent_run, trigger_type: "automatic", source_pull_request_number: 42)
 
-      expect(run.queue_priority_label).to eq("6 - Auto-continue")
+      expect(run.queue_priority_label).to eq("7 - Auto-continue")
     end
 
-    it "returns '10 - Auto-pick' for automatic runs without a source PR" do
+    it "returns '11 - Auto-pick' for automatic runs without a source PR" do
       run = create(:agent_run, trigger_type: "automatic")
 
-      expect(run.queue_priority_label).to eq("10 - Auto-pick")
+      expect(run.queue_priority_label).to eq("11 - Auto-pick")
     end
 
-    it "returns '3 - PR · P1' for a PR-continuation run with the P1 label" do
+    it "returns '4 - PR · P1' for a PR-continuation run with the P1 label" do
       project = create(:project)
       create(:issue, project: project, labels: [ "P1" ], is_pull_request: true, github_number: 201)
       run = create(:agent_run, trigger_type: "automatic", project: project, source_pull_request_number: 201)
 
-      expect(run.queue_priority_label).to eq("3 - PR · P1")
+      expect(run.queue_priority_label).to eq("4 - PR · P1")
     end
 
-    it "returns '4 - PR · P2' for a PR-continuation run with the P2 label" do
+    it "returns '5 - PR · P2' for a PR-continuation run with the P2 label" do
       project = create(:project)
       create(:issue, project: project, labels: [ "P2" ], is_pull_request: true, github_number: 202)
       run = create(:agent_run, trigger_type: "automatic", project: project, source_pull_request_number: 202)
 
-      expect(run.queue_priority_label).to eq("4 - PR · P2")
+      expect(run.queue_priority_label).to eq("5 - PR · P2")
     end
 
-    it "returns '5 - PR · P3' for a PR-continuation run with the P3 label" do
+    it "returns '6 - PR · P3' for a PR-continuation run with the P3 label" do
       project = create(:project)
       create(:issue, project: project, labels: [ "P3" ], is_pull_request: true, github_number: 203)
       run = create(:agent_run, trigger_type: "automatic", project: project, source_pull_request_number: 203)
 
-      expect(run.queue_priority_label).to eq("5 - PR · P3")
+      expect(run.queue_priority_label).to eq("6 - PR · P3")
     end
   end
 
@@ -4925,12 +4936,12 @@ RSpec.describe AgentRun do
       end
     end
 
-    it "returns '7 - P1' for P1-labeled fresh issues" do
+    it "returns '8 - P1' for P1-labeled fresh issues" do
       project = create(:project)
       issue = create(:issue, project: project, labels: [ "P1" ])
       run = create(:agent_run, trigger_type: "automatic", project: project, issue: issue)
 
-      expect(run.queue_priority_label).to eq("7 - P1")
+      expect(run.queue_priority_label).to eq("8 - P1")
     end
   end
 
