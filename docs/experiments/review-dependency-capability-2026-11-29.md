@@ -235,3 +235,24 @@ queue code does not yet account for build receipts, so preparation also needs
 verified queue coordination before execution. The public #5905 head/base remain
 unchanged while review run 32660 is live. These are preparation records, not
 native acceptance, publication, adoption or issue-closeout evidence.
+
+The normal operating project's GitHub client subsequently read all 59 inputs
+at `dcd0a0573` successfully (08:24:17UTC); its sorted input-map SHA-256 is
+`a9042f267b576acb40d25bce16b5e83e296d96d701b7088ea667864f894aeec4`.
+
+After 148 capacity examples passed (seed 59270), a preview applied only the new
+build model and four previously clean capacity files at 08:28:27UTC. Before/after
+hashes are retained. This changes no SDK pin, workflow or review-selection flag.
+The operating GoodJob worker disables development reloading, however: normal
+post-preview queue jobs completed without issuing build-reservation count
+queries. Source preview is not worker-adoption evidence. No restart or build
+occurred; reservation adoption must be coordinated before preparation.
+
+Review 32660 and its Temporal execution completed. Its static review found that
+reconciling a deferred build could consume its unspent identity. Two regressions
+failed before correction; 20 reconciliation/preparation examples passed after
+the fix (seed 38726). Reconciliation now preserves a deferral's status, reason
+and execution eligibility, including when independent cleanup is needed.
+The review's own dependency preparation failed and it ran no tests; it is not a
+clean review or native acceptance evidence. The updated source can now be
+published without changing a live review's head, with #5905 targeting main.
