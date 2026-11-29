@@ -181,8 +181,12 @@ RSpec runner, TestProf adapters, FactoryBot definitions, transactional fixtures,
 tenant enforcement and coverage counters. Collection retains raw example rows;
 compaction cannot substitute for proof that every passed example was recorded.
 
-For coverage-enabled collection runs, load Rails and its framework base classes
-before starting SimpleCov. Native coverage snapshots then omit that framework
+For coverage-enabled collection runs, load Rails and the framework base classes
+used by Paid before starting SimpleCov. Require their libraries individually;
+`rails/all` registers unused engines and breaks application eager loading without
+Active Storage configuration. Preserve the application's configured framework set
+and verify real eager loading with collection enabled.
+Native coverage snapshots then omit that framework
 startup work while retaining application files loaded afterward. Do not boot the
 Paid application, load its configuration or preload project code before coverage.
 Ordinary runs, disabled coverage and the impact kill switch retain their current

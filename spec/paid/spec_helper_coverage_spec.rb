@@ -39,13 +39,18 @@ RSpec.describe SpecHelperCoverage, :no_db do
       before = Coverage.peek_result
       application_before_coverage = !Rails.application.nil?
       require_relative "config/environment"
+      Rails.application.eager_load!
+      extra_engines = $LOADED_FEATURES.any? do |feature|
+        feature.match?(%r{/(?:active_storage|action_mailbox|action_text)/engine\.rb\z})
+      end
       result = Issues::DependencyCycle.call(Struct.new(:issue).new(nil))
       path = File.join(root, "app/services/issues/dependency_cycle.rb")
       line = File.readlines(path).index { |source| source.include?("return Result.new(path: nil) unless") }
       counts = Coverage.peek_result.fetch(path)
       counts = counts.fetch(:lines) if counts.is_a?(Hash)
       puts "preload_probe=#{JSON.generate(project_loaded: project_loaded,
-        application_loaded: application_before_coverage, framework_loaded: !framework_path.nil?,
+        application_loaded: application_before_coverage, extra_engines_loaded: extra_engines,
+        framework_loaded: !framework_path.nil?,
         framework_covered: framework_path && before.key?(framework_path),
         application_executed: counts.fetch(line).to_i.positive?, no_cycle: !result.cycle?)}"
     RUBY
@@ -114,6 +119,7 @@ RSpec.describe SpecHelperCoverage, :no_db do
     expect(status.success?).to be(true), stderr
     receipt = JSON.parse(stdout.lines.find { |line| line.start_with?("preload_probe=") }.delete_prefix("preload_probe="))
     expect(receipt).to eq("project_loaded" => false, "application_loaded" => false,
-      "framework_loaded" => true, "framework_covered" => false, "application_executed" => true, "no_cycle" => true)
+      "extra_engines_loaded" => false, "framework_loaded" => true, "framework_covered" => false,
+      "application_executed" => true, "no_cycle" => true)
   end
 end

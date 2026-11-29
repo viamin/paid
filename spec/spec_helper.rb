@@ -26,9 +26,18 @@ coverage_enabled = SpecCoverageDecision.call(env: ENV, mutant_defined: defined?(
 # @spec TEST-SUITE-040
 if SpecCoverageDecision.preload_frameworks?(env: ENV, coverage_enabled: coverage_enabled)
   ENV["RAILS_ENV"] ||= "test"
-  require "rails/all"
-  %w[ActiveRecord::Base ActionController::Base ActionView::Base ActiveJob::Base
-    ActionMailer::Base ActionCable::Connection::Base].each(&:constantize)
+  require "rails"
+  {
+    "active_record" => "ActiveRecord::Base",
+    "action_controller" => "ActionController::Base",
+    "action_view" => "ActionView::Base",
+    "active_job" => "ActiveJob::Base",
+    "action_mailer" => "ActionMailer::Base",
+    "action_cable" => "ActionCable::Connection::Base"
+  }.each do |library, base_class|
+    require library
+    Object.const_get(base_class)
+  end
 end
 
 if coverage_enabled

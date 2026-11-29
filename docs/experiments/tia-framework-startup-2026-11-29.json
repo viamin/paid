@@ -135,5 +135,78 @@
   "baseline_published": false,
   "selective_execution_enabled": false,
   "executed_ci_savings_seconds": null,
-  "limitations": "Sequential warmed devcontainer checks with other host workloads active. Timing includes profiling overhead. The focused improvement does not establish full-shard or whole-CI savings. The rejected project-line tracing strategy remains unadopted."
+  "limitations": "Sequential warmed devcontainer checks with other host workloads active. Timing includes profiling overhead. The focused improvement does not establish full-shard or whole-CI savings. The rejected project-line tracing strategy remains unadopted.",
+  "candidate_status": "rails/all variant rejected; individual-framework correction passes startup, native replay and scoped collection checks; full-shard acceptance remains outstanding",
+  "full_startup_rejection": {
+    "source_sha": "30bf4f65b6d5a838cc609a81bebaee51e869c31f",
+    "shard_index": 0,
+    "shard_count": 5,
+    "scheduled_files": 445,
+    "scope_sha256": "2373e4c267155b786fa791e135ef8101602cea8121714437af12572569c0bb0d",
+    "supervisor_status": 1,
+    "wall_seconds": 26.521694442024454,
+    "examples": 0,
+    "failures": 0,
+    "errors_outside_examples": 1,
+    "error": "Rails.application.eager_load! loaded unconfigured ActiveStorage/ActionMailbox and required missing config/storage.yml",
+    "oom_events": 0,
+    "live_test_processes_after_terminal": 0,
+    "private_qdrant_removed": true,
+    "baseline_published": false
+  },
+  "eager_loading_regression": {
+    "seed": 24680,
+    "failing_first_examples": 1,
+    "failing_first_failures": 1,
+    "fixed_examples": 8,
+    "fixed_failures": 0,
+    "checks": [
+      "application eager loading with coverage-enabled collection",
+      "unused ActiveStorage/ActionMailbox/ActionText engines stay unloaded",
+      "real application statement counters remain positive",
+      "ordinary and disabled startup policy"
+    ],
+    "source_base": "4f9508b08ab786b5099cffa2d95891dd8788b853",
+    "runtime_patch_sha256": "d6981d23dc665a69a564de4406d5bb642eeb5d75f68aadd3bf4f6d8caa24720a",
+    "native_replay_fixture_examples": 17,
+    "native_replay_fixture_failures": 0,
+    "native_replay_collection_enabled": true,
+    "corrected_227_example_probe": {
+      "seed": 40147,
+      "same_ids_and_outcomes_as_prior_control": true,
+      "raw_map_rows": 227,
+      "rspec_seconds": 13.979957189,
+      "wall_seconds": 30.553653632989153,
+      "profile": {
+        "measurements": {
+          "peek_result": {
+            "calls": 575,
+            "seconds": 7.857928376412019
+          },
+          "yaml_dump": {
+            "calls": 4,
+            "seconds": 0.024327498045749962
+          },
+          "execution_detector": {
+            "calls": 348,
+            "seconds": 2.7056225809501484
+          }
+        },
+        "first_snapshot": {
+          "total_files": 3676,
+          "project_files": 452
+        },
+        "instrumented_wall_seconds": 22.597489882988157,
+        "source_base": "4f9508b08ab786b5099cffa2d95891dd8788b853",
+        "candidate": "configured_framework_libraries",
+        "collector": "CoverageStrategy"
+      },
+      "missing_dependencies_by_file": {
+        "spec/models/tenant_setting_spec.rb": [
+          "app/models/account_membership.rb"
+        ]
+      },
+      "limitations": "Working-tree diagnostic; compared with retained earlier controls on unchanged workload files. Host contention and load time vary. Not a clean-revision full-shard acceptance or whole-CI savings measurement."
+    }
+  }
 }
