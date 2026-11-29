@@ -4987,11 +4987,7 @@ module Containers
       creds_file = File.join(source_path, ".credentials.json")
       return nil unless File.file?(creds_file)
 
-      raw = JSON.parse(File.read(creds_file))
-      expires_raw = raw.dig("claudeAiOauth", "expiresAt") ||
-                    raw["expiresAt"] ||
-                    raw["expires_at"]
-      expires_raw ? Time.parse(expires_raw.to_s) : nil
+      ClaudeCredentials::Secret.parse(File.read(creds_file)).expires_at
     rescue JSON::ParserError, ArgumentError, SystemCallError
       nil
     end

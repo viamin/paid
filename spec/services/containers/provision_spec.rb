@@ -5735,6 +5735,17 @@ RSpec.describe Containers::Provision do
     end
 
     describe "#claude_native_credential_expiry" do
+      # @spec SUBSCRIPTION-RUNNER-AUTH-010
+      it "recognizes expired native millisecond credentials for refresh" do
+        expires_at = 1.hour.ago.change(usec: 0)
+        File.write(File.join(claude_config_dir, ".credentials.json"), JSON.generate(
+          "claudeAiOauth" => { "accessToken" => "access", "expiresAt" => expires_at.to_i * 1000 }
+        ))
+
+        expect(service.send(:claude_native_credential_expiry)).to eq(expires_at)
+        expect(service.send(:claude_credentials_near_expiry?)).to be(true)
+      end
+
       context "when .credentials.json has native claudeAiOauth shape" do
         let(:future_expiry) { (Time.now + 2.hours).iso8601 }
 

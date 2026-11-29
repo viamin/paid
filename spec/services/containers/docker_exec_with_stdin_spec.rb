@@ -173,12 +173,46 @@ RSpec.describe Containers::DockerExecWithStdin, :no_db do
   end
 
   describe "Docker integration", :runner_smoke do
+    let(:interactive_container) do
+      Docker::Container.create(
+        "Image" => Containers::ImageResolver::BASE_IMAGE,
+        "Cmd" => [ "sleep", "60" ],
+        "ReadonlyRootfs" => true,
+        "HostConfig" => { "NetworkMode" => "none" }
+      )
+    end
+
     around do |example|
       WebMock.disable!
       example.run
     ensure
       WebMock.enable!
       WebMock.disable_net_connect!(allow_localhost: true)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-011
+    it "completes a pseudo-terminal exchange while the input pipe remains open" do
+      container = interactive_container
+      container.start
+      input, writer = IO.pipe
+      output = +""
+      code_sent = false
+      stdout, _stderr, status = Timeout.timeout(10) do
+        described_class.call(container:,
+          command: [ "sh", "-c", "printf 'ready\\n'; read answer; printf 'received:%s\\n' \"$answer\"" ],
+          stdin: input, wait: 5, deadline: 5, tty: true) do |chunk|
+          output << chunk
+          writer.puts("synthetic-code") if output.include?("ready") && !code_sent
+          code_sent = true if output.include?("ready")
+        end
+      end
+
+      expect(stdout.join).to include("received:synthetic-code")
+      expect(status).to eq(0)
+    ensure
+      input&.close
+      writer&.close
+      container&.delete(force: true)
     end
 
     # @spec LLM-ROUTING-006

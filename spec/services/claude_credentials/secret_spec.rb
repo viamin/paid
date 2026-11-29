@@ -4,6 +4,18 @@ require "rails_helper"
 
 RSpec.describe ClaudeCredentials::Secret do
   describe ".parse" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-010
+    [ 1, 1000 ].each do |scale|
+      it "parses native Unix expiry with scale #{scale}" do
+        expires_at = 1.hour.ago.change(usec: 0)
+        parsed = described_class.parse(JSON.generate("claudeAiOauth" => {
+          "accessToken" => "access", "expiresAt" => expires_at.to_i * scale
+        }))
+
+        expect(parsed.expires_at).to eq(expires_at)
+      end
+    end
+
     it "parses a long-lived oauth token string" do
       parsed = described_class.parse("sk-ant-oat01-managed-token")
 
