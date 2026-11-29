@@ -469,6 +469,171 @@ RSpec.describe Activities::ScanPaidPrsActivity do
   end
 
   describe "#execute" do
+    context "with paged PR scanning" do
+      let!(:pull_requests) do
+        [ 42, 43, 44 ].map do |number|
+          create(:issue, :pull_request, project:, github_number: number,
+            labels: [ "paid-generated", "paid-automation" ], paid_state: "completed")
+        end
+      end
+
+      before do
+        stub_const("Activities::ScanPaidPrsActivity::PR_PAGE_SIZE", 2)
+        pull_requests.each do |issue|
+          stub_github_for_pr(pr_number: issue.github_number, checks: [ { name: "ci", conclusion: "failure" } ])
+        end
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "returns actionable decisions before scanning the entire project" do
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:pr_issue_ids]).to eq(pull_requests.first(2).map(&:id))
+        expect(result[:automation_results].size).to eq(2)
+        expect(result[:next_cursor]).to eq(after_issue_id: pull_requests.second.id, through_issue_id: pull_requests.last.id)
+        expect(pull_requests.last.reload.last_pr_scan_at).to be_nil
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "hands off collected work and ends the pass when the rate budget runs out" do
+        allow(github_client).to receive(:rate_limit_remaining!).and_return(100, 0)
+
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:automation_results].size).to eq(1)
+        expect(result[:pr_issue_ids]).to eq([ pull_requests.first.id ])
+        expect(result[:rate_budget_exhausted]).to be true
+        expect(result[:next_cursor]).to be_nil
+        expect(pull_requests.second.reload.last_pr_scan_at).to be_nil
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "preserves collected decisions when the GitHub rate probe itself is limited" do
+        probes = 0
+        allow(github_client).to receive(:rate_limit_remaining!) do
+          probes += 1
+          raise GithubClient::RateLimitError if probes > 1
+
+          100
+        end
+
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:automation_results].size).to eq(1)
+        expect(result[:pr_issue_ids]).to eq([ pull_requests.first.id ])
+        expect(result[:rate_budget_exhausted]).to be true
+        expect(result[:next_cursor]).to be_nil
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "authorizes only the current page and never trusts an external author by default" do
+        pull_requests.each { |issue| issue.update!(github_creator_login: "external-user") }
+        stub_automation_label_events!(issue_number: 42)
+        stub_automation_label_events!(issue_number: 43)
+        stub_automation_label_events!(issue_number: 44)
+
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:pr_issue_ids]).to eq(pull_requests.first(2).map(&:id))
+        expect(github_client).not_to have_received(:issue_events).with(project.full_name, 44)
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "advances past a fully unauthorized page without skipping later authorized work" do
+        pull_requests.each { |issue| issue.update!(github_creator_login: "external-user") }
+        stub_automation_label_events!(issue_number: 44)
+
+        first = activity.execute(project_id: project.id, paginated: true)
+
+        expect(first[:automation_results]).to be_empty
+        expect(first[:pr_issue_ids]).to be_empty
+        expect(first[:next_cursor]).to eq(after_issue_id: pull_requests.second.id, through_issue_id: pull_requests.last.id)
+
+        second = activity.execute(project_id: project.id, paginated: true, **first.fetch(:next_cursor))
+
+        expect(second[:pr_issue_ids]).to eq([ pull_requests.last.id ])
+        expect(second[:automation_results].size).to eq(1)
+        expect(second[:next_cursor]).to be_nil
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "filters unrelated PRs in SQL instead of spending pages on unlabeled rows" do
+        pull_requests.first(2).each { |issue| issue.update!(labels: []) }
+
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:pr_issue_ids]).to eq([ pull_requests.last.id ])
+        expect(result[:next_cursor]).to be_nil
+        expect(github_client).not_to have_received(:pull_request).with(project.full_name, 42)
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025 AUTOMATION-ACTIVATION-006
+      it "checks per-PR activation authority without inspecting a later page" do
+        project.update!(auto_scan_prs: false)
+        label = project.feature_activation_label_for("auto_scan_prs")
+        pull_requests.each { |issue| issue.update!(labels: [ label ]) }
+        stub_automation_label_events!(issue_number: 42, actor_login: "attacker", label_name: label)
+        stub_automation_label_events!(issue_number: 43, actor_login: "attacker", label_name: label)
+        stub_automation_label_events!(issue_number: 44, label_name: label)
+
+        first = activity.execute(project_id: project.id, paginated: true)
+
+        expect(first[:pr_issue_ids]).to be_empty
+        expect(first[:next_cursor]).to eq(after_issue_id: pull_requests.second.id, through_issue_id: pull_requests.last.id)
+        expect(github_client).not_to have_received(:issue_events).with(project.full_name, 44)
+
+        second = activity.execute(project_id: project.id, paginated: true, **first.fetch(:next_cursor))
+
+        expect(second[:pr_issue_ids]).to eq([ pull_requests.last.id ])
+      end
+
+      context "with catchall-parent activation" do
+        before do
+          project.update!(auto_scan_prs: false)
+          label = project.feature_activation_label_for("paid_in_full")
+          parent = create(:issue, project:, github_number: 7, labels: [ label ])
+          pull_requests.first(2).each { |issue| issue.update!(parent_issue: parent, labels: []) }
+          pull_requests.last.update!(labels: [ project.feature_activation_label_for("auto_scan_prs") ])
+          stub_automation_label_events!(issue_number: 7, actor_login: "attacker", label_name: label)
+          stub_automation_label_events!(issue_number: 44, label_name: project.feature_activation_label_for("auto_scan_prs"))
+        end
+
+        # @spec TEMPORAL-ORCHESTRATION-025 AUTOMATION-ACTIVATION-006
+        it "does not treat the SQL parent-label filter as authorization" do
+          result = activity.execute(project_id: project.id, paginated: true)
+
+          expect(result[:pr_issue_ids]).to be_empty
+          expect(result[:next_cursor]).to be_present
+          expect(github_client).not_to have_received(:issue_events).with(project.full_name, 44)
+        end
+
+        # @spec TEMPORAL-ORCHESTRATION-025 AUTOMATION-ACTIVATION-003
+        it "retains authorized parent activation within the current page" do
+          stub_automation_label_events!(issue_number: 7, label_name: project.feature_activation_label_for("paid_in_full"))
+
+          result = activity.execute(project_id: project.id, paginated: true)
+
+          expect(result[:pr_issue_ids]).to eq(pull_requests.first(2).map(&:id))
+          expect(result[:automation_results].size).to eq(2)
+        end
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "advances by identity when an earlier PR closes and defers newly synced PRs" do
+        first = activity.execute(project_id: project.id, paginated: true)
+        pull_requests.first.update!(github_state: "closed")
+        added = create(:issue, :pull_request, project:, github_number: 45,
+          labels: [ "paid-generated", "paid-automation" ])
+
+        second = activity.execute(project_id: project.id, paginated: true, **first.fetch(:next_cursor))
+
+        expect(second[:pr_issue_ids]).to eq([ pull_requests.last.id ])
+        expect(second[:automation_results].size).to eq(1)
+        expect(second[:next_cursor]).to be_nil
+        expect(added.reload.last_pr_scan_at).to be_nil
+      end
+    end
+
     context "when project is missing" do
       it "returns empty result with project_missing flag" do
         result = activity.execute(project_id: -1)
@@ -538,6 +703,17 @@ RSpec.describe Activities::ScanPaidPrsActivity do
             )
           )
           expect(decision_types(result)).to include("queue_create_pr_run")
+        end
+
+        # @spec TEMPORAL-ORCHESTRATION-025 UPSTREAM-GATE-006
+        it "retains the conflict-only upstream boundary when paging" do
+          result = activity.execute(project_id: upstream_project.id, paginated: true)
+
+          expect(result[:pr_issue_ids]).to eq([ upstream_project.issues.first.id ])
+          expect(decision_types(result)).to eq([ "queue_create_pr_run", "record_pr_followup" ])
+          expect(automation_scan_results(result)).to contain_exactly(
+            hash_including(triggers: [ hash_including(type: "merge_conflicts") ])
+          )
         end
       end
 

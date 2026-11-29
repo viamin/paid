@@ -304,3 +304,30 @@ matrix are in [the quiescence decision](decisions/task-safe-worker-quiescence.md
 Operational choices such as deployment topology changes or Temporal Cloud
 adoption are outside this brownfield backfill. This segment documents the
 currently shipped self-managed Ruby worker model.
+
+## PR scan delivery and polling health
+
+New poll histories scan pull requests in bounded pages using an immutable local
+issue-ID upper bound and an increasing cursor. SQL activation filters precede
+an ID-only page lookup; at most ten candidate records reach authorization or
+GitHub reads. Unauthorized candidates still advance the cursor. Periodic
+activity heartbeats cover discovery and
+authorization as well as signal collection. The workflow executes each page's
+existing automation decisions and records poll progress after each PR handoff
+and before requesting the next page. Notification inputs accumulate across
+completed pages. Closing or deactivating an earlier PR cannot shift an offset
+and skip later work. Newly synced PRs above the bound wait for the next cycle.
+Rate-budget exhaustion, including a GitHub rate-limit exception during signal
+collection, ends the pass after handing off already collected work;
+PRs at and after the interruption are omitted from notification coverage.
+a failed page remains an unavailable observation, never an empty healthy scan.
+The `github-poll-pr-scan-pages-v1` patch preserves the unpaged command sequence
+for recorded histories.
+The `github-poll-pr-handoff-progress-v1` patch preserves recorded handoff
+command sequences while new executions record progress between PRs.
+
+The poll health checker considers both persisted step progress and the latest
+server-observed activity heartbeat. A heartbeat within the existing project
+staleness window prevents a restart even when a scan has not returned. Stale or
+absent heartbeats retain existing restart behavior. Heartbeats do not extend
+activity deadlines, retry budgets, or agent admission authority.
