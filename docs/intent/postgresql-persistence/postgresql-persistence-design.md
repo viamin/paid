@@ -130,6 +130,12 @@ or `reload_log_data`; database audit recording remains enabled. This avoids
 transferring large historical payloads on operational reads without rewriting
 history or changing tenant policies (POSTGRESQL-PERSISTENCE-045).
 
+Quality metrics retain unique run/type and full prompt-history compound
+indexes, including unscored metrics excluded from the partial recent-score
+index. A concurrent migration removes only the redundant run and prompt-version
+prefixes; concurrent rollback restores both. Other indexes, score data, foreign
+keys and tenant policies remain intact.
+
 ## Deferred Work
 
 Scale-triggered follow-ups identified in the RDR remain deferred: partitioning
