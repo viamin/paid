@@ -13,7 +13,8 @@ module Automation
       :enabled,
       :wait_for_reviews,
       :address_all_bot_reviews,
-      :methods
+      :methods,
+      :deferred_ci_checks
     )
       class << self
         def from_project(project)
@@ -31,7 +32,8 @@ module Automation
             enabled: hash["enabled"] == true,
             wait_for_reviews: hash["wait_for_reviews"] != false,
             address_all_bot_reviews: hash["address_all_bot_reviews"] == true,
-            methods: methods
+            methods: methods,
+            deferred_ci_checks: Ci::StagePolicy.new(hash).deferred_names.freeze
           )
         end
       end

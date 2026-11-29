@@ -42,6 +42,17 @@ RSpec.describe DependabotAutoMergeJob do
     allow(Projects::EnsureStandardLabels).to receive(:call_best_effort)
   end
 
+  # @spec STAGED-CI-003
+  it "rechecks staged evidence at the final dependency merge boundary" do
+    project.update!(review_settings: { "ci_stages" => { "ready_checks" => [ "Ready CI" ] } })
+    dependabot_pr.draft = false
+    issue
+    allow(client).to receive(:check_runs_for_ref).and_return([])
+    result = described_class.new.send(:merge_dependabot_pr_with, client, project, dependabot_pr, credential_mode: "pat")
+    expect(result).to be(false)
+    expect(client).not_to have_received(:merge_pull_request)
+  end
+
   describe "#perform" do
     # @spec AUTO-MERGE-012
     it "preserves an internal technical stop without writing a human-review label" do

@@ -62,6 +62,7 @@ jobs:
       image_relevant: ${{ steps.changes.outputs.image_relevant }}
     env:
       PAID_SKIP_DATABASE_RUNTIME_ROLE_GUARD: "true"
+      BUNDLE_WITHOUT: temporal
       AGENT_IMAGE_PROFILE_NAME: base
       AGENT_IMAGE_REQUESTED_TAG: paid-agent:latest
       AGENT_IMAGE_REGISTRY: ghcr.io
@@ -555,6 +556,7 @@ jobs:
     timeout-minutes: 10
     env:
       PAID_SKIP_DATABASE_RUNTIME_ROLE_GUARD: "true"
+      BUNDLE_WITHOUT: temporal
 
     steps:
       - name: Checkout code

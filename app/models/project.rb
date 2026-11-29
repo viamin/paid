@@ -2469,6 +2469,10 @@ class Project < ApplicationRecord
       end
     end
 
+    # @spec STAGED-CI-004
+    unless Ci::StagePolicy.new(review_settings).valid?
+      errors.add(:review_settings, "ci_stages requires distinct ready_checks and optional deferred_checks name arrays")
+    end
     validate_review_methods_config(normalized)
   end
 

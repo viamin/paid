@@ -49,7 +49,7 @@ mode. A stable final `test` job requires every shard to succeed, verifies all
 expected distinct coverage reports exist, then collates them with the original
 Rails filters and enforces the existing 80% minimum. Missing reports, failing
 shards, or insufficient combined coverage fail the final check. Separate query
-performance specs run once, and the system-test workflow remains unchanged.
+performance specs run once. System tests run in a separate workflow.
 Allow each shard and dropped-shard recovery execution path 360 minutes at the
 GitHub job boundary. This remains a bounded failure window while leaving
 headroom for hosted-runner contention beyond the normal shard duration and the
@@ -67,7 +67,10 @@ that acknowledgement so cancellation can terminate and reap startup ownership
 without waiting for an attempt timer. The setup leader is likewise supervised
 without a blocking wait that defers TERM or INT cleanup. The wrapper terminates
 and waits for owned watchdog state on every success, failure, timeout, and
-cancellation before returning. Retry
+cancellation before returning. An exited successful leader with only zombie
+descendants retains its exit status: those processes are already dead and belong
+to their adopting reaper. Remaining live descendants still require termination
+and prevent success. Retry
 backoff and termination-escalation timers are likewise owned children: cleanup
 terminates and reaps them before returning, including when the wrapper receives
 TERM or INT. The supervisor
@@ -136,11 +139,12 @@ hosted service time to settle. Any other failure exits immediately, and
 exhaustion of the bounded attempts still fails the job. The recovery does not
 skip examples or reinterpret assertion failures.
 
-System-test workflow runs do not use GitHub Actions workflow concurrency. GitHub
-keeps at most one pending run in a concurrency group and cancels a superseded
-pending run even when cancellation of in-progress work is disabled. Leaving
-these required runs ungrouped ensures each pull-request check can reach a
-terminal result rather than being cancelled while queued.
+System-test workflow concurrency is scoped by workflow and pull-request ref.
+A newer run for the same pull request cancels its queued or in-progress predecessor,
+so obsolete revisions do not consume browser-runner capacity. Different pull
+requests remain independent. Pushes to main use their own ref group and do not
+cancel in-progress work. A cancelled run supplies no passing evidence; the latest
+pull-request run must complete successfully for the current revision.
 
 Allow the system-test job GitHub's six-hour maximum at the job boundary.
 Dependency setup is separately bounded, while the browser suite can exceed the

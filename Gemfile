@@ -57,7 +57,7 @@ gem "faraday-http-cache"
 # Temporal workflow orchestration [https://temporal.io]
 # Defer loading — 139 MB gem with native Rust extensions only needed for
 # Temporal client/worker code, not the web process boot path.
-gem "temporalio", require: false
+gem "temporalio", group: :temporal, require: false
 gem "opentelemetry-sdk", require: false
 gem "opentelemetry-exporter-otlp", require: false
 
