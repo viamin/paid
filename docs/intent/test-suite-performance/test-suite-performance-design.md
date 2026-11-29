@@ -181,6 +181,17 @@ RSpec runner, TestProf adapters, FactoryBot definitions, transactional fixtures,
 tenant enforcement and coverage counters. Collection retains raw example rows;
 compaction cannot substitute for proof that every passed example was recorded.
 
+For coverage-enabled collection runs, load Rails and its framework base classes
+before starting SimpleCov. Native coverage snapshots then omit that framework
+startup work while retaining application files loaded afterward. Do not boot the
+Paid application, load its configuration or preload project code before coverage.
+Ordinary runs, disabled coverage and the impact kill switch retain their current
+startup order. Keep the existing native collector and one uninterrupted SimpleCov
+session; do not reset counters or substitute a new tracing strategy. Bind the
+startup decision helper into the recipe so maps from different startup behavior
+cannot be combined. Focused timing evidence is insufficient for full-shard
+acceptance or a claim of executed CI savings.
+
 Each shard records the exact scheduled spec-file inventory and exports only
 after normal RSpec JSON results exist. Export compares map rows with reporter
 IDs, including examples within a file, and retains zero-example scheduled files.
@@ -355,6 +366,7 @@ permissions and infrastructure spend remain governed by their existing owners.
 | Baseline storage | Existing GitHub Actions artifacts with verified manifest | Mutable cache key; new application database/blob store | Artifacts already carry run identity and retention; immutable IDs/digests bind consumed bytes. |
 | Scope | File selection through normal RSpec | Crystalball's custom runner; example truncation | Retains existing execution, reporting and coverage behavior. |
 | Evidence loss | Visible full fallback | Reuse incomplete maps; skip the report | Missing evidence cannot authorize a narrower verification scope. |
+| Native snapshot cost | Preload Rails frameworks before coverage during collection | Full gem snapshots; a separate tracing strategy | Retains native shared-hook handling and application counters. Dependency changes invalidate the recipe; full-shard cost still needs acceptance. |
 
 ### Open rollout decisions
 

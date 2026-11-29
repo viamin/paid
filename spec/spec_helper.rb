@@ -21,6 +21,16 @@ require_relative "support/spec_coverage_decision"
 
 coverage_enabled = SpecCoverageDecision.call(env: ENV, mutant_defined: defined?(::Mutant))
 
+# Native collection copies every covered file around each example. Load only
+# framework code first; application startup must remain under SimpleCov.
+# @spec TEST-SUITE-040
+if SpecCoverageDecision.preload_frameworks?(env: ENV, coverage_enabled: coverage_enabled)
+  ENV["RAILS_ENV"] ||= "test"
+  require "rails/all"
+  %w[ActiveRecord::Base ActionController::Base ActionView::Base ActiveJob::Base
+    ActionMailer::Base ActionCable::Connection::Base].each(&:constantize)
+end
+
 if coverage_enabled
   require "simplecov"
   SimpleCov.start "rails" do
