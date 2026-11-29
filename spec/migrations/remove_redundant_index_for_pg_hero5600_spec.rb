@@ -11,6 +11,14 @@ RSpec.describe RemoveRedundantIndexForPgHero5600 do
   let(:removed_name) { "index_linear_tokens_on_account_id" }
   let(:covering_name) { "index_linear_tokens_on_account_id_and_name" }
 
+  before do
+    connection.add_index :linear_tokens, :account_id, name: removed_name, algorithm: :concurrently
+  end
+
+  after do
+    connection.remove_index :linear_tokens, name: removed_name, algorithm: :concurrently, if_exists: true
+  end
+
   def indexes
     connection.indexes(:linear_tokens).to_h { |index| [ index.name, index ] }
   end
@@ -30,7 +38,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5600 do
     expect(connection.select_value("SELECT COUNT(*) FROM linear_tokens")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
