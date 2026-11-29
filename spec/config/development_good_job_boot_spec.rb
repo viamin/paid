@@ -55,6 +55,7 @@ RSpec.describe "development GoodJob boot" do # rubocop:disable RSpec/DescribeCla
     database = ENV.fetch("PAID_TEST_DATABASE", "paid_test")
     env = { "RAILS_ENV" => "development", "GOOD_JOB_EXECUTION_MODE" => "external",
             "GOOD_JOB_BOOTSTRAP_ON_START" => "false", "PAID_GOOD_JOB_WORKER" => nil,
+            "RAILS_TEST_KEY" => nil, "RAILS_MASTER_KEY" => nil,
             "PAID_DEVELOPMENT_DATABASE" => database, "PAID_DEVELOPMENT_CABLE_DATABASE" => database }
     stdout, stderr, status = Timeout.timeout(60) do
       Open3.capture3(env, RbConfig.ruby, "-e", source, root, worker ? "worker" : "web", chdir: root)
