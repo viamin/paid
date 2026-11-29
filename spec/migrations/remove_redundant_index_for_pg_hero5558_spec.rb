@@ -19,6 +19,16 @@ RSpec.describe RemoveRedundantIndexForPgHero5558 do
     [ index.columns, index.unique, index.using, index.where, index.orders, index.opclasses, index.comment ]
   end
 
+  # Schema-loaded test databases start without the removed index because the
+  # canonical db/schema.rb no longer defines it, so the pre-migration state is
+  # constructed here and the canonical post-migration state is restored after.
+  around do |example|
+    connection.add_index :feature_intent_facets, [ :account_id ], name: removed_name unless indexes.key?(removed_name)
+    example.run
+  ensure
+    connection.remove_index :feature_intent_facets, name: removed_name if indexes.key?(removed_name)
+  end
+
   # @spec POSTGRESQL-PERSISTENCE-022
   it "removes only the redundant index and recreates its definition on rollback" do
     original = definition(indexes.fetch(removed_name))
@@ -30,7 +40,5 @@ RSpec.describe RemoveRedundantIndexForPgHero5558 do
     expect(connection.select_value("SELECT COUNT(*) FROM feature_intent_facets")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(definition(indexes.fetch(removed_name))).to eq(original)
-  ensure
-    ActiveRecord::Migration.suppress_messages { migration.migrate(:down) } unless indexes.key?(removed_name)
   end
 end
