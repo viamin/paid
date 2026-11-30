@@ -39,6 +39,8 @@ class RemoveRedundantRemediationAccountIndex < ActiveRecord::Migration[8.1]
   private
 
   def account_prefix?(index)
-    index.columns == [ "account_id" ] && !index.unique && index.where.nil?
+    index.columns == [ "account_id" ] && !index.unique && index.where.nil? &&
+      index.using == :btree && index.orders.empty? && index.opclasses.empty? &&
+      index.include.nil? && !index.nulls_not_distinct
   end
 end

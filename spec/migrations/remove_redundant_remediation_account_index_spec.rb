@@ -109,6 +109,24 @@ RSpec.describe RemoveRedundantRemediationAccountIndex do # @spec POSTGRESQL-PERS
     expect(indexes).to eq(original)
   end
 
+  it "rejects restoring onto a legacy index recreated with a non-btree contract" do
+    migration.migrate(:up)
+    connection.add_index :remediation_decisions, :account_id, name: legacy, using: :hash
+    original = indexes
+
+    expect { migration.migrate(:down) }.to raise_error(ActiveRecord::MigrationError)
+    expect(indexes).to eq(original)
+  end
+
+  it "rejects restoring onto a legacy index recreated with nondefault btree options" do
+    migration.migrate(:up)
+    connection.add_index :remediation_decisions, :account_id, name: legacy, order: :desc
+    original = indexes
+
+    expect { migration.migrate(:down) }.to raise_error(ActiveRecord::MigrationError)
+    expect(indexes).to eq(original)
+  end
+
   it "accepts an idempotent down when the legacy index already matches the original contract" do
     migration.migrate(:up)
     connection.add_index :remediation_decisions, :account_id, name: legacy, algorithm: :concurrently
@@ -120,7 +138,8 @@ RSpec.describe RemoveRedundantRemediationAccountIndex do # @spec POSTGRESQL-PERS
 
   def indexes
     connection.indexes(:remediation_decisions).to_h do |index|
-      [ index.name, [ index.columns, index.unique, index.where, index.valid? ] ]
+      [ index.name, [ index.columns, index.unique, index.where, index.using, index.orders, index.opclasses,
+        index.include, index.nulls_not_distinct, index.valid? ] ]
     end
   end
 end
