@@ -105,7 +105,8 @@
   *Protocol and rollout:*
   `decisions/task-safe-worker-quiescence.md`.
   *Required tests:* `spec/lib/paid/worker_admission_spec.rb`,
-  `spec/lib/paid/worker_admission_controller_spec.rb`, `spec/lib/dev_update_spec.rb`.
+  `spec/lib/paid/worker_admission_controller_spec.rb`,
+  `spec/lib/paid/worker_admission_native_spec.rb`, `spec/lib/dev_update_spec.rb`.
 
 ## Durable Workflow Boundary
 
@@ -396,7 +397,9 @@
   including unused reservations, until SDK release. Budget mismatches SHALL
   fail before readiness; missing or replaced pool files SHALL NOT mint another
   budget; process exit SHALL release leases. Local activities
-  SHALL remain able to finish an admitted workflow during drain.
+  SHALL remain able to finish an admitted workflow during drain. Their shared
+  execution leases SHALL NOT own the workflow/remote-activity admission gate;
+  the parent workflow task retains that gate until SDK release.
   *Tests:* `spec/lib/paid/worker_admission/slot_pool_spec.rb`,
   `spec/lib/paid/worker_admission_spec.rb`.
   *Code:* `Paid::WorkerAdmission::SlotPool`, `Paid::WorkerAdmission.tuner`.
