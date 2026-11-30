@@ -79,9 +79,9 @@ RSpec.describe Paid::RspecImpact::Baseline do
     git("config", "user.email", "fixture@example.invalid")
     (scope + %w[app/a.rb app/b.rb Gemfile.lock .tool-versions .rspec .github/workflows/ci.yml
       .github/workflows/test-impact-baseline.yml scripts/lib/rspec_shards.rb scripts/lib/rspec_impact.rb spec/spec_helper.rb spec/rails_helper.rb
-      spec/support/spec_coverage_decision.rb bin/rspec-shard bin/rspec-impact]).each { |path| write(path, "# fixture\n") }
+      spec/support/spec_coverage_decision.rb bin/rspec-shard bin/rspec-impact bin/prepare-test-bundle]).each { |path| write(path, "# fixture\n") }
     write(Paid::RspecImpact::POLICY_PATH, JSON.generate(policy.data))
-    git("add", "--", *scope, "app/a.rb", "app/b.rb", "Gemfile.lock", ".tool-versions", ".rspec", ".github", "scripts", "spec/spec_helper.rb", "spec/rails_helper.rb", "spec/support/spec_coverage_decision.rb", "bin/rspec-shard", "bin/rspec-impact")
+    git("add", "--", *scope, "app/a.rb", "app/b.rb", "Gemfile.lock", ".tool-versions", ".rspec", ".github", "scripts", "spec/spec_helper.rb", "spec/rails_helper.rb", "spec/support/spec_coverage_decision.rb", "bin/rspec-shard", "bin/rspec-impact", "bin/prepare-test-bundle")
     git("commit", "-qm", "baseline fixture")
     fixture_state[:sha] = git("rev-parse", "HEAD")
   end
@@ -119,6 +119,16 @@ RSpec.describe Paid::RspecImpact::Baseline do
     write("bin/rspec-impact", "# changed export contract\n")
     git("add", "--", "bin/rspec-impact")
     git("commit", "-qm", "change impact CLI")
+
+    expect(Paid::RspecImpact.recipe(root, git("rev-parse", "HEAD"))).not_to eq(previous)
+  end
+
+  # @spec TEST-SUITE-045
+  it "invalidates the collection recipe when bundle preparation changes" do
+    previous = recipe
+    write("bin/prepare-test-bundle", "# changed cache preparation\n")
+    git("add", "--", "bin/prepare-test-bundle")
+    git("commit", "-qm", "change bundle preparation")
 
     expect(Paid::RspecImpact.recipe(root, git("rev-parse", "HEAD"))).not_to eq(previous)
   end

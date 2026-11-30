@@ -12,6 +12,8 @@ RSpec.describe Paid::RspecImpact::Profile, :no_db do
     %w[control collected].each { |leg| write_leg(leg) }
     Paid::RspecImpact.write_json(File.join(profile_directory, "identity.json"), { "seed" => 40147 })
     Paid::RspecImpact.write_json(File.join(profile_directory, "collected/export.json"), { "wall_seconds" => 2.0 })
+    Paid::RspecImpact.write_json(File.join(profile_directory, "collected/map.json"), {
+      "spec_dependencies" => { "spec/example_spec.rb" => [ "app/model.rb" ] } })
   end
 
   after { FileUtils.remove_entry(profile_directory) }
@@ -77,6 +79,13 @@ RSpec.describe Paid::RspecImpact::Profile, :no_db do
   # @spec TEST-SUITE-044
   it "rejects invalid export timing before reporting savings" do
     Paid::RspecImpact.write_json(File.join(profile_directory, "collected/export.json"), { "wall_seconds" => -1 })
+    expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
+  end
+
+  # @spec TEST-SUITE-045
+  it "rejects maps that trace the installed dependency cache" do
+    Paid::RspecImpact.write_json(File.join(profile_directory, "collected/map.json"), {
+      "spec_dependencies" => { "spec/example_spec.rb" => [ "vendor/bundle/ruby/gems/example/lib/example.rb" ] } })
     expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
   end
 end

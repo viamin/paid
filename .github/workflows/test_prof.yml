@@ -75,7 +75,7 @@ jobs:
       PGUSER: paid_runtime
       DB_PASSWORD: paid_runtime
       PGPASSWORD: paid_runtime
-      TMPDIR: ${{ github.workspace }}/.tmp-build
+      TMPDIR: ${{ runner.temp }}/paid-build-tmp
       YARN_CACHE_FOLDER: ${{ github.workspace }}/.cache-yarn
       XDG_CACHE_HOME: ${{ github.workspace }}/.cache
       npm_config_cache: ${{ github.workspace }}/.cache/npm
@@ -122,6 +122,10 @@ jobs:
         with:
           ruby-version: .tool-versions
           bundler-cache: true
+
+      - name: Prepare test bundle
+        if: inputs.profiler == 'impact_pair'
+        run: bin/prepare-test-bundle
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6

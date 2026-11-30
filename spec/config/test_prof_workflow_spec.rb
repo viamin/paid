@@ -30,6 +30,11 @@ RSpec.describe "Manual test profiling workflow", :no_db do
   it "runs tests with the restricted database role" do
     expect(workflow.fetch("jobs").fetch("profile").fetch("env").fetch("DB_USERNAME")).to eq("paid_runtime")
   end
+
+  # @spec TEST-SUITE-045
+  it "keeps build scratch outside the collected checkout" do
+    expect(workflow.fetch("jobs").fetch("profile").fetch("env").fetch("TMPDIR")).to include("${{ runner.temp }}")
+  end
 end
 
 # rubocop:enable RSpec/DescribeClass

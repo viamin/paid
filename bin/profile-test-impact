@@ -46,7 +46,7 @@ run = lambda do |environment, log, *command|
   end
   $?.exitstatus
 end
-Dir.mktmpdir("paid-impact-events-") do |temporary|
+Dir.mktmpdir("paid-impact-events-", ENV.fetch("RUNNER_TEMP", "/tmp")) do |temporary|
   recorder = File.join(temporary, "profile_events.rb")
   FileUtils.cp(File.join(root, "scripts/lib/rspec_impact/profile_events.rb"), recorder)
   %w[control collected].each_with_index do |leg, position|

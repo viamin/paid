@@ -12,6 +12,9 @@ module Paid
         identity = RspecImpact.read_json(File.join(directory, "identity.json"))
         reports = %w[control collected].map { |leg| read_leg(File.join(directory, leg), seed: identity.fetch("seed")) }
         control, collected = reports
+        map = RspecImpact.read_json(File.join(directory, "collected/map.json"))
+        dependencies = map.fetch("spec_dependencies").values.flatten
+        RspecImpact.check(dependencies.none? { |path| path.start_with?("vendor/bundle/") }, "dependency_cache_traced")
         reasons = []
         reasons << "reporter_mismatch" unless control.fetch(:examples) == collected.fetch(:examples)
         lost_lines = control.fetch(:covered_lines) - collected.fetch(:covered_lines)

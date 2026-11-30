@@ -454,6 +454,13 @@ setup runner minutes; they do not claim a fivefold reduction in total CPU work.
 
 ### Manual collector comparison
 
+Collection must observe project code, not dependency installations or build
+scratch files. After the normal Ruby cache restores, move the installed bundle
+into the runner temporary directory without reinstalling gems. Preserve compiled
+files and repair only installation-local path references. Keep build scratch
+outside the checkout too. Bind this preparation helper into the collection
+recipe and reject exported maps containing the dependency-cache namespace.
+
 The existing manual test-prof workflow offers an `impact_pair` option alongside
 the factory profilers. It uses the existing hosted runner and PostgreSQL/Qdrant
 services rather than reserving the operating Paid host for long measurements.
