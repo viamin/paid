@@ -1256,7 +1256,7 @@ RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENC
 
   def insert_conflict_scope_evidence(account, agent_run, project, issue, requested_by = nil, pre_run_sha: nil)
     suffix = SecureRandom.hex(4)
-    pre_run_value = pre_run_sha || "pre-#{suffix}"
+    pre_run_value = pre_run_sha || agent_run.external_metadata.fetch("pre_run_head_sha")
     ActiveRecord::Base.connection.execute(<<~SQL.squish)
       INSERT INTO conflict_repair_scope_evidences (
         account_id, agent_run_id, project_id, issue_id, requested_by_id, pre_run_sha,
