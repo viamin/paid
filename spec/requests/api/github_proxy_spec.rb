@@ -567,11 +567,11 @@ RSpec.describe "Api::GithubProxy" do
       }.to_json
     end
 
-    def stub_finding_evidence(comments:, head_sha: "head-sha")
+    def stub_finding_evidence(comments:, head_sha: "head-sha", review_id: 999)
       stub_request(:get, "https://api.github.com/repos/testowner/testrepo/pulls/10")
         .to_return(status: 200, body: { head: { sha: head_sha } }.to_json,
                    headers: { "Content-Type" => "application/json" })
-      stub_request(:get, "https://api.github.com/repos/testowner/testrepo/pulls/10/comments?per_page=100")
+      stub_request(:get, "https://api.github.com/repos/testowner/testrepo/pulls/10/reviews/#{review_id}/comments?per_page=100")
         .to_return(status: 200, body: comments.to_json, headers: { "Content-Type" => "application/json" })
     end
 
@@ -681,6 +681,9 @@ RSpec.describe "Api::GithubProxy" do
 
       expect(agent_run.reload.review_posted_at).to be_within(1.second).of(original_time)
       expect(agent_run.review_proxy_diagnostics.dig("publication", "provider_comment_ids")).to eq([ 4696785447 ])
+      expect(WebMock).not_to have_requested(
+        :get, "https://api.github.com/repos/testowner/testrepo/pulls/10/comments?per_page=100"
+      )
     end
 
     it "does not track review_posted_at when PR number does not match" do
@@ -1239,6 +1242,7 @@ RSpec.describe "Api::GithubProxy" do
         def existing_paid_review
           {
             id: 888, state: "COMMENTED", body: paid_marker_review_body,
+            commit_id: "head-sha",
             html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-888",
             submitted_at: Time.current.iso8601, user: { login: "paid-code-reviewer[bot]" }
           }
@@ -1292,6 +1296,29 @@ RSpec.describe "Api::GithubProxy" do
           agent_run.reload
           expect(agent_run.review_url)
             .to eq("https://github.com/testowner/testrepo/pull/10#pullrequestreview-888")
+        end
+
+        # @spec REVIEW-PR-010
+        it "tracks recovered current-head inline findings after the review POST times out" do
+          finding_body = "Guard this branch."
+          recovered_review = existing_paid_review.merge(body: "<!-- paid:code-review -->\n## Code Review\n\n")
+          stub_post_raise(Faraday::TimeoutError.new("execution expired"))
+          stub_reviews_listing([ recovered_review ])
+          stub_finding_evidence(
+            review_id: 888,
+            comments: [ { id: 81, pull_request_review_id: 888, body: finding_body } ]
+          )
+          silence_review_logs
+
+          post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+            params: { body: "", event: "COMMENT", commit_id: "head-sha",
+                      comments: [ { path: "app/a.rb", line: 6, body: finding_body } ] }.to_json,
+            headers: valid_headers
+
+          expect(response).to have_http_status(:ok)
+          expect(agent_run.reload.review_url)
+            .to eq("https://github.com/testowner/testrepo/pull/10#pullrequestreview-888")
+          expect(agent_run.review_proxy_diagnostics).to include("outcome" => "succeeded")
         end
 
         it "retries the POST when no matching review exists in the listing" do

@@ -280,6 +280,7 @@ module Api
         "html_url" => review["html_url"] ||
           review_url_for(match[:number], review["id"]),
         "body" => review["body"],
+        "commit_id" => review["commit_id"],
         "submitted_at" => review["submitted_at"],
         "user" => review["user"]
       }.compact.to_json
@@ -502,7 +503,10 @@ module Api
       return request_publication unless request_publication.status == :contentful_findings
 
       head_response = github_get("repos/#{path_match[:owner]}/#{path_match[:repo]}/pulls/#{path_match[:number]}", authorization_token)
-      comments_response = github_get("repos/#{path_match[:owner]}/#{path_match[:repo]}/pulls/#{path_match[:number]}/comments?per_page=100", authorization_token)
+      comments_response = github_get(
+        "repos/#{path_match[:owner]}/#{path_match[:repo]}/pulls/#{path_match[:number]}/reviews/#{review['id']}/comments?per_page=100",
+        authorization_token
+      )
       current_head_sha = parse_response_body(head_response.body)&.dig("head", "sha") if head_response.status.between?(200, 299)
       provider_comments = parse_response_body(comments_response.body) if comments_response.status.between?(200, 299)
 
