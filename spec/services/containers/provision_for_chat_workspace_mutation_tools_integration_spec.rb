@@ -21,8 +21,7 @@ RSpec.describe Containers::ProvisionForChat do
   let(:workspace_root) { Dir.mktmpdir("chat-provision-workspace") }
   let(:chat_session) { create(:chat_session, :with_project, account:, project:) }
 
-  # Local backend that runs the real workspace tool commands against a tmpdir
-  # while short-circuiting the git clone step to copy from a local source repo.
+  # Emulates ownership setup and runs workspace commands against a local repo.
   let(:backend) do
     Class.new do
       attr_reader :exec_calls
@@ -33,7 +32,7 @@ RSpec.describe Containers::ProvisionForChat do
         @exec_calls = []
       end
 
-      def get_container(_id)
+      def get_container(_id, **_options)
         fake_container_class.new(@workspace_root)
       end
 
@@ -58,6 +57,14 @@ RSpec.describe Containers::ProvisionForChat do
       def exec_in_container(container, command, **options)
         @exec_calls << { container:, command:, options: }
 
+        if options[:Privileged]
+          unless options[:user] == "root" && %w[/usr/bin/mkdir /usr/bin/chown].include?(command.first)
+            raise ArgumentError, "Unexpected trusted setup in the local workspace fixture"
+          end
+
+          return [ [], [], 0 ]
+        end
+
         env = Array(options[:Env]).each_with_object({}) do |entry, memo|
           key, value = entry.split("=", 2)
           memo[key] = value
@@ -79,7 +86,7 @@ RSpec.describe Containers::ProvisionForChat do
           attr_reader :root
           def id = "fake-container-id"
           def refresh! = self
-          def info = { "State" => { "Running" => true } }
+          def info = { "State" => { "Running" => true }, "Config" => { "Env" => [] } }
         end
       end
 

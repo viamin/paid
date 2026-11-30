@@ -20,7 +20,8 @@ The collector exposes incomplete ready coverage as pending CI, not a human hold.
 
 Final provider merges and direct dependency/release merge paths recheck the
 persisted project policy immediately before merge I/O, including when policy
-was enabled after the project instance loaded. A failed refresh cannot authorize
+was enabled after the project instance loaded. This read bypasses the ORM query
+cache so another process's policy changes are visible. A failed refresh cannot authorize
 a merge. Read policy without rebinding the observed repository; a deleted or
 repointed project cannot authorize a merge for the previous repository.
 The requested head remains protected by

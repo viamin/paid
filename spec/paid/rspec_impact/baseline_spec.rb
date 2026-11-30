@@ -54,6 +54,12 @@ RSpec.describe Paid::RspecImpact::Baseline do
     FileUtils.remove_entry(directory)
   end
 
+  before do
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with("RSPEC_IMPACT_DISABLED").and_return("0")
+    allow(ENV).to receive(:[]).with("PAID_TIA_DISABLED").and_return(nil)
+  end
+
   def git(*args)
     out, error, status = Open3.capture3("git", "-C", root, *args)
     raise error unless status.success?
