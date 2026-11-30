@@ -20,6 +20,8 @@
   SHALL emit managed auth telemetry for materialization, harvest, and lease
   stages.
   Execution SHALL NOT start without acquiring the managed credential lease.
+  Lease contention SHALL be reported distinctly from provisioning failure so
+  execution can use the bounded recovery contract in RUNNER-FALLBACK-017.
   Harvest SHALL be attempted before release even when execution raises.
   A secondary harvest error SHALL NOT replace the original execution failure.
   When execution succeeds, a raised harvest error SHALL remain visible even

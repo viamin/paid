@@ -475,7 +475,9 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
 
       expect do
         svc.send(:with_codex_managed_auth_lock) { executed = true }
-      end.to raise_error(Containers::Provision::ProvisionError, /credential lease/)
+      end.to raise_error(Containers::Provision::ProvisionError, /credential lease/) do |error|
+        expect(error.class.name).to eq("Containers::Provision::ManagedCredentialBusyError")
+      end
 
       expect(executed).to be(false)
       expect(svc).not_to have_received(:harvest_codex_managed_credential!)

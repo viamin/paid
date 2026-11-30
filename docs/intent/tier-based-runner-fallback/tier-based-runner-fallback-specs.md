@@ -3,6 +3,17 @@
 > Testable claims for tier-scoped fallback and resolved-model attempt logging.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
+- [x] **RUNNER-FALLBACK-017** — When a managed credential lease is busy,
+  execution SHALL retain credential locking, record temporary contention
+  without a runner fault or provider-quota mutation, and try only normally
+  eligible fallbacks. When the last candidate is busy, the existing run SHALL
+  wait 30 seconds for normal in-place recovery and admission. Selected-only
+  restrictions, execution-timeout precedence, substantive failure outcomes,
+  and existing retry limits SHALL remain enforced.
+  *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`,
+  `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`.
+  *Code:* `Activities::RunAgentActivity`, `Containers::Provision`.
+
 - [x] **RUNNER-FALLBACK-016** — When a run explicitly requests selected-only
   routing, the system SHALL require a saved runner, retain that runner when
   unavailable, and disable execution and rate-limit fallbacks, including
