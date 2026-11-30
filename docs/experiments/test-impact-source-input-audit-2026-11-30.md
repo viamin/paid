@@ -92,3 +92,33 @@ container cleanup was verified.
 This verifies those fallback contracts. It does not establish a complete trusted
 main baseline, current selected-run savings, native acceptance or rollout
 approval. The audit flag remains false.
+
+## Final binding at the trusted baseline revision
+
+The [final audit receipt](tia-source-inspection-audit-final-2026-11-30.json)
+binds this audit to the trusted baseline revision `ce3e6640f` and recipe
+`1285e164efab18e5aec29df04edfb5aba1a12c3d08aa44269416bcf4df5ff859`
+(source-input digest `a8137ae77aa6b42876b8f7f3fc6258cc5ac3d0e5136374abad9323f5e073f62a`
+over 3,074 tracked inputs). The prior receipt's `77d53a0bf` digest was
+recomputed and matched exactly, so the delta review covers every in-scope
+input changed between the audited revision and the published baseline.
+
+All 28 changed in-scope inputs were classified: the new reads are container
+credential files, worker readiness/admission state files, Redis and PostgreSQL
+I/O, none of them repository-source inspection. The four new spec files since
+`77d53a0bf` include two static-input/subprocess contracts
+(`spec/config/pr_artifact_workflow_spec.rb` parses a workflow file and runs a
+bash subprocess; `spec/lib/paid/rolling_worker_handoff_spec.rb` executes the
+`spec/support/rolling_worker_handoff_cases.py` harness through python3 and
+require_relative-loads `bin/lib` files). Both are inside the reviewed
+always-run groups, and their static inputs are non-eligible changed paths that
+retain conservative full fallback. No new opaque repository-source reader was
+identified.
+
+The Prism inventory in the final receipt uses an explicitly documented
+candidate call set, so its counts (2,469 spec and 809 production candidates)
+are not comparable with earlier ad-hoc lexical passes; the durable binding is
+the content digest plus the changed-input review. The audit flag remains
+false: repository-wide missed-failure evidence is still unknown, the
+promotion decision belongs to the owner under #5474, and metaprogrammed
+source readers remain unproven by static inventory.

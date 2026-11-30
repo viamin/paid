@@ -1,0 +1,214 @@
+{
+  "audited_revision": "ce3e6640f7c42191e51e52e71b965eca26626fe2",
+  "recipe": "1285e164efab18e5aec29df04edfb5aba1a12c3d08aa44269416bcf4df5ff859",
+  "bound_baseline": {
+    "repository": "viamin/paid",
+    "source_sha": "ce3e6640f7c42191e51e52e71b965eca26626fe2",
+    "collection_id": "46502638842:2",
+    "publisher_run_id": 46512014211,
+    "baseline_artifact_id": 15422293256,
+    "artifact_sha256": "5b32af5bf04f3be3ee74d6c9c4cc85b722443f4dee9969acb13c711f7c4b17d3"
+  },
+  "date": "2026-11-30",
+  "method": "Delta review of every in-scope source input changed since the last audited revision 77d53a0bf, plus a committed Prism call-node inventory pattern set (file reads, source load/reflection, evaluation, subprocesses, directory enumeration, file copying) over eligible spec files and the production scope. Classifications distinguish repository-source inspection from runtime fixture, credential, state and container I/O.",
+  "source_input_scope": [
+    "app",
+    "lib",
+    "spec/support",
+    "spec/factories"
+  ],
+  "source_input_digest": "a8137ae77aa6b42876b8f7f3fc6258cc5ac3d0e5136374abad9323f5e073f62a",
+  "digest_encoding": "sorted tracked path + NUL + lowercase content SHA256 + NUL",
+  "tracked_files": 3074,
+  "prior_revision_recheck": {
+    "revision": "77d53a0bf223997f1f0f5a895e8e334b2ec0aceb",
+    "tracked_files": 3070,
+    "source_input_digest": "c608f08c9500a7c6254d97398684d31e321c9db4021b7d8450a337ad223b1007",
+    "matches_prior_receipt": true
+  },
+  "prism_inventory_counts": {
+    "eligible_spec_files_scanned": 2687,
+    "spec_candidates": 2469,
+    "production_scope_files_scanned": 2631,
+    "production_candidates": 809,
+    "count_note": "This pass uses an explicitly documented candidate call set, so counts are larger than the earlier ad-hoc lexical passes (236/199 at 2dbf7895e, 450/389 reported at 2a6b3db63) and are not directly comparable. The durable binding is the content digest and the changed-input review below, not the candidate count."
+  },
+  "changed_inputs_since_prior_audit": 28,
+  "changed_input_classifications": [
+    {
+      "path": "app/controllers/claude_login_sessions_controller.rb",
+      "classification": "Request redirect and parameter handling; no source reader."
+    },
+    {
+      "path": "app/controllers/projects/agent_runs_controller.rb",
+      "classification": "Passes admission arguments; no source reader."
+    },
+    {
+      "path": "app/controllers/user_settings_controller.rb",
+      "classification": "Permits a settings attribute; no source reader."
+    },
+    {
+      "path": "app/javascript/controllers/clipboard_controller.js",
+      "classification": "JavaScript input; non-eligible path retains conservative full fallback."
+    },
+    {
+      "path": "app/javascript/controllers/index.js",
+      "classification": "JavaScript input; non-eligible path retains conservative full fallback."
+    },
+    {
+      "path": "app/javascript/controllers/login_status_controller.js",
+      "classification": "JavaScript input; non-eligible path retains conservative full fallback."
+    },
+    {
+      "path": "app/jobs/pg_hero_overview_scan_job.rb",
+      "classification": "PostgreSQL advisory locks and ActiveRecord scans; no source reader."
+    },
+    {
+      "path": "app/jobs/process_run_queue_job.rb",
+      "classification": "Capacity admission bookkeeping; no source reader."
+    },
+    {
+      "path": "app/models/agent_run.rb",
+      "classification": "ActiveRecord scopes and joins; no source reader."
+    },
+    {
+      "path": "app/services/capacity/run_admission.rb",
+      "classification": "Admission arithmetic over persisted state; no source reader."
+    },
+    {
+      "path": "app/services/claude_credentials/secret.rb",
+      "classification": "Parses credential values and expiry; runtime value parsing, not repository source."
+    },
+    {
+      "path": "app/services/claude_login_sessions/coordination.rb",
+      "classification": "Redis blocking reads with connection cleanup; runtime service I/O."
+    },
+    {
+      "path": "app/services/claude_login_sessions/interactive_login.rb",
+      "classification": "Docker container lifecycle and stream handling; runtime container I/O."
+    },
+    {
+      "path": "app/services/containers/docker_exec_with_stdin.rb",
+      "classification": "Docker exec streaming; runtime container I/O."
+    },
+    {
+      "path": "app/services/containers/provision.rb",
+      "classification": "Writes and reads container credential files inside the provisioned container; runtime credential I/O, not repository source."
+    },
+    {
+      "path": "app/services/development/pg_hero_overview/issue_filer.rb",
+      "classification": "Persisted finding filing; no source reader."
+    },
+    {
+      "path": "app/services/development/pg_hero_overview/scan.rb",
+      "classification": "PostgreSQL advisory locks and result structs; no source reader."
+    },
+    {
+      "path": "app/services/llm/analyze_partial_closeout.rb",
+      "classification": "Agent-harness error mapping; no source reader."
+    },
+    {
+      "path": "app/services/llm/request.rb",
+      "classification": "Runner transport selection; no source reader."
+    },
+    {
+      "path": "app/services/runners/auth_health.rb",
+      "classification": "Credential expiry parsing; runtime value parsing."
+    },
+    {
+      "path": "app/temporal/activities/run_agent_activity.rb",
+      "classification": "Poll loop break condition; no source reader."
+    },
+    {
+      "path": "app/views/claude_login_sessions/new.html.erb",
+      "classification": "Template input; non-eligible path retains conservative full fallback."
+    },
+    {
+      "path": "app/views/claude_login_sessions/show.html.erb",
+      "classification": "Template input; non-eligible path retains conservative full fallback."
+    },
+    {
+      "path": "app/views/user_settings/edit.html.erb",
+      "classification": "Template input; non-eligible path retains conservative full fallback."
+    },
+    {
+      "path": "lib/paid/worker_admission.rb",
+      "classification": "Opens and validates worker readiness/admission lock files in runtime workspaces; runtime state files, not repository source."
+    },
+    {
+      "path": "lib/paid/worker_admission/slot_pool.rb",
+      "classification": "Slot lease files in a runtime pool directory; runtime state files."
+    },
+    {
+      "path": "lib/paid/worker_readiness.rb",
+      "classification": "Tempfile readiness publication in runtime workspaces."
+    },
+    {
+      "path": "spec/support/rolling_worker_handoff_cases.py",
+      "classification": "Python handoff harness executed as a subprocess by spec/lib/paid/rolling_worker_handoff_spec.rb; that spec is always-run and any change to this non-eligible path retains conservative full fallback."
+    }
+  ],
+  "spec_delta_since_prior_audit": {
+    "new_specs": [
+      "spec/config/pr_artifact_workflow_spec.rb",
+      "spec/lib/paid/rolling_worker_handoff_spec.rb",
+      "spec/lib/paid/worker_admission/slot_pool_spec.rb",
+      "spec/lib/paid/worker_readiness_permissions_spec.rb"
+    ],
+    "new_specs_static_input_conclusions": "spec/config/pr_artifact_workflow_spec.rb parses .github/workflows/pr-artifact-check.yml with Psych and runs a bash subprocess; spec/lib/paid/rolling_worker_handoff_spec.rb executes spec/support/rolling_worker_handoff_cases.py through python3 and require_relative-loads bin/lib files. All four new specs match the reviewed always-run inventory (spec/config/**, spec/lib/**), and their static inputs (.github/workflows, spec/support, bin/lib, spec/fixtures) are non-eligible changed paths that retain conservative full fallback. spec/fixtures/worker_admission_native.rb is consumed by the always-run spec/lib/paid/worker_admission_native_spec.rb.",
+    "modified_specs": 24,
+    "modified_specs_conclusion": "Modified specs assert the paired production changes and use ordinary factories, request and doubles setup; no new repository-source reader was identified."
+  },
+  "conclusions": [
+    "No new opaque repository-source reader was identified in the delta since 77d53a0bf.",
+    "The two new subprocess/static-input contracts (pr-artifact workflow check, rolling worker handoff) are inside the reviewed always-run groups and their inputs retain conservative full fallback.",
+    "The audit is now bound to the exact trusted-baseline revision and recipe, so maps published from this baseline correspond to the audited source inputs."
+  ],
+  "audit_flag_enabled": false,
+  "audit_flag_reasons": [
+    "Repository-wide missed-failure evidence remains unknown; a passing injected-regression pair and policy contracts do not complete it.",
+    "The explicit promotion decision and recovery acceptance belong to the owner under #5474 and #5473.",
+    "Dynamic or metaprogrammed source readers remain unproven by static inventory."
+  ],
+  "verification": {
+    "environment": "agent container, Ruby 3.4.13, frozen locked dependencies, temporal group excluded",
+    "prism_pattern_set": [
+      "read",
+      "binread",
+      "readlines",
+      "sysread",
+      "gets",
+      "open",
+      "load",
+      "autoload",
+      "const_source_location",
+      "source_location",
+      "eval",
+      "instance_eval",
+      "class_eval",
+      "module_eval",
+      "system",
+      "popen",
+      "popen3",
+      "popen4",
+      "capture2",
+      "capture2e",
+      "capture3",
+      "spawn",
+      "exec",
+      "fork",
+      "glob",
+      "entries",
+      "children",
+      "each_child",
+      "find",
+      "cp",
+      "cp_r",
+      "copy_entry",
+      "copy_file",
+      "mv",
+      "require",
+      "require_relative"
+    ]
+  }
+}
