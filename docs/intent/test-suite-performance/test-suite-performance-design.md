@@ -433,10 +433,18 @@ missing, duplicate, cancelled or stale legs cannot satisfy it. Selected PR
 coverage is reported as selected scope and cannot satisfy the full-main 80%
 coverage gate. System and query contracts remain mandatory.
 
+An after-suite receipt records loaded files, not process success. The final
+gate also requires successful shard jobs and finalized reporter results.
+Full receipts are opt-in for CI so ordinary local RSpec filtering remains
+available; an authorized selected execution always records its scope.
+
 The final verification step names its scope in the existing job metadata. Paid
 reads that step in the current CI attempt when authorizing a merge and rejects
 missing, conflicting or incomplete scope for selective execution,
 and requires enabled, available, healthy main recovery for selected results.
+The scope record retains the tested integration and base revisions. Merge
+authorization rechecks that base against current verified main, even when main
+advanced after CI completed.
 This uses GitHub evidence and the existing main-recovery merge gate rather than
 making CI call the operating devcontainer. The stable required check retains
 its existing name, and planning uses an existing runner rather than another

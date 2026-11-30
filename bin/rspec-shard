@@ -3,17 +3,48 @@
 
 require "rbconfig"
 require_relative "../scripts/lib/rspec_shards"
+require_relative "../scripts/lib/rspec_impact/execution"
 
 # @spec TEST-SUITE-001
 # @spec TEST-SUITE-002
+# @spec TEST-SUITE-047 TEST-SUITE-048
 root = File.expand_path("..", __dir__)
 count = Integer(ENV.fetch("RSPEC_SHARD_COUNT"))
 index = Integer(ENV.fetch("RSPEC_SHARD_INDEX"))
-files = Paid::RspecShards.select(root:, count:, index:)
+context = { "event_name" => ENV["GITHUB_EVENT_NAME"], "candidate_sha" => ENV["GITHUB_SHA"],
+  "pr_head_sha" => ENV["PR_HEAD_SHA"], "base_sha" => ENV["PR_BASE_SHA"], "policy_sha" => ENV["PR_BASE_SHA"],
+  "run_id" => ENV["GITHUB_RUN_ID"], "attempt" => ENV["GITHUB_RUN_ATTEMPT"], "pr_number" => ENV["PR_NUMBER"] }
+plan = nil
+if ENV["RSPEC_IMPACT_PLAN"] && ENV["PAID_TIA_SELECTIVE_ENABLED"] == "true" && !Paid::RspecImpact.disabled?
+  begin
+    digest = ENV["RSPEC_IMPACT_PLAN_SHA256"]
+    Paid::RspecImpact.check(digest.is_a?(String) && digest.match?(/\A[0-9a-f]{64}\z/), "plan_digest_mismatch")
+    Paid::RspecImpact.check(Paid::RspecImpact.git(root, "rev-parse", "HEAD").strip == context["candidate_sha"], "candidate_context_mismatch")
+    plan = Paid::RspecImpact.read_json(ENV.fetch("RSPEC_IMPACT_PLAN"), digest:)
+  rescue Paid::RspecImpact::Unavailable, JSON::ParserError, SystemCallError
+    warn "Test impact plan unavailable; running the full shard."
+  end
+end
+execution = Paid::RspecImpact.execution(root:, count:, index:, plan:, context:)
+files = execution.fetch("spec_files")
 if ARGV == [ "--list" ]
   puts files
 else
   Dir.chdir(root)
+  if execution.fetch("scope") == "selected" || ENV["RSPEC_IMPACT_RECORD_EXECUTION"] == "true"
+    receipt_path = File.join(root, "tmp/rspec-impact-execution-#{index}.json")
+    receipt = execution.merge("format_version" => 1, "index" => index, "count" => count, "context" => context,
+      "plan_sha256" => ENV["RSPEC_IMPACT_PLAN_SHA256"], "pid" => Process.pid, "status" => "started")
+    if execution.fetch("scope") == "selected" && files.empty?
+      Paid::RspecImpact.write_json(receipt_path, receipt.merge("status" => "empty", "exit_status" => 0))
+      exit 0
+    end
+    Paid::RspecImpact.write_json(receipt_path, receipt)
+    ENV["RSPEC_IMPACT_EXECUTION_RECEIPT"] = receipt_path
+    ENV["RSPEC_IMPACT_EXECUTION_ROOT"] = root
+    ARGV.concat([ "--require", File.join(root, "scripts/lib/rspec_impact/execution_hook.rb") ])
+  end
+  ENV["RSPEC_IMPACT_COLLECT"] = "false" if execution.fetch("scope") == "selected"
   if ENV["RSPEC_IMPACT_COLLECT"] == "true" && ENV["RSPEC_IMPACT_DISABLED"] != "1"
     ARGV.concat([ "--require", File.join(root, "scripts/lib/rspec_impact/collection_hook.rb") ])
   end

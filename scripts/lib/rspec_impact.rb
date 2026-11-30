@@ -22,9 +22,12 @@ module Paid
       raise Unavailable, reason unless condition
     end
 
-    def read_json(path)
+    def read_json(path, digest: nil)
       check(File.file?(path) && !File.symlink?(path) && File.size(path).between?(1, LIMIT), "invalid_json_file")
-      JSON.parse(File.binread(path, LIMIT + 1))
+      bytes = File.binread(path, LIMIT + 1)
+      check(bytes.bytesize <= LIMIT, "invalid_json_file")
+      check(digest.nil? || (digest.is_a?(String) && digest.match?(/\A[0-9a-f]{64}\z/) && Digest::SHA256.hexdigest(bytes) == digest), "plan_digest_mismatch")
+      JSON.parse(bytes)
     end
 
     def write_json(path, value)
