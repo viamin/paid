@@ -487,9 +487,11 @@ examples alone do not establish zero missed failures or selection savings.
 
 Static-input review retains standalone UI-change detection, Apple live-plan
 execution and dependency-image historical-recipe specs as explicit always-run
-contracts. These read or execute Paid source outside the parent example's traced
-calls. Their inclusion must not depend on the current presence of constants in
-that source. This coverage is one part of the source-input audit; the audit flag
+contracts. Mapping eligibility and trusted-measurement contracts also remain
+always-run because implementation digests read source bytes without invoking
+the changed method. These contracts read or execute Paid source outside the
+parent example's traced calls. Their inclusion must not depend on the current
+presence of constants in that source. This coverage is one part of the source-input audit; the audit flag
 remains false until the complete inventory and indirect readers are accepted.
 
 The workflow emits experimental artifacts only. It cannot publish a trusted main
