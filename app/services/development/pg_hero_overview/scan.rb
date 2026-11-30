@@ -73,7 +73,12 @@ module Development
               result = scan(started_at: started_at, publication_only: publication_only)
             end
           ensure
-            release_scan_lock(connection) if acquired
+            if acquired
+              release_scan_lock(connection)
+            else
+              # Acquisition may have succeeded before its response was interrupted.
+              connection.disconnect!
+            end
           end
         end
         result

@@ -487,6 +487,10 @@ failures when no tmux socket responds.
   advancing persistence counters. Trust, category-coverage safety, per-project
   scan exclusion and dry-run rollback SHALL remain enforced. Exhausted
   continuation limits SHALL surface a failure rather than a clean scan.
+  Retries SHALL retain per-project progress: completed projects SHALL NOT be
+  recollected, interrupted publication SHALL resume, and unvisited projects
+  SHALL still collect. An interrupted advisory-lock acquisition SHALL discard
+  its connection so an uncertain lock cannot return to the pool.
   Publication-only completion SHALL NOT claim fresh clean collection.
   *Tests:* `spec/services/development/pg_hero_overview/scan_concurrency_spec.rb`,
   `spec/services/development/pg_hero_overview/scan_spec.rb`,
