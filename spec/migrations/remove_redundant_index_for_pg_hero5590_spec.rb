@@ -39,10 +39,12 @@ RSpec.describe RemoveRedundantIndexForPgHero5590 do
   end
 
   # @spec POSTGRESQL-PERSISTENCE-022
-  it "resolves both covered-index findings and restores both definitions on rollback" do
+  it "recovers from a partial removal, restores both definitions, and permits reapplication" do
     original = removed_columns.keys.to_h { |name| [ name, definition(indexes.fetch(name)) ] }
     covering = definition(indexes.fetch(covering_name))
     count = connection.select_value("SELECT COUNT(*) FROM knowledge_chunks")
+
+    connection.remove_index :knowledge_chunks, name: "index_knowledge_chunks_on_project_id", algorithm: :concurrently
     ActiveRecord::Migration.suppress_messages { migration.migrate(:up) }
     expect(indexes.keys & removed_columns.keys).to be_empty
     expect(definition(indexes.fetch(covering_name))).to eq(covering)
@@ -50,6 +52,8 @@ RSpec.describe RemoveRedundantIndexForPgHero5590 do
     expect(connection.select_value("SELECT COUNT(*) FROM knowledge_chunks")).to eq(count)
     ActiveRecord::Migration.suppress_messages { migration.migrate(:down) }
     expect(original.keys.to_h { |name| [ name, definition(indexes.fetch(name)) ] }).to eq(original)
+    ActiveRecord::Migration.suppress_messages { migration.migrate(:up) }
+    expect(indexes.keys & removed_columns.keys).to be_empty
   ensure
     removed_columns.each do |name, columns|
       connection.add_index :knowledge_chunks, columns, name: name, algorithm: :concurrently unless indexes.key?(name)
@@ -138,7 +142,7 @@ RSpec.describe RemoveRedundantIndexForPgHero5590 do
     replace_redundant_index!(name: "index_knowledge_chunks_on_project_id", columns: %w[project_id], unique: true)
 
     expect { ActiveRecord::Migration.suppress_messages { migration.migrate(:up) } }
-      .to raise_error(ActiveRecord::MigrationError, /index_knowledge_chunks_on_project_id is missing or is not the expected/)
+      .to raise_error(ActiveRecord::MigrationError, /index_knowledge_chunks_on_project_id is not the expected/)
 
     expect(indexes.keys).to include(*removed_columns.keys)
   ensure
@@ -150,7 +154,7 @@ RSpec.describe RemoveRedundantIndexForPgHero5590 do
     replace_redundant_index!(name: "index_knowledge_chunks_on_project_id_and_status", columns: %w[status project_id])
 
     expect { ActiveRecord::Migration.suppress_messages { migration.migrate(:up) } }
-      .to raise_error(ActiveRecord::MigrationError, /index_knowledge_chunks_on_project_id_and_status is missing or is not the expected/)
+      .to raise_error(ActiveRecord::MigrationError, /index_knowledge_chunks_on_project_id_and_status is not the expected/)
 
     expect(indexes.keys).to include(*removed_columns.keys)
   ensure

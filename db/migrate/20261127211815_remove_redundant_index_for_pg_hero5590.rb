@@ -12,82 +12,47 @@ class RemoveRedundantIndexForPgHero5590 < ActiveRecord::Migration[8.1]
   }.freeze
 
   def up
-    unless covering_index_valid?
+    indexes = connection.indexes(:knowledge_chunks)
+    redundant_indexes = REDUNDANT_INDEXES.filter_map do |name, columns|
+      [ name, columns ] if indexes.any? { |index| index.name == name }
+    end
+    return if redundant_indexes.empty?
+
+    unless covering_index_valid?(indexes)
       raise ActiveRecord::MigrationError,
         "#{COVERING_INDEX_NAME} is missing or invalid; refusing to drop the covered indexes"
     end
 
-    REDUNDANT_INDEXES.each do |name, columns|
-      unless redundant_index_valid?(name, columns)
+    redundant_indexes.each do |name, columns|
+      unless redundant_index_valid?(indexes, name, columns)
         raise ActiveRecord::MigrationError,
-          "#{name} is missing or is not the expected non-unique, non-partial B-tree on " \
+          "#{name} is not the expected non-unique, non-partial B-tree on " \
           "(#{columns.join(', ')}); refusing to drop it"
       end
     end
 
-    REDUNDANT_INDEXES.each_key { |name| remove_index :knowledge_chunks, name: name, algorithm: :concurrently }
+    REDUNDANT_INDEXES.each_key do |name|
+      remove_index :knowledge_chunks, name: name, algorithm: :concurrently, if_exists: true
+    end
   end
 
   def down
     add_index :knowledge_chunks, [ :project_id ],
-      name: "index_knowledge_chunks_on_project_id", algorithm: :concurrently
+      name: "index_knowledge_chunks_on_project_id", algorithm: :concurrently, if_not_exists: true
     add_index :knowledge_chunks, [ :project_id, :status ],
-      name: "index_knowledge_chunks_on_project_id_and_status", algorithm: :concurrently
+      name: "index_knowledge_chunks_on_project_id_and_status", algorithm: :concurrently, if_not_exists: true
   end
 
   private
 
-  # A same-named index only satisfies the covered-index contract (see
-  # docs/intent/postgresql-persistence/postgresql-persistence-design.md:127-130)
-  # when it is a valid, ready, non-partial B-tree on knowledge_chunks whose
-  # leading key columns are (project_id, status) — schema drift could
-  # otherwise leave a partial, non-B-tree, or differently-keyed index under
-  # this name and still pass a name-only check.
-  def covering_index_valid?
-    select_value(<<~SQL.squish) == true
-      SELECT
-        indisvalid AND indisready AND indpred IS NULL AND amname = 'btree'
-        AND leading_columns[1:2] = ARRAY['project_id', 'status']::name[]
-      FROM (#{index_catalog_sql(COVERING_INDEX_NAME)}) covering
-    SQL
+  def covering_index_valid?(indexes)
+    coverer = indexes.find { |index| index.name == COVERING_INDEX_NAME }
+    coverer&.valid? && coverer.using == :btree && coverer.where.nil? &&
+      coverer.columns.first(2) == %w[project_id status]
   end
 
-  # The design only authorizes removing *verified non-unique* redundant
-  # indexes (docs/intent/postgresql-persistence/postgresql-persistence-design.md:127).
-  # Checking the covering index alone is not enough: if a source index was
-  # recreated under the same name as a unique index (or with different
-  # columns), it would be dropped silently along with its constraint. Each
-  # source index must independently prove it is still the exact non-unique,
-  # non-partial B-tree we intend to remove.
-  def redundant_index_valid?(name, columns)
-    quoted_columns = columns.map { |column| connection.quote(column) }.join(", ")
-    select_value(<<~SQL.squish) == true
-      SELECT
-        indisvalid AND indisready AND NOT indisunique AND indpred IS NULL
-        AND amname = 'btree' AND leading_columns = ARRAY[#{quoted_columns}]::name[]
-      FROM (#{index_catalog_sql(name)}) redundant
-    SQL
-  end
-
-  def index_catalog_sql(name)
-    <<~SQL
-      SELECT
-        i.indisvalid,
-        i.indisready,
-        i.indisunique,
-        i.indpred,
-        am.amname,
-        ARRAY(
-          SELECT a.attname
-          FROM unnest((i.indkey::int2[])[0:i.indnkeyatts - 1]) WITH ORDINALITY AS k(attnum, ord)
-          JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
-          ORDER BY k.ord
-        ) AS leading_columns
-      FROM pg_index i
-      JOIN pg_class ic ON ic.oid = i.indexrelid
-      JOIN pg_am am ON am.oid = ic.relam
-      WHERE i.indexrelid = to_regclass(#{connection.quote(name)})
-        AND i.indrelid = 'knowledge_chunks'::regclass
-    SQL
+  def redundant_index_valid?(indexes, name, columns)
+    index = indexes.find { |candidate| candidate.name == name }
+    index&.valid? && !index.unique && index.using == :btree && index.where.nil? && index.columns == columns
   end
 end
