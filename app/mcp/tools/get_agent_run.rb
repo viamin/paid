@@ -34,6 +34,8 @@ module Tools
         pull_request_url: run.pull_request_url,
         pull_request_number: run.pull_request_number,
         error_message: run.error_message,
+        prepared_review_image: run.external_metadata[ReviewDependencyImages::Selection::KEY],
+        prepared_review_capability: run.external_metadata["review_dependency_capability"],
         assessment_diagnostics: PartialCloseouts::AcceptanceAuditFailure.diagnostic_for(run),
         iterations: run.iterations,
         duration_seconds: run.duration_seconds,

@@ -1,0 +1,132 @@
+# Rolling local Temporal workers
+
+This is a local development handoff for the poll and agent workers. It does
+not restart web or GoodJob, migrate the database, change workflow routing,
+raise concurrency, or move an active CLI into another process. Track delivery
+and live acceptance in [#5920](https://github.com/viamin/paid/issues/5920).
+
+## First adoption
+
+Workers started before shared-slot support need one ordinary drained update.
+Their readiness metadata lacks `admission.slot_pool`; the rolling command
+refuses that legacy cohort. Do not remove that guard or interrupt active
+Docker execs to bootstrap the feature.
+
+Configure an absolute, private directory shared by all subsequent generations:
+
+```sh
+export PAID_WORKER_SLOT_POOL_DIRECTORY="$HOME/.local/share/paid/worker-slot-pools"
+install -d -m 700 "$PAID_WORKER_SLOT_POOL_DIRECTORY"
+```
+
+Keep this path and the worker concurrency/poller settings unchanged between
+generations. Changing a stored pool capacity requires every generation to
+finish and stop first. Never delete lease or capacity files while workers run.
+
+## Prepare a replacement
+
+1. Prepare a separate clean checkout of the tested replacement commit and
+   install its locked dependencies. Keep that checkout unchanged for the
+   entire lifetime of its workers. Do not point a running generation at a
+   mutable source symlink.
+2. Confirm workflow replay compatibility. Ordinary compatible activity fixes
+   can overlap; workflow command changes need the existing patch/replay
+   procedure. `--compatible-workflows` records the operator's decision; it
+   does not perform replay verification.
+3. Check physical memory/CPU and PostgreSQL connection headroom for two extra
+   Rails worker processes, including cold boot. Keep the control-plane
+   reserve. Shared task slots bound execution, not process boot memory or
+   database pool sizes. If that headroom is unavailable, use a drained update.
+4. Supply the same operating configuration and secrets through your existing
+   environment setup. Set `PAID_DEVELOPMENT_DATABASE` and
+   `PAID_DEVELOPMENT_CABLE_DATABASE` explicitly for linked worktrees, or use
+   their operating database URLs. Do not run `bin/setup` against a live
+   operating database as part of this handoff. Both generations must resolve
+   identical database endpoints, Temporal namespace and task queues.
+
+Create a private generation directory outside either source checkout. Replace
+`/absolute/path/to/replacement` below with the prepared checkout. Use a new
+generation directory for each update. Use the actual readiness directories;
+copying their JSON files does not copy worker ownership:
+
+```sh
+export PAID_GENERATION_DIRECTORY="$HOME/.local/share/paid/worker-generations/next"
+export PAID_REPLACEMENT_CHECKOUT=/absolute/path/to/replacement
+install -d -m 700 "$PAID_GENERATION_DIRECTORY"
+cat > "$PAID_GENERATION_DIRECTORY/Procfile" <<'PROCFILE'
+worker_poll: PAID_WORKER_STANDBY=1 TEMPORAL_WORKER_MODE=poll WORKER_READINESS_FILE="$PAID_GENERATION_DIRECTORY/paid-worker-ready-temporal_worker-poll" TEMPORAL_PROMETHEUS_BIND_ADDRESS=127.0.0.1:0 bin/dev-temporal-worker --mode=poll
+worker_agent: PAID_WORKER_STANDBY=1 TEMPORAL_WORKER_MODE=agent WORKER_READINESS_FILE="$PAID_GENERATION_DIRECTORY/paid-worker-ready-temporal_worker-agent" TEMPORAL_PROMETHEUS_BIND_ADDRESS=127.0.0.1:0 bin/dev-temporal-worker --mode=agent
+PROCFILE
+
+overmind start --daemonize --any-can-die --timeout 45 \
+  --root "$PAID_REPLACEMENT_CHECKOUT" \
+  --procfile "$PAID_GENERATION_DIRECTORY/Procfile" \
+  --socket "$PAID_GENERATION_DIRECTORY/overmind.sock"
+```
+
+The replacement creates its own standby fence before polling. Wait for both
+readiness files. Startup failure leaves the old generation accepting work.
+Do not delete standby requests manually or enable automatic restart of retired
+workers. The supervisor keeps normal crash diagnostics and process ownership.
+
+## Hand off
+
+For the initial Overmind cohort, old readiness files normally live in `/tmp`.
+For later updates, use the previous generation directory instead. From the
+checkout containing the rolling command, run:
+
+```sh
+bin/dev-roll-workers \
+  --old-readiness-directory /tmp \
+  --new-readiness-directory "$PAID_GENERATION_DIRECTORY" \
+  --state-directory "$HOME/.local/share/paid/worker-handoffs/next" \
+  --compatible-workflows
+```
+
+The command verifies live process identities, source, resolved service identity
+and matching shared budgets before fencing old admission and opening the new
+workers. It sends TERM only after the SDK has released every old admission
+permit. Active agent executions keep their original processes and deadlines.
+
+Exit 0 with `complete` means both old process instances exited. Exit 2 with
+`draining` or `retiring` means the handoff is pending: the replacement serves
+new tasks while the old generation finishes. Repeat the same command with the
+same directories to continue. The observation window is at most 120 seconds;
+it does not limit or cancel an agent run. Exit 1 is a deferred safety check;
+inspect the reason and private `handoff.json` before proceeding. Validation
+failure after handoff begins also fences replacement admission until the
+recorded state is repaired or rolled back. Retired
+request files deliberately remain fenced to prevent an old supervisor from
+silently readmitting work. Pool and gate identities also reject files replaced
+by cleanup or copied from another generation; repair them only after the
+affected generations have safely stopped.
+
+A `retiring` result does not authorize another termination signal. The journal
+records signal intent before sending TERM: a repeated TERM would trigger the
+worker's force-exit branch. If retirement remains pending beyond the normal
+shutdown grace period, inspect the recorded process and supervisor logs. A
+controller crash between recording intent and sending the signal leaves that
+intent uncertain; the command deliberately does not resend it blindly.
+
+If the command exits or the terminal closes, the durable fences and journal
+remain. Repeat the command; do not remove them to manufacture success. Keep
+both source checkouts and dependency caches until the old cohort is retired.
+The shared pool retains `rolling-handoff.json` until completion or rollback.
+Finish that recorded handoff before starting another; a second update could
+otherwise retire the replacement that the first update needs for recovery.
+Do not delete the pool owner record to bypass this check.
+Do not use the original `bin/dev-update --full` or `bin/dev` to manage these
+separate worker generations: those commands do not own this rolling cohort.
+
+## Roll back before retirement
+
+Repeat the handoff command with `--rollback`. This fences the replacement,
+waits for its admitted work, then stops it and reopens the original workers.
+A timeout keeps both generations recoverable; repeat the rollback command.
+Once retirement started, finish the handoff and roll the previous compatible
+code forward as a new generation instead of reviving retired process IDs.
+
+Verify application health and each role's boot/source identity after adoption.
+A successful Temporal handoff alone is not evidence that web or GoodJob loaded
+the same code. Record the actual revision, environment, completed checks and
+any missing live acceptance in the tracking issue before closing it by PR.

@@ -5,6 +5,7 @@ require "temporalio/client"
 
 RSpec.describe ProjectWorkflowManager do
   let(:temporal_client) { instance_double(Temporalio::Client) }
+  let(:raw_description) { Temporalio::Api::WorkflowService::V1::DescribeWorkflowExecutionResponse.new }
   let(:project) { create(:project) }
 
   before do
@@ -87,13 +88,29 @@ RSpec.describe ProjectWorkflowManager do
     end
 
     it "returns running status for a running workflow" do
-      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING) # rubocop:disable RSpec/VerifiedDoubles
+      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING, raw_description:) # rubocop:disable RSpec/VerifiedDoubles
       allow(workflow_handle).to receive(:describe).and_return(desc)
 
       result = described_class.workflow_status(project)
 
       expect(result[:running]).to be true
       expect(result[:status]).to eq(Temporalio::Client::WorkflowExecutionStatus::RUNNING)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-026
+    it "reports the latest server-observed activity heartbeat" do
+      heartbeat_at = Time.current.change(usec: 0)
+      raw_description.pending_activities << Temporalio::Api::Workflow::V1::PendingActivityInfo.new
+      raw_description.pending_activities << Temporalio::Api::Workflow::V1::PendingActivityInfo.new(
+        last_heartbeat_time: Google::Protobuf::Timestamp.from_time(heartbeat_at - 5.minutes)
+      )
+      raw_description.pending_activities << Temporalio::Api::Workflow::V1::PendingActivityInfo.new(
+        last_heartbeat_time: Google::Protobuf::Timestamp.from_time(heartbeat_at)
+      )
+      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING, raw_description:) # rubocop:disable RSpec/VerifiedDoubles
+      allow(workflow_handle).to receive(:describe).and_return(desc)
+
+      expect(described_class.workflow_status(project)[:last_activity_heartbeat_at]).to eq(heartbeat_at)
     end
 
     it "returns not running for a failed workflow" do

@@ -302,7 +302,9 @@
   graph, blocker, eligibility, and assessment state only and SHALL make no
   GitHub or LLM calls or change priorities or dependencies. Graph issue rows SHALL
   preload shared project records separately rather than repeat project audit
-  history in each joined issue row.
+  history in each joined issue row. Recursive traversal SHALL evaluate the
+  account-scoped blocking-edge joins once per traversal, rather than once per
+  ancestor depth.
   *Code:* `app/services/issues/root_prerequisite_ranking.rb`,
   `app/controllers/inbox_controller.rb`,
   `app/views/dashboard/_inbox_detail_partial_closeout.html.erb`.
@@ -316,7 +318,10 @@
   branch and commit, attempt count, sanitized category, and next retry time;
   it SHALL retain the issue/PR work slot, release its idle execution environment,
   and SHALL NOT mark the coding result terminally failed solely for that
-  transport outage. A typed activity timeout SHALL remain recoverable when
+  transport outage. New source-closure activity commands SHALL allow 420 seconds
+  for the primary within a 480-second shared request budget, a 540-second activity
+  deadline, and a 1,800-second schedule deadline for three attempts. Replay SHALL
+  retain pre-patch inputs and deadlines. A typed activity timeout SHALL remain recoverable when
   its retry state is either `TIMEOUT` or `MAXIMUM_ATTEMPTS_REACHED`; replay of
   executions predating the timeout-cause patch SHALL retain their recorded path.
   New histories SHALL publish that parking state through the existing bounded

@@ -4,6 +4,52 @@
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
+- [x] **CONTAINER-RUNTIME-058** — When a selected run host differs from a
+  configured service's host, Paid SHALL provision a separate host-scoped runtime
+  on the selected host without moving or stopping existing consumers. Runtime
+  identity SHALL survive cleanup; run references, database credentials,
+  metrics, and cleanup SHALL identify the actual runtime. Service declarations
+  and environment keys SHALL preserve the configured name. Concurrent requests
+  SHALL reuse one runtime per source and host within the same account.
+  Runtime names SHALL be opaque internal identifiers so an unrelated configured
+  service name does not prevent runtime creation.
+  A differing runtime configuration SHALL fail explicitly until drained and
+  recreated. Source deletion SHALL be rejected while runtimes reference it.
+  Account teardown SHALL remove runtime children before their configured sources.
+  *Tests:* `spec/services/containers/service_provisioner_spec.rb`,
+  `spec/models/service_container_spec.rb`, `spec/requests/service_containers_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-059** — Agent containers SHALL receive read-only
+  rootfs, dropped capabilities except `NET_RAW`, and no-new-privileges through
+  Docker's `HostConfig`. Writable workspace and tmpfs paths SHALL remain usable
+  by the configured non-root agent. Docker inspection SHALL report the effective
+  restrictions, and ordinary agent execs SHALL NOT gain setup privileges.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/services/containers/provision_for_chat_spec.rb`,
+  `spec/services/containers/mcp_provisioner_tool_install_arm_spec.rb`.
+  *Code:* `Containers::Provision#host_config`, `Containers::ProvisionForChat#host_config`,
+  `Containers::McpProvisioner#create_hardened_tool_sidecar_container`.
+
+- [x] **CONTAINER-RUNTIME-060** — Trusted ownership, credential-directory,
+  sealing, and firewall setup SHALL execute with bounded temporary root
+  privileges on the owning backend. Setup SHALL use absolute trusted executable
+  paths and clear inherited container environment values before execution,
+  including loader and shell startup variables. Missing inspection data,
+  exhausted deadlines, failed commands, and unavailable exit status SHALL fail
+  explicitly without logging command arguments or inherited environment values.
+  *Tests:* `spec/services/containers/exec_trusted_setup_spec.rb`,
+  `spec/services/network_policy_spec.rb`.
+  *Code:* `Containers::ExecTrustedSetup`, `NetworkPolicy.apply_firewall_rules`.
+
+- [x] **CONTAINER-RUNTIME-061** — A restricted remote run SHALL fail closed
+  when its firewall or required egress gateway cannot be established, including
+  in the operating development environment. Cleanup SHALL preserve the failure
+  and remove only the run's resources. Open-network intents SHALL retain their
+  explicit policy, and existing local development compatibility SHALL remain.
+  *Tests:* `spec/services/execution_runners/local_docker_runner_spec.rb`,
+  `spec/services/containers/provision_spec.rb`.
+  *Code:* `ExecutionRunners::LocalDockerRunner`, `Containers::Provision`.
+
 - [x] **CONTAINER-RUNTIME-048** — When a failed workflow retains its Docker
   environment for diagnostics, retention SHALL reserve its container and
   workspace volumes against cleanup before a bounded stop on the recorded
@@ -27,8 +73,10 @@
 - [x] **CONTAINER-RUNTIME-001** — When an agent run is provisioned without an
   explicit `worktree_path`, the system SHALL use a per-run Docker named volume
   for `/workspace` so the repository clone happens inside the container. When a
-  `worktree_path` is supplied explicitly, the system SHALL treat it as a legacy
-  bind-mount compatibility path instead of the normal default.
+  distinct host `worktree_path` is supplied explicitly, the system SHALL treat
+  it as a legacy bind-mount compatibility path. A persisted container working
+  directory of `/workspace` SHALL retain named-volume semantics across queue
+  checks, provisioning retries, and reconnection.
   *Tests:* `spec/services/containers/provision_spec.rb`,
   `spec/models/agent_run_spec.rb`
   *Code:* `Containers::Provision`, `AgentRun#provision_execution_environment`
@@ -56,6 +104,8 @@
   startup, provision or reuse the services on the selected backend/network,
   inject per-service environment variables into the run, and stop services only
   after no in-flight runs still reference them.
+  Removing a project configuration link SHALL NOT hide an existing consumer
+  from cleanup's reference count. Counts SHALL remain account-scoped.
   *Tests:* `spec/services/containers/service_provisioner_spec.rb`
   *Code:* `Containers::ServiceProvisioner`
 
@@ -77,6 +127,11 @@
   that retain classification/counting and deny an available-memory budget rather
   than representing unknown memory as zero; measured zeros and optional metrics
   SHALL remain valid observations.
+  A failed sample MAY be excluded only when a bounded independent inspection
+  confirms that exact container is absent or stopped. Unknown or still-running
+  containers SHALL retain degraded sampling, and newly started containers SHALL
+  continue to invalidate the observation. An excluded container that is running
+  again at the final inventory check SHALL also invalidate the observation.
   Supported Docker/Excon transport failures and unexpected collection failures
   SHALL return the existing cached/degraded observation without rescue-time
   exception-constant failures masking the original error.
@@ -680,6 +735,37 @@
   regressing restricted-only remote placement.
   *Tests:* `spec/models/docker_host_spec.rb`, `spec/requests/agent_runs_spec.rb`, `spec/services/docker_hosts/setup_action_runner_spec.rb`, `spec/services/docker_hosts/setup_guide_spec.rb`.
   *Code:* `DockerHost`, `Containers::ResolveHostForRun`, `Projects::AgentRunsController`, `DockerHosts::SetupActionRunner`, `DockerHosts::SetupGuide`.
+- [x] **CONTAINER-RUNTIME-056** — When a remote setup callback or dry-run
+  probe executes, the system SHALL retain its container until its exit status
+  is read, verify the step only for a reported zero exit status, and explicitly
+  clean up after success or failure. Missing containers or exit statuses SHALL
+  remain failures. Setup feedback and recorded failures SHALL display the
+  message from Docker JSON error envelopes without the envelope, and preserve
+  plain-text errors.
+  Callback probes SHALL accept only HTTP(S) health URLs without embedded
+  credentials, use `/up` for a base URL, require HTTP 200, and bound their
+  connection and total request time. Repeating authorized network creation
+  SHALL verify an existing network instead of invalidating a healthy host.
+  *Tests:* `spec/services/docker_hosts/setup_action_runner_spec.rb`.
+  *Code:* `DockerHosts::SetupActionRunner`.
+
+- [x] **CONTAINER-RUNTIME-057** — When an operator submits a remote Docker
+  setup helper, the system SHALL show success or failure feedback beside the
+  originating helper controls, target that feedback on redirect, and expose
+  success as a status and failure as an alert without rendering external text
+  as HTML. One-time server private keys SHALL remain limited to their immediate
+  response with cache prevention, including exclusion from Turbo history snapshots.
+  Browser Back restoration SHALL NOT redisplay the private key.
+  Browser submissions SHALL display that response
+  rather than discard it through a redirect-only Turbo submission.
+  Every editable setup input SHALL have an associated label. Docker hosts SHALL be
+  discoverable through Operations on desktop and mobile. Setup and inventory
+  SHALL fit phone viewports while retaining access to overflowing table columns.
+  *Tests:* `spec/requests/docker_hosts_spec.rb`,
+  `spec/requests/navigation_spec.rb`, `spec/system/docker_hosts_management_spec.rb`.
+  *Code:* `DockerHostsController`, `app/views/docker_hosts/setup.html.erb`,
+  `app/views/docker_hosts/_setup_feedback.html.erb`.
+
 - [x] **CONTAINER-RUNTIME-031** — When a contract-owned CLI install block in
   the agent image fails a post-install Oh My Pi assertion, the Dockerfile
   SHALL identify which check failed and print enough local diagnostic state to
@@ -979,3 +1065,106 @@
   *Tests:* `spec/services/containers/provision_spec.rb`.
   *Code:* `Containers::Provision#materialize_preparation_file`,
   `#materialize_script`, `#rollback_partial_preparation`, `#cleanup_script`.
+
+## Opt-in prepared review dependencies
+
+Implementation contracts below are covered by
+`spec/services/review_dependency_images/`,
+`spec/models/review_dependency_build_spec.rb`,
+`spec/mcp/tools/manage_review_dependency_image_spec.rb` and the capacity,
+cleanup and Temporal activity regression tests. The real operating pilot
+remains separately unchecked in CONTAINER-RUNTIME-070.
+
+- [x] **CONTAINER-RUNTIME-064** — When a project owner confirms dependency
+  preparation for the Paid pilot, Paid SHALL admit at most one isolated build
+  per project/dependency identity, record its finite limits and terminal receipt,
+  and retain failed/exhausted attempts without automatic renewal. Preparation
+  SHALL use the `low_priority` queue. A pre-execution capacity deferral or enqueue
+  failure SHALL remain unspent and require a new confirmed request
+  to requeue. Reconciliation SHALL preserve an unspent deferral's requeue
+  eligibility and original failure reason. Queue expiry SHALL use the latest confirmed enqueue time, and
+  prior deferral cleanup SHALL NOT prevent expired reservation reconciliation.
+  Reservation SHALL serialize with normal queue admission and reserve its
+  provisioning-rate permit until execution or release. Memory reservations SHALL
+  use each receipt's admitted ceiling, with a conservative configured fallback
+  when that value is unavailable. Physical headroom SHALL count a verified running
+  build's observed usage toward that ceiling exactly once in both Docker and
+  host-memory limits. Queued or unresolved builds and unverified samples SHALL
+  retain their full reservation. Path dependencies outside
+  the hashed vendor tree SHALL be refused. Unknown or
+  insufficient physical storage or memory SHALL defer before resource creation.
+- [x] **CONTAINER-RUNTIME-065** — When preparing a review dependency image,
+  Paid SHALL execute public source only inside the admitted local container,
+  without host mounts, provider credentials or a daemon socket, with a maximum
+  of one CPU, 3 GiB RAM, 128 PIDs and 2,700 seconds. A changed approved envelope
+  SHALL create a new recipe identity without renewing spent receipts or their
+  original deadlines. Before repository execution,
+  Paid SHALL enforce public HTTP/HTTPS egress, block private/reserved IPv4
+  destinations and disable IPv6; enforcement failure SHALL stop the build.
+  Loopback and Docker DNS SHALL remain available. Timeout or failure SHALL
+  terminate owned work and record cleanup; phase output SHALL be bounded before
+  accumulation in the control plane, with partial diagnostics retained on transport
+  failure. Unresolved cleanup SHALL retain capacity and block deletion until
+  reconciled. No incomplete image SHALL be selectable.
+- [x] **CONTAINER-RUNTIME-066** — When registering a prepared review image,
+  Paid SHALL require a successful cleaned-up build and the exact published OCI
+  artifact, retain its project/input/runtime/recipe identity in AgentImage
+  provenance and reject unpublished local IDs as registry manifest digests.
+- [x] **CONTAINER-RUNTIME-067** — When a confirmed PR review explicitly selects
+  a prepared AgentImage, Paid SHALL enforce tenant/project identity and active
+  status, snapshot provenance, use the exact published image through existing
+  provisioning and pool matching, and reject revoked or changed provenance.
+- [x] **CONTAINER-RUNTIME-068** — After cloning a PR selected for a prepared
+  environment, Paid SHALL verify actual image, dependency inputs, Ruby ABI and
+  platform, and a bounded nonroot bundle check before provider execution. The
+  prepared bundle SHALL remain visible through normal runtime tmpfs mounts and
+  a read-only root filesystem. Docker privilege and read-only flags SHALL be
+  supplied through HostConfig so the daemon enforces them. A mismatch SHALL stop as unavailable without
+  renewing installation or review authority. A source-only head change SHALL remain reusable when all
+  dependency inputs match, without reusing an old review result.
+- [x] **CONTAINER-RUNTIME-069** — Paid SHALL expose preparation receipts,
+  eligible prepared image identities and selected run capability through
+  project-authorized operator tools. Preparation SHALL return the persisted
+  status and receipt after enqueueing, including updates from inline execution.
+  These operations SHALL remain opt-in and
+  SHALL NOT enable automatic review defaults, merge, worker adoption or
+  acceptance mapping approval.
+
+- [ ] **CONTAINER-RUNTIME-070** — Before enabling an operating pilot review,
+  Paid SHALL retain its successful real build, verified cleanup, a fresh nonroot
+  matching checkout with actual native/boot test results and the exact published
+  OCI identity. Pilot completion SHALL additionally require an authorized
+  current-head submitted review before broader use. Private diagnostic evidence
+  SHALL remain distinct from operating rollout.
+
+- [x] **CONTAINER-RUNTIME-071** — Confirmed dependency preparation and artifact
+  registration SHALL use a separate default-off project guard from review
+  selection. Preparation MAY run with review selection disabled, and SHALL NOT
+  enable selection as a side effect. Disabling preparation SHALL NOT revoke an
+  already registered image's separately authorized review selection.
+  *Tests:* `spec/services/review_dependency_images/prepare_spec.rb`,
+  `spec/services/review_dependency_images/register_spec.rb`,
+  `spec/services/review_dependency_images/selection_spec.rb`.
+
+- [ ] **CONTAINER-RUNTIME-073** — When admitting work to a selected backend,
+  Paid SHALL apply user manual concurrency and project parallelism to that
+  backend's agent and dependency-build reservations only, including its declared
+  host aliases, planned-host reservations, and conservative legacy-local rows.
+  Unresolved placement SHALL use a known default or fail closed.
+  *Tests:* `spec/services/capacity/run_admission_spec.rb`.
+  *Code:* `Capacity::RunAdmission`, `AgentRun`.
+
+- [ ] **CONTAINER-RUNTIME-074** — When host hardware limits allow work, Paid
+  SHALL still enforce tenant owner quotas, account create-PR quotas, deployment
+  ceilings, resource budgets, spend limits, and rate limits in their existing
+  cross-host scopes, with separate host and policy evidence in admission results.
+  *Tests:* `spec/services/capacity/run_admission_spec.rb`.
+  *Code:* `Capacity::RunAdmission`.
+
+- [ ] **CONTAINER-RUNTIME-075** — When one host denies hardware admission,
+  Paid SHALL retain eligible work for another host for the same owner and
+  project in the same bounded scheduler pass, while preserving fairness,
+  scope-wide policy exclusions, and atomic host reservations. Settings and
+  queue explanations SHALL identify the scope of the binding limit.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`.

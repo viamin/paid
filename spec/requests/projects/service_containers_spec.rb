@@ -45,6 +45,19 @@ RSpec.describe "Projects::ServiceContainers" do
         expect(response).to redirect_to(edit_project_path(project))
         expect(flash[:alert]).to include("not found")
       end
+
+      # @spec CONTAINER-RUNTIME-058
+      it "does not associate a host runtime as project configuration" do
+        source = create(:service_container, account: account)
+        runtime = create(:service_container, account: account,
+          source_service_container_id: source.id, runtime_host: "remote")
+
+        expect do
+          post project_project_service_containers_path(project), params: { service_container_id: runtime.id }
+        end.not_to change(ProjectServiceContainer, :count)
+
+        expect(flash[:alert]).to include("not found")
+      end
     end
 
     context "when authenticated as member" do

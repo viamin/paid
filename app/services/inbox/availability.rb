@@ -207,9 +207,8 @@ module Inbox
     def merge_approval_by_project
       return {} if visible_project_ids.empty?
 
-      Inbox::MergeApproval.candidates(visible_project_ids)
-        .select { |issue| Inbox::MergeApproval.call(issue).present? }
-        .group_by(&:project_id)
+      Inbox::MergeApproval.for_issues(Inbox::MergeApproval.candidates(visible_project_ids))
+        .map(&:issue).group_by(&:project_id)
         .transform_values(&:count)
     end
 

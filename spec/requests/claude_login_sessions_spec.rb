@@ -231,6 +231,59 @@ RSpec.describe "ClaudeLoginSessions" do
 
     before { sign_in owner_user }
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-014
+    it "stops polling and offers a new login when confirmation has expired" do
+      session_record.update!(status: "authorizing", expires_at: 1.second.ago)
+      get claude_login_session_path(session_record.external_id)
+
+      expect(response.body).to include("This login session expired")
+      expect(response.body).not_to include('data-controller="login-status"')
+      expect(response.body).to include("Start a new login")
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-014
+    it "shows an automatically refreshed confirmation screen after code submission" do
+      session_record.update!(status: "authorizing")
+      get claude_login_session_path(session_record.external_id)
+
+      expect(response.body).to include("Confirming your Claude login")
+      expect(response.body).to include('data-controller="login-status"')
+      expect(response.body).not_to include('name="authorization_code"')
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-014
+    it "redirects a completed login to credential management with success feedback" do
+      session_record.update!(status: "completed")
+      get claude_login_session_path(session_record.external_id)
+
+      expect(response).to redirect_to(integration_credentials_path(category: "llm_provider", service_key: "claude"))
+      expect(flash[:notice]).to include("connected")
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-014
+    it "returns a completed login to its safe originating page" do
+      session_record.update!(status: "completed", metadata: { "return_to" => runners_path })
+      get claude_login_session_path(session_record.external_id)
+
+      expect(response).to redirect_to(runners_path)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-012
+    it "offers an external sign-in link and accessible URL copying" do
+      url = "https://claude.com/cai/oauth/authorize?state=synthetic&code=true"
+      session_record.update!(status: "awaiting_code", oauth_url: url)
+      get claude_login_session_path(session_record.external_id)
+      document = Nokogiri::HTML.parse(response.body)
+      link = document.at_css("a[data-claude-sign-in]")
+
+      expect(response.body).not_to include('data-controller="login-status"')
+      expect(link&.[]("href")).to eq(url)
+      expect(link["target"]).to eq("_blank")
+      expect(link["rel"].split).to include("noopener", "noreferrer")
+      expect(document.at_css("button[data-action='clipboard#copy']").text).to include("Copy URL")
+      expect(document.at_css("[data-clipboard-target='status']")&.[]("aria-live")).to eq("polite")
+    end
+
     it "does not render an unsafe persisted return_to link" do
       get claude_login_session_path(session_record.external_id)
 

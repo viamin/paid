@@ -21,6 +21,30 @@ The shipped implementation uses the official `temporalio` Ruby SDK. Client
 connections are created lazily from Rails so boot time does not eagerly load the
 native Temporal client stack.
 
+Native custom-slot permit cleanup must unregister Ruby GC roots on a Ruby
+thread. The worker SDK must include the upstream deferred-cleanup fix
+([sdk-ruby#569](https://github.com/temporalio/sdk-ruby/pull/569)); releasing
+roots from Tokio threads can corrupt the GC root list and freeze or crash the
+worker. Paid uses Temporal SDK 1.12 with its supported JSON 2.x dependency.
+Core activity-map locking can also wait synchronously for a Ruby custom-slot
+notification. The heartbeat bridge must release the Ruby GVL before entering
+Core; otherwise a heartbeat can retain the GVL while waiting for the map mutex
+and prevent the slot notification from releasing that mutex. Until an upstream
+release contains that correction, the dependency uses an immutable source ref.
+Source builds provision checksum-verified Rust and protoc plus libclang before
+Bundler in setup, CI, and the image build stage. Build-only tooling stays out of
+the final runtime image. SDK adoption preserves task queues, admission limits,
+and workflow commands and is verified against saved workflow histories and
+native permit lifecycle acceptance runs. Both poller types explicitly use the
+fixed `SimpleMaximum` behavior so the SDK's autoscaling defaults cannot change
+admission's poll budgets. Worker boot activates Bundler before readiness helpers
+load dependencies such as JSON.
+
+Native lifecycle acceptance runs in its dedicated subprocess. Its fixture stays
+outside Rails' automatically loaded spec support, so loading ordinary service
+tests does not initialize native acceptance classes. The lifecycle test still
+requires the real pinned bridge and retains its completion assertions.
+
 Workflow and activity code lives under `app/temporal/workflows` and
 `app/temporal/activities`. This is the intentional shipped path layout,
 replacing the earlier illustrative `app/workflows` and `app/activities`
@@ -132,6 +156,10 @@ workflow then publishes that exact failure type through the existing
 failure-marking and diagnostic-retention paths. No workflow-history structure
 changes, so in-flight runs replay unchanged, and no completion-path work
 moves to the bounded poll/control queue.
+
+Worker boot eagerly loads the Rails application before workflow execution.
+Workflow constant lookup must not enter Zeitwerk autoload synchronization under
+the SDK determinism tracer. This changes no workflow commands or history.
 
 Worker shutdown signals request cancellation and remove the readiness marker
 from a normal Ruby thread. A watchdog starts before cancellation so a blocked
@@ -285,3 +313,69 @@ matrix are in [the quiescence decision](decisions/task-safe-worker-quiescence.md
 Operational choices such as deployment topology changes or Temporal Cloud
 adoption are outside this brownfield backfill. This segment documents the
 currently shipped self-managed Ruby worker model.
+
+## PR scan delivery and polling health
+
+New poll histories scan pull requests in bounded pages using an immutable local
+issue-ID upper bound and an increasing cursor. SQL activation filters precede
+an ID-only page lookup; at most ten candidate records reach authorization or
+GitHub reads. Unauthorized candidates still advance the cursor. Periodic
+activity heartbeats cover discovery and
+authorization as well as signal collection. The workflow executes each page's
+existing automation decisions and records poll progress after each PR handoff
+and before requesting the next page. Notification inputs accumulate across
+completed pages. Closing or deactivating an earlier PR cannot shift an offset
+and skip later work. Newly synced PRs above the bound wait for the next cycle.
+Rate-budget exhaustion, including a GitHub rate-limit exception during signal
+collection, ends the pass after handing off already collected work;
+PRs at and after the interruption are omitted from notification coverage.
+a failed page remains an unavailable observation, never an empty healthy scan.
+The `github-poll-pr-scan-pages-v1` patch preserves the unpaged command sequence
+for recorded histories.
+The `github-poll-pr-handoff-progress-v1` patch preserves recorded handoff
+command sequences while new executions record progress between PRs.
+
+The poll health checker considers both persisted step progress and the latest
+server-observed activity heartbeat. A heartbeat within the existing project
+staleness window prevents a restart even when a scan has not returned. Stale or
+absent heartbeats retain existing restart behavior. Heartbeats do not extend
+activity deadlines, retry budgets, or agent admission authority.
+
+## Local rolling worker handoff
+
+The [operator walkthrough](../../guides/local-rolling-workers.md) covers
+bootstrap, handoff and rollback.
+
+`bin/dev-roll-workers` hands off between two separately supervised, immutable
+Temporal worker generations. It operates on explicit poll/agent readiness
+files, verifies live PID/start-time identities, the actual gate path/inode and
+the replacement's source identity, then fences the old generation with the existing admission request
+files. New workers may consume tasks while old admitted work finishes. The
+command sends TERM only after every old admission lock is exclusively held;
+it never cancels an activity or extends a retry or activity deadline.
+
+Worker generations on the same control-plane machine share file-backed SDK
+slot budgets for each role and task type. Durable pool UUIDs, configuration
+identities and lease inode manifests prevent replacement files from creating
+a second budget. Permits, including unused polls,
+retain their shared budget lease until SDK release. Local activities can finish
+while their parent workflow drains. This budget does not replace application
+or physical execution-host admission. Replacement boot memory and database
+connections still require operator capacity preflight.
+
+Readiness files, metrics listeners, source directories and supervisor instances
+must be distinct. The replacement must run a clean, fixed source revision and
+use the same operating database and Temporal namespace. The operator explicitly
+confirms workflow compatibility: this command does not introduce worker
+versioning or authorize replay-incompatible workflow changes. Legacy workers
+without shared-budget metadata require a one-time ordinary drained update.
+
+A durable handoff journal owns drain requests and the pool until completion
+or rollback, so a later handoff cannot strand an earlier generation. A timeout leaves the old
+workers draining and the replacement serving; repeating the command resumes
+that handoff. Rollback drains the replacement before reopening old admission.
+The controller revalidates the cohort during recovery and before retirement.
+It records termination intent before signalling and never blindly repeats TERM.
+Unknown process state, another controller's requests, changed source, changed
+budgets or unsupported workers fail closed. Web and GoodJob updates remain
+separate; Temporal handoff alone does not attest their adoption.

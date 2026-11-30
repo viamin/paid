@@ -172,7 +172,7 @@ class ProjectsController < ApplicationController
     @github_installations = policy_scope(GithubInstallation).active
     @github_auth_source = selected_github_auth_source
     @paid_agents_installation = @project.paid_agents_installation(installations: @github_installations)
-    @available_service_containers = policy_scope(ServiceContainer).where.not(id: @project.service_container_ids).order(:name)
+    @available_service_containers = policy_scope(ServiceContainer).configured_services.where.not(id: @project.service_container_ids).order(:name)
     @available_mcp_server_definitions = policy_scope(McpServerDefinition).where.not(id: @project.mcp_server_definition_ids).order(:name)
     @project_mcp_servers = @project.project_mcp_servers.includes(:mcp_server_definition).to_a
     @upstream_prefill = load_upstream_prefill
@@ -241,7 +241,7 @@ class ProjectsController < ApplicationController
       alert: "Project settings were saved, but GitHub labels could not be synced: #{e.message}. Retry with Sync Labels to GitHub."
   rescue ActiveRecord::RecordInvalid
     ensure_github_app_installation_error
-    @available_service_containers = policy_scope(ServiceContainer).where.not(id: @project.service_container_ids).order(:name)
+    @available_service_containers = policy_scope(ServiceContainer).configured_services.where.not(id: @project.service_container_ids).order(:name)
     @available_mcp_server_definitions = policy_scope(McpServerDefinition).where.not(id: @project.mcp_server_definition_ids).order(:name)
     @project_mcp_servers = @project.project_mcp_servers.includes(:mcp_server_definition).to_a
     @upstream_prefill = load_upstream_prefill
@@ -820,6 +820,8 @@ class ProjectsController < ApplicationController
     rs = params.require(:project).permit(
       review_settings: [
         :enabled, :wait_for_reviews, :address_all_bot_reviews,
+        { ci_stages: { ready_checks: [], deferred_checks: [] } },
+        { main_ci_recovery: [ :enabled, :executor_revision, :required_workflows_text ] },
         { methods: {
           copilot: [ :enabled, termination_permit ],
           paid_agent: [ :enabled, :review_depth, termination_permit ],
@@ -832,7 +834,14 @@ class ProjectsController < ApplicationController
 
     return {} unless rs
 
+    # @spec STAGED-CI-006
     settings = rs.to_h
+    if !settings.key?("ci_stages") && @project.review_settings.is_a?(Hash) && @project.review_settings.key?("ci_stages")
+      settings["ci_stages"] = @project.review_settings["ci_stages"]
+    end
+    if !settings.key?("main_ci_recovery") && @project.review_settings.is_a?(Hash) && @project.review_settings.key?("main_ci_recovery")
+      settings["main_ci_recovery"] = @project.review_settings["main_ci_recovery"]
+    end
     cast_review_settings(settings)
   end
 
@@ -840,6 +849,7 @@ class ProjectsController < ApplicationController
     settings["enabled"] = ActiveModel::Type::Boolean.new.cast(settings["enabled"]) if settings.key?("enabled")
     settings["wait_for_reviews"] = ActiveModel::Type::Boolean.new.cast(settings["wait_for_reviews"]) if settings.key?("wait_for_reviews")
     settings["address_all_bot_reviews"] = ActiveModel::Type::Boolean.new.cast(settings["address_all_bot_reviews"]) if settings.key?("address_all_bot_reviews")
+    normalize_main_ci_recovery_settings(settings)
 
     if settings["methods"].is_a?(Hash)
       settings["methods"].each_value do |config|
@@ -874,6 +884,17 @@ class ProjectsController < ApplicationController
     end
 
     settings
+  end
+
+  # @spec MAIN-CI-007
+  def normalize_main_ci_recovery_settings(settings)
+    recovery = settings["main_ci_recovery"]
+    return unless recovery.is_a?(Hash)
+
+    recovery["enabled"] = ActiveModel::Type::Boolean.new.cast(recovery["enabled"]) if recovery.key?("enabled")
+    recovery["executor_revision"] = recovery["executor_revision"].to_s.strip.presence if recovery.key?("executor_revision")
+    workflow_paths = recovery.delete("required_workflows_text")
+    recovery["required_workflows"] = workflow_paths.to_s.lines.map(&:strip).reject(&:blank?) unless workflow_paths.nil?
   end
 
   def build_screenshot_settings
@@ -1005,7 +1026,7 @@ class ProjectsController < ApplicationController
   def load_screenshot_settings_context
     @screenshot_settings = @project.effective_screenshot_settings
     @screenshot_status = @project.effective_screenshot_status
-    @screenshot_service_options = policy_scope(ServiceContainer).order(:name)
+    @screenshot_service_options = policy_scope(ServiceContainer).configured_services.order(:name)
     @screenshot_repo_config_result ||= load_screenshot_repo_config_result
     @screenshot_preview_config = @project.screenshot_preview_config(
       repo_config: @screenshot_repo_config_result.config

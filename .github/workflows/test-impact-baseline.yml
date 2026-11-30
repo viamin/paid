@@ -1,0 +1,62 @@
+name: Test impact baseline
+
+on:
+  workflow_run:
+    workflows: [CI, System tests]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      producer_sha:
+        description: Full main revision to verify (manual rehearsal is not a trusted baseline)
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publish:
+    if: >-
+      vars.PAID_TIA_DISABLED != 'true'
+      && ((github.event_name == 'workflow_dispatch' && vars.PAID_TIA_SHADOW_ENABLED == 'true')
+          || (github.event_name == 'workflow_run'
+              && github.event.workflow_run.event == 'push'
+              && github.event.workflow_run.head_repository.full_name == github.repository
+              && (vars.PAID_TIA_SHADOW_ENABLED == 'true'
+                  || (vars.PAID_TIA_BOOTSTRAP_SHA != ''
+                      && vars.PAID_TIA_BOOTSTRAP_SHA == github.event.workflow_run.head_sha))))
+    env:
+      BUNDLE_FROZEN: "true"
+      BUNDLE_WITHOUT: temporal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout trusted evaluator
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        with:
+          ruby-version: .tool-versions
+          bundler-cache: true
+      - name: Verify complete main maps
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCER_SHA: ${{ github.event.workflow_run.head_sha || inputs.producer_sha }}
+          RSPEC_IMPACT_DISABLED: ${{ vars.PAID_TIA_DISABLED == 'true' && '1' || '0' }}
+          DEPENDENCY_SETUP_MAX_ATTEMPTS: "1"
+          DEPENDENCY_SETUP_TIMEOUT: "120s"
+        run: bin/retry-with-process-group bin/rspec-impact publish tmp/rspec-impact-baseline
+      - name: Publish verified baseline
+        if: steps.verify.outputs.published == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rspec-impact-baseline
+          path: tmp/rspec-impact-baseline/*.json
+          if-no-files-found: error
+          retention-days: 7

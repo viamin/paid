@@ -69,6 +69,13 @@ module Containers
       end
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002, RUNNER-FALLBACK-017
+    class ManagedCredentialBusyError < ProvisionError
+      def initialize(runner_key)
+        super("Could not acquire managed #{runner_key} credential lease")
+      end
+    end
+
     # Raised when command execution fails
     class ExecutionError < Error
       attr_reader :exit_code, :stdout, :stderr
@@ -329,6 +336,7 @@ module Containers
     # because SignalException inherits from Exception, not StandardError.
     #
     # @return [Result] Result object with success/failure status
+    # @spec SUBSCRIPTION-RUNNER-AUTH-016
     def provision
       agent_run&.execution_ingress_policy&.validate_supported!
       log_system("container.provision.start", image: options[:image], backend: backend_identifier)
@@ -472,10 +480,14 @@ module Containers
       workspace_mount = Shellwords.escape(options[:workspace_mount])
       commands = [
         [ [ "git", "config", "--global", "--add", "safe.directory", options[:workspace_mount] ], options[:user] ],
-        [ [ "sh", "-lc", "chown -R root:agent #{workspace_mount} && chmod -R g+rX,a-w #{workspace_mount}" ], "root" ]
+        [ [ "sh", "-ec", "chown -R root:agent #{workspace_mount} && chmod -R g+rX,a-w #{workspace_mount}" ], "root" ]
       ]
       commands.each do |command, user|
-        _stdout, stderr, status = backend.exec_in_container(container, command, user:)
+        _stdout, stderr, status = if user == "root"
+          ExecTrustedSetup.call(container: container, command: command, backend: backend)
+        else
+          backend.exec_in_container(container, command, user: user)
+        end
         unless status == 0
           raise ProvisionError, "Could not seal report-only workspace: #{Array(stderr).join.strip}"
         end
@@ -1789,6 +1801,8 @@ module Containers
     end
 
     def seed_codex_credentials!
+      return if agent_run&.selected_runner_only? && agent_run.runner&.runner_key != "codex"
+
       # Managed path (RDR-041 / #2962): materialize auth.json from the canonical
       # encrypted RunnerCredential. No host bind mount is required.
       if codex_managed_credential_active? && materialize_managed_codex_credentials!
@@ -1999,12 +2013,8 @@ module Containers
     # Other container commands keep full parallelism, and different credentials
     # map to different lockfiles.
     #
-    # Uses a non-blocking lock with retries instead of indefinite blocking to
-    # prevent a hung container from stalling all other runs sharing the same
-    # credential. After lock_timeout_seconds, logs a warning and proceeds
-    # without the lock — a concurrent OAuth refresh may fail with
-    # refresh_token_reused, which Paid classifies as auth_expired and handles
-    # via the standard runner fallback path.
+    # Managed credentials require the bounded lease; contention raises before
+    # execution. Host-forwarded Codex retains its legacy unlocked timeout path.
     #
     # For a managed RunnerCredential (#2962) the lease is keyed on the
     # credential id and the rotated auth.json is harvested back into the
@@ -2102,6 +2112,8 @@ module Containers
     end
 
     def with_subscription_managed_auth_lock(runner_key:, runner_credential:, lockfile:, skipped_event:)
+      # $! can belong to a caller's rescue rather than this operation.
+      primary_error = nil
       lock_timeout = subscription_auth_lock_timeout
       lease_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
@@ -2120,9 +2132,24 @@ module Containers
             materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
             runner_credential: runner_credential,
             metadata: { lockfile: lockfile })
-          result = yield
-          harvest_managed_subscription_credential!(runner_key)
-          result
+          begin
+            yield
+          rescue Exception => error
+            primary_error = error
+            raise
+          ensure
+            begin
+              harvest_managed_subscription_credential!(runner_key)
+            rescue StandardError => harvest_error
+              unless primary_error
+                primary_error = harvest_error
+                raise
+              end
+
+              log_system("container.#{runner_key}_managed_harvest_failed",
+                error_class: harvest_error.class.name, execution_error_class: primary_error.class.name)
+            end
+          end
         else
           log_system("container.#{runner_key}_auth_lock.timeout", lockfile: lockfile, lock_timeout_seconds: lock_timeout)
           log_system(skipped_event, credential_id: runner_credential&.id)
@@ -2133,7 +2160,7 @@ module Containers
             materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
             runner_credential: runner_credential,
             metadata: { lockfile: lockfile, lock_timeout_seconds: lock_timeout })
-          yield
+          raise ManagedCredentialBusyError, runner_key
         end
       ensure
         if acquired
@@ -2142,6 +2169,9 @@ module Containers
           log_system("container.#{runner_key}_auth_lock.released", lockfile: lockfile)
         end
       end
+    rescue Exception => error
+      primary_error ||= error
+      raise primary_error, cause: primary_error.cause
     end
 
     def record_codex_lease_attempt!(state:, started_at:, auth_source: :host_forwarded,
@@ -2198,17 +2228,14 @@ module Containers
     def seed_opencode_database!
       return unless opencode_runner_requested?
 
-      result = backend.exec_in_container(
-        container,
-        [ "sh", "-c",
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "sh", "-ec",
           "if [ -d /opt/opencode-seed ]; then " \
           "cp -a /opt/opencode-seed/. /home/agent/.local/share/opencode/ && " \
           "chown -R agent:agent /home/agent/.local/share/opencode; " \
-          "fi" ],
-        user: "root"
+          "fi" ]
       )
-      exit_code = result.is_a?(Array) ? result[2].to_i : 0
-      raise Docker::Error::DockerError, "opencode database seed exited with #{exit_code}" unless exit_code == 0
 
       log_system("container.opencode_database_seeded")
     rescue Docker::Error::DockerError => e
@@ -2244,17 +2271,14 @@ module Containers
     def seed_kilo_database!
       return unless kilocode_runner_requested?
 
-      result = backend.exec_in_container(
-        container,
-        [ "sh", "-c",
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "sh", "-ec",
           "if [ -d /opt/kilo-seed ]; then " \
           "cp -a /opt/kilo-seed/. /home/agent/.local/share/kilo/ && " \
           "chown -R agent:agent /home/agent/.local/share/kilo; " \
-          "fi" ],
-        user: "root"
+          "fi" ]
       )
-      exit_code = result.is_a?(Array) ? result[2].to_i : 0
-      raise Docker::Error::DockerError, "kilo database seed exited with #{exit_code}" unless exit_code == 0
 
       log_system("container.kilo_database_seeded")
     rescue Docker::Error::DockerError => e
@@ -2446,7 +2470,7 @@ module Containers
         "cp #{Shellwords.escape("#{staging_path}/#{filename}")} #{Shellwords.escape("#{target_path}/#{filename}")} 2>/dev/null"
       end
 
-      backend.exec_in_container(container, [ "chown", "-R", "agent:agent", target_path ], user: "root")
+      ExecTrustedSetup.call(container: container, command: [ "chown", "-R", "agent:agent", target_path ], backend: backend)
       backend.exec_in_container(container, [ "sh", "-c", "#{copy_commands.join('; ')}; true" ], user: "agent")
       log_system(success_log_key, **auth_source_log_payload(auth_source))
       true
@@ -2458,7 +2482,7 @@ module Containers
     def seed_local_credentials!(source_path:, target_path:, files:, success_log_key:, failure_log_key:, auth_source: nil)
       return false if source_path.blank?
 
-      backend.exec_in_container(container, [ "chown", "-R", "agent:agent", target_path ], user: "root")
+      ExecTrustedSetup.call(container: container, command: [ "chown", "-R", "agent:agent", target_path ], backend: backend)
 
       write_commands = []
       files.each do |filename|
@@ -2505,6 +2529,7 @@ module Containers
       dirs = [
         options[:workspace_mount],
         "/home/agent/.cache",
+        "/home/agent/.claude",
         "/home/agent/.gemini",
         "/home/agent/.cursor-agent",
         "/home/agent/.kilocode",
@@ -2521,7 +2546,7 @@ module Containers
       recursive_script = dirs.map { |d| "chown -R agent:agent #{Shellwords.escape(d)}" }.join("; ")
       script = "#{recursive_script}; chown agent:agent /home/agent/.codex"
 
-      backend.exec_in_container(container, [ "sh", "-c", script ], user: "root")
+      ExecTrustedSetup.call(container: container, command: [ "sh", "-ec", script ], backend: backend)
       log_system("container.ownership_batch_fixed", dirs_count: dirs.size + 1)
     rescue Docker::Error::DockerError => e
       log_system("container.ownership_batch_failed", error: e.message)
@@ -2535,6 +2560,7 @@ module Containers
     def fix_ownership_individually!
       fix_workspace_ownership!
       fix_cache_tmpfs_ownership!
+      fix_tmpfs_ownership!(".claude")
       fix_codex_tmpfs_ownership!
       fix_gemini_tmpfs_ownership!
       fix_cursor_tmpfs_ownership!
@@ -2552,10 +2578,9 @@ module Containers
     # Docker bind mounts inherit host ownership which may not match the container
     # user. Running chown as root inside the container fixes this portably.
     def fix_workspace_ownership!
-      backend.exec_in_container(
-        container,
-        [ "chown", "-R", "agent:agent", options[:workspace_mount] ],
-        user: "root"
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "chown", "-R", "agent:agent", options[:workspace_mount] ]
       )
     rescue Docker::Error::DockerError => e
       log_system("container.workspace_chown_failed", error: e.message)
@@ -2565,10 +2590,9 @@ module Containers
     # write to it. Tmpfs mounts are created as root-owned; tools like Codex CLI,
     # npm, and others expect to cache data here.
     def fix_cache_tmpfs_ownership!
-      backend.exec_in_container(
-        container,
-        [ "chown", "-R", "agent:agent", "/home/agent/.cache" ],
-        user: "root"
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "chown", "-R", "agent:agent", "/home/agent/.cache" ]
       )
     rescue Docker::Error::DockerError => e
       log_system("container.cache_chown_failed", error: e.message)
@@ -2579,10 +2603,9 @@ module Containers
     # Only chown the directory entry itself so host-backed auth/config file
     # binds keep their original ownership.
     def fix_codex_tmpfs_ownership!
-      backend.exec_in_container(
-        container,
-        [ "chown", "agent:agent", "/home/agent/.codex" ],
-        user: "root"
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "chown", "agent:agent", "/home/agent/.codex" ]
       )
     rescue Docker::Error::DockerError => e
       log_system("container.codex_chown_failed", error: e.message)
@@ -2660,10 +2683,9 @@ module Containers
     #   (e.g. ".config/opencode" → "config_opencode", ".local/share/opencode" → "local_share_opencode").
     def fix_tmpfs_ownership!(subdir, log_key: nil)
       log_key ||= subdir.delete_prefix(".").tr("/", "_")
-      backend.exec_in_container(
-        container,
-        [ "chown", "-R", "agent:agent", "/home/agent/#{subdir}" ],
-        user: "root"
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "chown", "-R", "agent:agent", "/home/agent/#{subdir}" ]
       )
     rescue Docker::Error::DockerError => e
       log_system("container.#{log_key}_chown_failed", error: e.message)
@@ -2788,8 +2810,11 @@ module Containers
 
     def write_container_file(path, content)
       encoded = Base64.strict_encode64(content)
-      cmd = "echo #{Shellwords.escape(encoded)} | base64 -d > #{Shellwords.escape(path)}"
-      backend.exec_in_container(container, [ "sh", "-lc", cmd ], user: "agent")
+      cmd = "umask 077; echo #{Shellwords.escape(encoded)} | base64 -d > #{Shellwords.escape(path)}"
+      result = backend.exec_in_container(container, [ "sh", "-lc", cmd ], user: "agent")
+      raise ProvisionError, "Failed to write container file" unless result&.last == 0
+
+      result
     end
 
     def prepare_heartbeat_dir!
@@ -2940,10 +2965,6 @@ module Containers
         "Image" => options[:image],
         "name" => container_name,
         "User" => options[:user],
-        "ReadonlyRootfs" => true,
-        "CapDrop" => [ "ALL" ],
-        "CapAdd" => [ "NET_RAW" ],
-        "SecurityOpt" => [ "no-new-privileges:true" ],
         "HostConfig" => host_config,
         "Env" => environment_variables,
         "WorkingDir" => options[:workspace_mount],
@@ -2971,6 +2992,7 @@ module Containers
       # Credentials are copied into the writable /home/agent/.claude tmpfs
       # by seed_claude_credentials! after container start.
       if backend.supports_host_paths? &&
+         subscription_auth_allowed_for?("claude") &&
          claude_config_host_path.present? &&
          File.directory?(claude_config_host_path) &&
          File.file?(File.join(claude_config_host_path, ".credentials.json"))
@@ -3083,6 +3105,10 @@ module Containers
       tmpfs["/home/agent/.copilot"] = "size=#{64 * 1024 * 1024},mode=0700"
 
       {
+        "ReadonlyRootfs" => true,
+        "CapDrop" => [ "ALL" ],
+        "CapAdd" => [ "NET_RAW" ],
+        "SecurityOpt" => [ "no-new-privileges:true" ],
         "Memory" => options[:memory_bytes],
         # MemorySwap == Memory disables swap. Containers exceeding the memory
         # limit are OOM-killed immediately rather than swapping to disk.
@@ -3139,6 +3165,7 @@ module Containers
     def compute_direct_outbound_runner?
       settings = resolved_user_settings
       return true if primary_runner_requires_direct_outbound?(settings)
+      return false if agent_run&.selected_runner_only?
       return false unless settings
 
       return true if settings.fallback_enabled? && fallback_runners_require_direct_outbound?(settings)
@@ -3225,8 +3252,13 @@ module Containers
       @resolved_user_settings ||= AgentRuns::UserSettingsResolver.call(project: project, strict: false)
     end
 
+    def prepared_review_dependencies?
+      agent_run&.external_metadata.to_h[ReviewDependencyImages::Selection::KEY].present?
+    end
+
     def environment_variables
       proxy_base = proxy_base_url
+      bundle_path = prepared_review_dependencies? ? ReviewDependencyImages::Manifest::BUNDLE_PATH : "/tmp/bundle"
 
       env = [
         "PAID_PROXY_URL=#{proxy_base}",
@@ -3234,7 +3266,7 @@ module Containers
         "KNOWLEDGE_SEARCH_URL=#{proxy_base}/api/proxy/knowledge/search",
         "PROJECT_ID=#{project.id}",
         "HOME=/home/agent",
-        "BUNDLE_PATH=/tmp/bundle",
+        "BUNDLE_PATH=#{bundle_path}",
         "BUNDLE_APP_CONFIG=/tmp/bundle-config",
         "YARN_CACHE_FOLDER=/workspace/.yarn-cache"
       ]
@@ -3431,6 +3463,9 @@ module Containers
     # (e.g. during queue scheduling) to avoid N × DB-write + filesystem-probe
     # overhead per queue pass. The provision path always records telemetry.
     def validate_backend_mount_support!(record_telemetry: true)
+      if agent_run&.selected_runner_only? && agent_run.runner.nil?
+        raise ProvisionError, "The selected runner no longer exists. Choose a runner and retry."
+      end
       return if backend.supports_host_paths?
 
       rejections = []
@@ -3493,7 +3528,15 @@ module Containers
       end
     end
 
+    def subscription_auth_allowed_for?(runner_key)
+      return true unless agent_run&.selected_runner_only?
+
+      agent_run.runner&.subscription? && agent_run.runner.runner_key == runner_key.to_s
+    end
+
     def subscription_auth_host_sources
+      return [] if agent_run&.selected_runner_only? && !agent_run.runner&.subscription?
+
       @subscription_auth_host_sources ||= [
         { runner_key: "claude",
           host_path: claude_config_host_path,
@@ -3507,7 +3550,7 @@ module Containers
         { runner_key: "copilot",
           host_path: copilot_config_host_path,
           detected: host_only_auth_source?(copilot_config_host_path, "config.json", copilot_local_config_path) }
-      ].select { |entry| entry[:detected] }
+      ].select { |entry| entry[:detected] && subscription_auth_allowed_for?(entry[:runner_key]) }
     end
 
     # RDR-041 / #2960 — record a runner auth attempt for each detected
@@ -3594,6 +3637,8 @@ module Containers
 
     # @spec EXECUTION-ISOLATION-003
     def managed_subscription_credential_scope_for(runner_key)
+      return nil unless subscription_auth_allowed_for?(runner_key)
+
       return nil unless project.is_a?(Project)
 
       account = project.account
@@ -3608,6 +3653,8 @@ module Containers
     # Rotating runners may recover an expired record, but an unusable newer
     # expiry must not shadow an older fresh credential.
     def managed_rotating_runner_credential_for(runner_key)
+      return nil unless subscription_auth_allowed_for?(runner_key)
+
       return nil unless project.is_a?(Project)
 
       Runners::ManagedCredentialLifecycle.credential_for(account: project.account, runner_key:)
@@ -3705,6 +3752,8 @@ module Containers
     end
 
     def claude_subscription_auth?
+      return false unless subscription_auth_allowed_for?("claude")
+
       return true if claude_managed_secret && !claude_managed_secret.blank?
 
       paths = [ claude_config_host_path, claude_local_config_path ].compact
@@ -3912,6 +3961,8 @@ module Containers
     end
 
     def gemini_subscription_auth?
+      return false unless subscription_auth_allowed_for?("gemini")
+
       if managed_subscription_runner_auth_enabled_for?("gemini")
         return true if gemini_managed_secret && !gemini_managed_secret.blank?
       end
@@ -3942,6 +3993,8 @@ module Containers
     end
 
     def codex_subscription_auth?
+      return false unless subscription_auth_allowed_for?("codex")
+
       return true if codex_managed_credential_active?
 
       codex_subscription_auth_mount.present?
@@ -4114,6 +4167,8 @@ module Containers
     end
 
     def compute_resolved_run_runner_candidates
+      return [ agent_run.runner ].compact if agent_run&.selected_runner_only?
+
       return run_runner_candidates if agent_run.runner
 
       settings = resolved_user_settings
@@ -4130,6 +4185,8 @@ module Containers
 
     def run_runner_candidates
       runners = [ agent_run.runner ]
+      return runners if agent_run.selected_runner_only?
+
       settings = resolved_user_settings
       if settings&.fallback_enabled?
         runners.concat(runners_for_identifiers(
@@ -4158,6 +4215,8 @@ module Containers
     end
 
     def codex_subscription_auth_mount
+      return nil unless subscription_auth_allowed_for?("codex")
+
       return @codex_subscription_auth_mount if defined?(@codex_subscription_auth_mount)
 
       @codex_subscription_auth_mount = codex_subscription_auth_mount_candidates.find do |mount|
@@ -4934,11 +4993,7 @@ module Containers
       creds_file = File.join(source_path, ".credentials.json")
       return nil unless File.file?(creds_file)
 
-      raw = JSON.parse(File.read(creds_file))
-      expires_raw = raw.dig("claudeAiOauth", "expiresAt") ||
-                    raw["expiresAt"] ||
-                    raw["expires_at"]
-      expires_raw ? Time.parse(expires_raw.to_s) : nil
+      ClaudeCredentials::Secret.parse(File.read(creds_file)).expires_at
     rescue JSON::ParserError, ArgumentError, SystemCallError
       nil
     end
@@ -5157,6 +5212,8 @@ module Containers
     end
 
     def copilot_subscription_auth?
+      return false unless subscription_auth_allowed_for?("copilot")
+
       if managed_subscription_runner_auth_enabled_for?("copilot")
         return true if copilot_managed_secret && !copilot_managed_secret.blank?
       end
@@ -5345,9 +5402,9 @@ module Containers
       # Firewall rules are defense-in-depth — they restrict outbound traffic
       # but the container is already on a restricted Docker network. Raising
       # in dev/test/CI would block local development on hosts without iptables
-      # (e.g., macOS Docker Desktop, some CI runners). Production always
-      # raises: a firewall gap on a live deployment is a security incident.
-      raise ProvisionError, "Firewall setup failed: #{e.message}" if Rails.env.production?
+      # (e.g., macOS Docker Desktop, some CI runners). Remote backends and
+      # production always fail closed.
+      raise ProvisionError, "Firewall setup failed: #{e.message}" if Rails.env.production? || backend.remote?
     end
 
     def fetch_exit_code
