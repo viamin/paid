@@ -4849,7 +4849,7 @@ class AgentRun < ApplicationRecord
     end
 
     project.broadcast_agent_run_detail_update(self)
-  rescue ActionView::Template::Error => error
+  rescue StandardError => error
     Rails.logger.error(
       message: "agent_run.broadcast_failed",
       agent_run_id: id,

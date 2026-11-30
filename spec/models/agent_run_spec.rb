@@ -5213,14 +5213,10 @@ RSpec.describe AgentRun do
     end
 
     # @spec TEMPORAL-ORCHESTRATION-022
-    it "logs a broadcast render failure with the persisted run ID" do
-      render_error = begin
-        raise "priority badge failed"
-      rescue StandardError
-        ActionView::Template::Error.new(instance_double(ActionView::Template, identifier: "projects/_agent_run"))
-      end
+    it "logs a broadcast delivery failure with the persisted run ID" do
+      broadcast_error = IOError.new("Redis unavailable")
       allow(project).to receive(:broadcast_agent_runs_update)
-        .and_raise(render_error)
+        .and_raise(broadcast_error)
       allow(Rails.logger).to receive(:error)
 
       agent_run = nil
@@ -5229,7 +5225,7 @@ RSpec.describe AgentRun do
         message: "agent_run.broadcast_failed",
         agent_run_id: agent_run.id,
         project_id: project.id,
-        error_class: "ActionView::Template::Error"
+        error_class: "IOError"
       ))
     end
 

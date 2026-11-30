@@ -24,10 +24,6 @@ module Activities
       action_evidence = normalized_action_evidence(input[:action_evidence])
 
       project = Project.find(project_id)
-      unless schema_ready?(project)
-        return { queued: false, skipped: true, reason: "schema_not_ready" }
-      end
-
       goal ||= project.account.tenant_setting&.default_goal || "create_pr"
       if trigger_type.nil? && goal == "create_pr" && source_pull_request_number.present?
         trigger_type = AgentRun.retry_trigger_type_for(
@@ -144,6 +140,8 @@ module Activities
             reason = automatic_phase_block_reason(run, phase_rollout_observed)
             if reason
               [ nil, false, false, false, reason ]
+            elsif !schema_ready?(project)
+              return { queued: false, skipped: true, reason: "schema_not_ready" }
             else
               consume_enhancement_round!(issue) if automatic_enhancement?(goal, trigger_type, issue)
               run.save!

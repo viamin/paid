@@ -40,14 +40,10 @@ RSpec.describe Activities::QueueAgentRunActivity do
     end
 
     # @spec TEMPORAL-ORCHESTRATION-022
-    it "dispatches a committed run when a UI broadcast render fails" do
-      render_error = begin
-        raise "priority badge failed"
-      rescue StandardError
-        ActionView::Template::Error.new(instance_double(ActionView::Template, identifier: "projects/_agent_run"))
-      end
+    it "dispatches a committed run when a UI broadcast delivery fails" do
+      broadcast_error = IOError.new("Redis unavailable")
       allow(Project).to receive(:find).with(project.id).and_return(project)
-      allow(project).to receive(:broadcast_agent_runs_update).and_raise(render_error)
+      allow(project).to receive(:broadcast_agent_runs_update).and_raise(broadcast_error)
       allow(Rails.logger).to receive(:error)
 
       result = activity.execute(project_id: project.id, issue_id: issue.id)
@@ -59,7 +55,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
         message: "agent_run.broadcast_failed",
         agent_run_id: result[:agent_run_id],
         project_id: project.id,
-        error_class: "ActionView::Template::Error"
+        error_class: "IOError"
       ))
     end
 
@@ -633,6 +629,19 @@ RSpec.describe Activities::QueueAgentRunActivity do
 
         expect(result[:agent_run_id]).to eq(existing.id)
         expect(result[:duplicate]).to be true
+        expect(ProcessRunQueueJob).to have_been_enqueued
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-022
+      it "re-dispatches an existing queued run while migrations are pending" do
+        existing = create(:agent_run, :queued, project: project, issue: issue)
+        allow(ActiveRecord::Migration).to receive(:check_all_pending!)
+          .and_raise(ActiveRecord::PendingMigrationError.new("pending migration"))
+
+        result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+        expect(result).to include(agent_run_id: existing.id, duplicate: true)
+        expect(AgentRun.where(project: project, issue: issue)).to contain_exactly(existing)
         expect(ProcessRunQueueJob).to have_been_enqueued
       end
 
