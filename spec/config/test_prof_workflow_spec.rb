@@ -43,6 +43,18 @@ RSpec.describe "Manual test profiling workflow", :no_db do
     expect(role.fetch("run")).to include("NOSUPERUSER NOBYPASSRLS", "-U paid_runtime -d postgres -c 'SELECT 1'")
   end
 
+  # @spec TEST-SUITE-043
+  it "installs the normal collector toolchain before profiling" do
+    steps = workflow.fetch("jobs").fetch("profile").fetch("steps")
+    installation = steps.find { |step| step["name"] == "Install ast-grep" }
+    profiling = steps.find { |step| step["name"] == "Run test-prof" }
+
+    expect(installation).not_to be_nil
+    expect(installation.fetch("env")).to include("AST_GREP_DOWNLOAD_MAX_TIME" => "60", "DEPENDENCY_SETUP_TIMEOUT" => "90s")
+    expect(installation.fetch("run")).to include("bin/retry-with-process-group", "bin/install-ast-grep", '>> "$GITHUB_PATH"')
+    expect(steps.index(installation)).to be < steps.index(profiling)
+  end
+
   # @spec TEST-SUITE-045
   it "keeps build scratch outside the collected checkout" do
     job = workflow.fetch("jobs").fetch("profile")

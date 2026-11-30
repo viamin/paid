@@ -38,6 +38,30 @@ RSpec.describe Paid::RspecImpact::Profile, :no_db do
       "RSpec shard 1/5" => { "coverage" => paths } })
   end
 
+  # @spec TEST-SUITE-043 TEST-SUITE-044
+  describe ".tool_versions" do
+    before do
+      status = instance_double(Process::Status, success?: true)
+      allow(Open3).to receive(:capture2e) { |tool, _argument| [ "#{tool} 1.0\n", status ] }
+    end
+
+    it "records every tool needed by the normal shard" do
+      expect(described_class.tool_versions).to eq(
+        "node" => "node 1.0", "yarn" => "yarn 1.0", "psql" => "psql 1.0", "ast-grep" => "ast-grep 1.0")
+    end
+
+    it "rejects a missing collector tool before profiling" do
+      allow(Open3).to receive(:capture2e).with("ast-grep", "--version").and_raise(Errno::ENOENT)
+      expect { described_class.tool_versions }.to raise_error(Paid::RspecImpact::Unavailable, "tool_version_unavailable:ast-grep")
+    end
+
+    it "rejects an installed tool whose version command fails" do
+      status = instance_double(Process::Status, success?: false)
+      allow(Open3).to receive(:capture2e).with("ast-grep", "--version").and_return([ "broken", status ])
+      expect { described_class.tool_versions }.to raise_error(Paid::RspecImpact::Unavailable, "tool_version_unavailable:ast-grep")
+    end
+  end
+
   # @spec TEST-SUITE-044
   it "includes export cost without claiming missed-failure or rollout acceptance" do
     result = described_class.compare(profile_directory, root: "/workspace")

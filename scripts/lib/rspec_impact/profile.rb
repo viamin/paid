@@ -7,6 +7,17 @@ module Paid
     module Profile
       module_function
 
+      # @spec TEST-SUITE-043 TEST-SUITE-044
+      def tool_versions
+        %w[node yarn psql ast-grep].to_h do |tool|
+          version, status = Open3.capture2e(tool, "--version")
+          RspecImpact.check(status.success?, "tool_version_unavailable:#{tool}")
+          [ tool, version.strip ]
+        rescue Errno::ENOENT
+          raise RspecImpact::Unavailable, "tool_version_unavailable:#{tool}"
+        end
+      end
+
       # @spec TEST-SUITE-044
       def compare(directory, root:)
         identity = RspecImpact.read_json(File.join(directory, "identity.json"))

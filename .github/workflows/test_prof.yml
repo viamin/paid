@@ -148,6 +148,18 @@ jobs:
           mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME"
           yarn install --frozen-lockfile && bin/yarn-postinstall
 
+      - name: Install ast-grep
+        # @spec TEST-SUITE-043
+        env:
+          AST_GREP_DOWNLOAD_CONNECT_TIMEOUT: "15"
+          AST_GREP_DOWNLOAD_MAX_TIME: "60"
+          DEPENDENCY_SETUP_TIMEOUT: 90s
+          DEPENDENCY_SETUP_BACKOFF_SECONDS: "10"
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          bin/retry-with-process-group bash -c 'INSTALL_DIR="$HOME/.local/bin" bin/install-ast-grep'
+
       - name: Install PostgreSQL client
         # @spec TOOLCHAIN-PIN-028
         run: |

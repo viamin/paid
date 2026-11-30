@@ -26,11 +26,7 @@ identity = { "source_sha" => sha, "recipe" => impact.recipe(root, sha), "seed" =
   "shard_index" => index, "shard_count" => impact::SHARDS, "ruby" => RUBY_DESCRIPTION,
   "lock_sha256" => Digest::SHA256.file("Gemfile.lock").hexdigest,
   "files" => Paid::RspecShards.select(root: root, count: impact::SHARDS, index: index),
-  "tools" => %w[node yarn psql].to_h do |tool|
-    version, status = Open3.capture2e(tool, "--version")
-    impact.check(status.success?, "tool_version_unavailable")
-    [ tool, version.strip ]
-  end,
+  "tools" => impact::Profile.tool_versions,
   "platform" => RUBY_PLATFORM, "processors" => Etc.nprocessors,
   "resources" => %w[/sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max].to_h do |path|
     [ path, File.file?(path) ? File.read(path).strip : "unavailable" ]

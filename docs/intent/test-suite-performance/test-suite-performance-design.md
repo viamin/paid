@@ -533,7 +533,10 @@ entry point, SimpleCov session and fixture behavior. Use separate fresh database
 with identical schemas and restricted runtime roles, and fresh equivalent Qdrant
 state. Refuse schema loading into an existing non-empty database or clearing a
 reused service to make a leg look fresh. Record actual tool versions, resource limits and
-cache preparation separately from execution. Respect the impact kill switch.
+cache preparation separately from execution. Install ast-grep through the same bounded
+installer as normal shards and require its version before creating a database;
+missing collector tools must not turn a paired leg into skipped integration tests.
+Respect the impact kill switch.
 
 Preserve JSON results, per-example progress, raw coverage, raw maps and export
 timings even on failure. Compare source/recipe identities, selected shard files,
