@@ -324,6 +324,7 @@ class Project < ApplicationRecord
   # @spec LAYERED-VERIFY-023
   has_many :layered_verification_review_packages, dependent: :delete_all
   has_many :review_dependency_builds, dependent: :destroy
+  has_one :main_ci_state, dependent: :destroy
   has_many :agent_runs, dependent: :destroy
   # RDR-077: explicit continuation grants authorized by a manual start.
   has_many :work_item_continuation_grants, dependent: :destroy
@@ -2474,6 +2475,7 @@ class Project < ApplicationRecord
     unless Ci::StagePolicy.new(review_settings).valid?
       errors.add(:review_settings, "ci_stages requires distinct ready_checks and optional deferred_checks name arrays")
     end
+    errors.add(:review_settings, "has invalid main CI recovery policy") unless MainCi::Policy.new(self).valid?
     validate_review_methods_config(normalized)
   end
 
