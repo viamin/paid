@@ -11,13 +11,16 @@ RSpec.describe Ci::StagePolicy, :no_db do
     })
   end
   let(:client) { instance_double(GithubClient) }
-  let(:pr) { OpenStruct.new(number: 42, draft: false, head: OpenStruct.new(sha: "abc")) }
-  let(:check) { { id: 1, name: "Ready CI", status: "completed", conclusion: "success", app_slug: "github-actions", head_sha: "abc", workflow_run_id: 22 } }
+  let(:pr) { OpenStruct.new(number: 42, draft: false, head: OpenStruct.new(sha: "a" * 40)) }
+  let(:check) { { id: 1, name: "Ready CI", status: "completed", conclusion: "success", app_slug: "github-actions", head_sha: "a" * 40, workflow_run_id: 22 } }
   let(:provider) { Automation::Providers::Github::RepositoryProvider.new(project, client: client) }
 
   before do
+    allow(client).to receive_messages(
+      pull_request_ci_context: { head: "a" * 40, base: "b" * 40, base_ref: "main", default_branch: "main", default_sha: "b" * 40 },
+      file_content: '{"mode":"disabled"}', full_verification_runs: [])
     allow(client).to receive(:workflow_runs_for_sha).and_return([
-      { id: 22, workflow_id: 1, head_sha: "abc", status: "completed", conclusion: "success", superseded_run_ids: [ 11 ] }
+      { id: 22, workflow_id: 1, head_sha: "a" * 40, status: "completed", conclusion: "success", superseded_run_ids: [ 11 ] }
     ])
   end
 
@@ -43,7 +46,7 @@ RSpec.describe Ci::StagePolicy, :no_db do
   it "blocks the final provider merge before validation appears" do
     allow(client).to receive_messages(pull_request: pr, check_runs_for_ref: [])
     expect(client).not_to receive(:merge_pull_request)
-    expect { provider.merge_pull_request(repo: project.full_name, number: 42, method: :squash, expected_head_sha: "abc") }
+    expect { provider.merge_pull_request(repo: project.full_name, number: 42, method: :squash, expected_head_sha: "a" * 40) }
       .to raise_error(Automation::Providers::RepositoryProvider::ProviderError, /Ready CI/)
   end
 
@@ -51,9 +54,9 @@ RSpec.describe Ci::StagePolicy, :no_db do
   it "merges only the validated head" do
     allow(client).to receive_messages(pull_request: pr, check_runs_for_ref: [ check ])
     expect(client).to receive(:merge_pull_request).with(project.full_name, 42,
-      merge_method: "squash", commit_title: nil, commit_message: nil, expected_head_sha: "abc")
+      merge_method: "squash", commit_title: nil, commit_message: nil, expected_head_sha: "a" * 40)
       .and_return(OpenStruct.new(merged: true, sha: "merged", message: "merged"))
-    expect(provider.merge_pull_request(repo: project.full_name, number: 42, method: :squash, expected_head_sha: "abc").merged).to be(true)
+    expect(provider.merge_pull_request(repo: project.full_name, number: 42, method: :squash, expected_head_sha: "a" * 40).merged).to be(true)
   end
 
   # @spec STAGED-CI-003
@@ -61,7 +64,7 @@ RSpec.describe Ci::StagePolicy, :no_db do
     pr.head.sha = "new"
     allow(client).to receive(:pull_request).and_return(pr)
     expect(client).not_to receive(:merge_pull_request)
-    expect { provider.merge_pull_request(repo: project.full_name, number: 42, method: :squash, expected_head_sha: "abc") }
+    expect { provider.merge_pull_request(repo: project.full_name, number: 42, method: :squash, expected_head_sha: "a" * 40) }
       .to raise_error(Automation::Providers::RepositoryProvider::ProviderError, /Ready CI/)
   end
 
@@ -78,7 +81,7 @@ RSpec.describe Ci::StagePolicy, :no_db do
     allow(client).to receive(:pull_request).and_return(pr)
     allow(client).to receive(:check_runs_for_ref).and_raise(GithubClient::ApiError.new("unavailable", status: 503))
     expect(client).not_to receive(:merge_pull_request)
-    expect { provider.merge_pull_request(repo: project.full_name, number: 42, method: :squash, expected_head_sha: "abc") }
+    expect { provider.merge_pull_request(repo: project.full_name, number: 42, method: :squash, expected_head_sha: "a" * 40) }
       .to raise_error(Automation::Providers::RepositoryProvider::ProviderError, /Ready CI/)
   end
 

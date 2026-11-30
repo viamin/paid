@@ -4,6 +4,9 @@ module MainCi
   # Provider events are hints. Only a fresh exact-head snapshot changes state.
   # @spec MAIN-CI-001 MAIN-CI-002 MAIN-CI-006 MAIN-CI-007
   class Reconcile
+    EPISODE_EVIDENCE_KEYS = %w[failed_runs failure_context_available failure_context failing_examples
+      retried_run_ids retried_run_attempts rerun_requested_at].freeze
+
     def self.call(project:, client: nil)
       return unless Policy.new(project).enabled?
 
@@ -35,8 +38,10 @@ module MainCi
 
         state = MainCiState.find_or_initialize_by(project: @project, account: @project.account)
         previous_status = state.status
+        previous_episode = state.episode_key
         state.observed_sha = snapshot.head.fetch(:sha)
         if snapshot.green?
+          resolve_episode(state)
           state.assign_attributes(status: "healthy", verified_sha: state.observed_sha, verified_at: Time.current,
             episode_key: nil, failed_sha: nil, failed_at: nil, dispatched_at: nil, repair_run: nil, dispatch_count: 0)
           state.evidence = state.evidence.merge("verified_runs" => snapshot.required_runs, "verified_branch" => snapshot.head[:branch])
@@ -55,7 +60,7 @@ module MainCi
         state.save!
         if previous_status != state.status
           Audit::RecordEvent.call(action: "main_ci.transition", subject: @project,
-            metadata: { from: previous_status, to: state.status, sha: state.observed_sha, episode: state.episode_key })
+            metadata: { from: previous_status, to: state.status, sha: state.observed_sha, episode: state.episode_key || previous_episode })
         end
       end
       Dispatch.call(state: state, client: @client) if state.episode_key
@@ -63,6 +68,16 @@ module MainCi
     end
 
     private
+
+    def resolve_episode(state)
+      evidence = state.evidence
+      history = evidence.fetch("resolved_episodes", [])
+      if state.episode_key
+        history = (history + [ { "episode_key" => state.episode_key, "failed_sha" => state.failed_sha,
+          "resolved_at" => Time.current.iso8601, "evidence" => evidence.slice(*EPISODE_EVIDENCE_KEYS) } ]).last(10)
+      end
+      state.evidence = evidence.except(*EPISODE_EVIDENCE_KEYS).merge("resolved_episodes" => history)
+    end
 
     def failure_context(failures)
       checks = @client.check_runs_for_ref(@project.full_name, failures.first.fetch(:head_sha))

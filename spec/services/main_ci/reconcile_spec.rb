@@ -32,6 +32,18 @@ RSpec.describe MainCi::Reconcile do
     } ])
   end
 
+  def resolve_failed_episode
+    state = reconcile
+    old_episode = state.episode_key
+    prior = { "failing_examples" => [ "spec/old_spec.rb:1" ], "failure_context" => "Old redacted failure",
+      "retried_run_ids" => [ 101 ], "retried_run_attempts" => { "101" => 1 }, "rerun_requested_at" => Time.current.iso8601 }
+    state.update!(evidence: state.evidence.merge(prior))
+    allow(Audit::RecordEvent).to receive(:call).and_call_original
+    allow(client).to receive(:full_verification_runs).and_return([ run.merge(conclusion: "success") ])
+    reconcile
+    [ state, old_episode, prior ]
+  end
+
   # @spec MAIN-CI-002 MAIN-CI-006
   it "retains one episode across duplicate failures and clears only complete current main success" do
     reconcile
@@ -48,6 +60,21 @@ RSpec.describe MainCi::Reconcile do
     reconcile
     expect(state.reload).not_to be_blocked
     expect(state.verified_sha).to eq(sha)
+  end
+
+  # @spec MAIN-CI-002 MAIN-CI-003 MAIN-CI-006
+  it "starts a later episode without stale failure examples or retry claims" do
+    state, old_episode, prior = resolve_failed_episode
+    expect(state.reload.evidence.fetch("resolved_episodes").last).to include("episode_key" => old_episode, "evidence" => hash_including(prior))
+    expect(Audit::RecordEvent).to have_received(:call).with(action: "main_ci.transition", subject: project,
+      metadata: hash_including(to: "healthy", episode: old_episode))
+    allow(client).to receive(:full_verification_runs).and_return([ run.merge(run_attempt: 3) ])
+    context = Struct.new(:checks, :output).new([ {} ], "rspec spec/new_spec.rb:7")
+    allow(Ci::FailureContext).to receive(:call).and_return(context)
+    state = reconcile
+    expect(state.episode_key).not_to eq(old_episode)
+    expect(state.evidence.fetch("failing_examples")).to eq([ "spec/new_spec.rb:7" ])
+    expect(state.evidence).not_to include("retried_run_ids", "retried_run_attempts", "rerun_requested_at")
   end
 
   # @spec MAIN-CI-006

@@ -28,6 +28,11 @@ cannot clear recovery.
 A confirmed main failure records bounded redacted logs, job identifiers and
 failing RSpec locations before repair dispatch or infrastructure retry. Known
 infrastructure failures receive at most one failed-jobs rerun per failed run.
+When complete current-main verification resolves an episode, retain its redacted
+evidence in a ten-episode history and clear active failure examples and retry
+claims. A later episode must not inherit those claims, including when GitHub
+reuses a workflow run ID for a newer attempt. The healthy transition retains the
+resolved episode identifier in its audit event.
 Other failures enter the existing isolated create-PR agent flow, with a bounded
 attempt count and existing budget, trust, project activation and runner admission.
 The repair prompt includes the verified baseline, failure episode, actual

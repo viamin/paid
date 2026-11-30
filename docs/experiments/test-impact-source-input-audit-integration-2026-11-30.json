@@ -7,7 +7,7 @@
     "spec/support",
     "spec/factories"
   ],
-  "source_input_digest": "7c2c4263d6f582c103628335c2460ba7ab59ef1a6d82fb05120b99215436aea7",
+  "source_input_digest": "1a3d4bea9f061034543badc397dcb308168b68c9df3f27bfcb0389e5e5fe1482",
   "digest_encoding": "sorted tracked path + NUL + lowercase content SHA256 + NUL",
   "spec_candidates": 236,
   "production_candidates": 199,
@@ -56,6 +56,11 @@
       "path": "spec/config/ci_workflow_file_spec.rb",
       "sha256": "a00a27a39781d0d864a6c1c3194244336295b5d5e2eb9f9c8fbc63f84d0b20f2",
       "classification": "Existing always-run configuration group."
+    },
+    {
+      "path": "spec/config/rspec_impact_workflow_spec.rb",
+      "classification": "Existing always-run configuration group; parses workflow files and evaluates publisher guards.",
+      "sha256": "ce27a0dd8deadc8ce34c9621c3568d5ec1f7306a9c81cc2870c3c8c79228db4c"
     },
     {
       "path": "spec/paid/rspec_coverage_shards_spec.rb",
