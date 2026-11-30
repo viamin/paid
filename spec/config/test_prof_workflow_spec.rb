@@ -31,6 +31,15 @@ RSpec.describe "Manual test profiling workflow", :no_db do
     expect(workflow.fetch("jobs").fetch("profile").fetch("env").fetch("DB_USERNAME")).to eq("paid_runtime")
   end
 
+  # @spec TEST-SUITE-043
+  it "creates and verifies a role that cannot bypass tenant isolation" do
+    steps = workflow.fetch("jobs").fetch("profile").fetch("steps")
+    role = steps.find { |step| step["name"] == "Create restricted test role" }
+
+    expect(role.fetch("env")).to include("PGPASSWORD" => "postgres")
+    expect(role.fetch("run")).to include("NOSUPERUSER NOBYPASSRLS", "-U paid_runtime -d postgres -c 'SELECT 1'")
+  end
+
   # @spec TEST-SUITE-045
   it "keeps build scratch outside the collected checkout" do
     job = workflow.fetch("jobs").fetch("profile")
