@@ -9,25 +9,19 @@ class RemoveRedundantProjectsAccountIdIndex < ActiveRecord::Migration[8.1]
   COVERING_LEADING_COLUMN = "account_id"
 
   def up
-    return unless index_present?(UNNEEDED_INDEX_NAME)
+    return unless index_exists?(:projects, name: UNNEEDED_INDEX_NAME)
 
     ensure_covering_index!
     remove_index :projects, name: UNNEEDED_INDEX_NAME, algorithm: :concurrently
   end
 
   def down
-    return if index_present?(UNNEEDED_INDEX_NAME)
+    return if index_exists?(:projects, name: UNNEEDED_INDEX_NAME)
 
     add_index :projects, :account_id, name: UNNEEDED_INDEX_NAME, algorithm: :concurrently
   end
 
   private
-
-  # Catalog reads stay accurate regardless of Rails schema-cache staleness from
-  # index DDL earlier in the same process.
-  def index_present?(name)
-    connection.select_value("SELECT to_regclass(#{connection.quote(name)}) IS NOT NULL")
-  end
 
   def ensure_covering_index!
     covering = connection.select_one(<<~SQL.squish)
