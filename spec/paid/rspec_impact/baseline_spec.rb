@@ -169,6 +169,85 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(plan.fetch("planning_seconds")).to be >= 0
   end
 
+  context "when selective policy has reviewed acceptance" do
+    let(:policy) do
+      super().then do |shadow|
+        Paid::RspecImpact::Policy.new(shadow.data.merge("mode" => "selective", "source_inspection_audit_complete" => true,
+          "selective_acceptance" => { "decision" => "go", "shadow_revision" => "a" * 40, "recovery_revision" => "b" * 40 }))
+      end
+    end
+
+    before do
+      allow(ENV).to receive(:[]).with("PAID_TIA_SELECTIVE_ENABLED").and_return("true")
+    end
+
+    def selective_candidate
+      api = published_client
+      git("checkout", "-qb", "candidate")
+      write("app/a.rb", "# changed source\n")
+      git("add", "--", "app/a.rb")
+      git("commit", "-qm", "source change")
+      head = git("rev-parse", "HEAD")
+      git("checkout", "-q", "main")
+      git("merge", "--no-ff", "-qm", "tested integration", "candidate")
+      base = sha
+      api.define_singleton_method(:pull_request) { |_number| { "head" => { "sha" => head }, "base" => { "sha" => base } } }
+      context = { "event_name" => "pull_request", "pr_number" => "1", "pr_head_sha" => head, "base_sha" => base,
+        "run_id" => "51", "attempt" => "1" }
+      [ api, context ]
+    end
+
+    # @spec TEST-SUITE-047
+    it "authorizes only the exact tested merge and current PR identity" do
+      api, context = selective_candidate
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
+
+      expect(plan).to include("status" => "selected", "full_verification_required" => false, "rollout_blockers" => [])
+      expect(plan.fetch("spec_files")).to eq(%w[spec/a_spec.rb spec/config/structure_spec.rb])
+    end
+
+    # @spec TEST-SUITE-047
+    it "retains full execution when the PR base changes after planning inputs were captured" do
+      api, context = selective_candidate
+      api.define_singleton_method(:pull_request) do |_number|
+        { "head" => { "sha" => context.fetch("pr_head_sha") }, "base" => { "sha" => "f" * 40 } }
+      end
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "full_verification_required" => true)
+      expect(plan.fetch("reasons")).to include("candidate_context_mismatch")
+    end
+
+    # @spec TEST-SUITE-047 TEST-SUITE-048
+    it "retains full execution without the separate repository opt-in" do
+      api, context = selective_candidate
+      allow(ENV).to receive(:[]).with("PAID_TIA_SELECTIVE_ENABLED").and_return(nil)
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "full_verification_required" => true)
+      expect(plan.fetch("reasons")).to include("selective_disabled")
+    end
+
+    # @spec TEST-SUITE-047
+    it "rejects a PR head that was not tested as the expected integration commit" do
+      api, context = selective_candidate
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: context.fetch("pr_head_sha"), context:).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "full_verification_required" => true)
+      expect(plan.fetch("reasons")).to include("candidate_context_mismatch")
+    end
+
+    # @spec TEST-SUITE-047 TEST-SUITE-048
+    it "does not retain authorization when reusing a planner after the kill switch changes" do
+      api, context = selective_candidate
+      planner = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:)
+      expect(planner.call.fetch("full_verification_required")).to be(false)
+      allow(ENV).to receive(:[]).with("PAID_TIA_DISABLED").and_return("true")
+
+      expect(planner.call).to include("status" => "fallback", "full_verification_required" => true)
+    end
+  end
+
   # @spec TEST-SUITE-035
   it "records full fallback for shared setup even when Ruby coverage has a narrower raw proposal" do
     api = published_client

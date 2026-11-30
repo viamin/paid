@@ -90,7 +90,7 @@ module Paid
 
       def initialize(data)
         @data = data
-        RspecImpact.check(data.is_a?(Hash) && %w[shadow disabled].include?(data["mode"]), "invalid_policy")
+        RspecImpact.check(data.is_a?(Hash) && %w[shadow selective disabled].include?(data["mode"]), "invalid_policy")
         age = data["max_age_seconds"]
         workflows = data["required_workflows"]
         RspecImpact.check(age.is_a?(Integer) && age.between?(1, 604_800), "invalid_policy")
@@ -100,9 +100,11 @@ module Paid
         RspecImpact.check(workflows.fetch(".github/workflows/ci.yml", []).include?("test") &&
           workflows.fetch(".github/workflows/system_tests.yml", []).include?("system"), "invalid_policy")
         RspecImpact.check(data["always_run"].is_a?(Array) && data["always_run"].all? { |path| path.is_a?(String) && path.start_with?("spec/") && !path.include?("..") }, "invalid_policy")
+        RspecImpact.check(selective_acceptance?, "invalid_policy") if selective?
       end
 
-      def enabled? = data.fetch("mode") == "shadow"
+      def enabled? = data.fetch("mode") != "disabled"
+      def selective? = data.fetch("mode") == "selective"
       def full_verification_required? = true
       def age = data.fetch("max_age_seconds")
       def workflows = data.fetch("required_workflows")
@@ -116,6 +118,16 @@ module Paid
 
       def always_run(scope)
         scope.select { |path| data.fetch("always_run").any? { |pattern| File.fnmatch?(pattern, path, File::FNM_PATHNAME) } }
+      end
+
+      private
+
+      def selective_acceptance?
+        acceptance = data["selective_acceptance"]
+        data["source_inspection_audit_complete"] == true && acceptance.is_a?(Hash) && acceptance["decision"] == "go" &&
+          %w[shadow_revision recovery_revision].all? do |key|
+            acceptance[key].is_a?(String) && acceptance[key].match?(/\A[0-9a-f]{40}\z/)
+          end
       end
     end
   end

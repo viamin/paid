@@ -23,4 +23,18 @@ RSpec.describe Paid::RspecImpact::Policy, :no_db do
     scope = contracts.select { |path| File.file?(File.join(root, path)) }
     expect(policy.always_run(scope)).to match_array(contracts)
   end
+
+  # @spec TEST-SUITE-047
+  it "accepts selective policy only with reviewed go and recovery evidence" do
+    accepted = policy.data.merge("mode" => "selective", "source_inspection_audit_complete" => true,
+      "selective_acceptance" => { "decision" => "go", "shadow_revision" => "a" * 40, "recovery_revision" => "b" * 40 })
+
+    expect(described_class.new(accepted)).to be_selective
+    expect(policy).not_to be_selective
+    [ accepted.merge("source_inspection_audit_complete" => false),
+      accepted.merge("selective_acceptance" => { "decision" => "no-go" }),
+      accepted.merge("selective_acceptance" => accepted.fetch("selective_acceptance").merge("recovery_revision" => "unknown")) ].each do |settings|
+      expect { described_class.new(settings) }.to raise_error(Paid::RspecImpact::Unavailable, "invalid_policy")
+    end
+  end
 end

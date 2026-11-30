@@ -409,6 +409,39 @@ An owner kill switch disables prediction/collection without changing those
 requirements. Draft/ready CI policy, human holds, review requirements, merge
 permissions and infrastructure spend remain governed by their existing owners.
 
+### Selective PR execution
+
+Selective execution requires an explicit go decision and recovery-rehearsal
+reference in the reviewed default-branch policy, a completed source-input
+audit, and the separate `PAID_TIA_SELECTIVE_ENABLED` repository opt-in. Missing
+or invalid acceptance data retains full execution. The kill switch immediately
+restores full verification. Main pushes always run the full suite and coverage
+gate; selected PR evidence cannot publish a baseline.
+
+Compute one immutable plan in the existing MCP inventory preflight and share it
+with all five normal shards and dropped-shard recovery. Bind it to the workflow
+run and attempt, tested merge commit, PR head and base, policy and baseline.
+Revalidate PR and default-branch identity in the final gate. Advancing or
+unverified main, mismatched inputs and unavailable proof require full fallback
+before execution, or fail the final gate if already selected.
+
+The shard runner intersects the authorized file selection with its normal
+partition without truncation. A valid empty partition records an explicit
+zero-work receipt instead of invoking RSpec with no file arguments. The stable
+`test` check requires all five current receipts and reporter results; skipped,
+missing, duplicate, cancelled or stale legs cannot satisfy it. Selected PR
+coverage is reported as selected scope and cannot satisfy the full-main 80%
+coverage gate. System and query contracts remain mandatory.
+
+The final verification step names its scope in the existing job metadata. Paid
+reads that step in the current CI attempt when authorizing a merge and rejects
+missing, conflicting or incomplete scope for selective execution,
+and requires enabled, available, healthy main recovery for selected results.
+This uses GitHub evidence and the existing main-recovery merge gate rather than
+making CI call the operating devcontainer. The stable required check retains
+its existing name, and planning uses an existing runner rather than another
+job.
+
 ### Decisions and alternatives
 
 | Decision | Chosen | Alternatives considered | Rationale |

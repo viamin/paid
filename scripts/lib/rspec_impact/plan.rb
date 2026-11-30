@@ -40,8 +40,14 @@ module Paid
           ruby_reason = RubyInputs.fallback_reason(root: @root, revisions: [ @baseline_sha, @candidate ], paths: prediction.fetch(:changed_paths))
           return fallback(ruby_reason, @raw) if ruby_reason
 
+          if @policy.selective?
+            return fallback("selective_disabled", @raw) unless ENV["PAID_TIA_SELECTIVE_ENABLED"] == "true"
+            return fallback("candidate_context_mismatch", @raw) unless selective_context?(branch)
+          end
+
           @raw.merge("spec_files" => (prediction.fetch(:spec_files) + @policy.always_run(@scope)).uniq.sort,
-            "scope" => @scope, "manifest" => manifest, "raw_prediction" => @raw)
+            "scope" => @scope, "manifest" => manifest, "raw_prediction" => @raw,
+            "execution_scope" => @policy.selective? ? "selected" : "full")
         end
         result
       rescue StandardError => error
@@ -52,9 +58,10 @@ module Paid
           if result
             result["planning_seconds"] = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
             result["context"] = @context.merge("candidate_sha" => @candidate, "policy_sha" => @policy_sha)
-            result["full_verification_required"] = true
+            selected = result["execution_scope"] == "selected"
+            result["full_verification_required"] = !selected
             result["selection_fraction"] = @scope.to_a.empty? ? 1.0 : result.fetch("spec_files").size.fdiv(@scope.size)
-            result["rollout_blockers"] = [ "shadow_only", "main_recovery_acceptance_required" ]
+            result["rollout_blockers"] = selected ? [] : [ "shadow_only", "main_recovery_acceptance_required" ]
             result["rollout_blockers"] << "source_inspection_audit_incomplete" unless @policy&.data&.fetch("source_inspection_audit_complete", false)
           end
         end
@@ -62,9 +69,22 @@ module Paid
 
       private
 
+      def selective_context?(branch)
+        return false unless @context["event_name"] == "pull_request"
+        return false unless %w[pr_number run_id attempt].all? { |key| @context[key].is_a?(String) && @context[key].match?(/\A[1-9][0-9]{0,19}\z/) }
+        return false unless @context["base_sha"] == @policy_sha && @baseline_sha == @policy_sha && @client.head(branch) == @policy_sha
+
+        head = @context["pr_head_sha"]
+        return false unless head.is_a?(String) && head.match?(/\A[0-9a-f]{40}\z/)
+        return false unless RspecImpact.git(@root, "show", "-s", "--format=%P", @candidate).split == [ @policy_sha, head ]
+
+        pull_request = @client.pull_request(@context.fetch("pr_number"))
+        pull_request.dig("head", "sha") == head && pull_request.dig("base", "sha") == @policy_sha
+      end
+
       def fallback(reason, raw = @raw)
         @last_fallback = { "status" => "fallback", "reasons" => [ reason ], "spec_files" => @scope || [],
-          "scope" => @scope || [], "baseline_sha" => @baseline_sha, "raw_prediction" => raw }
+          "scope" => @scope || [], "baseline_sha" => @baseline_sha, "raw_prediction" => raw, "execution_scope" => "full" }
       end
 
       def ensure_commit(sha)
