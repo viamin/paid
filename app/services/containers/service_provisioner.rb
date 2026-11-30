@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "docker-api"
+require "securerandom"
 require "uri"
 
 module Containers
@@ -408,7 +409,7 @@ module Containers
 
           attributes = source.attributes.slice("image", "port", "env")
           runtime = source.host_runtimes.find_or_create_by!(runtime_host: host, account_id: source.account_id) do |entry|
-            entry.assign_attributes(attributes.merge("name" => "#{source.name} [#{host}]"))
+            entry.assign_attributes(attributes.merge("name" => "paid-runtime-#{SecureRandom.uuid}"))
           end
           unless runtime.attributes.slice(*attributes.keys) == attributes
             raise Error, "Service #{source.name} on #{host} has different configuration; drain and recreate its runtime"

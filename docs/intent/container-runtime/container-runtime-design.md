@@ -188,7 +188,8 @@ selected run. Paid creates a host-scoped runtime record from the configured
 service instead, retaining the source service and its consumers. Runtime
 identity (`source_service_container_id`, `runtime_host`) survives stop/start;
 `container_host` continues to record current Docker ownership. Runs reference
-the actual runtime IDs for database isolation and cleanup. Declarations and
+the actual runtime IDs for database isolation and cleanup. Runtime records use
+opaque internal names, independent of configured service names. Declarations and
 environment keys retain the configured service name. Configuration changes
 require draining and recreating a differing runtime, rather than silently
 replacing its stateful container.
