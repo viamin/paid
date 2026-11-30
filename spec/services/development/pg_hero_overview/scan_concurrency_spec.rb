@@ -68,6 +68,17 @@ RSpec.describe Development::PgHeroOverview::Scan do
     end.to raise_error(PgHeroScanInterrupted)
   end
 
+  # @spec RAILS-CONTROL-PLANE-042
+  it "commits observation progress before a later scan interruption" do
+    collector = lambda do
+      lock_model.where(id: project.id).update_all(name: "observed")
+      raise PgHeroScanInterrupted
+    end
+
+    expect { scanner(project, collector).call }.to raise_error(PgHeroScanInterrupted)
+    expect(lock_model.find(project.id).name).to eq("observed")
+  end
+
   # @spec RAILS-CONTROL-PLANE-039
   it "retains the dirty-record guard without discarding caller changes" do
     project.name = "pending"
