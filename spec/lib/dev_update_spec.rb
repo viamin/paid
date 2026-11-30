@@ -562,7 +562,6 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       expect(calls.count("overmind quit")).to eq(1)
       expect(calls.count("dev")).to eq(1)
       expect(calls.count("setup --skip-server")).to eq(1)
-      expect(File).to exist(File.join(dir, "worker-admission-barriers-held-at-stop"))
 
       updater_log = read_updater_log(dir)
       expect(updater_log).to include("Worker adoption verified: poll and agent workers report revision post-pull-sha.")
@@ -574,33 +573,59 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-004
-  it "defers a full update before stopping the supervisor while a worker owns an activity" do
+  it "defers before stop when Temporal worker readiness is present" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       stdout, stderr, status = run_lightweight_with_pull(dir,
         pull_diff_files: %w[app/services/llm/request.rb],
         changed_files: "app/services/llm/request.rb",
         start_overmind_running: true,
         with_stale_socket: true,
-        worker_active_activities: 1)
+        create_worker_readiness: true)
+
+      expect(status.success?).to be(false), -> { "expected failure but got success\nstdout: #{stdout}\nstderr: #{stderr}" }
+      expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).to eq([ "git pull" ])
+      expect(read_updater_log(dir)).to include("fixed SDK suppliers provide no task-reservation admission fence")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-004
+  it "defers before stop when readiness is missing and Overmind reports a Temporal worker" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      stdout, stderr, status = run_lightweight_with_pull(dir,
+        pull_diff_files: %w[app/services/llm/request.rb],
+        changed_files: "app/services/llm/request.rb",
+        start_overmind_running: true,
+        with_stale_socket: true,
+        create_worker_readiness: false,
+        overmind_temporal_worker: true)
 
       expect(status.success?).to be(false), -> { "expected failure but got success\nstdout: #{stdout}\nstderr: #{stderr}" }
       expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).to eq([ "git pull" ])
 
       updater_log = read_updater_log(dir)
-      expect(updater_log).to include("Worker drain did not complete; deferring worker adoption without stopping Overmind.")
+      expect(updater_log).to include("no safe no-worker supervisor state was verified")
       expect(updater_log).not_to include("Full restart update complete.")
     end
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-004
-  it "closes admission on an idle role while the other role drains" do
+  it "defers before stop when readiness is missing and an orphaned tmux session hosts a Temporal worker" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
-      status, poll_admitted, stderr = run_cross_role_arrival(dir)
+      script_path = prepare_script_fixture(dir,
+        tmux: :temporal_worker,
+        create_worker_readiness: false)
+      create_overmind_tmux_socket(dir)
+      env = poll_env.merge(
+        "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
+        "DEV_SUPERVISOR_TMUX_SOCKET_DIR" => File.join(dir, "tmux")
+      )
 
-      expect(status.success?).to be(true), stderr
-      expect(poll_admitted).to be(false)
-      expect(File).to exist(File.join(dir, "worker-admission-barriers-held-at-stop"))
-      expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).to include("overmind quit")
+      _stdout, stderr, status = Open3.capture3(env, script_path, "--full", chdir: dir)
+
+      expect(status.success?).to be(false), stderr
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).not_to include("tmux kill-session paid")
+      expect(read_updater_log(dir)).to include("no safe no-worker supervisor state was verified")
     end
   end
 
@@ -1150,54 +1175,6 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     Open3.capture3(env, script_path, "--lightweight", chdir: dir)
   end
 
-  def run_cross_role_arrival(dir)
-    script_path = prepare_script_fixture(dir,
-      pull_diff_files: %w[app/services/llm/request.rb],
-      start_overmind_running: true)
-    create_stale_socket(dir)
-    agent_readiness = worker_readiness_path("agent")
-    agent_payload = JSON.parse(File.read(agent_readiness)).merge("active_activities" => 1)
-    File.write(agent_readiness, agent_payload.to_json)
-
-    File.open("#{agent_readiness}.admission.lock", File::RDWR | File::CREAT, 0o644) do |agent_lock|
-      agent_lock.flock(File::LOCK_SH)
-      run_update_during_agent_activity(dir, script_path, agent_readiness, agent_payload, agent_lock)
-    end
-  end
-
-  def run_update_during_agent_activity(dir, script_path, agent_readiness, agent_payload, agent_lock)
-    env = trigger_context_env(dir,
-      "DEV_UPDATE_TRIGGER_MODE" => "lightweight",
-      "DEV_UPDATE_CHANGED_FILES" => "app/services/llm/request.rb")
-    Open3.popen3(env, script_path, "--lightweight", chdir: dir) do |stdin, stdout, stderr, wait_thread|
-      stdin.close
-      stdout_reader = Thread.new { stdout.read }
-      stderr_reader = Thread.new { stderr.read }
-      wait_for_poll_admission_to_close(dir)
-      poll_admitted = poll_arrival_admitted?
-      File.write(agent_readiness, agent_payload.merge("active_activities" => 0).to_json)
-      agent_lock.flock(File::LOCK_UN)
-      [ wait_thread.value, poll_admitted, stderr_reader.value ]
-    ensure
-      Process.kill("TERM", wait_thread.pid) if wait_thread&.alive?
-      stdout_reader&.join
-      stderr_reader&.join
-    end
-  end
-
-  def wait_for_poll_admission_to_close(dir)
-    Timeout.timeout(5) do
-      Thread.pass until File.exist?(File.join(dir, "log", "dev-update", "dev-update.log")) &&
-        read_updater_log(dir).include?("Worker (poll) activity admission is closed")
-    end
-  end
-
-  def poll_arrival_admitted?
-    File.open("#{worker_readiness_path('poll')}.admission.lock", File::RDWR | File::CREAT, 0o644) do |lock|
-      lock.flock(File::LOCK_SH | File::LOCK_NB) != false
-    end
-  end
-
   def expect_calls(dir, expected)
     expect(File.read(File.join(dir, "calls.log")).lines.map(&:chomp)).to eq(expected)
   end
@@ -1309,7 +1286,9 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     tmux: nil,
     worker_readiness_revision: nil,
     unknown_checkout_head: false,
-    worker_active_activities: 0
+    worker_active_activities: 0,
+    create_worker_readiness: false,
+    overmind_temporal_worker: false
   )
     FileUtils.mkdir_p(File.join(dir, "bin"))
     FileUtils.mkdir_p(File.join(dir, "bin", "lib"))
@@ -1317,7 +1296,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     FileUtils.mkdir_p(File.join(dir, "stubbin"))
 
     FileUtils.touch(File.join(dir, "overmind-running")) if start_overmind_running
-    if start_overmind_running
+    if start_overmind_running && create_worker_readiness
       %w[poll agent].each do |mode|
         File.write(
           worker_readiness_path(mode),
@@ -1542,19 +1521,10 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
             fi
             echo "PROCESS   PID       STATUS"
             echo "web       12345     running"
+            #{'echo "worker_poll 12346 running"' if overmind_temporal_worker}
             exit 0
             ;;
           quit)
-            barriers_held=1
-            for mode in poll agent; do
-              lock="${TMPDIR:-/tmp}/paid-worker-ready-temporal_worker-${mode}.admission.lock"
-              exec 8<>"$lock"
-              flock -n 8 && barriers_held=0
-              exec 8>&-
-            done
-            if [ "$barriers_held" -eq 1 ]; then
-              touch "#{dir}/worker-admission-barriers-held-at-stop"
-            fi
             printf 'overmind quit\\n' >> "#{dir}/calls.log"
             touch "#{dir}/overmind-quit-ran"
             rm -f "#{dir}/overmind-running"
@@ -1598,7 +1568,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
                 fi
                 path="$PWD"
                 ;;
-              same_workspace|stop_fails) path="$PWD" ;;
+              same_workspace|stop_fails|temporal_worker) path="$PWD" ;;
               inspection_fails)
                 echo "error connecting to $socket (Permission denied)" >&2
                 exit 1
@@ -1606,7 +1576,9 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
               other_worktree) path="/other/worktree" ;;
               *) exit 1 ;;
             esac
-            if [[ "$format" == *session_name* ]]; then
+            if [[ "$format" == *window_name* ]]; then
+              printf '%s|%s\\n' "$path" "#{tmux == :temporal_worker ? 'worker_poll' : 'web'}"
+            elif [[ "$format" == *session_name* ]]; then
               printf 'paid|%s\\n' "$path"
             else
               printf '%s\\n' "$path"

@@ -115,25 +115,21 @@ the resolved mode to `TEMPORAL_WORKER_MODE`. CLI-only role launches therefore
 use the same distinct readiness files as environment-configured launches;
 conflicting modes fail before application initialization.
 
-## Active-Work Drain Before Restart
+## Active-Work Safety Before Restart
 
-Before a full update asks Overmind to stop, each Temporal activity holds shared
-ownership of a per-worker admission barrier for its full execution. The updater
-acquires the corresponding barriers exclusively and retains both through the
-stop request. Acquiring a role's barrier waits for its existing activities and
-then closes admission for that role, so work cannot arrive on the first role
-while the updater waits for the second. Workers continue to publish safe active
-counts alongside immutable boot identity for observability; neither the barrier
-nor metadata contains activity input, process arguments, environment, or
-credentials.
+The fixed SDK slot suppliers do not expose a reservation-level admission fence.
+Activity-body counts remain observability only because the SDK can reserve a
+task before Ruby enters the activity body. The updater therefore defers while
+either readiness marker identifies a running Temporal worker instead of using
+an idle count to authorize a stop.
 
-The wait has a bounded poll budget. If either ready worker remains active or
-its count cannot be read within that budget, the update fails before stopping
-Overmind and records that adoption was deferred. It does not turn the failed
-update into a restart, cancel an owner, reset an audit, enlarge any activity or
-shutdown timeout, or alter the existing control queues. A later authorized
-normal full update can retry after the owners have reached their normal
-terminal or handoff state.
+Missing readiness metadata is not evidence that no worker is running. Before
+proceeding, the updater verifies that Overmind reports no Temporal worker and
+that no same-workspace orphaned tmux session which the stop path would terminate
+hosts a `worker_poll` or `worker_agent` window. Failed or malformed supervisor
+inspection is unknown and defers. This rollback intentionally provides no
+admission-fence guarantee; source issues #5326, #5293, and #5552 retain that
+follow-up work.
 
 ## Decisions & Alternatives
 
@@ -147,7 +143,7 @@ terminal or handoff state.
 | Restart mechanism | Existing graceful Overmind stop/start path unchanged | Force-kill active workers, widen shutdown timeouts, reset failed runs | Preserves workflow/activity ownership, replay compatibility, retained results, and bounded retry/budget policies. |
 | Recorder source boundary | Fixed role-specific readiness observations with typed public fields | Cross-container file reads, generic file readers, or process inspection | Preserves the existing safe readiness contract without making host filesystem/process access operator-controlled, and works across the independent role containers. |
 | Startup identity boundary | Snapshot before application loading and verify after worker construction | Capture only when readiness starts; reload application code after drift | A final-only snapshot can describe source newer than constants already loaded during boot; refusing the raced startup is deterministic and avoids unsafe generic reload behavior. |
-| Active work during update | Acquire and retain exclusive per-worker activity-admission barriers through the stop request, then use the existing graceful restart; fail before stop on a bounded acquisition timeout | Sequential idle snapshots; stop immediately; force a handoff; increase shutdown/activity deadlines | A retained barrier closes the arrival race between roles while existing shared owners drain. An immediate stop can end a live activity's heartbeat and consume its finite retry budget. |
+| Active work during update | Defer when readiness identifies a Temporal worker; when markers are absent, require supervisor and orphaned-tmux evidence that stop will terminate no Temporal worker | Activity-body locks or idle counts; stop immediately; force a handoff; increase shutdown/activity deadlines | Fixed SDK suppliers provide no reservation-level fence, and a task can be reserved before Ruby enters the activity body. Unknown worker presence cannot authorize stop. |
 
 ## References
 
