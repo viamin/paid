@@ -56,7 +56,7 @@ begin
       .publish(sha: sha, directory: destination, publisher: publisher)
     File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |file| file.puts("published=true") }
   when "report"
-    plans = Dir.glob("tmp/rspec-shards/**/rspec-impact-plan.json")
+    plans = ENV["RSPEC_IMPACT_PLAN"] ? [ ENV.fetch("RSPEC_IMPACT_PLAN") ] : Dir.glob("tmp/rspec-shards/**/rspec-impact-plan.json")
     plan = plans.one? ? Paid::RspecImpact.read_json(plans.first) : { "status" => "fallback", "reasons" => [ "plan_unavailable" ], "spec_files" => [], "scope" => [] }
     reports = Dir.glob("tmp/rspec-shards/**/rspec-shard-*.json").map { |path| Paid::RspecImpact.read_json(path) }
     result = Paid::RspecImpact.report(plan, reports)
@@ -97,5 +97,14 @@ rescue StandardError => error
     Paid::RspecImpact.write_json(destination, { "status" => "fallback", "reasons" => [ reason ],
       "failure_evidence" => "unknown", "full_verification_required" => true,
       "elapsed_seconds" => Process.clock_gettime(Process::CLOCK_MONOTONIC) - started })
+  end
+end
+
+if command == "plan" && ENV["GITHUB_OUTPUT"]
+  plan = Paid::RspecImpact.read_json(destination)
+  scope = plan["execution_scope"] == "selected" ? "selected" : "full"
+  File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |file|
+    file.puts("impact_scope=#{scope}")
+    file.puts("plan_sha256=#{Digest::SHA256.file(destination).hexdigest}")
   end
 end

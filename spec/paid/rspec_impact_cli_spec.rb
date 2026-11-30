@@ -79,6 +79,17 @@ RSpec.describe Paid::RspecImpact, :no_db do
     output.lines.map(&:chomp)
   end
 
+  # @spec TEST-SUITE-048
+  it "exports a full fallback and the exact plan digest when prediction is unavailable" do
+    destination = File.join(root, "tmp/unavailable-plan.json")
+    output_path = File.join(root, "tmp/outputs")
+    env = { "GITHUB_REPOSITORY" => nil, "GH_TOKEN" => nil, "GITHUB_OUTPUT" => output_path }
+    _output, error, status = Open3.capture3(env, RbConfig.ruby, File.join(root, "bin/rspec-impact"), "plan", destination, chdir: root)
+    expect(status.success?).to be(true), error
+    expect(File.read(output_path).lines.map(&:chomp)).to include("impact_scope=full",
+      "plan_sha256=#{Digest::SHA256.file(destination).hexdigest}")
+  end
+
   # @spec TEST-SUITE-047
   it "lists the selected files rather than the complete partition" do
     expect(run_shard).to eq([ scope.first ])

@@ -1,0 +1,38 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "psych"
+require_relative "../../scripts/lib/rspec_impact"
+
+RSpec.describe Paid::RspecImpact, :no_db do
+  let(:jobs) { Psych.safe_load_file(File.expand_path("../../.github/workflows/ci.yml", __dir__), aliases: true).fetch("jobs") }
+
+  # @spec TEST-SUITE-047 TEST-SUITE-048
+  it "computes one preflight plan for normal and recovered shards" do
+    preflight = jobs.fetch("mcp-write-tool-inventory")
+    plans = jobs.values.flat_map { |job| job.fetch("steps", []) }
+      .select { |step| step.fetch("run", "").include?("bin/rspec-impact plan ") }
+    expect(plans.size).to eq(1)
+    expect(preflight.fetch("steps")).to include(plans.first)
+    expect(preflight.fetch("outputs").keys).to include("impact_scope", "plan_sha256")
+    %w[test-shards shard-recovery].each do |name|
+      job = jobs.fetch(name)
+      expect(Array(job.fetch("needs"))).to include("mcp-write-tool-inventory")
+      expect(job.fetch("env")).to include("RSPEC_IMPACT_RECORD_EXECUTION" => "true",
+        "RSPEC_IMPACT_PLAN_SHA256" => "${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}")
+      expect(job.fetch("steps").any? { |step| step.dig("with", "name") == "rspec-impact-plan" }).to be(true)
+    end
+  end
+
+  # @spec TEST-SUITE-048
+  it "requires finalized execution evidence before the stable check can report its scope" do
+    job = jobs.fetch("test")
+    gate = job.fetch("steps").find { |step| step["id"] == "shard_success" }
+    verifier = job.fetch("steps").find { |step| step["id"] == "execution" }
+    expect(gate).not_to be_nil
+    expect(verifier).not_to be_nil
+    expect(verifier.fetch("run")).to include("bin/rspec-impact verify-execution")
+    expect(verifier.fetch("env")).to include("RSPEC_IMPACT_PROCESS_SUCCESS" => "${{ steps.shard_success.outcome == 'success' && 'true' || 'false' }}")
+    expect(job.fetch("steps").index(verifier)).to be > job.fetch("steps").index(gate)
+  end
+end
