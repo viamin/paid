@@ -7,6 +7,21 @@ require_relative "../../scripts/lib/rspec_impact"
 RSpec.describe Paid::RspecImpact, :no_db do
   let(:jobs) { Psych.safe_load_file(File.expand_path("../../.github/workflows/ci.yml", __dir__), aliases: true).fetch("jobs") }
 
+  def duplicate_mapping_keys(node)
+    own = if node.is_a?(Psych::Nodes::Mapping)
+      node.children.each_slice(2).map { |key, _value| key.value }.tally.filter_map { |key, count| key if count > 1 }
+    else
+      []
+    end
+    own + Array(node.children).flat_map { |child| duplicate_mapping_keys(child) }
+  end
+
+  # @spec TEST-SUITE-048
+  it "has no duplicate CI mapping keys" do
+    tree = Psych.parse_file(File.expand_path("../../.github/workflows/ci.yml", __dir__))
+    expect(duplicate_mapping_keys(tree)).to be_empty
+  end
+
   # @spec TEST-SUITE-047 TEST-SUITE-048
   it "computes one preflight plan for normal and recovered shards" do
     preflight = jobs.fetch("mcp-write-tool-inventory")
@@ -21,6 +36,8 @@ RSpec.describe Paid::RspecImpact, :no_db do
       expect(job.fetch("env")).to include("RSPEC_IMPACT_RECORD_EXECUTION" => "true",
         "RSPEC_IMPACT_PLAN_SHA256" => "${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}")
       expect(job.fetch("steps").any? { |step| step.dig("with", "name") == "rspec-impact-plan" }).to be(true)
+      checkout = job.fetch("steps").find { |step| step.fetch("uses", "").start_with?("actions/checkout@") }
+      expect(checkout.dig("with", "fetch-depth")).to eq(0)
     end
   end
 
@@ -40,5 +57,7 @@ RSpec.describe Paid::RspecImpact, :no_db do
     expect(verifier.fetch("run")).to include("bin/rspec-impact verify-execution")
     expect(verifier.fetch("env")).to include("RSPEC_IMPACT_PROCESS_SUCCESS" => "${{ steps.shard_success.outcome == 'success' && 'true' || 'false' }}")
     expect(job.fetch("steps").index(verifier)).to be > job.fetch("steps").index(gate)
+    marker = job.fetch("steps").find { |step| step.fetch("name", "").start_with?("Verified test scope ") }
+    expect(marker.fetch("name")).to include("${{ steps.execution.outputs.base_sha }}", "${{ steps.execution.outputs.integration_sha }}")
   end
 end

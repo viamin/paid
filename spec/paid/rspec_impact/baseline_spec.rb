@@ -232,7 +232,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     end
 
     # @spec TEST-SUITE-047
-    it "retains full execution when the PR base changes after planning inputs were captured" do
+    it "retains full execution when the PR target branch is unavailable" do
       api, context = selective_candidate
       api.define_singleton_method(:pull_request) do |_number|
         { "head" => { "sha" => context.fetch("pr_head_sha") }, "base" => { "sha" => "f" * 40 } }
@@ -241,6 +241,16 @@ RSpec.describe Paid::RspecImpact::Baseline do
 
       expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "full_verification_required" => true)
       expect(plan.fetch("reasons")).to include("candidate_context_mismatch")
+    end
+
+    # @spec TEST-SUITE-047 MAIN-CI-009
+    it "accepts a historical PR base SHA when the tested merge parent is current main" do
+      api, context = selective_candidate
+      api.define_singleton_method(:pull_request) do |_number|
+        { "head" => { "sha" => context.fetch("pr_head_sha") }, "base" => { "sha" => "f" * 40, "ref" => "main" } }
+      end
+      result = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
+      expect(result).to include("status" => "selected", "full_verification_required" => false)
     end
 
     # @spec TEST-SUITE-047

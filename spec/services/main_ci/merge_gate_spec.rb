@@ -116,6 +116,19 @@ RSpec.describe MainCi::MergeGate do
     end
 
     # @spec MAIN-CI-009
+    it "accepts historical PR base metadata while current default main matches the tested integration" do
+      refs[:base] = "f" * 40
+      expect(described_class.allowed?(project: project, number: 42, head_sha: head, client: client)).to be(true)
+    end
+
+    # @spec MAIN-CI-009
+    it "rejects a cached default-branch snapshot for a full fallback" do
+      marker[:name] = "Verified test scope full base #{base} integration #{'c' * 40}"
+      refs[:default_sha] = "d" * 40
+      expect(described_class.allowed?(project: project, number: 42, head_sha: head, client: client)).to be(false)
+    end
+
+    # @spec MAIN-CI-009
     it "rejects retargeting even when both branches have the same SHA" do
       refs[:base_ref] = "release"
       expect(described_class.allowed?(project: project, number: 42, head_sha: head, client: client)).to be(false)
@@ -304,6 +317,17 @@ RSpec.describe MainCi::MergeGate do
       event: "pull_request", head_sha: head, status: "completed", conclusion: "success" } ])
     expect(described_class.allowed?(project: project, number: 42, head_sha: head, client: client)).to be(true)
     expect(described_class.allowed?(project: project, number: 42, head_sha: "c" * 40, client: client)).to be(false)
+  end
+
+  # @spec MAIN-CI-005 MAIN-CI-009
+  it "rejects a recorded repair PR retargeted away from the current default branch" do
+    run = create(:agent_run, :completed, project: project, pull_request_number: 42, result_commit_sha: head)
+    state = MainCiState.create!(project: project, account: project.account, status: "repair_queued", repair_run: run, episode_key: SecureRandom.uuid)
+    run.update!(external_metadata: { "main_ci_episode" => state.episode_key })
+    allow(client).to receive_messages(default_branch_head: { branch: "main", sha: "a" * 40 },
+      pull_request_ci_context: { head: head, base: "a" * 40, base_ref: "release", default_branch: "main", default_sha: "a" * 40 },
+      full_verification_runs: [ { id: 1, run_attempt: 1, path: ".github/workflows/ci.yml", event: "pull_request", head_sha: head, status: "completed", conclusion: "success" } ])
+    expect(described_class.allowed?(project: project, number: 42, head_sha: head, client: client)).to be(false)
   end
 
   # @spec MAIN-CI-005

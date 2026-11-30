@@ -421,6 +421,9 @@ gate; selected PR evidence cannot publish a baseline.
 Compute one immutable plan in the existing MCP inventory preflight and share it
 with all five normal shards and dropped-shard recovery. Bind it to the workflow
 run and attempt, tested merge commit, PR head and base, policy and baseline.
+Read the tested base from the checked-out merge commit's first parent. PR event
+and API base SHAs can be historical; they do not establish the current branch
+tip. Keep target-branch identity and current default-branch tip checks.
 Revalidate PR and default-branch identity in the final gate. A compatible older
 verified baseline remains eligible: include every intervening main change in
 the cumulative delta. This does not establish that the current tip is healthy;

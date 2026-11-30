@@ -11,7 +11,7 @@ require_relative "../scripts/lib/rspec_impact/execution"
 root = File.expand_path("..", __dir__)
 count = Integer(ENV.fetch("RSPEC_SHARD_COUNT"))
 index = Integer(ENV.fetch("RSPEC_SHARD_INDEX"))
-context = Paid::RspecImpact.ci_context
+context = Paid::RspecImpact.ci_context(root: root)
 plan = nil
 if ENV["RSPEC_IMPACT_PLAN"] && ENV["PAID_TIA_SELECTIVE_ENABLED"] == "true" && !Paid::RspecImpact.disabled?
   begin

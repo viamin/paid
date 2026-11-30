@@ -6,11 +6,19 @@ module Paid
   module RspecImpact
     module_function
 
-    def ci_context(env = ENV)
-      { "event_name" => env["GITHUB_EVENT_NAME"], "candidate_sha" => env["GITHUB_SHA"],
+    def ci_context(env = ENV, root: nil)
+      context = { "event_name" => env["GITHUB_EVENT_NAME"], "candidate_sha" => env["GITHUB_SHA"],
         "pr_head_sha" => env["PR_HEAD_SHA"], "base_sha" => env["PR_BASE_SHA"], "base_ref" => env["PR_BASE_REF"],
         "policy_sha" => env["PR_BASE_SHA"], "run_id" => env["GITHUB_RUN_ID"],
         "attempt" => env["GITHUB_RUN_ATTEMPT"], "pr_number" => env["PR_NUMBER"] }
+      return context unless root && context["event_name"] == "pull_request"
+
+      candidate = context["candidate_sha"]
+      parents = candidate.is_a?(String) && candidate.match?(/\A[0-9a-f]{40}\z/) ? git(root, "show", "-s", "--format=%P", candidate).split : []
+      base = parents.first if parents.size == 2 && parents.last == context["pr_head_sha"]
+      context.merge("base_sha" => base, "policy_sha" => base)
+    rescue Unavailable
+      context.merge("base_sha" => nil, "policy_sha" => nil)
     end
 
     # @spec TEST-SUITE-047
@@ -23,8 +31,7 @@ module Paid
       return false unless context["base_ref"] == branch && client.head(branch) == context["base_sha"]
 
       pull_request = client.pull_request(context.fetch("pr_number"))
-      pull_request.dig("head", "sha") == context["pr_head_sha"] && pull_request.dig("base", "sha") == context["base_sha"] &&
-        pull_request.dig("base", "ref") == branch
+      pull_request.dig("head", "sha") == context["pr_head_sha"] && pull_request.dig("base", "ref") == branch
     end
 
     # Consumes the preflight plan after its artifact digest is verified.

@@ -14,7 +14,7 @@ RSpec.describe Paid::RspecImpact, :no_db do
   let(:scope) { %w[spec/a_spec.rb spec/b_spec.rb] }
   let(:context) do
     { "event_name" => "pull_request", "candidate_sha" => git("rev-parse", "HEAD"),
-      "pr_head_sha" => "b" * 40, "base_sha" => "c" * 40, "policy_sha" => "c" * 40, "base_ref" => "main",
+      "pr_head_sha" => git("rev-parse", "HEAD^2"), "base_sha" => git("rev-parse", "HEAD^1"), "policy_sha" => git("rev-parse", "HEAD^1"), "base_ref" => "main",
       "run_id" => "51", "attempt" => "1", "pr_number" => "2" }
   end
   let(:plan) do
@@ -60,6 +60,10 @@ RSpec.describe Paid::RspecImpact, :no_db do
     git("config", "commit.gpgsign", "false")
     git("add", "--", "bin", "scripts", "spec")
     git("commit", "-qm", "runner fixture")
+    git("checkout", "-qb", "candidate")
+    git("commit", "--allow-empty", "-qm", "candidate fixture")
+    git("checkout", "-q", "main")
+    git("merge", "--no-ff", "-qm", "tested merge fixture", "candidate")
   end
 
   def run_shard(value = plan, arguments: [ "--list" ], overrides: {}, count: 1, index: 0)
@@ -67,7 +71,8 @@ RSpec.describe Paid::RspecImpact, :no_db do
     path = File.join(root, "tmp/plan.json")
     write("tmp/plan.json", bytes)
     env = { "RSPEC_SHARD_COUNT" => count.to_s, "RSPEC_SHARD_INDEX" => index.to_s, "PAID_TIA_SELECTIVE_ENABLED" => "true",
-      "PAID_TIA_DISABLED" => nil, "RSPEC_IMPACT_DISABLED" => nil, "RSPEC_IMPACT_COLLECT" => nil,
+      "PAID_TIA_DISABLED" => nil, "RSPEC_IMPACT_DISABLED" => nil, "RSPEC_IMPACT_COLLECT" => nil, "RSPEC_IMPACT_RECORD_EXECUTION" => nil,
+      "RSPEC_IMPACT_EXECUTION_RECEIPT" => nil, "RSPEC_IMPACT_EXECUTION_ROOT" => nil,
       "RSPEC_IMPACT_PLAN" => path, "RSPEC_IMPACT_PLAN_SHA256" => Digest::SHA256.hexdigest(bytes),
       "GITHUB_EVENT_NAME" => context.fetch("event_name"), "GITHUB_SHA" => context.fetch("candidate_sha"),
       "PR_HEAD_SHA" => context.fetch("pr_head_sha"), "PR_BASE_SHA" => context.fetch("base_sha"),
@@ -93,6 +98,11 @@ RSpec.describe Paid::RspecImpact, :no_db do
   # @spec TEST-SUITE-047
   it "lists the selected files rather than the complete partition" do
     expect(run_shard).to eq([ scope.first ])
+  end
+
+  # @spec TEST-SUITE-047 MAIN-CI-009
+  it "uses the tested merge parent when the PR event base SHA is historical" do
+    expect(run_shard(overrides: { "PR_BASE_SHA" => "f" * 40 })).to eq([ scope.first ])
   end
 
   # @spec TEST-SUITE-047
@@ -152,14 +162,16 @@ RSpec.describe Paid::RspecImpact, :no_db do
       .to include("scope" => "full", "status" => "reported", "executed_spec_files" => scope)
   end
 
-  def run_verifier
+  def run_verifier(overrides = {})
     env = { "GITHUB_EVENT_NAME" => context.fetch("event_name"), "GITHUB_SHA" => context.fetch("candidate_sha"),
       "GITHUB_RUN_ID" => context.fetch("run_id"), "GITHUB_RUN_ATTEMPT" => context.fetch("attempt"),
       "PR_HEAD_SHA" => context.fetch("pr_head_sha"), "PR_BASE_SHA" => context.fetch("base_sha"),
       "PR_BASE_REF" => context.fetch("base_ref"), "PR_NUMBER" => context.fetch("pr_number"),
       "RSPEC_IMPACT_EXPECTED_SCOPE" => "full", "RSPEC_IMPACT_PROCESS_SUCCESS" => "true",
-      "PAID_TIA_SELECTIVE_ENABLED" => nil, "RSPEC_IMPACT_PLAN" => nil }
-    Open3.capture3(env, RbConfig.ruby, File.join(root, "bin/rspec-impact"), "verify-execution", "tmp/verified.json", chdir: root)
+      "PAID_TIA_SELECTIVE_ENABLED" => nil, "RSPEC_IMPACT_PLAN" => nil,
+      "PAID_TIA_DISABLED" => nil, "RSPEC_IMPACT_DISABLED" => nil, "RSPEC_IMPACT_PLAN_SHA256" => nil,
+      "GH_TOKEN" => nil, "GITHUB_REPOSITORY" => nil, "GITHUB_OUTPUT" => File.join(root, "tmp/outputs") }
+    Open3.capture3(env.merge(overrides), RbConfig.ruby, File.join(root, "bin/rspec-impact"), "verify-execution", "tmp/verified.json", chdir: root)
   end
 
   # @spec TEST-SUITE-048
@@ -169,22 +181,50 @@ RSpec.describe Paid::RspecImpact, :no_db do
     expect(status.success?).to be(false)
   end
 
-  context "with five full shard results" do
+  context "with five shard results" do
     let(:scope) { %w[a b c d e].map { |name| "spec/#{name}_spec.rb" } }
 
-    def run_full_shards
+    def run_shards(selected: false)
       5.times do |index|
         directory = "tmp/rspec-shards/rspec-shard-#{index}/tmp"
         FileUtils.mkdir_p(File.join(root, directory))
         run_shard(count: 5, index:, arguments: [ "--format", "json", "--out", "#{directory}/rspec-shard-#{index}.json" ],
-          overrides: { "RSPEC_IMPACT_PLAN" => nil, "PAID_TIA_SELECTIVE_ENABLED" => nil, "RSPEC_IMPACT_RECORD_EXECUTION" => "true" })
+          overrides: selected ? {} : { "RSPEC_IMPACT_PLAN" => nil, "PAID_TIA_SELECTIVE_ENABLED" => nil, "RSPEC_IMPACT_RECORD_EXECUTION" => "true" })
         FileUtils.cp(File.join(root, "tmp/rspec-impact-execution-#{index}.json"), File.join(root, directory))
       end
     end
 
+    def verification_api_fixture
+      prefix = "https://api.github.com/repos/fixture/repo"
+      responses = { prefix => { "default_branch" => "main" },
+        "#{prefix}/commits/main" => { "sha" => context.fetch("base_sha") },
+        "#{prefix}/pulls/2" => { "head" => { "sha" => context.fetch("pr_head_sha") }, "base" => { "sha" => "f" * 40, "ref" => "main" } } }
+      write("tmp/github_fixture.rb", <<~RUBY)
+        require "bundler/setup"
+        require "webmock"
+        require "json"
+        include WebMock::API
+        WebMock.enable!
+        JSON.parse(#{JSON.generate(responses).inspect}).each do |url, body|
+          stub_request(:get, url).to_return(body: JSON.generate(body), headers: { "Content-Type" => "application/json" })
+        end
+      RUBY
+    end
+
+    # @spec TEST-SUITE-047 TEST-SUITE-048
+    it "verifies actual selected processes and explicit empty receipts against the current tested base" do
+      run_shards(selected: true)
+      verification_api_fixture
+      output, error, status = run_verifier("RSPEC_IMPACT_EXPECTED_SCOPE" => "selected", "PAID_TIA_SELECTIVE_ENABLED" => "true",
+        "RSPEC_IMPACT_PLAN" => File.join(root, "tmp/plan.json"), "RSPEC_IMPACT_PLAN_SHA256" => Digest::SHA256.file(File.join(root, "tmp/plan.json")).hexdigest,
+        "GH_TOKEN" => "fixture-token", "GITHUB_REPOSITORY" => "fixture/repo", "RUBYOPT" => "-r#{File.join(root, 'tmp/github_fixture.rb')}")
+      expect(status.success?).to be(true), [ error, output ].join("\n")
+      expect(JSON.parse(File.read(File.join(root, "tmp/verified.json")))).to include("scope" => "selected", "example_count" => 1, "full_rspec_execution_complete" => false)
+    end
+
     # @spec TEST-SUITE-048
     it "verifies finalized reports from five actual RSpec processes" do
-      run_full_shards
+      run_shards
       output, error, status = run_verifier
 
       expect(status.success?).to be(true), [ error, output ].join("\n")

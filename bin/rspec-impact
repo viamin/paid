@@ -11,7 +11,7 @@ root = File.expand_path("..", __dir__)
 command = ARGV.shift
 destination = ARGV.shift || "tmp/rspec-impact-#{command}.json"
 started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-context = Paid::RspecImpact.ci_context
+context = Paid::RspecImpact.ci_context(root: root)
 begin
   case command
   when "plan"
@@ -36,6 +36,8 @@ begin
     if ENV["GITHUB_OUTPUT"]
       File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |file|
         file.puts("execution_scope=#{result.fetch('scope')}")
+        file.puts("base_sha=#{context['base_sha']}")
+        file.puts("integration_sha=#{context.fetch('candidate_sha')}")
         file.puts("coverage_indices=#{JSON.generate(result.fetch('coverage_indices'))}")
       end
     end

@@ -9,8 +9,7 @@ module MainCi
     def read(project:, number:, head_sha:, client:)
       repo = project.full_name
       context = client.pull_request_ci_context(repo, number)
-      return unless context[:head] == head_sha && %i[head base default_sha].all? { |key| context[key].to_s.match?(/\A[0-9a-f]{40}\z/) } &&
-        %i[base_ref default_branch].all? { |key| context[key].is_a?(String) && !context[key].empty? }
+      return unless valid_context?(context, head_sha:)
 
       policy = current_policy(client, repo, context.fetch(:default_sha))
       return unless policy.is_a?(Hash) && %w[shadow selective disabled].include?(policy["mode"])
@@ -43,6 +42,12 @@ module MainCi
         required_workflows: selected ? required.keys : [] }
     rescue GithubClient::Error, JSON::ParserError, KeyError, TypeError, ArgumentError
       nil
+    end
+
+    def valid_context?(context, head_sha:)
+      context.is_a?(Hash) && context[:head] == head_sha &&
+        %i[head base default_sha].all? { |key| context[key].is_a?(String) && context[key].match?(/\A[0-9a-f]{40}\z/) } &&
+        %i[base_ref default_branch].all? { |key| context[key].is_a?(String) && !context[key].empty? }
     end
 
     def current_policy(client, repo, sha)

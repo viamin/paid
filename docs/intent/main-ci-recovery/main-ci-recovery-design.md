@@ -120,3 +120,9 @@ Recovery branches created by Dispatch retain the `paid/main-ci-recovery-`
 prefix. CI forces these PRs through full execution before prediction; the
 recorded episode/head and ordinary review gates still govern repair admission.
 This prefix can only request more verification, never bypass it.
+
+The tested base is the actual CI merge parent, not the PR payload's historical
+base OID. Final authorization rechecks the current default-branch tip over POST
+for full fallback as well as selected proof, so a cached REST snapshot cannot
+establish healthy current main. The repair exception retains its exact recorded
+head and must still target the current default branch.

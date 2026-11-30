@@ -1343,7 +1343,7 @@ jobs:
           RSPEC_IMPACT_PROCESS_SUCCESS: ${{ steps.shard_success.outcome == 'success' && 'true' || 'false' }}
         run: bin/rspec-impact verify-execution tmp/rspec-impact-execution.json
 
-      - name: Verified test scope ${{ steps.execution.outputs.execution_scope }} base ${{ github.event.pull_request.base.sha }} integration ${{ github.sha }}
+      - name: Verified test scope ${{ steps.execution.outputs.execution_scope }} base ${{ steps.execution.outputs.base_sha }} integration ${{ steps.execution.outputs.integration_sha }}
         if: success()
         run: echo 'Verified all five execution receipts and finalized reports.'
 

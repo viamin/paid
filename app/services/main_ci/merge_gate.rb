@@ -64,17 +64,22 @@ module MainCi
         healthy = snapshot.head[:sha] == state.verified_sha && snapshot.green? &&
           client.default_branch_head(project.full_name) == snapshot.head
         return false unless healthy
+        context = client.pull_request_ci_context(project.full_name, number)
+        return false unless ExecutionScope.valid_context?(context, head_sha:) &&
+          context[:default_branch] == snapshot.head[:branch] && context[:default_sha] == snapshot.head[:sha]
         return true unless selected
 
-        context = client.pull_request_ci_context(project.full_name, number)
-        return scope[:base_sha] == snapshot.head[:sha] && context[:base] == scope[:base_sha] &&
-          context[:head] == head_sha && context[:base_ref] == snapshot.head[:branch] &&
-          context[:default_branch] == snapshot.head[:branch] && context[:default_sha] == scope[:base_sha]
+        return scope[:base_sha] == snapshot.head[:sha] && context[:base_ref] == snapshot.head[:branch]
       end
       return false if selected
       return false unless repair?(state, number, head_sha)
 
-      Snapshot.new(project: project, client: client, event: "pull_request", sha: head_sha, policy: policy).green?
+      verification = Snapshot.new(project: project, client: client, event: "pull_request", sha: head_sha, policy: policy)
+      return false unless verification.green?
+
+      context = client.pull_request_ci_context(project.full_name, number)
+      ExecutionScope.valid_context?(context, head_sha:) && context[:base_ref] == verification.head[:branch] &&
+        context[:default_branch] == verification.head[:branch]
     rescue GithubClient::Error
       false
     end
