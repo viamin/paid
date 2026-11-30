@@ -27,8 +27,11 @@ RSpec.describe "Manual test profiling workflow", :no_db do
   end
 
   # @spec TEST-SUITE-043
-  it "runs tests with the restricted database role" do
-    expect(workflow.fetch("jobs").fetch("profile").fetch("env").fetch("DB_USERNAME")).to eq("paid_runtime")
+  it "runs tests with the restricted database role and system-access RLS baseline" do
+    expect(workflow.fetch("jobs").fetch("profile").fetch("env")).to include(
+      "DB_USERNAME" => "paid_runtime",
+      "PGOPTIONS" => "-c paid.bypass_tenant_rls=true"
+    )
   end
 
   # @spec TEST-SUITE-043
