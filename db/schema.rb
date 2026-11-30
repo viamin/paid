@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_053225) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -3601,6 +3601,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
     t.integer "native_timeout_seconds", default: 300, null: false, comment: "Reviewed isolated native validation deadline; ordinary pre-commit and LLM deadlines are independent."
     t.integer "position", default: 0, null: false
     t.bigint "project_id"
+    t.boolean "run_before_commit", default: true, null: false, comment: "False leaves the recipe available for authorized acceptance without ordinary commit execution."
     t.datetime "updated_at", null: false
     t.bigint "user_id"
     t.index ["account_id", "name"], name: "idx_pre_commit_requirements_account_name_unique", unique: true, where: "((project_id IS NULL) AND (user_id IS NULL))"

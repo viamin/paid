@@ -36,6 +36,20 @@ requirements by name with precedence `project > user > account`; disabled
 overrides act as tombstones that suppress inherited requirements with the same
 name. The resulting enabled checks are ordered by position/name.
 
+Each recipe defaults to running before commits. A maintainer may turn off
+`run_before_commit` to keep a focused recipe available for explicitly authorized
+prerequisite or mapped acceptance checks without adding it to every coding run.
+The evaluator and automatic mutation hooks exclude those recipes. Resolution
+still retains them, including normal override and disabled-tombstone rules, for
+the authorized acceptance and prerequisite surfaces. Existing recipes retain
+their pre-commit behavior.
+
+Apply the additive migration and adopt the new evaluator in all coding workers
+before registering or enabling acceptance-only recipes. An old evaluator does
+not honor the new opt-out. Rollback restores those recipes to pre-commit mode
+or disables them before adopting the old evaluator; it does not delete mapping
+or execution history.
+
 `PreCommitRequirements::Evaluate` executes the resolved checks in the agent
 container after the agent commits but before branch push/PR creation. Warn-mode
 checks surface feedback without blocking; block/auto-fix checks can stop the

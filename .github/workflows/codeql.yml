@@ -60,12 +60,12 @@ jobs:
           echo "CodeQL result upload: $upload" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@bf58c2ac1f8060aa73f1225f461c80391348076a # v4
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           languages: ${{ matrix.language }}
           build-mode: none
       - name: Analyze code
-        uses: github/codeql-action/analyze@bf58c2ac1f8060aa73f1225f461c80391348076a # v4
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           category: '/language:${{ matrix.language }}'
           upload: ${{ steps.upload_mode.outputs.upload }}
