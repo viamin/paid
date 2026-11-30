@@ -12,12 +12,12 @@ RSpec.describe "Temporal worker dependency boot" do # rubocop:disable RSpec/Desc
     worker = File.join(root, "bin/temporal_worker")
     source = <<~RUBY
       worker = #{worker.inspect}
-      prefix = File.read(worker).split("\nrequire_relative \\\"../config/environment\\\"", 2).first
+      prefix = File.read(worker, encoding: Encoding::UTF_8).split("\nrequire_relative \\\"../config/environment\\\"", 2).first
       eval(prefix, TOPLEVEL_BINDING, worker)
       require "bundler/setup"
       puts JSON::VERSION
     RUBY
-    env = worker_boot_environment(root)
+    env = worker_boot_environment(root).merge("LC_ALL" => "C", "LANG" => "C")
     stdout, stderr, status = Open3.capture3(env, RbConfig.ruby, "-e", source, unsetenv_others: true)
 
     expect(status.success?).to be(true), stderr
