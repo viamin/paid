@@ -389,8 +389,9 @@ calls. Previews retain an enclosing rollback transaction.
 Publication changes at most 25 repairs per pass and stops between repairs at a 240-second
 elapsed-time budget, below the job's 300-second hard timeout. Remaining work is
 reported as incomplete and schedules a publication-only continuation after a
-minute. Continuations use saved observations and current trusted GitHub state;
-they never collect, assess, increment persistence rounds or create new issues.
+minute. For projects already started, continuations use saved observations and
+current trusted GitHub state without collecting, assessing, incrementing
+persistence rounds or creating new issues.
 GitHub retries retain their four-attempt limit and carry per-project progress.
 Completed projects are skipped, interrupted publication resumes from saved
 evidence, and unvisited projects still collect. Timeout continuations retain

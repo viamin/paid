@@ -482,8 +482,8 @@ failures when no tmux socket responds.
 - [x] **RAILS-CONTROL-PLANE-042** — Between repairs, PgHero publication SHALL stop at 25
   repair changes or its elapsed-time budget and report unfinished work. Completed
   observation and repair checkpoints SHALL survive a later publication failure.
-  A bounded, coalesced continuation SHALL publish existing repair owners from
-  persisted evidence without collection, inference, new issue creation, or
+  For projects already started, a bounded, coalesced continuation SHALL publish
+  existing repair owners from persisted evidence without collection, inference, new issue creation, or
   advancing persistence counters. Trust, category-coverage safety, per-project
   scan exclusion and dry-run rollback SHALL remain enforced. Exhausted
   continuation limits SHALL surface a failure rather than a clean scan.
