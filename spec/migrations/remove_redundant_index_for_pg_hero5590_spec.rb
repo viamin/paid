@@ -67,4 +67,56 @@ RSpec.describe RemoveRedundantIndexForPgHero5590 do
   ensure
     connection.add_index :knowledge_chunks, covering_columns, name: covering_name, algorithm: :concurrently unless indexes.key?(covering_name)
   end
+
+  def replace_covering_index!(columns:, using: nil, where: nil)
+    connection.remove_index :knowledge_chunks, name: covering_name, algorithm: :concurrently if indexes.key?(covering_name)
+    options = { name: covering_name, algorithm: :concurrently }
+    options[:using] = using if using
+    options[:where] = where if where
+    connection.add_index :knowledge_chunks, columns, **options
+  end
+
+  def restore_covering_index!
+    connection.remove_index :knowledge_chunks, name: covering_name, algorithm: :concurrently if indexes.key?(covering_name)
+    connection.add_index :knowledge_chunks, covering_columns, name: covering_name, algorithm: :concurrently
+  end
+
+  # A same-named index that merely resembles the covering index must not
+  # pass the check: it could leave project_id (and project_id, status)
+  # queries without their only applicable index.
+  # @spec POSTGRESQL-PERSISTENCE-022
+  it "refuses to drop the covered indexes when a same-named index is partial" do
+    replace_covering_index!(columns: covering_columns, where: "status = 'active'")
+
+    expect { ActiveRecord::Migration.suppress_messages { migration.migrate(:up) } }
+      .to raise_error(ActiveRecord::MigrationError, /#{covering_name} is missing or invalid/)
+
+    expect(indexes.keys).to include(*removed_columns.keys)
+  ensure
+    restore_covering_index!
+  end
+
+  # @spec POSTGRESQL-PERSISTENCE-022
+  it "refuses to drop the covered indexes when a same-named index uses a non-B-tree access method" do
+    replace_covering_index!(columns: [ "content_tsvector" ], using: :gin)
+
+    expect { ActiveRecord::Migration.suppress_messages { migration.migrate(:up) } }
+      .to raise_error(ActiveRecord::MigrationError, /#{covering_name} is missing or invalid/)
+
+    expect(indexes.keys).to include(*removed_columns.keys)
+  ensure
+    restore_covering_index!
+  end
+
+  # @spec POSTGRESQL-PERSISTENCE-022
+  it "refuses to drop the covered indexes when a same-named index has different leading columns" do
+    replace_covering_index!(columns: %w[status project_id knowledge_artifact_id sequence])
+
+    expect { ActiveRecord::Migration.suppress_messages { migration.migrate(:up) } }
+      .to raise_error(ActiveRecord::MigrationError, /#{covering_name} is missing or invalid/)
+
+    expect(indexes.keys).to include(*removed_columns.keys)
+  ensure
+    restore_covering_index!
+  end
 end
