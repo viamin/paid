@@ -34,12 +34,29 @@ RSpec.describe Capacity::RunAdmission do
   end
 
   before do
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
     user.settings.update!(
       run_concurrency_mode: "auto",
       max_concurrent_runs: nil,
       container_memory_bytes: 6.gigabytes
     )
     allow(Capacity::InfrastructureLimits).to receive(:current).and_return(infra_limits)
+  end
+
+  # @spec CONTAINER-RUNTIME-064
+  it "admits the explicit build request rather than the user's agent default" do
+    infra_limits[:max_execution_memory_bytes_limit] = 2.gigabytes
+    decision = described_class.call(user: user, project: project, docker_snapshot: docker_snapshot,
+      requested_resources: { cpu_quota: 100_000, memory_bytes: 2.gigabytes, disk_bytes: 3.gigabytes })
+    expect(decision[:allowed]).to be(true)
+  end
+
+  # @spec CONTAINER-RUNTIME-064
+  it "rejects nonpositive resource overrides before admission" do
+    expect {
+      described_class.call(user: user, requested_resources: { cpu_quota: -1, memory_bytes: 1, disk_bytes: 1 })
+    }.to raise_error(ArgumentError, /positive/)
   end
 
   def admission_for(host:, limit:)

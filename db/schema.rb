@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -24,7 +24,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.decimal "quality_score", precision: 5, scale: 4
     t.datetime "updated_at", null: false
     t.index ["ab_test_id", "agent_run_id"], name: "index_ab_test_assignments_unique", unique: true
-    t.index ["ab_test_id"], name: "index_ab_test_assignments_on_ab_test_id"
     t.index ["ab_test_variant_id"], name: "index_ab_test_assignments_on_ab_test_variant_id"
     t.index ["agent_run_id"], name: "index_ab_test_assignments_on_agent_run_id"
   end
@@ -40,7 +39,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["ab_test_id", "is_control"], name: "index_ab_test_variants_on_test_and_control"
     t.index ["ab_test_id", "prompt_version_id"], name: "index_ab_test_variants_on_test_and_prompt_version", unique: true
-    t.index ["ab_test_id"], name: "index_ab_test_variants_on_ab_test_id"
     t.index ["ab_test_id"], name: "index_ab_test_variants_on_control_per_test", unique: true, where: "(is_control = true)"
     t.index ["prompt_version_id"], name: "index_ab_test_variants_on_prompt_version_id"
   end
@@ -64,7 +62,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["control_version_id"], name: "index_ab_tests_on_control_version_id"
     t.index ["prompt_id", "idempotency_key"], name: "index_ab_tests_on_prompt_and_idempotency_key", unique: true, where: "(idempotency_key IS NOT NULL)"
     t.index ["prompt_id", "status"], name: "index_ab_tests_on_prompt_id_and_status"
-    t.index ["prompt_id"], name: "index_ab_tests_on_prompt_id"
     t.index ["prompt_id"], name: "index_ab_tests_one_running_per_prompt", unique: true, where: "((status)::text = 'running'::text)"
     t.index ["status"], name: "index_ab_tests_on_status"
     t.index ["winner_variant_id"], name: "index_ab_tests_on_winner_variant_id"
@@ -92,9 +89,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
     t.index ["account_id", "role"], name: "index_account_memberships_on_account_id_and_role"
-    t.index ["account_id"], name: "index_account_memberships_on_account_id"
     t.index ["user_id", "account_id"], name: "index_account_memberships_on_user_id_and_account_id", unique: true
-    t.index ["user_id"], name: "index_account_memberships_on_user_id"
   end
 
   create_table "accounts", force: :cascade do |t|
@@ -125,10 +120,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "source_agent_run_id", null: false
     t.bigint "target_agent_run_id"
     t.index ["parent_workflow_id", "signal_type"], name: "idx_coordination_signals_workflow_type"
-    t.index ["parent_workflow_id"], name: "index_agent_coordination_signals_on_parent_workflow_id"
     t.index ["source_agent_run_id"], name: "index_agent_coordination_signals_on_source_agent_run_id"
     t.index ["target_agent_run_id", "signal_type"], name: "idx_coordination_signals_target_type"
-    t.index ["target_agent_run_id"], name: "index_agent_coordination_signals_on_target_agent_run_id"
   end
 
   create_table "agent_images", comment: "Immutable registry of agent container images identified by (registry, repository, digest, architecture) and tracked through active/deprecated/blocked states for audit, scheduling, and rollback.", force: :cascade do |t|
@@ -152,7 +145,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id", "name", "architecture"], name: "idx_agent_images_profile_arch", comment: "Lookup index for scheduling and image-resolver queries that need the current image for a (profile, architecture) within an account."
     t.index ["account_id", "registry", "repository", "digest", "architecture"], name: "idx_agent_images_identity", unique: true, comment: "Uniqueness over the immutable content-addressed identity (account + registry + repository + digest + architecture)."
-    t.index ["account_id"], name: "index_agent_images_on_account_id"
     t.index ["status"], name: "idx_agent_images_inactive", where: "((status)::text <> 'active'::text)", comment: "Partial index over non-active images so audit and rollback queries against deprecated/blocked rows stay fast as the active set grows."
   end
 
@@ -176,10 +168,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id"], name: "index_agent_planning_holds_on_account_id"
     t.index ["agent_run_id"], name: "index_agent_planning_holds_on_agent_run_id"
     t.index ["issue_id", "label"], name: "index_agent_planning_holds_on_issue_id_and_label", unique: true
-    t.index ["issue_id"], name: "index_agent_planning_holds_on_issue_id"
     t.index ["project_id", "remote_issue_number", "label"], name: "index_agent_planning_holds_on_remote_issue_and_label", unique: true
     t.index ["project_id", "status"], name: "index_agent_planning_holds_on_project_id_and_status"
-    t.index ["project_id"], name: "index_agent_planning_holds_on_project_id"
   end
 
   create_table "agent_run_anomalies", comment: "Stores statistical outliers detected when an agent run metric deviates materially from the project's historical baseline.", force: :cascade do |t|
@@ -196,10 +186,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "severity", limit: 20, null: false, comment: "Escalation level for the anomaly. Currently warning or critical."
     t.datetime "updated_at", null: false
     t.index ["agent_run_id", "metric_name"], name: "index_agent_run_anomalies_on_agent_run_id_and_metric_name", unique: true
-    t.index ["agent_run_id"], name: "index_agent_run_anomalies_on_agent_run_id"
     t.index ["anomaly_type"], name: "index_agent_run_anomalies_on_anomaly_type"
     t.index ["project_id", "created_at"], name: "index_agent_run_anomalies_on_project_id_and_created_at"
-    t.index ["project_id"], name: "index_agent_run_anomalies_on_project_id"
   end
 
   create_table "agent_run_logs", force: :cascade do |t|
@@ -209,7 +197,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "log_type", limit: 50, null: false
     t.jsonb "metadata"
     t.index ["agent_run_id", "log_type"], name: "index_agent_run_logs_on_agent_run_id_and_log_type"
-    t.index ["agent_run_id"], name: "index_agent_run_logs_on_agent_run_id"
     t.index ["created_at"], name: "index_agent_run_logs_on_created_at"
   end
 
@@ -226,7 +213,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["agent_run_id", "attachment_source", "position"], name: "index_agent_run_marketplace_entries_on_run_source_position"
     t.index ["agent_run_id", "marketplace_entry_id"], name: "index_agent_run_marketplace_entries_unique_attachment", unique: true
-    t.index ["agent_run_id"], name: "index_agent_run_marketplace_entries_on_agent_run_id"
     t.index ["marketplace_entry_id"], name: "index_agent_run_marketplace_entries_on_marketplace_entry_id"
     t.index ["marketplace_entry_version_id"], name: "idx_arm_entries_entry_ver"
   end
@@ -243,7 +229,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "status", limit: 50, default: "completed", null: false, comment: "Outcome for the recorded phase. Currently completed or failed."
     t.datetime "updated_at", null: false
     t.index ["agent_run_id", "started_at"], name: "index_agent_run_phases_on_agent_run_id_and_started_at"
-    t.index ["agent_run_id"], name: "index_agent_run_phases_on_agent_run_id"
     t.index ["phase_group", "started_at"], name: "index_agent_run_phases_on_phase_group_and_started_at"
     t.index ["phase_key", "started_at"], name: "index_agent_run_phases_on_phase_key_and_started_at"
     t.check_constraint "duration_seconds >= 0", name: "agent_run_phases_duration_seconds_non_negative"
@@ -302,7 +287,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["issue_id"], name: "index_agent_run_session_summaries_on_issue_id"
     t.index ["project_id", "created_at"], name: "index_agent_run_session_summaries_on_project_id_and_created_at"
     t.index ["project_id", "status"], name: "index_agent_run_session_summaries_on_project_id_and_status"
-    t.index ["project_id"], name: "index_agent_run_session_summaries_on_project_id"
     t.index ["promoted_by_id"], name: "index_agent_run_session_summaries_on_promoted_by_id"
   end
 
@@ -449,7 +433,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["project_id", "external_source_key", "external_run_key"], name: "idx_agent_runs_external_dedup", unique: true, where: "(external_run_key IS NOT NULL)"
     t.index ["project_id", "goal", "status"], name: "index_agent_runs_cycle_analysis_lookup"
     t.index ["project_id", "goal"], name: "index_agent_runs_on_project_and_maintenance_goal", where: "((goal)::text = 'maintenance'::text)"
-    t.index ["project_id", "goal"], name: "index_agent_runs_on_project_id_and_goal"
     t.index ["project_id", "issue_id", "closeout_criterion_key", "closeout_recipe_version", "closeout_environment", "closeout_target_revision", "closeout_verification_generation"], name: "index_agent_runs_live_closeout_verification_attempt_identity", unique: true, where: "(((goal)::text = 'closeout_verification'::text) AND (closeout_target_revision IS NOT NULL))"
     t.index ["project_id", "issue_id", "goal"], name: "idx_agent_runs_unique_active_issue", unique: true, where: "((issue_id IS NOT NULL) AND ((status)::text = ANY (ARRAY[('queued'::character varying)::text, ('pending'::character varying)::text, ('running'::character varying)::text, ('paused'::character varying)::text, ('waiting_recovery'::character varying)::text])) AND ((goal)::text <> 'closeout_verification'::text))"
     t.index ["project_id", "issue_id", "source_pull_request_number", "base_commit_sha", "closeout_mapping_id", "closeout_verification_generation"], name: "index_agent_runs_closeout_verification_attempt_identity", unique: true, where: "((goal)::text = 'closeout_verification'::text)"
@@ -457,16 +440,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["project_id", "source_pull_request_number", "status"], name: "idx_agent_runs_review_feedback_lookup"
     t.index ["project_id", "status", "completed_at"], name: "index_agent_runs_on_project_status_completed_at"
     t.index ["project_id", "status", "created_at"], name: "idx_agent_runs_project_status_created_at_desc", order: { created_at: :desc }
-    t.index ["project_id", "status"], name: "index_agent_runs_on_project_id_and_status"
     t.index ["project_id"], name: "idx_agent_runs_unique_active_bootstrap_readiness", unique: true, where: "(((goal)::text = 'bootstrap_readiness'::text) AND ((status)::text = ANY (ARRAY[('queued'::character varying)::text, ('running'::character varying)::text, ('paused'::character varying)::text, ('rate_limited'::character varying)::text])))"
     t.index ["project_id"], name: "idx_agent_runs_unique_active_lid_planning", unique: true, where: "(((goal)::text = 'lid_planning'::text) AND ((status)::text = ANY (ARRAY[('queued'::character varying)::text, ('rate_limited'::character varying)::text, ('running'::character varying)::text, ('paused'::character varying)::text])))"
-    t.index ["project_id"], name: "index_agent_runs_on_project_id"
     t.index ["prompt_version_id"], name: "index_agent_runs_on_prompt_version_id"
     t.index ["provisioning_started_at"], name: "index_agent_runs_on_provisioning_started_at", where: "(provisioning_started_at IS NOT NULL)"
     t.index ["proxy_token"], name: "index_agent_runs_on_proxy_token", unique: true
     t.index ["runner_id"], name: "index_agent_runs_on_runner_id"
     t.index ["status", "completed_at"], name: "index_agent_runs_on_status_completed_at"
-    t.index ["status"], name: "index_agent_runs_on_status"
     t.index ["temporal_workflow_id"], name: "index_agent_runs_on_temporal_workflow_id"
     t.index ["work_item_id"], name: "index_agent_runs_on_work_item_id"
   end
@@ -499,14 +479,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "token_usage_id"
     t.datetime "updated_at", null: false
     t.index ["account_id", "created_at"], name: "idx_api_usage_attempts_account_created"
-    t.index ["account_id"], name: "index_api_usage_attempts_on_account_id"
     t.index ["actor_id"], name: "index_api_usage_attempts_on_actor_id"
     t.index ["agent_run_id"], name: "index_api_usage_attempts_on_agent_run_id"
     t.index ["attempt_id"], name: "idx_api_usage_attempts_idempotency", unique: true
     t.index ["chat_message_id"], name: "index_api_usage_attempts_on_chat_message_id"
     t.index ["chat_session_id"], name: "index_api_usage_attempts_on_chat_session_id"
     t.index ["project_id", "created_at"], name: "idx_api_usage_attempts_project_created"
-    t.index ["project_id"], name: "index_api_usage_attempts_on_project_id"
     t.index ["runner_id"], name: "index_api_usage_attempts_on_runner_id"
     t.index ["token_usage_id"], name: "index_api_usage_attempts_on_token_usage_id"
     t.check_constraint "((agent_run_id IS NOT NULL)::integer + (chat_session_id IS NOT NULL)::integer) = 1", name: "api_usage_attempts_exactly_one_owner"
@@ -526,7 +504,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "storage_key", null: false
     t.datetime "updated_at", null: false
     t.index ["apple_verification_attempt_id", "kind"], name: "idx_on_apple_verification_attempt_id_kind_82be1ab43b"
-    t.index ["apple_verification_attempt_id"], name: "idx_on_apple_verification_attempt_id_0873cc6e26"
   end
 
   create_table "apple_verification_attempts", comment: "Apple verification attempt lifecycle and source provenance.", force: :cascade do |t|
@@ -559,7 +536,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["bundle_retained_until"], name: "idx_apple_attempts_bundle_retained_until", where: "(bundle_retained_until IS NOT NULL)"
     t.index ["container_retained_until"], name: "idx_apple_attempts_container_retained_until", where: "(container_retained_until IS NOT NULL)"
     t.index ["project_id", "status", "created_at"], name: "idx_apple_attempts_project_status_created"
-    t.index ["project_id"], name: "index_apple_verification_attempts_on_project_id"
     t.index ["retry_of_attempt_id"], name: "idx_apple_attempts_one_retry_per_source", unique: true
     t.index ["status", "queue_entered_at", "id"], name: "idx_apple_attempts_fair_queue"
     t.check_constraint "lifecycle_gate::text = ANY (ARRAY['agent_iteration'::character varying::text, 'completion_verification'::character varying::text, 'pull_request_verification'::character varying::text])", name: "chk_apple_attempts_gate"
@@ -589,7 +565,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id", "digest"], name: "idx_apple_verification_images_identity", unique: true
     t.index ["account_id", "name", "status"], name: "idx_apple_verification_images_catalog"
-    t.index ["account_id"], name: "index_apple_verification_images_on_account_id"
   end
 
   create_table "apple_verification_waivers", comment: "One-attempt administrator waivers for required Apple verification checks.", force: :cascade do |t|
@@ -648,7 +623,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["project_id", "revision"], name: "idx_apple_workflow_revisions_project_revision", unique: true
     t.index ["project_id", "status"], name: "idx_on_project_id_status_309d97d26e"
     t.index ["project_id"], name: "idx_apple_workflow_revisions_one_approved_per_project", unique: true, where: "((status)::text = 'approved'::text)"
-    t.index ["project_id"], name: "index_apple_verification_workflow_revisions_on_project_id"
     t.check_constraint "lifecycle_gate::text = ANY (ARRAY['agent_iteration'::character varying::text, 'completion_verification'::character varying::text, 'pull_request_verification'::character varying::text])", name: "chk_apple_workflow_revisions_gate"
     t.check_constraint "status::text = ANY (ARRAY['draft'::character varying::text, 'approved'::character varying::text, 'superseded'::character varying::text, 'disabled'::character varying::text])", name: "chk_apple_workflow_revisions_status"
   end
@@ -670,7 +644,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "status", default: "active", null: false, comment: "active, deprecated, or revoked."
     t.datetime "updated_at", null: false
     t.index ["account_id", "name"], name: "index_apple_worker_profiles_on_account_id_and_name", unique: true
-    t.index ["account_id"], name: "index_apple_worker_profiles_on_account_id"
     t.index ["created_by_id"], name: "index_apple_worker_profiles_on_created_by_id"
     t.check_constraint "status::text = ANY (ARRAY['active'::character varying::text, 'deprecated'::character varying::text, 'revoked'::character varying::text])", name: "chk_apple_worker_profiles_status"
   end
@@ -706,7 +679,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.integer "total_cents", default: 0, null: false
     t.datetime "updated_at", null: false
     t.index ["account_id", "status"], name: "index_billing_invoices_on_account_id_and_status"
-    t.index ["account_id"], name: "index_billing_invoices_on_account_id"
     t.index ["billing_period_id"], name: "index_billing_invoices_on_billing_period_id"
     t.index ["external_id"], name: "index_billing_invoices_on_external_id", unique: true, where: "(external_id IS NOT NULL)"
   end
@@ -742,7 +714,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id", "starts_at", "ends_at"], name: "index_billing_periods_on_account_id_and_starts_at_and_ends_at"
     t.index ["account_id", "status"], name: "index_billing_periods_on_account_id_and_status"
-    t.index ["account_id"], name: "index_billing_periods_on_account_id"
     t.index ["billing_plan_id"], name: "index_billing_periods_on_billing_plan_id"
   end
 
@@ -764,7 +735,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "period_type", limit: 20, null: false
     t.datetime "updated_at", null: false
     t.index ["account_id", "active"], name: "index_billing_plans_on_account_id_and_active"
-    t.index ["account_id"], name: "index_billing_plans_on_account_id"
   end
 
   create_table "bounded_delegated_actions", force: :cascade do |t|
@@ -787,7 +757,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["created_by_id"], name: "index_bounded_delegated_actions_on_created_by_id"
     t.index ["issue_id"], name: "index_bounded_delegated_actions_on_issue_id"
     t.index ["project_id", "issue_id", "action"], name: "index_bounded_actions_on_project_issue_action"
-    t.index ["project_id"], name: "index_bounded_delegated_actions_on_project_id"
     t.index ["reassessment_required_at"], name: "index_bounded_delegated_actions_on_reassessment_required_at"
     t.index ["revoked_by_id"], name: "index_bounded_delegated_actions_on_revoked_by_id"
     t.index ["status", "expires_at"], name: "index_bounded_actions_on_status_and_expiry"
@@ -828,7 +797,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["chat_session_id"], name: "index_change_intents_on_chat_session_id"
     t.index ["issue_id"], name: "index_change_intents_on_issue_id"
     t.index ["project_id", "status"], name: "index_change_intents_on_project_id_and_status"
-    t.index ["project_id"], name: "index_change_intents_on_project_id"
     t.index ["requested_changes_at"], name: "index_change_intents_on_requested_changes_at", where: "(requested_changes_at IS NOT NULL)"
     t.index ["superseded_by_id"], name: "index_change_intents_on_superseded_by_id"
   end
@@ -844,7 +812,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["actor_id"], name: "index_chat_diagram_comments_on_actor_id"
     t.index ["chat_diagram_id", "created_at"], name: "index_chat_diagram_comments_on_chat_diagram_id_and_created_at"
-    t.index ["chat_diagram_id"], name: "index_chat_diagram_comments_on_chat_diagram_id"
   end
 
   create_table "chat_diagrams", comment: "Typed, temporary diagrams rendered in chat", force: :cascade do |t|
@@ -884,10 +851,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id"], name: "index_chat_investigations_on_account_id"
     t.index ["chat_session_id"], name: "index_chat_investigations_on_chat_session_id"
     t.index ["clarifying_question_progress_id", "created_at"], name: "idx_on_clarifying_question_progress_id_created_at_25dd030c72"
-    t.index ["clarifying_question_progress_id"], name: "index_chat_investigations_on_clarifying_question_progress_id"
     t.index ["created_by_id"], name: "index_chat_investigations_on_created_by_id"
     t.index ["project_id", "status"], name: "index_chat_investigations_on_project_id_and_status"
-    t.index ["project_id"], name: "index_chat_investigations_on_project_id"
   end
 
   create_table "chat_messages", force: :cascade do |t|
@@ -907,7 +872,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "tool_status", comment: "Confirmation state for write tool calls: pending, approved, or denied"
     t.datetime "updated_at", null: false
     t.index ["chat_session_id", "created_at"], name: "index_chat_messages_on_chat_session_id_and_created_at"
-    t.index ["chat_session_id"], name: "index_chat_messages_on_chat_session_id"
     t.index ["external_id"], name: "index_chat_messages_on_external_id", unique: true
     t.index ["role"], name: "index_chat_messages_on_role"
     t.index ["tool_status"], name: "index_chat_messages_on_tool_status", where: "((tool_status)::text = 'pending'::text)"
@@ -920,7 +884,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "project_id", null: false
     t.datetime "updated_at", null: false
     t.index ["chat_session_id", "project_id"], name: "index_chat_session_projects_on_chat_session_id_and_project_id", unique: true
-    t.index ["chat_session_id"], name: "index_chat_session_projects_on_chat_session_id"
     t.index ["project_id"], name: "index_chat_session_projects_on_project_id"
   end
 
@@ -983,7 +946,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["actor_id"], name: "index_chat_turn_lifecycle_events_on_actor_id"
     t.index ["chat_session_id"], name: "index_chat_turn_lifecycle_events_on_chat_session_id"
     t.index ["chat_turn_id", "occurred_at"], name: "idx_on_chat_turn_id_occurred_at_87ddf0bbe7"
-    t.index ["chat_turn_id"], name: "index_chat_turn_lifecycle_events_on_chat_turn_id"
     t.index ["event_name"], name: "index_chat_turn_lifecycle_events_on_event_name"
   end
 
@@ -1027,7 +989,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["answered_by_id"], name: "index_clarifying_question_progresses_on_answered_by_id"
     t.index ["chat_session_id"], name: "index_clarifying_question_progresses_on_chat_session_id"
     t.index ["issue_id", "question_digest", "position"], name: "index_clarifying_question_progresses_identity", unique: true
-    t.index ["issue_id"], name: "index_clarifying_question_progresses_on_issue_id"
     t.index ["project_id"], name: "index_clarifying_question_progresses_on_project_id"
   end
 
@@ -1051,7 +1012,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["agent_run_id"], name: "index_code_scanning_remediation_attempts_on_agent_run_id"
     t.index ["issue_id", "pull_request_number"], name: "idx_code_scanning_remediation_attempts_unique_pr", unique: true
     t.index ["issue_id", "status"], name: "idx_on_issue_id_status_9b22a66bc2"
-    t.index ["issue_id"], name: "index_code_scanning_remediation_attempts_on_issue_id"
   end
 
   create_table "collector_runs", force: :cascade do |t|
@@ -1069,7 +1029,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "tool_version", limit: 100
     t.datetime "updated_at", null: false
     t.index ["project_version_id", "collector_type"], name: "index_collector_runs_on_project_version_id_and_collector_type", unique: true
-    t.index ["project_version_id"], name: "index_collector_runs_on_project_version_id"
     t.index ["status"], name: "index_collector_runs_on_status"
   end
 
@@ -1096,10 +1055,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id", "project_id", "version"], name: "index_config_bundles_unique_version_project", unique: true, where: "(project_id IS NOT NULL)"
     t.index ["account_id", "status"], name: "index_config_bundles_on_account_status"
     t.index ["account_id", "version"], name: "index_config_bundles_unique_version_account", unique: true, where: "(project_id IS NULL)"
-    t.index ["account_id"], name: "index_configuration_bundles_on_account_id"
     t.index ["llm_model_id"], name: "index_configuration_bundles_on_llm_model_id"
     t.index ["project_id", "status"], name: "index_config_bundles_on_project_status"
-    t.index ["project_id"], name: "index_configuration_bundles_on_project_id"
     t.index ["prompt_version_id"], name: "index_configuration_bundles_on_prompt_version_id"
     t.index ["status"], name: "index_configuration_bundles_on_status"
   end
@@ -1113,7 +1070,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["agent_run_id"], name: "index_configuration_experiment_assignments_on_agent_run_id"
     t.index ["configuration_experiment_id", "agent_run_id"], name: "index_config_experiment_assignments_unique", unique: true
-    t.index ["configuration_experiment_id"], name: "idx_on_configuration_experiment_id_6532d1a5ed"
     t.index ["configuration_experiment_variant_id"], name: "idx_on_configuration_experiment_variant_id_9de5ff7df6"
   end
 
@@ -1127,7 +1083,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.decimal "total_quality_score", precision: 10, scale: 4, default: "0.0", null: false, comment: "Sum of quality scores across assignments so averages can be derived incrementally."
     t.datetime "updated_at", null: false
     t.index ["configuration_experiment_id", "is_control"], name: "index_config_experiment_variants_on_experiment_and_control"
-    t.index ["configuration_experiment_id"], name: "idx_on_configuration_experiment_id_54cb3ed654"
     t.index ["configuration_experiment_id"], name: "index_config_experiment_variants_one_control", unique: true, where: "(is_control = true)"
   end
 
@@ -1151,7 +1106,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "winner_variant_id", comment: "Variant selected as the winner when the experiment is completed."
     t.index ["account_id", "config_key", "status"], name: "idx_on_account_id_config_key_status_a42f39cd2a"
     t.index ["account_id", "config_key"], name: "index_config_experiments_one_running_per_account_key", unique: true, where: "(((status)::text = 'running'::text) AND (account_id IS NOT NULL))"
-    t.index ["account_id"], name: "index_configuration_experiments_on_account_id"
     t.index ["config_key"], name: "index_global_config_experiments_one_running_per_key", unique: true, where: "(((status)::text = 'running'::text) AND (account_id IS NULL))"
     t.index ["winner_variant_id"], name: "index_configuration_experiments_on_winner_variant_id"
   end
@@ -1174,7 +1128,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_conflict_repair_scope_evidences_on_account_id"
     t.index ["agent_run_id", "pre_run_sha", "integration_base_sha", "result_sha", "provider_head_sha", "status"], name: "index_conflict_repair_scope_evidence_identity", unique: true
-    t.index ["agent_run_id"], name: "index_conflict_repair_scope_evidences_on_agent_run_id"
     t.index ["issue_id"], name: "index_conflict_repair_scope_evidences_on_issue_id"
     t.index ["project_id"], name: "index_conflict_repair_scope_evidences_on_project_id"
     t.index ["requested_by_id"], name: "index_conflict_repair_scope_evidences_on_requested_by_id"
@@ -1216,7 +1169,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["container_id"], name: "index_container_pool_entries_on_container_id", unique: true, where: "(container_id IS NOT NULL)"
     t.index ["project_id", "container_host", "status"], name: "idx_pool_entries_project_host_status"
     t.index ["project_id", "status", "warmed_at"], name: "idx_on_project_id_status_warmed_at_d791387888"
-    t.index ["project_id"], name: "index_container_pool_entries_on_project_id"
     t.index ["workspace_volume"], name: "index_container_pool_entries_on_workspace_volume", unique: true
   end
 
@@ -1246,7 +1198,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["project_id", "key"], name: "idx_context_intake_questions_project_key", unique: true
     t.index ["project_id", "parent_question_key"], name: "idx_context_intake_questions_parent"
     t.index ["project_id", "round", "section_order"], name: "idx_context_intake_questions_round_order"
-    t.index ["project_id"], name: "index_context_intake_questions_on_project_id"
   end
 
   create_table "context_intake_responses", comment: "Stores individual answers collected during a context intake session, including follow-up questions.", force: :cascade do |t|
@@ -1265,7 +1216,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["context_intake_session_id", "question_key"], name: "idx_context_intake_responses_session_question", unique: true
     t.index ["context_intake_session_id", "section", "sequence"], name: "idx_context_intake_responses_session_section_seq"
-    t.index ["context_intake_session_id"], name: "index_context_intake_responses_on_context_intake_session_id"
     t.index ["parent_response_id"], name: "index_context_intake_responses_on_parent_response_id"
   end
 
@@ -1282,7 +1232,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["project_id", "created_at"], name: "index_context_intake_sessions_on_project_id_and_created_at", order: { created_at: :desc }
     t.index ["project_id", "status"], name: "index_context_intake_sessions_on_project_id_and_status"
-    t.index ["project_id"], name: "index_context_intake_sessions_on_project_id"
     t.index ["started_by_id"], name: "index_context_intake_sessions_on_started_by_id"
   end
 
@@ -1298,7 +1247,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.string "workflow_id", null: false, comment: "Temporal workflow ID for the orchestrated feature sample"
     t.index ["coordination_experiment_id", "workflow_id"], name: "idx_coordination_experiment_assignments_unique", unique: true
-    t.index ["coordination_experiment_id"], name: "idx_on_coordination_experiment_id_73eaaefa30"
     t.index ["coordination_experiment_variant_id"], name: "idx_on_coordination_experiment_variant_id_d60101236e"
     t.index ["issue_id"], name: "index_coordination_experiment_assignments_on_issue_id"
     t.index ["project_id"], name: "index_coordination_experiment_assignments_on_project_id"
@@ -1333,7 +1281,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "winner_variant_id"
     t.index ["account_id", "policy_name", "status"], name: "idx_coordination_experiments_account_policy_status"
     t.index ["account_id", "policy_name"], name: "idx_coordination_experiments_one_running_policy", unique: true, where: "((status)::text = 'running'::text)"
-    t.index ["account_id"], name: "index_coordination_experiments_on_account_id"
     t.index ["winner_variant_id"], name: "index_coordination_experiments_on_winner_variant_id"
   end
 
@@ -1353,10 +1300,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id", "policy_type", "policy_key"], name: "idx_coordination_policies_account_scope_key", unique: true, where: "(project_id IS NULL)"
     t.index ["account_id", "policy_type", "status"], name: "idx_coordination_policies_account_type_status"
     t.index ["account_id", "project_id", "policy_type", "policy_key"], name: "idx_coordination_policies_project_scope_key", unique: true, where: "(project_id IS NOT NULL)"
-    t.index ["account_id"], name: "index_coordination_policies_on_account_id"
     t.index ["current_version_id"], name: "index_coordination_policies_on_current_version_id"
     t.index ["project_id", "policy_type", "status"], name: "idx_coordination_policies_project_type_status"
-    t.index ["project_id"], name: "index_coordination_policies_on_project_id"
   end
 
   create_table "coordination_policy_versions", comment: "Immutable policy revisions that carry the executable rules and tunable parameters for a coordination policy.", force: :cascade do |t|
@@ -1377,7 +1322,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["coordination_policy_id", "status", "created_at"], name: "idx_coordination_policy_versions_policy_status_created"
     t.index ["coordination_policy_id", "version"], name: "idx_coordination_policy_versions_unique_version", unique: true
     t.index ["coordination_policy_id"], name: "idx_coordination_policy_versions_one_active", unique: true, where: "((status)::text = 'active'::text)"
-    t.index ["coordination_policy_id"], name: "index_coordination_policy_versions_on_coordination_policy_id"
   end
 
   create_table "cost_budgets", force: :cascade do |t|
@@ -1403,7 +1347,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "linkable_id", limit: 100, null: false
     t.string "linkable_type", limit: 100, null: false
     t.index ["decision_record_id", "linkable_type", "linkable_id", "link_type"], name: "index_decision_record_links_on_record_and_linkable_and_type", unique: true
-    t.index ["decision_record_id"], name: "index_decision_record_links_on_decision_record_id"
     t.index ["linkable_type", "linkable_id"], name: "index_decision_record_links_on_linkable_type_and_linkable_id"
   end
 
@@ -1426,7 +1369,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["agent_run_id"], name: "index_decision_records_on_agent_run_id", unique: true, where: "(agent_run_id IS NOT NULL)"
     t.index ["issue_id"], name: "index_decision_records_on_issue_id"
     t.index ["project_id", "status"], name: "index_decision_records_on_project_id_and_status"
-    t.index ["project_id"], name: "index_decision_records_on_project_id"
     t.index ["superseded_by_id"], name: "index_decision_records_on_superseded_by_id"
     t.index ["tags"], name: "index_decision_records_on_tags", using: :gin
   end
@@ -1448,9 +1390,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "workflow_name", null: false, comment: "Temporal workflow class that emitted the decision."
     t.index ["decision_key"], name: "index_decomposition_decisions_on_decision_key", unique: true
     t.index ["issue_id", "created_at"], name: "index_decomposition_decisions_on_issue_id_and_created_at"
-    t.index ["issue_id"], name: "index_decomposition_decisions_on_issue_id"
     t.index ["project_id", "created_at"], name: "index_decomposition_decisions_on_project_id_and_created_at"
-    t.index ["project_id"], name: "index_decomposition_decisions_on_project_id"
     t.index ["workflow_id", "decision_type"], name: "index_decomposition_decisions_on_workflow_id_and_decision_type"
   end
 
@@ -1483,7 +1423,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["project_id", "alert_state", "last_detected_at"], name: "idx_dependabot_coverages_project_alert_state_detected", comment: "Supports projects#show listing of open Dependabot alerts (alert_state='open' filtered by project_id, ordered by last_detected_at desc) so the query stays a cheap index scan instead of growing linearly with backlog size."
     t.index ["project_id", "coverage_state"], name: "idx_on_project_id_coverage_state_9626caa4b8"
     t.index ["project_id", "dependency_ecosystem", "dependency_name", "advisory_ghsa_id", "manifest_path"], name: "index_dependabot_coverages_on_dependency_advisory_identity", unique: true
-    t.index ["project_id"], name: "index_dependabot_alert_coverages_on_project_id"
   end
 
   create_table "design_amendment_follow_ups", comment: "Follow-up human decisions for already-merged work affected by a design revision; never auto-rolled back.", force: :cascade do |t|
@@ -1498,7 +1437,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["decided_by_id"], name: "index_design_amendment_follow_ups_on_decided_by_id"
     t.index ["design_amendment_id", "issue_id"], name: "index_design_amendment_follow_ups_unique_branch", unique: true
-    t.index ["design_amendment_id"], name: "index_design_amendment_follow_ups_on_design_amendment_id"
     t.index ["issue_id"], name: "index_design_amendment_follow_ups_on_issue_id"
     t.index ["status"], name: "index_design_amendment_follow_ups_on_status"
   end
@@ -1515,7 +1453,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "status", default: "held", null: false, comment: "Hold status: held or released."
     t.datetime "updated_at", null: false
     t.index ["design_amendment_id", "issue_id"], name: "index_design_amendment_pauses_unique_branch", unique: true
-    t.index ["design_amendment_id"], name: "index_design_amendment_pauses_on_design_amendment_id"
     t.index ["issue_id"], name: "index_design_amendment_pauses_on_issue_id"
     t.index ["released_by_id"], name: "index_design_amendment_pauses_on_released_by_id"
     t.index ["status"], name: "index_design_amendment_pauses_on_status"
@@ -1540,9 +1477,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["approved_by_id"], name: "index_design_amendments_on_approved_by_id"
     t.index ["feature_intent_id", "status"], name: "index_design_amendments_on_feature_intent_id_and_status"
-    t.index ["feature_intent_id"], name: "index_design_amendments_on_feature_intent_id"
     t.index ["project_id", "status"], name: "index_design_amendments_on_project_id_and_status"
-    t.index ["project_id"], name: "index_design_amendments_on_project_id"
     t.index ["status"], name: "index_design_amendments_on_status"
   end
 
@@ -1558,7 +1493,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_design_artifact_associations_on_account_id"
     t.index ["project_id", "artifact_path", "artifact_revision", "issue_identity"], name: "idx_design_artifact_associations_identity", unique: true
-    t.index ["project_id"], name: "index_design_artifact_associations_on_project_id"
   end
 
   create_table "design_artifact_findings", comment: "Durable issue-tree traceability gaps found while reconciling repository design artifacts.", force: :cascade do |t|
@@ -1582,7 +1516,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id"], name: "index_design_artifact_findings_on_account_id"
     t.index ["project_id", "fingerprint"], name: "index_design_artifact_findings_on_project_id_and_fingerprint", unique: true
     t.index ["project_id", "status"], name: "index_design_artifact_findings_on_project_id_and_status"
-    t.index ["project_id"], name: "index_design_artifact_findings_on_project_id"
     t.index ["resolution_actor_id"], name: "index_design_artifact_findings_on_resolution_actor_id"
     t.index ["resolution_issue_id"], name: "index_design_artifact_findings_on_resolution_issue_id"
     t.check_constraint "state::text = ANY (ARRAY['missing_tree'::character varying::text, 'partial_tree'::character varying::text, 'stale_metadata'::character varying::text, 'deferred'::character varying::text, 'unverifiable'::character varying::text])", name: "chk_design_artifact_findings_state"
@@ -1641,7 +1574,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id", "enabled"], name: "index_docker_hosts_on_account_id_and_enabled"
     t.index ["account_id", "fallback_eligible"], name: "index_docker_hosts_on_account_id_and_fallback_eligible"
     t.index ["account_id", "identifier"], name: "index_docker_hosts_on_account_id_and_identifier", unique: true
-    t.index ["account_id"], name: "index_docker_hosts_on_account_id"
   end
 
   create_table "egress_allowlist_entries", comment: "Tenant-managed host allowlist entries that resolve into an agent run's egress policy snapshot.", force: :cascade do |t|
@@ -1662,10 +1594,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index "project_id, host_pattern, COALESCE(scheme, ''::character varying), COALESCE(port, '-1'::integer)", name: "idx_egress_allowlist_entries_project_host_unique", unique: true, where: "(project_id IS NOT NULL)"
     t.index ["account_id", "enabled"], name: "idx_egress_allowlist_entries_account_enabled"
     t.index ["account_id", "project_id"], name: "idx_egress_allowlist_entries_account_project_scope", comment: "Account/project scope lookup used by per-run egress policy resolution."
-    t.index ["account_id"], name: "index_egress_allowlist_entries_on_account_id"
     t.index ["created_by_id"], name: "index_egress_allowlist_entries_on_created_by_id"
     t.index ["project_id", "enabled"], name: "idx_egress_allowlist_entries_project_enabled"
-    t.index ["project_id"], name: "index_egress_allowlist_entries_on_project_id"
     t.check_constraint "host_pattern IS NOT NULL", name: "chk_egress_allowlist_entries_host_present"
     t.check_constraint "port IS NULL OR port > 0 AND port <= 65535", name: "chk_egress_allowlist_entries_port_range"
     t.check_constraint "scheme IS NULL OR (scheme::text = ANY (ARRAY['http'::character varying::text, 'https'::character varying::text]))", name: "chk_egress_allowlist_entries_scheme_valid"
@@ -1689,13 +1619,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "source_layer", limit: 40, default: "gateway", null: false, comment: "Which layer emitted the event: gateway, broker, firewall."
     t.datetime "updated_at", null: false
     t.index ["account_id", "occurred_at"], name: "idx_egress_security_events_account_recent", order: { occurred_at: :desc }
-    t.index ["account_id"], name: "index_egress_security_events_on_account_id"
     t.index ["agent_run_id", "occurred_at"], name: "idx_egress_security_events_run_recent", order: { occurred_at: :desc }
-    t.index ["agent_run_id"], name: "index_egress_security_events_on_agent_run_id"
     t.index ["egress_allowlist_entry_id"], name: "index_egress_security_events_on_egress_allowlist_entry_id"
     t.index ["event_kind"], name: "index_egress_security_events_on_event_kind"
     t.index ["project_id", "occurred_at"], name: "idx_egress_security_events_project_recent", order: { occurred_at: :desc }
-    t.index ["project_id"], name: "index_egress_security_events_on_project_id"
     t.check_constraint "destination_port IS NULL OR destination_port > 0 AND destination_port <= 65535", name: "chk_egress_security_events_port_range"
     t.check_constraint "event_kind::text = ANY (ARRAY['denied_egress'::character varying::text, 'redacted_secret_extraction'::character varying::text, 'allowlist_match'::character varying::text])", name: "chk_egress_security_events_kind_valid"
     t.check_constraint "scheme IS NULL OR (scheme::text = ANY (ARRAY['http'::character varying::text, 'https'::character varying::text]))", name: "chk_egress_security_events_scheme_valid"
@@ -1922,11 +1849,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false, comment: "User whose explicit preference this is."
     t.index ["account_id", "user_id", "scope"], name: "index_explicit_preferences_on_account_id_and_user_id_and_scope"
-    t.index ["account_id"], name: "index_explicit_preferences_on_account_id"
     t.index ["chat_session_id"], name: "index_explicit_preferences_on_chat_session_id"
     t.index ["feature_intent_id"], name: "index_explicit_preferences_on_feature_intent_id"
     t.index ["project_id", "scope"], name: "index_explicit_preferences_on_project_id_and_scope"
-    t.index ["project_id"], name: "index_explicit_preferences_on_project_id"
     t.index ["recorded_by_id"], name: "index_explicit_preferences_on_recorded_by_id"
     t.index ["user_id"], name: "index_explicit_preferences_on_user_id"
     t.check_constraint "scope::text = ANY (ARRAY['user'::character varying::text, 'project'::character varying::text, 'feature'::character varying::text])", name: "explicit_preferences_scope"
@@ -1946,7 +1871,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "status", default: "pending", null: false, comment: "Processing status: pending, processed, failed."
     t.datetime "updated_at", null: false
     t.index ["account_id", "connector_key"], name: "idx_connector_events_account_connector"
-    t.index ["account_id"], name: "index_external_connector_events_on_account_id"
     t.index ["occurred_at"], name: "idx_connector_events_occurred_at"
     t.index ["project_id", "connector_key", "event_type"], name: "idx_connector_events_project_connector_type"
     t.index ["project_id", "connector_key", "external_event_id"], name: "idx_connector_events_project_external_id", unique: true
@@ -1985,7 +1909,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.string "verdict", comment: "completed | clarification_needed | unknown; set when labeled."
     t.index ["facet_confidence_evaluation_id", "case_id"], name: "idx_facet_confidence_evaluation_labels_case", unique: true, comment: "One durable judgment row per case: saves update in place, giving durable save/resume."
-    t.index ["facet_confidence_evaluation_id"], name: "idx_on_facet_confidence_evaluation_id_2126f02a77"
     t.index ["recorded_by_id"], name: "index_facet_confidence_evaluation_labels_on_recorded_by_id"
   end
 
@@ -2032,7 +1955,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["failure_category"], name: "index_failure_classifications_on_failure_category"
     t.index ["parent_workflow_id"], name: "index_failure_classifications_on_parent_workflow_id"
     t.index ["project_id", "created_at"], name: "idx_failure_classifications_project_created"
-    t.index ["project_id"], name: "index_failure_classifications_on_project_id"
   end
 
   create_table "feature_intent_approval_revisions", comment: "Immutable RDR-066 approval snapshots for feature intent design revisions.", force: :cascade do |t|
@@ -2046,6 +1968,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["approved_by_id"], name: "index_feature_intent_approval_revisions_on_approved_by_id"
     t.index ["feature_intent_id", "revision_number"], name: "index_feature_intent_approval_revisions_unique_revision", unique: true
+    t.index ["feature_intent_id"], name: "index_feature_intent_approval_revisions_on_feature_intent_id"
   end
 
   create_table "feature_intent_completions", comment: "Completion-cycle state and remote-write receipts for confidence-driven feature delivery.", force: :cascade do |t|
@@ -2079,7 +2002,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "status", default: "open", null: false, comment: "open or resolved. For inferred_decision, resolved means human-confirmed."
     t.datetime "updated_at", null: false
     t.index ["feature_intent_id", "status"], name: "index_feature_intent_decisions_on_feature_intent_id_and_status"
-    t.index ["feature_intent_id"], name: "index_feature_intent_decisions_on_feature_intent_id"
     t.index ["intent_checkpoint_id"], name: "index_feature_intent_decisions_on_intent_checkpoint_id"
     t.index ["resolved_by_id"], name: "index_feature_intent_decisions_on_resolved_by_id"
     t.index ["source_agent_run_id"], name: "index_feature_intent_decisions_on_source_agent_run_id"
@@ -2119,7 +2041,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_feature_intent_facet_assessments_on_account_id"
     t.index ["feature_intent_facet_direction_id", "evidence_revision"], name: "index_facet_assessments_direction_revision"
-    t.index ["feature_intent_facet_direction_id"], name: "idx_on_feature_intent_facet_direction_id_3af4455063"
     t.check_constraint "intent_score >= 0 AND intent_score <= 100 OR intent_score IS NULL", name: "facet_assessments_intent_bounds"
     t.check_constraint "status::text = ANY (ARRAY['unknown'::character varying::text, 'pending'::character varying::text, 'completed'::character varying::text, 'failed'::character varying::text, 'superseded'::character varying::text])", name: "facet_assessment_status"
     t.check_constraint "technical_score >= 0 AND technical_score <= 100 OR technical_score IS NULL", name: "facet_assessments_technical_bounds"
@@ -2136,7 +2057,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_feature_intent_facet_directions_on_account_id"
     t.index ["feature_intent_facet_id", "name"], name: "idx_on_feature_intent_facet_id_name_f5a6e56431", unique: true
-    t.index ["feature_intent_facet_id"], name: "idx_on_feature_intent_facet_id_b98fb4f64a"
     t.check_constraint "status::text = ANY (ARRAY['active'::character varying::text, 'superseded'::character varying::text])", name: "facet_direction_status"
   end
 
@@ -2157,12 +2077,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.text "textual_context"
     t.datetime "updated_at", null: false
     t.index ["account_id", "idempotency_key"], name: "index_facet_evidence_idempotency", unique: true
-    t.index ["account_id"], name: "index_feature_intent_facet_evidence_on_account_id"
     t.index ["actor_id"], name: "index_feature_intent_facet_evidence_on_actor_id"
     t.index ["feature_intent_decision_id"], name: "idx_on_feature_intent_decision_id_6fef7ea51c"
     t.index ["feature_intent_facet_direction_id"], name: "idx_on_feature_intent_facet_direction_id_01061c090f"
     t.index ["feature_intent_facet_id", "evidence_revision"], name: "idx_on_feature_intent_facet_id_evidence_revision_06283b242e"
-    t.index ["feature_intent_facet_id"], name: "index_feature_intent_facet_evidence_on_feature_intent_facet_id"
     t.index ["superseded_by_id"], name: "index_feature_intent_facet_evidence_on_superseded_by_id"
   end
 
@@ -2178,10 +2096,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "name", null: false
     t.datetime "updated_at", null: false
     t.index ["account_id", "feature_intent_id"], name: "idx_on_account_id_feature_intent_id_22e10796a9"
-    t.index ["account_id"], name: "index_feature_intent_facets_on_account_id"
     t.index ["feature_intent_decision_id"], name: "index_feature_intent_facets_on_feature_intent_decision_id"
     t.index ["feature_intent_id", "issue_id"], name: "index_feature_intent_facets_on_feature_intent_id_and_issue_id"
-    t.index ["feature_intent_id"], name: "index_feature_intent_facets_on_feature_intent_id"
     t.index ["issue_id"], name: "index_feature_intent_facets_on_issue_id"
   end
 
@@ -2196,7 +2112,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["affected_issue_id"], name: "index_feature_intent_forward_work_items_on_affected_issue_id"
     t.index ["feature_intent_completion_id", "fingerprint"], name: "index_forward_work_on_completion_and_fingerprint", unique: true
-    t.index ["feature_intent_completion_id"], name: "index_forward_work_on_completion"
     t.index ["follow_up_issue_id"], name: "index_feature_intent_forward_work_items_on_follow_up_issue_id"
     t.check_constraint "status::text = ANY (ARRAY['pending'::character varying::text, 'applied'::character varying::text])", name: "chk_forward_work_items_status"
   end
@@ -2208,7 +2123,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["depends_on_feature_intent_issue_id"], name: "idx_on_depends_on_feature_intent_issue_id_b2b58b0492"
     t.index ["feature_intent_issue_id", "depends_on_feature_intent_issue_id"], name: "idx_feature_intent_issue_dependencies_unique", unique: true
-    t.index ["feature_intent_issue_id"], name: "idx_on_feature_intent_issue_id_32c718a1ab"
   end
 
   create_table "feature_intent_issue_prerequisite_mappings", comment: "Audited coverage and design baseline for one linked issue's prerequisites.", force: :cascade do |t|
@@ -2239,7 +2153,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["feature_intent_facet_direction_id"], name: "idx_on_feature_intent_facet_direction_id_1cd66b5f10"
     t.index ["feature_intent_facet_id"], name: "idx_on_feature_intent_facet_id_5eef7ee3f6"
     t.index ["feature_intent_issue_prerequisite_mapping_id", "feature_intent_facet_id", "feature_intent_facet_direction_id"], name: "index_issue_prerequisites_unique_mapping", unique: true
-    t.index ["feature_intent_issue_prerequisite_mapping_id"], name: "idx_on_feature_intent_issue_prerequisite_mapping_id_d60e1156f7"
   end
 
   create_table "feature_intent_issue_publications", comment: "Durable GitHub issue-create receipts for planning-held feature work.", force: :cascade do |t|
@@ -2251,7 +2164,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "task_kind", limit: 16, null: false, comment: "Immutable admission semantics for the marker-identified task."
     t.datetime "updated_at", null: false
     t.index ["feature_intent_id", "task_digest"], name: "index_feature_intent_issue_publications_on_task", unique: true
-    t.index ["feature_intent_id"], name: "index_feature_intent_issue_publications_on_feature_intent_id"
   end
 
   create_table "feature_intent_issues", comment: "Links feature intent records to their issue trees (implementation issues and PR issues).", force: :cascade do |t|
@@ -2296,7 +2208,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["approved_by_id"], name: "index_feature_intents_on_approved_by_id"
     t.index ["cancelled_by_id"], name: "index_feature_intents_on_cancelled_by_id"
     t.index ["project_id", "status"], name: "index_feature_intents_on_project_id_and_status"
-    t.index ["project_id"], name: "index_feature_intents_on_project_id"
     t.index ["status"], name: "index_feature_intents_on_status"
   end
 
@@ -2345,7 +2256,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "target_type", comment: "Organization or User"
     t.datetime "updated_at", null: false
     t.index ["account_id", "github_installation_id"], name: "idx_github_installations_on_account_installation", unique: true
-    t.index ["account_id"], name: "index_github_installations_on_account_id"
     t.index ["github_installation_id"], name: "index_github_installations_on_github_installation_id"
   end
 
@@ -2367,7 +2277,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.text "validation_error"
     t.string "validation_status", limit: 50, default: "pending", null: false
     t.index ["account_id", "name"], name: "index_github_tokens_on_account_id_and_name", unique: true
-    t.index ["account_id"], name: "index_github_tokens_on_account_id"
     t.index ["created_by_id"], name: "index_github_tokens_on_created_by_id"
     t.index ["revoked_at"], name: "index_github_tokens_on_revoked_at"
     t.index ["validation_status"], name: "index_github_tokens_on_validation_status"
@@ -2480,7 +2389,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id", "subject_key", "event_key"], name: "index_inbox_history_events_dedup", unique: true
     t.index ["account_id", "subject_key", "occurred_at"], name: "index_inbox_history_events_subject_time"
-    t.index ["account_id"], name: "index_inbox_history_events_on_account_id"
     t.index ["project_id"], name: "index_inbox_history_events_on_project_id"
   end
 
@@ -2496,10 +2404,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
     t.index ["project_id", "responsible_phase"], name: "index_inbox_removals_on_project_id_and_responsible_phase"
-    t.index ["project_id"], name: "index_inbox_removals_on_project_id"
     t.index ["user_id", "request_key", "request_occurrence"], name: "index_inbox_removals_user_request_occurrence", unique: true
     t.index ["user_id", "request_key"], name: "index_inbox_removals_on_user_and_request", unique: true
-    t.index ["user_id"], name: "index_inbox_removals_on_user_id"
   end
 
   create_table "inbox_request_ownerships", force: :cascade do |t|
@@ -2515,7 +2421,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "responsible_phase", comment: "Phase that owns the request; NULL for platform requests."
     t.datetime "updated_at", null: false
     t.index ["project_id", "responsible_phase"], name: "idx_on_project_id_responsible_phase_049615cd29"
-    t.index ["project_id"], name: "index_inbox_request_ownerships_on_project_id"
     t.index ["request_key"], name: "index_inbox_request_ownerships_on_request_key", unique: true
   end
 
@@ -2537,8 +2442,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id", "category"], name: "index_integration_credentials_on_account_id_and_category"
     t.index ["account_id", "revoked_at"], name: "index_integration_credentials_on_account_id_and_revoked_at"
     t.index ["account_id", "service_key", "name"], name: "idx_on_account_id_service_key_name_e4c03e1ea7", unique: true
-    t.index ["account_id", "service_key"], name: "index_integration_credentials_on_account_id_and_service_key"
-    t.index ["account_id"], name: "index_integration_credentials_on_account_id"
     t.index ["created_by_id"], name: "index_integration_credentials_on_created_by_id"
   end
 
@@ -2553,7 +2456,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "verdict_id", comment: "The intent-conformance verdict this decision responds to, when one exists."
     t.index ["actor_id"], name: "index_intent_conformance_decisions_on_actor_id"
     t.index ["issue_id", "action", "head_sha"], name: "index_intent_conformance_decisions_on_issue_action_head"
-    t.index ["issue_id"], name: "index_intent_conformance_decisions_on_issue_id"
     t.index ["verdict_id"], name: "index_intent_conformance_decisions_on_verdict_id"
   end
 
@@ -2574,7 +2476,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["design_amendment_id"], name: "index_intent_conformance_resolutions_on_design_amendment_id"
     t.index ["issue_id", "pr_head_sha"], name: "index_intent_resolutions_unique_issue_head", unique: true
-    t.index ["issue_id"], name: "index_intent_conformance_resolutions_on_issue_id"
     t.index ["project_id"], name: "index_intent_conformance_resolutions_on_project_id"
     t.index ["resolution_type"], name: "index_intent_conformance_resolutions_on_resolution_type"
     t.index ["resolved_by_id"], name: "index_intent_conformance_resolutions_on_resolved_by_id"
@@ -2593,9 +2494,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "status", default: "pending", null: false, comment: "pending while the review chain (including retries) is active; completed once terminal (see IntentConformanceReviewSchedule::STATUSES)."
     t.datetime "updated_at", null: false
     t.index ["issue_id", "pr_head_sha", "approved_design_revision"], name: "idx_intent_review_schedules_unique_identity", unique: true, comment: "Repeated scans of the same (pull request, PR head, approved design revision) never spawn a second review chain."
-    t.index ["issue_id"], name: "index_intent_conformance_review_schedules_on_issue_id"
     t.index ["project_id", "status"], name: "idx_intent_review_schedules_project_status", comment: "Backs the bounded per-project pending-schedule check."
-    t.index ["project_id"], name: "index_intent_conformance_review_schedules_on_project_id"
   end
 
   create_table "intent_conformance_shadow_evaluation_labels", comment: "Durable blinded reference labels for one evaluation: save/resume state per case, original outcome preserved, post-result revisions appended alongside (#4594).", force: :cascade do |t|
@@ -2616,7 +2515,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["recorded_by_id"], name: "idx_on_recorded_by_id_38f8005397"
     t.index ["revised_by_id"], name: "idx_on_revised_by_id_74dce43a7b"
     t.index ["shadow_evaluation_id", "case_id"], name: "idx_shadow_evaluation_labels_case", unique: true, comment: "One durable label row per case: saves update in place, giving durable save/resume."
-    t.index ["shadow_evaluation_id"], name: "idx_on_shadow_evaluation_id_faf0701cf6"
   end
 
   create_table "intent_conformance_shadow_evaluation_runs", comment: "Executed reviewer run per corpus case: the actual reviewer verdict recorded after the reference set froze (#4594). Failures persist as not_evaluated with a reason.", force: :cascade do |t|
@@ -2632,7 +2530,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.string "verdict", default: "not_evaluated", null: false, comment: "within_scope | material_drift | uncertain | not_evaluated."
     t.index ["shadow_evaluation_id", "case_id"], name: "idx_shadow_evaluation_runs_case", unique: true, comment: "At most one executed reviewer run per case; re-execution retries failures in place."
-    t.index ["shadow_evaluation_id"], name: "idx_on_shadow_evaluation_id_ffb203051f"
   end
 
   create_table "intent_conformance_shadow_evaluations", comment: "Solo-maintainer RDR-067 shadow evaluation: one labeling session per evidence generation (project, purpose, frozen corpus manifest digest) with blinded reference labels, executed reviewer runs, and the reproducible report (#4594).", force: :cascade do |t|
@@ -2658,7 +2555,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["created_by_id"], name: "index_intent_conformance_shadow_evaluations_on_created_by_id"
     t.index ["project_id", "purpose", "manifest_digest"], name: "idx_shadow_evaluations_one_per_evidence_generation", unique: true, comment: "Repeated Start/Resume actions reuse the same evaluation for the same evidence generation."
-    t.index ["project_id"], name: "index_intent_conformance_shadow_evaluations_on_project_id"
     t.index ["solo_maintainer_id"], name: "idx_on_solo_maintainer_id_9b501cd90c"
   end
 
@@ -2677,7 +2573,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "reviewer_run_id", comment: "The independent reviewer AgentRun that produced this verdict, when available."
     t.datetime "updated_at", null: false
     t.index ["issue_id", "pr_head_sha", "evaluated_at"], name: "index_intent_conformance_verdicts_on_issue_head_evaluated_at"
-    t.index ["issue_id"], name: "index_intent_conformance_verdicts_on_issue_id"
     t.index ["outcome"], name: "index_intent_conformance_verdicts_on_outcome"
     t.index ["project_id"], name: "index_intent_conformance_verdicts_on_project_id"
     t.index ["reviewer_run_id"], name: "index_intent_conformance_verdicts_on_reviewer_run_id"
@@ -2715,7 +2610,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["depends_on_issue_id"], name: "index_issue_dependencies_on_depends_on_issue_id"
     t.index ["issue_id", "depends_on_issue_id"], name: "idx_issue_dependencies_unique", unique: true
     t.index ["issue_id", "depends_on_owner", "depends_on_repo", "depends_on_number"], name: "idx_issue_deps_external_unique", unique: true, where: "(depends_on_owner IS NOT NULL)"
-    t.index ["issue_id"], name: "index_issue_dependencies_on_issue_id"
     t.check_constraint "depends_on_issue_id IS NOT NULL AND depends_on_owner IS NULL AND depends_on_repo IS NULL AND depends_on_number IS NULL OR depends_on_issue_id IS NULL AND NULLIF(depends_on_owner::text, ''::text) IS NOT NULL AND NULLIF(depends_on_repo::text, ''::text) IS NOT NULL AND depends_on_number > 0", name: "issue_dependencies_depends_on_xor"
   end
 
@@ -2726,7 +2620,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false, comment: "The user who should receive the notification."
     t.index ["issue_id", "user_id", "subscription_type"], name: "index_issue_merge_subscriptions_on_dedup", unique: true
-    t.index ["issue_id"], name: "index_issue_merge_subscriptions_on_issue_id"
     t.index ["user_id"], name: "index_issue_merge_subscriptions_on_user_id"
   end
 
@@ -2841,7 +2734,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["project_id", "paused"], name: "index_issues_on_project_id_and_paused"
     t.index ["project_id", "pr_review_phase"], name: "idx_issues_pr_review_phase", where: "((is_pull_request = true) AND ((github_state)::text = 'open'::text))"
     t.index ["project_id", "source", "github_state"], name: "idx_issues_on_project_source_state"
-    t.index ["project_id"], name: "index_issues_on_project_id"
     t.index ["relationships_parsed_at"], name: "index_issues_on_relationships_parsed_at"
     t.index ["reopened_by_id"], name: "index_issues_on_reopened_by_id"
     t.index ["source"], name: "index_issues_on_source"
@@ -2861,13 +2753,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "status", limit: 50, default: "active", null: false
     t.datetime "updated_at", null: false
     t.index ["collector_run_id", "content_hash"], name: "index_knowledge_artifacts_on_collector_run_id_and_content_hash", unique: true
-    t.index ["collector_run_id"], name: "index_knowledge_artifacts_on_collector_run_id"
     t.index ["identifier"], name: "index_knowledge_artifacts_on_identifier_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["project_id", "artifact_type", "scope_path", "identifier", "collector_type", "status"], name: "idx_knowledge_artifacts_on_project_type_scope_id_ctype_status"
     t.index ["project_id", "artifact_type", "scope_path", "identifier", "collector_type"], name: "idx_knowledge_artifacts_active_unique", unique: true, where: "((status)::text = 'active'::text)"
     t.index ["project_id", "status", "artifact_type"], name: "idx_knowledge_artifacts_on_project_status_type", comment: "Covers GROUP BY artifact_type WHERE project_id AND status for project show page artifact counts"
     t.index ["project_id", "status", "identifier"], name: "idx_knowledge_artifacts_project_status_identifier"
-    t.index ["project_id"], name: "index_knowledge_artifacts_on_project_id"
     t.index ["status"], name: "index_knowledge_artifacts_on_status"
   end
 
@@ -2883,7 +2773,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["created_at"], name: "idx_knowledge_audit_events_on_created_at", using: :brin
     t.index ["event_type"], name: "index_knowledge_audit_events_on_event_type"
     t.index ["project_id", "created_at", "id"], name: "idx_knowledge_audit_events_on_project_created_at_id", order: { created_at: :desc, id: :desc }
-    t.index ["project_id"], name: "index_knowledge_audit_events_on_project_id"
     t.index ["target_type", "target_id"], name: "index_knowledge_audit_events_on_target_type_and_target_id"
   end
 
@@ -2935,7 +2824,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["project_id", "recommendation_type"], name: "idx_on_project_id_recommendation_type_333faaed2e"
     t.index ["project_id", "status"], name: "index_knowledge_recommendations_on_project_id_and_status"
-    t.index ["project_id"], name: "index_knowledge_recommendations_on_project_id"
   end
 
   create_table "knowledge_runs", force: :cascade do |t|
@@ -2956,7 +2844,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["operation_type", "status", "failure_reason"], name: "index_knowledge_runs_on_failure_diagnostics"
     t.index ["project_id", "status", "completed_at"], name: "index_knowledge_runs_on_project_id_and_status"
-    t.index ["project_id"], name: "index_knowledge_runs_on_project_id"
     t.index ["proxy_token"], name: "index_knowledge_runs_on_proxy_token", unique: true
   end
 
@@ -2973,10 +2860,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.integer "token_count", default: 0, null: false, comment: "Approximate token cost of the retrieved knowledge context."
     t.datetime "updated_at", null: false
     t.index ["agent_run_id", "artifact_type", "context_type"], name: "idx_knowledge_usage_stats_unique", unique: true
-    t.index ["agent_run_id"], name: "index_knowledge_usage_stats_on_agent_run_id"
     t.index ["artifact_type", "goal"], name: "index_knowledge_usage_stats_on_artifact_type_and_goal"
     t.index ["project_id", "created_at"], name: "index_knowledge_usage_stats_on_project_id_and_created_at"
-    t.index ["project_id"], name: "index_knowledge_usage_stats_on_project_id"
   end
 
   create_table "layered_verification_check_results", force: :cascade do |t|
@@ -3031,7 +2916,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["agent_run_id"], name: "index_layered_verification_findings_on_agent_run_id"
     t.index ["obligation_id"], name: "index_layered_verification_findings_on_obligation_id"
     t.index ["project_id", "obligation_external_identity", "correspondence_claim_type", "cause_signature"], name: "index_layered_verification_findings_identity", unique: true
-    t.index ["project_id"], name: "index_layered_verification_findings_on_project_id"
   end
 
   create_table "layered_verification_obligations", force: :cascade do |t|
@@ -3050,7 +2934,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["change_intent_id"], name: "index_layered_verification_obligations_on_change_intent_id"
     t.index ["project_id", "framework", "external_identity"], name: "index_layered_verification_obligations_identity", unique: true
-    t.index ["project_id"], name: "index_layered_verification_obligations_on_project_id"
     t.index ["superseded_by_id"], name: "index_layered_verification_obligations_on_superseded_by_id"
   end
 
@@ -3074,9 +2957,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.integer "revision_number", default: 1, null: false
     t.datetime "updated_at", null: false
     t.index ["agent_run_id", "revision_number"], name: "index_layered_verification_review_packages_revision", unique: true
-    t.index ["agent_run_id"], name: "index_layered_verification_review_packages_on_agent_run_id"
     t.index ["project_id", "package_digest"], name: "index_layered_verification_review_packages_identity"
-    t.index ["project_id"], name: "index_layered_verification_review_packages_on_project_id"
   end
 
   create_table "linear_tokens", force: :cascade do |t|
@@ -3092,7 +2973,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "validation_error"
     t.string "validation_status", default: "pending", null: false
     t.index ["account_id", "name"], name: "index_linear_tokens_on_account_id_and_name", unique: true
-    t.index ["account_id"], name: "index_linear_tokens_on_account_id"
     t.index ["created_by_id"], name: "index_linear_tokens_on_created_by_id"
     t.index ["revoked_at"], name: "index_linear_tokens_on_revoked_at"
   end
@@ -3128,7 +3008,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["free_variant_of_id"], name: "index_llm_models_on_free_variant_of_id"
     t.index ["model_id"], name: "index_llm_models_on_model_id", unique: true
     t.index ["provider", "active"], name: "index_llm_models_on_provider_and_active"
-    t.index ["provider"], name: "index_llm_models_on_provider"
     t.index ["tier"], name: "index_llm_models_on_tier"
     t.check_constraint "tier IS NULL OR (tier::text = ANY (ARRAY['low'::character varying::text, 'mid'::character varying::text, 'high'::character varying::text]))", name: "llm_models_tier_check"
   end
@@ -3150,7 +3029,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["output_type"], name: "index_llm_output_metrics_on_output_type"
     t.index ["project_id", "output_type", "created_at"], name: "idx_llm_output_metrics_project_type_time"
     t.index ["project_id", "output_type", "source_type", "source_id"], name: "idx_llm_output_metrics_unique_source", unique: true
-    t.index ["project_id"], name: "index_llm_output_metrics_on_project_id"
     t.index ["prompt_slug", "prompt_version_id"], name: "idx_llm_output_metrics_slug_version"
     t.index ["prompt_version_id"], name: "index_llm_output_metrics_on_prompt_version_id"
     t.index ["source_type", "source_id"], name: "index_llm_output_metrics_on_source_type_and_source_id"
@@ -3211,7 +3089,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id"], name: "index_maintenance_finding_occurrences_on_account_id"
     t.index ["maintenance_finding_id"], name: "idx_on_maintenance_finding_id_3dbd81edcc"
     t.index ["maintenance_report_id", "maintenance_finding_id"], name: "index_maintenance_occurrences_on_report_and_finding", unique: true
-    t.index ["maintenance_report_id"], name: "index_maintenance_finding_occurrences_on_maintenance_report_id"
   end
 
   create_table "maintenance_findings", force: :cascade do |t|
@@ -3231,7 +3108,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_maintenance_findings_on_account_id"
     t.index ["project_id", "recipe_key", "identity_digest"], name: "index_maintenance_findings_on_recurring_identity", unique: true
-    t.index ["project_id"], name: "index_maintenance_findings_on_project_id"
   end
 
   create_table "maintenance_reports", force: :cascade do |t|
@@ -3276,7 +3152,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id", "certification_status"], name: "idx_marketplace_entries_account_certification"
     t.index ["account_id", "entry_type", "status"], name: "idx_marketplace_entries_lookup"
     t.index ["account_id", "team_scope", "status"], name: "idx_marketplace_entries_scope"
-    t.index ["account_id"], name: "index_marketplace_entries_on_account_id"
     t.index ["current_version_id"], name: "index_marketplace_entries_on_current_version_id"
     t.index ["extension_points"], name: "index_marketplace_entries_on_extension_points", using: :gin
     t.index ["tags"], name: "index_marketplace_entries_on_tags", using: :gin
@@ -3293,7 +3168,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["marketplace_entry_id", "mode", "position"], name: "index_marketplace_entry_rules_on_entry_mode_position"
     t.index ["marketplace_entry_id", "mode"], name: "index_marketplace_entry_rules_unique_mode", unique: true
-    t.index ["marketplace_entry_id"], name: "index_marketplace_entry_rules_on_marketplace_entry_id"
   end
 
   create_table "marketplace_entry_versions", comment: "Immutable provider-content snapshots for marketplace entries", force: :cascade do |t|
@@ -3307,7 +3181,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.integer "version", default: 1, null: false
     t.index ["marketplace_entry_id", "version"], name: "index_marketplace_entry_versions_unique_version", unique: true
-    t.index ["marketplace_entry_id"], name: "index_marketplace_entry_versions_on_marketplace_entry_id"
   end
 
   create_table "mcp_server_definitions", force: :cascade do |t|
@@ -3327,7 +3200,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "url", limit: 2048
     t.index ["account_id", "enabled"], name: "index_mcp_server_definitions_on_account_id_and_enabled"
     t.index ["account_id", "name"], name: "index_mcp_server_definitions_on_account_id_and_name", unique: true
-    t.index ["account_id"], name: "index_mcp_server_definitions_on_account_id"
   end
 
   create_table "model_availability_checks", comment: "Per (model, runner, auth, account) availability evidence from reconciliation, kept distinct from the global LlmModel catalog so a scheduled sync cannot silently undo a validated availability change or a structured runtime rejection.", force: :cascade do |t|
@@ -3386,7 +3258,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "subject_type", null: false
     t.datetime "updated_at", null: false
     t.index ["account_id", "source", "subject_type", "subject_id"], name: "index_notification_rule_states_on_dedup", unique: true
-    t.index ["account_id"], name: "index_notification_rule_states_on_account_id"
     t.index ["subject_type", "subject_id"], name: "index_notification_rule_states_on_subject"
   end
 
@@ -3427,7 +3298,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id", "position"], name: "index_onboarding_steps_on_account_id_and_position"
     t.index ["account_id", "step"], name: "index_onboarding_steps_on_account_id_and_step", unique: true
-    t.index ["account_id"], name: "index_onboarding_steps_on_account_id"
   end
 
   create_table "openrouter_zdr_catalogs", force: :cascade do |t|
@@ -3517,7 +3387,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["project_id", "pull_request_number", "commit_sha", "route_name"], name: "idx_page_load_measurements_capture_route", unique: true
     t.index ["project_id", "pull_request_number", "route_name"], name: "idx_page_load_measurements_pr_route"
     t.index ["project_id", "route_name", "captured_at"], name: "idx_page_load_measurements_route_recent", order: { captured_at: :desc }
-    t.index ["project_id"], name: "index_page_load_measurements_on_project_id"
     t.check_constraint "sample_count >= 1", name: "chk_page_load_measurements_sample_count"
     t.check_constraint "source::text = 'screenshot_capture'::text", name: "chk_page_load_measurements_source_valid"
   end
@@ -3548,7 +3417,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["agent_run_id"], name: "index_page_load_regression_findings_on_agent_run_id"
     t.index ["project_id", "pull_request_number", "route_name"], name: "idx_page_load_findings_one_open_per_route", unique: true, where: "((status)::text = 'open'::text)"
     t.index ["project_id", "pull_request_number", "status"], name: "idx_page_load_findings_pr_status"
-    t.index ["project_id"], name: "index_page_load_regression_findings_on_project_id"
     t.check_constraint "followup_attempts >= 0", name: "chk_page_load_findings_attempts_non_negative"
     t.check_constraint "status::text = ANY (ARRAY['open'::character varying::text, 'resolved'::character varying::text, 'superseded'::character varying::text])", name: "chk_page_load_findings_status_valid"
   end
@@ -3564,7 +3432,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["issue_id"], name: "index_partial_closeout_projection_entries_on_issue_id", unique: true
     t.index ["project_id", "projection_generation"], name: "idx_partial_closeout_projection_entries_generation"
-    t.index ["project_id"], name: "index_partial_closeout_projection_entries_on_project_id"
   end
 
   create_table "partial_closeout_projections", force: :cascade do |t|
@@ -3589,7 +3456,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "state_token", comment: "Opaque CSRF state token tied to the user's session at install time; included for audit / forensic value, not used as a binding signal in itself"
     t.datetime "updated_at", null: false
     t.index ["account_id", "github_installation_id"], name: "idx_pending_install_claims_on_account_installation", unique: true
-    t.index ["account_id"], name: "index_pending_install_claims_on_account_id"
     t.index ["expires_at"], name: "index_pending_install_claims_on_expires_at"
     t.index ["github_installation_id"], name: "index_pending_install_claims_on_github_installation_id"
   end
@@ -3610,10 +3476,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["revoked_at"], name: "index_personal_access_tokens_on_revoked_at"
     t.index ["token_digest"], name: "index_personal_access_tokens_on_token_digest", unique: true
     t.index ["user_id", "name"], name: "index_personal_access_tokens_on_user_id_and_name", unique: true
-    t.index ["user_id"], name: "index_personal_access_tokens_on_user_id"
   end
 
   create_table "pghero_overview_findings", comment: "Development PgHero Overview scan state; system-wide, not tenant-owned.", force: :cascade do |t|
+    t.jsonb "assessment", default: {}, null: false
     t.integer "consecutive_observations", default: 0, null: false
     t.datetime "created_at", null: false
     t.text "database", null: false
@@ -3623,10 +3489,30 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "github_issue_number"
     t.datetime "issue_last_updated_at"
     t.datetime "last_seen_at", null: false
+    t.jsonb "observation", default: {}, null: false
     t.bigint "project_id", null: false
+    t.bigint "repair_id"
     t.datetime "resolved_at"
     t.datetime "updated_at", null: false
     t.index ["project_id", "database", "finding_key"], name: "index_pghero_overview_findings_on_project_db_finding_key", unique: true
+    t.index ["repair_id"], name: "index_pghero_overview_findings_on_repair_id"
+  end
+
+  create_table "pghero_overview_repairs", comment: "Project-scoped development database repair ownership.", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.text "database", null: false
+    t.bigint "github_issue_number"
+    t.bigint "github_pr_number"
+    t.text "instructions", default: "", null: false
+    t.datetime "issue_last_updated_at"
+    t.boolean "managed_issue", default: true, null: false
+    t.bigint "project_id", null: false
+    t.text "rationale", default: "", null: false
+    t.text "repair_key", null: false
+    t.datetime "resolved_at"
+    t.text "title", null: false
+    t.datetime "updated_at", null: false
+    t.index ["project_id", "database", "repair_key"], name: "index_pghero_repairs_on_project_database_key", unique: true
   end
 
   create_table "pghero_queries", comment: "Normalized SQL for development database diagnostics; system-wide, not tenant-owned.", force: :cascade do |t|
@@ -3740,7 +3626,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["agent_run_id"], name: "index_preview_sessions_on_agent_run_id"
     t.index ["project_id", "created_at"], name: "index_preview_sessions_on_project_id_and_created_at", order: { created_at: :desc }
     t.index ["project_id", "status"], name: "index_preview_sessions_on_project_and_status"
-    t.index ["project_id"], name: "index_preview_sessions_on_project_id"
     t.index ["status", "expires_at"], name: "index_preview_sessions_on_status_and_expires_at"
     t.index ["token"], name: "index_preview_sessions_on_token", unique: true
     t.index ["tunnel_port"], name: "index_preview_sessions_on_tunnel_port_active", unique: true, where: "((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('provisioning'::character varying)::text, ('starting'::character varying)::text, ('ready'::character varying)::text]))"
@@ -3775,7 +3660,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.float "standard_deviation", default: 0.0, null: false, comment: "Historical standard deviation for the tracked metric."
     t.datetime "updated_at", null: false
     t.index ["project_id", "metric_name"], name: "index_project_baselines_on_project_id_and_metric_name", unique: true
-    t.index ["project_id"], name: "index_project_baselines_on_project_id"
   end
 
   create_table "project_convention_detections", comment: "Repository-derived convention detections captured for a specific project version.", force: :cascade do |t|
@@ -3791,9 +3675,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.jsonb "value", default: {}, null: false, comment: "Normalized detected convention payload."
     t.index ["project_id", "key"], name: "index_project_convention_detections_on_project_id_and_key"
-    t.index ["project_id"], name: "index_project_convention_detections_on_project_id"
     t.index ["project_version_id", "key", "detector_key"], name: "idx_project_convention_detections_unique_detector", unique: true
-    t.index ["project_version_id"], name: "index_project_convention_detections_on_project_version_id"
   end
 
   create_table "project_convention_overrides", comment: "Explicit per-project overrides for detected repository conventions.", force: :cascade do |t|
@@ -3807,7 +3689,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.jsonb "value", default: {}, null: false, comment: "Explicit project-scoped convention override payload."
     t.index ["project_id", "key"], name: "index_project_convention_overrides_on_project_id_and_key", unique: true
-    t.index ["project_id"], name: "index_project_convention_overrides_on_project_id"
   end
 
   create_table "project_convention_recommendations", comment: "Actionable convention-based recommendations for a project, with dismissal and audit tracking.", force: :cascade do |t|
@@ -3830,7 +3711,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["dismissed_by_id"], name: "index_project_convention_recommendations_on_dismissed_by_id"
     t.index ["project_id", "convention_key", "action_type"], name: "index_convention_recs_on_project_key_action", unique: true, where: "((status)::text = 'pending'::text)"
     t.index ["project_id", "status"], name: "index_convention_recs_on_project_status"
-    t.index ["project_id"], name: "index_project_convention_recommendations_on_project_id"
   end
 
   create_table "project_delegation_intent_checkpoints", comment: "Grouped material intent questions and their immutable settlement binding.", force: :cascade do |t|
@@ -3846,7 +3726,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "status", default: "open", null: false
     t.datetime "updated_at", null: false
     t.index ["feature_intent_id", "status"], name: "index_project_delegation_checkpoints_on_intent_and_status"
-    t.index ["feature_intent_id"], name: "idx_on_feature_intent_id_529a7745bc"
   end
 
   create_table "project_delegation_intent_settlements", comment: "Append-only human settlement bound to exact design and acceptance revisions.", force: :cascade do |t|
@@ -3860,7 +3739,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "settled_by_id", null: false
     t.datetime "updated_at", null: false
     t.index ["intent_checkpoint_id", "created_at"], name: "idx_pd_intent_settlements_checkpoint_created"
-    t.index ["intent_checkpoint_id"], name: "idx_on_intent_checkpoint_id_afe16ad6d6"
     t.index ["settled_by_id"], name: "index_project_delegation_intent_settlements_on_settled_by_id"
   end
 
@@ -3899,9 +3777,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
     t.index ["project_id", "role"], name: "index_project_memberships_on_project_id_and_role"
-    t.index ["project_id"], name: "index_project_memberships_on_project_id"
     t.index ["user_id", "project_id"], name: "index_project_memberships_on_user_id_and_project_id", unique: true
-    t.index ["user_id"], name: "index_project_memberships_on_user_id"
   end
 
   create_table "project_service_containers", force: :cascade do |t|
@@ -3910,7 +3786,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "service_container_id", null: false
     t.datetime "updated_at", null: false
     t.index ["project_id", "service_container_id"], name: "idx_project_service_containers_unique", unique: true
-    t.index ["project_id"], name: "index_project_service_containers_on_project_id"
     t.index ["service_container_id"], name: "index_project_service_containers_on_service_container_id"
   end
 
@@ -3925,7 +3800,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["project_id", "commit_sha"], name: "index_project_versions_on_project_id_and_commit_sha", unique: true
     t.index ["project_id", "committed_at"], name: "index_project_versions_on_project_id_and_committed_at", order: { committed_at: :desc }
-    t.index ["project_id"], name: "index_project_versions_on_project_id"
   end
 
   create_table "projects", force: :cascade do |t|
@@ -4088,7 +3962,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["prompt_id", "idempotency_key"], name: "index_prompt_versions_on_prompt_and_idempotency_key", unique: true, where: "(idempotency_key IS NOT NULL)"
     t.index ["prompt_id", "review_status"], name: "index_prompt_versions_on_prompt_and_review_status", where: "(review_status IS NOT NULL)"
     t.index ["prompt_id", "version"], name: "index_prompt_versions_on_prompt_id_and_version", unique: true
-    t.index ["prompt_id"], name: "index_prompt_versions_on_prompt_id"
     t.index ["retired_at"], name: "index_prompt_versions_on_retired_at"
     t.index ["reviewed_by_user_id"], name: "index_prompt_versions_on_reviewed_by_user_id"
   end
@@ -4127,7 +4000,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "user_id", null: false
     t.index ["user_id", "api_service_type"], name: "index_provider_api_keys_on_user_id_and_api_service_type"
     t.index ["user_id", "name"], name: "index_provider_api_keys_on_user_id_and_name", unique: true
-    t.index ["user_id"], name: "index_provider_api_keys_on_user_id"
   end
 
   create_table "provider_identity_mappings", comment: "Explicit Paid-to-provider (Linear, GitHub) identity mapping used for trust admission and comment authorship.", force: :cascade do |t|
@@ -4141,7 +4013,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "user_id", null: false
     t.index ["account_id", "provider", "external_id"], name: "index_provider_identity_mappings_on_provider_identity", unique: true
     t.index ["account_id", "user_id", "provider"], name: "index_provider_identity_mappings_on_user_and_provider", unique: true
-    t.index ["account_id"], name: "index_provider_identity_mappings_on_account_id"
     t.index ["created_by_id"], name: "index_provider_identity_mappings_on_created_by_id"
     t.index ["user_id"], name: "index_provider_identity_mappings_on_user_id"
   end
@@ -4168,7 +4039,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id"], name: "index_provisioning_intents_on_account_id"
     t.index ["agent_run_id", "resource_kind", "attempt"], name: "index_provisioning_intents_on_run_kind_attempt", unique: true
     t.index ["agent_run_id", "runner_type", "request_id"], name: "index_provisioning_intents_on_run_runner_request", unique: true, where: "(request_id IS NOT NULL)"
-    t.index ["agent_run_id"], name: "index_provisioning_intents_on_agent_run_id"
     t.index ["project_id"], name: "index_provisioning_intents_on_project_id"
     t.index ["provider_resource_id"], name: "index_provisioning_intents_on_provider_resource_id", where: "(provider_resource_id IS NOT NULL)"
     t.index ["status", "created_at"], name: "index_provisioning_intents_on_status_and_created_at"
@@ -4185,7 +4055,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.decimal "threshold_value", precision: 5, scale: 4, null: false, comment: "Specific threshold value that was breached or recovered."
     t.datetime "updated_at", null: false
     t.index ["project_id", "event_type", "created_at"], name: "idx_quality_gate_events_project_type_time"
-    t.index ["project_id"], name: "index_quality_gate_events_on_project_id"
     t.index ["quality_metric_id"], name: "index_quality_gate_events_on_quality_metric_id"
     t.index ["quality_threshold_id"], name: "index_quality_gate_events_on_quality_threshold_id"
   end
@@ -4203,13 +4072,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "source", default: "agent_run", null: false, comment: "Origin of the metric row so scheduled mutation sweeps stay distinct from per-agent-run quality metrics."
     t.datetime "updated_at", null: false
     t.index ["agent_run_id", "metric_type"], name: "index_quality_metrics_on_agent_run_and_type", unique: true
-    t.index ["agent_run_id"], name: "index_quality_metrics_on_agent_run_id"
     t.index ["composite_score"], name: "index_quality_metrics_on_composite_score"
     t.index ["created_at"], name: "index_quality_metrics_on_created_at"
     t.index ["metric_type"], name: "index_quality_metrics_on_metric_type"
     t.index ["prompt_version_id", "created_at"], name: "idx_quality_metrics_prompt_recent_composite", order: { created_at: :desc }, where: "(composite_score IS NOT NULL)"
     t.index ["prompt_version_id", "created_at"], name: "index_quality_metrics_on_prompt_version_and_created_at"
-    t.index ["prompt_version_id"], name: "index_quality_metrics_on_prompt_version_id"
     t.index ["source"], name: "index_quality_metrics_on_source"
   end
 
@@ -4224,7 +4091,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["agent_run_id"], name: "index_quality_pause_events_on_agent_run_id"
     t.index ["project_id", "created_at"], name: "index_quality_pause_events_on_project_id_and_created_at"
-    t.index ["project_id"], name: "index_quality_pause_events_on_project_id"
   end
 
   create_table "quality_recovery_actions", comment: "Tracks remediation steps proposed or executed after a quality gate pause so recovery effectiveness can be measured.", force: :cascade do |t|
@@ -4245,7 +4111,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["action_type"], name: "index_quality_recovery_actions_on_action_type"
     t.index ["agent_run_id"], name: "index_quality_recovery_actions_on_agent_run_id"
     t.index ["project_id", "created_at"], name: "index_quality_recovery_actions_on_project_id_and_created_at"
-    t.index ["project_id"], name: "index_quality_recovery_actions_on_project_id"
     t.index ["prompt_version_id"], name: "index_quality_recovery_actions_on_prompt_version_id"
     t.index ["status"], name: "index_quality_recovery_actions_on_status"
   end
@@ -4305,6 +4170,30 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["proposed_action"], name: "index_remediation_decisions_on_proposed_action"
   end
 
+  create_table "review_dependency_builds", comment: "Single-attempt isolated review dependency image preparation receipts.", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "agent_image_id"
+    t.string "base_image", null: false
+    t.datetime "completed_at"
+    t.string "container_host", null: false
+    t.string "container_id"
+    t.datetime "created_at", null: false
+    t.string "dependency_key", null: false
+    t.jsonb "manifest", default: {}, null: false
+    t.bigint "project_id", null: false
+    t.jsonb "receipt", default: {}, null: false
+    t.string "source_revision", null: false
+    t.datetime "started_at"
+    t.string "status", default: "queued", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "user_id"
+    t.index ["account_id"], name: "index_review_dependency_builds_on_account_id"
+    t.index ["agent_image_id"], name: "index_review_dependency_builds_on_agent_image_id"
+    t.index ["project_id", "dependency_key"], name: "idx_review_dependency_build_identity", unique: true
+    t.index ["project_id"], name: "index_review_dependency_builds_on_project_id"
+    t.index ["user_id"], name: "index_review_dependency_builds_on_user_id"
+  end
+
   create_table "roi_benchmarks", comment: "Customer-specific comparison baselines used in ROI dashboards and pilot reports.", force: :cascade do |t|
     t.integer "accepted_pr_count", default: 0, null: false, comment: "Accepted pull requests included in this benchmark window."
     t.decimal "average_cycle_time_hours", precision: 10, scale: 2, comment: "Average elapsed hours from issue intake to accepted pull request."
@@ -4349,12 +4238,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.string "runner_key", limit: 64, null: false, comment: "Provider key (claude, codex, gemini, copilot)."
     t.datetime "updated_at", null: false
     t.index ["account_id", "attempted_at"], name: "idx_runner_auth_attempts_account_attempted"
-    t.index ["account_id"], name: "index_runner_auth_attempts_on_account_id"
     t.index ["agent_run_id", "attempt_stage", "attempted_at"], name: "idx_runner_auth_attempts_run_stage_attempted"
-    t.index ["agent_run_id"], name: "index_runner_auth_attempts_on_agent_run_id"
     t.index ["attempt_stage", "result", "attempted_at"], name: "idx_runner_auth_attempts_stage_result_attempted"
     t.index ["project_id", "attempted_at"], name: "idx_runner_auth_attempts_project_attempted"
-    t.index ["project_id"], name: "index_runner_auth_attempts_on_project_id"
     t.index ["result", "attempted_at"], name: "idx_runner_auth_attempts_result_attempted"
     t.index ["runner_credential_id"], name: "index_runner_auth_attempts_on_runner_credential_id"
     t.index ["runner_key", "auth_source", "container_host", "attempted_at"], name: "idx_runner_auth_attempts_provider_source_host_attempted"
@@ -4374,7 +4260,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_runner_auth_materializations_on_account_id"
     t.index ["agent_run_id", "runner_key", "container_id"], name: "idx_runner_auth_materializations_run_runner_container", unique: true
-    t.index ["agent_run_id"], name: "index_runner_auth_materializations_on_agent_run_id"
     t.index ["project_id"], name: "index_runner_auth_materializations_on_project_id"
     t.index ["runner_credential_id"], name: "index_runner_auth_materializations_on_runner_credential_id"
   end
@@ -4396,8 +4281,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id", "revoked_at"], name: "index_runner_credentials_on_account_id_and_revoked_at"
     t.index ["account_id", "runner_key", "name"], name: "idx_runner_credentials_on_account_runner_key_name", unique: true
-    t.index ["account_id", "runner_key"], name: "index_runner_credentials_on_account_id_and_runner_key"
-    t.index ["account_id"], name: "index_runner_credentials_on_account_id"
     t.index ["created_by_id"], name: "index_runner_credentials_on_created_by_id"
   end
 
@@ -4571,10 +4454,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "peak_memory_bytes"
     t.integer "port", null: false
     t.jsonb "runner_handle", comment: "Persisted ExecutionRunners::RunnerHandle for service containers (RDR-054). Stored alongside docker_container_id."
+    t.string "runtime_host", limit: 64
+    t.bigint "source_service_container_id"
     t.string "status", default: "stopped", null: false
     t.datetime "updated_at", null: false
+    t.index ["account_id", "id"], name: "idx_service_containers_account_identity", unique: true
     t.index ["account_id", "name"], name: "index_service_containers_on_account_id_and_name", unique: true
-    t.index ["account_id"], name: "index_service_containers_on_account_id"
+    t.index ["source_service_container_id", "runtime_host"], name: "idx_service_containers_source_runtime_host", unique: true
+    t.check_constraint "source_service_container_id IS NULL AND runtime_host IS NULL OR source_service_container_id IS NOT NULL AND runtime_host IS NOT NULL AND runtime_host::text <> ''::text AND source_service_container_id <> id", name: "service_containers_runtime_identity"
   end
 
   create_table "shared_delivery_evidence_associations", comment: "Operator-authorized, revision-bound use of a merged PR as delivery evidence for another issue.", force: :cascade do |t|
@@ -4639,9 +4526,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id"], name: "index_staged_closeout_mappings_on_account_id"
     t.index ["invalidated_by_id"], name: "index_staged_closeout_mappings_on_invalidated_by_id"
     t.index ["issue_id", "criterion_key", "revision"], name: "index_staged_closeout_mapping_revisions", unique: true
-    t.index ["issue_id"], name: "index_staged_closeout_mappings_on_issue_id"
     t.index ["project_id", "status"], name: "index_staged_closeout_mappings_on_project_id_and_status"
-    t.index ["project_id"], name: "index_staged_closeout_mappings_on_project_id"
     t.index ["reviewed_by_id"], name: "index_staged_closeout_mappings_on_reviewed_by_id"
     t.index ["staged_closeout_enrollment_id"], name: "index_staged_closeout_mappings_on_enrollment"
   end
@@ -4661,7 +4546,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id"], name: "index_strategies_on_account_id"
     t.index ["current_version_id"], name: "index_strategies_on_current_version_id"
     t.index ["decision_type", "status"], name: "index_strategies_on_decision_type_and_status"
-    t.index ["decision_type"], name: "index_strategies_on_decision_type"
     t.index ["project_id"], name: "index_strategies_on_project_id"
     t.index ["slug", "account_id"], name: "index_strategies_on_slug_account", unique: true, where: "((account_id IS NOT NULL) AND (project_id IS NULL))"
     t.index ["slug", "project_id"], name: "index_strategies_on_slug_project", unique: true, where: "(project_id IS NOT NULL)"
@@ -4741,7 +4625,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["retired_at"], name: "index_strategy_versions_on_retired_at"
     t.index ["strategy_id", "promotion_state"], name: "index_strategy_versions_on_strategy_and_promotion_state"
     t.index ["strategy_id", "version"], name: "index_strategy_versions_on_strategy_id_and_version", unique: true
-    t.index ["strategy_id"], name: "index_strategy_versions_on_strategy_id"
     t.index ["strategy_id"], name: "index_strategy_versions_one_active_per_strategy", unique: true, where: "(((promotion_state)::text = 'active'::text) AND (retired_at IS NULL))"
   end
 
@@ -4754,7 +4637,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["agent_run_id"], name: "index_style_guide_ab_test_assignments_on_agent_run_id"
     t.index ["style_guide_ab_test_id", "agent_run_id"], name: "index_style_guide_ab_test_assignments_unique", unique: true
-    t.index ["style_guide_ab_test_id"], name: "idx_on_style_guide_ab_test_id_653b807c99"
     t.index ["style_guide_ab_test_variant_id"], name: "idx_on_style_guide_ab_test_variant_id_6da5a7dee2"
   end
 
@@ -4769,7 +4651,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["style_guide_ab_test_id", "style_guide_version_id"], name: "index_style_guide_ab_test_variants_on_test_and_version", unique: true
     t.index ["style_guide_ab_test_id"], name: "index_style_guide_ab_test_variants_on_control_per_test", unique: true, where: "(is_control = true)"
-    t.index ["style_guide_ab_test_id"], name: "index_style_guide_ab_test_variants_on_style_guide_ab_test_id"
     t.index ["style_guide_version_id"], name: "index_style_guide_ab_test_variants_on_style_guide_version_id"
   end
 
@@ -4796,7 +4677,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["status"], name: "index_style_guide_ab_tests_on_status"
     t.index ["style_guide_id", "idempotency_key"], name: "idx_on_style_guide_id_idempotency_key_e10519ccd2", unique: true, where: "(idempotency_key IS NOT NULL)"
     t.index ["style_guide_id", "status"], name: "index_style_guide_ab_tests_on_style_guide_id_and_status"
-    t.index ["style_guide_id"], name: "index_style_guide_ab_tests_on_style_guide_id"
     t.index ["winner_variant_id"], name: "index_style_guide_ab_tests_on_winner_variant_id"
   end
 
@@ -4813,11 +4693,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "style_guide_version_id", null: false
     t.datetime "updated_at", null: false
     t.index ["agent_run_id", "guide_name"], name: "index_style_guide_run_exposures_on_run_and_name", unique: true
-    t.index ["agent_run_id"], name: "index_style_guide_run_exposures_on_agent_run_id"
     t.index ["style_guide_ab_test_assignment_id"], name: "idx_on_style_guide_ab_test_assignment_id_d2bca3fb4e"
-    t.index ["style_guide_ab_test_assignment_id"], name: "index_style_guide_run_exposures_on_assignment_id"
     t.index ["style_guide_id", "created_at"], name: "idx_on_style_guide_id_created_at_4675f78c23"
-    t.index ["style_guide_id"], name: "index_style_guide_run_exposures_on_style_guide_id"
     t.index ["style_guide_version_id"], name: "index_style_guide_run_exposures_on_style_guide_version_id"
   end
 
@@ -4848,7 +4725,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["style_guide_id", "idempotency_key"], name: "idx_on_style_guide_id_idempotency_key_48d30b1e0e", unique: true, where: "(idempotency_key IS NOT NULL)"
     t.index ["style_guide_id", "review_status"], name: "index_style_guide_versions_on_style_guide_id_and_review_status"
     t.index ["style_guide_id", "version"], name: "index_style_guide_versions_on_style_guide_id_and_version", unique: true
-    t.index ["style_guide_id"], name: "index_style_guide_versions_on_style_guide_id"
   end
 
   create_table "style_guides", force: :cascade do |t|
@@ -4885,7 +4761,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_supervisor_incident_audits_on_account_id"
     t.index ["supervisor_incident_id", "occurred_at"], name: "idx_on_supervisor_incident_id_occurred_at_1a4244e05f"
-    t.index ["supervisor_incident_id"], name: "index_supervisor_incident_audits_on_supervisor_incident_id"
   end
 
   create_table "supervisor_incidents", force: :cascade do |t|
@@ -4910,7 +4785,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id", "fingerprint"], name: "index_supervisor_incidents_on_account_and_fingerprint", unique: true
     t.index ["account_id", "retention_expires_at"], name: "idx_on_account_id_retention_expires_at_06514e2ffe"
     t.index ["account_id", "status"], name: "index_supervisor_incidents_on_account_id_and_status"
-    t.index ["account_id"], name: "index_supervisor_incidents_on_account_id"
     t.index ["supervisor_snapshot_id"], name: "index_supervisor_incidents_on_supervisor_snapshot_id"
   end
 
@@ -4924,7 +4798,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "retention_expires_at", null: false
     t.datetime "updated_at", null: false
     t.index ["account_id", "retention_expires_at"], name: "idx_on_account_id_retention_expires_at_c5e39567b6"
-    t.index ["account_id"], name: "index_supervisor_snapshots_on_account_id"
   end
 
   create_table "tenant_settings", force: :cascade do |t|
@@ -4974,10 +4847,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["chat_session_id"], name: "index_token_usages_on_chat_session_id"
     t.index ["created_at"], name: "index_token_usages_on_created_at"
     t.index ["knowledge_run_id", "created_at"], name: "idx_token_usages_knowledge_run_created_at"
-    t.index ["knowledge_run_id"], name: "index_token_usages_on_knowledge_run_id"
     t.index ["llm_model"], name: "index_token_usages_on_llm_model"
     t.index ["request_type", "created_at"], name: "idx_token_usages_request_type_created_at"
-    t.index ["request_type"], name: "index_token_usages_on_request_type"
     t.check_constraint "((agent_run_id IS NOT NULL)::integer + (knowledge_run_id IS NOT NULL)::integer + (chat_session_id IS NOT NULL)::integer) = 1", name: "token_usages_exactly_one_run"
   end
 
@@ -5027,7 +4898,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["issue_id"], name: "index_trusted_measurement_attempts_on_issue_id"
     t.index ["project_id", "check_key", "check_version", "deployed_revision", "criterion_key", "external_issue_number"], name: "index_trusted_measurement_attempts_on_identity", unique: true
     t.index ["project_id", "status"], name: "index_trusted_measurement_attempts_on_project_id_and_status"
-    t.index ["project_id"], name: "index_trusted_measurement_attempts_on_project_id"
   end
 
   create_table "trusted_provider_identities", comment: "Account trusted-team/user defaults with project-level additions/overrides, an additional admission path for non-GitHub providers.", force: :cascade do |t|
@@ -5042,7 +4912,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["account_id", "project_id", "provider", "identity_type", "external_id"], name: "index_trusted_identities_on_scope", unique: true
     t.index ["account_id", "provider", "identity_type", "external_id"], name: "index_trusted_identities_on_account_default", unique: true, where: "(project_id IS NULL)"
-    t.index ["account_id"], name: "index_trusted_provider_identities_on_account_id"
     t.index ["created_by_id"], name: "index_trusted_provider_identities_on_created_by_id"
     t.index ["project_id"], name: "index_trusted_provider_identities_on_project_id"
   end
@@ -5164,9 +5033,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id"], name: "index_work_item_assignments_on_account_id"
     t.index ["assigned_by_id"], name: "index_work_item_assignments_on_assigned_by_id"
     t.index ["project_id", "work_item_id"], name: "index_work_item_assignments_on_project_and_work_item"
-    t.index ["project_id"], name: "index_work_item_assignments_on_project_id"
     t.index ["work_item_id", "project_id"], name: "index_work_item_assignments_on_work_item_and_project", unique: true
-    t.index ["work_item_id"], name: "index_work_item_assignments_on_work_item_id"
     t.index ["work_item_project_mapping_id"], name: "index_work_item_assignments_on_work_item_project_mapping_id"
   end
 
@@ -5184,9 +5051,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["created_by_id"], name: "index_work_item_continuation_grants_on_created_by_id"
     t.index ["issue_id", "revoked_at", "completed_at"], name: "index_continuation_grants_active_lookup"
-    t.index ["issue_id"], name: "index_work_item_continuation_grants_on_issue_id"
     t.index ["project_id", "issue_id", "endpoint"], name: "index_continuation_grants_work_item_endpoint"
-    t.index ["project_id"], name: "index_work_item_continuation_grants_on_project_id"
     t.index ["revoked_by_id"], name: "index_work_item_continuation_grants_on_revoked_by_id"
   end
 
@@ -5204,7 +5069,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.bigint "work_item_id", null: false
     t.index ["account_id", "resolved_at"], name: "index_lifecycle_conflicts_on_account_and_resolved"
-    t.index ["account_id"], name: "index_work_item_lifecycle_conflicts_on_account_id"
     t.index ["resolved_by_id"], name: "index_work_item_lifecycle_conflicts_on_resolved_by_id"
     t.index ["work_item_id"], name: "index_work_item_lifecycle_conflicts_on_work_item_id"
   end
@@ -5222,7 +5086,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.index ["account_id", "project_id", "provider", "paid_state"], name: "index_lifecycle_mappings_on_paid_state", unique: true
     t.index ["account_id", "provider", "native_state"], name: "index_lifecycle_mappings_on_account_native_state", unique: true, where: "(project_id IS NULL)"
     t.index ["account_id", "provider", "paid_state"], name: "index_lifecycle_mappings_on_account_paid_state", unique: true, where: "(project_id IS NULL)"
-    t.index ["account_id"], name: "index_work_item_lifecycle_mappings_on_account_id"
     t.index ["created_by_id"], name: "index_work_item_lifecycle_mappings_on_created_by_id"
     t.index ["project_id"], name: "index_work_item_lifecycle_mappings_on_project_id"
   end
@@ -5234,7 +5097,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "work_item_project_mapping_id", null: false
     t.index ["project_id"], name: "index_work_item_project_mapping_targets_on_project_id"
     t.index ["work_item_project_mapping_id", "project_id"], name: "index_mapping_targets_on_mapping_and_project", unique: true
-    t.index ["work_item_project_mapping_id"], name: "index_mapping_targets_on_mapping"
   end
 
   create_table "work_item_project_mappings", comment: "Maps one provider-native project (e.g. a Linear project) to one or more repository-backed Paid projects.", force: :cascade do |t|
@@ -5249,7 +5111,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.bigint "tracker_configuration_id"
     t.datetime "updated_at", null: false
     t.index ["account_id", "provider", "native_project_id"], name: "index_work_item_project_mappings_on_native_identity", unique: true
-    t.index ["account_id"], name: "index_work_item_project_mappings_on_account_id"
     t.index ["created_by_id"], name: "index_work_item_project_mappings_on_created_by_id"
     t.index ["default_execution_project_id"], name: "idx_on_default_execution_project_id_1e58c0e691"
     t.index ["tracker_configuration_id"], name: "index_work_item_project_mappings_on_tracker_configuration_id"
@@ -5281,7 +5142,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.string "url"
     t.index ["account_id", "provider", "resource_type", "external_id"], name: "index_work_items_on_provider_identity", unique: true
-    t.index ["account_id"], name: "index_work_items_on_account_id"
     t.index ["legacy_issue_id"], name: "index_work_items_on_legacy_issue_id", unique: true, where: "(legacy_issue_id IS NOT NULL)"
     t.index ["native_project_id"], name: "index_work_items_on_native_project_id"
     t.index ["tracker_configuration_id"], name: "index_work_items_on_tracker_configuration_id"
@@ -5332,7 +5192,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
     t.datetime "updated_at", null: false
     t.index ["agent_run_id"], name: "index_worktrees_on_agent_run_id"
     t.index ["project_id", "branch_name"], name: "index_worktrees_on_project_id_and_branch_name", unique: true
-    t.index ["project_id"], name: "index_worktrees_on_project_id"
     t.index ["status"], name: "index_worktrees_on_status"
   end
 
@@ -5717,7 +5576,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
   add_foreign_key "pending_install_claims", "accounts"
   add_foreign_key "personal_access_tokens", "accounts"
   add_foreign_key "personal_access_tokens", "users"
+  add_foreign_key "pghero_overview_findings", "pghero_overview_repairs", column: "repair_id"
   add_foreign_key "pghero_overview_findings", "projects"
+  add_foreign_key "pghero_overview_repairs", "projects"
   add_foreign_key "pghero_query_stats", "pghero_queries", column: "query_id"
   add_foreign_key "pr_templates", "accounts", on_delete: :cascade
   add_foreign_key "pr_templates", "projects", on_delete: :cascade
@@ -5783,6 +5644,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
   add_foreign_key "quality_thresholds", "projects"
   add_foreign_key "remediation_decisions", "accounts"
   add_foreign_key "remediation_decisions", "users", column: "applied_by_id"
+  add_foreign_key "review_dependency_builds", "accounts"
+  add_foreign_key "review_dependency_builds", "agent_images"
+  add_foreign_key "review_dependency_builds", "projects"
+  add_foreign_key "review_dependency_builds", "users", on_delete: :nullify
   add_foreign_key "roi_benchmarks", "projects", on_delete: :cascade
   add_foreign_key "runner_auth_attempts", "accounts"
   add_foreign_key "runner_auth_attempts", "agent_runs", on_delete: :nullify
@@ -5807,6 +5672,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
   add_foreign_key "scaling_observations", "projects", on_delete: :cascade
   add_foreign_key "service_container_metrics", "service_containers", on_delete: :cascade
   add_foreign_key "service_containers", "accounts"
+  add_foreign_key "service_containers", "service_containers", column: ["account_id", "source_service_container_id"], primary_key: ["account_id", "id"], name: "fk_service_containers_runtime_source"
   add_foreign_key "shared_delivery_evidence_associations", "accounts"
   add_foreign_key "shared_delivery_evidence_associations", "issues"
   add_foreign_key "shared_delivery_evidence_associations", "issues", column: "pull_request_id"
@@ -7150,12 +7016,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
       CREATE TRIGGER logidze_on_pre_commit_requirements BEFORE INSERT OR UPDATE ON public.pre_commit_requirements FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
-  SQL
-
   create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
       CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
+  SQL
+
+  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
   SQL
 
   create_trigger :logidze_on_project_memberships, sql_definition: <<-SQL
@@ -7210,12 +7076,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
       CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
   SQL
 
-  create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
-      CREATE TRIGGER enforce_supervisor_incident_snapshot_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_snapshot_tenant()
-  SQL
-
   create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
       CREATE TRIGGER enforce_supervisor_incident_status_audit BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_status_audit()
+  SQL
+
+  create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
+      CREATE TRIGGER enforce_supervisor_incident_snapshot_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_snapshot_tenant()
   SQL
 
   create_trigger :logidze_on_tenant_settings, sql_definition: <<-SQL
@@ -8059,6 +7925,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
   execute <<~SQL
     ALTER TABLE "public"."remediation_decisions" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."remediation_decisions" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
+    ALTER TABLE "public"."review_dependency_builds" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."review_dependency_builds" FORCE ROW LEVEL SECURITY;
   SQL
 
   execute <<~SQL
@@ -10508,6 +10379,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_205245) do
 
   execute <<~SQL
     CREATE POLICY "tenant_isolation" ON "public"."remediation_decisions"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
+      WITH CHECK ((paid_tenant_bypass() OR (account_id = paid_current_account_id())));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."review_dependency_builds"
       AS PERMISSIVE
       FOR ALL
       USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))

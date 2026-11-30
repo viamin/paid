@@ -36,6 +36,32 @@ RSpec.describe Llm::AnalyzePartialCloseout do
   end
 
   describe ".call" do
+    # @spec RUNNER-FALLBACK-016 LLM-ROUTING-008
+    it "excludes configured audit fallbacks when the run is selected-only" do
+      fallback = create(:runner, user: project.effective_owner, runner_key: "gemini")
+      project.effective_owner.settings.update!(fallback_enabled: true,
+        issue_analysis_fallback_runners: [ "gemini" ])
+      expect(described_class.fallback_runner_identifiers_for(agent_run)).to include(fallback.routing_key)
+
+      agent_run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+
+      expect(described_class.fallback_runner_identifiers_for(agent_run)).to eq([])
+    end
+
+    # @spec PARTIAL-CLOSEOUT-044
+    it "accepts a slow primary assessment within the explicit shared budget" do
+      allow(provider).to receive(:send_message) do |timeout:, **|
+        raise AgentHarness::TimeoutError, "Primary needs 345 seconds" if timeout < 345
+
+        llm_response
+      end
+
+      result = described_class.call(agent_run: agent_run, timeout: 480, per_runner_timeout: 420)
+
+      expect(result.fetch("gaps").first.fetch("criterion")).to eq("dispatch")
+      expect(provider).to have_received(:send_message).once.with(hash_including(timeout: be_between(345, 480)))
+    end
+
     # @spec STAGED-CLOSEOUT-ADOPTION-012
     it "uses observed trusted measurements as measured values rather than criterion verdicts" do
       described_class.call(agent_run:)

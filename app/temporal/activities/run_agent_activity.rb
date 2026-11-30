@@ -140,6 +140,7 @@ module Activities
     # alerted before the backoff fully elapses.
     INSUFFICIENT_CREDITS_BACKOFF = 1.hour
     SUBSCRIPTION_USAGE_LIMIT_BACKOFF = 30.minutes
+    CREDENTIAL_LEASE_RETRY_DELAY = 30.seconds
     CHANGE_DETECTION_MAX_ATTEMPTS = 3
     CHANGE_DETECTION_RETRY_BACKOFF = 0.25
     POST_RUN_BOOKKEEPING_ERROR_TYPE = "PostRunBookkeepingFailed"
@@ -243,6 +244,7 @@ module Activities
         last_error = nil
         last_attempted_label = nil
         timeout_error = nil
+        credential_retry_at = nil
         rate_limit_reset_at = nil
         rate_limit_kinds = []
         skipped_rate_limited_count = 0
@@ -464,6 +466,21 @@ module Activities
               review_threads_already_addressed: runner_result.fetch(:review_threads_already_addressed, false),
               final_runner: attempt_label
             }
+          # @spec RUNNER-FALLBACK-017
+          rescue Containers::Provision::ManagedCredentialBusyError => e
+            last_error = "credential_busy"
+            credential_retry_at = CREDENTIAL_LEASE_RETRY_DELAY.from_now
+            attempt_duration = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - attempt_started_at).round(1)
+            agent_run.record_runner_attempt(
+              attempt_label,
+              success: false,
+              error_type: "credential_busy",
+              error_message: e.message,
+              duration_seconds: attempt_duration,
+              **resolved_run_info
+            )
+            logger.info(message: "agent_execution.credential_busy", runner: runner,
+              agent_run_id: agent_run.id, duration_seconds: attempt_duration)
           rescue RunnerRateLimitError => e
             last_error = "rate_limited"
             rate_limit_kinds << e.limit_kind
@@ -813,6 +830,9 @@ module Activities
           # was not a real runner issue, so there is nothing to re-schedule.
           # (agent_run was reloaded above, so the model method sees current state)
           ProcessRunQueueJob.perform_later if timed_out && !agent_run.cancelled_by_cleanup?
+        elsif !agent_run.finished? && last_error == "credential_busy"
+          agent_run.rate_limit!(error: "Managed subscription credential is currently in use",
+            reset_at: credential_retry_at)
         elsif !agent_run.finished? && (last_error == "rate_limited" || all_skipped_unavailable)
           runner_list = runners.any? ? runner_attempt_labels(runners, agent_run, user_settings.user).join(", ") : "none"
           unavailable_message = if error_type == "NoCompatibleRunnerAvailable"
@@ -1267,7 +1287,9 @@ module Activities
     #
     # @return [Array<String>] Runner names in priority order
     def build_runner_order(agent_run, user_settings)
-      if agent_run.runner
+      if agent_run.selected_runner_only?
+        runners = [ agent_run.runner&.routing_key ].compact
+      elsif agent_run.runner
         runners = [ agent_run.runner.routing_key ]
         if user_settings.fallback_enabled
           runners.concat(user_settings.fallback_priority_for(primary_runner: agent_run.runner.routing_key, identifiers: true))
@@ -1319,7 +1341,7 @@ module Activities
         runners = tier_capable
       end
 
-      @rate_limit_fallbacks = load_rate_limit_fallbacks(user_settings.user)
+      @rate_limit_fallbacks = agent_run.selected_runner_only? ? {} : load_rate_limit_fallbacks(user_settings.user)
       @inserted_rate_limit_fallbacks = Set.new
 
       # Reorder based on per-issue provider failure history so that runners
@@ -1704,6 +1726,8 @@ module Activities
     end
 
     def fallback_to_default_runner?(agent_run)
+      return false if agent_run.selected_runner_only?
+
       return true if agent_run.runner.present?
 
       runner_key = Runner.runner_key_for_agent_type(agent_run.agent_type)

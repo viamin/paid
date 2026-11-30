@@ -72,10 +72,11 @@ module Paid
     end
 
     # Write the ready flag. Safe to call repeatedly (overwrites).
+    # @spec RAILS-CONTROL-PLANE-041
     def mark_ready!(env = ENV)
       path = file_path(env)
       profile = @admission_profiles[path]
-      revision = profile ? profile.fetch("revision") : boot_revision(env)
+      revision = @boot_revisions.fetch(path) { profile ? profile.fetch("revision") : boot_revision(env) }
       FileUtils.mkdir_p(File.dirname(path))
       @activity_count_lock.synchronize do
         @boot_revisions[path] = revision

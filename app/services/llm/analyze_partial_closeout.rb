@@ -99,6 +99,8 @@ module Llm
 
     # @spec LLM-ROUTING-008 PARTIAL-CLOSEOUT-049 RUNNER-USAGE-001 RUNNER-USAGE-002
     def self.fallback_runner_identifiers_for(agent_run)
+      return [] if agent_run.selected_runner_only?
+
       owner = agent_run.project.effective_owner
       settings = owner&.settings
       return [] unless settings&.fallback_enabled?
@@ -113,10 +115,11 @@ module Llm
         settings.fallback_priority_for(primary_runner: primary, identifiers: true)).uniq.first(4)
     end
 
-    def initialize(agent_run:, fallback_runner_identifiers: [], timeout: TIMEOUT)
+    def initialize(agent_run:, fallback_runner_identifiers: [], timeout: TIMEOUT, per_runner_timeout: TIMEOUT)
       @agent_run = agent_run
       @fallback_runner_identifiers = fallback_runner_identifiers
       @timeout = timeout
+      @per_runner_timeout = per_runner_timeout
     end
 
     def call # @spec PARTIAL-CLOSEOUT-030 PARTIAL-CLOSEOUT-032 PARTIAL-CLOSEOUT-034 PARTIAL-CLOSEOUT-058 PARTIAL-CLOSEOUT-059 PARTIAL-CLOSEOUT-062
@@ -335,7 +338,7 @@ module Llm
 
     def parse_response # @spec PARTIAL-CLOSEOUT-031
       response = Request.call(agent_run: agent_run, prompt: prompt, timeout: @timeout,
-        per_runner_timeout: TIMEOUT, fallback_runner_identifiers: @fallback_runner_identifiers,
+        per_runner_timeout: @per_runner_timeout, fallback_runner_identifiers: @fallback_runner_identifiers,
         response_validator: method(:response_contract_valid?), request_id:, attempt_id:)
       retain_provenance(response)
       if response.respond_to?(:success?) && !response.success?

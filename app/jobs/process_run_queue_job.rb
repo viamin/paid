@@ -117,6 +117,11 @@ class ProcessRunQueueJob < ApplicationJob
 
         break unless next_run
 
+        if next_run.selected_runner_only? && next_run.runner.nil?
+          force_fail_run(next_run, error: "The selected runner no longer exists. Choose a runner and retry.")
+          next
+        end
+
         # RDR-032 dequeue-time eligibility recheck: cancel eagerly-seeded
         # runs whose issue lost eligibility after seeding (skip label,
         # paid_state skip, new blocking dependency, closed/completed, ...).
@@ -506,6 +511,13 @@ class ProcessRunQueueJob < ApplicationJob
   # context park without another resolver call.
   def reroute_unavailable_runner(agent_run, blocked_runner_ids, skipped_ids, reroute_cache, disabled_runner_ids: nil,
     available_at: nil, park_reason: nil)
+    if agent_run.selected_runner_only?
+      return park_run_for_capacity(agent_run, available_at, park_reason) if available_at && park_reason.present?
+      return park_run_for_time_window(agent_run, available_at) if available_at
+
+      return skipped_ids.add(agent_run.id)
+    end
+
     original_id = agent_run.runner_id
     cache_key = reroute_cache_key(agent_run, original_id)
     snapshot_zdr_requirement!(agent_run)

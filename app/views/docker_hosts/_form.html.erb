@@ -8,13 +8,13 @@
   <div class="grid gap-4 md:grid-cols-2">
     <div>
       <%= form.label :display_name, "Display name", class: "block text-sm font-medium text-gray-700" %>
-      <%= form.text_field :display_name, class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+      <%= form.text_field :display_name, class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
     </div>
 
     <div>
       <%= form.label :identifier, "Identifier", class: "block text-sm font-medium text-gray-700" %>
       <%= form.text_field :identifier,
-        class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm",
+        class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm",
         disabled: docker_host.persisted? %>
       <% if docker_host.persisted? %>
         <p class="mt-1 text-xs text-gray-500">Identifiers are fixed after create to preserve historical run ownership.</p>
@@ -26,32 +26,34 @@
       <%= form.select :backend_type,
         options_for_select(DockerHost::BACKEND_TYPES.map { |value| [ value.humanize, value ] }, docker_host.backend_type),
         {},
-        class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+        class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
     </div>
 
     <div>
       <%= form.label :manual_concurrency_limit, "Manual concurrency limit", class: "block text-sm font-medium text-gray-700" %>
-      <%= form.number_field :manual_concurrency_limit, min: 1, class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+      <%= form.number_field :manual_concurrency_limit, min: 1, class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
     </div>
 
     <div class="md:col-span-2">
       <%= form.label :endpoint, "Docker endpoint", class: "block text-sm font-medium text-gray-700" %>
-      <%= form.text_field :endpoint, placeholder: "tcp://docker.example.com:2376", class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+      <%= form.text_field :endpoint, placeholder: "tcp://docker.example.com:2376", class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
     </div>
 
     <div class="md:col-span-2">
       <%= form.label :callback_url, "Proxy callback URL", class: "block text-sm font-medium text-gray-700" %>
-      <%= form.text_field :callback_url, class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+      <p class="mt-1 text-xs text-gray-500">Setup health check: a base URL probes /up. An explicit health path is preserved. Runtime proxy configuration separately requires the base URL.</p>
+      <%= form.text_field :callback_url, class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
     </div>
 
     <div>
       <%= form.label :image_tag, "Image tag", class: "block text-sm font-medium text-gray-700" %>
-      <%= form.text_field :image_tag, class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+      <p class="mt-1 text-xs text-gray-500">Used by setup probes. Also verify the image resolved by the runtime profile exists on this host.</p>
+      <%= form.text_field :image_tag, class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
     </div>
 
     <div>
-      <label class="block text-sm font-medium text-gray-700">Restricted agent network</label>
-      <input value="<%= NetworkPolicy::NETWORK_NAME %>" disabled class="mt-1 block w-full rounded-xl border-gray-300 bg-gray-50 text-sm shadow-sm">
+      <label for="docker-host-network" class="block text-sm font-medium text-gray-700">Restricted agent network</label>
+      <input id="docker-host-network" value="<%= NetworkPolicy::NETWORK_NAME %>" disabled class="mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 bg-gray-50 text-sm shadow-sm">
       <p class="mt-1 text-xs text-gray-500">Remote setup always verifies the runtime restricted network.</p>
     </div>
   </div>
