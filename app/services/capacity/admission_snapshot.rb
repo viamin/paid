@@ -98,7 +98,7 @@ module Capacity
     end
 
     def next_available_at_for(starts)
-      starts.min_by { |entry| entry[:started_at] }&.fetch(:started_at)&.+(window_seconds)
+      starts.map { |entry| (entry[:started_at] || entry.fetch(:reserved_at)) + window_seconds }.min
     end
   end
 end

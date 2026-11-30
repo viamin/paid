@@ -60,10 +60,11 @@ class ProjectWorkflowManager
     def workflow_status(project)
       handle = Paid.temporal_client.workflow_handle(workflow_id_for(project))
       desc = handle.describe
-      {
-        status: desc.status,
-        running: desc.status == Temporalio::Client::WorkflowExecutionStatus::RUNNING
-      }
+      running = desc.status == Temporalio::Client::WorkflowExecutionStatus::RUNNING
+      heartbeat_at = if running
+        desc.raw_description.pending_activities.filter_map { |activity| activity.last_heartbeat_time&.to_time }.max
+      end
+      { status: desc.status, running: running, last_activity_heartbeat_at: heartbeat_at }
     rescue Temporalio::Error::RPCError => e
       raise unless e.code == Temporalio::Error::RPCError::Code::NOT_FOUND
       { status: :not_found, running: false }

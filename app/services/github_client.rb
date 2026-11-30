@@ -756,11 +756,14 @@ class GithubClient
       all_check_runs.map do |cr|
         {
           id: cr.id,
+          head_sha: cr[:head_sha],
+          app_slug: cr[:app]&.[](:slug),
           name: cr.name,
           status: cr.status,
           conclusion: cr.conclusion,
           html_url: cr.html_url,
           details_url: cr.details_url,
+          workflow_run_id: actions_run_id_from_url(repo, cr.details_url),
           job_id: actions_job_id_from_url(cr.details_url),
           output_text: check_run_output_text(cr)
         }
@@ -788,21 +791,18 @@ class GithubClient
   # callers cannot read the Checks API (e.g., fine-grained tokens, which
   # expose +Actions: Read+ but no Checks permission).
   #
-  # Deduping is required because "Re-run all jobs" creates a new workflow_run
-  # sharing the same head_sha, leaving the original (failed) run in place;
-  # without deduping, a stale failure would block a now-green merge. GitHub
-  # returns runs newest-first by created_at, so keeping the first occurrence
-  # per workflow_id wins.
+  # Keep the highest run ID for each workflow, independent of response order.
+  # Only a complete inventory can prove which exact-head runs it supersedes.
   #
   # @param repo [String] Repository in "owner/name" format
   # @param sha [String] Commit SHA
   # @return [Array<Hash>] Workflow runs with :id, :workflow_id, :name, :status,
-  #   :conclusion, :head_sha, and :html_url keys
+  #   :conclusion, :head_sha, :superseded_run_ids, and :html_url keys
   def workflow_runs_for_sha(repo, sha)
     handle_errors do
       response = client.repository_workflow_runs(repo, head_sha: sha, per_page: WORKFLOW_RUNS_PER_PAGE)
 
-      truncated = response.total_count > WORKFLOW_RUNS_PER_PAGE
+      truncated = response.total_count != response.workflow_runs.size || response.total_count > WORKFLOW_RUNS_PER_PAGE
 
       if truncated
         Rails.logger.warn(
@@ -814,12 +814,15 @@ class GithubClient
         )
       end
 
-      latest_per_workflow = {}
-      response.workflow_runs.each do |wr|
-        latest_per_workflow[wr.workflow_id] ||= wr
-      end
+      latest_per_workflow = response.workflow_runs.group_by(&:workflow_id)
+        .transform_values { |workflow| workflow.max_by { |run| run.id.to_i } }
 
       runs = latest_per_workflow.values.map do |wr|
+        superseded = unless truncated || wr.head_sha != sha || !wr.workflow_id.is_a?(Integer) || !wr.id.is_a?(Integer)
+          response.workflow_runs.filter_map do |older|
+            older.id if older.workflow_id == wr.workflow_id && older.head_sha == sha && older.id.is_a?(Integer) && older.id.positive? && older.id < wr.id
+          end
+        end
         {
           id: wr.id,
           workflow_id: wr.workflow_id,
@@ -827,6 +830,7 @@ class GithubClient
           status: wr.status,
           conclusion: wr.conclusion,
           head_sha: wr.head_sha,
+          superseded_run_ids: superseded || [],
           html_url: wr.html_url
         }
       end
@@ -2303,6 +2307,11 @@ class GithubClient
 
   def actions_job_id_from_url(url)
     url.to_s[%r{/actions/runs/\d+/job/(\d+)}, 1]
+  end
+
+  def actions_run_id_from_url(repo, url)
+    match = url.to_s.match(%r{\Ahttps://github\.com/#{Regexp.escape(repo)}/actions/runs/([1-9]\d{0,19})/job/[1-9]\d{0,19}(?:[?#].*)?\z}i)
+    match[1].to_i if match
   end
 
   # Octokit follows cross-host redirects by replacing Authorization with a

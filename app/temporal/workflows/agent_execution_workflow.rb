@@ -905,7 +905,11 @@ module Workflows
 
     # @spec PARTIAL-CLOSEOUT-044
     def assess_source_closure_or_park(agent_run_id)
-      run_activity(Activities::AssessSourceClosureActivity, { agent_run_id: agent_run_id }, timeout: 120,
+      extended_budget = Temporalio::Workflow.patched("source-closure-cli-budget-v1")
+      assessment_input = { agent_run_id: agent_run_id }
+      assessment_input[:extended_cli_budget] = true if extended_budget
+      deadline = extended_budget ? { timeout: 540, schedule_to_close_timeout: 1800 } : { timeout: 120 }
+      run_activity(Activities::AssessSourceClosureActivity, assessment_input, **deadline,
         retry_policy: SOURCE_CLOSURE_RETRY_POLICY)
       { waiting: false }
     rescue => e

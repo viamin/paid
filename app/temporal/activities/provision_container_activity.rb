@@ -82,6 +82,8 @@ module Activities
 
         { agent_run_id: agent_run_id }
       end
+    rescue ReviewDependencyImages::Selection::UnavailableError => error
+      raise Temporalio::Error::ApplicationError.new(error.message, type: "PreparedReviewEnvironmentUnavailable", non_retryable: true)
     end
 
     private
