@@ -317,15 +317,23 @@
                 {},
                 class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 dark:text-gray-100 dark:bg-gray-700 shadow-sm ring-1 ring-inset ring-gray-300 dark:ring-gray-600 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6" %>
             </div>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Manual mode enforces the numeric run limit below. Auto mode derives effective concurrency from available Docker memory and still respects project and create PR caps.</p>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Hardware concurrency is evaluated separately on each execution host. Auto mode uses that host’s available Docker memory.</p>
           </div>
 
           <div>
-            <%= form.label :max_concurrent_runs, "Max Concurrent Runs", class: "block text-sm font-medium leading-6 text-gray-900 dark:text-gray-100" %>
+            <%= form.label :max_concurrent_runs, "Max Concurrent Runs per Host", class: "block text-sm font-medium leading-6 text-gray-900 dark:text-gray-100" %>
             <div class="mt-2">
               <%= form.number_field :max_concurrent_runs, min: 1, max: 100, step: 1, class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 dark:text-gray-100 dark:bg-gray-700 shadow-sm ring-1 ring-inset ring-gray-300 dark:ring-gray-600 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6" %>
             </div>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Maximum number of agent runs that can execute simultaneously in manual mode (1&ndash;100). Leave blank in auto mode to let Docker capacity decide the effective limit.</p>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Maximum simultaneous runs on each host in manual mode (1&ndash;100). Leave blank in auto mode to use Docker capacity.</p>
+          </div>
+
+          <div>
+            <%= form.label :max_parallel_agents_per_project, "Project Parallelism per Host", class: "block text-sm font-medium leading-6 text-gray-900 dark:text-gray-100" %>
+            <div class="mt-2">
+              <%= form.number_field :max_parallel_agents_per_project, min: 1, max: 20, step: 1, class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 dark:text-gray-100 dark:bg-gray-700 shadow-sm ring-1 ring-inset ring-gray-300 dark:ring-gray-600 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6" %>
+            </div>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Maximum parallel work for each project on each host (1&ndash;20). Tenant quotas and create-PR limits still apply across hosts, along with spend and deployment limits.</p>
           </div>
 
           <div>

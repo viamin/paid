@@ -6,6 +6,11 @@ RSpec.describe "AgentRuns" do
   # @spec TEST-SUITE-017
   include_context "with stable agent run request project"
 
+  before do
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
+  end
+
   describe "GET /agent_runs" do
     context "when not authenticated" do
       it "redirects to the sign in page" do
@@ -2016,6 +2021,19 @@ RSpec.describe "AgentRuns" do
 
         expect(response).to redirect_to(project_path(project))
         expect(AgentRun.last.container_host).to eq("healthy-host")
+      end
+
+      # @spec CONTAINER-RUNTIME-059
+      it "checks the selected remote host when local project slots are full" do
+        create_placement_ready_remote_host(project: project, identifier: "remote-host")
+        configure_codex_create_pr_default!(project)
+        project.created_by.settings.update!(max_parallel_agents_per_project: 1)
+        create(:agent_run, :running, project: project, container_host: "local")
+
+        post project_agent_runs_path(project), params: { issue_id: issue.id, container_host: "remote-host" }
+
+        expect(response).to redirect_to(project_path(project))
+        expect(flash[:notice]).to include("will start momentarily")
       end
 
       it "allows explicit remote host selection for Codex when proxy auth is the available fallback" do

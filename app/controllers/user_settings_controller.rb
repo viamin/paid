@@ -9,6 +9,7 @@ class UserSettingsController < ApplicationController
     load_knowledge_readiness
   end
 
+  # @spec CONTAINER-RUNTIME-061
   def update
     authorize @user_setting
 
@@ -56,6 +57,7 @@ class UserSettingsController < ApplicationController
       :container_memory_auto_ceiling_gb,
       :run_concurrency_mode,
       :max_concurrent_runs,
+      :max_parallel_agents_per_project,
       :container_timeout_seconds,
       :default_branch,
       :default_project_active,
