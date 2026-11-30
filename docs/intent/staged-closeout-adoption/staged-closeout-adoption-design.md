@@ -111,6 +111,12 @@ existing permitted registry. Checkout validations resolve an enabled effective
 `TrustedMeasurements::ALLOWLIST`. The stored immutable digest is recomputed at
 admission, so a changed recipe/check makes the mapping ineligible.
 
+An enabled recipe may opt out of ordinary pre-commit execution while remaining
+available for reviewed postmerge acceptance. Such a recipe cannot back a
+`pre_merge` mapping: approval and current-target checks require that pre-merge
+recipes still run before commits. Mapping approval remains separate from recipe
+registration and never starts execution.
+
 The project closeout adoption surface and its JSON representation use the same
 service and `ProjectPolicy#update?` authorization as any API/agent caller.
 Project settings link to an HTML review page for enrollment, criterion/check

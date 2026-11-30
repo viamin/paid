@@ -8,6 +8,27 @@ RSpec.describe "Projects::PreCommitRequirements" do
   let(:github_token) { create(:github_token, account: account) }
   let(:project) { create(:project, account: account, github_token: github_token) }
 
+  describe "acceptance-only recipes" do
+    before do
+      user.add_role(:admin, account)
+      sign_in user
+    end
+
+    # @spec QUALITY-LOOPS-010
+    it "persists the authorized execution choice and exposes it to the same caller" do
+      post project_pre_commit_requirements_path(project), params: { pre_commit_requirement: {
+        name: "focused acceptance", command: "bin/acceptance", check_type: "test_suite", run_before_commit: false
+      } }
+      requirement = project.pre_commit_requirements.find_by!(name: "focused acceptance")
+
+      get project_pre_commit_requirement_path(project, requirement, format: :json)
+
+      expect(response.parsed_body.fetch("run_before_commit")).to be(false)
+      get project_pre_commit_requirements_path(project)
+      expect(response.body).to include("Run before commits")
+    end
+  end
+
   describe "reviewed native execution limits" do
     before do
       user.add_role(:admin, account)

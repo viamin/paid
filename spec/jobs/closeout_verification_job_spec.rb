@@ -39,6 +39,19 @@ RSpec.describe CloseoutVerificationJob do
     TechnicalPrerequisites::ValidateExecution::Result.new(status:, evidence:, setup_action: nil)
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-018
+  it "executes an acceptance-only recipe through the reviewed postmerge job" do
+    recipe.update!(run_before_commit: false)
+    allow(TechnicalPrerequisites::ValidateExecution).to receive(:call).and_return(validation_result("completed", {
+      "checkout" => "a" * 40, "native" => { "exit_code" => 0 }, "cleanup" => { "completed" => true }
+    }))
+
+    described_class.perform_now(agent_run.id)
+
+    expect(TechnicalPrerequisites::ValidateExecution).to have_received(:call).with(agent_run:, native_command: "bin/fixture-check")
+    expect(agent_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("passed")
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-011
   it "executes the current reviewed fixture recipe at the recorded merged commit and records inspectable evidence" do
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)

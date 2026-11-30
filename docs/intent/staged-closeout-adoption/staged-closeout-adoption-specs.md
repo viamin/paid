@@ -1,5 +1,13 @@
 # EARS Specs: Staged Closeout Adoption
 
+- [x] **STAGED-CLOSEOUT-ADOPTION-018** — An enabled recipe excluded from ordinary
+  pre-commit execution SHALL remain eligible for an authorized merged-revision
+  mapping. Approval and target revalidation SHALL reject a pre-merge mapping
+  whose recipe does not run before commits. Existing criterion, scope, review,
+  phase, freshness and execution-budget guards SHALL remain required.
+  *Test:* `spec/services/staged_closeout_adoption/mappings_spec.rb`,
+  `spec/jobs/closeout_verification_job_spec.rb`.
+
 - [x] **STAGED-CLOSEOUT-ADOPTION-017** — When assessing reviewed required-stage criteria, the analyzer SHALL require every bound criterion key exactly once without paraphrasing, and reject missing, renamed or duplicate identities through existing bounded response validation. A current all-satisfied historical report missing required keys MAY obtain a normal report-only repair when every required check is current, complete and successful; automatic repair SHALL retain prior reports/admissions and count them toward the existing per-source audit attempt cap. Valid unmet/unknown results SHALL NOT trigger this repair or authorize implementation or closure.
   *Test:* `spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb`, `spec/services/issues/auto_resolve_closeout_staged_retry_spec.rb`.
   *Issue:* #5194.

@@ -48,6 +48,17 @@ RSpec.describe "AccountPreCommitRequirements" do
         sign_in user
       end
 
+      # @spec QUALITY-LOOPS-010
+      it "preserves the explicit acceptance-only choice at account scope" do
+        post account_pre_commit_requirements_path, params: {
+          pre_commit_requirement: valid_params.fetch(:pre_commit_requirement).merge(run_before_commit: false)
+        }
+
+        get account_pre_commit_requirement_path(PreCommitRequirement.last)
+
+        expect(response.parsed_body.fetch("run_before_commit")).to be(false)
+      end
+
       it "creates an account-level pre-commit requirement" do
         expect {
           post account_pre_commit_requirements_path, params: valid_params
