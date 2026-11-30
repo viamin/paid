@@ -33,7 +33,10 @@ RSpec.describe "Manual test profiling workflow", :no_db do
 
   # @spec TEST-SUITE-045
   it "keeps build scratch outside the collected checkout" do
-    expect(workflow.fetch("jobs").fetch("profile").fetch("env").fetch("TMPDIR")).to include("${{ runner.temp }}")
+    job = workflow.fetch("jobs").fetch("profile")
+    expect(job.fetch("env")).not_to have_key("TMPDIR")
+    preparation = job.fetch("steps").find { |step| step["name"] == "Prepare workspace cache directories" }
+    expect(preparation.fetch("run")).to include('export TMPDIR="$RUNNER_TEMP/paid-build-tmp"', '>> "$GITHUB_ENV"')
   end
 end
 

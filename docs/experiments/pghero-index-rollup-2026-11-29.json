@@ -1,0 +1,4380 @@
+{
+  "base_revision": "43041d534b90a71c353c3be6d9b3a3cb263f41bc",
+  "migrations": [
+    {
+      "pr": 5625,
+      "head": "35346b8f4290504c86f3e6d44e4303dbb1dc755c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5434",
+      "file": "20261127194319_remove_redundant_index_for_pg_hero5434.rb",
+      "sha256": "9005da479575d55605ab72f4ddd2e84f0452eef9ee9a510014a3d382e4cad865",
+      "removals": [
+        {
+          "table": "ab_test_assignments",
+          "index": "index_ab_test_assignments_on_ab_test_id"
+        }
+      ],
+      "source_issues": [
+        5434
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5434_spec.rb"
+      ],
+      "original_migration_sha256": "16280cd64ef9b988e362a4762b9f1410519a8591905a3593a9369cd930c7af69"
+    },
+    {
+      "pr": 5626,
+      "head": "270428960f2e267eae4505c088fa5d2ee8e361e6",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5435",
+      "file": "20261127194448_remove_redundant_index_for_pg_hero5435.rb",
+      "sha256": "2c4f203b17c4b6461becc565f88cedc56eff78f99426a84eb861aa92e296bcdf",
+      "removals": [
+        {
+          "table": "ab_test_variants",
+          "index": "index_ab_test_variants_on_ab_test_id"
+        }
+      ],
+      "source_issues": [
+        5435
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5435_spec.rb"
+      ],
+      "original_migration_sha256": "c0370fc09f35dd65e8e9c9a9901008f35864a1c48ad7800957086beb34a64e9b"
+    },
+    {
+      "pr": 5627,
+      "head": "3981adc1481cd824331aedb56ad8f9190147a6c8",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5436",
+      "file": "20261127194552_remove_redundant_index_for_pg_hero5436.rb",
+      "sha256": "4addca31ed4f9e8be0da7077a6299edf782a2f2d8e4750774ad63d887abca44a",
+      "removals": [
+        {
+          "table": "ab_tests",
+          "index": "index_ab_tests_on_prompt_id"
+        }
+      ],
+      "source_issues": [
+        5436
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5436_spec.rb"
+      ],
+      "original_migration_sha256": "283ca176e1307a9003567408b062a40abc5ec4e783351c42702fa1ec2ed79c79"
+    },
+    {
+      "pr": 5628,
+      "head": "40f73c7da28e427e4108879723523084aa246f2c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5440",
+      "file": "20261127194656_remove_redundant_index_for_pg_hero5440.rb",
+      "sha256": "ec37da1dd9aecd43aa2d1f2218840289404eed80168e596dbe9575203690f4a0",
+      "removals": [
+        {
+          "table": "account_memberships",
+          "index": "index_account_memberships_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5440
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5440_spec.rb"
+      ],
+      "original_migration_sha256": "105769f84f5474c923fa7e099244de2b419aacf93bff14c163aa04030f1e5fb1"
+    },
+    {
+      "pr": 5629,
+      "head": "245ac6573ea21fca3735af60f99de67f26579e99",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5441",
+      "file": "20261127194759_remove_redundant_index_for_pg_hero5441.rb",
+      "sha256": "a517d5ab20f167b3726dd026946bbf9bb4e5c3f3dbe831c888207fd140bfbd52",
+      "removals": [
+        {
+          "table": "account_memberships",
+          "index": "index_account_memberships_on_user_id"
+        }
+      ],
+      "source_issues": [
+        5441
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5441_spec.rb"
+      ],
+      "original_migration_sha256": "37e23dd9be2f4fbff1533a323bee96373428de31352f1b1c34b8140d9bf6c52e"
+    },
+    {
+      "pr": 5630,
+      "head": "c277f9a8dee743cb9480f307a7b7b28e053c99ee",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5442",
+      "file": "20261127194902_remove_redundant_index_for_pg_hero5442.rb",
+      "sha256": "9177d384348b07b35a465c8ae201106e21d9d465655d767d7e96094c2baae571",
+      "removals": [
+        {
+          "table": "agent_coordination_signals",
+          "index": "index_agent_coordination_signals_on_parent_workflow_id"
+        }
+      ],
+      "source_issues": [
+        5442
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5442_spec.rb"
+      ],
+      "original_migration_sha256": "dd938ab28ba3fe56ed852780551f05dcb8873a0e7d6a925ca245a6cc221ce552"
+    },
+    {
+      "pr": 5631,
+      "head": "ff2e08a708c8859bfe4cbeb5854967d450076caf",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5443",
+      "file": "20261127195004_remove_redundant_index_for_pg_hero5443.rb",
+      "sha256": "fc4271acbabc596ab5566ccf33fea3f24e619f57177ca157175bc05025edbc66",
+      "removals": [
+        {
+          "table": "agent_coordination_signals",
+          "index": "index_agent_coordination_signals_on_target_agent_run_id"
+        }
+      ],
+      "source_issues": [
+        5443
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5443_spec.rb"
+      ],
+      "original_migration_sha256": "ca34feee608e4422253465c2dded071010ba3fd2bd462d8418fdb89f01398185"
+    },
+    {
+      "pr": 5632,
+      "head": "1604cbc7c7104284be85afcacd6fedc9c02ca534",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5444",
+      "file": "20261127195114_remove_redundant_index_for_pg_hero5444.rb",
+      "sha256": "4d465a4e2c68153d5216ecfb1094763f0089ccb06be346437ff210487d2ba4df",
+      "removals": [
+        {
+          "table": "agent_images",
+          "index": "index_agent_images_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5444
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5444_spec.rb"
+      ],
+      "original_migration_sha256": "7082204a471ba93a1163e209c0803a926354dd04067a91b6728bad58746cabd5"
+    },
+    {
+      "pr": 5633,
+      "head": "2c8a335b05422220380dade2206d6a7635d65704",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5446",
+      "file": "20261127195218_remove_redundant_index_for_pg_hero5446.rb",
+      "sha256": "9b8e2f73d48ea1d8818a044651d4c63ad16f7e0b2898d6576508b16e39bbc7c1",
+      "removals": [
+        {
+          "table": "agent_planning_holds",
+          "index": "index_agent_planning_holds_on_issue_id"
+        }
+      ],
+      "source_issues": [
+        5446
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5446_spec.rb"
+      ],
+      "original_migration_sha256": "6b0bd83a07ed654c51f0561f4ef59787006ac88e72daf119de569e2fdae06d02"
+    },
+    {
+      "pr": 5634,
+      "head": "6311d4993c20ab9fd93fe6bcfa0a18b71e04dba7",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5447",
+      "file": "20261127195436_remove_redundant_index_for_pg_hero5447.rb",
+      "sha256": "3df655a46ae7dff4383061135102d224037b749c0aa9f7d99b737dcb61c3e21b",
+      "removals": [
+        {
+          "table": "agent_planning_holds",
+          "index": "index_agent_planning_holds_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5447
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5447_spec.rb"
+      ],
+      "original_migration_sha256": "f73c4850b98094d7fe51585f7cfd7a29ff71bf28e21037068d62490f2b4ead22"
+    },
+    {
+      "pr": 5635,
+      "head": "d4788cd2cca5f918710ceeade1b4afc725f58181",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5448",
+      "file": "20261127195543_remove_redundant_index_for_pg_hero5448.rb",
+      "sha256": "2f8a50f5e823fe3c8e0769f6d7cfe0825e7438a689d9ebc154d00c4c987c2073",
+      "removals": [
+        {
+          "table": "agent_run_anomalies",
+          "index": "index_agent_run_anomalies_on_agent_run_id"
+        }
+      ],
+      "source_issues": [
+        5448
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5448_spec.rb"
+      ],
+      "original_migration_sha256": "fbc73d711897c2665c87875d7910889e20c9f73234f42e25ea1422590018ccf6"
+    },
+    {
+      "pr": 5636,
+      "head": "1f07a4c4cf1e0f59d0ac4257bcd7f2c441451bf3",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5449",
+      "file": "20261127195703_remove_redundant_index_for_pg_hero5449.rb",
+      "sha256": "b355bf36c3d65d966be5ff6e89912b42a7b68207bfd146577d4aefcb99f4fc0d",
+      "removals": [
+        {
+          "table": "agent_run_anomalies",
+          "index": "index_agent_run_anomalies_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5449
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5449_spec.rb"
+      ],
+      "original_migration_sha256": "e59d8b4efaa8560b3b11b82cb6e831d7549893c209ffb1754866330d15f82a4a"
+    },
+    {
+      "pr": 5637,
+      "head": "9a584fa24307a44aeeebaaa2d77be1374970eaad",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5450",
+      "file": "20261127195825_remove_redundant_index_for_pg_hero5450.rb",
+      "sha256": "957b7e6e2f17b6399e9daa486595f057b12d1e8f9171ab06ce84fcc3100e6bff",
+      "removals": [
+        {
+          "table": "agent_run_logs",
+          "index": "index_agent_run_logs_on_agent_run_id"
+        }
+      ],
+      "source_issues": [
+        5450
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5450_spec.rb"
+      ],
+      "original_migration_sha256": "e34b7a467eaefcc55754d4576a0965099d7c9a590a62b16f5ec0f9fa3b75c0f4"
+    },
+    {
+      "pr": 5638,
+      "head": "176b43e6e2c5a1b086a089ed2f2141797da0abfa",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5451",
+      "file": "20261127195929_remove_redundant_index_for_pg_hero5451.rb",
+      "sha256": "044a2683137f000fea326659f17cbd07c7324ee411df77b14239d4e62ec07e87",
+      "removals": [
+        {
+          "table": "agent_run_marketplace_entries",
+          "index": "index_agent_run_marketplace_entries_on_agent_run_id"
+        }
+      ],
+      "source_issues": [
+        5451
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5451_spec.rb"
+      ],
+      "original_migration_sha256": "f22e47136075ca699335c230e9d4dd5406265f2ba068e43d7682b943c36e900f"
+    },
+    {
+      "pr": 5639,
+      "head": "b387886128f209a75b532617bd8e18c713dce268",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5452",
+      "file": "20261127200031_remove_redundant_index_for_pg_hero5452.rb",
+      "sha256": "824297bcc5a080b04083cf52f6bfc24d26fa9c47bfcc419412a27eb24a95f6e6",
+      "removals": [
+        {
+          "table": "agent_run_phases",
+          "index": "index_agent_run_phases_on_agent_run_id"
+        }
+      ],
+      "source_issues": [
+        5452
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5452_spec.rb"
+      ],
+      "original_migration_sha256": "3665dd170e1b1602750e59007fc4e73fa94cf0d38876de8b1e98a6053eeb7e1e"
+    },
+    {
+      "pr": 5640,
+      "head": "6b3077c6f8d5157baa001e3766d49b1534d548b8",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5453",
+      "file": "20261127200133_remove_redundant_index_for_pg_hero5453.rb",
+      "sha256": "8343de9b5941d3aa75022d48f60bb7fb04845ad239d8135518232a54fbebec1f",
+      "removals": [
+        {
+          "table": "agent_run_session_summaries",
+          "index": "index_agent_run_session_summaries_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5453
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5453_spec.rb"
+      ],
+      "original_migration_sha256": "eabc3b2867e918cb0a7015e09ebbbc795d595ad444cca9d39b16a6fd4753c8e5"
+    },
+    {
+      "pr": 5641,
+      "head": "9028692a86b8c3ff2f3715298da5467cf10ed1fd",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5454",
+      "file": "20261127200239_remove_redundant_index_for_pg_hero5454.rb",
+      "sha256": "538fbfea716702ee9eba05ad666f6fc13c1517285d9700c460c4563586ef423b",
+      "removals": [
+        {
+          "table": "agent_runs",
+          "index": "index_agent_runs_on_project_id"
+        },
+        {
+          "table": "agent_runs",
+          "index": "index_agent_runs_on_project_id_and_status"
+        }
+      ],
+      "source_issues": [
+        5454,
+        5457
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5454_spec.rb"
+      ],
+      "original_migration_sha256": "8ff2c60847c6c713cbabd61d6af6cfb875ede5fe43e7b51392559ce34f1856cd"
+    },
+    {
+      "pr": 5642,
+      "head": "c6180d0737bee0461041fe7dfaf10306abe65500",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5455",
+      "file": "20261127200445_remove_redundant_index_for_pg_hero5455.rb",
+      "sha256": "789da1def0c41fa7f52fcac08708e0c441b6d034edc39240de7b8ca8832bf1d7",
+      "removals": [
+        {
+          "table": "agent_runs",
+          "index": "index_agent_runs_on_project_id_and_goal"
+        }
+      ],
+      "source_issues": [
+        5455
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5455_spec.rb"
+      ],
+      "original_migration_sha256": "15699db0c44357d029e2f15310228675d7392dfc86552a0d29c0a30b430fe3a5"
+    },
+    {
+      "pr": 5644,
+      "head": "8516571dd4c8dfb894f02900fb69ceeef398539e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5458",
+      "file": "20261127200626_remove_redundant_index_for_pg_hero5458.rb",
+      "sha256": "1fc42fd076023005c7822a812e98318be94f6ca526953a9a48f74a1ef012541d",
+      "removals": [
+        {
+          "table": "agent_runs",
+          "index": "index_agent_runs_on_status"
+        }
+      ],
+      "source_issues": [
+        5458
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5458_spec.rb"
+      ],
+      "original_migration_sha256": "bbbbc5f098dd1e8ea57f7183493a3fd44f223d45031ee044de9fc9a6121e634e"
+    },
+    {
+      "pr": 5645,
+      "head": "1221fd59393ff59e69de52ed58b28d4c07ceb870",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5459",
+      "file": "20261127200718_remove_redundant_index_for_pg_hero5459.rb",
+      "sha256": "f74738820b1c60336a00004ce1d34adf627db47a1ec0940a61f4d4352a3046dc",
+      "removals": [
+        {
+          "table": "api_usage_attempts",
+          "index": "index_api_usage_attempts_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5459
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5459_spec.rb"
+      ],
+      "original_migration_sha256": "081bd7427fc56bd2d785f9958fa5adc0b0b130edc15887f4a25e0b24f8b17824"
+    },
+    {
+      "pr": 5646,
+      "head": "8c3b48646673aeb39bf2ede2e6815b7eaf8c97d2",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5460",
+      "file": "20261127200807_remove_redundant_index_for_pg_hero5460.rb",
+      "sha256": "230cb8dcad6df8a41dde4f6ca9d800d301426ffd3105a647d0d89a74eace3fbf",
+      "removals": [
+        {
+          "table": "api_usage_attempts",
+          "index": "index_api_usage_attempts_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5460
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5460_spec.rb"
+      ],
+      "original_migration_sha256": "3aa6ee45a035d55967a84f9e9d551972662367bf73a771a291e8dad4420b9274"
+    },
+    {
+      "pr": 5647,
+      "head": "29821c20baa156c227f495c6c5550f1e23ba7d2d",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5461",
+      "file": "20261127200851_remove_redundant_index_for_pg_hero5461.rb",
+      "sha256": "5db7a8ca43cf5797abcb64b1cf46ba446ef914536c67f1110942a04c37cb93eb",
+      "removals": [
+        {
+          "table": "apple_verification_artifacts",
+          "index": "idx_on_apple_verification_attempt_id_0873cc6e26"
+        }
+      ],
+      "source_issues": [
+        5461
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5461_spec.rb"
+      ],
+      "original_migration_sha256": "abf6e63e43022c9b41ff5c9022eac88c793f350c6c0f10d223b058bc34852809"
+    },
+    {
+      "pr": 5648,
+      "head": "c4bebc588ff3b858e2ffecb81203f40c14d0f269",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5464",
+      "file": "20261127200933_remove_redundant_index_for_pg_hero5464.rb",
+      "sha256": "be4fc48d9914d0fc3aaf13153a0322dd57a41bb6679cd4d4ef982b6f5d095dc1",
+      "removals": [
+        {
+          "table": "apple_verification_attempts",
+          "index": "index_apple_verification_attempts_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5464
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5464_spec.rb"
+      ],
+      "original_migration_sha256": "abdb7a9388ed7f8f9aeab9508fc34d28394e000ceffde4e9842f9690f33cf879"
+    },
+    {
+      "pr": 5649,
+      "head": "668a59aefbc582add14db70b4d199ed6295892f0",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5465",
+      "file": "20261127201021_remove_redundant_index_for_pg_hero5465.rb",
+      "sha256": "0c689dac3da467d2c96dd6cfb47cd992bb2e1ddbe8cd0b862d277b557286cf1e",
+      "removals": [
+        {
+          "table": "apple_verification_images",
+          "index": "index_apple_verification_images_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5465
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5465_spec.rb"
+      ],
+      "original_migration_sha256": "83c1f0ef63d66709d9932f8e5928b5739a44175bdb0c26486d6613d0ae0ed7f5"
+    },
+    {
+      "pr": 5651,
+      "head": "e7ec7b940f6fb1919388aa29d240dd5b29bf3740",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5466",
+      "file": "20261127201141_remove_redundant_index_for_pg_hero5466.rb",
+      "sha256": "8d056ff267dfbad7f3eda4093ad20e982dc3b2d7c26ad80fdbf00634943a0c0c",
+      "removals": [
+        {
+          "table": "apple_verification_workflow_revisions",
+          "index": "index_apple_verification_workflow_revisions_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5466
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5466_spec.rb"
+      ],
+      "original_migration_sha256": "eb4921a28fe490ba5b0f882783755bba595674406104005103898e84e85e5cdd"
+    },
+    {
+      "pr": 5652,
+      "head": "9bed61bc004d7137eeb4cfe1b8def17db040f068",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5467",
+      "file": "20261127201224_remove_redundant_index_for_pg_hero5467.rb",
+      "sha256": "3abafe9192345f0bfff329a7e28a1632b78002bad4fb0ac2a178efc0e79e57ca",
+      "removals": [
+        {
+          "table": "apple_worker_profiles",
+          "index": "index_apple_worker_profiles_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5467
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5467_spec.rb"
+      ],
+      "original_migration_sha256": "f9736fea5287bf4cf31655d2935297f0c0a2468e0839e679f6ba43a46d4c66b1"
+    },
+    {
+      "pr": 5653,
+      "head": "51db1f8ed7570b37972e6f11f5c1211d027d5bd2",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5468",
+      "file": "20261127201311_remove_redundant_index_for_pg_hero5468.rb",
+      "sha256": "c3ae737c5db5426ee39b6b1d5122ffb9514907d4376dbedcc4b499cb74f55702",
+      "removals": [
+        {
+          "table": "billing_invoices",
+          "index": "index_billing_invoices_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5468
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5468_spec.rb"
+      ],
+      "original_migration_sha256": "d2d8a1fceebc41606ef3685a41de5955ae72c2a711eae3168363f80768eb5c20"
+    },
+    {
+      "pr": 5654,
+      "head": "8a5ae4e6d141c2bc1e8454919dcc8d43e4688bdf",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5476",
+      "file": "20261127201356_remove_redundant_index_for_pg_hero5476.rb",
+      "sha256": "2f5c1752505ffa3a2be484c6b467875b2752caa8361d27e8b69666f111e7044b",
+      "removals": [
+        {
+          "table": "billing_periods",
+          "index": "index_billing_periods_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5476
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5476_spec.rb"
+      ],
+      "original_migration_sha256": "f4c47ff11bf79288f489e281c9e36c0f53aba3f318b8388c0a2e2aca5caa133e"
+    },
+    {
+      "pr": 5655,
+      "head": "2f4265250b235fac23219212a6706e04baf4f901",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5477",
+      "file": "20261127201438_remove_redundant_index_for_pg_hero5477.rb",
+      "sha256": "6dc6b336104da4d8876d6397194d1cb27a1f3fe2753f0426b83f1cff44c9b80b",
+      "removals": [
+        {
+          "table": "billing_plans",
+          "index": "index_billing_plans_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5477
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5477_spec.rb"
+      ],
+      "original_migration_sha256": "fbf48ea324c5a169ee853866a9c8b7bd8303afabbb7b1f95a4f5cf26dbf1d331"
+    },
+    {
+      "pr": 5656,
+      "head": "2d456da4aeed4744d1b2c41815a01258b3e989dd",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5478",
+      "file": "20261127201519_remove_redundant_index_for_pg_hero5478.rb",
+      "sha256": "e52f9aca9093fd5ad3200669939ac73df5753726e06bbcf16043a5e7238be5be",
+      "removals": [
+        {
+          "table": "bounded_delegated_actions",
+          "index": "index_bounded_delegated_actions_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5478
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5478_spec.rb"
+      ],
+      "original_migration_sha256": "14afa0a3e9aebdd7a94df6f611d177d5ac63f2ed1702c1bea68ed427a04008cf"
+    },
+    {
+      "pr": 5657,
+      "head": "fd96723d56ecd8c5ec5c814485ded3d133a12399",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5479",
+      "file": "20261127201601_remove_redundant_index_for_pg_hero5479.rb",
+      "sha256": "726ba26c93154a00abca8dec6c4aedcc1c0d1f3cf6c2569ebaae39328648d374",
+      "removals": [
+        {
+          "table": "change_intents",
+          "index": "index_change_intents_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5479
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5479_spec.rb"
+      ],
+      "original_migration_sha256": "780b85251bd003f0268884575c29ada0f0cbacd291fac87ee7e1d0669a0bfd05"
+    },
+    {
+      "pr": 5658,
+      "head": "6519eb7b90337ee1a965ef06370afe99b64fc0d9",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5480",
+      "file": "20261127201643_remove_redundant_index_for_pg_hero5480.rb",
+      "sha256": "31ee96d3e8c54fd5ac3f2f902d712dd464d78debde1a21fddc80b17816826f04",
+      "removals": [
+        {
+          "table": "chat_diagram_comments",
+          "index": "index_chat_diagram_comments_on_chat_diagram_id"
+        }
+      ],
+      "source_issues": [
+        5480
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5480_spec.rb"
+      ],
+      "original_migration_sha256": "df988fe4ae8f2ed956f889fd44be947af3523a8173d246cbcf972491dd75ec91"
+    },
+    {
+      "pr": 5659,
+      "head": "c77cc166e082b1d844c601abf23082fe2bfea9b7",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5483",
+      "file": "20261127201749_remove_redundant_index_for_pg_hero5483.rb",
+      "sha256": "051fdd875bee09f0015686d038944010d3fe7d10fd4f0fee1a3729baa3a322f3",
+      "removals": [
+        {
+          "table": "chat_investigations",
+          "index": "index_chat_investigations_on_clarifying_question_progress_id"
+        }
+      ],
+      "source_issues": [
+        5483
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5483_spec.rb"
+      ],
+      "original_migration_sha256": "c9678f2089c19e953d03b9ea00f08af318ed1bd262eb0878aa1b53341ba46775"
+    },
+    {
+      "pr": 5660,
+      "head": "5ae1a78a466229e5521cebd89bbcdfade58de030",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5484",
+      "file": "20261127201833_remove_redundant_index_for_pg_hero5484.rb",
+      "sha256": "5924bc34debd0d5d0fe3e59c0e0de9c76c350e7d55f9c509fcbcaa0e4e89ac13",
+      "removals": [
+        {
+          "table": "chat_investigations",
+          "index": "index_chat_investigations_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5484
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5484_spec.rb"
+      ],
+      "original_migration_sha256": "fe095b784ce119f4e7dbba09655c8df49969d5c1992cdd2423ce8ce27b3d200b"
+    },
+    {
+      "pr": 5661,
+      "head": "a13e3600c9deb9c7013ab405d5b2dd4a9b350199",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5485",
+      "file": "20261127201916_remove_redundant_index_for_pg_hero5485.rb",
+      "sha256": "f0d6f5940de5d0a68b20c79138b98a57fa8a3509aeacff67597dbcc7891190e0",
+      "removals": [
+        {
+          "table": "chat_messages",
+          "index": "index_chat_messages_on_chat_session_id"
+        }
+      ],
+      "source_issues": [
+        5485
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5485_spec.rb"
+      ],
+      "original_migration_sha256": "5f235562ddbda0f3df0885cb710063e1789c3410cc6ee4d2fbda508e54e4609d"
+    },
+    {
+      "pr": 5662,
+      "head": "8f93a3dcbef3c94b1f0a9a9c5bd230fb9e4c3694",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5486",
+      "file": "20261127202000_remove_redundant_index_for_pg_hero5486.rb",
+      "sha256": "694b2489501eec4ca168ea8f58690b372080ea58b6219d7a65b3de3f9f2fe8ad",
+      "removals": [
+        {
+          "table": "chat_session_projects",
+          "index": "index_chat_session_projects_on_chat_session_id"
+        }
+      ],
+      "source_issues": [
+        5486
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5486_spec.rb"
+      ],
+      "original_migration_sha256": "24525fc5b040c9203991a7f2242839393018fdca867f29233f182defa870c5eb"
+    },
+    {
+      "pr": 5663,
+      "head": "08df55ed571c21c216377cf8c9599d4223b37b8c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5487",
+      "file": "20261127202044_remove_redundant_index_for_pg_hero5487.rb",
+      "sha256": "a6f8d594acdf01e65d98c4697aec90d302d5e054b46eca79f6539ee9dd4df3d4",
+      "removals": [
+        {
+          "table": "chat_turn_lifecycle_events",
+          "index": "index_chat_turn_lifecycle_events_on_chat_turn_id"
+        }
+      ],
+      "source_issues": [
+        5487
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5487_spec.rb"
+      ],
+      "original_migration_sha256": "f5408cdd6c1ae39e7e7935938c55dd4a7de8007f835993c226e9c9bc8cb06b95"
+    },
+    {
+      "pr": 5664,
+      "head": "aeaba3f86735597ec1f8f424c743ddcb124f5986",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5489",
+      "file": "20261127202126_remove_redundant_index_for_pg_hero5489.rb",
+      "sha256": "bff8b2457cb662a40ac4cfe6567f8f32f1edc106191d2efb76b0d31d68c61538",
+      "removals": [
+        {
+          "table": "clarifying_question_progresses",
+          "index": "index_clarifying_question_progresses_on_issue_id"
+        }
+      ],
+      "source_issues": [
+        5489
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5489_spec.rb"
+      ],
+      "original_migration_sha256": "30d5547740c90a1d8c8bd5e2e23bcf1fc9519cbfcb44df61b2a3e46b0cd5c355"
+    },
+    {
+      "pr": 5665,
+      "head": "0e1f18567833e1ac9752ad75d85a0a946cc71a9f",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5490",
+      "file": "20261127202208_remove_redundant_index_for_pg_hero5490.rb",
+      "sha256": "779df3fd44d5f0e57aa134546e46761e4ab765b2804e31440643c3cba0b3709d",
+      "removals": [
+        {
+          "table": "code_scanning_remediation_attempts",
+          "index": "index_code_scanning_remediation_attempts_on_issue_id"
+        }
+      ],
+      "source_issues": [
+        5490
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5490_spec.rb"
+      ],
+      "original_migration_sha256": "01fe7955dd2597e77cbbedb062acc94069b0047c035b7f46dd134298be40f3fe"
+    },
+    {
+      "pr": 5671,
+      "head": "837512af35447a22efa1559359f34512d4c50eea",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5491",
+      "file": "20261127202254_remove_redundant_index_for_pg_hero5491.rb",
+      "sha256": "55f6dd92389035b73c4586ad5b640a2d0cc5251590d0fdf109d2c9126caad1f6",
+      "removals": [
+        {
+          "table": "collector_runs",
+          "index": "index_collector_runs_on_project_version_id"
+        }
+      ],
+      "source_issues": [
+        5491
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5491_spec.rb"
+      ],
+      "original_migration_sha256": "60718de7d1700a3a5c6260c47f8c0600e099803e2f2a17e626264ea43a7c9034"
+    },
+    {
+      "pr": 5672,
+      "head": "a0b7b421007db70b88c79415d1f9a74c64645171",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5492",
+      "file": "20261127202408_remove_redundant_index_for_pg_hero5492.rb",
+      "sha256": "18e62f0d23139c02dcb2253099f9ab2b51e839fd89107ab70444f2f01e1eb487",
+      "removals": [
+        {
+          "table": "configuration_bundles",
+          "index": "index_configuration_bundles_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5492
+      ],
+      "specs": [
+        "spec/migrations/create_configuration_bundles_spec.rb",
+        "spec/migrations/create_strategies_and_strategy_versions_spec.rb",
+        "spec/migrations/remove_redundant_index_for_pg_hero5492_spec.rb"
+      ],
+      "original_migration_sha256": "3411bb0bf6f89b3e7cca45ee3351c404c5da923c9599b943983c690a7e94d7b7"
+    },
+    {
+      "pr": 5673,
+      "head": "832275aefac021a653c5815d637ec97315019fa4",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5493",
+      "file": "20261127202449_remove_redundant_index_for_pg_hero5493.rb",
+      "sha256": "20e4ea211657c251458e3b678f4962e5c20226f11a1f02dcdf423573946340d1",
+      "removals": [
+        {
+          "table": "configuration_bundles",
+          "index": "index_configuration_bundles_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5493
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5493_spec.rb"
+      ],
+      "original_migration_sha256": "3e5b4c4e961ab63fb481d6b769a43e03883e4b1e768b4581b85f1bfab5bc5496"
+    },
+    {
+      "pr": 5674,
+      "head": "20475e4c96a1203982a2390d5c2786c0c62de92a",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5494",
+      "file": "20261127202530_remove_redundant_index_for_pg_hero5494.rb",
+      "sha256": "c4af6d405f6fbb90206fd1c0689bc257af6f3bdb041143205ccd941c13839eb1",
+      "removals": [
+        {
+          "table": "configuration_experiment_assignments",
+          "index": "idx_on_configuration_experiment_id_6532d1a5ed"
+        }
+      ],
+      "source_issues": [
+        5494
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5494_spec.rb"
+      ],
+      "original_migration_sha256": "e9e82a4919d756fafe62c8bf2dc273b7804c63775223ebf8914a029356f96ccb"
+    },
+    {
+      "pr": 5675,
+      "head": "d47f69d20bae49e6c5d54ddc75aa661d2545e618",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5495",
+      "file": "20261127202616_remove_redundant_index_for_pg_hero5495.rb",
+      "sha256": "d7b20566497001e094ad8fc21828c3cb798ed0a2a49979abb74dde7292a5c079",
+      "removals": [
+        {
+          "table": "configuration_experiment_variants",
+          "index": "idx_on_configuration_experiment_id_54cb3ed654"
+        }
+      ],
+      "source_issues": [
+        5495
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5495_spec.rb"
+      ],
+      "original_migration_sha256": "c29b60d8663563b6e52b6410fab1bb4559c402d9fa6ab1da70a824a4104225ba"
+    },
+    {
+      "pr": 5676,
+      "head": "04930e1d8e4587c5cb946745058e8a5d403668ad",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5496",
+      "file": "20261127202702_remove_redundant_index_for_pg_hero5496.rb",
+      "sha256": "d88dcc69189e616e55b6355ffd6563aa1d550d16a1e15a134c646e5bf3d28bf9",
+      "removals": [
+        {
+          "table": "configuration_experiments",
+          "index": "index_configuration_experiments_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5496
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5496_spec.rb"
+      ],
+      "original_migration_sha256": "5b622db8459b370ff5badb5d928587e36b1b4f6bf58571990c45f1b5d46b3d4e"
+    },
+    {
+      "pr": 5677,
+      "head": "2de21df8aeeff482af5bd4818596858bf02aea22",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5497",
+      "file": "20261127202755_remove_redundant_index_for_pg_hero5497.rb",
+      "sha256": "b133bd9ce4d6d3afb6b5f246ba687acd894adbbe043e6cd13301cd2ba072f0da",
+      "removals": [
+        {
+          "table": "conflict_repair_scope_evidences",
+          "index": "index_conflict_repair_scope_evidences_on_agent_run_id"
+        }
+      ],
+      "source_issues": [
+        5497
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5497_spec.rb"
+      ],
+      "original_migration_sha256": "8e35637b23b206afca5fe306f3b82e9e8b7ee8067a23a737eda12b6d0448e2a4"
+    },
+    {
+      "pr": 5678,
+      "head": "100f52ef85eda856a1a22209ef14c86fcb98e492",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5498",
+      "file": "20261127202846_remove_redundant_index_for_pg_hero5498.rb",
+      "sha256": "95b20623fe03047595f267d2353ebc0764ace7500998992bc4fecbfa2c64f741",
+      "removals": [
+        {
+          "table": "container_pool_entries",
+          "index": "index_container_pool_entries_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5498
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5498_spec.rb"
+      ],
+      "original_migration_sha256": "6cc68a97a8e1cb81ba85d890978bf8d579cd47bd82ca993ed7db3237d08d1212"
+    },
+    {
+      "pr": 5679,
+      "head": "c88b499feb68520f317a31805e4ada7d0f90ed2e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5500",
+      "file": "20261127202934_remove_redundant_index_for_pg_hero5500.rb",
+      "sha256": "a38dbc7ba5106872714becf11588a340c6aa86a766d541574051b243f24b617c",
+      "removals": [
+        {
+          "table": "context_intake_questions",
+          "index": "index_context_intake_questions_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5500
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5500_spec.rb"
+      ],
+      "original_migration_sha256": "ef69f123bfa81d9a325beddc7f3b0e3a00b9a788018597e4dfd9f4de3a000355"
+    },
+    {
+      "pr": 5680,
+      "head": "5c02147e79e3d780f13b5be7636146ab764667a0",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5501",
+      "file": "20261127203028_remove_redundant_index_for_pg_hero5501.rb",
+      "sha256": "a8dafd986d9aa29082525449e8cf024cdf1f52269a34c1a7465472f678a76574",
+      "removals": [
+        {
+          "table": "context_intake_responses",
+          "index": "index_context_intake_responses_on_context_intake_session_id"
+        }
+      ],
+      "source_issues": [
+        5501
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5501_spec.rb"
+      ],
+      "original_migration_sha256": "c2e89db4afff8935440b8268f2d98dc9136d65951302dbb5dab6647d2e46bd25"
+    },
+    {
+      "pr": 5681,
+      "head": "2a80464749a7ac3409bbdfe8d9ef2bdb21f5484b",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5502",
+      "file": "20261127203114_remove_redundant_index_for_pg_hero5502.rb",
+      "sha256": "4c6f7c67a377201e4e4302497e3206529fb9c6f76526fdb4ab5251f6fa1344d3",
+      "removals": [
+        {
+          "table": "context_intake_sessions",
+          "index": "index_context_intake_sessions_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5502
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5502_spec.rb"
+      ],
+      "original_migration_sha256": "49832dfccaed8bc5809795a089ee7583dd06769c375f098e17b915356692fdea"
+    },
+    {
+      "pr": 5682,
+      "head": "080f7e1d45973bbaf2dbf8f93793ec3128158c2c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5503",
+      "file": "20261127203158_remove_redundant_index_for_pg_hero5503.rb",
+      "sha256": "e31faf9113d46ddf2cb1ca0070b98db0a1ea698af925dcbff2198df1c978ae97",
+      "removals": [
+        {
+          "table": "coordination_experiment_assignments",
+          "index": "idx_on_coordination_experiment_id_73eaaefa30"
+        }
+      ],
+      "source_issues": [
+        5503
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5503_spec.rb"
+      ],
+      "original_migration_sha256": "cca0caa5b49a023bbbc2a074216db7cef3271b12405209241b39098c8d4570b7"
+    },
+    {
+      "pr": 5683,
+      "head": "ba16d3b22de711eaf4cea8db3612969f7aa7149e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5504",
+      "file": "20261127203242_remove_redundant_index_for_pg_hero5504.rb",
+      "sha256": "986abac8025a99ed6d3ed07168ef54d6334f8fd5f0aae6904ec96015d7ab3ed0",
+      "removals": [
+        {
+          "table": "coordination_experiments",
+          "index": "index_coordination_experiments_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5504
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5504_spec.rb"
+      ],
+      "original_migration_sha256": "1adefc32960249901a370cac9b7b2e5659391cf96c8660bcb2ac68f59471437c"
+    },
+    {
+      "pr": 5684,
+      "head": "a38c51f3935b7d658cb9d661bb1a628960f3a2a5",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5508",
+      "file": "20261127203330_remove_redundant_index_for_pg_hero5508.rb",
+      "sha256": "638f5f1ebe104df9b8abbb8ac127e74af54045fa54f2db5b0223566cf1132e3c",
+      "removals": [
+        {
+          "table": "coordination_policies",
+          "index": "index_coordination_policies_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5508
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5508_spec.rb"
+      ],
+      "original_migration_sha256": "ace7712f7e257116ee918334029904762f66bfaeea5f8763ca36391c5ef67a2d"
+    },
+    {
+      "pr": 5685,
+      "head": "b471e3778bb67f49d359572a8739396101e09844",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5509",
+      "file": "20261127203421_remove_redundant_index_for_pg_hero5509.rb",
+      "sha256": "be7b00d72ac549f7b585dfc3ad491297a0b7ef180008c6d0e338a042e72593f4",
+      "removals": [
+        {
+          "table": "coordination_policies",
+          "index": "index_coordination_policies_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5509
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5509_spec.rb"
+      ],
+      "original_migration_sha256": "ddd207f4563321a07c186613eba476b748e1ef3cc099139f58f8e6339ac3db8a"
+    },
+    {
+      "pr": 5686,
+      "head": "86dfce676d3ef30a940e94528dbf314ba837219e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5510",
+      "file": "20261127203504_remove_redundant_index_for_pg_hero5510.rb",
+      "sha256": "7966cfc9d14c6fdc28b41115ce2db9b11bcb0816c6f8254159dd5639653dca17",
+      "removals": [
+        {
+          "table": "coordination_policy_versions",
+          "index": "index_coordination_policy_versions_on_coordination_policy_id"
+        }
+      ],
+      "source_issues": [
+        5510
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5510_spec.rb"
+      ],
+      "original_migration_sha256": "f2e889fa1282efa18362fb62958404ee5316f2fc0e1bedb3bac36cf900bef76e"
+    },
+    {
+      "pr": 5687,
+      "head": "db154691bb9a06d4e126006c9f5293d18b4eae08",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5511",
+      "file": "20261127203554_remove_redundant_index_for_pg_hero5511.rb",
+      "sha256": "57cfdcdeae444e47d87ae92bf38ef797fba7c879910aef8e308827aa2adc4ddd",
+      "removals": [
+        {
+          "table": "decision_record_links",
+          "index": "index_decision_record_links_on_decision_record_id"
+        }
+      ],
+      "source_issues": [
+        5511
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5511_spec.rb"
+      ],
+      "original_migration_sha256": "2c4d30599256e62a903b9b322733da20ef67dcabea96fa33e8792a606557bfcf"
+    },
+    {
+      "pr": 5688,
+      "head": "62a3d7cfa8e02810ef7a4bd8665245dfced3bd27",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5512",
+      "file": "20261127203659_remove_redundant_index_for_pg_hero5512.rb",
+      "sha256": "8332bda3b7822cb06069d9c71f96cfc55c000f2ec40d8037563c1da22c8e1017",
+      "removals": [
+        {
+          "table": "decision_records",
+          "index": "index_decision_records_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5512
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5512_spec.rb"
+      ],
+      "original_migration_sha256": "0658aab9f597ffb9f76ee664a9f00d5a278eb4d4907929403256a3b16695178a"
+    },
+    {
+      "pr": 5689,
+      "head": "80fadd846be99b93463c0ebf1db15fa3b537d8cd",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5514",
+      "file": "20261127203746_remove_redundant_index_for_pg_hero5514.rb",
+      "sha256": "adca8abb5e62023f4683403a724ef2d9725cda6176a3b23634c749d0722a66cc",
+      "removals": [
+        {
+          "table": "decomposition_decisions",
+          "index": "index_decomposition_decisions_on_issue_id"
+        }
+      ],
+      "source_issues": [
+        5514
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5514_spec.rb"
+      ],
+      "original_migration_sha256": "acd4a7424ef917a060e7bf0e2c82cee6fed5d0d0dcd8ed76a5d7c8cea4f78ecd"
+    },
+    {
+      "pr": 5690,
+      "head": "70251950750567b00b9b17384e291a061bf53372",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5515",
+      "file": "20261127203829_remove_redundant_index_for_pg_hero5515.rb",
+      "sha256": "2907e0a480b4ba6250cab6ec66b63a6d732f6619bd933542c0343a1c7901f3b2",
+      "removals": [
+        {
+          "table": "decomposition_decisions",
+          "index": "index_decomposition_decisions_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5515
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5515_spec.rb"
+      ],
+      "original_migration_sha256": "9421b5666275e2f3e5a11c209b7f40ff0ddc8d4b820db0a57115542e5c794edd"
+    },
+    {
+      "pr": 5691,
+      "head": "3964f6ca584c94fbadd7200436fda9acaf32873c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5516",
+      "file": "20261127203911_remove_redundant_index_for_pg_hero5516.rb",
+      "sha256": "d15795322d1fe3a9a8d98029640fae596f2413e446c715809b7b8a803deed5f8",
+      "removals": [
+        {
+          "table": "dependabot_alert_coverages",
+          "index": "index_dependabot_alert_coverages_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5516
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5516_spec.rb"
+      ],
+      "original_migration_sha256": "4a2ebf619daf484fc260465d26fa9e3111db00f2945929c56bd4f6ebf90981c4"
+    },
+    {
+      "pr": 5692,
+      "head": "36abbe58129dc6f90f557d740ad8432cff574469",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5517",
+      "file": "20261127203953_remove_redundant_index_for_pg_hero5517.rb",
+      "sha256": "f6ed98e2d0052d990f9d315ae82fde63cb6dfa6c7568770a6f77abeafda7b42c",
+      "removals": [
+        {
+          "table": "design_amendment_follow_ups",
+          "index": "index_design_amendment_follow_ups_on_design_amendment_id"
+        }
+      ],
+      "source_issues": [
+        5517
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5517_spec.rb"
+      ],
+      "original_migration_sha256": "75a53a0dd4aef508701cfc1169db6258748ef18d8e417e754be739a66bb755c3"
+    },
+    {
+      "pr": 5693,
+      "head": "1612e76912f3c0fd0084963acf6e3101dca3d3d2",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5518",
+      "file": "20261127204037_remove_redundant_index_for_pg_hero5518.rb",
+      "sha256": "803f01942d243a7f0ab9bfc24f2d9b7e2b482b3a560be182dce8dfd4f5f8b0bf",
+      "removals": [
+        {
+          "table": "design_amendment_pauses",
+          "index": "index_design_amendment_pauses_on_design_amendment_id"
+        }
+      ],
+      "source_issues": [
+        5518
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5518_spec.rb"
+      ],
+      "original_migration_sha256": "f5eb16d62a601bbd2b5e88cf132105bc04d58038280f44e630b4a2bfbe1c1283"
+    },
+    {
+      "pr": 5694,
+      "head": "31b49099662513d1061285b5702bc0c3af454936",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5522",
+      "file": "20261127204119_remove_redundant_index_for_pg_hero5522.rb",
+      "sha256": "357b8d8f2adca619d7b6e499a97be23331241665c0e388145adce7c962853cca",
+      "removals": [
+        {
+          "table": "design_amendments",
+          "index": "index_design_amendments_on_feature_intent_id"
+        }
+      ],
+      "source_issues": [
+        5522
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5522_spec.rb"
+      ],
+      "original_migration_sha256": "ed8d8409d95a01ba24e4ebe44d69189e5c6516a3480e003fbc6d0178766b7667"
+    },
+    {
+      "pr": 5695,
+      "head": "925c87911f3b2ec42ce79df06f952feeab2ad71c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5523",
+      "file": "20261127204200_remove_redundant_index_for_pg_hero5523.rb",
+      "sha256": "852cdd3cda590b2b5eb8eca23d53525f524f39cdc8e19748441689a1b0dd3696",
+      "removals": [
+        {
+          "table": "design_amendments",
+          "index": "index_design_amendments_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5523
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5523_spec.rb"
+      ],
+      "original_migration_sha256": "49b34326db5a0560a4eef052ac4429fab2206ebb7724eeb4e2db3d18a06b61df"
+    },
+    {
+      "pr": 5696,
+      "head": "54e37f7ace63566b2d9f79efd6c60161bf210ba9",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5524",
+      "file": "20261127204242_remove_redundant_index_for_pg_hero5524.rb",
+      "sha256": "137610c76a452b62fd800af432146faf907b87116a1a19108dbc6628bb97596f",
+      "removals": [
+        {
+          "table": "design_artifact_associations",
+          "index": "index_design_artifact_associations_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5524
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5524_spec.rb"
+      ],
+      "original_migration_sha256": "cd0b8644ed7ef69d1ce561585f2cf44bc02ba340546503553bcd0dcb9cac9f08"
+    },
+    {
+      "pr": 5697,
+      "head": "e62c9116b0dad369bf82aa626c6b70ab63c152a2",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5525",
+      "file": "20261127204329_remove_redundant_index_for_pg_hero5525.rb",
+      "sha256": "5239403afaf9de821a8d8e0fd46b0c9589f6086efa0f5c943c42b80e21b4b37b",
+      "removals": [
+        {
+          "table": "design_artifact_findings",
+          "index": "index_design_artifact_findings_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5525
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5525_spec.rb"
+      ],
+      "original_migration_sha256": "685a961d1e4722c9483b6093c287648488e68c10835a4f667c7d611f78912e7d"
+    },
+    {
+      "pr": 5698,
+      "head": "1d2b8511d61bd2ff3d259738cb16df28d1e99730",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5526",
+      "file": "20261127204412_remove_redundant_index_for_pg_hero5526.rb",
+      "sha256": "b2d57ab7efe47a306f001c488cfb2e804079ab4695611fcc84c2c9a3d528870b",
+      "removals": [
+        {
+          "table": "docker_hosts",
+          "index": "index_docker_hosts_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5526
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5526_spec.rb"
+      ],
+      "original_migration_sha256": "5843c3dd94b5088d3d7a3673e28280a5ae6594f14d018b544525ed13d811aa85"
+    },
+    {
+      "pr": 5699,
+      "head": "794eb477979e6da14ababa9b04cbc6dd4cb3d9d2",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5529",
+      "file": "20261127204452_remove_redundant_index_for_pg_hero5529.rb",
+      "sha256": "99957b51263d75f0d784c2bee504ffa81fdd20e99a38d46394f3da1782fd97b5",
+      "removals": [
+        {
+          "table": "egress_allowlist_entries",
+          "index": "index_egress_allowlist_entries_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5529
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5529_spec.rb"
+      ],
+      "original_migration_sha256": "eec9f6c05c6a79666f56214014e5b82c5012ca99f3187388bd24d2f307872b51"
+    },
+    {
+      "pr": 5700,
+      "head": "4a984d32ec1f85ae3e124cd7b73a22c5d41de0e5",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5530",
+      "file": "20261127204533_remove_redundant_index_for_pg_hero5530.rb",
+      "sha256": "ff6df76410c29b3d3c5f57df39c2e6f59b12c09da178b42ad5bd560de188387e",
+      "removals": [
+        {
+          "table": "egress_allowlist_entries",
+          "index": "index_egress_allowlist_entries_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5530
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5530_spec.rb"
+      ],
+      "original_migration_sha256": "84ab305d97d3081c45f5f337aafdaa04c9343b4c1f4242b92855dcd61eb4352b"
+    },
+    {
+      "pr": 5701,
+      "head": "f17412a4c06f2f68311b91740e73b12c01718949",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5531",
+      "file": "20261127204614_remove_redundant_index_for_pg_hero5531.rb",
+      "sha256": "83fb0b0c6b0664fc1f1050cd466ed5c608e5dd0c52fef063a19b8c1c4ee7aa36",
+      "removals": [
+        {
+          "table": "egress_security_events",
+          "index": "index_egress_security_events_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5531
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5531_spec.rb"
+      ],
+      "original_migration_sha256": "8ed177ffe81c88321882df69d6c00b4dacb34633184f8fc7f23a04daf70bda97"
+    },
+    {
+      "pr": 5702,
+      "head": "3d144601d5380400ea28bb22fc6419b50a18789b",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5532",
+      "file": "20261127204654_remove_redundant_index_for_pg_hero5532.rb",
+      "sha256": "7c27409f83b5499c0d88de606869b2fb6ffc70e0f4543f79d5a2b8a08664bc93",
+      "removals": [
+        {
+          "table": "egress_security_events",
+          "index": "index_egress_security_events_on_agent_run_id"
+        }
+      ],
+      "source_issues": [
+        5532
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5532_spec.rb"
+      ],
+      "original_migration_sha256": "dc023ed338b3bbcaab10d9a39256d4290f56f2cf2261433ab0737ff0217b2e6a"
+    },
+    {
+      "pr": 5703,
+      "head": "a340dce70393c69c2bf0112c5f063da5dc0d6b45",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5533",
+      "file": "20261127204735_remove_redundant_index_for_pg_hero5533.rb",
+      "sha256": "82fc2c6c9bb271f6201e26e23097f149c5325d43820cf002aa34f5aa8a78286f",
+      "removals": [
+        {
+          "table": "egress_security_events",
+          "index": "index_egress_security_events_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5533
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5533_spec.rb"
+      ],
+      "original_migration_sha256": "ea16a6c84f26cb09d5f66bbd6be8634976cf0f45aa9deeaf500791c00f303e2f"
+    },
+    {
+      "pr": 5704,
+      "head": "f111747e884b4f65cf2b4c951c89007ff632c113",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5537",
+      "file": "20261127204840_remove_redundant_index_for_pg_hero5537.rb",
+      "sha256": "4ff84be161deac3edc8ad38819985756e7a1263047a0bc3188a08c5fd60fb1fc",
+      "removals": [
+        {
+          "table": "explicit_preferences",
+          "index": "index_explicit_preferences_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5537
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5537_spec.rb"
+      ],
+      "original_migration_sha256": "6f7347b22b0272be15952658028c7dc5ab4beaf53ae722a020f3d7e4f2c74127"
+    },
+    {
+      "pr": 5705,
+      "head": "82b0c210dea1f08970c25ea1c765d17ba7339c7c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5538",
+      "file": "20261127204923_remove_redundant_index_for_pg_hero5538.rb",
+      "sha256": "2f9027633048e45772687622ea622d6c5421d633b514723abe9d2f6a328f1cdc",
+      "removals": [
+        {
+          "table": "explicit_preferences",
+          "index": "index_explicit_preferences_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5538
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5538_spec.rb"
+      ],
+      "original_migration_sha256": "1da587839a6e5619ebbaccace3284750257c572e25ac7689214df94fde90f0db"
+    },
+    {
+      "pr": 5706,
+      "head": "dcacb08a28e929c0480daeab8da2c7068347c368",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5539",
+      "file": "20261127205004_remove_redundant_index_for_pg_hero5539.rb",
+      "sha256": "205e28bdd9855db239a0bf833055a60f4b8fede1895e0b2e32199eae788b7ac0",
+      "removals": [
+        {
+          "table": "external_connector_events",
+          "index": "index_external_connector_events_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5539
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5539_spec.rb"
+      ],
+      "original_migration_sha256": "9d2ec0bb01f04accb2546434016960d493d0ce3dbad5b8fffdc62952a47489fc"
+    },
+    {
+      "pr": 5708,
+      "head": "8bef51c4906f31916bee6bc74eaf332a9b283efb",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5542",
+      "file": "20261127205124_remove_redundant_index_for_pg_hero5542.rb",
+      "sha256": "a18433b8bf4c4387487246c2c86546ae8adeab4e5e836e5075751e4795f6628b",
+      "removals": [
+        {
+          "table": "facet_confidence_evaluation_labels",
+          "index": "idx_on_facet_confidence_evaluation_id_2126f02a77"
+        }
+      ],
+      "source_issues": [
+        5542
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5542_spec.rb"
+      ],
+      "original_migration_sha256": "c02d781129f7c67aedfbfc075ce54ae65cc4c77ed45915da6c0afe95472b452f"
+    },
+    {
+      "pr": 5709,
+      "head": "a194545cb42139e80ffd388fd82eb2a579cf2690",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5546",
+      "file": "20261127205205_remove_redundant_index_for_pg_hero5546.rb",
+      "sha256": "2c6d5d20e292a8a49b382863bce5de5437b22832041cc315b44a748d9b8b4389",
+      "removals": [
+        {
+          "table": "failure_classifications",
+          "index": "index_failure_classifications_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5546
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5546_spec.rb"
+      ],
+      "original_migration_sha256": "e7850def74916f677249d7c6eaa81b8d7cda027e068bddf64420af44828e757f"
+    },
+    {
+      "pr": 5711,
+      "head": "f25e595c09c7390305d4434c6ad9b0324c07b605",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5548",
+      "file": "20261127205326_remove_redundant_index_for_pg_hero5548.rb",
+      "sha256": "b984add797c0c40ab65141c9b05275654c59e45bea771b5a8f7e2149feeb9be9",
+      "removals": [
+        {
+          "table": "feature_intent_decisions",
+          "index": "index_feature_intent_decisions_on_feature_intent_id"
+        }
+      ],
+      "source_issues": [
+        5548
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5548_spec.rb"
+      ],
+      "original_migration_sha256": "537e3ee2828480fe77b6906a066cb995b4213e4fe58ff149b2971c3deaf47892"
+    },
+    {
+      "pr": 5713,
+      "head": "38d02c45831a0c252ef7b5eb4e1a2d9a0159771c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5550",
+      "file": "20261127205444_remove_redundant_index_for_pg_hero5550.rb",
+      "sha256": "4c9093466a4f642b9513205dce6289834d66b201f139fbc1b20ad57af6c094d3",
+      "removals": [
+        {
+          "table": "feature_intent_facet_assessments",
+          "index": "idx_on_feature_intent_facet_direction_id_3af4455063"
+        }
+      ],
+      "source_issues": [
+        5550
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5550_spec.rb"
+      ],
+      "original_migration_sha256": "8dd6248af7591427826cd2a927d39294df114b51553f2b78d0f8a63b6789565d"
+    },
+    {
+      "pr": 5714,
+      "head": "91c65b1aebb7de9a382a9fe0e288eb48723bcf8c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5555",
+      "file": "20261127205524_remove_redundant_index_for_pg_hero5555.rb",
+      "sha256": "cfc3c1efed1c94ba39f366afb6d9699be8726cda61d391790d3d750871264dd2",
+      "removals": [
+        {
+          "table": "feature_intent_facet_directions",
+          "index": "idx_on_feature_intent_facet_id_b98fb4f64a"
+        }
+      ],
+      "source_issues": [
+        5555
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5555_spec.rb"
+      ],
+      "original_migration_sha256": "9eaca67f39d0cc8aa0bcdb27ce859acf43b77916df974b0c32b8bfaf5a485770"
+    },
+    {
+      "pr": 5715,
+      "head": "dc120ef5443483c655243dceffe505896f1eaa7e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5556",
+      "file": "20261127205605_remove_redundant_index_for_pg_hero5556.rb",
+      "sha256": "f3feff175a9b6d1693c4412503ca526b7c8c1025601bac153a788c9c1cfe26a5",
+      "removals": [
+        {
+          "table": "feature_intent_facet_evidence",
+          "index": "index_feature_intent_facet_evidence_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5556
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5556_spec.rb"
+      ],
+      "original_migration_sha256": "1da201b28baeb9cfaa6cc47448ba80afbcdb645a5fb90a9448676eb84a71146b"
+    },
+    {
+      "pr": 5716,
+      "head": "05df48068777c484c7ca64b8dd95d69f7d707d8d",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5557",
+      "file": "20261127205646_remove_redundant_index_for_pg_hero5557.rb",
+      "sha256": "29a48f0cf632067a0cfd33c3fb6c8e78830e015c2c68191705fc558d6e47b362",
+      "removals": [
+        {
+          "table": "feature_intent_facet_evidence",
+          "index": "index_feature_intent_facet_evidence_on_feature_intent_facet_id"
+        }
+      ],
+      "source_issues": [
+        5557
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5557_spec.rb"
+      ],
+      "original_migration_sha256": "abac51699833ec81fbb96ad19fadedb6bdbf560e9233c38deab9b518531eb212"
+    },
+    {
+      "pr": 5717,
+      "head": "2d41a906cd82ae0a686427b346cfa09e08a10e8e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5558",
+      "file": "20261127205728_remove_redundant_index_for_pg_hero5558.rb",
+      "sha256": "90a2f260ce167ff8baf73abb05f95661ff2a3043c099ec7e1b08febaa99ff7f7",
+      "removals": [
+        {
+          "table": "feature_intent_facets",
+          "index": "index_feature_intent_facets_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5558
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5558_spec.rb"
+      ],
+      "original_migration_sha256": "d7a64435b5063db753e3ba0f264bcb8a8e8cda03255a512f932e1688938ebb1e"
+    },
+    {
+      "pr": 5718,
+      "head": "575eeb4326e9a57d803f22fac6d9923240b2c3c1",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5559",
+      "file": "20261127205809_remove_redundant_index_for_pg_hero5559.rb",
+      "sha256": "58348788142fe436268d97eae93e446ca37cc4686a55b70e3a98344c3120b874",
+      "removals": [
+        {
+          "table": "feature_intent_facets",
+          "index": "index_feature_intent_facets_on_feature_intent_id"
+        }
+      ],
+      "source_issues": [
+        5559
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5559_spec.rb"
+      ],
+      "original_migration_sha256": "ba9c4f01116b561058ba5399b97203ab3ecfbecf96d0d9b3296b58e73c348ba0"
+    },
+    {
+      "pr": 5719,
+      "head": "b605c02f3d261d8efd690e008ad3035a4ef5135b",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5560",
+      "file": "20261127205851_remove_redundant_index_for_pg_hero5560.rb",
+      "sha256": "a2972c690517b98a1eeac419d99c011bfb25852f2c70c6a14edd80ba3acecc78",
+      "removals": [
+        {
+          "table": "feature_intent_forward_work_items",
+          "index": "index_forward_work_on_completion"
+        }
+      ],
+      "source_issues": [
+        5560
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5560_spec.rb"
+      ],
+      "original_migration_sha256": "59b53b7aa673a59d37995c2fa3dafd598248773f5ee0f18e62288837ab4f2db0"
+    },
+    {
+      "pr": 5720,
+      "head": "75fccd5a0deb1cf7f6ef54ce159911e86331141d",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5561",
+      "file": "20261127205956_remove_redundant_index_for_pg_hero5561.rb",
+      "sha256": "4ebe70e55541e414a20cd52125227e24d6d58bd439e3089d2fab8eae254c68ff",
+      "removals": [
+        {
+          "table": "feature_intent_issue_dependencies",
+          "index": "idx_on_feature_intent_issue_id_32c718a1ab"
+        }
+      ],
+      "source_issues": [
+        5561
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5561_spec.rb"
+      ],
+      "original_migration_sha256": "1bc92fda4bda45f00825f7c96acaa3b5a4e622fd81b886e1070ec1c924cc2f94"
+    },
+    {
+      "pr": 5721,
+      "head": "74f1b4cb8f10e48c164f1541c25bd8d898e7fcfa",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5562",
+      "file": "20261127210042_remove_redundant_index_for_pg_hero5562.rb",
+      "sha256": "32cb7a576997be23ba6a116a944685e118613f8f6d632057a11b56981a001ac6",
+      "removals": [
+        {
+          "table": "feature_intent_issue_prerequisites",
+          "index": "idx_on_feature_intent_issue_prerequisite_mapping_id_d60e1156f7"
+        }
+      ],
+      "source_issues": [
+        5562
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5562_spec.rb"
+      ],
+      "original_migration_sha256": "4c367fd4a127af3f6945390d65ab017f8ab29dca7e4a4d084b5d6dcb00fcf3de"
+    },
+    {
+      "pr": 5722,
+      "head": "bc34d2a49c3cd70bc081ab108f7661442fd64e53",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5563",
+      "file": "20261127210125_remove_redundant_index_for_pg_hero5563.rb",
+      "sha256": "d0e7a42a98181650aa8cbf70739894661928785d7d7243f95a6ac98a96fa1166",
+      "removals": [
+        {
+          "table": "feature_intent_issue_publications",
+          "index": "index_feature_intent_issue_publications_on_feature_intent_id"
+        }
+      ],
+      "source_issues": [
+        5563
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5563_spec.rb"
+      ],
+      "original_migration_sha256": "936e6c7c60db37ad9eb35433d0aac28f71798c212e7557189f77e61c55d94473"
+    },
+    {
+      "pr": 5723,
+      "head": "d5ea8812a6d08d20e3e41d551d990063145292bf",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5564",
+      "file": "20261127210205_remove_redundant_index_for_pg_hero5564.rb",
+      "sha256": "c4394642cdb0176cacdd694f112c8958dd912f3583d5c8d3867b78dc6d43a6df",
+      "removals": [
+        {
+          "table": "feature_intents",
+          "index": "index_feature_intents_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5564
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5564_spec.rb"
+      ],
+      "original_migration_sha256": "62294a875a769bac7fb8387766ed7cdef5f4586e04d55e677123bdd5613d620c"
+    },
+    {
+      "pr": 5724,
+      "head": "bbc281790d74b7f36d253675dcd774d4036c0ccf",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5565",
+      "file": "20261127210249_remove_redundant_index_for_pg_hero5565.rb",
+      "sha256": "54b9a829bc63cced8e47eba5a356a887b55023b0cc3af39004c2b5a09d3d41cf",
+      "removals": [
+        {
+          "table": "github_installations",
+          "index": "index_github_installations_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5565
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5565_spec.rb"
+      ],
+      "original_migration_sha256": "2a9ea64523d0f45b0dac4d9f55db7dccdca24d286261b11a6b0559695b9d39ea"
+    },
+    {
+      "pr": 5725,
+      "head": "847dab2ff09efa05a993f557681cf10ad72261b7",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5566",
+      "file": "20261127210329_remove_redundant_index_for_pg_hero5566.rb",
+      "sha256": "51486019e4d7ff3ba1719fea211571f593d61437ffae930f3c236176c7c8f987",
+      "removals": [
+        {
+          "table": "github_tokens",
+          "index": "index_github_tokens_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5566
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5566_spec.rb"
+      ],
+      "original_migration_sha256": "733f15f0ab9891b268d032983658e9796a0e8cd996b0f69bd1395025afae3d4e"
+    },
+    {
+      "pr": 5726,
+      "head": "d08d4e6521f517d793fdc27acff1d4e010832b70",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5567",
+      "file": "20261127210408_remove_redundant_index_for_pg_hero5567.rb",
+      "sha256": "aca8112df8b43a7ce558927da9e81a4a97a39b095927ec5ed749104220dacab2",
+      "removals": [
+        {
+          "table": "inbox_history_events",
+          "index": "index_inbox_history_events_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5567
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5567_spec.rb"
+      ],
+      "original_migration_sha256": "0af8a975d8fde2e636488b61ac445cea6f815dc378c6d9bae27a7cfd98c0dc27"
+    },
+    {
+      "pr": 5727,
+      "head": "c23a964b1cecaa85a4a71f15d2d912bff3b3536e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5568",
+      "file": "20261127210448_remove_redundant_index_for_pg_hero5568.rb",
+      "sha256": "0d2781cabda97b90cf5bad9ebd14b40b30d82ba344b5227457cb77035cf32fad",
+      "removals": [
+        {
+          "table": "inbox_removals",
+          "index": "index_inbox_removals_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5568
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5568_spec.rb"
+      ],
+      "original_migration_sha256": "16874bd9a9e5927ff21337b0fba7efa19ad0cd03d58dc170fd69bb290009ce59"
+    },
+    {
+      "pr": 5728,
+      "head": "8e6eb30e902694ed3921d57b197e8c53f44ec4ea",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5569",
+      "file": "20261127210528_remove_redundant_index_for_pg_hero5569.rb",
+      "sha256": "74e3fde962c6a233f49490b82cf8d5f73b44b5fb8cb5859fdaddd14d8a87ffc7",
+      "removals": [
+        {
+          "table": "inbox_removals",
+          "index": "index_inbox_removals_on_user_id"
+        }
+      ],
+      "source_issues": [
+        5569
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5569_spec.rb"
+      ],
+      "original_migration_sha256": "c10e68681e969791d9edfdfc58dfeb953d64de27509b7cfe8e1a3e80bc5fd557"
+    },
+    {
+      "pr": 5729,
+      "head": "024192b0dceefbc0a34c9b1e8deae42af1311d1d",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5570",
+      "file": "20261127210607_remove_redundant_index_for_pg_hero5570.rb",
+      "sha256": "ba8ca29521d1b6221e211346ebb035635fb3fd3fec5885bfc99b37c7c971f1c9",
+      "removals": [
+        {
+          "table": "inbox_request_ownerships",
+          "index": "index_inbox_request_ownerships_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5570
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5570_spec.rb"
+      ],
+      "original_migration_sha256": "18a2f73bb64e9b27e0de254760cce572b630592ee8813406809ba28fed4ca11f"
+    },
+    {
+      "pr": 5730,
+      "head": "37ae6c80afdbb0ecc535e3b19c0718a77e525284",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5571",
+      "file": "20261127210648_remove_redundant_index_for_pg_hero5571.rb",
+      "sha256": "79b2fc3f8d84d699184009b7811979e19ada84ac4b08db923f713f58e985cb0e",
+      "removals": [
+        {
+          "table": "integration_credentials",
+          "index": "index_integration_credentials_on_account_id"
+        },
+        {
+          "table": "integration_credentials",
+          "index": "index_integration_credentials_on_account_id_and_service_key"
+        }
+      ],
+      "source_issues": [
+        5571,
+        5572
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5571_spec.rb"
+      ],
+      "original_migration_sha256": "bcaf59d491b3f0fef17c140720536528c6c37e25aa2da0c08c66d6735709d92d"
+    },
+    {
+      "pr": 5732,
+      "head": "c74268e7b8a97eb5e23dcf5d6a9cb2e93b1b7086",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5573",
+      "file": "20261127210808_remove_redundant_index_for_pg_hero5573.rb",
+      "sha256": "f5377ac39ce5bbcfc133e8a8f5853321c986e7d97debf6c63dcdc3797dfcfca1",
+      "removals": [
+        {
+          "table": "intent_conformance_decisions",
+          "index": "index_intent_conformance_decisions_on_issue_id"
+        }
+      ],
+      "source_issues": [
+        5573
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5573_spec.rb"
+      ],
+      "original_migration_sha256": "8a0662bd4fdf4f9a92d1373dbed5956089e409d470cfca03efbbe6122cc00ef2"
+    },
+    {
+      "pr": 5733,
+      "head": "df08067b62e0cd6a69327b193653d51aaf31bf12",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5574",
+      "file": "20261127210849_remove_redundant_index_for_pg_hero5574.rb",
+      "sha256": "19d507ea49571be7a655520ff57d6ac2695ab027fd24e9470581e3c1b332e74e",
+      "removals": [
+        {
+          "table": "intent_conformance_resolutions",
+          "index": "index_intent_conformance_resolutions_on_issue_id"
+        }
+      ],
+      "source_issues": [
+        5574
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5574_spec.rb"
+      ],
+      "original_migration_sha256": "b87d1e8942c85f8b348bbea49aff7a75653a299f8461fc0e0afdcb91d7ecacb8"
+    },
+    {
+      "pr": 5734,
+      "head": "b44baeb5aae4158fd3ea473e09e42e44c638151d",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5578",
+      "file": "20261127210930_remove_redundant_index_for_pg_hero5578.rb",
+      "sha256": "097e10c93a905b83fa517cc83f8b37ecb16db2df60c6e7654f6e794799f2345b",
+      "removals": [
+        {
+          "table": "intent_conformance_review_schedules",
+          "index": "index_intent_conformance_review_schedules_on_issue_id"
+        }
+      ],
+      "source_issues": [
+        5578
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5578_spec.rb"
+      ],
+      "original_migration_sha256": "de8da158438fcf9f6c252bc8a9aeafbe2b37e4c8109b94c3cd885492884e7bd1"
+    },
+    {
+      "pr": 5735,
+      "head": "5a88ff62b2f6a57fdf41d51c13389abe6b3a9230",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5579",
+      "file": "20261127211009_remove_redundant_index_for_pg_hero5579.rb",
+      "sha256": "8fc0f5f45034a4e62d8eb1d6684a370d99d950392a9181be1891005e66f150b9",
+      "removals": [
+        {
+          "table": "intent_conformance_review_schedules",
+          "index": "index_intent_conformance_review_schedules_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5579
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5579_spec.rb"
+      ],
+      "original_migration_sha256": "a2b6a54c54e442715c2896f18673b59bf4a9e750145d03105d93337050603244"
+    },
+    {
+      "pr": 5736,
+      "head": "1dd38162baa88ff7cffabd6f99bf546b3709404b",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5580",
+      "file": "20261127211119_remove_redundant_index_for_pg_hero5580.rb",
+      "sha256": "44e2b3cc1b756e2d2606591f673e406b17c101ac30b852c19b89734b9387b14f",
+      "removals": [
+        {
+          "table": "intent_conformance_shadow_evaluation_labels",
+          "index": "idx_on_shadow_evaluation_id_faf0701cf6"
+        }
+      ],
+      "source_issues": [
+        5580
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5580_spec.rb"
+      ],
+      "original_migration_sha256": "6f5abbb6a6e4dc1aefb97e1ad2253bc75ec50a16b36755da761a7be16dd9c747"
+    },
+    {
+      "pr": 5737,
+      "head": "42f936887c740cfbd9d00dde5115815be3c8e896",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5581",
+      "file": "20261127211200_remove_redundant_index_for_pg_hero5581.rb",
+      "sha256": "12409a088514ce65ce76fe17a58ce87ecb72dc56b90a1f5a4d9e8ce8f2aafe52",
+      "removals": [
+        {
+          "table": "intent_conformance_shadow_evaluation_runs",
+          "index": "idx_on_shadow_evaluation_id_ffb203051f"
+        }
+      ],
+      "source_issues": [
+        5581
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5581_spec.rb"
+      ],
+      "original_migration_sha256": "8addc33821f96c1285e2383e60ae3d97721cd447ea52bfb2887592e259ab9865"
+    },
+    {
+      "pr": 5738,
+      "head": "1e65d162caaa242329b4d3fd678bd6e1964806bc",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5582",
+      "file": "20261127211241_remove_redundant_index_for_pg_hero5582.rb",
+      "sha256": "b7c1efc1f415cc3b6e29f0e8fdef987d8de9d340a10fbfc17b8a17d8d46fe059",
+      "removals": [
+        {
+          "table": "intent_conformance_shadow_evaluations",
+          "index": "index_intent_conformance_shadow_evaluations_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5582
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5582_spec.rb"
+      ],
+      "original_migration_sha256": "450a7929a9926da57c77ab76838aabc8ccef90213b067ae4509b9c1cf0ec304e"
+    },
+    {
+      "pr": 5739,
+      "head": "ec773071df716c3b81e53e1b7358610ce8018f8a",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5583",
+      "file": "20261127211327_remove_redundant_index_for_pg_hero5583.rb",
+      "sha256": "2df08d0ef5a6065615b576ad688d49b8aae4a4c9087ed76f848805d0e0d60cfe",
+      "removals": [
+        {
+          "table": "intent_conformance_verdicts",
+          "index": "index_intent_conformance_verdicts_on_issue_id"
+        }
+      ],
+      "source_issues": [
+        5583
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5583_spec.rb"
+      ],
+      "original_migration_sha256": "b36f24dcb136bf8e6b32a8508078a0873f3fbeadee27a7a9e6a4b04e5bca684e"
+    },
+    {
+      "pr": 5740,
+      "head": "abb574b8760a9d58970eab0b03a7cbc3ebca10bc",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5584",
+      "file": "20261127211410_remove_redundant_index_for_pg_hero5584.rb",
+      "sha256": "59dae65692feab0a25b742b0a0284c84729efdf865e8c157c84ff55621e565fe",
+      "removals": [
+        {
+          "table": "issue_dependencies",
+          "index": "index_issue_dependencies_on_issue_id"
+        }
+      ],
+      "source_issues": [
+        5584
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5584_spec.rb"
+      ],
+      "original_migration_sha256": "ef7e721470e02f9d252e85602c1c5ab88ef16988826c42271b572d7d86af8dc7"
+    },
+    {
+      "pr": 5741,
+      "head": "307d223658e13d045e4daa1851bfd4ac82294ed8",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5585",
+      "file": "20261127211452_remove_redundant_index_for_pg_hero5585.rb",
+      "sha256": "983a4cd2ad962be88f479382b34ecb132fd8b991d778df685136d3c2f4346530",
+      "removals": [
+        {
+          "table": "issue_merge_subscriptions",
+          "index": "index_issue_merge_subscriptions_on_issue_id"
+        }
+      ],
+      "source_issues": [
+        5585
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5585_spec.rb"
+      ],
+      "original_migration_sha256": "bd43530fadabbcabcaddada43ca0383c444be14cc9209c26f3d58f7c9cf76b56"
+    },
+    {
+      "pr": 5742,
+      "head": "0751a59557cc1edc05e62672ee29c34e2609af9c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5586",
+      "file": "20261127211533_remove_redundant_index_for_pg_hero5586.rb",
+      "sha256": "d85c00307e2f7c1b5e655d8553c2da5c338bbb2fdbabcfbe10d5c73e50cf6c68",
+      "removals": [
+        {
+          "table": "issues",
+          "index": "index_issues_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5586
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5586_spec.rb"
+      ],
+      "original_migration_sha256": "356b748124cad970a6ed7f6af0da46eb3cd94a82cc5e0ef50ca3b00401639c0b"
+    },
+    {
+      "pr": 5743,
+      "head": "72204c32bcc02bcf6efd7b765c4aa34c2b5338eb",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5587",
+      "file": "20261127211614_remove_redundant_index_for_pg_hero5587.rb",
+      "sha256": "8facc4347ac72c2ec92004f881e3d42e864a8422e0fb88ca2c8eb22df36d471c",
+      "removals": [
+        {
+          "table": "knowledge_artifacts",
+          "index": "index_knowledge_artifacts_on_collector_run_id"
+        }
+      ],
+      "source_issues": [
+        5587
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5587_spec.rb"
+      ],
+      "original_migration_sha256": "ad14319e8f0d697ac74420801ec9b32dd2974ba08122c8e33ce44520e3748316"
+    },
+    {
+      "pr": 5744,
+      "head": "09010fd5eb2cf80f0bc7b8efcb8862b054f66e8d",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5588",
+      "file": "20261127211655_remove_redundant_index_for_pg_hero5588.rb",
+      "sha256": "b1f3d9d67478e79e1f609b1a59bd70a57ffe052f06aba6dd9f97407c284beda0",
+      "removals": [
+        {
+          "table": "knowledge_artifacts",
+          "index": "index_knowledge_artifacts_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5588
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5588_spec.rb"
+      ],
+      "original_migration_sha256": "0a1deda4b786194eee879e3f05f606619fd02d402cef191797ea131896636167"
+    },
+    {
+      "pr": 5745,
+      "head": "1cc6ddc76ae12d289ae0f163e18abf5c96baa9d4",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5589",
+      "file": "20261127211735_remove_redundant_index_for_pg_hero5589.rb",
+      "sha256": "d1e0b2f55e8475230612c2af546cf8a0d74e4b63bc0c0f781066ab174e255ae0",
+      "removals": [
+        {
+          "table": "knowledge_audit_events",
+          "index": "index_knowledge_audit_events_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5589
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5589_spec.rb"
+      ],
+      "original_migration_sha256": "7bb66f569f62f0ef735cbbf92fe1a5209ba1df2f0c7bf489cf2f0e33252bb68c"
+    },
+    {
+      "pr": 5748,
+      "head": "308594f2a8046a21b4f7c1138b6ebc4e43383a07",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5592",
+      "file": "20261127211934_remove_redundant_index_for_pg_hero5592.rb",
+      "sha256": "b5d1cc2eb59a8242179ee61fd8276e675e222ce6a4ab34cb42f24c9eb4fb37bc",
+      "removals": [
+        {
+          "table": "knowledge_recommendations",
+          "index": "index_knowledge_recommendations_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5592
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5592_spec.rb"
+      ],
+      "original_migration_sha256": "74a7628034ea34481b17f55aeeee1513aa2f22689b8db0e6f342cb5273c87f1f"
+    },
+    {
+      "pr": 5749,
+      "head": "f465843b2f05b76fbb3d6c77061c29656cb9fbe2",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5593",
+      "file": "20261127212015_remove_redundant_index_for_pg_hero5593.rb",
+      "sha256": "41db2e5c4b165d32e320e2e62b3c4d3d841dd211a9488fae186065f08f5b2b20",
+      "removals": [
+        {
+          "table": "knowledge_runs",
+          "index": "index_knowledge_runs_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5593
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5593_spec.rb"
+      ],
+      "original_migration_sha256": "ee4d0a910a18471d15b35f1e211eac900217b8cb9ae1a0fffa2eebec05b2d3ba"
+    },
+    {
+      "pr": 5750,
+      "head": "fc84a86b6c8fed7acc7d56effed2fc51ac5be1e6",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5594",
+      "file": "20261127212055_remove_redundant_index_for_pg_hero5594.rb",
+      "sha256": "4d394c700c7a8a104c48fbeb761d7366c718388e1479564bdf90aba931967fab",
+      "removals": [
+        {
+          "table": "knowledge_usage_stats",
+          "index": "index_knowledge_usage_stats_on_agent_run_id"
+        }
+      ],
+      "source_issues": [
+        5594
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5594_spec.rb"
+      ],
+      "original_migration_sha256": "338c9b10d61a2d25122b2e2d50303f75f7f99aa2a228449a51c43bd17a0daad1"
+    },
+    {
+      "pr": 5751,
+      "head": "5085327594108589cad497c468aa4a3b320b3efc",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5595",
+      "file": "20261127212137_remove_redundant_index_for_pg_hero5595.rb",
+      "sha256": "db5ad77951d81ec77293e28354e1a01761e72d24dab6fa735b56b7a6e531e2fb",
+      "removals": [
+        {
+          "table": "knowledge_usage_stats",
+          "index": "index_knowledge_usage_stats_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5595
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5595_spec.rb"
+      ],
+      "original_migration_sha256": "e12d0bc8fcde0ec54a5067fa824c110add11a45cf991c54987b235d5fe3eb34f"
+    },
+    {
+      "pr": 5757,
+      "head": "eb5689d9698d48e2a04d91118a1d99b0ad062434",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5596",
+      "file": "20261127212311_remove_redundant_index_for_pg_hero5596.rb",
+      "sha256": "c11a7bf631b61dee697335c8b2005c8b7b5bb8c659b67d24a34c2b10df69e50b",
+      "removals": [
+        {
+          "table": "layered_verification_findings",
+          "index": "index_layered_verification_findings_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5596
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5596_spec.rb"
+      ],
+      "original_migration_sha256": "0f9eca79a64bebe6df01cc53c1a560c9c9f6fa9b2287ca10a76bc9e64f6618e9"
+    },
+    {
+      "pr": 5758,
+      "head": "f6f1ccf274469ad5e7a0026d6a0a65cf1b21e5ad",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5597",
+      "file": "20261127212354_remove_redundant_index_for_pg_hero5597.rb",
+      "sha256": "caa00d6bf974c3d6a555e940081e423aa77f09be7cc31d782a2146012b2002bf",
+      "removals": [
+        {
+          "table": "layered_verification_obligations",
+          "index": "index_layered_verification_obligations_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5597
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5597_spec.rb"
+      ],
+      "original_migration_sha256": "50f13356f42c7da5be0993bd9246253009ce2f1cee0ce74cbc5a0c2d2828de44"
+    },
+    {
+      "pr": 5759,
+      "head": "87e46f75e123e30b22a1b27ce1814dd216380c02",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5598",
+      "file": "20261127212444_remove_redundant_index_for_pg_hero5598.rb",
+      "sha256": "8785369ede28897907102a4e4304462464f5b88855e94d2b65a47cf2eb571f7e",
+      "removals": [
+        {
+          "table": "layered_verification_review_packages",
+          "index": "index_layered_verification_review_packages_on_agent_run_id"
+        }
+      ],
+      "source_issues": [
+        5598
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5598_spec.rb"
+      ],
+      "original_migration_sha256": "e8c95e7d6743ba23ca9c9af31e5250ebd70dc3793f29c5791c5cf2a8ac5a6d4c"
+    },
+    {
+      "pr": 5760,
+      "head": "93539e3f9faef24f2030641e40d74d1689571ecd",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5599",
+      "file": "20261127212531_remove_redundant_index_for_pg_hero5599.rb",
+      "sha256": "81103ed36421cc0502713f9b22acbbce8d2717110202ae1786e694fd7b4e9f41",
+      "removals": [
+        {
+          "table": "layered_verification_review_packages",
+          "index": "index_layered_verification_review_packages_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5599
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5599_spec.rb"
+      ],
+      "original_migration_sha256": "f1cba8e4b2400aa88f594794d63b3ce422039141cc54bbb411e1367a3eb20beb"
+    },
+    {
+      "pr": 5761,
+      "head": "0aaf29b52b084a1aa94d4341d5d85897f30c3817",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5600",
+      "file": "20261127212631_remove_redundant_index_for_pg_hero5600.rb",
+      "sha256": "24adea72d915196098ea13b9327d7aa9ae446575e827efd1e936a7c6fa004b54",
+      "removals": [
+        {
+          "table": "linear_tokens",
+          "index": "index_linear_tokens_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5600
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5600_spec.rb"
+      ],
+      "original_migration_sha256": "53368d5969f489f33736be7c16b478f539cbbb70d978db2fa516491a5333afc8"
+    },
+    {
+      "pr": 5762,
+      "head": "46db353d044410389866fabf22566097adf32579",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5601",
+      "file": "20261127212733_remove_redundant_index_for_pg_hero5601.rb",
+      "sha256": "351d2a309be7ce69d4d78a4dbb075fba37e2ece94a70151126efb16a625c41f3",
+      "removals": [
+        {
+          "table": "llm_models",
+          "index": "index_llm_models_on_provider"
+        }
+      ],
+      "source_issues": [
+        5601
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5601_spec.rb"
+      ],
+      "original_migration_sha256": "f3c502e28fc8d721af000c4a0a2f9c7a23976572568bf69b536ca961d9d6dd63"
+    },
+    {
+      "pr": 5763,
+      "head": "c8153db9c84c1ed90a8f9b08e80c53d051a0f7f2",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5602",
+      "file": "20261127212847_remove_redundant_index_for_pg_hero5602.rb",
+      "sha256": "11f3585bfb7db7f60005d54adac9f1b732a0fe2f19e59961e7554a9ff1626175",
+      "removals": [
+        {
+          "table": "llm_output_metrics",
+          "index": "index_llm_output_metrics_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5602
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5602_spec.rb"
+      ],
+      "original_migration_sha256": "3561873aada94e0cc43e9fbb1e61c59b034a37ea618f2beca87b0bbc74cb932f"
+    },
+    {
+      "pr": 5764,
+      "head": "53c3aa153fa8240d24db6e70365ce412375888c6",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5607",
+      "file": "20261127212938_remove_redundant_index_for_pg_hero5607.rb",
+      "sha256": "3149a7cc818618d88216150a53a5bfa0f6fcd14ddabd59bab14ff7aac0a76235",
+      "removals": [
+        {
+          "table": "maintenance_finding_occurrences",
+          "index": "index_maintenance_finding_occurrences_on_maintenance_report_id"
+        }
+      ],
+      "source_issues": [
+        5607
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5607_spec.rb"
+      ],
+      "original_migration_sha256": "4b93df313c0177faf97efe495b990580b06a3e7a0cce4ab8eca6df0a099ce0c0"
+    },
+    {
+      "pr": 5765,
+      "head": "f2b4e283740b82a197c4fe0544a936e9eef3d16f",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5608",
+      "file": "20261127213041_remove_redundant_index_for_pg_hero5608.rb",
+      "sha256": "775c79c21e9579a03865c21b7e7ac149f200add641085779489a800a211cff10",
+      "removals": [
+        {
+          "table": "maintenance_findings",
+          "index": "index_maintenance_findings_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5608
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5608_spec.rb"
+      ],
+      "original_migration_sha256": "96b9a0d39038c5c5d0039085d7c8bb4fd3f3aeeb964e60f9f200d0d8e1310772"
+    },
+    {
+      "pr": 5766,
+      "head": "fb19e0c18696299671fb7f6198435e1697e5ec78",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5609",
+      "file": "20261127213137_remove_redundant_index_for_pg_hero5609.rb",
+      "sha256": "33c5998a145efddf4f35bbcc50c904a8f7b62cad58b9e63d334f6ca52664e9d8",
+      "removals": [
+        {
+          "table": "marketplace_entries",
+          "index": "index_marketplace_entries_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5609
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5609_spec.rb"
+      ],
+      "original_migration_sha256": "e42f6b0a5a86e8ce5f44e0199c047d06bfe8cd0a3cd461f39a175733f8af8be2"
+    },
+    {
+      "pr": 5767,
+      "head": "46741a186d5850b7693eeaa1bba8c1bae0cdc122",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5610",
+      "file": "20261127213241_remove_redundant_index_for_pg_hero5610.rb",
+      "sha256": "f201386cc732f80f9b5341b1db11339e4d6c37531a2e78e5b9fae2a1465c768e",
+      "removals": [
+        {
+          "table": "marketplace_entry_rules",
+          "index": "index_marketplace_entry_rules_on_marketplace_entry_id"
+        }
+      ],
+      "source_issues": [
+        5610
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5610_spec.rb"
+      ],
+      "original_migration_sha256": "b078843669534f163111924a6543e2048f4a8fbc8c7b27befbae3582e40fd2bc"
+    },
+    {
+      "pr": 5768,
+      "head": "cb2b455b9711cd382b0b837f4e477c1fb7267b5e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5611",
+      "file": "20261127213354_remove_redundant_index_for_pg_hero5611.rb",
+      "sha256": "e991d7aeae575bd6b26285e11da5ffc9e14e766998d6cebb71f13866a667b92a",
+      "removals": [
+        {
+          "table": "marketplace_entry_versions",
+          "index": "index_marketplace_entry_versions_on_marketplace_entry_id"
+        }
+      ],
+      "source_issues": [
+        5611
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5611_spec.rb"
+      ],
+      "original_migration_sha256": "775a5710ac7654adac92493c691d238831343b0a120ac38989537d59b0cebf4f"
+    },
+    {
+      "pr": 5769,
+      "head": "667df419443a37189f6f727562ed4deefafdd93e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5666",
+      "file": "20261127213454_remove_redundant_index_for_pg_hero5666.rb",
+      "sha256": "72695ec884092c10985826ad3e279adb4aa0f5989f8b2049726a3b82aceae434",
+      "removals": [
+        {
+          "table": "mcp_server_definitions",
+          "index": "index_mcp_server_definitions_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5666
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5666_spec.rb"
+      ],
+      "original_migration_sha256": "974e00064c9bd36632be425254d925bedf68e77ddd41c12e30429ac95a25181f"
+    },
+    {
+      "pr": 5770,
+      "head": "4ce455519eedcf6e3b3223a9f54f2acca7df8aaa",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5667",
+      "file": "20261127213552_remove_redundant_index_for_pg_hero5667.rb",
+      "sha256": "76bf6e82c09a87fce6397c1baa7877036290a616ac9ec2ff3ae47ad410c02f12",
+      "removals": [
+        {
+          "table": "notification_rule_states",
+          "index": "index_notification_rule_states_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5667
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5667_spec.rb"
+      ],
+      "original_migration_sha256": "0712d27c01560764bf33ffe8c7431121061efec077838e3153a993ba93e56e0d"
+    },
+    {
+      "pr": 5771,
+      "head": "4c96d26cf1625d520c7bdf4ca7c5d83fa014b45e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5668",
+      "file": "20261127213648_remove_redundant_index_for_pg_hero5668.rb",
+      "sha256": "52df65d2afbc3b11884c7e6a0dcfdf55ff65bb08318c5b1ed39058a7ac37eda0",
+      "removals": [
+        {
+          "table": "onboarding_steps",
+          "index": "index_onboarding_steps_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5668
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5668_spec.rb"
+      ],
+      "original_migration_sha256": "2c558c9d776e256b920d6a47236d001f220a51fc1cc828252d168c65fa65e894"
+    },
+    {
+      "pr": 5772,
+      "head": "1984dbcf607bf244512bbed2ce81e74e385e384c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5669",
+      "file": "20261127213749_remove_redundant_index_for_pg_hero5669.rb",
+      "sha256": "581467f611fada6dde406a421883781cdd3300da146aa78c264c4671ed385373",
+      "removals": [
+        {
+          "table": "page_load_measurements",
+          "index": "index_page_load_measurements_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5669
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5669_spec.rb"
+      ],
+      "original_migration_sha256": "bf1a9f9899a13e9c1cb1fb0ef164764f6a742eaba825457b5725551a5925603c"
+    },
+    {
+      "pr": 5773,
+      "head": "f9e87e2b37fa75624dd6510e43bcab424005f368",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5670",
+      "file": "20261127213934_remove_redundant_index_for_pg_hero5670.rb",
+      "sha256": "9e1068beca4be97a40d2216e9a4b7a6a3d86acfef11a060b05df2f6f09d4334e",
+      "removals": [
+        {
+          "table": "page_load_regression_findings",
+          "index": "index_page_load_regression_findings_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5670
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5670_spec.rb"
+      ],
+      "original_migration_sha256": "a5e22387d5b2952808f46459d02098e98ce89d2a7fbcf39dc1297fda12195def"
+    },
+    {
+      "pr": 5774,
+      "head": "dddce47d4c19da17ba3d375fd18ee49696346f6c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5752",
+      "file": "20261127214148_remove_redundant_index_for_pg_hero5752.rb",
+      "sha256": "ceeaa953078ec5b4fcdf851cc8cce10a5f654f73876fb2e5eca4981becf0d6be",
+      "removals": [
+        {
+          "table": "partial_closeout_projection_entries",
+          "index": "index_partial_closeout_projection_entries_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5752
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5752_spec.rb"
+      ],
+      "original_migration_sha256": "2a42107a5f698eeb4ed87e0b26ff4401670354d68ab902dd1385f358d238e24c"
+    },
+    {
+      "pr": 5775,
+      "head": "9fab0ea0628f167597c36f1dcf145c4e60b094c3",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5753",
+      "file": "20261127214557_remove_redundant_index_for_pg_hero5753.rb",
+      "sha256": "41a87879c65690ec8f02cef5a94eee03f8ed304dcaab1f8328ed9650ad4e28a8",
+      "removals": [
+        {
+          "table": "pending_install_claims",
+          "index": "index_pending_install_claims_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5753
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5753_spec.rb"
+      ],
+      "original_migration_sha256": "2d071c409665a14f5e332f3d29a9b28a08e2bc73be0c180f238e7c3725f271b6"
+    },
+    {
+      "pr": 5776,
+      "head": "1b0e6c67d264b513d07ae41e6f3ffeafc50bfd2f",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5754",
+      "file": "20261127215444_remove_redundant_index_for_pg_hero5754.rb",
+      "sha256": "59fe72e81deb02410cecacd1c8c993785a35aea623a2b4ea5e45c4b52e54f6b7",
+      "removals": [
+        {
+          "table": "personal_access_tokens",
+          "index": "index_personal_access_tokens_on_user_id"
+        }
+      ],
+      "source_issues": [
+        5754
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5754_spec.rb"
+      ],
+      "original_migration_sha256": "bd5d7f8535f06251f48c720d9807428b2a8c208a37efa80022c84cdb2cb5eacd"
+    },
+    {
+      "pr": 5777,
+      "head": "e8249b56040c6a8671046e4048ff02c4953a9f92",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5755",
+      "file": "20261127215712_remove_redundant_index_for_pg_hero5755.rb",
+      "sha256": "927a48246da2af5d7957052fc264286b8c1f8f7bf37b9953aa0d07164542dbb6",
+      "removals": [
+        {
+          "table": "preview_sessions",
+          "index": "index_preview_sessions_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5755
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5755_spec.rb"
+      ],
+      "original_migration_sha256": "9486434f5ba58a07dfa97bb9ca6fa30499c9fade74d5e6c6dc75181ea4feac08"
+    },
+    {
+      "pr": 5778,
+      "head": "fd5925daf358a1cea38d0816db24d5148e36677e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantIndexForPgHero5756",
+      "file": "20261127215952_remove_redundant_index_for_pg_hero5756.rb",
+      "sha256": "e4e552f1690f3e222db23f74ac772b6125aaea214748af7d140798a84af289eb",
+      "removals": [
+        {
+          "table": "project_baselines",
+          "index": "index_project_baselines_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5756
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_index_for_pg_hero5756_spec.rb"
+      ],
+      "original_migration_sha256": "baf1b30448cd6b16ca7facad9b6957054d41e5657daa4fd6f0a3d9eb87e62347"
+    },
+    {
+      "pr": 5812,
+      "head": "942da7724d1ecb25c0f401acae32c2cc9d38113f",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantStagedCloseoutMappingIndexes",
+      "file": "20261128044632_remove_redundant_staged_closeout_mapping_indexes.rb",
+      "sha256": "02d140a178bb5a6710ca6424279143f188b1a4e304cdef57d50ab051be686191",
+      "removals": [
+        {
+          "table": "staged_closeout_mappings",
+          "index": "index_staged_closeout_mappings_on_issue_id"
+        },
+        {
+          "table": "staged_closeout_mappings",
+          "index": "index_staged_closeout_mappings_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5806
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_staged_closeout_mapping_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "aad2d730a0d2c10bbb6638be6ef370f256cb84be023d433dfa62d11b18e703fd"
+    },
+    {
+      "pr": 5813,
+      "head": "fd5164049023566de7e9be40844a857ec5e0315a",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantRunnerAuthAttemptIndexes",
+      "file": "20261128045053_remove_redundant_runner_auth_attempt_indexes.rb",
+      "sha256": "3e07e14e89a318f2f9d60727ae216fd1f7cb1c80590416d4acdceff6400d8c41",
+      "removals": [
+        {
+          "table": "runner_auth_attempts",
+          "index": "index_runner_auth_attempts_on_account_id"
+        },
+        {
+          "table": "runner_auth_attempts",
+          "index": "index_runner_auth_attempts_on_agent_run_id"
+        },
+        {
+          "table": "runner_auth_attempts",
+          "index": "index_runner_auth_attempts_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5799
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_runner_auth_attempt_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "61f6a47afd2c59603d6b9d8c046448d50e425a2b8c05545d3154b4a9275579ab"
+    },
+    {
+      "pr": 5824,
+      "head": "415e0ff6e96c14d7bcad9d78cf40ab8f961df898",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantProjectMembershipIndexes",
+      "file": "20261128045923_remove_redundant_project_membership_indexes.rb",
+      "sha256": "302da693c39c7316703041ce3074a95367163d0c67bedd86bb1dfd987ca85153",
+      "removals": [
+        {
+          "table": "project_memberships",
+          "index": "index_project_memberships_on_project_id"
+        },
+        {
+          "table": "project_memberships",
+          "index": "index_project_memberships_on_user_id"
+        }
+      ],
+      "source_issues": [
+        5791,
+        5792
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_project_membership_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "5aca6015e45f488158ae2e0149f3b5dacdb956872885313125fc255270aba118"
+    },
+    {
+      "pr": 5830,
+      "head": "0c0b1557df52b21ff9ac3ca0c7174a3882eb7441",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantStyleGuideExposureIndexes",
+      "file": "20261128050820_remove_redundant_style_guide_exposure_indexes.rb",
+      "sha256": "e3dd52729c8581b95475c2b781b1ea19b1c8617e759504b5acba1000f32a1040",
+      "removals": [
+        {
+          "table": "style_guide_run_exposures",
+          "index": "index_style_guide_run_exposures_on_agent_run_id"
+        },
+        {
+          "table": "style_guide_run_exposures",
+          "index": "index_style_guide_run_exposures_on_assignment_id"
+        },
+        {
+          "table": "style_guide_run_exposures",
+          "index": "index_style_guide_run_exposures_on_style_guide_id"
+        }
+      ],
+      "source_issues": [
+        5811,
+        5814,
+        5815
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_style_guide_exposure_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "c8a5f9929b3de128d713e12af3bd668d944a68d285d9842591a4361a3e5bbadb"
+    },
+    {
+      "pr": 5834,
+      "head": "76186e62f92a1b224a1da422778be81818e5cc12",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantConventionDetectionIndexes",
+      "file": "20261128051941_remove_redundant_convention_detection_indexes.rb",
+      "sha256": "0fb9e110825a5857e53147499307ca4a692db801ad39c96c67006a930a029cc6",
+      "removals": [
+        {
+          "table": "project_convention_overrides",
+          "index": "index_project_convention_overrides_on_project_id"
+        },
+        {
+          "table": "project_convention_recommendations",
+          "index": "index_project_convention_recommendations_on_project_id"
+        },
+        {
+          "table": "project_convention_detections",
+          "index": "index_project_convention_detections_on_project_id"
+        },
+        {
+          "table": "project_convention_detections",
+          "index": "index_project_convention_detections_on_project_version_id"
+        }
+      ],
+      "source_issues": [
+        5780,
+        5781,
+        5782,
+        5783
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_convention_detection_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "88b4b589222b877d532a50ae7f9319af7d22291126929c66b270eeb264e64133"
+    },
+    {
+      "pr": 5836,
+      "head": "6a969ec0fa8869b5c8d931ff88978d7451216b76",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantStyleGuideTestIndexes",
+      "file": "20261128055841_remove_redundant_style_guide_test_indexes.rb",
+      "sha256": "769acbcc1769a1bad3c814291a03cf87e40630d489fd4ff312ab4c882e22c608",
+      "removals": [
+        {
+          "table": "style_guide_ab_test_assignments",
+          "index": "idx_on_style_guide_ab_test_id_653b807c99"
+        },
+        {
+          "table": "style_guide_ab_test_variants",
+          "index": "index_style_guide_ab_test_variants_on_style_guide_ab_test_id"
+        },
+        {
+          "table": "style_guide_ab_tests",
+          "index": "index_style_guide_ab_tests_on_style_guide_id"
+        },
+        {
+          "table": "style_guide_versions",
+          "index": "index_style_guide_versions_on_style_guide_id"
+        }
+      ],
+      "source_issues": [
+        5809,
+        5810,
+        5816,
+        5846
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_style_guide_test_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "68478d4271f71d2a02b08a26fc8741063e59914092a436d0900bf859388889cc"
+    },
+    {
+      "pr": 5839,
+      "head": "657cf8e4eca888b1ccf55053cbc3bf9215b58559",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantTokenUsageIndexes",
+      "file": "20261128060847_remove_redundant_token_usage_indexes.rb",
+      "sha256": "2a7335e597cfbb891294394a138fe25d1f370dcef076dda161faa8d2b9f5115b",
+      "removals": [
+        {
+          "table": "token_usages",
+          "index": "index_token_usages_on_knowledge_run_id"
+        },
+        {
+          "table": "token_usages",
+          "index": "index_token_usages_on_request_type"
+        }
+      ],
+      "source_issues": [
+        5820,
+        5821
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_token_usage_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "3fa35f2546daee8d79095099df940b59fce4e7c5589f6459f85b36a71579c55f"
+    },
+    {
+      "pr": 5840,
+      "head": "6cffc5d261927202485759ad1fa46ec4cf0ee903",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantStrategyIndexes",
+      "file": "20261128063629_remove_redundant_strategy_indexes.rb",
+      "sha256": "e9c6a4199d564838f471c8b8ade7d2c86a3ee5475ec76bc707e1524ad4e2ef20",
+      "removals": [
+        {
+          "table": "strategies",
+          "index": "index_strategies_on_decision_type"
+        },
+        {
+          "table": "strategy_versions",
+          "index": "index_strategy_versions_on_strategy_id"
+        }
+      ],
+      "source_issues": [
+        5807,
+        5808
+      ],
+      "specs": [
+        "spec/migrations/create_configuration_bundles_spec.rb",
+        "spec/migrations/create_strategies_and_strategy_versions_spec.rb",
+        "spec/migrations/remove_redundant_strategy_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "400c4e58395660aadae2b66b793c7ac3a0cc1436a9cf6d7d6254cf80a0187978"
+    },
+    {
+      "pr": 5841,
+      "head": "b9cd2e1c7d03ade260b4394a422f2fcbc645ed6e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantSupervisorIndexes",
+      "file": "20261128064551_remove_redundant_supervisor_indexes.rb",
+      "sha256": "a46e66a38b1f227ded0a9a510fea8e23313a6060b769c761a0e9207ee037c6bf",
+      "removals": [
+        {
+          "table": "supervisor_incident_audits",
+          "index": "index_supervisor_incident_audits_on_supervisor_incident_id"
+        },
+        {
+          "table": "supervisor_incidents",
+          "index": "index_supervisor_incidents_on_account_id"
+        },
+        {
+          "table": "supervisor_snapshots",
+          "index": "index_supervisor_snapshots_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5817,
+        5818,
+        5819
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_supervisor_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "bd47dbf8c63508ad2f28530a74946810ee62cf1615cfe2ed5f7f85282223df69"
+    },
+    {
+      "pr": 5843,
+      "head": "63eb2304f01eaf88f9c6591c00b0ef13fdb25f47",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantWorkItemExecutionIndexes",
+      "file": "20261128070122_remove_redundant_work_item_execution_indexes.rb",
+      "sha256": "9abf8d9c9354009c8fcbc483d010b8614cb800b201b4bd9c1ebfecb52a590ac9",
+      "removals": [
+        {
+          "table": "work_item_assignments",
+          "index": "index_work_item_assignments_on_project_id"
+        },
+        {
+          "table": "work_item_assignments",
+          "index": "index_work_item_assignments_on_work_item_id"
+        },
+        {
+          "table": "work_item_continuation_grants",
+          "index": "index_work_item_continuation_grants_on_project_id"
+        },
+        {
+          "table": "work_item_continuation_grants",
+          "index": "index_work_item_continuation_grants_on_issue_id"
+        }
+      ],
+      "source_issues": [
+        5825,
+        5826,
+        5827,
+        5828
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_work_item_execution_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "222190776036f8489f84b51fc3d4b4d1977f13b2df1948395d8a5345592bcb4c"
+    },
+    {
+      "pr": 5845,
+      "head": "e6cc4830e07bbcd05cbbd04117e4c6e292f4b84e",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantWorkItemIdentityIndexes",
+      "file": "20261128071130_remove_redundant_work_item_identity_indexes.rb",
+      "sha256": "8136d55ce5c7072fb7d08fba8a298cc5b791fcde4acfd166306eaf7b01d26a29",
+      "removals": [
+        {
+          "table": "work_item_project_mapping_targets",
+          "index": "index_mapping_targets_on_mapping"
+        },
+        {
+          "table": "work_item_lifecycle_conflicts",
+          "index": "index_work_item_lifecycle_conflicts_on_account_id"
+        },
+        {
+          "table": "work_item_lifecycle_mappings",
+          "index": "index_work_item_lifecycle_mappings_on_account_id"
+        },
+        {
+          "table": "work_item_project_mappings",
+          "index": "index_work_item_project_mappings_on_account_id"
+        },
+        {
+          "table": "work_items",
+          "index": "index_work_items_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5829,
+        5831,
+        5832,
+        5833,
+        5848
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_work_item_identity_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "651bcd326574d143af89dabdaad25c1aba697589a6e2ccab5f8a1d535496746b"
+    },
+    {
+      "pr": 5853,
+      "head": "4ddd972ee740fb4c3f64d59643cf42d940f0c1b3",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantProjectDelegationIntentCheckpointIndex",
+      "file": "20261128080334_remove_redundant_project_delegation_intent_checkpoint_index.rb",
+      "sha256": "de93b32101d8e831160ad9168565f8933510bff3055cc19396de216df20f13fc",
+      "removals": [
+        {
+          "table": "project_delegation_intent_checkpoints",
+          "index": "idx_on_feature_intent_id_529a7745bc"
+        }
+      ],
+      "source_issues": [
+        5784
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_project_delegation_intent_checkpoint_index_spec.rb"
+      ],
+      "original_migration_sha256": "a59a8ee42154f2f6deade260c8a811198d01bc8b593c28ec3ee405e57fdbdf9d"
+    },
+    {
+      "pr": 5856,
+      "head": "5d947c8856a34e8004f50473d92bf158f4c3534c",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveDuplicateIntentCheckpointSettlementIndex",
+      "file": "20261128080515_remove_duplicate_intent_checkpoint_settlement_index.rb",
+      "sha256": "d54a98f22d1e59c47f58f2619d68d30478e91ee476d5666bc050d740004d6230",
+      "removals": [
+        {
+          "table": "project_delegation_intent_settlements",
+          "index": "idx_on_intent_checkpoint_id_afe16ad6d6"
+        }
+      ],
+      "source_issues": [
+        5789
+      ],
+      "specs": [
+        "spec/migrations/remove_duplicate_intent_checkpoint_settlement_index_spec.rb"
+      ],
+      "original_migration_sha256": "0d6f70ac3614f35bb81429cd487d03f07fab09c9d2667c96d997267e104f2329"
+    },
+    {
+      "pr": 5857,
+      "head": "95e2cc11b427b944ebe1477d70291cef3c401dcc",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantProviderTrustIndexes",
+      "file": "20261128082532_remove_redundant_provider_trust_indexes.rb",
+      "sha256": "22864569d1f1cdfedc1fc0778b086409d2ad22a87934a0c1546f7c29565ce43f",
+      "removals": [
+        {
+          "table": "provider_identity_mappings",
+          "index": "index_provider_identity_mappings_on_account_id"
+        },
+        {
+          "table": "trusted_provider_identities",
+          "index": "index_trusted_provider_identities_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5823,
+        5854
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_provider_trust_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "ab6b3601a1aa8eb5f5511c9545aada52e45fdea6d09fdccff46d4d22b2da8287"
+    },
+    {
+      "pr": 5859,
+      "head": "4b322bc2efa53318d3b7635692c9deda4fc589ff",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantProjectServiceContainersProjectIndex",
+      "file": "20261128083333_remove_redundant_project_service_containers_project_index.rb",
+      "sha256": "402c4a1052851a0cf36f99f58bb0d682ebb6e50666815606e36ad50af66041ac",
+      "removals": [
+        {
+          "table": "project_service_containers",
+          "index": "index_project_service_containers_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5793
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_project_service_containers_project_index_dbless_spec.rb"
+      ],
+      "original_migration_sha256": "1df5f1e639251ebe003c5aeebc6cad28d125bf96dfb0e5f79691a8624f071de6"
+    },
+    {
+      "pr": 5880,
+      "head": "ff436b8365d1a811014ab3e4965d7adc2804ebce",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantTrustedMeasurementProjectIndex",
+      "file": "20261128084040_remove_redundant_trusted_measurement_project_index.rb",
+      "sha256": "93a9de931a16841703d4707518c44e30788f7292343cc4169e7bcb0d32ef7f97",
+      "removals": [
+        {
+          "table": "trusted_measurement_attempts",
+          "index": "index_trusted_measurement_attempts_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5822
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_trusted_measurement_project_index_spec.rb"
+      ],
+      "original_migration_sha256": "66f6feeef9292cdaa45f46a84784cb48f7e18367d90f583401077b232591f272"
+    },
+    {
+      "pr": 5862,
+      "head": "d8a2fceab9124a630e5215012e8fbf35e9b6fdef",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantWorktreesProjectIdIndex",
+      "file": "20261128085541_remove_redundant_worktrees_project_id_index.rb",
+      "sha256": "5ea3025deb2b1daf4d4fe3c3672de95ab701e2160afe039d5c1e5ad4aed480c2",
+      "removals": [
+        {
+          "table": "worktrees",
+          "index": "index_worktrees_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5835
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_worktrees_project_id_index_spec.rb"
+      ],
+      "original_migration_sha256": "d672334a669fafb2f0480dbe803c82dfa8d69a3c0d21bb7c17714327462ba547"
+    },
+    {
+      "pr": 5864,
+      "head": "4429c168343a7df483f2d58f8225a4305b0301c4",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantQualityEventProjectIndexes",
+      "file": "20261128091208_remove_redundant_quality_event_project_indexes.rb",
+      "sha256": "8ae688d342f65e09d5750447cd970fcc411b72a873d51b479c96f65b58774c87",
+      "removals": [
+        {
+          "table": "quality_gate_events",
+          "index": "index_quality_gate_events_on_project_id"
+        },
+        {
+          "table": "quality_pause_events",
+          "index": "index_quality_pause_events_on_project_id"
+        },
+        {
+          "table": "quality_recovery_actions",
+          "index": "index_quality_recovery_actions_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5858,
+        5861
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_quality_event_project_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "e80275a0853e878c2f16ad228947f6dbe46ecea362d567068aa020ed50505752"
+    },
+    {
+      "pr": 5865,
+      "head": "494dec47701ef3af66ea97d3ca987c51920151c4",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantProjectVersionsProjectIndex",
+      "file": "20261128091755_remove_redundant_project_versions_project_index.rb",
+      "sha256": "00849ffc04f4027b26e7409ddd3e1dac8b899444fb1724f7a5cc128c2f07ac00",
+      "removals": [
+        {
+          "table": "project_versions",
+          "index": "index_project_versions_on_project_id"
+        }
+      ],
+      "source_issues": [
+        5849
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_project_versions_project_index_spec.rb"
+      ],
+      "original_migration_sha256": "69910f6a60c339824956d9b95b062ca3ebec5f6097412a483e3a6b2cdcee0fd0"
+    },
+    {
+      "pr": 5868,
+      "head": "d26aeb4eef316bdebf8d867ba352db0ccaea2aae",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantProviderApiKeysUserIdIndex",
+      "file": "20261128095755_remove_redundant_provider_api_keys_user_id_index.rb",
+      "sha256": "502a1d2123dc9ce8e4b4f7484296704e73674730e7f2d7d5aba326fa86ec82cb",
+      "removals": [
+        {
+          "table": "provider_api_keys",
+          "index": "index_provider_api_keys_on_user_id"
+        }
+      ],
+      "source_issues": [
+        5852
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_provider_api_keys_user_id_index_spec.rb"
+      ],
+      "original_migration_sha256": "131e9d1ccab4916f5d65bdba31d3a2e40a010a0eb493d3558bd6a8a4a85be14f"
+    },
+    {
+      "pr": 5869,
+      "head": "a67d5f305e7ed301007e43515f5614bcc6da14e3",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantRunResourceIndexes",
+      "file": "20261128100626_remove_redundant_run_resource_indexes.rb",
+      "sha256": "3585f4a932425fbce293a1b17a5783ed80887ddc5a8779db5f9f47c9c3584bac",
+      "removals": [
+        {
+          "table": "provisioning_intents",
+          "index": "index_provisioning_intents_on_agent_run_id"
+        },
+        {
+          "table": "runner_auth_materializations",
+          "index": "index_runner_auth_materializations_on_agent_run_id"
+        }
+      ],
+      "source_issues": [
+        5855,
+        5867
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_run_resource_indexes_spec.rb"
+      ],
+      "original_migration_sha256": "3585f4a932425fbce293a1b17a5783ed80887ddc5a8779db5f9f47c9c3584bac"
+    },
+    {
+      "pr": 5874,
+      "head": "c3eb66a37a2e08007014e436978e626c88450a24",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantPromptVersionsPromptIdIndex",
+      "file": "20261128102339_remove_redundant_prompt_versions_prompt_id_index.rb",
+      "sha256": "6f893fbfd08948e8fcf23074215525c134a26cba02b23df3b6188f5eaa5e72cb",
+      "removals": [
+        {
+          "table": "prompt_versions",
+          "index": "index_prompt_versions_on_prompt_id"
+        }
+      ],
+      "source_issues": [
+        5851
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_prompt_versions_prompt_id_index_spec.rb"
+      ],
+      "original_migration_sha256": "0134b66a0db6cc43cd23daae2bd895648c0c71b7d87fa4cbf7b207a18b25d62f"
+    },
+    {
+      "pr": 5872,
+      "head": "747dfc43d690e4421050db02f033cf75c1f8a9a3",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantRunnerCredentialsAccountRunnerKeyIndex",
+      "file": "20261128103400_remove_redundant_runner_credentials_account_runner_key_index.rb",
+      "sha256": "7a96339f208bfc77693f0063a3c5acc0b49f8c7fdee589f4ee23293da7a2646c",
+      "removals": [
+        {
+          "table": "runner_credentials",
+          "index": "index_runner_credentials_on_account_id"
+        },
+        {
+          "table": "runner_credentials",
+          "index": "index_runner_credentials_on_account_id_and_runner_key"
+        }
+      ],
+      "source_issues": [
+        5871,
+        5870
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_runner_credentials_account_runner_key_index_spec.rb"
+      ],
+      "original_migration_sha256": "67ab4a0353eb69962469b0fa5f9e47f054f7b6a23c42864a261470d57a27b87b"
+    },
+    {
+      "pr": 5884,
+      "head": "276919c77f12ac3ca42fe3c10301cdfc9aeae9e3",
+      "base": "3497e0f4bc5d929ea05123cb1d4860ca02cf78bc",
+      "class": "RemoveRedundantServiceContainerAccountIndex",
+      "file": "20261128121504_remove_redundant_service_container_account_index.rb",
+      "sha256": "9be0cece2e079e0da266e0d4d479e5fa559f0bea6f47a487431d057295d3b0f2",
+      "removals": [
+        {
+          "table": "service_containers",
+          "index": "index_service_containers_on_account_id"
+        }
+      ],
+      "source_issues": [
+        5878
+      ],
+      "specs": [
+        "spec/migrations/remove_redundant_service_container_account_index_spec.rb"
+      ],
+      "original_migration_sha256": "9d8d2b30b7a02fecfc508faee9143c740de6b096232906ddd4e1d78a0156e8ee"
+    }
+  ],
+  "excluded": {
+    "5707": "Active agent run at audit",
+    "5875": "Partial covering-index guard requires repair",
+    "5876": "Planner assertion needs representative data",
+    "5883": "Rollback guard review finding",
+    "5879": "Covering index validity review finding",
+    "5746": "Covering index validity review finding",
+    "5712": "Active agent run or no longer open",
+    "5710": "Active agent run or no longer open"
+  },
+  "duplicate_pr": 5909,
+  "duplicate_of": 5708,
+  "specs": [
+    "spec/migrations/create_configuration_bundles_spec.rb",
+    "spec/migrations/create_strategies_and_strategy_versions_spec.rb",
+    "spec/migrations/remove_duplicate_intent_checkpoint_settlement_index_spec.rb",
+    "spec/migrations/remove_redundant_convention_detection_indexes_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5434_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5435_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5436_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5440_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5441_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5442_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5443_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5444_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5446_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5447_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5448_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5449_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5450_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5451_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5452_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5453_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5454_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5455_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5458_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5459_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5460_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5461_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5464_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5465_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5466_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5467_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5468_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5476_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5477_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5478_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5479_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5480_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5483_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5484_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5485_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5486_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5487_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5489_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5490_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5491_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5492_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5493_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5494_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5495_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5496_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5497_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5498_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5500_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5501_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5502_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5503_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5504_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5508_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5509_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5510_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5511_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5512_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5514_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5515_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5516_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5517_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5518_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5522_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5523_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5524_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5525_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5526_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5529_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5530_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5531_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5532_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5533_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5537_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5538_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5539_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5542_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5546_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5548_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5550_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5555_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5556_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5557_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5558_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5559_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5560_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5561_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5562_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5563_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5564_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5565_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5566_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5567_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5568_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5569_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5570_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5571_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5573_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5574_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5578_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5579_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5580_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5581_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5582_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5583_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5584_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5585_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5586_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5587_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5588_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5589_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5592_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5593_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5594_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5595_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5596_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5597_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5598_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5599_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5600_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5601_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5602_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5607_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5608_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5609_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5610_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5611_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5666_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5667_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5668_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5669_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5670_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5752_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5753_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5754_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5755_spec.rb",
+    "spec/migrations/remove_redundant_index_for_pg_hero5756_spec.rb",
+    "spec/migrations/remove_redundant_project_delegation_intent_checkpoint_index_spec.rb",
+    "spec/migrations/remove_redundant_project_membership_indexes_spec.rb",
+    "spec/migrations/remove_redundant_project_service_containers_project_index_dbless_spec.rb",
+    "spec/migrations/remove_redundant_project_versions_project_index_spec.rb",
+    "spec/migrations/remove_redundant_prompt_versions_prompt_id_index_spec.rb",
+    "spec/migrations/remove_redundant_provider_api_keys_user_id_index_spec.rb",
+    "spec/migrations/remove_redundant_provider_trust_indexes_spec.rb",
+    "spec/migrations/remove_redundant_quality_event_project_indexes_spec.rb",
+    "spec/migrations/remove_redundant_run_resource_indexes_spec.rb",
+    "spec/migrations/remove_redundant_runner_auth_attempt_indexes_spec.rb",
+    "spec/migrations/remove_redundant_runner_credentials_account_runner_key_index_spec.rb",
+    "spec/migrations/remove_redundant_service_container_account_index_spec.rb",
+    "spec/migrations/remove_redundant_staged_closeout_mapping_indexes_spec.rb",
+    "spec/migrations/remove_redundant_strategy_indexes_spec.rb",
+    "spec/migrations/remove_redundant_style_guide_exposure_indexes_spec.rb",
+    "spec/migrations/remove_redundant_style_guide_test_indexes_spec.rb",
+    "spec/migrations/remove_redundant_supervisor_indexes_spec.rb",
+    "spec/migrations/remove_redundant_token_usage_indexes_spec.rb",
+    "spec/migrations/remove_redundant_trusted_measurement_project_index_spec.rb",
+    "spec/migrations/remove_redundant_work_item_execution_indexes_spec.rb",
+    "spec/migrations/remove_redundant_work_item_identity_indexes_spec.rb",
+    "spec/migrations/remove_redundant_worktrees_project_id_index_spec.rb"
+  ],
+  "duplicate_head": "79b47fe256d6c9b1cc0ba518eb5af5c9546af86f",
+  "historical_spec_sources": [
+    {
+      "path": "spec/migrations/create_coordination_policies_spec.rb",
+      "sha256": "0ca0d73e05537b6e0b4b4edb8252e6480e4eaea9c03a7e592ef898b2a4f0a21f"
+    },
+    {
+      "path": "spec/migrations/create_intent_conformance_review_schedules_spec.rb",
+      "sha256": "e9ecb5bac01c0da741da02184cc2746652357574fd6301aa4530e91555f187ed"
+    },
+    {
+      "path": "spec/migrations/create_intent_conformance_shadow_evaluations_spec.rb",
+      "sha256": "c3224ca8944fd4edbb7bb7c07eb2da6581950a4ba43d26010a5d7ab2ba5188a8"
+    },
+    {
+      "path": "spec/migrations/create_intent_conformance_verdicts_spec.rb",
+      "sha256": "1a3121ab8216ea04ea7cabdc897295adb2f21122aaa1b8fbd67d28c153c335b2"
+    },
+    {
+      "path": "spec/migrations/create_layered_verification_contracts_spec.rb",
+      "sha256": "5921f9fb7b6875c2d3aa9745056a0df4f33beca4705b5ee9aeee5cd8d42b8648"
+    },
+    {
+      "path": "spec/migrations/create_layered_verification_review_packages_spec.rb",
+      "sha256": "7cb68f2d187588a8ec1c275853ca9afec1797ea3177f61aedea4e12dd45b9d9a"
+    },
+    {
+      "path": "spec/migrations/create_marketplace_entries_spec.rb",
+      "sha256": "3af2b6ae8fb9ab33aa5c00e411f9e66803aa97cb4a29ff1bd758f8ef706ba192"
+    },
+    {
+      "path": "spec/migrations/create_page_load_measurements_spec.rb",
+      "sha256": "c04c2e0d0823c9e324fdfd92dc7db13d2a270209660abaecaa004586c8827e00"
+    },
+    {
+      "path": "spec/migrations/create_failure_classifications_spec.rb",
+      "sha256": "a9794175e29b87f64b6a6b862dd3efb0133ae1542202655623c0ba4296be7d2b"
+    }
+  ],
+  "spec_sources": [
+    {
+      "path": "spec/migrations/create_configuration_bundles_spec.rb",
+      "sha256": "ca4ff390d152b2c312827b0d39c3524d683685e692519f4bb2f9986eaec87a40"
+    },
+    {
+      "path": "spec/migrations/create_strategies_and_strategy_versions_spec.rb",
+      "sha256": "d92068729af15fa6bc9c207cbbf40c680c9c18d6694af22fb59fef51692af847"
+    },
+    {
+      "path": "spec/migrations/remove_duplicate_intent_checkpoint_settlement_index_spec.rb",
+      "sha256": "c9da765ff3af984d595bca76da1da6177322265a998fd5ed5aeaf30ec7077d48"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_convention_detection_indexes_spec.rb",
+      "sha256": "140ac0a5201f689cda2c2bf18964ce76e305459a90170bdcfc143e888ae71957"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5434_spec.rb",
+      "sha256": "42251ab5db8b2999c3d5a81516f489d5dc0ad6c32f91e10e5044c49e0c019176"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5435_spec.rb",
+      "sha256": "d2940a83c41d5f022deaa31e0a760df5a31eb8951f7d7e5b69af4f39e31575d0"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5436_spec.rb",
+      "sha256": "c6f4e799b87207a54f9dd3bb0c2593a53043f6e67f4de81823490d93448500e9"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5440_spec.rb",
+      "sha256": "9d96110b4a9622280baf05a1c1054746dac46d01da76f8ef22171ca2ded04bd1"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5441_spec.rb",
+      "sha256": "f33ad41a406c0dd6914a3adde298ca71369de719a33144681dc3344e5f0203e5"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5442_spec.rb",
+      "sha256": "ec045bd214ed5a30afaf7719abd90f0511abacb811b0a3eb69e8a8df427b2be7"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5443_spec.rb",
+      "sha256": "b076919aeae8a55882360626b380a047d3ada16b33cfa3fbd3b29a8be00f13f0"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5444_spec.rb",
+      "sha256": "34d311d4298e20e7151dd4dd4510cb901e45eb52a80f94799765c4c7aac856b5"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5446_spec.rb",
+      "sha256": "fb0d135131cb57b7bf12190ed2765718438dee095c66ab2497421ff0d4e10883"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5447_spec.rb",
+      "sha256": "331e2173d7e15f65cd9bc2df117f3ddaf687c69669aa51a747dc1f558a899831"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5448_spec.rb",
+      "sha256": "ee8ef716046377d2b58abeb3e588a3b5f6a14ef52bce8254027bd1d31f345a2e"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5449_spec.rb",
+      "sha256": "1164845ba1a11c982b6b71db8fd2bfad643433ff4a4c680312b0bdcabc86bbb3"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5450_spec.rb",
+      "sha256": "a97e3f46b90c4d039c3b2128a34587d11aaa3c607dbaa5b47a7a88884d8180dd"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5451_spec.rb",
+      "sha256": "a293f3667491313b7d45cda9ffc39f75e8a5e238fbd1350d4b3c9937fd0da693"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5452_spec.rb",
+      "sha256": "9100d9777edcfdf308706124a511c43da480a33ca33b67a8eaad44419988d9ef"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5453_spec.rb",
+      "sha256": "456d0d88e87ad222b400eba39ae9b78c739ea69f336c438ef7b3b9d09951a85d"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5454_spec.rb",
+      "sha256": "d3063544d9230ad5c719e1c5a7389e6f03f0ac6871938d9255fe459b2b132f07"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5455_spec.rb",
+      "sha256": "a9ca05ca404c01d95eb64f98364354122addae380ed94c823b9fc66d05e7b927"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5458_spec.rb",
+      "sha256": "4e88381a3bc76bb8e057076cbd0935713de1c71ce3041d31d6bb187dce25ce97"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5459_spec.rb",
+      "sha256": "735d557eb623f477b25fc2776e7278b2b2307ef623a40ae0ff6e4853bf691313"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5460_spec.rb",
+      "sha256": "4dd71210bca021900bfaa518b0cc17e6050e69611bd3c35908e90c5d432dfe86"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5461_spec.rb",
+      "sha256": "89e2e7cd88bae9b761a9dc5513e9b24c2d9e928a2427fc9263f09f95f69e8e6d"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5464_spec.rb",
+      "sha256": "4bf32d693480bf0fb8a461a0c37b34c7f37c6c1620dca2ccb369ac2d749c59c6"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5465_spec.rb",
+      "sha256": "a14e7875721b16fda807f551ce13af84ceaab06f36ebb4e2007f0fbf6fdc6e53"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5466_spec.rb",
+      "sha256": "0752270f0f9f4b154173dee3b89e904e529ebb29e288bdf1323702a55acb6b36"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5467_spec.rb",
+      "sha256": "246b810fb76ac6a33a9e0e017832cf303b49d6ceab08e0cb37cb467e274705fb"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5468_spec.rb",
+      "sha256": "8c8788da7b48f0bbbd29352e17df7404855fd0af13e23c487a4b6b76bb55e60f"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5476_spec.rb",
+      "sha256": "f6e537a8f2d50b04bd29ca8d7991ec536d5bbdb487ef461bddf5560d2b7d2399"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5477_spec.rb",
+      "sha256": "5162a342de189617c8885c7932173468df4dc2f2adcf1f90a28400be3eb27347"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5478_spec.rb",
+      "sha256": "58da7222bf3bb6f57c17816fa4e4fe377c9b60075a9c515db97f518af27d1cff"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5479_spec.rb",
+      "sha256": "fcc81b678f7a84c51f0b0bcd176387271d91825366fb20d900f61fc47d848e47"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5480_spec.rb",
+      "sha256": "45c791a949e737e8222c8f8602e16c4a4b3b01da9fa6d5a63c402a4d36578ca5"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5483_spec.rb",
+      "sha256": "cc2e7561242ecf348229325073f3b545bc28048e815a7c52dbaf8e2eb4209417"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5484_spec.rb",
+      "sha256": "62b53cfd781f680eab477d7e41ef00582361ffc219eddee1bd65bd669234a522"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5485_spec.rb",
+      "sha256": "a2b0f70743acf608350fd83120773cf3d91761f9f22459f028f9cc1db2e33aed"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5486_spec.rb",
+      "sha256": "6caaa2f8dd34c8820d36b77b84ab4e08a616ee70d41360d43383acc69c706f27"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5487_spec.rb",
+      "sha256": "5595da6c6f91e4441adb608099486bc51ee73d57ab2258048ac1ac06db139ea7"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5489_spec.rb",
+      "sha256": "e24bab04f6cf64c8a4d43ce759c2d57d1cce5b5f32512803d1a5fed4c75642af"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5490_spec.rb",
+      "sha256": "af8a8eae21b4157a65e9b1d79a7dc48f0d34edb25913b17d5fa91d33240489cc"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5491_spec.rb",
+      "sha256": "7e8a6b9a0a10e9fc8f7bc330c8b2f175e0ae12f83314c9d3c762d3255603c295"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5492_spec.rb",
+      "sha256": "fae7380daa31814fa2582160699debf916ece92711c5f85b5f789dc3be4106c6"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5493_spec.rb",
+      "sha256": "58e9d59a5f9eb1841894cfa18a5f617bcf8ca6b50e21df6bbb3832d80737b1ba"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5494_spec.rb",
+      "sha256": "2fdd61531811c8533712e42929a419d4e890fa07ea291fcf0b79baafdc8fee63"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5495_spec.rb",
+      "sha256": "d1893936772cfe90d32339062820675b402dcc649ad92995c7e0d7e35a229d36"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5496_spec.rb",
+      "sha256": "5954b54fef620ba29fe8841511b4043f728be740b18aefe26133267f5a8b4ba4"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5497_spec.rb",
+      "sha256": "0f0ebf08511435508e5dab5a38b943861f17cfafed0daaecd011e748d35b36ed"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5498_spec.rb",
+      "sha256": "ab43ed5a10ebbff4fef01d6f4b42c1360a4c2740eb2bf87b2d555b4c75b2edbe"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5500_spec.rb",
+      "sha256": "e43bce6cd03ea3de9c765481e79a0af28f6a96abc1c8b3220b8fe2b00dcb6b6b"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5501_spec.rb",
+      "sha256": "0fb5747596857e7b93e4c24ed7cc8f1cadb327b25f09eb960f8d9b1f1a9b4bed"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5502_spec.rb",
+      "sha256": "e5914b2a43eeaac49e1e45ee37ce01dd5d2a33b61b179d1606198deac6cf4f70"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5503_spec.rb",
+      "sha256": "356ac44175db2063b06ba0baf72e8e3d5bea1a99f8fa4187ca0efb84e243814e"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5504_spec.rb",
+      "sha256": "0141b447a5ffaed65c57f4e945873a9837014a1c3ffd7f8b2710e64799df8ab4"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5508_spec.rb",
+      "sha256": "d94b8bc79ed91d211eae52480397753f72ae121aa77ab8c9c51b19ddd7853c6b"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5509_spec.rb",
+      "sha256": "589e2c89f8b602c531017b3ba8edbbb97373deb426faefb48541d16b2dba2c01"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5510_spec.rb",
+      "sha256": "0acf229e2cba0db1a1ee8c251cf5dbd8ba63a126cbb4ee89c70c87cb4b84fc90"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5511_spec.rb",
+      "sha256": "37547436ba022ddd8b1c51526df02e7004f0c8baf9dd6ddfe6b1ba026b5652ac"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5512_spec.rb",
+      "sha256": "1f65f8a42a8a360540a9720d235cd9a0a5cccbd60e688c457e2451541ce0ec70"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5514_spec.rb",
+      "sha256": "ffe4c6b5ae4bc31596be1c48b11271ef77847b16759ff6043bcc8e6ae6a9baad"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5515_spec.rb",
+      "sha256": "c1317224babf24f600c085c69e29a9ff66d89182854cf5532844d0fb0a4b2aa7"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5516_spec.rb",
+      "sha256": "d6798260a24fafba77cb6904e304eb8db2ad1a6e24e93782451498167c3b5eec"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5517_spec.rb",
+      "sha256": "d89f0f3e813a56a964eaea96e7f20c1e9879704ed61e36b0597c6c7370883271"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5518_spec.rb",
+      "sha256": "78cfed5e3e0096a6516423e419198d86d434c528f9e8345d2a75a220cf6fbc63"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5522_spec.rb",
+      "sha256": "fca46f19ad80d7ae2c22d2b99060cd6e1b9607946374ceb45d3c121b46320bef"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5523_spec.rb",
+      "sha256": "436056169fe9f9ecdfc8a5d9fdff3a8b7d3fca2bd7f202c9aec7a9928d4a215a"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5524_spec.rb",
+      "sha256": "7f4977ed94c25582475662a26fdd8140e3a3bbbf15605f4dd09b81df2fc26707"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5525_spec.rb",
+      "sha256": "1e9319a374ae5ac68b2c9e48df972d0cf96b58ea533875bd30f58ec3f2d08702"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5526_spec.rb",
+      "sha256": "ce1977fe232f15d67b66f113126decc3ab58d975df8820dc16d4caacf1d71aca"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5529_spec.rb",
+      "sha256": "0bc83595d60d80710bfedcf26f92b0fb052f5c6c352d56927065c4b8965da441"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5530_spec.rb",
+      "sha256": "53b122d4d33a40f0867de5c8a5e7452fb4898546f3248ac05b20a0f48beb707e"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5531_spec.rb",
+      "sha256": "1c7f0ab96fb58f96dc94aebfd8ade72c1b9d1b757f8ad76a33c6aa62b7a539d4"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5532_spec.rb",
+      "sha256": "aca857f6383bd0f648dc13fadeccde8d4a03b4b7ce11dc08777132f06b54c4cb"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5533_spec.rb",
+      "sha256": "23de1d12506db72cf0d821ecb4540ed40c4c93916b504a08365449fe817a7336"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5537_spec.rb",
+      "sha256": "560e6db408baf1864f4ea8f5fed4cc8c9b583a3d94ec3e0f002198a00d02fdb9"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5538_spec.rb",
+      "sha256": "75e9c1998e80adbcde90ddf5aba412b20eededcb9976415b5e4b59261a89f654"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5539_spec.rb",
+      "sha256": "876968f6abc1409c091edcc94afd0ab67077fee889894ba6ea81ceb9e62dc485"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5542_spec.rb",
+      "sha256": "492c40c9460a75e2cb0860480938c424a86cdc0d730b3945a20f7855b849c99e"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5546_spec.rb",
+      "sha256": "8f603709a7e4856ad826a6727c456a1e44351a2d4b0d53b1b1d029e7af8629be"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5548_spec.rb",
+      "sha256": "262833137ace78af232d18d75a98802886d31260922343a961b96447a9095181"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5550_spec.rb",
+      "sha256": "0248881ff64e475ec709e9f99222b1ff855ca88afed1567327655557442a35f0"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5555_spec.rb",
+      "sha256": "68538faddd4cc59b09060f87b15756a8eae3adb8f660b68596cee98c4d88e7cb"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5556_spec.rb",
+      "sha256": "10df065870682860b3858f9116f565abec904d82be676dd4e026507ede0e75e8"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5557_spec.rb",
+      "sha256": "a38ae91b3cbf74cd544d9351a725d6b3726be781b028159dd1f08c03058df8d5"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5558_spec.rb",
+      "sha256": "b5b84e1d967842be86ec448a39bcde675891e468401b33fe2923a27bb22ec743"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5559_spec.rb",
+      "sha256": "c63ecab560e9fe4edfb004974a3c5a31e06b1e64179743be4a24e4940e194e46"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5560_spec.rb",
+      "sha256": "846afd4341c58dcb44b2f6c39d929e19f4c5d27a56122b74088a644bfc95ec8c"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5561_spec.rb",
+      "sha256": "0152fa8aa8d165615091476a1e3b0b44867d5666e1b3db2245079793dd5380ff"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5562_spec.rb",
+      "sha256": "e91bc52584768a87549bb878252dbc2b6da76bce88d1417907faeda7365aa9cb"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5563_spec.rb",
+      "sha256": "d8acaf7e939895b5120745b1b79cdff44ad347931983942eb08cf2b14e783587"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5564_spec.rb",
+      "sha256": "385602bd2c83621bed906972226bbe05215dfd90ffbb5034edd855a1eb9a49c5"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5565_spec.rb",
+      "sha256": "03be52b7abf262e4607bf6843e960c3a3d8ee5a90279e148df5faaf3fa968c20"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5566_spec.rb",
+      "sha256": "079792d9f93b621ca561eb29f5d0d116c17e0304642c44548d6dc1fad32b6f17"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5567_spec.rb",
+      "sha256": "78c82976b6125b5ccd5b36a64d33769851217bee22a4bf31023628d8cac33129"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5568_spec.rb",
+      "sha256": "dc9e0cf48b3701526aff3f39cacdcd385ff400e9518ef175ea490b2ed4e9e9bc"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5569_spec.rb",
+      "sha256": "2116f0ef7dab18bc9c455bfacf81955249312dddcc3bfd8118bf62abead1e696"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5570_spec.rb",
+      "sha256": "da1f48aaf8a4f3f4bba64f28717c276a506b5e45a7ba8e09a42b78cd7b4ebc23"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5571_spec.rb",
+      "sha256": "6c18016667fa0dafc4d8cfb5417af98bf8fd11ae2038df3175796ce1a6d797a0"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5573_spec.rb",
+      "sha256": "f4707ba8c32cfc90a0743d44e14160445ef1aeb5af7eb4c19021e10b0d8e4f39"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5574_spec.rb",
+      "sha256": "7f47cbe97120af0c31d3118470bbf320ae5e20bc2f2bc5944acf1392246104e8"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5578_spec.rb",
+      "sha256": "d6276cd975fbb0889ffde8a31a4b918b99d53c02b7d6aba21f967e2e76405c64"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5579_spec.rb",
+      "sha256": "a582af9be3d93e50fa90d510a280e888a8a42f8460e301328d0b5ed65c769c96"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5580_spec.rb",
+      "sha256": "4e16b8e66d2b426689ce62c3a6e7df9dd47e5fced91f5c2e812bf191b4f49da7"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5581_spec.rb",
+      "sha256": "39c655ba41392b8b125cde3c24e00363a90220f60e0962d09dcd568084021d79"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5582_spec.rb",
+      "sha256": "8e831eb45430cee244a8e532d7e53f20a32f8db46e3a7518c01037100c1c2182"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5583_spec.rb",
+      "sha256": "484bc5d0f18d62b0477650c0e0d63079f99d957654bf3b483600281cc5a3c5c7"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5584_spec.rb",
+      "sha256": "1fe47c2bc0274ec6810bca0caaa178be6703ab0b22cbe8e4cf8a64fb582ac8dc"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5585_spec.rb",
+      "sha256": "7280e08f9719c0624e88b254a21f7242a0800bfaf510f849dbe4648476dfbe3f"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5586_spec.rb",
+      "sha256": "6ddf17a717683cbca4dff02779a50bdfb3dc89abb987da6f6e44df438eb511b5"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5587_spec.rb",
+      "sha256": "ea17fc7f973d3fe2e68d9ae1e13e43bc67a159ba940cfafa872e3ee91dce759b"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5588_spec.rb",
+      "sha256": "e71edbcdf0d669e2f3a79bdf9fd254e939024eea3028b9b8b1892fb40d912158"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5589_spec.rb",
+      "sha256": "e79821d9b178e6b3bba634a7c5d82eac1296150799920d87b2a77ad47493fe9b"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5592_spec.rb",
+      "sha256": "4ef9fc72993dc74b460f00c0dde0fc04f1731a10555088ef92447b2aa8ea0e2b"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5593_spec.rb",
+      "sha256": "153901b262d799a2fcabde0275d9dce7a20dd823de1a4f92d8ac316358b4412e"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5594_spec.rb",
+      "sha256": "e423a4b70013ca7c876f40d0251f6dfa83e4df8bf9a35f78b411dd96f6248c4a"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5595_spec.rb",
+      "sha256": "28c63672ab9ba75f1badd2b48a09966993f5407f66cde47debae9f229878e2ca"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5596_spec.rb",
+      "sha256": "b8b2cc3229df1df3ae6148d7e8661e82577e2b2c6fe8313928ea68e81ec66eeb"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5597_spec.rb",
+      "sha256": "b9a769543369a66af6eea7a60dbbc9f214f7ead52539d23831e56e53ce6967c3"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5598_spec.rb",
+      "sha256": "3ebe191dae47775edf547ed7e140f9efb3da32b021e69431a864d26d7fc4cb09"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5599_spec.rb",
+      "sha256": "4d903747d85ec71f9b9ec50b6896c0567eb417eb39f42f0d728c477d730e8285"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5600_spec.rb",
+      "sha256": "48ba0fd97193d63052baeb078834d2a0fa7e9489d01df03a31e8a595857af57d"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5601_spec.rb",
+      "sha256": "3ddc534d9fea52b1ca34392f26989a924b4548bcf93b1b8347f169dc07914c2f"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5602_spec.rb",
+      "sha256": "f7eff257fd78eebb54c8e1524f9432c1af8c09ce91f67c1c6deadec3ca8d697b"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5607_spec.rb",
+      "sha256": "21055f3d4dab72ef5494afd27c05e20898f4cf9542efc5eebd8b4ca6c1c6861d"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5608_spec.rb",
+      "sha256": "4ce1ecf4f6884bd24954c8bf0ef58920e1bea6406aaf5663a23591a966841cab"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5609_spec.rb",
+      "sha256": "3cef97e28c14aae98dcefe885a88f15edc56d5d08e9f6d19bb80fa141d2a7f2a"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5610_spec.rb",
+      "sha256": "59da9059498077a78fab5f3f6771bea5016d510beb66038d47cd74c0810efdb4"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5611_spec.rb",
+      "sha256": "808661828223a5f92f48d0d3d95495125a30aefbafc12474f28a1608e707413d"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5666_spec.rb",
+      "sha256": "2d1c5a529026ea0a6997f0b6ffc29fbc660294eaa837d9c9d14ad2a609050603"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5667_spec.rb",
+      "sha256": "80ba921ce6807fadf27c728a36474b1be78583341fc1de38705226c684b42afd"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5668_spec.rb",
+      "sha256": "d5441ce2189469611e649afa32b28c6044072c2baffb5739e13dc26251f62b08"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5669_spec.rb",
+      "sha256": "94d034f75e67da978cfdbd5328fdca1e3f63c64f69092cbe12cd3f9b761929e5"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5670_spec.rb",
+      "sha256": "7d869a9484dd30b135e7b0a37b4387b5bee3c3de6fc291247b695355d2c235a5"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5752_spec.rb",
+      "sha256": "89f3f8b805c2aefa91031466a0d69de99cc2ab787a90886157a5b5e679d37aa8"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5753_spec.rb",
+      "sha256": "0eb2aa4336fa1488440a7f13ba1e8e8ebd4892161e84bc718a0036d137be8d3a"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5754_spec.rb",
+      "sha256": "7370217384dac42e2b1c762b2c6fffaec67f3d338f4ca9a8aade42f7aea813b6"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5755_spec.rb",
+      "sha256": "c64e5c98438db9a6fc5b885ce462e1808baee4ab38263b9f74a20d4d1cc5c3e8"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_index_for_pg_hero5756_spec.rb",
+      "sha256": "8ab46746661bc52fc9f94c64c082a6d2129d0655ed6929adba5e868b291ca55f"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_project_delegation_intent_checkpoint_index_spec.rb",
+      "sha256": "c7bf3fb99b2f375234d2d8a56555f18e05eebc7710396014c56555728fd69b04"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_project_membership_indexes_spec.rb",
+      "sha256": "bbe94971c39dc939d6efa4dfc1e2ca263eec642471485ab0d65aefca2aec49d0"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_project_service_containers_project_index_dbless_spec.rb",
+      "sha256": "098312eae9983a44a552cc20e64b4c38cffeb83bf525535a9d01a64f4b1fbe5c"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_project_versions_project_index_spec.rb",
+      "sha256": "b7f15b0ffa1db54cb0c223be934024068718afd9979b79e8af86213054c86a67"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_prompt_versions_prompt_id_index_spec.rb",
+      "sha256": "110d106031e72577f384f7a753ae12ae41e13344a55c0ddcdea4f30df39974b5"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_provider_api_keys_user_id_index_spec.rb",
+      "sha256": "d86d6128dda8571437504bc429cfbc76dd9f3abcf26394fa91f44616e47c41f1"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_provider_trust_indexes_spec.rb",
+      "sha256": "fe1199eb694d9b52dfab7df599f8147ec881048f56f2ae99eb6d7549be8cb82a"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_quality_event_project_indexes_spec.rb",
+      "sha256": "a2becfa982a3e0391c5884f7cd31b39c5e4282ec084de88367f88c7ba7da8ce5"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_run_resource_indexes_spec.rb",
+      "sha256": "1405f43625fbea41f9974af31c6ff4c5afb196f4c724fb43067fb606ef72f97a"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_runner_auth_attempt_indexes_spec.rb",
+      "sha256": "2f3f059ed7eda7179ce23e48de54f029a2bb1374eff573f72d61cf038e200a43"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_runner_credentials_account_runner_key_index_spec.rb",
+      "sha256": "00ff8bb6df3be270c21b1de27a37fd242e49f0668b43a7c36ff4ad72c9d4ae46"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_service_container_account_index_spec.rb",
+      "sha256": "a79b399121940cae18f95b8fd8e9911ac72f541c5adb1f599668ba44fa2a0513"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_staged_closeout_mapping_indexes_spec.rb",
+      "sha256": "058619862c08098a087e5e2a1f96a09f5390c97933ab7bcc0fe938bcb14431f2"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_strategy_indexes_spec.rb",
+      "sha256": "c19fee69f4fc6237e268c28b4cf25cfb58c4cbf95798bfb7090cd83ac66160dd"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_style_guide_exposure_indexes_spec.rb",
+      "sha256": "e6e9132967b00eec8ac8c1ca3a9b7cb2cb13b088a2df6a519f2675e74c6cf069"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_style_guide_test_indexes_spec.rb",
+      "sha256": "184804ed17a00bb88db682d44694ebef1d3a04b3060995d4e6e9a9bff261019b"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_supervisor_indexes_spec.rb",
+      "sha256": "af5ed8a71b095ad3454bffb965b3d8b08100d6028dbe1a08b10b9cfc9dfea8c5"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_token_usage_indexes_spec.rb",
+      "sha256": "4e506ef5774b24c00456547ff418168b76130a58571080c9ad69cd4f6e04a63c"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_trusted_measurement_project_index_spec.rb",
+      "sha256": "3d68e9c78f2f00da96a270deab94c3e04893ff4145a1f8c9c5cea4eb5437c108"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_work_item_execution_indexes_spec.rb",
+      "sha256": "61736368f238ded392cc0a5c18493b8772f9b1664e06106cfe24b2ebc8bf5039"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_work_item_identity_indexes_spec.rb",
+      "sha256": "9424e553ece08bae3c1f281ed64ec099381e6fac8ade9f6343070fdf3f1c78ea"
+    },
+    {
+      "path": "spec/migrations/remove_redundant_worktrees_project_id_index_spec.rb",
+      "sha256": "96b2eb2274b825336a3a482d5e534b2b56eb6164af9dccefdbfa31b697aaa259"
+    }
+  ]
+}

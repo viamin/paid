@@ -2,34 +2,29 @@
 
 require "rails_helper"
 require Rails.root.join("db/migrate/20261023000000_create_intent_conformance_shadow_evaluations")
-require Rails.root.join("db/migrate/20261027000000_add_execution_lifecycle_to_intent_conformance_shadow_evaluations")
 
 RSpec.describe CreateIntentConformanceShadowEvaluations, :aggregate_failures do
   # @spec INTENT-CONFORMANCE-ROLLOUT-005 @spec INTENT-CONFORMANCE-ROLLOUT-007
   self.use_transactional_tests = false
 
-  let(:migration) { described_class.new }
+  let(:migration) { described_class.new("CreateIntentConformanceShadowEvaluations", 20261023000000) }
   let(:connection) { ActiveRecord::Base.connection }
 
+  # @spec POSTGRESQL-PERSISTENCE-014
   around do |example|
-    tables_existed = shadow_evaluation_tables.to_h { |table| [ table, connection.table_exists?(table) ] }
+    connection.transaction(requires_new: true) do
+      teardown_shadow_evaluation_tables!
+      clear_schema_metadata!
 
-    teardown_shadow_evaluation_tables!
-    clear_schema_metadata!
-
-    example.run
-  ensure
-    teardown_shadow_evaluation_tables!
-
-    if tables_existed.any? { |_table, existed| existed }
-      migration.up
-      AddExecutionLifecycleToIntentConformanceShadowEvaluations.new.up
+      example.run
+      raise ActiveRecord::Rollback
     end
+  ensure
     clear_schema_metadata!
   end
 
   it "creates the shadow evaluation tables with one-per-generation indexes and tenant RLS" do
-    migration.up
+    migration.migrate(:up)
 
     shadow_evaluation_tables.each { |table| expect(connection.data_source_exists?(table)).to be(true) }
     expect_schema
@@ -38,9 +33,9 @@ RSpec.describe CreateIntentConformanceShadowEvaluations, :aggregate_failures do
   end
 
   it "rolls back cleanly" do
-    migration.up
+    migration.migrate(:up)
 
-    expect { migration.down }.not_to raise_error
+    expect { migration.migrate(:down) }.not_to raise_error
     shadow_evaluation_tables.each { |table| expect(connection.data_source_exists?(table)).to be(false) }
   end
 

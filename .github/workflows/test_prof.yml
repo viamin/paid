@@ -75,7 +75,6 @@ jobs:
       PGUSER: paid_runtime
       DB_PASSWORD: paid_runtime
       PGPASSWORD: paid_runtime
-      TMPDIR: ${{ runner.temp }}/paid-build-tmp
       YARN_CACHE_FOLDER: ${{ github.workspace }}/.cache-yarn
       XDG_CACHE_HOME: ${{ github.workspace }}/.cache
       npm_config_cache: ${{ github.workspace }}/.cache/npm
@@ -112,7 +111,10 @@ jobs:
           fi
 
       - name: Prepare workspace cache directories
-        run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
+        run: |
+          export TMPDIR="$RUNNER_TEMP/paid-build-tmp"
+          echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
+          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
         run: bin/install-temporal-build-tools
