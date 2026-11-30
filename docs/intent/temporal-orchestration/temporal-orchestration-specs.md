@@ -54,7 +54,8 @@
   *Tests:* `spec/temporal/workflow_replay_fixtures_cold_worker_spec.rb`,
   `script/temporal/replay_cold_worker.rb`.
   *Code:* `Workflows::CoordinationPolicyEvolutionWorkflow`,
-  `Workflows::PromptEvolutionWorkflow`, `Workflows::StrategyEvolutionWorkflow`.
+  `Workflows::PromptEvolutionWorkflow`, `Workflows::StrategyEvolutionWorkflow`,
+  `Workflows::StyleGuideEvolutionWorkflow`.
 
 ## Worker Resource Sizing
 

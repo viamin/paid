@@ -46,10 +46,16 @@ module Script
       FIXTURE_DIR = Rails.root.join("spec/fixtures/temporal/replay_histories")
       EVOLUTION_WORKFLOWS = %w[
         coordination_policy_evolution_workflow
+        knowledge_evolution_workflow
         prompt_evolution_workflow
         strategy_evolution_workflow
       ].freeze
-      COLD_NAMESPACES = %w[CoordinationPolicyEvolution PromptEvolution StrategyEvolution].freeze
+      COLD_NAMESPACES = %w[
+        CoordinationPolicyEvolution
+        PromptEvolution
+        StrategyEvolution
+        StyleGuideEvolution
+      ].freeze
 
       def self.call
         new.call

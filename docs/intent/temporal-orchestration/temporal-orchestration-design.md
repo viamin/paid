@@ -56,15 +56,16 @@ illegal-call tracer rejects that `Monitor#synchronize` call as
 nondeterminism, so the workflow task fails and the execution keeps retrying
 without doing business work. The evolution workflows therefore resolve their
 service constants (for example
-`CoordinationPolicyEvolution::PrepareInputs::POLICY_TYPE` and
-`PromptEvolution::SampleRuns::QUALITY_THRESHOLD`) when the workflow file
-loads during worker boot. The in-process replay fixtures run after
+`CoordinationPolicyEvolution::PrepareInputs::POLICY_TYPE`,
+`PromptEvolution::SampleRuns::QUALITY_THRESHOLD`, and
+`StyleGuideEvolution::SampleRuns::DEFAULT_SAMPLE_SIZE`) when the workflow
+file loads during worker boot. The in-process replay fixtures run after
 `Rails.application.eager_load!` and cannot surface this failure, so a separate
 cold-worker verification boots a fresh process without eager loading, follows
 `bin/temporal_worker`'s activity/workflow require order, confirms the
 evolution namespaces were still pending autoloads, and replays the
-coordination-policy, prompt, and strategy evolution histories with the Paid
-converter (`script/temporal/replay_cold_worker.rb`). Recovery coverage claims
+coordination-policy, knowledge, prompt, and strategy evolution histories with
+the Paid converter (`script/temporal/replay_cold_worker.rb`). Recovery coverage claims
 for evolution workflows require that cold check, not only the eager-loaded
 replay.
 

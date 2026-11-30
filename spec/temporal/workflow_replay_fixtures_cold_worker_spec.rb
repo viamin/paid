@@ -29,7 +29,18 @@ RSpec.describe WorkflowReplayFixtures, :no_db do
     expect(status.success?).to be(true), -> { "stderr: #{stderr}" }
     report = JSON.parse(stdout)
 
-    expect(report.fetch("cold").values).to all(be true)
+    expect(report.fetch("cold")).to include(
+      "CoordinationPolicyEvolution" => true,
+      "PromptEvolution" => true,
+      "StrategyEvolution" => true,
+      "StyleGuideEvolution" => true
+    )
+    expect(report.fetch("replays").keys).to match_array(%w[
+      coordination_policy_evolution_workflow
+      knowledge_evolution_workflow
+      prompt_evolution_workflow
+      strategy_evolution_workflow
+    ])
     expect(report.fetch("replays").values).to all(be_nil)
   end
 end

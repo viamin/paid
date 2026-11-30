@@ -98,7 +98,11 @@ RSpec.describe WorkflowReplayFixtures, :no_db do
       history = Temporalio::WorkflowHistory.from_history_json(
         fixture_dir.join("#{workflow_class.name.demodulize.underscore}.json").read
       )
-      options = { workflows: [ workflow_class ], logger: Logger.new(nil), workflow_failure_exception_types: [ Exception ] }
+      options = {
+        workflows: [ workflow_class ],
+        logger: Logger.new(nil),
+        workflow_failure_exception_types: [ Exception ]
+      }
       options[:data_converter] = data_converter if data_converter
       Temporalio::Worker::WorkflowReplayer.new(**options).replay_workflow(history, raise_on_replay_failure: false)
     end
@@ -106,7 +110,9 @@ RSpec.describe WorkflowReplayFixtures, :no_db do
     # @spec TEMPORAL-ORCHESTRATION-022, PROMPT-EVOLUTION-006
     it "replays both evolution workflows only with Paid's JSON converter" do
       evolution_workflows.each do |workflow_class|
-        expect(evolution_replay(workflow_class, data_converter: Paid::TemporalDataConverter.new).replay_failure).to be_nil
+        paid_replay = evolution_replay(workflow_class, data_converter: Paid::TemporalDataConverter.new)
+
+        expect(paid_replay.replay_failure).to be_nil
         expect(evolution_replay(workflow_class).replay_failure).to be_a(Temporalio::Workflow::NondeterminismError)
       end
     end
