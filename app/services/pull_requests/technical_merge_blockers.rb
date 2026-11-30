@@ -21,6 +21,11 @@ module PullRequests
 
     def blocked?(issue) = entries(issue).any? || MainCi::MergeGate.blocked?(issue)
 
+    # @spec AUTO-MERGE-012 OPERATOR-INBOX-002K
+    def blocked_issue_ids(issues)
+      issues.select { |issue| entries(issue).any? }.map(&:id) | MainCi::MergeGate.blocked_issue_ids(issues)
+    end
+
     def diagnostics(issue)
       blockers = entries(issue)
       if MainCi::MergeGate.blocked?(issue)

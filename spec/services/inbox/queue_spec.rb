@@ -1447,6 +1447,26 @@ RSpec.describe Inbox::Queue do
       expect(multi_row_queries).to eq(single_row_queries)
     end
 
+    # @spec OPERATOR-INBOX-002K MAIN-CI-008
+    it "batch-loads enabled recovery state instead of querying per merge-approval PR" do
+      project.update!(review_settings: project.review_settings.merge("main_ci_recovery" => {
+        "enabled" => true, "required_workflows" => [ ".github/workflows/ci.yml" ], "executor_revision" => "e" * 40
+      }))
+      MainCiState.create!(project: project, account: project.account, status: "healthy", verified_sha: "b" * 40)
+      create_merge_approval_pr(github_number: 226)
+      single_row_queries = count_queries do
+        described_class.call(user: user, kind: described_class::MERGE_APPROVAL_KIND)
+      end
+
+      create_merge_approval_pr(github_number: 227)
+      create_merge_approval_pr(github_number: 228)
+      multi_row_queries = count_queries do
+        described_class.call(user: user, kind: described_class::MERGE_APPROVAL_KIND)
+      end
+
+      expect(multi_row_queries).to eq(single_row_queries)
+    end
+
     # @spec OPERATOR-INBOX-022
     it "preloads project audit data separately from issue lane rows" do
       project.update!(log_data: { "audit_history" => "x" * 100_000 })

@@ -9,6 +9,57 @@ RSpec.describe MainCi::MergeGate do
   let(:client) { instance_double(GithubClient) }
   let(:head) { "b" * 40 }
 
+  # @spec MAIN-CI-008 OPERATOR-INBOX-002K
+  it "refreshes batched Inbox policy after a separately persisted opt-in" do
+    configured_policy = project.review_settings.deep_dup
+    project.update!(review_settings: {})
+    issue = create(:issue, :pull_request, project: project)
+    expect(described_class.blocked_issue_ids([ issue ])).to be_empty
+    Project.find(project.id).update!(review_settings: configured_policy)
+
+    expect(described_class.blocked_issue_ids([ issue ])).to eq([ issue.id ])
+  end
+
+  # @spec MAIN-CI-008 OPERATOR-INBOX-002K
+  it "rejects a batched Inbox project repointed to another repository" do
+    project.update!(review_settings: {})
+    issue = create(:issue, :pull_request, project: project)
+    Project.find(project.id).update!(repo: "other-repository")
+
+    expect(described_class.blocked_issue_ids([ issue ])).to eq([ issue.id ])
+  end
+
+  # @spec MAIN-CI-008 OPERATOR-INBOX-002K
+  it "does not reuse cached disabled policy in batched Inbox reads" do
+    configured_policy = project.review_settings.deep_dup
+    project.update!(review_settings: {})
+    issue = create(:issue, :pull_request, project: project)
+
+    Project.cache do
+      expect(described_class.blocked_issue_ids([ issue ])).to be_empty
+      Project.connection_pool.with_connection do |connection|
+        connection.raw_connection.exec_params("UPDATE projects SET review_settings = $1::jsonb WHERE id = $2",
+          [ configured_policy.to_json, project.id ])
+      end
+      expect(described_class.blocked_issue_ids([ issue ])).to eq([ issue.id ])
+    end
+  end
+
+  # @spec MAIN-CI-008 OPERATOR-INBOX-002K
+  it "keeps healthy-to-failing transitions visible in batched Inbox reads" do
+    state = MainCiState.create!(project: project, account: project.account, status: "healthy", verified_sha: head)
+    issue = create(:issue, :pull_request, project: project)
+
+    MainCiState.cache do
+      expect(described_class.blocked_issue_ids([ issue ])).to be_empty
+      MainCiState.connection_pool.with_connection do |connection|
+        connection.raw_connection.exec_params("UPDATE main_ci_states SET status = 'failing', episode_key = $1 WHERE id = $2",
+          [ SecureRandom.uuid, state.id ])
+      end
+      expect(described_class.blocked_issue_ids([ issue ])).to eq([ issue.id ])
+    end
+  end
+
   # @spec MAIN-CI-008
   it "enforces policy enabled after the merge caller loaded its project" do
     configured_policy = project.review_settings.deep_dup
@@ -88,6 +139,25 @@ RSpec.describe MainCi::MergeGate do
       account_id: other.id, github_token_id: token.id, github_installation_id: nil)
 
     expect(described_class.allowed?(project: project, number: 42, head_sha: head, client: client)).to be(false)
+  end
+
+  # @spec MAIN-CI-005 MAIN-CI-008
+  it "rejects cached repair-run provenance after a separately persisted head change" do
+    run = create(:agent_run, :completed, project: project, pull_request_number: 42, result_commit_sha: head)
+    state = MainCiState.create!(project: project, account: project.account, status: "repair_queued",
+      repair_run: run, episode_key: SecureRandom.uuid)
+    run.update!(external_metadata: { "main_ci_episode" => state.episode_key })
+    allow(client).to receive_messages(default_branch_head: { branch: "main", sha: "a" * 40 }, full_verification_runs: [ {
+      id: 1, path: ".github/workflows/ci.yml", event: "pull_request", head_sha: head, status: "completed", conclusion: "success"
+    } ])
+
+    AgentRun.cache do
+      expect(described_class.allowed?(project: project, number: 42, head_sha: head, client: client)).to be(true)
+      AgentRun.connection_pool.with_connection do |connection|
+        connection.raw_connection.exec_params("UPDATE agent_runs SET result_commit_sha = $1 WHERE id = $2", [ "c" * 40, run.id ])
+      end
+      expect(described_class.allowed?(project: project, number: 42, head_sha: head, client: client)).to be(false)
+    end
   end
 
   # @spec MAIN-CI-005 MAIN-CI-007

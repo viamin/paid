@@ -33,6 +33,9 @@ remote-safe for the shipped acceptance scope, while their provider-owned login
 flows and harvest behavior remain deferred follow-on work.
 
 Managed execution fails closed when its credential lease cannot be acquired.
+Lease contention is temporary unavailability, not an invalid credential or a
+provider failure. Execution routing may try an eligible fallback; otherwise it
+parks the existing run for bounded recovery without executing unlocked.
 After execution starts, harvest is attempted before lease release even when
 execution raises. A failed execution can still produce a credential rotation.
 

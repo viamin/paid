@@ -626,11 +626,13 @@ module Inbox
         )
       end
       context = Inbox::PhaseRelevance::Context.new(entries: candidate_entries)
+      phase_authorizations = candidate_entries.to_h do |entry|
+        [ entry.issue.id, context.automatic_authorized?(entry, project: entry.project, phase: Automation::Phases::MERGE) ]
+      end
+      snapshots = Inbox::MergeApproval.for_issues(candidate_entries.map(&:issue), phase_authorizations:)
+        .index_by { |snapshot| snapshot.issue.id }
       candidate_entries.filter_map do |entry|
-        phase_authorized = context.automatic_authorized?(
-          entry, project: entry.project, phase: Automation::Phases::MERGE
-        )
-        snapshot = Inbox::MergeApproval.call(entry.issue, phase_authorized:)
+        snapshot = snapshots[entry.issue.id]
         next unless snapshot
 
         entry.waiting_since = snapshot.waiting_since

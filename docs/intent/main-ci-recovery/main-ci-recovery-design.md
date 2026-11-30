@@ -55,8 +55,8 @@ Dispatch refreshes persisted policy before claiming a repair or infrastructure
 retry and requires recovery to remain enabled. The same policy snapshot supplies
 the required workflows in the repair prompt and metadata.
 
-Final merge checks bypass the executor's query cache for recovery policy and
-state. Policy reads bind the same
+Final merge checks bypass the executor's query cache for recovery policy,
+state and the recorded repair run. Policy reads bind the same
 project, account and repository. Enabling recovery after a project object was loaded must
 still enforce the stop; a missing or repointed project cannot authorize a merge.
 

@@ -12,11 +12,39 @@ module MainCi
       return true unless policy.valid?
       return false unless policy.enabled?
 
-      state = MainCiState.uncached { MainCiState.find_by(project: project) }
+      state = MainCiState.uncached { MainCiState.includes(:repair_run).find_by(project: project) }
       return true unless state
       return false unless state.blocked?
 
       !repair?(state, issue.github_number, state.repair_run&.result_commit_sha)
+    end
+
+    # Request-local display evidence; final merge authorization never consumes it.
+    # @spec MAIN-CI-008 OPERATOR-INBOX-002K
+    def blocked_issue_ids(issues)
+      return [] if issues.empty?
+
+      projects = Project.uncached do
+        Project.where(id: issues.map(&:project_id)).select(:id, :account_id, :owner, :repo, :review_settings).index_by(&:id)
+      end
+      enabled_ids = projects.values.select { |project| Policy.new(project).enabled? }.map(&:id)
+      states = MainCiState.uncached do
+        MainCiState.where(project_id: enabled_ids).includes(:repair_run).index_by(&:project_id)
+      end
+      issues.filter_map do |issue|
+        project = projects[issue.project_id]
+        identity_matches = project && %i[account_id owner repo].all? do |attribute|
+          project.public_send(attribute) == issue.project.public_send(attribute)
+        end
+        next issue.id unless identity_matches && project.review_settings.is_a?(Hash)
+
+        policy = Policy.new(project)
+        next issue.id unless policy.valid?
+        next unless policy.enabled?
+
+        state = states[project.id]
+        issue.id if !state || (state.blocked? && !repair?(state, issue.github_number, state.repair_run&.result_commit_sha))
+      end
     end
 
     def allowed?(project:, number:, head_sha:, client:)
@@ -24,7 +52,7 @@ module MainCi
       return false unless policy.valid?
       return true unless policy.enabled?
 
-      state = MainCiState.uncached { MainCiState.find_by(project: project) }
+      state = MainCiState.uncached { MainCiState.includes(:repair_run).find_by(project: project) }
       return false unless state
       unless state.blocked?
         snapshot = Snapshot.new(project: project, client: client, policy: policy)

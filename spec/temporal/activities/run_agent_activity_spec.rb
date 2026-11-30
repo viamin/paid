@@ -2824,6 +2824,94 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#execute", :container_execution do
+    # @spec RUNNER-FALLBACK-017
+    context "when a managed credential is busy" do
+      let(:codex_runner) { create(:runner, user: user, runner_key: "codex") }
+      let(:credential_busy) { Containers::Provision::ManagedCredentialBusyError.new("codex") }
+
+      before do
+        agent_run.update!(runner: codex_runner, agent_type: "codex", status: "running", started_at: 1.minute.ago)
+        allow(git_ops).to receive_messages(head_sha: "pre_agent_sha_abc123", commit_uncommitted_changes: false, has_changes_since?: false)
+        allow(activity).to receive(:record_runner_failure).and_call_original
+        allow(activity).to receive(:persist_rate_limit).and_call_original
+        allow(container_service).to receive(:execute).and_raise(credential_busy)
+      end
+
+      it "parks the existing run without a credential, quota, or runner failure" do
+        freeze_time do
+          expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+          expect(agent_run.reload).to be_recoverable_rate_limited
+          expect(agent_run.rate_limited_until).to eq(30.seconds.from_now)
+          expect(agent_run.error_message).to include("credential", "in use")
+          expect(agent_run.runners_attempted).to include(include("error_type" => "credential_busy"))
+          expect(activity).not_to have_received(:record_runner_failure)
+          expect(activity).not_to have_received(:persist_rate_limit)
+        end
+      end
+
+      it "uses the next eligible runner without executing the busy credential" do
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
+        allow(container_service).to receive(:execute).and_return(exec_success)
+        allow(activity).to receive(:run_agent_with_runner).and_wrap_original do |original, run, candidate, *args|
+          raise credential_busy if candidate == codex_runner.routing_key
+
+          original.call(run, candidate, *args)
+        end
+
+        expect(activity.execute(agent_run_id: agent_run.id)[:success]).to be(true)
+        expect(agent_run.reload.runners_attempted).to include(
+          include("error_type" => "credential_busy"), include("success" => true)
+        )
+        expect(agent_run).not_to be_rate_limited
+        expect(activity).not_to have_received(:record_runner_failure)
+        expect(activity).not_to have_received(:persist_rate_limit)
+      end
+
+      it "keeps a selected-only run waiting on its selected runner" do
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
+        agent_run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+        allow(activity).to receive(:run_agent_with_runner).and_call_original
+
+        expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+        expect(agent_run.reload).to be_recoverable_rate_limited
+        expect(activity).to have_received(:run_agent_with_runner)
+          .with(agent_run, codex_runner.routing_key, anything, anything).once
+        expect(agent_run.runners_attempted).to contain_exactly(include("error_type" => "credential_busy"))
+      end
+
+      it "preserves a later substantive fallback failure" do
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
+        allow(activity).to receive(:run_agent_with_runner) do |_run, candidate, *_args|
+          raise credential_busy if candidate == codex_runner.routing_key
+
+          raise described_class::RunnerExecutionError, "substantive execution failure"
+        end
+
+        expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+        expect(agent_run.reload.status).to eq("failed")
+        expect(agent_run.rate_limited_until).to be_nil
+        expect(agent_run.runners_attempted.last).to include("error_type" => "error")
+      end
+
+      it "preserves an execution timeout before a later busy credential" do
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
+        allow(activity).to receive(:run_agent_with_runner) do |_run, candidate, *_args|
+          raise described_class::RunnerTimeoutError, "wall clock timeout" if candidate == codex_runner.routing_key
+
+          raise credential_busy
+        end
+        allow(ProcessRunQueueJob).to receive(:perform_later)
+
+        expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+        expect(agent_run.reload.status).to eq("timeout")
+        expect(agent_run.rate_limited_until).to be_nil
+      end
+    end
+
     # @spec RUNNER-FALLBACK-007, RUNNER-FALLBACK-008, RUNNER-FALLBACK-009
     context "when Codex needs durable model recovery" do
       let(:recovery_fixture) do

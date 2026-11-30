@@ -69,6 +69,13 @@ module Containers
       end
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002, RUNNER-FALLBACK-017
+    class ManagedCredentialBusyError < ProvisionError
+      def initialize(runner_key)
+        super("Could not acquire managed #{runner_key} credential lease")
+      end
+    end
+
     # Raised when command execution fails
     class ExecutionError < Error
       attr_reader :exit_code, :stdout, :stderr
@@ -2005,12 +2012,8 @@ module Containers
     # Other container commands keep full parallelism, and different credentials
     # map to different lockfiles.
     #
-    # Uses a non-blocking lock with retries instead of indefinite blocking to
-    # prevent a hung container from stalling all other runs sharing the same
-    # credential. After lock_timeout_seconds, logs a warning and proceeds
-    # without the lock — a concurrent OAuth refresh may fail with
-    # refresh_token_reused, which Paid classifies as auth_expired and handles
-    # via the standard runner fallback path.
+    # Managed credentials require the bounded lease; contention raises before
+    # execution. Host-forwarded Codex retains its legacy unlocked timeout path.
     #
     # For a managed RunnerCredential (#2962) the lease is keyed on the
     # credential id and the rotated auth.json is harvested back into the
@@ -2156,7 +2159,7 @@ module Containers
             materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
             runner_credential: runner_credential,
             metadata: { lockfile: lockfile, lock_timeout_seconds: lock_timeout })
-          raise ProvisionError, "Could not acquire managed #{runner_key} credential lease"
+          raise ManagedCredentialBusyError, runner_key
         end
       ensure
         if acquired

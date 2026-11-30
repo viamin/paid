@@ -33,6 +33,15 @@ concrete model across every runner.
 
 ## Fallback Routing
 
+Managed credential lease contention records a `credential_busy` attempt and
+continues through the existing eligible fallback order, including selected-only
+restrictions. It does not invalidate credentials, trip runner circuits, or mark
+provider quota as exhausted. If the last candidate is busy, the existing run
+waits 30 seconds through the established recoverable unavailable-run path.
+Execution timeouts keep their existing precedence. A later substantive runner
+failure keeps its normal failure outcome. No workflow commands or retry limits
+change; recovery still rechecks normal admission.
+
 `Activities::RunAgentActivity` filters candidate runners by tier support,
 resolves the concrete model for each attempt via `Runners::ResolveTierModel`,
 and records the resolved attempt metadata on `agent_run.runners_attempted`.
