@@ -1159,7 +1159,6 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   create, execute, commit, retry, publish or enable review selection. Partial,
   missing, ambiguous or mismatched artifacts SHALL remain failed. The operation
   SHALL be available through the project-authorized operator tool.
-  *Tests:* `spec/services/review_dependency_images/recover_commit_spec.rb`,
-  `spec/mcp/tools/manage_review_dependency_image_spec.rb`.
+  *Tests:* `spec/services/review_dependency_images/recover_commit_spec.rb`.
   *Code:* `ReviewDependencyImages::RecoverCommit`,
   `Tools::ManageReviewDependencyImage`.
