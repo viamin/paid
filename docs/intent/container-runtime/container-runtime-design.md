@@ -1002,6 +1002,19 @@ unreconciled owned work must finish or be reconciled first.
 A source-only PR update may reuse a matching dependency identity, but its new
 head still requires an ordinary current-head review.
 
+An explicitly confirmed, development-only commit recovery can reconcile a
+failed transport observation with one existing completed image. It requires
+project administration, the preparation guard, the original local backend, a
+spent and cleaned-up timeout receipt, and exactly three complete successful
+preparation phases. The existing image must uniquely match the build and
+ownership labels, immutable base layers, architecture and committed runtime
+configuration, with creation inside the original admitted deadline. Partial
+or ambiguous results remain failed. Recovery performs metadata reads and an
+audited terminal-status correction, retaining the original failure, timestamps,
+limits and spent attempt. It creates no container, execution, image commit or
+retry. Registration, publication, native checks and review selection retain
+their existing gates.
+
 ### Independent bounded preparation
 
 Preparation is a separately admitted operator action, not an automatic retry

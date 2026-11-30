@@ -18,7 +18,7 @@ module ReviewDependencyImages
         return build.agent_image if build.agent_image
 
         record = AgentImage.create!(account: build.account, name: "review-dependencies-#{build.id}", tag: "build-#{build.id}", registry: registry, repository: repository, digest: digest,
-          architecture: build.manifest.fetch("architecture"), built_at: build.completed_at,
+          architecture: build.manifest.fetch("architecture"), built_at: build.receipt.dig("commit_recovery", "image_created_at").presence || build.completed_at,
           provenance: { "review_dependencies" => build.manifest, "review_dependency_build_id" => build.id })
         build.update!(agent_image: record)
         Accounts::RecordActivity.call(account: build.account, actor: user, subject: record, action: "review_dependencies.registered", metadata: { build_id: build.id })

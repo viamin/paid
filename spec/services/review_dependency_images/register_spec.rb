@@ -31,4 +31,18 @@ RSpec.describe ReviewDependencyImages::Register do # @spec CONTAINER-RUNTIME-066
     expect { described_class.call(build: record, user: record.user, reference: reference, backend: backend) }.to raise_error(ArgumentError, /differs/)
     expect(record.reload.agent_image).to be_nil
   end
+
+  # @spec CONTAINER-RUNTIME-072
+  it "uses the actual recovered image creation time without changing the failed observation timestamp" do
+    original_completed_at = record.reload.completed_at
+    image_created_at = (original_completed_at + 20.seconds).change(nsec: 0)
+    record.update!(receipt: record.receipt.merge("commit_recovery" => { "image_created_at" => image_created_at.utc.iso8601 }))
+    allow(backend).to receive(:get_image).with(reference).and_return(instance_double(Docker::Image,
+      id: record.receipt["local_image_id"], info: { "RepoDigests" => [ reference ], "Architecture" => "arm64" }))
+
+    image = described_class.call(build: record, user: record.user, reference: reference, backend: backend)
+
+    expect(image.built_at).to eq(image_created_at)
+    expect(record.reload.completed_at).to eq(original_completed_at)
+  end
 end

@@ -1145,3 +1145,21 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/review_dependency_images/prepare_spec.rb`,
   `spec/services/review_dependency_images/register_spec.rb`,
   `spec/services/review_dependency_images/selection_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-072** — When a project administrator explicitly
+  confirms development-only recovery of a failed image-commit timeout, Paid
+  SHALL require the preparation guard, matching local backend, spent attempt,
+  verified cleanup, exactly three complete successful preparation phases and
+  one existing image with matching build/ownership labels, immutable base
+  layers, architecture, runtime configuration and creation within the original
+  admitted deadline, no earlier than the failed completion observation. Paid
+  SHALL retain original failure evidence, timestamps,
+  limits and spend, append an audit of the verified terminal-status correction,
+  and preserve ordinary registration and selection gates. Recovery SHALL NOT
+  create, execute, commit, retry, publish or enable review selection. Partial,
+  missing, ambiguous or mismatched artifacts SHALL remain failed. The operation
+  SHALL be available through the project-authorized operator tool.
+  *Tests:* `spec/services/review_dependency_images/recover_commit_spec.rb`,
+  `spec/mcp/tools/manage_review_dependency_image_spec.rb`.
+  *Code:* `ReviewDependencyImages::RecoverCommit`,
+  `Tools::ManageReviewDependencyImage`.
