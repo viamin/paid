@@ -81,6 +81,11 @@ rewrites and what the test suite asserts against, so a Dockerfile reworded past
 its own registry pattern is caught by a failing test instead of by a silent
 no-op update months later.
 
+The PR artifact check requires `BUNDLED WITH` in the Ruby lockfile and compares
+its version with Bundler's checksum entry when present. An absent optional
+checksum entry is valid; it must not fail the strict-shell check before that
+case is handled. A missing required version or a mismatch remains blocking.
+
 ## PostgreSQL Version Coupling
 
 PostgreSQL is the most tightly coupled group. The server image version pinned
