@@ -3,6 +3,16 @@
 require "rails_helper"
 require Rails.root.glob("db/migrate/*_remove_redundant_remediation_account_index.rb").sole
 
+# db/schema.rb for this change is the byte-exact output of the canonical replay
+# path (bin/ci-migration-replay: load the base schema, bin/rails db:migrate,
+# dump). fx 0.13 orders dumped triggers only by table OID (ORDER BY pc.oid in
+# lib/fx/adapters/postgres/triggers.rb); triggers on one table tie and the
+# PostgreSQL sort is not stable, so within-table order is not creation order.
+# Regenerating therefore legitimately reorders same-table trigger blocks
+# relative to a pre-#5915 base: current main already carries this order
+# (d5b1bbbe5, CI migrations job green), and same-event triggers fire in name
+# order, so the reorder is semantically inert and must not be hand-reverted.
+
 RSpec.describe RemoveRedundantRemediationAccountIndex do # @spec POSTGRESQL-PERSISTENCE-042
   self.use_transactional_tests = false
 
