@@ -13,6 +13,8 @@ module Api
     PENDING_REVIEW_ERROR_PATTERN = /one pending review per pull request/i
     GITHUB_ERROR_BODY_LOG_LIMIT = 2_000
     REVIEW_RECOVERY_WINDOW = 30.minutes
+    REVIEW_COMMENTS_PER_PAGE = 100
+    REVIEW_COMMENTS_MAX_PAGES = 10
     PlanningHoldCaptureError = Class.new(StandardError)
 
     # Allowlisted GitHub API endpoints (regex with named captures for owner/repo).
@@ -503,12 +505,8 @@ module Api
       return request_publication unless request_publication.status == :contentful_findings
 
       head_response = github_get("repos/#{path_match[:owner]}/#{path_match[:repo]}/pulls/#{path_match[:number]}", authorization_token)
-      comments_response = github_get(
-        "repos/#{path_match[:owner]}/#{path_match[:repo]}/pulls/#{path_match[:number]}/reviews/#{review['id']}/comments?per_page=100",
-        authorization_token
-      )
+      provider_comments = provider_review_comments(path_match, review["id"], authorization_token)
       current_head_sha = parse_response_body(head_response.body)&.dig("head", "sha") if head_response.status.between?(200, 299)
-      provider_comments = parse_response_body(comments_response.body) if comments_response.status.between?(200, 299)
 
       Reviews::Publication::ReviewArtifact.provider_result(
         submission: request_publication, review:, comments: provider_comments, current_head_sha:
@@ -516,6 +514,45 @@ module Api
     rescue Faraday::Error
       Reviews::Publication::ReviewArtifact.provider_result(
         submission: request_publication, review:, comments: nil, current_head_sha: nil
+      )
+    end
+
+    # Fetch every provider comment for the created review, not only the first
+    # page, so a review whose comments continue past the first provider page
+    # is not undercounted and rejected as incomplete. Page following is
+    # bounded; any failed page returns nil so the publication is classified
+    # as unavailable provider evidence rather than delivered.
+    def provider_review_comments(path_match, review_id, authorization_token)
+      comments = []
+      REVIEW_COMMENTS_MAX_PAGES.times do |index|
+        response = github_get(review_comments_path(path_match, review_id, index + 1), authorization_token)
+        return nil unless response.status.between?(200, 299)
+
+        page_comments = parse_response_body(response.body)
+        return nil unless page_comments.is_a?(Array)
+
+        comments.concat(page_comments)
+        return comments unless next_comment_page?(response)
+      end
+      log_review_comments_truncated(review_id)
+      comments
+    end
+
+    def review_comments_path(path_match, review_id, page)
+      "repos/#{path_match[:owner]}/#{path_match[:repo]}/pulls/#{path_match[:number]}/reviews/#{review_id}/comments" \
+        "?per_page=#{REVIEW_COMMENTS_PER_PAGE}&page=#{page}"
+    end
+
+    def next_comment_page?(response)
+      response.headers["link"].to_s.include?('rel="next"')
+    end
+
+    def log_review_comments_truncated(review_id)
+      Rails.logger.warn(
+        message: "github_proxy.review_comments_pagination_truncated",
+        agent_run_id: @agent_run&.id,
+        review_id: review_id,
+        max_pages: REVIEW_COMMENTS_MAX_PAGES
       )
     end
 

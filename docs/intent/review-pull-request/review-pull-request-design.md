@@ -157,9 +157,11 @@ payload containing only Paid's marker and header is incomplete, rather than a
 clean outcome. A meaningful body-only summary remains valid when it contains
 no findings; a review with contentful inline comments does not require an
 optional summary. For actionable submissions, the boundary verifies the
-provider's comments for the created review and rejects empty bodies or a
-count mismatch. It also verifies that the review commit remains the current
-PR head before accepting inline findings.
+provider's comments for the created review, following that review's comment
+pagination within a bounded page budget so findings recorded beyond the
+first provider page are still counted, and rejects empty bodies or a count
+mismatch. It also verifies that the review commit remains the current PR head
+before accepting inline findings.
 
 The boundary records only privacy-safe shape diagnostics: stable review and
 comment IDs, counts, body lengths, and classification. It does not retain

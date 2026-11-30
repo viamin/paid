@@ -567,12 +567,14 @@ RSpec.describe "Api::GithubProxy" do
       }.to_json
     end
 
-    def stub_finding_evidence(comments:, head_sha: "head-sha", review_id: 999)
+    def stub_finding_evidence(comments:, head_sha: "head-sha", review_id: 999, next_page_url: nil)
       stub_request(:get, "https://api.github.com/repos/testowner/testrepo/pulls/10")
         .to_return(status: 200, body: { head: { sha: head_sha } }.to_json,
                    headers: { "Content-Type" => "application/json" })
-      stub_request(:get, "https://api.github.com/repos/testowner/testrepo/pulls/10/reviews/#{review_id}/comments?per_page=100")
-        .to_return(status: 200, body: comments.to_json, headers: { "Content-Type" => "application/json" })
+      response_headers = { "Content-Type" => "application/json" }
+      response_headers["Link"] = %(<#{next_page_url}>; rel="next") if next_page_url
+      stub_request(:get, "https://api.github.com/repos/testowner/testrepo/pulls/10/reviews/#{review_id}/comments?per_page=100&page=1")
+        .to_return(status: 200, body: comments.to_json, headers: response_headers)
     end
 
     it "proxies review creation" do
@@ -684,6 +686,30 @@ RSpec.describe "Api::GithubProxy" do
       expect(WebMock).not_to have_requested(
         :get, "https://api.github.com/repos/testowner/testrepo/pulls/10/comments?per_page=100"
       )
+    end
+
+    # @spec REVIEW-PR-010
+    it "tracks findings whose provider comments continue past the first page" do
+      published_review = JSON.parse(review_response_body).merge("commit_id" => "head-sha").to_json
+      stub_request(:post, target_url)
+        .to_return(status: 200, body: published_review, headers: { "Content-Type" => "application/json" })
+      comments_url = "https://api.github.com/repos/testowner/testrepo/pulls/10/reviews/999/comments"
+      first_page = (1..100).map { |i| { id: i, pull_request_review_id: 999, body: "Finding #{i}." } }
+      second_page = [ { id: 101, pull_request_review_id: 999, body: "Finding 101." } ]
+      stub_finding_evidence(comments: first_page, next_page_url: "#{comments_url}?per_page=100&page=2")
+      stub_request(:get, "#{comments_url}?per_page=100&page=2")
+        .to_return(status: 200, body: second_page.to_json, headers: { "Content-Type" => "application/json" })
+      submitted = (1..101).map { |i| { path: "app/a.rb", line: 6, side: "RIGHT", body: "Finding #{i}." } }
+
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+        params: { body: "", event: "COMMENT", commit_id: "head-sha", comments: submitted }.to_json,
+        headers: valid_headers
+
+      expect(response).to have_http_status(:ok)
+      expect(agent_run.reload.review_posted_at).to be_present
+      expect(agent_run.review_proxy_diagnostics).to include("outcome" => "succeeded")
+      expect(agent_run.review_proxy_diagnostics.dig("publication", "provider_comment_count")).to eq(101)
+      expect(WebMock).to have_requested(:get, "#{comments_url}?per_page=100&page=2")
     end
 
     it "does not track review_posted_at when PR number does not match" do
