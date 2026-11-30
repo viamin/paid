@@ -109,5 +109,76 @@
     "verify full-fallback and always-run contracts",
     "trusted full-main baseline",
     "shadow and recovery rollout evidence"
-  ]
+  ],
+  "published_revision_review": {
+    "revision": "77d53a0bf223997f1f0f5a895e8e334b2ec0aceb",
+    "prior_review": "2dbf7895ebd94b7e95ee9587e502c8da7ab6a9a2",
+    "source_input_scope": [
+      "app",
+      "lib",
+      "spec/support",
+      "spec/factories"
+    ],
+    "tracked_files": 3070,
+    "source_input_digest": "c608f08c9500a7c6254d97398684d31e321c9db4021b7d8450a337ad223b1007",
+    "digest_encoding": "sorted tracked path + NUL + lowercase content SHA256 + NUL",
+    "changed_inputs": [
+      {
+        "path": "app/services/automation/providers/github/repository_provider.rb",
+        "sha256": "4a6c210efe60ec141741924431dd50cc96ed46fa29b550f0a47c4fff34441e57",
+        "classification": "Passes already fetched provider CI context to guarded merge check; no file reader."
+      },
+      {
+        "path": "app/services/issues/root_prerequisite_ranking.rb",
+        "sha256": "be64d9ab525976a5f91964808bbd7a00f245fd074538ce7be77eb1c06cd16cd1",
+        "classification": "Changes SQL CTE materialization only; no source reader."
+      },
+      {
+        "path": "app/services/main_ci/execution_scope.rb",
+        "sha256": "fe3445137fdac97ea3d4d8db68a3b1115bfa37e2d65437f886e3144aaa482fad",
+        "classification": "Accepts optional provider context while retaining context and proof validation; no file reader."
+      },
+      {
+        "path": "app/services/main_ci/merge_gate.rb",
+        "sha256": "a0d63a7818902f284c16241bc29040f4a2b453ada7c291ea05b14d8a5ef929d8",
+        "classification": "Forwards verified provider context; no source reader."
+      },
+      {
+        "path": "app/services/main_ci/reconcile.rb",
+        "sha256": "62d0cfad111ce4d324a92714136314fc9df100a788bb7273ba6f0c8f071030aa",
+        "classification": "Preserves bounded resolved-episode history; Ruby constant and runtime hashes, no file reader."
+      }
+    ],
+    "support_or_factory_changes": false,
+    "focused_validation": {
+      "date": "2026-11-30",
+      "environment": "isolated development container, Ruby 3.4.13, frozen locked dependencies; temporal group excluded, no database/install/compile",
+      "spec_files": [
+        "spec/paid/rspec_impact/policy_spec.rb",
+        "spec/paid/rspec_impact_spec.rb",
+        "spec/paid/rspec_impact_collection_spec.rb"
+      ],
+      "seed": 40147,
+      "summary": {
+        "duration": 49.077037798,
+        "example_count": 11,
+        "failure_count": 0,
+        "pending_count": 0,
+        "errors_outside_of_examples_count": 0
+      },
+      "engine_exit_code": 0,
+      "container_stopped": true,
+      "oom_killed": false,
+      "report_sha256": "327ca4e053aab227e84a149ef43777b9e3dc5c82ec0d43353f672d3c7c4dfc01",
+      "boundaries": [
+        "five real fixture reporter shards and injected context dependency",
+        "source-inspection failure retained by effective always-run proposal",
+        "kill switch",
+        "unsupported-input full fallback",
+        "trusted full-main and attempt requirements",
+        "missing failure evidence remains unknown"
+      ]
+    },
+    "audit_flag_enabled": false
+  }
 }

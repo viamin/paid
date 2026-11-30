@@ -19,10 +19,21 @@ module Paid
       "#{readiness_file}.admission.request"
     end
 
+    def gate_identity(readiness_file)
+      path = File.join(File.realpath(File.dirname(File.expand_path(readiness_file))), File.basename(readiness_file))
+      File.open(lock_path(path), File::RDWR | File::CREAT | File::NOFOLLOW | File::NONBLOCK, 0o600) do |file|
+        info = file.stat
+        unless info.file? && info.uid == Process.uid && (info.mode & 0o077).zero?
+          raise ArgumentError, "unsafe admission gate"
+        end
+        { "readiness_file" => path, "device" => info.dev, "inode" => info.ino }.freeze
+      end
+    end
+
     # Capture once at worker boot, before readiness is published. A later
     # checkout or changing environment cannot rewrite this process identity.
     # @spec TEMPORAL-ORCHESTRATION-021
-    def boot_identity(workspace:, revision:, profiles:)
+    def boot_identity(workspace:, revision:, profiles:, slot_pool_directory: nil, deployment_revision: nil, service_identity: nil, readiness_file: nil, slot_pool_identity: nil)
       raise ArgumentError, "unknown boot revision" unless revision.to_s.match?(/\A[0-9a-f]{40}\z/)
       raise ArgumentError, "unknown worker roles" unless ROLE_SETS.include?(profiles.keys.sort)
 
@@ -34,7 +45,7 @@ module Paid
         end.freeze
       end.freeze
 
-      {
+      identity = {
         "protocol" => PROTOCOL,
         "scope" => SCOPE,
         "boot_id" => SecureRandom.uuid.freeze,
@@ -43,7 +54,16 @@ module Paid
         "workspace" => File.realpath(workspace).freeze,
         "revision" => revision.dup.freeze,
         "profiles" => normalized_profiles
-      }.freeze
+      }
+      if slot_pool_directory
+        raise ArgumentError, "shared pool and gate identities required" unless slot_pool_identity && readiness_file
+
+        identity["slot_pool"] = slot_pool_identity
+        identity["admission_gate"] = gate_identity(readiness_file)
+        identity["deployment_revision"] = deployment_revision
+        identity["service_identity"] = service_identity
+      end
+      identity.freeze
     end
 
     def process_start_ticks

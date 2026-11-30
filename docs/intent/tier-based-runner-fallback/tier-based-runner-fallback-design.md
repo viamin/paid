@@ -40,7 +40,8 @@ provider quota as exhausted. If the last candidate is busy, the existing run
 waits 30 seconds through the established recoverable unavailable-run path.
 Execution timeouts keep their existing precedence. A later substantive runner
 failure keeps its normal failure outcome. No workflow commands or retry limits
-change; recovery still rechecks normal admission.
+change; recovery still rechecks normal admission. Cancellation or a guardrail
+pause observed after contention stops fallback before another runner executes.
 
 `Activities::RunAgentActivity` filters candidate runners by tier support,
 resolves the concrete model for each attempt via `Runners::ResolveTierModel`,

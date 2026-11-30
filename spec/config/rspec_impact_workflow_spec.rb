@@ -61,6 +61,16 @@ RSpec.describe RspecImpactWorkflow do
     expect(upload.dig("with", "retention-days")).to eq(7)
   end
 
+  # @spec TEST-SUITE-032
+  it "keeps artifact evaluation independent of native worker installation" do
+    environment = publisher.fetch("jobs").fetch("publish").fetch("env", {})
+
+    expect(environment).to include("BUNDLE_FROZEN" => "true", "BUNDLE_WITHOUT" => "temporal")
+    %w[test-shards shard-recovery].each do |name|
+      expect(ci.dig("jobs", name, "env", "BUNDLE_WITHOUT").to_s.split).not_to include("temporal")
+    end
+  end
+
   # @spec TEST-SUITE-038
   it "requires opt-in and honors the kill switch for manual and automatic baseline publication" do
     condition = publisher.fetch("jobs").fetch("publish").fetch("if")

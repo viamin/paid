@@ -1672,7 +1672,8 @@ module Projects
       audit_event("agent_run.created", metadata: { agent_run_id: agent_run.id, project_name: @project.name, goal: goal })
 
       capacity_user = settings_owner || current_user
-      admission = Capacity::RunAdmission.call(user: capacity_user, project: @project, goal: goal)
+      admission = Capacity::RunAdmission.call(user: capacity_user, project: @project, goal: goal,
+        agent_run: agent_run, selected_host: agent_run.container_host)
       notice = if admission[:allowed] && AgentRun.queued.count <= 1
         "Agent run created and will start momentarily."
       else

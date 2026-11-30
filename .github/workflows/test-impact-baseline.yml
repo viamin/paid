@@ -26,6 +26,9 @@ jobs:
               && (vars.PAID_TIA_SHADOW_ENABLED == 'true'
                   || (vars.PAID_TIA_BOOTSTRAP_SHA != ''
                       && vars.PAID_TIA_BOOTSTRAP_SHA == github.event.workflow_run.head_sha))))
+    env:
+      BUNDLE_FROZEN: "true"
+      BUNDLE_WITHOUT: temporal
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
