@@ -84,15 +84,18 @@ RSpec.describe Paid::RspecImpact, :no_db do
     output.lines.map(&:chomp)
   end
 
-  # @spec TEST-SUITE-048
+  # @spec TEST-SUITE-048 TEST-SUITE-049
   it "exports a full fallback and the exact plan digest when prediction is unavailable" do
     destination = File.join(root, "tmp/unavailable-plan.json")
     output_path = File.join(root, "tmp/outputs")
-    env = { "GITHUB_REPOSITORY" => nil, "GH_TOKEN" => nil, "GITHUB_OUTPUT" => output_path }
+    env = { "GITHUB_REPOSITORY" => nil, "GH_TOKEN" => nil, "GITHUB_OUTPUT" => output_path,
+      "GITHUB_EVENT_NAME" => "push", "GITHUB_REF" => "refs/heads/main", "GITHUB_SHA" => context.fetch("candidate_sha"),
+      "PAID_TIA_BOOTSTRAP_SHA" => context.fetch("candidate_sha"), "PAID_TIA_SHADOW_ENABLED" => nil,
+      "PAID_TIA_DISABLED" => nil, "RSPEC_IMPACT_DISABLED" => nil }
     _output, error, status = Open3.capture3(env, RbConfig.ruby, File.join(root, "bin/rspec-impact"), "plan", destination, chdir: root)
     expect(status.success?).to be(true), error
     expect(File.read(output_path).lines.map(&:chomp)).to include("impact_scope=full",
-      "plan_sha256=#{Digest::SHA256.file(destination).hexdigest}")
+      "plan_sha256=#{Digest::SHA256.file(destination).hexdigest}", "collection_enabled=true", "impact_disabled=0")
   end
 
   # @spec TEST-SUITE-047

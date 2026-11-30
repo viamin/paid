@@ -108,5 +108,7 @@ if command == "plan" && ENV["GITHUB_OUTPUT"]
   File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |file|
     file.puts("impact_scope=#{scope}")
     file.puts("plan_sha256=#{Digest::SHA256.file(destination).hexdigest}")
+    file.puts("collection_enabled=#{Paid::RspecImpact.collection_enabled?}")
+    file.puts("impact_disabled=#{Paid::RspecImpact.disabled? ? '1' : '0'}")
   end
 end

@@ -6,6 +6,16 @@ module Paid
   module RspecImpact
     module_function
 
+    # @spec TEST-SUITE-042 TEST-SUITE-049
+    def collection_enabled?(env = ENV)
+      return false if env["PAID_TIA_DISABLED"] == "true" || env["RSPEC_IMPACT_DISABLED"] == "1"
+      return false unless env["GITHUB_EVENT_NAME"] == "push" && env["GITHUB_REF"] == "refs/heads/main"
+      return true if env["PAID_TIA_SHADOW_ENABLED"] == "true"
+
+      sha = env["GITHUB_SHA"]
+      sha.is_a?(String) && sha.match?(/\A[0-9a-f]{40}\z/) && env["PAID_TIA_BOOTSTRAP_SHA"] == sha
+    end
+
     def ci_context(env = ENV, root: nil)
       context = { "event_name" => env["GITHUB_EVENT_NAME"], "candidate_sha" => env["GITHUB_SHA"],
         "pr_head_sha" => env["PR_HEAD_SHA"], "base_sha" => env["PR_BASE_SHA"], "base_ref" => env["PR_BASE_REF"],

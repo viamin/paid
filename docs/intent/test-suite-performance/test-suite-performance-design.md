@@ -402,8 +402,10 @@ The shadow report states an explicit decision and its supporting revisions,
 observations, gaps and rollback path. Enabling selective execution belongs to
 issue #5474 and requires this evidence plus #5473's enabled/rehearsed recovery path.
 Until then, full tests and full coverage remain required on every normal PR.
-Automatic collection and all baseline-workflow invocations, including manual
-dispatch, remain disabled unless the repository variable `PAID_TIA_SHADOW_ENABLED` is explicitly `true`. Keep it disabled until
+Automatic shadow collection and manual baseline rehearsals remain disabled
+unless `PAID_TIA_SHADOW_ENABLED` is explicitly `true`. The exact-main bootstrap
+below permits only its named full push and trusted baseline publication.
+Keep automatic shadow disabled until
 issue #5472 retains the paired full-run acceptance, coverage and cost evidence.
 An owner kill switch disables prediction/collection without changing those
 requirements. Draft/ready CI policy, human holds, review requirements, merge
@@ -424,6 +426,17 @@ run and attempt, tested merge commit, PR head and base, policy and baseline.
 Read the tested base from the checked-out merge commit's first parent. PR event
 and API base SHAs can be historical; they do not establish the current branch
 tip. Keep target-branch identity and current default-branch tip checks.
+
+Before automatic shadow activation, `PAID_TIA_BOOTSTRAP_SHA` may opt one exact
+main push revision into full collection. This breaks the map-bootstrap cycle
+without enabling automatic collection for subsequent revisions. The existing
+preflight supplies one collection decision to normal and recovered shards;
+both kill switches take precedence. PRs, other branches and manual rehearsals
+cannot use the bootstrap. The baseline publisher accepts only the matching
+trusted main-push producer and retains all complete-green, current-main and
+recipe checks. Clear the SHA after retaining the verified baseline receipt.
+This opt-in grants no selective-execution or merge authority.
+
 Revalidate PR and default-branch identity in the final gate. A compatible older
 verified baseline remains eligible: include every intervening main change in
 the cumulative delta. This does not establish that the current tip is healthy;

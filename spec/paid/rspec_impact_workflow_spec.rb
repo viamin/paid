@@ -47,6 +47,29 @@ RSpec.describe Paid::RspecImpact, :no_db do
     expect(plan.fetch("env").fetch("RSPEC_IMPACT_FORCE_FULL")).to include("startsWith(github.event.pull_request.head.ref, 'paid/main-ci-recovery-')")
   end
 
+  # @spec TEST-SUITE-049
+  it "shares one preflight collection decision across normal and recovered shards" do
+    outputs = jobs.fetch("mcp-write-tool-inventory").fetch("outputs")
+    expect(outputs).to include("collection_enabled" => "${{ steps.impact_plan.outputs.collection_enabled }}",
+      "impact_disabled" => "${{ steps.impact_plan.outputs.impact_disabled }}")
+    %w[test-shards shard-recovery].each do |name|
+      expect(jobs.fetch(name).fetch("env")).to include(
+        "RSPEC_IMPACT_COLLECT" => "${{ needs.mcp-write-tool-inventory.outputs.collection_enabled }}",
+        "RSPEC_IMPACT_DISABLED" => "${{ needs.mcp-write-tool-inventory.outputs.impact_disabled }}")
+    end
+  end
+
+  # @spec TEST-SUITE-049
+  it "keeps bootstrap publication restricted to the matching trusted main-push producer" do
+    publisher = Psych.safe_load_file(File.expand_path("../../.github/workflows/test-impact-baseline.yml", __dir__), aliases: true)
+    condition = publisher.fetch("jobs").fetch("publish").fetch("if")
+    expect(condition).to include("github.event_name == 'workflow_dispatch' && vars.PAID_TIA_SHADOW_ENABLED == 'true'",
+      "github.event_name == 'workflow_run'", "github.event.workflow_run.event == 'push'",
+      "github.event.workflow_run.head_repository.full_name == github.repository", "vars.PAID_TIA_DISABLED != 'true'",
+      "vars.PAID_TIA_BOOTSTRAP_SHA == github.event.workflow_run.head_sha")
+    expect(publisher.fetch("on", publisher[true]).fetch("workflow_run").fetch("branches")).to eq([ "main" ])
+  end
+
   # @spec TEST-SUITE-048
   it "requires finalized execution evidence before the stable check can report its scope" do
     job = jobs.fetch("test")

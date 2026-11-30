@@ -83,10 +83,11 @@ operator assertion must describe the actual running revision and its full-green
 acceptance evidence; it does not verify or deploy an executor automatically.
 Existing projects remain disabled and need no configuration migration.
 
-Required paths must identify workflows that execute complete verification for
-both main push runs and recovery PRs. A selected-test workflow is not eligible.
-Issue #5472 must preserve a full-suite recovery route when adding prediction; until
-that protocol exists, do not enable selective tests using this feature alone.
+Required paths must execute complete verification for main pushes and recovery
+PRs. A workflow that also supports selected ordinary PRs remains eligible only
+with the forced-full recovery route and verified full-scope receipts described
+below. Selected evidence cannot establish repaired-main or recovery-PR green.
+Do not enable selective tests using this feature alone.
 Missing state or coverage blocks merges for an enabled project. Reconcile an
 initial full-green baseline before enabling normal automation. After two failed
 repair attempts, retain the technical stop for investigation; no human hold

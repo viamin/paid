@@ -281,6 +281,8 @@ jobs:
     outputs:
       impact_scope: ${{ steps.impact_plan.outputs.impact_scope }}
       plan_sha256: ${{ steps.impact_plan.outputs.plan_sha256 }}
+      collection_enabled: ${{ steps.impact_plan.outputs.collection_enabled }}
+      impact_disabled: ${{ steps.impact_plan.outputs.impact_disabled }}
     name: MCP write-tool inventory
     if: >-
       (
@@ -385,7 +387,10 @@ jobs:
         env:
           RSPEC_IMPACT_FORCE_FULL: ${{ startsWith(github.event.pull_request.head.ref, 'paid/main-ci-recovery-') && 'true' || 'false' }}
           GH_TOKEN: ${{ github.token }}
-          RSPEC_IMPACT_DISABLED: ${{ (vars.PAID_TIA_SHADOW_ENABLED != 'true' || vars.PAID_TIA_DISABLED == 'true') && '1' || '0' }}
+          PAID_TIA_SHADOW_ENABLED: ${{ vars.PAID_TIA_SHADOW_ENABLED }}
+          PAID_TIA_BOOTSTRAP_SHA: ${{ vars.PAID_TIA_BOOTSTRAP_SHA }}
+          PAID_TIA_DISABLED: ${{ vars.PAID_TIA_DISABLED }}
+          RSPEC_IMPACT_DISABLED: ${{ (vars.PAID_TIA_DISABLED == 'true' || (vars.PAID_TIA_SHADOW_ENABLED != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PAID_TIA_BOOTSTRAP_SHA == github.sha))) && '1' || '0' }}
           DEPENDENCY_SETUP_MAX_ATTEMPTS: "1"
           DEPENDENCY_SETUP_TIMEOUT: "90s"
         run: |
@@ -455,8 +460,8 @@ jobs:
       RSPEC_IMPACT_RECORD_EXECUTION: "true"
       RSPEC_IMPACT_PLAN: tmp/impact-plan/rspec-impact-plan.json
       RSPEC_IMPACT_PLAN_SHA256: ${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}
-      RSPEC_IMPACT_COLLECT: ${{ vars.PAID_TIA_SHADOW_ENABLED == 'true' && vars.PAID_TIA_DISABLED != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || 'false' }}
-      RSPEC_IMPACT_DISABLED: ${{ (vars.PAID_TIA_SHADOW_ENABLED != 'true' || vars.PAID_TIA_DISABLED == 'true') && '1' || '0' }}
+      RSPEC_IMPACT_COLLECT: ${{ needs.mcp-write-tool-inventory.outputs.collection_enabled }}
+      RSPEC_IMPACT_DISABLED: ${{ needs.mcp-write-tool-inventory.outputs.impact_disabled }}
       RAILS_ENV: test
       SECRET_KEY_BASE: test-secret-key-base
       RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
@@ -876,8 +881,8 @@ jobs:
       RSPEC_IMPACT_RECORD_EXECUTION: "true"
       RSPEC_IMPACT_PLAN: tmp/impact-plan/rspec-impact-plan.json
       RSPEC_IMPACT_PLAN_SHA256: ${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}
-      RSPEC_IMPACT_COLLECT: ${{ vars.PAID_TIA_SHADOW_ENABLED == 'true' && vars.PAID_TIA_DISABLED != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || 'false' }}
-      RSPEC_IMPACT_DISABLED: ${{ (vars.PAID_TIA_SHADOW_ENABLED != 'true' || vars.PAID_TIA_DISABLED == 'true') && '1' || '0' }}
+      RSPEC_IMPACT_COLLECT: ${{ needs.mcp-write-tool-inventory.outputs.collection_enabled }}
+      RSPEC_IMPACT_DISABLED: ${{ needs.mcp-write-tool-inventory.outputs.impact_disabled }}
       RAILS_ENV: test
       SECRET_KEY_BASE: test-secret-key-base
       RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}

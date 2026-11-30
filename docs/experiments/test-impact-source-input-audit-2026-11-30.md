@@ -53,3 +53,23 @@ When adding a source reader, review the actual input and execution process.
 Keep contracts outside the parent trace always-run; retain full fallback when
 the dependency cannot be represented. Incidental constants in a reader do not
 replace this review.
+
+## Integrated-source review
+
+The [integration receipt](test-impact-source-input-audit-integration-2026-11-30.json)
+binds the review delta from `88dd35c1` through the current-main integration
+`2dbf7895e`, including the prerequisite-query repair. Repeating both Prism
+inventories found 236 spec candidates and 199 production candidates. All eight
+changed spec candidates and eight changed production candidates were reviewed.
+
+New reads are request bodies, ActiveRecord relations, runtime caches or traced
+projection/CI metadata methods. The new SQL `exec` calls use private PG sessions;
+they do not execute source or subprocesses. Source-copying and child-process
+contracts remain in the always-run Paid/configuration groups. No additional
+opaque Paid Ruby input was identified. Support helpers and factories are
+included in the receipt's content digest.
+
+The receipt records classifications and the source-input digest, not rollout
+acceptance. The audit flag remains false pending final recipe binding and the
+conservative fallback/always-run verification; trusted maps, shadow measurements
+and recovery acceptance remain separate requirements.
