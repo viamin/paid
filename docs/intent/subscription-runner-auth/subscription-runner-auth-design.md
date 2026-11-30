@@ -24,6 +24,10 @@ The provider-neutral contract lives in `Runners::SubscriptionAuthProviders` and
 credentials, describe how each provider materializes runtime auth, and expose
 whether that managed materialization is remote-safe.
 
+Claude native expiry values use Unix milliseconds. A shared credential parser
+normalizes those values, Unix seconds, and ISO dates for managed classification,
+host refresh scheduling, and auth health. Malformed expiry remains unknown.
+
 Claude remains remote-safe through managed env/native-file materialization with
 server-side refresh semantics. Codex materializes a managed `auth.json`, uses a
 lease-through-run refresh/harvest lifecycle, and intentionally remains
@@ -39,9 +43,39 @@ parks the existing run for bounded recovery without executing unlocked.
 After execution starts, harvest is attempted before lease release even when
 execution raises. A failed execution can still produce a credential rotation.
 
+Provisioning initializes the private Claude config tmpfs for the non-root agent.
+Native credential writes use private file permissions and must succeed before
+materialization success is recorded; a failed or indeterminate write stops
+provisioning without exposing credential content.
+
 Provisioning records managed-versus-host-forwarded auth telemetry and preserves
 the legacy host-path fallback when managed rollout is disabled or when no
 managed credential exists.
+
+Claude browser login runs in a fresh isolated container, using an upgraded
+Docker exec connection with a pseudo-terminal for browser-code input. A finite
+session deadline bounds the stream; process exit releases the input-copy thread
+before final status and credential capture. Host login state is not required.
+OAuth URL capture waits for a delimiter across stream chunks and removes terminal
+formatting before persisting query values. A terminal control sequence is also
+a URL boundary; a newline is not required. The login page offers a sign-in link
+with opener/referrer protection and a copy control with accessible feedback.
+Login I/O and timers run outside Rails execution and database leases. Short
+callbacks re-enter the executor and tenant context and reload the session record.
+Blocking code-queue reads use their own Redis connection so they cannot delay
+heartbeats or submissions. Worker failure marks the session failed and cleans up
+the native process instead of leaving the session running. Capture requires a
+nonempty native access token with a known future expiry. The session row lock
+protects the final deadline/state check; canonical credential persistence and
+session completion share one database transaction. Docker security
+options are applied through HostConfig. Root setup retains CHOWN to initialize
+the private tmpfs; the non-root CLI has no effective capabilities.
+
+The start form uses Turbo’s submission state for an immediate busy label and
+status indicator, with controls restored after the request ends. After code
+submission, an automatically refreshed confirmation screen replaces the form.
+Only starting and authorizing states refresh. Completed sessions redirect to a
+safe return path or credential management; failed sessions retain their error.
 
 The runner login UI is now registry-driven. A single Connect Runner surface
 enumerates only the registered flows, then delegates to the existing Claude

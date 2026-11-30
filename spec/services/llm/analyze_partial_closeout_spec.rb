@@ -356,6 +356,17 @@ RSpec.describe Llm::AnalyzePartialCloseout do
         end
     end
 
+    # @spec LLM-ROUTING-005 PARTIAL-CLOSEOUT-030
+    it "reports a billing transport mismatch as configuration without requesting a credential reconnect" do
+      allow(provider).to receive(:send_message).and_raise(AgentHarness::AuthMismatchError.new("HTTP cannot use subscription", provider: :claude))
+
+      expect { described_class.call(agent_run: agent_run) }
+        .to raise_error(described_class::AssessmentFailure) do |error|
+          expect(error.diagnostic).to include(category: "configuration_error")
+          expect(error.message).not_to match(/Reconnect/i)
+        end
+    end
+
     # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059
     it "converts skipped-only configuration exhaustion into a safe assessment failure" do
       allow(Runners::ManagedCredentialLifecycle).to receive(:credential_for).and_return(nil)
@@ -381,7 +392,7 @@ RSpec.describe Llm::AnalyzePartialCloseout do
       )
       expect(provider).to have_received(:send_message).with(
         prompt: a_string_including("Return only a JSON object"), timeout: described_class::TIMEOUT,
-        mode: :text, tools: :none, dangerous_mode: false, mcp_servers: [],
+        mode: :text, text_transport: :cli, tools: :none, dangerous_mode: false, mcp_servers: [],
         provider_runtime: an_object_having_attributes(model: "runner-mid")
       )
     end

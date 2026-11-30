@@ -18,7 +18,10 @@
 - [x] **LLM-ROUTING-005** — Standalone text calls SHALL execute through a
   disposable restricted container with no repository or Rails-workspace mount,
   using the selected runner, model, authentication mode, and harness provider;
-  a subscription SHALL NOT silently switch to API billing.
+  a subscription SHALL explicitly select the harness CLI text transport rather
+  than the provider's API-key-only HTTP text path, and SHALL NOT silently switch
+  to API billing. A billing transport mismatch SHALL report configuration failure
+  rather than instructing the user to reconnect a working credential.
 - [x] **LLM-ROUTING-006** — A standalone isolated text request SHALL bound
   prompt and output size, deadline, cancellation, and egress. Its container SHALL
   have a 1 GiB memory limit with no additional swap allowance while preserving
