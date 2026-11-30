@@ -11,6 +11,8 @@
   metrics, and cleanup SHALL identify the actual runtime. Service declarations
   and environment keys SHALL preserve the configured name. Concurrent requests
   SHALL reuse one runtime per source and host within the same account.
+  Runtime names SHALL be opaque internal identifiers so an unrelated configured
+  service name does not prevent runtime creation.
   A differing runtime configuration SHALL fail explicitly until drained and
   recreated. Source deletion SHALL be rejected while runtimes reference it.
   Account teardown SHALL remove runtime children before their configured sources.

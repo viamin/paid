@@ -229,6 +229,26 @@ RSpec.describe Containers::ServiceProvisioner do
     end
 
     # @spec CONTAINER-RUNTIME-058
+    it "provisions a runtime when another configured service uses its former display name" do
+      source = create(:service_container, :redis, :running, account: project.account, name: "redis")
+      configured = create(:service_container, :redis, account: project.account, name: "redis [remote]")
+      project.service_containers << source
+      agent_run.update!(container_host: "remote")
+      backend = instance_double(Containers::Backends::RemoteDocker, identifier: "remote")
+      allow(Containers).to receive(:backend_for).with("remote").and_return(backend)
+      allow(provisioner).to receive(:ensure_running!)
+
+      environment = provisioner.provision(agent_run)
+
+      runtime = ServiceContainer.find(agent_run.reload.service_container_ids.sole)
+      expect(runtime).to have_attributes(source_service_container_id: source.id, runtime_host: "remote")
+      expect(runtime.name).not_to eq(configured.name)
+      expect(configured.reload).to have_attributes(name: "redis [remote]", source_service_container_id: nil)
+      expect(environment.fetch("REDIS_URL")).to include(runtime.id.to_s)
+      expect(agent_run.service_declaration_snapshot.fetch("declarations").sole.fetch("name")).to eq("redis")
+    end
+
+    # @spec CONTAINER-RUNTIME-058
     it "reuses the remote runtime identity after its container has stopped" do
       source = create(:service_container, :redis, :running, account: project.account)
       first = provisioner.send(:service_runtimes_for_host, [ source ], "remote").sole
