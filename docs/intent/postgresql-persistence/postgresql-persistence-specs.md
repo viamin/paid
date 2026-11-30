@@ -129,7 +129,7 @@
   *Code:* `RestoreNonrecursiveStrategyTenantPolicies`, strategy reference `fx`
   functions and triggers.
 
-- [x] **POSTGRESQL-PERSISTENCE-014** — When a valid nonunique PostgreSQL
+- [x] **POSTGRESQL-PERSISTENCE-030** — When a valid nonunique PostgreSQL
   btree index has a redundant single-column prefix index, the persistence layer
   SHALL remove the redundant index with a reversible concurrent migration while
   retaining the covering index. Migration coverage SHALL verify removal,

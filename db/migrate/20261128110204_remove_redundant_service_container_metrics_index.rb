@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-class RemoveRedundantServiceContainerMetricsIndex < ActiveRecord::Migration[8.1] # @spec POSTGRESQL-PERSISTENCE-014
+class RemoveRedundantServiceContainerMetricsIndex < ActiveRecord::Migration[8.1] # @spec POSTGRESQL-PERSISTENCE-030
   disable_ddl_transaction!
 
   REDUNDANT_INDEX = "index_service_container_metrics_on_service_container_id"

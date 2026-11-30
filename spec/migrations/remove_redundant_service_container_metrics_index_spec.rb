@@ -24,7 +24,7 @@ RSpec.describe RemoveRedundantServiceContainerMetricsIndex, :aggregate_failures 
     truncate_migration_test_data
   end
 
-  # @spec POSTGRESQL-PERSISTENCE-014
+  # @spec POSTGRESQL-PERSISTENCE-030
   it "removes the redundant index, retains the covering lookup path, and restores it on rollback" do
     seed_metrics
     migration.up
