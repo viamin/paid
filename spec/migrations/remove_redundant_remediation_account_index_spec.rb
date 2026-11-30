@@ -100,6 +100,24 @@ RSpec.describe RemoveRedundantRemediationAccountIndex do # @spec POSTGRESQL-PERS
     expect(indexes).to eq(original)
   end
 
+  it "rejects restoring onto a legacy index recreated with a different contract" do
+    migration.migrate(:up)
+    connection.add_index :remediation_decisions, :account_id, name: legacy, unique: true
+    original = indexes
+
+    expect { migration.migrate(:down) }.to raise_error(ActiveRecord::MigrationError)
+    expect(indexes).to eq(original)
+  end
+
+  it "accepts an idempotent down when the legacy index already matches the original contract" do
+    migration.migrate(:up)
+    connection.add_index :remediation_decisions, :account_id, name: legacy, algorithm: :concurrently
+    original = indexes
+
+    migration.migrate(:down)
+    expect(indexes).to eq(original)
+  end
+
   def indexes
     connection.indexes(:remediation_decisions).to_h do |index|
       [ index.name, [ index.columns, index.unique, index.where, index.valid? ] ]

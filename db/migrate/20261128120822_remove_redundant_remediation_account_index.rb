@@ -12,7 +12,7 @@ class RemoveRedundantRemediationAccountIndex < ActiveRecord::Migration[8.1]
     original = indexes.find { |index| index.name == INDEX_NAME }
     return unless original
 
-    unless original.columns == [ "account_id" ] && !original.unique && original.where.nil?
+    unless account_prefix?(original)
       raise ActiveRecord::MigrationError, "Remediation account index no longer matches the nonunique prefix"
     end
 
@@ -26,7 +26,19 @@ class RemoveRedundantRemediationAccountIndex < ActiveRecord::Migration[8.1]
   end
 
   def down
-    add_index :remediation_decisions, :account_id, name: INDEX_NAME,
-      algorithm: :concurrently, if_not_exists: true
+    existing = connection.indexes(:remediation_decisions).find { |index| index.name == INDEX_NAME }
+    if existing
+      return if account_prefix?(existing)
+
+      raise ActiveRecord::MigrationError, "Remediation account index already exists with an unexpected definition"
+    end
+
+    add_index :remediation_decisions, :account_id, name: INDEX_NAME, algorithm: :concurrently
+  end
+
+  private
+
+  def account_prefix?(index)
+    index.columns == [ "account_id" ] && !index.unique && index.where.nil?
   end
 end
