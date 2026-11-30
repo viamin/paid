@@ -75,6 +75,21 @@ RSpec.describe RemoveRedundantProjectsAccountIdIndex do
     expect(index_usable?(described_class::COVERING_INDEX_NAME)).to be(true)
   end
 
+  it "refuses to remove the redundant index when the covering composite is a partial index" do
+    connection.remove_index :projects, name: described_class::COVERING_INDEX_NAME
+    connection.add_index :projects, [ :account_id, :active ], name: described_class::COVERING_INDEX_NAME,
+      where: "active"
+
+    begin
+      expect { migration.up }.to raise_error(RuntimeError, /#{described_class::COVERING_INDEX_NAME}/)
+    ensure
+      connection.remove_index :projects, name: described_class::COVERING_INDEX_NAME
+      ensure_index!([ :account_id, :active ], described_class::COVERING_INDEX_NAME)
+    end
+
+    expect(index_present?(described_class::UNNEEDED_INDEX_NAME)).to be(true)
+  end
+
   private
 
   def restore_original_indexes!(legacy_existed)
