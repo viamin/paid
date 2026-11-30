@@ -24,6 +24,12 @@ RSpec.describe Paid::RspecImpact, :no_db do
     end
   end
 
+  # @spec MAIN-CI-009 TEST-SUITE-048
+  it "forces recovery branch PRs through full verification" do
+    plan = jobs.fetch("mcp-write-tool-inventory").fetch("steps").find { |step| step["id"] == "impact_plan" }
+    expect(plan.fetch("env").fetch("RSPEC_IMPACT_FORCE_FULL")).to include("startsWith(github.event.pull_request.head.ref, 'paid/main-ci-recovery-')")
+  end
+
   # @spec TEST-SUITE-048
   it "requires finalized execution evidence before the stable check can report its scope" do
     job = jobs.fetch("test")

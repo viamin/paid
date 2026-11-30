@@ -9,7 +9,7 @@ RSpec.describe MainCi::Reconcile do
     "enabled" => true, "required_workflows" => [ path ], "executor_revision" => "e" * 40
   } }) }
   let(:client) { instance_double(GithubClient) }
-  let(:run) { { id: 101, path: path, event: "push", head_branch: "main", head_sha: sha,
+  let(:run) { { id: 101, run_attempt: 1, path: path, event: "push", head_branch: "main", head_sha: sha,
                 status: "completed", conclusion: "failure", html_url: "https://github.com/o/r/actions/runs/101" } }
 
   before do
@@ -20,6 +20,17 @@ RSpec.describe MainCi::Reconcile do
   end
 
   def reconcile = described_class.call(project: project, client: client)
+
+  def stub_full_repair_verification
+    allow(client).to receive(:full_verification_runs).with(project.full_name, sha: "c" * 40, branch: "main", event: "pull_request")
+      .and_return([ run.merge(head_sha: "c" * 40, event: "pull_request", conclusion: "success") ])
+    allow(client).to receive(:pull_request_ci_context).with(project.full_name, 42).and_return(
+      head: "c" * 40, base: sha, base_ref: "main", default_branch: "main", default_sha: sha)
+    allow(client).to receive_messages(file_content: '{"mode":"selective"}', workflow_attempt_jobs: [ {
+      id: 9, run_id: run.fetch(:id), head_sha: "c" * 40, name: "test", status: "completed", conclusion: "success",
+      steps: [ { name: "Verified test scope full base #{sha} integration #{'f' * 40}", status: "completed", conclusion: "success" } ]
+    } ])
+  end
 
   # @spec MAIN-CI-002 MAIN-CI-006
   it "retains one episode across duplicate failures and clears only complete current main success" do
@@ -84,8 +95,7 @@ RSpec.describe MainCi::Reconcile do
     reconcile
     expect(state.reload.repair_run_id).to eq(repair.id)
     repair.update!(status: "completed", pull_request_number: 42, result_commit_sha: "c" * 40)
-    allow(client).to receive(:full_verification_runs).with(project.full_name, sha: "c" * 40, branch: "main", event: "pull_request")
-      .and_return([ run.merge(head_sha: "c" * 40, event: "pull_request", conclusion: "success") ])
+    stub_full_repair_verification
     expect(MainCi::MergeGate.allowed?(project: project, number: 42, head_sha: "c" * 40, client: client)).to be(true)
     allow(client).to receive(:default_branch_head).and_return({ branch: "main", sha: "d" * 40 })
     allow(client).to receive(:full_verification_runs).with(project.full_name, sha: "d" * 40, branch: "main", event: "push")

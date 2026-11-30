@@ -153,6 +153,14 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(Dir[File.join(directory, "published", "*.zip")]).to be_empty
   end
 
+  # @spec TEST-SUITE-047 MAIN-CI-009
+  it "forces full recovery verification before fetching a prediction" do
+    allow(ENV).to receive(:[]).with("RSPEC_IMPACT_FORCE_FULL").and_return("true")
+    result = Paid::RspecImpact::Plan.new(root: root, client: client, candidate: sha).call
+    expect(result).to include("status" => "fallback", "execution_scope" => "full",
+      "reasons" => [ "full_verification_requested" ])
+  end
+
   # @spec TEST-SUITE-034 TEST-SUITE-035 TEST-SUITE-036
   it "selects the cumulative committed change and always-run contracts while keeping full execution required" do
     api = published_client

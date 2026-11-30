@@ -97,3 +97,26 @@ Recent failed push runs are inspected when current verification is incomplete.
 After a verified baseline exists, only failures ahead of that baseline may
 start an episode. Historical failures behind repaired main cannot recreate it.
 No CI runs are cancelled and no runner capacity is added.
+
+## Selective CI evidence
+
+When the current default-branch test-impact policy enables selective mode,
+final merge authorization reads the current PR/default-branch identities and
+current CI attempt's successful `test` job. Its successful verification step
+must name full or selected scope plus the tested base and integration revisions.
+Missing, duplicate or failed scope evidence blocks authorization. When a caller
+omits the provider merge head, resolve fresh PR refs and pin the final merge
+request to that head before authorizing it. Provider merge writes must target
+the configured project repository; case differences do not change that identity. Full fallback
+retains normal merge requirements; selected evidence additionally requires an
+enabled, available recovery executor, healthy fully verified current main, and
+an unchanged tested base/PR head. Recovery's required workflow set must cover
+all workflows required by the protected test-impact policy. Already-merged
+observations retain the same persisted project/repository identity check. Current refs are read without the shared GET
+cache. Policy absence preserves legacy full-verification behavior; unavailable
+or malformed policy does not authorize selective evidence.
+
+Recovery branches created by Dispatch retain the `paid/main-ci-recovery-`
+prefix. CI forces these PRs through full execution before prediction; the
+recorded episode/head and ordinary review gates still govern repair admission.
+This prefix can only request more verification, never bypass it.

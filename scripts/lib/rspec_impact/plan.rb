@@ -16,6 +16,7 @@ module Paid
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         @scope = RspecImpact.inventory(@root, @candidate)
         return fallback("disabled") if RspecImpact.disabled?
+        return fallback("full_verification_requested") if ENV["RSPEC_IMPACT_FORCE_FULL"] == "true"
 
         branch = @client.repository.fetch("default_branch")
         @policy_sha = RspecImpact.revision(@client.head(branch))

@@ -50,15 +50,28 @@ module MainCi
     def allowed?(project:, number:, head_sha:, client:)
       policy = Policy.current(project)
       return false unless policy.valid?
+      scope = ExecutionScope.read(project: project, number: number, head_sha: head_sha, client: client)
+      return false unless scope
+      selected = scope[:scope] == "selected"
+      return false if selected && (!policy.enabled? || !policy.executor_available?)
+      return false if selected && (scope.fetch(:required_workflows) - policy.workflows).any?
       return true unless policy.enabled?
 
       state = MainCiState.uncached { MainCiState.includes(:repair_run).find_by(project: project) }
       return false unless state
       unless state.blocked?
         snapshot = Snapshot.new(project: project, client: client, policy: policy)
-        return snapshot.head[:sha] == state.verified_sha && snapshot.green? &&
+        healthy = snapshot.head[:sha] == state.verified_sha && snapshot.green? &&
           client.default_branch_head(project.full_name) == snapshot.head
+        return false unless healthy
+        return true unless selected
+
+        context = client.pull_request_ci_context(project.full_name, number)
+        return scope[:base_sha] == snapshot.head[:sha] && context[:base] == scope[:base_sha] &&
+          context[:head] == head_sha && context[:base_ref] == snapshot.head[:branch] &&
+          context[:default_branch] == snapshot.head[:branch] && context[:default_sha] == scope[:base_sha]
       end
+      return false if selected
       return false unless repair?(state, number, head_sha)
 
       Snapshot.new(project: project, client: client, event: "pull_request", sha: head_sha, policy: policy).green?

@@ -383,6 +383,7 @@ jobs:
       - name: Plan test impact
         id: impact_plan
         env:
+          RSPEC_IMPACT_FORCE_FULL: ${{ startsWith(github.event.pull_request.head.ref, 'paid/main-ci-recovery-') && 'true' || 'false' }}
           GH_TOKEN: ${{ github.token }}
           RSPEC_IMPACT_DISABLED: ${{ (vars.PAID_TIA_SHADOW_ENABLED != 'true' || vars.PAID_TIA_DISABLED == 'true') && '1' || '0' }}
           DEPENDENCY_SETUP_MAX_ATTEMPTS: "1"
