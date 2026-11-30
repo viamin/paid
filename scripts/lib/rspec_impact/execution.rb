@@ -6,6 +6,27 @@ module Paid
   module RspecImpact
     module_function
 
+    def ci_context(env = ENV)
+      { "event_name" => env["GITHUB_EVENT_NAME"], "candidate_sha" => env["GITHUB_SHA"],
+        "pr_head_sha" => env["PR_HEAD_SHA"], "base_sha" => env["PR_BASE_SHA"], "base_ref" => env["PR_BASE_REF"],
+        "policy_sha" => env["PR_BASE_SHA"], "run_id" => env["GITHUB_RUN_ID"],
+        "attempt" => env["GITHUB_RUN_ATTEMPT"], "pr_number" => env["PR_NUMBER"] }
+    end
+
+    # @spec TEST-SUITE-047
+    def current_candidate?(root:, client:, context:)
+      return false unless execution_context_valid?(context)
+      return false unless git(root, "rev-parse", "HEAD").strip == context["candidate_sha"]
+      return false unless git(root, "show", "-s", "--format=%P", context.fetch("candidate_sha")).split == context.values_at("base_sha", "pr_head_sha")
+
+      branch = client.repository.fetch("default_branch")
+      return false unless context["base_ref"] == branch && client.head(branch) == context["base_sha"]
+
+      pull_request = client.pull_request(context.fetch("pr_number"))
+      pull_request.dig("head", "sha") == context["pr_head_sha"] && pull_request.dig("base", "sha") == context["base_sha"] &&
+        pull_request.dig("base", "ref") == branch
+    end
+
     # Consumes the preflight plan after its artifact digest is verified.
     # @spec TEST-SUITE-047 TEST-SUITE-048
     def execution(root:, count:, index:, plan:, context:)
@@ -29,6 +50,7 @@ module Paid
 
     def execution_context_valid?(context)
       context.is_a?(Hash) && context["event_name"] == "pull_request" &&
+        context["base_ref"].is_a?(String) && !context["base_ref"].empty? &&
         %w[candidate_sha pr_head_sha base_sha policy_sha].all? { |key| context[key].is_a?(String) && context[key].match?(/\A[0-9a-f]{40}\z/) } &&
         context["base_sha"] == context["policy_sha"] &&
         %w[run_id attempt pr_number].all? { |key| context[key].is_a?(String) && context[key].match?(/\A[1-9][0-9]{0,19}\z/) }

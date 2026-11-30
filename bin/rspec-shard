@@ -11,9 +11,7 @@ require_relative "../scripts/lib/rspec_impact/execution"
 root = File.expand_path("..", __dir__)
 count = Integer(ENV.fetch("RSPEC_SHARD_COUNT"))
 index = Integer(ENV.fetch("RSPEC_SHARD_INDEX"))
-context = { "event_name" => ENV["GITHUB_EVENT_NAME"], "candidate_sha" => ENV["GITHUB_SHA"],
-  "pr_head_sha" => ENV["PR_HEAD_SHA"], "base_sha" => ENV["PR_BASE_SHA"], "policy_sha" => ENV["PR_BASE_SHA"],
-  "run_id" => ENV["GITHUB_RUN_ID"], "attempt" => ENV["GITHUB_RUN_ATTEMPT"], "pr_number" => ENV["PR_NUMBER"] }
+context = Paid::RspecImpact.ci_context
 plan = nil
 if ENV["RSPEC_IMPACT_PLAN"] && ENV["PAID_TIA_SELECTIVE_ENABLED"] == "true" && !Paid::RspecImpact.disabled?
   begin

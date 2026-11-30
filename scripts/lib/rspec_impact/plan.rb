@@ -2,6 +2,7 @@
 
 require_relative "baseline"
 require_relative "ruby_inputs"
+require_relative "execution"
 
 module Paid
   module RspecImpact
@@ -42,7 +43,7 @@ module Paid
 
           if @policy.selective?
             return fallback("selective_disabled", @raw) unless ENV["PAID_TIA_SELECTIVE_ENABLED"] == "true"
-            return fallback("candidate_context_mismatch", @raw) unless selective_context?(branch)
+            return fallback("candidate_context_mismatch", @raw) unless selective_context?
           end
 
           @raw.merge("spec_files" => (prediction.fetch(:spec_files) + @policy.always_run(@scope)).uniq.sort,
@@ -69,17 +70,9 @@ module Paid
 
       private
 
-      def selective_context?(branch)
-        return false unless @context["event_name"] == "pull_request"
-        return false unless %w[pr_number run_id attempt].all? { |key| @context[key].is_a?(String) && @context[key].match?(/\A[1-9][0-9]{0,19}\z/) }
-        return false unless @context["base_sha"] == @policy_sha && @baseline_sha == @policy_sha && @client.head(branch) == @policy_sha
-
-        head = @context["pr_head_sha"]
-        return false unless head.is_a?(String) && head.match?(/\A[0-9a-f]{40}\z/)
-        return false unless RspecImpact.git(@root, "show", "-s", "--format=%P", @candidate).split == [ @policy_sha, head ]
-
-        pull_request = @client.pull_request(@context.fetch("pr_number"))
-        pull_request.dig("head", "sha") == head && pull_request.dig("base", "sha") == @policy_sha
+      def selective_context?
+        @context["base_sha"] == @policy_sha && RspecImpact.current_candidate?(root: @root, client: @client,
+          context: @context.merge("candidate_sha" => @candidate, "policy_sha" => @policy_sha))
       end
 
       def fallback(reason, raw = @raw)

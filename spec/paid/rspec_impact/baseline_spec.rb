@@ -181,8 +181,16 @@ RSpec.describe Paid::RspecImpact::Baseline do
       allow(ENV).to receive(:[]).with("PAID_TIA_SELECTIVE_ENABLED").and_return("true")
     end
 
-    def selective_candidate
+    def selective_candidate(advance_main: false)
       api = published_client
+      base = sha
+      if advance_main
+        write("app/a.rb", "# advanced main\n")
+        git("add", "--", "app/a.rb")
+        git("commit", "-qm", "advance main")
+        base = git("rev-parse", "HEAD")
+        api.define_singleton_method(:head) { |_branch| base }
+      end
       git("checkout", "-qb", "candidate")
       write("app/a.rb", "# changed source\n")
       git("add", "--", "app/a.rb")
@@ -190,9 +198,8 @@ RSpec.describe Paid::RspecImpact::Baseline do
       head = git("rev-parse", "HEAD")
       git("checkout", "-q", "main")
       git("merge", "--no-ff", "-qm", "tested integration", "candidate")
-      base = sha
-      api.define_singleton_method(:pull_request) { |_number| { "head" => { "sha" => head }, "base" => { "sha" => base } } }
-      context = { "event_name" => "pull_request", "pr_number" => "1", "pr_head_sha" => head, "base_sha" => base,
+      api.define_singleton_method(:pull_request) { |_number| { "head" => { "sha" => head }, "base" => { "sha" => base, "ref" => "main" } } }
+      context = { "event_name" => "pull_request", "pr_number" => "1", "pr_head_sha" => head, "base_sha" => base, "base_ref" => "main",
         "run_id" => "51", "attempt" => "1" }
       [ api, context ]
     end
@@ -207,6 +214,16 @@ RSpec.describe Paid::RspecImpact::Baseline do
     end
 
     # @spec TEST-SUITE-047
+    it "selects the cumulative delta when main advances beyond the compatible verified baseline" do
+      api, context = selective_candidate(advance_main: true)
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
+
+      expect(plan).to include("status" => "selected", "baseline_sha" => sha, "full_verification_required" => false)
+      expect(plan.fetch("context").fetch("base_sha")).not_to eq(sha)
+      expect(plan.fetch("spec_files")).to eq(%w[spec/a_spec.rb spec/config/structure_spec.rb])
+    end
+
+    # @spec TEST-SUITE-047
     it "retains full execution when the PR base changes after planning inputs were captured" do
       api, context = selective_candidate
       api.define_singleton_method(:pull_request) do |_number|
@@ -215,6 +232,18 @@ RSpec.describe Paid::RspecImpact::Baseline do
       plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
 
       expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "full_verification_required" => true)
+      expect(plan.fetch("reasons")).to include("candidate_context_mismatch")
+    end
+
+    # @spec TEST-SUITE-047
+    it "retains full execution when a PR is retargeted away from the default branch at the same SHA" do
+      api, context = selective_candidate
+      api.define_singleton_method(:pull_request) do |_number|
+        { "head" => { "sha" => context.fetch("pr_head_sha") }, "base" => { "sha" => context.fetch("base_sha"), "ref" => "release" } }
+      end
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
+
+      expect(plan).to include("status" => "fallback", "full_verification_required" => true)
       expect(plan.fetch("reasons")).to include("candidate_context_mismatch")
     end
 

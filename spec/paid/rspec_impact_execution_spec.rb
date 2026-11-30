@@ -10,7 +10,7 @@ RSpec.describe Paid::RspecImpact, :no_db do
   let(:scope) { %w[spec/a_spec.rb spec/b_spec.rb spec/c_spec.rb] }
   let(:context) do
     { "event_name" => "pull_request", "candidate_sha" => "a" * 40, "pr_head_sha" => "b" * 40, "base_sha" => "c" * 40,
-      "policy_sha" => "c" * 40, "run_id" => "51", "attempt" => "1", "pr_number" => "2" }
+      "policy_sha" => "c" * 40, "base_ref" => "main", "run_id" => "51", "attempt" => "1", "pr_number" => "2" }
   end
   let(:plan) do
     { "status" => "selected", "execution_scope" => "selected", "full_verification_required" => false,

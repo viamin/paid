@@ -421,9 +421,12 @@ gate; selected PR evidence cannot publish a baseline.
 Compute one immutable plan in the existing MCP inventory preflight and share it
 with all five normal shards and dropped-shard recovery. Bind it to the workflow
 run and attempt, tested merge commit, PR head and base, policy and baseline.
-Revalidate PR and default-branch identity in the final gate. Advancing or
-unverified main, mismatched inputs and unavailable proof require full fallback
-before execution, or fail the final gate if already selected.
+Revalidate PR and default-branch identity in the final gate. A compatible older
+verified baseline remains eligible: include every intervening main change in
+the cumulative delta. This does not establish that the current tip is healthy;
+the merge gate still requires current verified main. Changed integration inputs,
+an unverified baseline or unavailable proof require full fallback before
+execution, or fail the final gate if already selected.
 
 The shard runner intersects the authorized file selection with its normal
 partition without truncation. A valid empty partition records an explicit
