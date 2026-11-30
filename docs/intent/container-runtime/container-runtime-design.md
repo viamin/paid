@@ -30,6 +30,17 @@ matches the implementation rather than the older worktree-first design text.
 
 ## Runtime Contract
 
+### Bounded Docker requests
+
+Local and remote Docker calls with a remaining budget use it for Excon's total
+request timeout and connect, read and write limits, with retries disabled.
+Excon otherwise retains separate 60-second phase defaults, which can reject a
+longer admitted request before its total deadline. Scoped options preserve TLS
+and connection settings; temporary container connections are restored even when
+the request fails. Calls without a budget retain their original options. The
+caller still owns its monotonic operation deadline; transport configuration
+does not renew an execution allowance or a spent preparation attempt.
+
 ### Isolation and workspace provisioning
 
 Docker isolation settings belong in `HostConfig`: a read-only root filesystem,
