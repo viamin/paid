@@ -100,7 +100,7 @@ module Automation
             raise PROVIDER_ERROR, "Unsupported merge method: #{method.inspect}"
           end
 
-          # @spec STAGED-CI-003
+          # @spec STAGED-CI-003 MAIN-CI-005
           if Ci::StagePolicy.for_merge(project).active?
             pr = with_errors { client.pull_request(repo, number) }
             unless (expected_head_sha.nil? || pr.head.sha == expected_head_sha) &&
@@ -108,6 +108,9 @@ module Automation
               raise PROVIDER_ERROR, "Ready CI validation has not succeeded for the current PR head"
             end
             expected_head_sha ||= pr.head.sha
+          end
+          unless MainCi::MergeGate.allowed?(project: project, number: number, head_sha: expected_head_sha, client: client)
+            raise PROVIDER_ERROR, "Required main CI recovery blocks this merge"
           end
 
           options = { merge_method: method.to_s, commit_title:, commit_message: }
