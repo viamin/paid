@@ -313,6 +313,10 @@ change invalidates its recipe. A PR-supplied workflow list is never authority.
 The recovery state remains responsible for its verified revision, failure
 sequence and merge blocker; a published map cannot clear that blocker.
 
+The artifact-only publisher excludes native Temporal dependencies from its
+frozen bundle setup. It evaluates JSON proof without a worker SDK; producer
+workflows retain their required full application and native verification.
+
 Consumers discover baselines by the reviewed publisher workflow identity and
 successful default-branch run provenance, then verify artifact IDs and digests.
 Revalidate the producing workflows' latest attempts and terminal results before
