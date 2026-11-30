@@ -17,6 +17,10 @@ RSpec.describe CloseoutVerificationJob do
   end
 
   before do
+    allow(Capacity::RunAdmission).to receive(:call).and_return(allowed: true)
+    allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(
+      TechnicalPrerequisites::CapabilityInspection::Result.new(host: "local", compatible_hosts: [ "local" ],
+        failures: {}, requirements_error: nil, tool_sidecars_enabled: false, setup_action: nil))
     FeatureFlags.enable!(:automation_phases, project:)
     project.update!(automation_phase_settings: { "phases" => { "release_deployment" => true } })
     StagedCloseoutAdoption::Enroll.call(project:, actor: maintainer, enabled: true)

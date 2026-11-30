@@ -48,6 +48,8 @@ module Inbox
       end
       action = if issue.paused?
         "Unpause the source issue to allow verification to start or resume."
+      elsif current_runs.any? { |run| run.status == "queued" && run.external_metadata.dig("closeout_capacity", "reason").present? }
+        "Wait for execution capacity; the next scheduled sweep will recheck this queued attempt."
       elsif state.in?(%w[current waiting])
         "Wait for the current verification run to finish."
       elsif ready?
@@ -86,6 +88,7 @@ module Inbox
         environment: mapping.environment_class.presence || "isolated checkout", outcome: record&.fetch("outcome", nil),
         attempt: retry_state.attempts, maximum_attempts: retry_state.max_attempts,
         retry_reason: retry_state.reason, retry_eligible_after: retry_state.eligible_after&.utc&.iso8601,
+        capacity_reason: run&.external_metadata&.dig("closeout_capacity", "reason")&.to_s&.truncate(150),
         observed_values: observed_values(record),
         completed_at: record&.fetch("completed_at", nil), expires_at: record&.fetch("expires_at", nil) }.compact
     end
