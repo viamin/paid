@@ -5,6 +5,7 @@ require "json"
 require "open3"
 require "time"
 require "tmpdir"
+require "tempfile"
 
 module Paid
   # File-based readiness signaling for background worker processes.
@@ -217,11 +218,11 @@ module Paid
     end
 
     def write_payload(path, payload)
-      temporary_path = "#{path}.#{Process.pid}.tmp"
-      File.write(temporary_path, payload)
-      File.rename(temporary_path, path)
-    ensure
-      File.delete(temporary_path) if defined?(temporary_path) && File.exist?(temporary_path)
+      Tempfile.create([ ".paid-worker-ready-", ".tmp" ], File.dirname(path)) do |file|
+        file.write(payload)
+        file.close
+        File.rename(file.path, path)
+      end
     end
   end
 end

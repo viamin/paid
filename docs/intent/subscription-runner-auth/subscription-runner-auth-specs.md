@@ -20,8 +20,6 @@
   SHALL emit managed auth telemetry for materialization, harvest, and lease
   stages.
   Execution SHALL NOT start without acquiring the managed credential lease.
-  Lease contention SHALL be reported distinctly from provisioning failure so
-  execution can use the bounded recovery contract in RUNNER-FALLBACK-017.
   Harvest SHALL be attempted before release even when execution raises.
   A secondary harvest error SHALL NOT replace the original execution failure.
   When execution succeeds, a raised harvest error SHALL remain visible even
@@ -156,3 +154,73 @@
   `spec/requests/codex_login_sessions_spec.rb`.
   *Code:* `app/views/layouts/application.html.erb`,
   `app/views/runners/index.html.erb`, `app/views/runners/_form.html.erb`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-010** — Claude credential expiry SHALL interpret
+  native Unix milliseconds, Unix seconds, and ISO 8601 dates consistently across
+  managed credential classification, host refresh scheduling, and auth health.
+  Expired native credentials SHALL NOT appear fresh because their expiry unit
+  was ignored or misread. Unknown or malformed expiry SHALL remain unknown.
+  *Tests:* `spec/services/claude_credentials/secret_spec.rb`,
+  `spec/services/runners/auth_health_spec.rb`,
+  `spec/services/containers/provision_spec.rb`.
+  *Code:* `ClaudeCredentials::Secret`, `Runners::AuthHealth`, `Containers::Provision`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-011** — Claude browser login SHALL use a
+  bidirectional upgraded Docker exec stream with a pseudo-terminal, deliver the
+  submitted code to the same live process, and wait for its final exit status
+  before capturing credentials. The stream SHALL have a finite session deadline
+  and release its input-copy thread when the remote process exits, even while
+  the caller's input pipe remains open. No host login SHALL be required.
+  *Tests:* `spec/services/claude_login_sessions/interactive_login_spec.rb`,
+  `spec/services/containers/docker_exec_with_stdin_spec.rb`.
+  *Code:* `ClaudeLoginSessions::InteractiveLogin`, `Containers::DockerExecWithStdin`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-012** — Claude browser login SHALL capture only
+  a complete HTTPS OAuth URL on claude.com or claude.ai, preserving query values
+  across output chunks and excluding terminal control sequences. The login page
+  SHALL offer an external sign-in link without opener/referrer access and a copy
+  control with accessible success/failure feedback. Starting login SHALL immediately
+  show a busy submit label and visible status, prevent repeat submission while
+  pending, and restore the form controls when the request ends.
+  *Tests:* `spec/services/claude_login_sessions/interactive_login_spec.rb`,
+  `spec/requests/claude_login_sessions_spec.rb`.
+  *Code:* `ClaudeLoginSessions::InteractiveLogin`, `claude_login_sessions/show`,
+  `clipboard_controller.js`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-013** — Browser-login network waits, code-queue
+  waits, and periodic sleeps SHALL NOT hold Rails execution/reload protection or
+  database connections. Application callbacks SHALL enter short executor and
+  tenant contexts using current records. Blocking code reads SHALL use a separate
+  Redis connection from heartbeat and submission commands. A worker failure SHALL
+  fail the session visibly and clean up the native process and coordination state.
+  *Tests:* `spec/services/claude_login_sessions/interactive_login_spec.rb`,
+  `spec/services/claude_login_sessions/coordination_spec.rb`.
+  *Code:* `ClaudeLoginSessions::InteractiveLogin`, `ClaudeLoginSessions::Coordination`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-014** — Successful browser-code submission
+  SHALL lead to a confirmation-in-progress screen without another code form.
+  Starting and authorizing states SHALL refresh automatically; awaiting-code and
+  terminal states SHALL NOT poll. After credential capture, the session route
+  SHALL redirect to its safe return path or provider credential management with
+  a success message. Failed authorization SHALL show its failure without a
+  success redirect. Expired sessions SHALL show expiration and a restart action
+  without continuing to poll.
+  *Tests:* `spec/requests/claude_login_sessions_spec.rb`.
+  *Code:* `ClaudeLoginSessionsController`, `claude_login_sessions/show`,
+  `login_status_controller.js`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-015** — Native browser capture SHALL reject a
+  missing/non-string access token, unknown expiry, or expired credential without
+  replacing the canonical credential. Credential persistence and session completion
+  SHALL be atomic. Finalization SHALL recheck terminal state and the session
+  deadline under its row lock before capturing credentials.
+  *Tests:* `spec/services/claude_login_sessions/interactive_login_spec.rb`.
+  *Code:* `ClaudeLoginSessions::InteractiveLogin`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-016** — When provisioning Claude native
+  credentials, Paid SHALL make the private config tmpfs writable by the non-root
+  agent, create credential files with private permissions, and reject failed or
+  indeterminate writes before recording materialization success. Error messages
+  SHALL NOT include credential contents or raw command output.
+  *Tests:* `spec/services/containers/provision_spec.rb`.
+  *Code:* `Containers::Provision`.

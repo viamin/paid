@@ -30,6 +30,37 @@ matches the implementation rather than the older worktree-first design text.
 
 ## Runtime Contract
 
+### Hardware concurrency and policy quotas
+
+[RDR-083](../../rdrs/RDR-083-host-scoped-hardware-concurrency.md) separates
+hardware admission from cross-host quotas. User manual concurrency and project
+parallelism count only capacity-inflight work attributed to the selected backend.
+A backend's declared host identifiers share one capacity bucket. Recorded host
+wins over planned host; legacy rows without either remain in the local bucket.
+Owner and project counts retain tenant and orphaned-owner rules. Dependency
+preparation reservations consume the host where they execute, including queued
+builds and failed builds whose physical resources remain unreconciled.
+
+Tenant-imposed owner concurrency, account create-PR limits, deployment limits,
+requested-resource budgets, rate limits, and spend checks retain their current
+policy scopes. Compare host counts to hardware limits and cross-host counts to
+policy limits independently. Admission evidence names both scopes and their
+counts. Fairness ordering continues using cross-host workload counts.
+
+Resolve a target host before evaluating hardware admission. Queue dispatch uses
+its selected candidate; existing advisory and Temporal checks use explicit or
+preferred selection when supplied and the configured default otherwise. Absence
+of placement never disables hardware checks. Remote physical observations must
+come from the selected backend; local capacity is not evidence of remote space.
+
+Host-local user/project/memory denials exclude only work constrained to that
+saturated host. Other hosts remain eligible in the same bounded scheduler pass.
+Global policy denials may still exclude their full owner, account, or deployment
+scope. Preserve atomic admission/reservation under the existing scheduler lock.
+Settings and queue explanations identify per-host hardware limits separately
+from policy quotas. CONTAINER-RUNTIME-059 through CONTAINER-RUNTIME-061 own
+these claims; they remain implementation gaps until regression verification.
+
 ### Isolation and workspace provisioning
 
 Docker isolation settings belong in `HostConfig`: a read-only root filesystem,

@@ -9,7 +9,9 @@
   eligible fallbacks. When the last candidate is busy, the existing run SHALL
   wait 30 seconds for normal in-place recovery and admission. Selected-only
   restrictions, execution-timeout precedence, substantive failure outcomes,
-  and existing retry limits SHALL remain enforced.
+  and existing retry limits SHALL remain enforced. Cancellation or a guardrail
+  pause during contention SHALL stop further fallback attempts and preserve
+  the run's status.
   *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`,
   `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`.
   *Code:* `Activities::RunAgentActivity`, `Containers::Provision`.

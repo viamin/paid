@@ -92,9 +92,10 @@ gem "aws-sdk-s3", require: false
 # metadata (viamin/agent-harness#559) and the OpenRouter privacy routing
 # correction (#560). 0.46.3 contains the bare-caller-watchdog commit/deadline
 # correction (viamin/agent-harness#563).
-# Temporary text-only OpenCode correction; remove the ref after viamin/agent-harness#585 releases.
+# Temporary CLI text corrections; remove after viamin/agent-harness#585
+# and viamin/agent-harness#590 release.
 gem "agent-harness", "0.46.3", git: "https://github.com/viamin/agent-harness.git",
-  ref: "5d17cb49f4e4a44d5dfeaec74d040b333b9aadfb"
+  ref: "9d79ae0950238000606b58fcd105ecbd363b3b8e"
 
 
 # Runtime model registry for canonical model metadata, pricing, and capabilities.

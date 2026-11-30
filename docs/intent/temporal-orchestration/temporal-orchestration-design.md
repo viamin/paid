@@ -340,3 +340,42 @@ server-observed activity heartbeat. A heartbeat within the existing project
 staleness window prevents a restart even when a scan has not returned. Stale or
 absent heartbeats retain existing restart behavior. Heartbeats do not extend
 activity deadlines, retry budgets, or agent admission authority.
+
+## Local rolling worker handoff
+
+The [operator walkthrough](../../guides/local-rolling-workers.md) covers
+bootstrap, handoff and rollback.
+
+`bin/dev-roll-workers` hands off between two separately supervised, immutable
+Temporal worker generations. It operates on explicit poll/agent readiness
+files, verifies live PID/start-time identities, the actual gate path/inode and
+the replacement's source identity, then fences the old generation with the existing admission request
+files. New workers may consume tasks while old admitted work finishes. The
+command sends TERM only after every old admission lock is exclusively held;
+it never cancels an activity or extends a retry or activity deadline.
+
+Worker generations on the same control-plane machine share file-backed SDK
+slot budgets for each role and task type. Durable pool UUIDs, configuration
+identities and lease inode manifests prevent replacement files from creating
+a second budget. Permits, including unused polls,
+retain their shared budget lease until SDK release. Local activities can finish
+while their parent workflow drains. This budget does not replace application
+or physical execution-host admission. Replacement boot memory and database
+connections still require operator capacity preflight.
+
+Readiness files, metrics listeners, source directories and supervisor instances
+must be distinct. The replacement must run a clean, fixed source revision and
+use the same operating database and Temporal namespace. The operator explicitly
+confirms workflow compatibility: this command does not introduce worker
+versioning or authorize replay-incompatible workflow changes. Legacy workers
+without shared-budget metadata require a one-time ordinary drained update.
+
+A durable handoff journal owns drain requests and the pool until completion
+or rollback, so a later handoff cannot strand an earlier generation. A timeout leaves the old
+workers draining and the replacement serving; repeating the command resumes
+that handoff. Rollback drains the replacement before reopening old admission.
+The controller revalidates the cohort during recovery and before retirement.
+It records termination intent before signalling and never blindly repeats TERM.
+Unknown process state, another controller's requests, changed source, changed
+budgets or unsupported workers fail closed. Web and GoodJob updates remain
+separate; Temporal handoff alone does not attest their adoption.

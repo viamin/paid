@@ -73,3 +73,22 @@ The receipt records classifications and the source-input digest, not rollout
 acceptance. The audit flag remains false pending final recipe binding and the
 conservative fallback/always-run verification; trusted maps, shadow measurements
 and recovery acceptance remain separate requirements.
+
+## Published-revision verification
+
+The receipt also binds revision `77d53a0bf` to 3,070 tracked source inputs.
+Its five production changes introduce no opaque reader; support helpers and
+factories are unchanged from the integrated review. All 236 candidate spec
+files retain their inventoried content.
+
+At that revision, the focused policy and collection run passed 11 examples,
+with no failures, pending examples or outside errors (seed 40147, Ruby 3.4.13).
+It exercised five real fixture shards, an injected context dependency and a
+source-inspection regression retained by the effective always-run proposal.
+The isolated container used frozen cached dependencies, excluded the Temporal
+group and performed no installation or compilation. Engine exit status was 0;
+container cleanup was verified.
+
+This verifies those fallback contracts. It does not establish a complete trusted
+main baseline, current selected-run savings, native acceptance or rollout
+approval. The audit flag remains false.

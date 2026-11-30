@@ -1145,3 +1145,26 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/review_dependency_images/prepare_spec.rb`,
   `spec/services/review_dependency_images/register_spec.rb`,
   `spec/services/review_dependency_images/selection_spec.rb`.
+
+- [ ] **CONTAINER-RUNTIME-073** — When admitting work to a selected backend,
+  Paid SHALL apply user manual concurrency and project parallelism to that
+  backend's agent and dependency-build reservations only, including its declared
+  host aliases, planned-host reservations, and conservative legacy-local rows.
+  Unresolved placement SHALL use a known default or fail closed.
+  *Tests:* `spec/services/capacity/run_admission_spec.rb`.
+  *Code:* `Capacity::RunAdmission`, `AgentRun`.
+
+- [ ] **CONTAINER-RUNTIME-074** — When host hardware limits allow work, Paid
+  SHALL still enforce tenant owner quotas, account create-PR quotas, deployment
+  ceilings, resource budgets, spend limits, and rate limits in their existing
+  cross-host scopes, with separate host and policy evidence in admission results.
+  *Tests:* `spec/services/capacity/run_admission_spec.rb`.
+  *Code:* `Capacity::RunAdmission`.
+
+- [ ] **CONTAINER-RUNTIME-075** — When one host denies hardware admission,
+  Paid SHALL retain eligible work for another host for the same owner and
+  project in the same bounded scheduler pass, while preserving fairness,
+  scope-wide policy exclusions, and atomic host reservations. Settings and
+  queue explanations SHALL identify the scope of the binding limit.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`.
