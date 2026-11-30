@@ -48,4 +48,17 @@ RSpec.describe AgentRuns::RefreshDependencyBottleneckPriority do # @spec QUEUE-T
 
     expect(unrelated.reload.dependency_bottleneck_priority_requested_at).to be_nil
   end
+
+  it "does not treat a child issue's parent reference as a delivery prerequisite" do
+    project = create(:project)
+    parent_issue = create(:issue, project:)
+    child_issue = create(:issue, project:, parent_issue: parent_issue)
+    IssueDependency.create!(issue: child_issue, depends_on_issue: parent_issue)
+    create(:issue, project:, is_pull_request: true, github_state: "open", parent_issue: child_issue)
+    parent_run = create(:agent_run, :queued, :automatic, project:, issue: parent_issue, goal: "create_pr", auto_pick: true)
+
+    described_class.call
+
+    expect(parent_run.reload.dependency_bottleneck_priority_requested_at).to be_nil
+  end
 end

@@ -28,7 +28,8 @@ module AgentRuns
     end
 
     def refresh_project(project, runs)
-      dependents = IssueDependency.where(issue_id: project.issues.select(:id)).where.not(depends_on_issue_id: nil)
+      dependents = IssueDependency.joins(:issue).where(issue_id: project.issues.select(:id)).where.not(depends_on_issue_id: nil)
+        .excluding_parent_references
         .pluck(:issue_id, :depends_on_issue_id).group_by(&:last).transform_values { |edges| edges.map(&:first) }
       delivery_issue_ids = project.issues.where(is_pull_request: true, github_state: "open")
         .where.not(parent_issue_id: nil).pluck(:parent_issue_id).to_set
