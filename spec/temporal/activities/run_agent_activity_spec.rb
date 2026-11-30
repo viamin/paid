@@ -2896,6 +2896,39 @@ RSpec.describe Activities::RunAgentActivity do
         expect(agent_run.runners_attempted.last).to include("error_type" => "error")
       end
 
+      it "does not try a fallback after cancellation during credential contention" do
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
+        allow(container_service).to receive(:execute) do
+          agent_run.cancel!(error: "Cancelled while waiting for a credential")
+          raise credential_busy
+        end
+        allow(activity).to receive(:run_agent_with_runner).and_call_original
+
+        expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+        expect(agent_run.reload.status).to eq("cancelled")
+        expect(agent_run.rate_limited_until).to be_nil
+        expect(activity).to have_received(:run_agent_with_runner).once
+        expect(agent_run.runners_attempted).to contain_exactly(include("error_type" => "credential_busy"))
+        expect(activity).not_to have_received(:record_runner_failure)
+      end
+
+      it "does not try a fallback after a guardrail pauses the waiting run" do
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
+        allow(container_service).to receive(:execute) do
+          agent_run.pause!(violation_type: "cost_limit")
+          raise credential_busy
+        end
+        allow(activity).to receive(:run_agent_with_runner).and_call_original
+
+        expect(activity.execute(agent_run_id: agent_run.id)).to include(paused: true)
+
+        expect(agent_run.reload).to be_paused
+        expect(agent_run.rate_limited_until).to be_nil
+        expect(activity).to have_received(:run_agent_with_runner)
+          .with(agent_run, codex_runner.routing_key, anything, anything).once
+      end
+
       it "preserves an execution timeout before a later busy credential" do
         user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
         allow(activity).to receive(:run_agent_with_runner) do |_run, candidate, *_args|
