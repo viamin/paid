@@ -390,3 +390,29 @@
   *Tests:* `spec/jobs/poll_workflow_health_check_job_spec.rb`,
   `spec/services/project_workflow_manager_spec.rb`.
   *Code:* `PollWorkflowHealthCheckJob`, `ProjectWorkflowManager.workflow_status`.
+
+- [x] **TEMPORAL-ORCHESTRATION-027** — Overlapping local worker generations
+  SHALL share the configured SDK execution-slot budget per role and task type,
+  including unused reservations, until SDK release. Budget mismatches SHALL
+  fail before readiness; missing or replaced pool files SHALL NOT mint another
+  budget; process exit SHALL release leases. Local activities
+  SHALL remain able to finish an admitted workflow during drain.
+  *Tests:* `spec/lib/paid/worker_admission/slot_pool_spec.rb`,
+  `spec/lib/paid/worker_admission_spec.rb`.
+  *Code:* `Paid::WorkerAdmission::SlotPool`, `Paid::WorkerAdmission.tuner`.
+
+- [x] **TEMPORAL-ORCHESTRATION-028** — A local rolling handoff SHALL verify
+  complete live old and replacement cohorts, distinct immutable replacement
+  source, compatible shared budgets and operator-confirmed workflow
+  compatibility before fencing old admission. Readiness SHALL bind to the
+  actual gate path and inode; recovery and retirement SHALL revalidate the
+  complete cohort. It SHALL retire only quiescent
+  original process instances. Drain timeout and controller interruption SHALL
+  preserve admitted work and a resumable journal, with durable per-pool ownership
+  until the handoff ends. Termination intent SHALL prevent repeated signals
+  during recovery. Rollback SHALL drain the
+  replacement before reopening old admission. Unknown identities, legacy
+  capabilities, source changes or foreign requests SHALL defer without
+  cancellation, forced exit, queue changes or increased concurrency.
+  *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`.
+  *Code:* `bin/dev-roll-workers`, `bin/lib/rolling_worker_handoff.py`.

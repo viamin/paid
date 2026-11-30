@@ -69,7 +69,8 @@ module WorkerAdmissionNative
           activities: [ Collect, AwaitCancellation.new(started) ],
           workflows: [ Lifecycle, CancelLifecycle ],
           tuner: Paid::WorkerAdmission.tuner(workflow_slots: 4, activity_slots: 4,
-            local_activity_slots: 4, workflow_task_polls: 4, activity_task_polls: 4, readiness_file:),
+            local_activity_slots: 4, workflow_task_polls: 4, activity_task_polls: 4, readiness_file:,
+            pool_directory: directory, role: "agent"),
           **Paid::WorkerAdmission::WORKFLOW_POLLER_OPTIONS,
           **Paid::WorkerAdmission.poller_options(workflow_task_polls: 4, activity_task_polls: 4)
         )
