@@ -14,7 +14,7 @@ RSpec.describe DependabotAutoMergeJob do
       number: 42,
       title: "Bump rails from 7.0.0 to 7.1.0",
       user: OpenStruct.new(login: "dependabot[bot]"),
-      head: OpenStruct.new(sha: "def456"),
+      head: OpenStruct.new(sha: "d" * 40),
       base: OpenStruct.new(sha: "base-sha"),
       merged_at: nil,
       mergeable: true
@@ -32,9 +32,12 @@ RSpec.describe DependabotAutoMergeJob do
       pull_requests: [ dependabot_pr ],
       pull_request: dependabot_pr,
       check_runs_for_ref: green_checks,
-      workflow_runs_for_sha: [ { id: 1, workflow_id: 1, name: "CI", status: "completed", conclusion: "success", head_sha: "def456" } ],
+      workflow_runs_for_sha: [ { id: 1, workflow_id: 1, name: "CI", status: "completed", conclusion: "success", head_sha: "d" * 40 } ],
       combined_status: { state: "success", total_count: 1 },
-      recent_issue_comments: []
+      recent_issue_comments: [],
+      pull_request_ci_context: { head: "d" * 40, base: "b" * 40, base_ref: "main", default_branch: "main", default_sha: "b" * 40 },
+      file_content: '{"mode":"disabled"}',
+      full_verification_runs: []
     )
     allow(client).to receive(:merge_pull_request)
     allow(client).to receive(:add_labels_to_issue)
@@ -75,7 +78,7 @@ RSpec.describe DependabotAutoMergeJob do
       expect(client).to have_received(:merge_pull_request).with(
         project.full_name, 42,
         merge_method: project.merge_method,
-        expected_head_sha: "def456"
+        expected_head_sha: "d" * 40
       )
       expect(client).to have_received(:add_labels_to_issue).with(
         project.full_name, 42, [ "paid-auto-merged-dependabot" ]
@@ -93,11 +96,11 @@ RSpec.describe DependabotAutoMergeJob do
     it "stops before merge I/O when the fetched HEAD has rejected repair scope evidence" do
       create(:agent_run, :automatic, :failed,
         project: project, issue: issue, goal: "create_pr", focus: "merge_conflict",
-        source_pull_request_number: issue.github_number, result_commit_sha: "def456",
+        source_pull_request_number: issue.github_number, result_commit_sha: "d" * 40,
         external_metadata: {
           "conflict_repair_scope_assessment" => {
             "status" => "rejected", "explanation" => "Out of scope",
-            "base_sha" => "pre-repair", "head_sha" => "def456",
+            "base_sha" => "pre-repair", "head_sha" => "d" * 40,
             "integration_base_sha" => "base-sha",
             "base_imported_paths" => [], "repair_authored_paths" => [ "Gemfile" ]
           }
@@ -117,7 +120,7 @@ RSpec.describe DependabotAutoMergeJob do
       allow(client).to receive(:merge_pull_request).with(
         project.full_name, 42,
         merge_method: project.merge_method,
-        expected_head_sha: "def456"
+        expected_head_sha: "d" * 40
       ).and_raise(GithubClient::ApiError.new("Head SHA was modified", status: 409))
 
       described_class.perform_now(project.id, pr_number: 42)
@@ -125,7 +128,7 @@ RSpec.describe DependabotAutoMergeJob do
       expect(client).to have_received(:merge_pull_request).with(
         project.full_name, 42,
         merge_method: project.merge_method,
-        expected_head_sha: "def456"
+        expected_head_sha: "d" * 40
       )
       expect(client).not_to have_received(:add_labels_to_issue)
       expect(project.auto_merge_attempts.recent.first).to have_attributes(
@@ -187,7 +190,7 @@ RSpec.describe DependabotAutoMergeJob do
         expect(client).to have_received(:merge_pull_request).with(
           project.full_name, 42,
           merge_method: project.merge_method,
-          expected_head_sha: "def456"
+          expected_head_sha: "d" * 40
         )
       end
 
@@ -252,7 +255,7 @@ RSpec.describe DependabotAutoMergeJob do
         number: 42,
         title: "Bump rails from 7.0.0 to 7.1.0",
         user: OpenStruct.new(login: "dependabot[bot]"),
-        head: OpenStruct.new(sha: "def456"),
+        head: OpenStruct.new(sha: "d" * 40),
         merged_at: nil,
         mergeable: true,
         labels: [ OpenStruct.new(name: "paid-skip-auto-merge") ]
@@ -319,7 +322,7 @@ RSpec.describe DependabotAutoMergeJob do
         number: 42,
         title: "Bump rails from 7.0.0 to 7.1.0",
         user: OpenStruct.new(login: "dependabot[bot]"),
-        head: OpenStruct.new(sha: "def456"),
+        head: OpenStruct.new(sha: "d" * 40),
         merged_at: Time.current,
         mergeable: true
       )
@@ -350,7 +353,7 @@ RSpec.describe DependabotAutoMergeJob do
       expect(client).to have_received(:merge_pull_request).with(
         project.full_name, 42,
         merge_method: project.merge_method,
-        expected_head_sha: "def456"
+        expected_head_sha: "d" * 40
       )
     end
 
@@ -372,7 +375,7 @@ RSpec.describe DependabotAutoMergeJob do
       expect(client).to have_received(:merge_pull_request).with(
         project.full_name, 42,
         merge_method: project.merge_method,
-        expected_head_sha: "def456"
+        expected_head_sha: "d" * 40
       )
     end
 
@@ -415,7 +418,7 @@ RSpec.describe DependabotAutoMergeJob do
         number: 44,
         title: "Bump nokogiri from 1.14.0 to 1.15.0",
         user: OpenStruct.new(login: "dependabot-preview[bot]"),
-        head: OpenStruct.new(sha: "ggg789"),
+        head: OpenStruct.new(sha: "d" * 40),
         merged_at: nil,
         mergeable: true
       )
@@ -542,9 +545,12 @@ RSpec.describe DependabotAutoMergeJob do
           pull_requests: [ dependabot_pr ],
           pull_request: dependabot_pr,
           check_runs_for_ref: green_checks,
-          workflow_runs_for_sha: [ { id: 1, workflow_id: 1, name: "CI", status: "completed", conclusion: "success", head_sha: "def456" } ],
+          workflow_runs_for_sha: [ { id: 1, workflow_id: 1, name: "CI", status: "completed", conclusion: "success", head_sha: "d" * 40 } ],
           combined_status: { state: "success", total_count: 1 },
-          recent_issue_comments: []
+          recent_issue_comments: [],
+          pull_request_ci_context: { head: "d" * 40, base: "b" * 40, base_ref: "main", default_branch: "main", default_sha: "b" * 40 },
+          file_content: '{"mode":"disabled"}',
+          full_verification_runs: []
         )
         allow(fallback_client).to receive(:merge_pull_request)
         allow(fallback_client).to receive(:add_labels_to_issue)
@@ -564,7 +570,7 @@ RSpec.describe DependabotAutoMergeJob do
         expect(fallback_client).to have_received(:merge_pull_request).with(
           project.full_name, 42,
           merge_method: project.merge_method,
-          expected_head_sha: "def456"
+          expected_head_sha: "d" * 40
         )
         expect(fallback_client).to have_received(:add_labels_to_issue).with(
           project.full_name, 42, [ "paid-auto-merged-dependabot" ]
@@ -917,7 +923,7 @@ RSpec.describe DependabotAutoMergeJob do
       number: 42,
       title: "Bump rails from 7.0.0 to 7.1.0",
       user: OpenStruct.new(login: "dependabot[bot]"),
-      head: OpenStruct.new(sha: "def456"),
+      head: OpenStruct.new(sha: "d" * 40),
       merged_at: nil,
       mergeable: true,
       labels: [ OpenStruct.new(name: label) ]

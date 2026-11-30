@@ -21,7 +21,12 @@
     "spec/services/llm/request_spec.rb",
     "spec/services/temporal_patch_guards/registry_spec.rb",
     "spec/temporal/activities/create_followup_run_activity_spec.rb",
-    "spec/views/dashboard/inbox_detail_navigation_intent_spec.rb"
+    "spec/views/dashboard/inbox_detail_navigation_intent_spec.rb",
+    "spec/services/screenshots/detect_ui_changes_spec.rb",
+    "spec/services/apple_verification/live_validation/suite_plan_spec.rb",
+    "spec/services/review_dependency_images/prepare_spec.rb",
+    "spec/services/staged_closeout_adoption/mappings*_spec.rb",
+    "spec/services/trusted_measurements/**/*_spec.rb"
   ],
   "source_inspection_audit_complete": false
 }

@@ -73,6 +73,12 @@ safe fallback to the filtered collection rather than rendering its detail.
 
 ## Request cost
 
+Merge-approval queue, count and availability reads batch current recovery policy
+and state for their candidate PRs once per request. They share the same
+presentation predicate; technical stops do not add a query per row. These
+request-local snapshots cannot authorize a merge: the final provider boundary
+continues to reread uncached policy and state.
+
 The collection response renders the queue and filter controls before the
 selected detail loads through a separate eager Turbo Frame, so progress,
 actions, and history never hold up the first list response. The eager loading

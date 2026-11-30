@@ -1,0 +1,113 @@
+{
+  "review_base": "88dd35c1c6510185997ff2d0f3c949d1537c664c",
+  "integration_base": "2dbf7895ebd94b7e95ee9587e502c8da7ab6a9a2",
+  "source_input_scope": [
+    "app",
+    "lib",
+    "spec/support",
+    "spec/factories"
+  ],
+  "source_input_digest": "1a3d4bea9f061034543badc397dcb308168b68c9df3f27bfcb0389e5e5fe1482",
+  "digest_encoding": "sorted tracked path + NUL + lowercase content SHA256 + NUL",
+  "spec_candidates": 236,
+  "production_candidates": 199,
+  "changed_candidates": [
+    {
+      "path": "app/controllers/api/github_webhooks_controller.rb",
+      "sha256": "1b77854095a51abc774f99d89b73f61f32c04e3dd12ec3dad143cd533b553fdb",
+      "classification": "Authenticated request-body reads, not Paid source inspection."
+    },
+    {
+      "path": "app/controllers/projects_controller.rb",
+      "sha256": "c1ddb309b342333f8e8aa9f1682b00c94b70024b3c556a6a1b08282e127c5e72",
+      "classification": "ActiveRecord relation load, not a source loader."
+    },
+    {
+      "path": "app/models/project.rb",
+      "sha256": "055a550ec6377b45e4775738e9b011245206238e59c65746686bfe9d573c15ea",
+      "classification": "ActiveRecord association load, not a source loader."
+    },
+    {
+      "path": "app/services/github_client.rb",
+      "sha256": "c4ad5e47cc3d0e1ed51c6ccd663b29454863734b598f32c923e3f2444b67318b",
+      "classification": "Namespaced runtime cache read; token digest hashes token bytes."
+    },
+    {
+      "path": "app/services/inbox/availability.rb",
+      "sha256": "dc768cd22a4296ed6cc284c0861274e2d8dc4b91f9878c931e31251c47b1a918",
+      "classification": "Reads the stalled-closeout projection through its traced Ruby method."
+    },
+    {
+      "path": "app/services/inbox/count.rb",
+      "sha256": "cd05e4a9705b758003e1754aaaceb95868b18bd0145495f99863da7aa8f388c8",
+      "classification": "Reads the stalled-closeout projection through its traced Ruby method."
+    },
+    {
+      "path": "app/services/inbox/queue.rb",
+      "sha256": "23eff8efa181d26266fa06dea5ecc7f2b0f648dafe44458a1c4638353ef8c91c",
+      "classification": "Reads the stalled-closeout projection through its traced Ruby method."
+    },
+    {
+      "path": "app/services/main_ci/merge_gate.rb",
+      "sha256": "0f78239a06f2727e185355668a2cc760feeeb67eb763ab9506a53c2c6c611d99",
+      "classification": "Reads CI execution metadata through its traced Ruby method."
+    },
+    {
+      "path": "spec/config/ci_workflow_file_spec.rb",
+      "sha256": "a00a27a39781d0d864a6c1c3194244336295b5d5e2eb9f9c8fbc63f84d0b20f2",
+      "classification": "Existing always-run configuration group."
+    },
+    {
+      "path": "spec/config/rspec_impact_workflow_spec.rb",
+      "classification": "Existing always-run configuration group; parses workflow files and evaluates publisher guards.",
+      "sha256": "ce27a0dd8deadc8ce34c9621c3568d5ec1f7306a9c81cc2870c3c8c79228db4c"
+    },
+    {
+      "path": "spec/paid/rspec_coverage_shards_spec.rb",
+      "sha256": "8b8ed395f615b896d10f5a3492d61135b8931457649ab8d3c28edb4a3e83b771",
+      "classification": "Existing always-run Paid group; child execution retained."
+    },
+    {
+      "path": "spec/paid/rspec_impact/baseline_spec.rb",
+      "sha256": "7ffbdd56cbc6d5bf6f0e881a35d128286b39637d2bd75ff98f6aa977052db8be",
+      "classification": "Existing always-run Paid group; fixture repositories and archives."
+    },
+    {
+      "path": "spec/paid/rspec_impact/policy_spec.rb",
+      "sha256": "de7d87454a212877c30030c9a5b179644cba5731907a178bb590a504c6d75d6a",
+      "classification": "Existing always-run Paid group; policy source and contract inventory."
+    },
+    {
+      "path": "spec/paid/rspec_impact_cli_spec.rb",
+      "sha256": "b7bba48a9a5d99ee27d1a016d68f3be01941da2d8310150f8ff32ee843efd01d",
+      "classification": "Existing always-run Paid group; actual child execution and source copies."
+    },
+    {
+      "path": "spec/paid/spec_helper_coverage_spec.rb",
+      "classification": "Existing always-run Paid group; real startup subprocesses and isolated temporary coverage data.",
+      "sha256": "c1bb426b8fd8c8fdc20d367672776c192bf5e2e7c7563c64a82d59d83ca0987f"
+    },
+    {
+      "path": "spec/requests/projects_spec.rb",
+      "sha256": "c0b0804a7ae360499d1fc4b64fb4386145b2a3a69269b3627cd717410ee87a2d",
+      "classification": "Rails cache reads of runtime test responses, not source inspection."
+    },
+    {
+      "path": "spec/services/closeout_verifications/execute_spec.rb",
+      "sha256": "a0be34c4baf84fdd9ba028c3a0684c887cdb076b1d31b5c99917e03ddb239583",
+      "classification": "PG session SQL exec, not subprocess or source inspection."
+    },
+    {
+      "path": "spec/services/main_ci/execution_scope_spec.rb",
+      "sha256": "cbe236c9267c6eba050be45951dba26992e80bae88de4bc8928642a87e1f085e",
+      "classification": "Calls the metadata reader under test, not a file reader."
+    }
+  ],
+  "audit_flag_enabled": false,
+  "remaining_acceptance": [
+    "bind final integrated recipe",
+    "verify full-fallback and always-run contracts",
+    "trusted full-main baseline",
+    "shadow and recovery rollout evidence"
+  ]
+}

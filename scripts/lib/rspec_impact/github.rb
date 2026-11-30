@@ -15,6 +15,7 @@ module Paid
 
       def repository = get("")
       def head(branch) = get("commits/#{URI.encode_www_form_component(branch)}").fetch("sha")
+      def pull_request(number) = get("pulls/#{Integer(number)}")
       def runs(sha) = pages("actions/runs", "workflow_runs", "head_sha" => sha, "event" => "push")
       def publishers = pages("actions/workflows/test-impact-baseline.yml/runs", "workflow_runs", "event" => "workflow_run", "status" => "success")
       def artifacts(run_id) = pages("actions/runs/#{Integer(run_id)}/artifacts", "artifacts")

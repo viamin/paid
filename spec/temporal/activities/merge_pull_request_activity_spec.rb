@@ -1149,7 +1149,7 @@ RSpec.describe Activities::MergePullRequestActivity do
       let(:pr_data) do
         Automation::Providers::Data::PullRequest.new(
           number: 42, title: "Test", body: nil, state: :open, draft: false,
-          merged: false, mergeable: true, head_sha: "abc", head_ref: "feature",
+          merged: false, mergeable: true, head_sha: "a" * 40, head_ref: "feature",
           base_ref: "main", author_login: "user", labels: [], created_at: Time.current,
           updated_at: Time.current, merged_at: nil, url: "https://example.com/pr/42",
           raw_state: "open"
@@ -1171,7 +1171,9 @@ RSpec.describe Activities::MergePullRequestActivity do
         allow(provider).to receive(:merge_pull_request)
           .and_raise(Automation::Providers::RepositoryProvider::ProviderError, rejection_message)
         allow(GithubClient).to receive(:new).and_return(client)
-        allow(client).to receive(:authenticated_login).and_return("paid-bot")
+        allow(client).to receive_messages(authenticated_login: "paid-bot",
+          pull_request_ci_context: { head: "a" * 40, base: "b" * 40, base_ref: "main", default_branch: "main", default_sha: "b" * 40 },
+          file_content: '{"mode":"disabled"}', full_verification_runs: [])
       end
 
       # @spec AUTO-MERGE-012
@@ -1238,7 +1240,7 @@ RSpec.describe Activities::MergePullRequestActivity do
 
           expect(client).to have_received(:merge_pull_request)
             .with(project.full_name, 42, merge_method: "squash", commit_title: nil, commit_message: nil,
-              expected_head_sha: "abc")
+              expected_head_sha: "a" * 40)
         end
       end
 

@@ -100,7 +100,11 @@ module Automation
             raise PROVIDER_ERROR, "Unsupported merge method: #{method.inspect}"
           end
 
-          # @spec STAGED-CI-003
+          unless repo.is_a?(String) && repo.casecmp?(project.full_name)
+            raise PROVIDER_ERROR, "Merge repository does not match the configured project"
+          end
+
+          # @spec STAGED-CI-003 MAIN-CI-005
           if Ci::StagePolicy.for_merge(project).active?
             pr = with_errors { client.pull_request(repo, number) }
             unless (expected_head_sha.nil? || pr.head.sha == expected_head_sha) &&
@@ -108,6 +112,24 @@ module Automation
               raise PROVIDER_ERROR, "Ready CI validation has not succeeded for the current PR head"
             end
             expected_head_sha ||= pr.head.sha
+          end
+          context = with_errors { client.pull_request_ci_context(repo, number) }
+          unless context[:head].is_a?(String) && context[:head].match?(/\A[0-9a-f]{40}\z/) &&
+              (expected_head_sha.nil? || expected_head_sha == context[:head])
+            raise PROVIDER_ERROR, "Current PR head could not be verified"
+          end
+          if context[:merged] == true
+            unless MainCi::Policy.current(project).valid?
+              raise PROVIDER_ERROR, "Project identity or recovery configuration could not be verified"
+            end
+            unless context[:merge_sha].is_a?(String) && context[:merge_sha].match?(/\A[0-9a-f]{40}\z/)
+              raise PROVIDER_ERROR, "Existing merge commit could not be verified"
+            end
+            return build_merge_result(merged: true, sha: context[:merge_sha], message: "Pull request already merged")
+          end
+          expected_head_sha ||= context[:head]
+          unless MainCi::MergeGate.allowed?(project: project, number: number, head_sha: expected_head_sha, client: client, context: context)
+            raise PROVIDER_ERROR, "Required main CI recovery blocks this merge"
           end
 
           options = { merge_method: method.to_s, commit_title:, commit_message: }

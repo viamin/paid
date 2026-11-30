@@ -20,6 +20,8 @@ RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002 CONTAINE
         GithubTokenValidationJob
         HandleExceptionJob
         HumanFeedbackCollectionJob
+        MainCiReconciliationJob
+        MainCiSweepJob
         ModelsSyncJob
         ProcessRunQueueJob
         ProjectHealthCheckJob

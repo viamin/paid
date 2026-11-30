@@ -79,9 +79,9 @@ RSpec.describe Paid::RspecImpact::Baseline do
     git("config", "user.email", "fixture@example.invalid")
     (scope + %w[app/a.rb app/b.rb Gemfile.lock .tool-versions .rspec .github/workflows/ci.yml
       .github/workflows/test-impact-baseline.yml scripts/lib/rspec_shards.rb scripts/lib/rspec_impact.rb spec/spec_helper.rb spec/rails_helper.rb
-      spec/support/spec_coverage_decision.rb bin/rspec-shard bin/rspec-impact]).each { |path| write(path, "# fixture\n") }
+      spec/support/spec_coverage_decision.rb bin/rspec-shard bin/rspec-impact bin/prepare-test-bundle]).each { |path| write(path, "# fixture\n") }
     write(Paid::RspecImpact::POLICY_PATH, JSON.generate(policy.data))
-    git("add", "--", *scope, "app/a.rb", "app/b.rb", "Gemfile.lock", ".tool-versions", ".rspec", ".github", "scripts", "spec/spec_helper.rb", "spec/rails_helper.rb", "spec/support/spec_coverage_decision.rb", "bin/rspec-shard", "bin/rspec-impact")
+    git("add", "--", *scope, "app/a.rb", "app/b.rb", "Gemfile.lock", ".tool-versions", ".rspec", ".github", "scripts", "spec/spec_helper.rb", "spec/rails_helper.rb", "spec/support/spec_coverage_decision.rb", "bin/rspec-shard", "bin/rspec-impact", "bin/prepare-test-bundle")
     git("commit", "-qm", "baseline fixture")
     fixture_state[:sha] = git("rev-parse", "HEAD")
   end
@@ -123,6 +123,16 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(Paid::RspecImpact.recipe(root, git("rev-parse", "HEAD"))).not_to eq(previous)
   end
 
+  # @spec TEST-SUITE-045
+  it "invalidates the collection recipe when bundle preparation changes" do
+    previous = recipe
+    write("bin/prepare-test-bundle", "# changed cache preparation\n")
+    git("add", "--", "bin/prepare-test-bundle")
+    git("commit", "-qm", "change bundle preparation")
+
+    expect(Paid::RspecImpact.recipe(root, git("rev-parse", "HEAD"))).not_to eq(previous)
+  end
+
   # @spec TEST-SUITE-040
   it "invalidates the collection recipe when only the coverage startup decision changes" do
     previous = recipe
@@ -143,6 +153,14 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(Dir[File.join(directory, "published", "*.zip")]).to be_empty
   end
 
+  # @spec TEST-SUITE-047 MAIN-CI-009
+  it "forces full recovery verification before fetching a prediction" do
+    allow(ENV).to receive(:[]).with("RSPEC_IMPACT_FORCE_FULL").and_return("true")
+    result = Paid::RspecImpact::Plan.new(root: root, client: client, candidate: sha).call
+    expect(result).to include("status" => "fallback", "execution_scope" => "full",
+      "reasons" => [ "full_verification_requested" ])
+  end
+
   # @spec TEST-SUITE-034 TEST-SUITE-035 TEST-SUITE-036
   it "selects the cumulative committed change and always-run contracts while keeping full execution required" do
     api = published_client
@@ -157,6 +175,124 @@ RSpec.describe Paid::RspecImpact::Baseline do
       "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb", "spec/new_spec.rb" ])
     expect(plan.fetch("rollout_blockers")).to include("source_inspection_audit_incomplete")
     expect(plan.fetch("planning_seconds")).to be >= 0
+  end
+
+  context "when selective policy has reviewed acceptance" do
+    let(:policy) do
+      super().then do |shadow|
+        Paid::RspecImpact::Policy.new(shadow.data.merge("mode" => "selective", "source_inspection_audit_complete" => true,
+          "selective_acceptance" => { "decision" => "go", "shadow_revision" => "a" * 40, "recovery_revision" => "b" * 40 }))
+      end
+    end
+
+    before do
+      allow(ENV).to receive(:[]).with("PAID_TIA_SELECTIVE_ENABLED").and_return("true")
+    end
+
+    def selective_candidate(advance_main: false)
+      api = published_client
+      base = sha
+      if advance_main
+        write("app/a.rb", "# advanced main\n")
+        git("add", "--", "app/a.rb")
+        git("commit", "-qm", "advance main")
+        base = git("rev-parse", "HEAD")
+        api.define_singleton_method(:head) { |_branch| base }
+      end
+      git("checkout", "-qb", "candidate")
+      write("app/a.rb", "# changed source\n")
+      git("add", "--", "app/a.rb")
+      git("commit", "-qm", "source change")
+      head = git("rev-parse", "HEAD")
+      git("checkout", "-q", "main")
+      git("merge", "--no-ff", "-qm", "tested integration", "candidate")
+      api.define_singleton_method(:pull_request) { |_number| { "head" => { "sha" => head }, "base" => { "sha" => base, "ref" => "main" } } }
+      context = { "event_name" => "pull_request", "pr_number" => "1", "pr_head_sha" => head, "base_sha" => base, "base_ref" => "main",
+        "run_id" => "51", "attempt" => "1" }
+      [ api, context ]
+    end
+
+    # @spec TEST-SUITE-047
+    it "authorizes only the exact tested merge and current PR identity" do
+      api, context = selective_candidate
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
+
+      expect(plan).to include("status" => "selected", "full_verification_required" => false, "rollout_blockers" => [])
+      expect(plan.fetch("spec_files")).to eq(%w[spec/a_spec.rb spec/config/structure_spec.rb])
+    end
+
+    # @spec TEST-SUITE-047
+    it "selects the cumulative delta when main advances beyond the compatible verified baseline" do
+      api, context = selective_candidate(advance_main: true)
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
+
+      expect(plan).to include("status" => "selected", "baseline_sha" => sha, "full_verification_required" => false)
+      expect(plan.fetch("context").fetch("base_sha")).not_to eq(sha)
+      expect(plan.fetch("spec_files")).to eq(%w[spec/a_spec.rb spec/config/structure_spec.rb])
+    end
+
+    # @spec TEST-SUITE-047
+    it "retains full execution when the PR target branch is unavailable" do
+      api, context = selective_candidate
+      api.define_singleton_method(:pull_request) do |_number|
+        { "head" => { "sha" => context.fetch("pr_head_sha") }, "base" => { "sha" => "f" * 40 } }
+      end
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "full_verification_required" => true)
+      expect(plan.fetch("reasons")).to include("candidate_context_mismatch")
+    end
+
+    # @spec TEST-SUITE-047 MAIN-CI-009
+    it "accepts a historical PR base SHA when the tested merge parent is current main" do
+      api, context = selective_candidate
+      api.define_singleton_method(:pull_request) do |_number|
+        { "head" => { "sha" => context.fetch("pr_head_sha") }, "base" => { "sha" => "f" * 40, "ref" => "main" } }
+      end
+      result = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
+      expect(result).to include("status" => "selected", "full_verification_required" => false)
+    end
+
+    # @spec TEST-SUITE-047
+    it "retains full execution when a PR is retargeted away from the default branch at the same SHA" do
+      api, context = selective_candidate
+      api.define_singleton_method(:pull_request) do |_number|
+        { "head" => { "sha" => context.fetch("pr_head_sha") }, "base" => { "sha" => context.fetch("base_sha"), "ref" => "release" } }
+      end
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
+
+      expect(plan).to include("status" => "fallback", "full_verification_required" => true)
+      expect(plan.fetch("reasons")).to include("candidate_context_mismatch")
+    end
+
+    # @spec TEST-SUITE-047 TEST-SUITE-048
+    it "retains full execution without the separate repository opt-in" do
+      api, context = selective_candidate
+      allow(ENV).to receive(:[]).with("PAID_TIA_SELECTIVE_ENABLED").and_return(nil)
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "full_verification_required" => true)
+      expect(plan.fetch("reasons")).to include("selective_disabled")
+    end
+
+    # @spec TEST-SUITE-047
+    it "rejects a PR head that was not tested as the expected integration commit" do
+      api, context = selective_candidate
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: context.fetch("pr_head_sha"), context:).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "full_verification_required" => true)
+      expect(plan.fetch("reasons")).to include("candidate_context_mismatch")
+    end
+
+    # @spec TEST-SUITE-047 TEST-SUITE-048
+    it "does not retain authorization when reusing a planner after the kill switch changes" do
+      api, context = selective_candidate
+      planner = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD"), context:)
+      expect(planner.call.fetch("full_verification_required")).to be(false)
+      allow(ENV).to receive(:[]).with("PAID_TIA_DISABLED").and_return("true")
+
+      expect(planner.call).to include("status" => "fallback", "full_verification_required" => true)
+    end
   end
 
   # @spec TEST-SUITE-035
