@@ -44,6 +44,7 @@ RSpec.describe Inbox::StagedCloseoutProgress do
     expect(verification.state).to eq("waiting")
     expect(verification.evidence.sole).to include(criterion:, run_state: "queued",
       revision: "fixture-live-progress-target", environment: "test")
+    expect(verification.evidence.sole).not_to have_key(:capacity_reason)
     expect(verification.next_action).to include("Wait")
     expect(run.reload.status).to eq("queued")
     expect { verification }.not_to change(Notification, :count)

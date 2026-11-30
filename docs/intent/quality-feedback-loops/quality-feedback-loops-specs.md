@@ -2,7 +2,9 @@
 
 - [x] **QUALITY-LOOPS-010** — Managed check recipes SHALL default to running
   before commits. Authorized account, project and user settings SHALL preserve
-  an explicit `run_before_commit` choice. When it is false, ordinary pre-commit
+  an explicit `run_before_commit` choice, including specialized forms and
+  read-only summaries. Automatic mutation reporting and sweep discovery SHALL
+  exclude acceptance-only mutation recipes. When it is false, ordinary pre-commit
   evaluation and automatic mutation hooks SHALL NOT execute that recipe, while
   enabled recipes remain available through normal scoped prerequisite and
   acceptance resolution. Disabled overrides, authorization, failure policies
@@ -10,6 +12,8 @@
   *Test:* `spec/models/pre_commit_requirement_spec.rb`,
   `spec/services/pre_commit_requirements/evaluate_spec.rb`,
   `spec/services/containers/quality_hooks_spec.rb`,
+  `spec/services/quality_metrics/dashboard_stats_spec.rb`,
+  `spec/jobs/scheduled_mutation_sweep_job_spec.rb`,
   `spec/requests/projects/pre_commit_requirements_spec.rb`.
 
 > Testable claims for the current shipped quality/backpressure mechanisms that
