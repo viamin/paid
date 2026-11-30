@@ -545,6 +545,30 @@ RSpec.describe ProcessRunQueueJob do
       expect(queued.reload.temporal_workflow_id).to be_nil
     end
 
+    # @spec CONTAINER-RUNTIME-060
+    it "blocks the saturated tenant owner for the pass instead of exhausting the iteration budget on their backlog" do
+      stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
+      stub_multi_host_registry(build_host_registry)
+      project = create(:project)
+      project.account.tenant_setting!.update!(max_concurrent_runs: 1)
+      project.created_by.settings.update!(max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
+      create(:agent_run, :running, project: project, container_host: "local")
+      6.times do |index|
+        create_preferred_host_run(project: project, host: "local").tap do |run|
+          run.update!(created_at: (20 - index).minutes.ago)
+        end
+      end
+      eligible = create_preferred_host_run(project: create(:project), host: "local")
+      allow(Rails.logger).to receive(:info)
+
+      described_class.new.perform
+
+      expect(eligible.reload.temporal_workflow_id).to be_present
+      expect(Rails.logger).to have_received(:info).with(
+        hash_including(message: "process_run_queue.capacity_denied", reason: "tenant_user_hard_ceiling")
+      )
+    end
+
     # @spec CONTAINER-RUNTIME-061
     %w[project user memory legacy].each do |constraint|
       context "with a saturated local #{constraint} backlog" do

@@ -300,7 +300,10 @@ class ProcessRunQueueJob < ApplicationJob
           else
             # Exclude the whole owner for the rest of this pass so a deep
             # backlog for a saturated user cannot consume the iteration budget
-            # one queued row at a time.
+            # one queued row at a time. This also covers "tenant_user_hard_ceiling"
+            # (Capacity::RunAdmission's cross-host tenant-owner quota): it is not
+            # host-local, so it isn't in HOST_LOCAL_DENIAL_REASONS above, and it
+            # correctly falls through to here rather than into skipped_ids.
             blocked_user_ids.add(user.id)
           end
 
