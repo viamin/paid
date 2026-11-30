@@ -122,6 +122,13 @@ observations retain the same persisted project/repository identity check. Curren
 cache. Policy absence preserves legacy full-verification behavior; unavailable
 or malformed policy does not authorize selective evidence.
 
+Disabling recovery suppresses its background state and repair work, not final
+execution-scope authorization. Repository-side selective execution can remain
+configured independently, so disabled recovery must still reject selected proof.
+Unavailable current refs or scope evidence fail closed rather than being assumed
+full. An early disabled-recovery return would bypass this boundary; ordinary
+full-test merges remain eligible when their scope can be established.
+
 Recovery branches created by Dispatch retain the `paid/main-ci-recovery-`
 prefix. CI forces these PRs through full execution before prediction; the
 recorded episode/head and ordinary review gates still govern repair admission.

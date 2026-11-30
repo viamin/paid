@@ -83,6 +83,11 @@
       "classification": "Existing always-run Paid group; actual child execution and source copies."
     },
     {
+      "path": "spec/paid/spec_helper_coverage_spec.rb",
+      "classification": "Existing always-run Paid group; real startup subprocesses and isolated temporary coverage data.",
+      "sha256": "c1bb426b8fd8c8fdc20d367672776c192bf5e2e7c7563c64a82d59d83ca0987f"
+    },
+    {
       "path": "spec/requests/projects_spec.rb",
       "sha256": "c0b0804a7ae360499d1fc4b64fb4386145b2a3a69269b3627cd717410ee87a2d",
       "classification": "Rails cache reads of runtime test responses, not source inspection."

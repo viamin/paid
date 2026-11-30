@@ -70,6 +70,16 @@ RSpec.describe Paid::RspecImpact::Profile, :no_db do
   end
 
   # @spec TEST-SUITE-044
+  it "rejects ambiguous coverage sessions with an actionable evidence reason" do
+    path = File.join(profile_directory, "collected/coverage/.resultset.json")
+    coverage = Paid::RspecImpact.read_json(path)
+    coverage["coverage_probe"] = coverage.values.first
+    Paid::RspecImpact.write_json(path, coverage)
+    expect(described_class.compare(profile_directory, root: "/workspace")).to include(
+      "comparable" => false, "collection_overhead_seconds" => nil, "evidence_reason" => "ambiguous_coverage")
+  end
+
+  # @spec TEST-SUITE-044
   it "rejects an interrupted report before computing a cost comparison" do
     write_leg("collected", count: 2)
     expect(described_class.compare(profile_directory, root: "/workspace")).to include("comparable" => false, "collection_overhead_seconds" => nil)

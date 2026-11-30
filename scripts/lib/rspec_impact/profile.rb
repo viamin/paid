@@ -41,6 +41,7 @@ module Paid
           "missed_failing_file_fraction" => nil, "full_tia_acceptance" => false }
       rescue StandardError => error
         { "comparable" => false, "reasons" => [ "incomplete_evidence:#{error.class}" ],
+          "evidence_reason" => error.is_a?(RspecImpact::Unavailable) ? error.message : "invalid_evidence",
           "collection_overhead_seconds" => nil, "missed_failure_evidence" => "unknown", "full_tia_acceptance" => false }
       end
 

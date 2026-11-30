@@ -545,7 +545,10 @@ Application coverage includes only normalized paths beneath the explicit checkou
 root’s `app/` and `lib/` directories; external libraries and fixture paths cannot
 satisfy or invalidate this comparison.
 Include startup and process finalization, not only RSpec's reported duration.
-Interrupted runs and missing or inconsistent evidence remain incomplete. Passing
+Coverage-probe subprocesses write into separate temporary directories, preserving
+the parent session and its single-session verification. Failed comparisons retain
+a controlled evidence-rejection reason. Interrupted runs and missing or inconsistent
+evidence remain incomplete. Passing
 examples alone do not establish zero missed failures or selection savings.
 
 Static-input review retains standalone UI-change detection, Apple live-plan
