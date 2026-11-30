@@ -239,6 +239,14 @@ explicitly. Failed responses identify the runner and safe status metadata
 without provider payloads or credentials. Harness authentication exceptions
 retain their type. Assessment failures never become acceptance evidence.
 
+Source-closure assessments allow a primary CLI up to 420 seconds within a
+480-second shared request budget. A measured GLM-5.3 assessment required 345
+seconds. The activity deadline is 540 seconds and its three attempts share a
+1,800-second schedule deadline. Existing workflow histories retain their
+recorded input and deadlines through registered patch guards; their activity
+attempts retain the previous 60/100-second request budgets. These allowances
+do not reset recovery counters or weaken response validation.
+
 ### Malformed report-only assessment recovery (#5184)
 
 The report-only acceptance-audit path treats a transport-successful response
@@ -1240,7 +1248,9 @@ visible rather than being implied away. Current closeout-assessment freshness
 is shown on each path, and stale assessment never establishes acceptance.
 
 Traversal is account-scoped, limited to visible current lane membership, and
-bounded by node, ranked-row, and path limits. Graph issue rows join projects for
+bounded by node, ranked-row, and path limits. The account-scoped blocking-edge
+relation is materialized once per traversal so recursive rounds reuse its joins
+instead of repeating tenant and blocking-state work at every ancestor depth. Graph issue rows join projects for
 account filtering but preload shared project records separately, so project
 audit history is not repeated for every graph node. Canonical auto-pick admission is
 evaluated only for roots in the bounded ranked result, so projects whose roots

@@ -8,7 +8,7 @@ RSpec.describe Automation::Providers::Github::RepositoryProvider do
     let(:client) { instance_double(GithubClient) }
     let(:project_class) do
       Class.new do
-        attr_accessor :github_token
+        attr_accessor :github_token, :review_settings
 
         def full_name = "acme/widgets"
       end
@@ -67,6 +67,8 @@ RSpec.describe Automation::Providers::Github::RepositoryProvider do
     end
 
     before do
+      allow(client).to receive(:file_content).and_raise(GithubClient::NotFoundError)
+      allow(client).to receive_messages(pull_request_ci_context: { head: "a" * 40, base: "b" * 40, base_ref: "main", default_branch: "main", default_sha: "b" * 40 }, full_verification_runs: [])
       allow(client).to receive_messages(
         pull_request: pr_resource,
         pull_requests: [ pr_resource ],

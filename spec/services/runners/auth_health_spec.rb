@@ -241,6 +241,19 @@ RSpec.describe Runners::AuthHealth do
       expect(fresh_result.expires_at).to be_within(1.second).of(second_expires_at)
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-010
+    it "reports an expired native millisecond credential when the CLI is unavailable" do
+      expires_at = 1.hour.ago.change(usec: 0)
+      runner
+      allow(Open3).to receive(:popen3).and_raise(Errno::ENOENT)
+
+      with_claude_credentials(claudeAiOauth: { expiresAt: expires_at.to_i * 1000 }) do
+        result = call_auth_health
+        expect(result.valid).to be(false)
+        expect(result.expires_at).to eq(expires_at)
+      end
+    end
+
     it "falls back to the native Claude credential file when the CLI is unavailable" do
       expires_at = 90.minutes.ago
       runner

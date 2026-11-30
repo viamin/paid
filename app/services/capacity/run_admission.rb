@@ -3,6 +3,7 @@
 module Capacity
   class RunAdmission
     DEFAULT_ESTIMATED_MEMORY_BYTES = 4 * 1024 * 1024 * 1024
+    HOST_LOCAL_DENIAL_REASONS = %w[host_hard_ceiling user_hard_ceiling project_hard_ceiling insufficient_docker_capacity].freeze
     DOCKER_SAMPLING_TIMEOUT_REASON = "docker_sampling_budget_exceeded".freeze
     BACKING_STORAGE_RESERVE_BYTES = 5.gigabytes
     BACKING_STORAGE_RECHECK_AFTER = 1.minute
@@ -26,7 +27,7 @@ module Capacity
     end
 
     def initialize(user:, project: nil, goal: nil, agent_run: nil, docker_snapshot: nil, reserved_agent_memory_bytes: nil, mode: nil,
-      selected_host: nil, selected_host_limit: nil, admission_snapshot: nil, now: Time.current)
+      selected_host: nil, selected_host_limit: nil, admission_snapshot: nil, now: Time.current, requested_resources: nil)
       @user = user
       @project = project
       @goal = goal
@@ -34,10 +35,21 @@ module Capacity
       @docker_snapshot = docker_snapshot
       @reserved_agent_memory_bytes = reserved_agent_memory_bytes
       @mode = mode
-      @selected_host = selected_host
+      @selected_host = selected_host.presence || agent_run&.workspace_volume_host.presence ||
+        agent_run&.container_host_selection&.dig("explicit_host").presence ||
+        project&.effective_preferred_docker_host_identifier.presence || Containers.host_registry.default_host
       @selected_host_limit = selected_host_limit
       @admission_snapshot = admission_snapshot
       @now = now
+      if requested_resources
+        raise ArgumentError, "Requested resources must be an object" unless requested_resources.is_a?(Hash)
+
+        values = requested_resources.symbolize_keys
+        unless values.keys.sort == %i[cpu_quota disk_bytes memory_bytes] && values.values.all? { |value| value.is_a?(Integer) && value.positive? }
+          raise ArgumentError, "Requested resources must specify positive CPU, memory and disk limits"
+        end
+        @requested_resource_override = values
+      end
     end
 
     def call
@@ -53,7 +65,7 @@ module Capacity
     attr_reader :admission_snapshot, :agent_run, :docker_snapshot, :goal, :now, :project, :reserved_agent_memory_bytes, :selected_host, :selected_host_limit, :user
 
     def build_decision(spend_guard_preview:)
-      # @spec CONTAINER-RUNTIME-006
+      # @spec CONTAINER-RUNTIME-006 CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-074
       return owner_missing_result unless user
 
       mode = @mode || user.settings.run_concurrency_mode
@@ -93,7 +105,7 @@ module Capacity
     end
 
     def manual_result(mode:)
-      remaining_slots = [ global_available_slots, host_available_slots, user_available_slots, project_available_slots, create_pr_available_slots ].compact.min
+      remaining_slots = [ global_available_slots, host_available_slots, tenant_user_available_slots, user_available_slots, project_available_slots, create_pr_available_slots ].compact.min
 
       {
         allowed: remaining_slots.positive?,
@@ -137,6 +149,7 @@ module Capacity
         remaining_memory_slots,
         global_available_slots,
         host_available_slots,
+        tenant_user_available_slots,
         user_available_slots,
         project_available_slots,
         create_pr_available_slots
@@ -243,20 +256,22 @@ module Capacity
 
     def decorate_capacity_state(decision)
       requested = requested_resources
-      global_requested = global_requested_resources
-      host_requested = host_requested_resources
       provisioning = provisioning_window
 
       decision.merge!(
+        tenant_user_active_count: tenant_user_active_count,
+        tenant_user_max_concurrent_runs: tenant_user_hard_ceiling,
+        hardware_scope: "host",
+        tenant_user_scope: "cross_host",
         requested_cpu_quota: requested[:cpu_quota],
         requested_memory_bytes: requested[:memory_bytes],
         requested_disk_bytes: requested[:disk_bytes],
-        current_global_requested_cpu_quota: global_requested[:cpu_quota],
-        current_global_requested_memory_bytes: global_requested[:memory_bytes],
-        current_global_requested_disk_bytes: global_requested[:disk_bytes],
-        current_host_requested_cpu_quota: host_requested[:cpu_quota],
-        current_host_requested_memory_bytes: host_requested[:memory_bytes],
-        current_host_requested_disk_bytes: host_requested[:disk_bytes],
+        current_global_requested_cpu_quota: current_global_requested_cpu_quota,
+        current_global_requested_memory_bytes: current_global_requested_memory_bytes,
+        current_global_requested_disk_bytes: current_global_requested_disk_bytes,
+        current_host_requested_cpu_quota: current_host_requested_cpu_quota,
+        current_host_requested_memory_bytes: current_host_requested_memory_bytes,
+        current_host_requested_disk_bytes: current_host_requested_disk_bytes,
         global_requested_cpu_quota_limit: infrastructure_limits[:global_requested_cpu_quota_limit],
         host_requested_cpu_quota_limit: infrastructure_limits[:host_requested_cpu_quota_limit],
         global_requested_memory_bytes_limit: infrastructure_limits[:global_requested_memory_bytes_limit],
@@ -425,7 +440,7 @@ module Capacity
     end
 
     def denial_reason(remaining_memory_slots:)
-      return nil if user_available_slots.positive? &&
+      return nil if slot_available?(tenant_user_available_slots) && user_available_slots.positive? &&
         slot_available?(host_available_slots) &&
         slot_available?(project_available_slots) &&
         slot_available?(create_pr_available_slots) &&
@@ -433,6 +448,7 @@ module Capacity
         (remaining_memory_slots.nil? || remaining_memory_slots.positive?)
 
       return "global_hard_ceiling" if global_available_slots.present? && global_available_slots <= 0
+      return "tenant_user_hard_ceiling" if tenant_user_available_slots && tenant_user_available_slots <= 0
       return "host_hard_ceiling" if selected_host_limit && host_available_slots.to_i <= 0
       return "insufficient_docker_capacity" if !remaining_memory_slots.nil? && remaining_memory_slots <= 0
       return "user_hard_ceiling" if user_available_slots <= 0
@@ -480,11 +496,15 @@ module Capacity
     end
 
     def user_active_count
-      @user_active_count ||= AgentRun.active_count_for_user(user)
+      @user_active_count ||= AgentRun.active_count_for_user(user, container_host: selected_host) +
+        ReviewDependencyBuild.active_count(user_id: user.id, container_host: selected_host_scope)
     end
 
     def project_active_count
-      @project_active_count ||= project ? AgentRun.active_count_for_project(project) : nil
+      @project_active_count ||= if project
+        AgentRun.active_count_for_project(project, container_host: selected_host) +
+          ReviewDependencyBuild.active_count(project_id: project.id, container_host: selected_host_scope)
+      end
     end
 
     def create_pr_active_count
@@ -498,7 +518,7 @@ module Capacity
     def host_active_count
       return nil unless selected_host_limit
 
-      @host_active_count ||= AgentRun.active_count_for_host(selected_host)
+      @host_active_count ||= AgentRun.active_count_for_host(selected_host) + ReviewDependencyBuild.active_count(container_host: selected_host_scope)
     end
 
     def host_available_slots
@@ -520,7 +540,7 @@ module Capacity
     end
 
     def global_active_count
-      @global_active_count ||= AgentRun.active_count_global
+      @global_active_count ||= AgentRun.active_count_global + ReviewDependencyBuild.active_count
     end
 
     def global_limit
@@ -537,16 +557,35 @@ module Capacity
       @global_available_slots = Capacity::GlobalLimit.enabled? ? [ global_limit - global_active_count, 0 ].max : nil
     end
 
+    def tenant_user_active_count
+      @tenant_user_active_count ||= AgentRun.active_count_for_user(user) + ReviewDependencyBuild.active_count(user_id: user.id)
+    end
+
+    def tenant_user_hard_ceiling
+      return @tenant_user_hard_ceiling if defined?(@tenant_user_hard_ceiling)
+
+      @tenant_user_hard_ceiling = user.account.tenant_max_concurrent_runs(nil)
+    end
+
+    def tenant_user_available_slots
+      return unless tenant_user_hard_ceiling
+
+      [ tenant_user_hard_ceiling - tenant_user_active_count, 0 ].max
+    end
+
     def user_hard_ceiling
-      @user_hard_ceiling ||= user.account.tenant_max_concurrent_runs(user.settings.max_concurrent_runs) ||
+      @user_hard_ceiling ||= user.settings.max_concurrent_runs || tenant_user_hard_ceiling ||
         TenantSetting::DEFAULT_GUARDRAILS.fetch("max_concurrent_runs")
     end
 
     def candidate_memory_bytes
+      return @requested_resource_override[:memory_bytes] if @requested_resource_override
+
       user.settings.container_memory_bytes.presence || DEFAULT_ESTIMATED_MEMORY_BYTES
     end
 
     def requested_resources
+      return @requested_resource_override if @requested_resource_override
       @requested_resources ||= Capacity::RequestedResources.for_context(
         user: user,
         project: project,
@@ -582,12 +621,20 @@ module Capacity
       end
     end
 
-    def current_global_requested_cpu_quota = global_requested_resources[:cpu_quota]
-    def current_global_requested_memory_bytes = global_requested_resources[:memory_bytes]
-    def current_global_requested_disk_bytes = global_requested_resources[:disk_bytes]
-    def current_host_requested_cpu_quota = host_requested_resources[:cpu_quota]
-    def current_host_requested_memory_bytes = host_requested_resources[:memory_bytes]
-    def current_host_requested_disk_bytes = host_requested_resources[:disk_bytes]
+    def current_global_requested_cpu_quota = global_requested_resources[:cpu_quota] + build_resources[:cpu_quota]
+    def current_global_requested_memory_bytes = global_requested_resources[:memory_bytes] + build_resources[:memory_bytes]
+    def current_global_requested_disk_bytes = global_requested_resources[:disk_bytes] + build_resources[:disk_bytes]
+    def current_host_requested_cpu_quota = host_requested_resources[:cpu_quota] + host_build_resources[:cpu_quota]
+    def current_host_requested_memory_bytes = host_requested_resources[:memory_bytes] + host_build_resources[:memory_bytes]
+    def current_host_requested_disk_bytes = host_requested_resources[:disk_bytes] + host_build_resources[:disk_bytes]
+
+    def build_resources
+      @build_resources ||= ReviewDependencyBuild.requested_resources
+    end
+
+    def host_build_resources
+      @host_build_resources ||= selected_host.present? ? ReviewDependencyBuild.requested_resources(container_host: selected_host_scope) : Capacity::RequestedResources.zero
+    end
 
     def infrastructure_limits
       @infrastructure_limits ||= Capacity::InfrastructureLimits.current(host: selected_host)

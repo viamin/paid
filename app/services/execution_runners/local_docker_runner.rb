@@ -613,9 +613,9 @@ module ExecutionRunners
       # Firewall rules are defense-in-depth — they restrict outbound traffic
       # but the container is already on a restricted Docker network. Raising
       # in dev/test/CI would block local development on hosts without iptables
-      # (e.g., macOS Docker Desktop, some CI runners). Production always
-      # raises: a firewall gap on a live deployment is a security incident.
-      raise ProvisionError, "Firewall setup failed: #{e.message}" if Rails.env.production?
+      # (e.g., macOS Docker Desktop, some CI runners). Remote backends and
+      # production always fail closed.
+      raise ProvisionError, "Firewall setup failed: #{e.message}" if Rails.env.production? || backend.remote?
     end
 
     # Builds the per-run egress gateway from the snapshot persisted on
@@ -641,7 +641,7 @@ module ExecutionRunners
       return nil unless policy_requires_egress_gateway?(policy)
 
       snapshot = AgentRuns::EgressPolicy::Snapshot.from_record(spec.agent_run)
-      return missing_snapshot_gateway!(agent_run: spec.agent_run) unless snapshot
+      return missing_snapshot_gateway!(agent_run: spec.agent_run, backend: backend) unless snapshot
 
       adapter = self.class.gateway_adapter
       AgentRuns::EgressPolicy::Gateway.new(
@@ -654,15 +654,15 @@ module ExecutionRunners
     # object already exists, so a restricted run that never got a snapshot
     # would otherwise skip fail-closed enforcement entirely. Production
     # raises so the run aborts instead of starting without the gateway path;
-    # non-production logs and returns +nil+ so hosts that never resolved a
+    # local non-production logs and returns +nil+ so hosts that never resolved a
     # snapshot (dev/test/CI) are not blocked, matching {apply_firewall!} and
     # {enforce_gateway!}'s existing relaxation there.
-    def missing_snapshot_gateway!(agent_run:)
+    def missing_snapshot_gateway!(agent_run:, backend:)
       Rails.logger.warn(
         message: "container.egress_gateway.missing_snapshot",
         agent_run_id: agent_run.id
       )
-      if Rails.env.production?
+      if Rails.env.production? || backend.remote?
         raise ProvisionError, "Egress gateway setup failed: no egress policy snapshot persisted for restricted run"
       end
 
@@ -691,7 +691,7 @@ module ExecutionRunners
         error: e.message,
         agent_run_id: gateway.agent_run.id
       )
-      raise ProvisionError, "Egress gateway setup failed: #{e.message}" if Rails.env.production?
+      raise ProvisionError, "Egress gateway setup failed: #{e.message}" if Rails.env.production? || gateway.backend.remote?
 
       false
     end

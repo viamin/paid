@@ -17,6 +17,10 @@ RSpec.describe "agent_runs/_detail_actions", :no_db, type: :view do
 
       def auth_provider = nil
 
+      def container_host_selection = {}
+
+      def selected_runner_only? = false
+
       def waiting_recovery? = status == "waiting_recovery"
 
       def automatic? = trigger_type == "automatic"

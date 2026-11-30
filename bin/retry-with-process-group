@@ -228,7 +228,7 @@ run_attempt() {
   fi
 
   terminate_watchdog "$watchdog" "$watchdog_group_leader"
-  if kill -0 -- "-$group_leader" 2>/dev/null; then
+  if group_has_live_processes "$group_leader"; then
     terminate_group "$group_leader"
     rm -f "$timeout_marker"
     rm -f "$watchdog_ready"

@@ -163,7 +163,7 @@ RSpec.describe CiWorkflowFile, :no_db do
   it "gates shard recovery on a completed classification with recoverable legs" do
     job = workflow.fetch("jobs").fetch("shard-recovery")
 
-    expect(job.fetch("needs")).to eq("shard-status")
+    expect(job.fetch("needs")).to eq([ "shard-status", "mcp-write-tool-inventory" ])
     expect(job.fetch("if")).to include("needs.shard-status.result == 'success'")
     expect(job.fetch("if")).to include("needs.shard-status.outputs.recoverable != ''")
     expect(job.fetch("services").keys).to include("postgres", "qdrant")

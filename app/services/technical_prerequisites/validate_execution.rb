@@ -34,6 +34,13 @@ module TechnicalPrerequisites
       inspection = CapabilityInspection.call(agent_run:, performance_recipe:)
       return persist_unavailable(inspection) unless inspection.runnable?
 
+      if agent_run.goal == AgentRun::CLOSEOUT_VERIFICATION_GOAL && (host = agent_run.external_metadata.dig("closeout_capacity", "host")).present?
+        unless inspection.compatible_hosts.include?(host)
+          return persist_terminal("unavailable", error: "The admitted execution host is no longer compatible or available.")
+        end
+        inspection = inspection.with(host:)
+      end
+
       execute_validation(inspection)
     rescue Containers::ServiceProvisioner::Error => error
       return cancelled_result if cancelled?

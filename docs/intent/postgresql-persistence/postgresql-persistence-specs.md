@@ -129,6 +129,32 @@
   *Code:* `RestoreNonrecursiveStrategyTenantPolicies`, strategy reference `fx`
   functions and triggers.
 
+- [x] **POSTGRESQL-PERSISTENCE-014** — When a regression test replays a
+  historical schema migration, it SHALL execute through Rails and
+  roll back fixture DDL, preserving rows, indexes, constraints, policies and triggers.
+  *Tests:* `spec/migrations/create_strategies_and_strategy_versions_spec.rb`,
+  `spec/migrations/create_configuration_bundles_spec.rb`, and historical spec
+  paths in `docs/experiments/pghero-index-rollup-2026-11-29.json`.
+
+- [x] **POSTGRESQL-PERSISTENCE-028** — Removing redundant quality-metric run
+  and prompt-version prefixes SHALL preserve run/type uniqueness, full prompt
+  history including unscored metrics, the partial recent-score index, all other
+  indexes, score data, foreign keys and tenant policies. Removal and rollback
+  SHALL use concurrent index operations.
+  *Tests:* `spec/migrations/remove_redundant_quality_metric_indexes_spec.rb`,
+  `spec/models/quality_metric_spec.rb`,
+  `spec/services/quality_metrics/trend_analysis_spec.rb`,
+  `spec/services/prompt_evolution/sample_runs_spec.rb`.
+  *Code:* `RemoveRedundantQualityMetricIndexes`.
+
+- [x] **POSTGRESQL-PERSISTENCE-029** — The redundant-index migrations listed
+  in `docs/experiments/pghero-index-rollup-2026-11-29.json` SHALL remove only
+  their declared nonunique indexes, retain covering indexes, rows, constraints
+  and tenant policies, and restore the original index definitions on rollback.
+  Target regression tests SHALL preserve the catalog state present before each example.
+  *Tests:* Per-target `spec/migrations/` paths in the rollup manifest.
+  *Code:* Versioned `db/migrate/` paths in the rollup manifest.
+
 - [x] **POSTGRESQL-PERSISTENCE-030** — When a valid nonunique PostgreSQL
   btree index has a redundant single-column prefix index, the persistence layer
   SHALL remove the redundant index with a reversible concurrent migration while

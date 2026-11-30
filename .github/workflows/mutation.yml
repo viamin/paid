@@ -2,6 +2,7 @@ name: Mutation
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [ main ]
   schedule:
     - cron: "17 9 * * *"
@@ -17,7 +18,6 @@ env:
   BUNDLE_FROZEN: "true"
   RAILS_ENV: test
   SECRET_KEY_BASE: test-secret-key-base
-  RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
   PAID_DEVELOPMENT_DATABASE: paid_test
   PAID_DEVELOPMENT_CABLE_DATABASE: paid_test
   PAID_TEST_DATABASE: paid_test
@@ -32,10 +32,57 @@ env:
   COVERAGE: "false"
 
 jobs:
+  scope:
+    # @spec MUTATION-CI-001 MUTATION-CI-003 MUTATION-CI-004
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.draft == false
+      && (
+        contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      relevant: ${{ steps.changes.outputs.relevant }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect mutation inputs
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed_files=$(mktemp)
+          trap 'rm -f "$changed_files"' EXIT
+          git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$changed_files"
+          relevant=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              app/*.rb|spec/*.rb|spec/support/*|spec/factories/*|spec/fixtures/*|config/*|lib/*|db/*|bin/*|Gemfile|Gemfile.lock|Rakefile|config.ru|.tool-versions|.ruby-version|.rspec|.simplecov|.mutant.yml|.github/workflows/mutation.yml)
+                relevant=true
+                break
+                ;;
+            esac
+          done < "$changed_files"
+          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
+
   incremental:
-    if: github.event_name == 'pull_request'
+    needs: scope
+    # @spec STAGED-CI-005
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.draft == false
+      && (
+        contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && needs.scope.outputs.relevant == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
 
     services:
       postgres:
@@ -50,6 +97,9 @@ jobs:
           --health-interval=10s
           --health-timeout=5s
           --health-retries=5
+
+    env:
+      RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
 
     steps:
       - name: Checkout code
@@ -67,8 +117,11 @@ jobs:
             echo "RAILS_TEST_KEY=$RAILS_MASTER_KEY_FALLBACK" >> "$GITHUB_ENV"
           fi
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
@@ -140,6 +193,9 @@ jobs:
           --health-timeout=5s
           --health-retries=5
 
+    env:
+      RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
+
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -156,8 +212,11 @@ jobs:
             echo "RAILS_TEST_KEY=$RAILS_MASTER_KEY_FALLBACK" >> "$GITHUB_ENV"
           fi
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
@@ -210,3 +269,29 @@ jobs:
         with:
           name: mutation-full-log
           path: ${{ env.MUTANT_OUTPUT_FILE }}
+
+  ready-validation:
+    name: Mutation ready validation
+    needs: [scope, incremental]
+    # @spec STAGED-CI-005
+    if: >-
+      always() && !cancelled() && github.event_name == 'pull_request'
+      && github.event.pull_request.draft == false
+      && (
+        contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require mutation validation
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          RELEVANT: ${{ needs.scope.outputs.relevant }}
+          RESULT: ${{ needs.incremental.result }}
+        run: |
+          [ "$SCOPE_RESULT" = success ] || exit 1
+          case "$RELEVANT" in
+            true) test "$RESULT" = success ;;
+            false) test "$RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac

@@ -14,9 +14,15 @@ workflows:
     create-sub-issues-idempotent-retry-v1:
       introduced_on: "2026-07-04"
   Workflows::GitHubPollWorkflow:
+    github-poll-pr-handoff-progress-v1:
+      introduced_on: "2026-11-28"
+    github-poll-pr-scan-pages-v1:
+      introduced_on: "2026-11-28"
     github-poll-activity-heartbeats-v1:
       introduced_on: "2026-07-08"
   Workflows::AgentExecutionWorkflow:
+    source-closure-cli-budget-v1:
+      introduced_on: "2026-11-29"
     evidence-backed-followup-review-resolution-v1:
       introduced_on: "2026-11-22"
     cleanup-owned-resources-v1:
@@ -58,6 +64,8 @@ workflows:
     agent-execution-maintenance-tool-evidence-v1:
       introduced_on: "2026-11-19"
   Workflows::SourceClosureRecoveryWorkflow:
+    source-closure-recovery-cli-budget-v1:
+      introduced_on: "2026-11-29"
     source-closure-recovery-control-routing-v1:
       introduced_on: "2026-11-21"
     source-closure-timeout-cause-v1:

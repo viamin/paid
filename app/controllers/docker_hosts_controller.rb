@@ -78,6 +78,7 @@ class DockerHostsController < ApplicationController
     authorize current_account, :update?
     unless persist_setup_fields
       load_setup_guide
+      flash.now[:setup_feedback_target] = setup_feedback_target
       flash.now[:alert] = "Unable to update remote setup details."
       return render :setup, status: :unprocessable_content
     end
@@ -92,14 +93,26 @@ class DockerHostsController < ApplicationController
       load_setup_guide
       @generated_server_private_key_pem = result.server_private_key_pem
       prevent_secret_caching!
+      flash.now[:setup_feedback_target] = setup_feedback_target
       flash.now[:notice] = "#{result.message} Copy the private key now. Future visits require regeneration."
       return render :setup
     end
 
-    redirect_to setup_docker_host_path(@docker_host), result.success? ? { notice: result.message } : { alert: result.message }
+    flash[:setup_feedback_target] = setup_feedback_target
+    redirect_to setup_docker_host_path(@docker_host, anchor: setup_feedback_target),
+      result.success? ? { notice: result.message } : { alert: result.message }
   end
 
   private
+
+  def setup_feedback_target
+    case params[:helper_action]
+    when "generate_client_bundle" then "setup-client-feedback"
+    when "upload_client_bundle" then "setup-upload-feedback"
+    when "generate_server_material", "mark_manual_step" then "setup-server-feedback"
+    else "setup-verification-feedback"
+    end
+  end
 
   def set_tenant_setting
     @tenant_setting = current_account.tenant_setting!

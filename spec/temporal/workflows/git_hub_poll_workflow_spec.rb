@@ -7,6 +7,9 @@ RSpec.describe Workflows::GitHubPollWorkflow do
 
   before do
     allow(workflow).to receive(:quality_gate_allows_run?).and_return(true)
+    allow(Temporalio::Workflow).to receive(:patched).and_return(true)
+    allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-scan-pages-v1").and_return(false)
+    allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-handoff-progress-v1").and_return(false)
   end
 
   def stub_planning_workflow_start(workflow)
@@ -243,6 +246,8 @@ RSpec.describe Workflows::GitHubPollWorkflow do
     before do
       allow(workflow).to receive(:run_activity).and_return({ automation_results: [] })
       allow(Temporalio::Workflow).to receive_messages(logger: logger, patched: true)
+      allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-handoff-progress-v1").and_return(false)
+      allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-scan-pages-v1").and_return(false)
     end
 
     def activity_error_with_cause(cause)
@@ -271,6 +276,69 @@ RSpec.describe Workflows::GitHubPollWorkflow do
         .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
       expect(workflow).to have_received(:handle_pr_scan_results).with({ automation_results: [] }, 1)
       expect(result).to eq({ automation_results: [] })
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-025
+    it "hands off each page before scanning the next and retains notification inputs" do
+      allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-scan-pages-v1").and_return(true)
+      cursor = { after_issue_id: 20, through_issue_id: 30 }
+      first = { automation_results: [ { decisions: [ { type: "queue_review_run", issue_id: 20, source_pull_request_number: 42 } ] } ],
+                pr_issue_ids: [ 20 ], pending_review_states: [ { issue_id: 20 } ], next_cursor: cursor }
+      second = { automation_results: [], pr_issue_ids: [ 30 ], pending_review_states: [ { issue_id: 30 } ], next_cursor: nil }
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1, paginated: true }, anything).and_return(first)
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1, paginated: true, **cursor }, anything).and_return(second)
+
+      expect(workflow).to receive(:run_activity)
+        .with(Activities::QueueAgentRunActivity, hash_including(issue_id: 20, goal: "review"), timeout: 30).ordered
+      expect(workflow).to receive(:run_activity)
+        .with(Activities::RecordPollHeartbeatActivity, { project_id: 1 }, timeout: 10).ordered
+      expect(workflow).to receive(:run_activity)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1, paginated: true, **cursor }, anything).ordered.and_return(second)
+
+      result = workflow.send(:maybe_scan_paid_prs, 1)
+
+      expect(result[:pr_issue_ids]).to eq([ 20, 30 ])
+      expect(result[:pending_review_states]).to eq([ { issue_id: 20 }, { issue_id: 30 } ])
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-025
+    it "refreshes poll progress between slow PR handoffs within the same page" do
+      allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-handoff-progress-v1").and_return(true)
+      commands = []
+      allow(workflow).to receive(:run_activity) do |activity, input, **_options|
+        commands << [ activity, input ]
+        { queued: true }
+      end
+      results = [ 20, 30 ].map do |id|
+        { decisions: [ { type: "queue_review_run", issue_id: id, source_pull_request_number: id } ] }
+      end
+
+      workflow.send(:handle_pr_scan_results, { automation_results: results }, 1)
+
+      expect(commands.map(&:first)).to eq([
+        Activities::QueueAgentRunActivity, Activities::RecordPollHeartbeatActivity,
+        Activities::QueueAgentRunActivity, Activities::RecordPollHeartbeatActivity
+      ])
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-025
+    it "keeps a later page failure unavailable after handing off earlier work" do
+      allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-scan-pages-v1").and_return(true)
+      cursor = { after_issue_id: 20, through_issue_id: 30 }
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1, paginated: true }, anything)
+        .and_return({ automation_results: [], pr_issue_ids: [ 20 ], next_cursor: cursor })
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1, paginated: true, **cursor }, anything)
+        .and_raise(StandardError, "scan unavailable")
+      allow(workflow).to receive(:record_swallowed_non_critical_activity_failure)
+      allow(workflow).to receive(:handle_pr_scan_results)
+
+      expect(workflow.send(:maybe_scan_paid_prs, 1)).to be_nil
+      expect(workflow).to have_received(:handle_pr_scan_results).once
+      expect(workflow).to have_received(:record_swallowed_non_critical_activity_failure)
     end
 
     it "swallows scan activity errors so the poll loop survives" do
