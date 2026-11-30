@@ -18,7 +18,7 @@ RSpec.describe RemoveProjectMcpServersProjectIdIndex do
     connection.schema_cache.clear!
   end
 
-  it "drops the covered project_id index without blocking writes" do # @spec POSTGRESQL-PERSISTENCE-014
+  it "drops the covered project_id index without blocking writes" do # @spec POSTGRESQL-PERSISTENCE-PROJECT-MCP-SERVER-INDEX-001
     expect(described_class.disable_ddl_transaction).to be(true)
 
     expect { migration.up }.not_to raise_error
@@ -29,7 +29,7 @@ RSpec.describe RemoveProjectMcpServersProjectIdIndex do
     expect(covering_index.columns).to eq(%w[project_id mcp_server_definition_id])
   end
 
-  it "re-creates the covered project_id index on rollback" do # @spec POSTGRESQL-PERSISTENCE-014
+  it "re-creates the covered project_id index on rollback" do # @spec POSTGRESQL-PERSISTENCE-PROJECT-MCP-SERVER-INDEX-001
     migration.up
 
     expect { migration.down }.not_to raise_error
@@ -38,7 +38,7 @@ RSpec.describe RemoveProjectMcpServersProjectIdIndex do
     expect(legacy_index.columns).to eq(%w[project_id])
   end
 
-  it "leaves the catalog untouched when the covered index is already absent" do # @spec POSTGRESQL-PERSISTENCE-014
+  it "leaves the catalog untouched when the covered index is already absent" do # @spec POSTGRESQL-PERSISTENCE-PROJECT-MCP-SERVER-INDEX-001
     drop_legacy_index
 
     expect { migration.up }.not_to raise_error
@@ -47,8 +47,19 @@ RSpec.describe RemoveProjectMcpServersProjectIdIndex do
     expect(covering_index).not_to be_nil
   end
 
-  it "keeps the covered index when the covering index is missing" do # @spec POSTGRESQL-PERSISTENCE-014
+  it "keeps the covered index when the covering index is missing" do # @spec POSTGRESQL-PERSISTENCE-PROJECT-MCP-SERVER-INDEX-001
     drop_covering_index
+
+    expect { migration.up }.not_to raise_error
+
+    expect(legacy_index).not_to be_nil
+  end
+
+  it "keeps the covered index when the covering index is partial" do # @spec POSTGRESQL-PERSISTENCE-PROJECT-MCP-SERVER-INDEX-001
+    drop_covering_index
+    connection.add_index :project_mcp_servers, [ :project_id, :mcp_server_definition_id ],
+      unique: true, name: described_class::COVERING_INDEX_NAME, where: "project_id IS NOT NULL"
+    connection.schema_cache.clear!
 
     expect { migration.up }.not_to raise_error
 
@@ -82,8 +93,9 @@ RSpec.describe RemoveProjectMcpServersProjectIdIndex do
   end
 
   def create_covering_index
+    drop_covering_index
     connection.add_index :project_mcp_servers, [ :project_id, :mcp_server_definition_id ],
-      unique: true, name: described_class::COVERING_INDEX_NAME unless covering_index
+      unique: true, name: described_class::COVERING_INDEX_NAME
     connection.schema_cache.clear!
   end
 end

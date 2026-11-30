@@ -35,8 +35,9 @@ the primary schema.
 
 Duplicate-index findings raised by the development PgHero Overview scanner
 are resolved by dropping the covered index, never the covering one, through a
-reversible concurrent migration that verifies the covering index exists in
-the catalog before removing anything; rollback re-creates the dropped index.
+reversible concurrent migration that verifies a valid, non-partial covering
+index exists in the catalog before removing anything; rollback re-creates the
+dropped index.
 `project_mcp_servers` relies on `idx_project_mcp_servers_unique` as its sole
 `project_id` access path, and tables gaining a composite index whose leading
 column matches an existing single-column index should not keep both.
