@@ -11,18 +11,28 @@ on:
         options:
           - factory_prof
           - factory_doctor
+          - impact_pair
+      shard:
+        description: "Normal shard index for paired profiling (0-4)"
+        type: choice
+        default: "0"
+        options: ["0", "1", "2", "3", "4"]
+      seed:
+        description: "RSpec seed for both paired runs"
+        type: string
+        default: "40147"
 
 permissions:
   contents: read
 
 concurrency:
-  group: test-prof-${{ github.ref }}
-  cancel-in-progress: true
+  group: test-prof-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   profile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 360
 
     services:
       postgres:
@@ -42,7 +52,15 @@ jobs:
         ports:
           - 6333:6333
 
+      qdrant_collected:
+        image: qdrant/qdrant:v1.13.2
+        ports:
+          - 6335:6333
+
     env:
+      PROFILE_MODE: ${{ inputs.profiler }}
+      PROFILE_SHARD: ${{ inputs.shard }}
+      PROFILE_SEED: ${{ inputs.seed }}
       BUNDLE_FROZEN: "true"
       RAILS_ENV: test
       SECRET_KEY_BASE: test-secret-key-base
@@ -53,10 +71,10 @@ jobs:
       DB_HOST: localhost
       PGHOST: localhost
       PGPORT: 5432
-      DB_USERNAME: postgres
-      PGUSER: postgres
-      DB_PASSWORD: postgres
-      PGPASSWORD: postgres
+      DB_USERNAME: paid_runtime
+      PGUSER: paid_runtime
+      DB_PASSWORD: paid_runtime
+      PGPASSWORD: paid_runtime
       TMPDIR: ${{ github.workspace }}/.tmp-build
       YARN_CACHE_FOLDER: ${{ github.workspace }}/.cache-yarn
       XDG_CACHE_HOME: ${{ github.workspace }}/.cache
@@ -70,6 +88,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+
+      - name: Validate profiler inputs
+        run: |
+          case "$PROFILE_MODE" in factory_prof|factory_doctor|impact_pair) ;; *) exit 1 ;; esac
+          if [ "$PROFILE_MODE" = impact_pair ]; then
+            case "$PROFILE_SHARD" in 0|1|2|3|4) ;; *) exit 1 ;; esac
+            [[ "$PROFILE_SEED" =~ ^[0-9]{1,10}$ ]] && (( 10#$PROFILE_SEED <= 2147483647 ))
+          fi
 
       - name: Normalize test master key
         if: env.RAILS_TEST_KEY == ''
@@ -177,10 +203,21 @@ jobs:
           apt_with_retry install -y postgresql-client-16
           psql --version
 
+      - name: Create restricted test role
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -U postgres -d postgres <<'SQL'
+          CREATE ROLE paid_runtime LOGIN CREATEDB CREATEROLE NOSUPERUSER NOBYPASSRLS PASSWORD 'paid_runtime';
+          SQL
+          PGPASSWORD=paid_runtime psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -U paid_runtime -d postgres -c 'SELECT 1'
+
       - name: Set up database
+        if: inputs.profiler != 'impact_pair'
         run: bin/rails db:create db:schema:load
 
       - name: Bootstrap test defaults
+        if: inputs.profiler != 'impact_pair'
         run: bin/rails ci:bootstrap_test_defaults
 
       - name: Verify Qdrant health
@@ -191,7 +228,10 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p tmp/test_prof
-          case "${{ inputs.profiler }}" in
+          case "$PROFILE_MODE" in
+            impact_pair)
+              bin/profile-test-impact
+              ;;
             factory_prof)
               FPROF=1 bin/rspec --exclude-pattern "spec/performance/**/*_spec.rb,spec/system/**/*_spec.rb" | tee tmp/test_prof/factory_prof.log
               ;;
@@ -208,3 +248,4 @@ jobs:
           path: tmp/test_prof/**
           if-no-files-found: warn
           retention-days: 7
+          include-hidden-files: true

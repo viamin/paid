@@ -1,0 +1,82 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "tmpdir"
+
+require_relative "../../../scripts/lib/rspec_impact/profile"
+
+RSpec.describe Paid::RspecImpact::Profile, :no_db do
+  let(:profile_directory) { Dir.mktmpdir("impact-profile-spec") }
+
+  before do
+    %w[control collected].each { |leg| write_leg(leg) }
+    Paid::RspecImpact.write_json(File.join(profile_directory, "identity.json"), { "seed" => 40147 })
+    Paid::RspecImpact.write_json(File.join(profile_directory, "collected/export.json"), { "wall_seconds" => 2.0 })
+  end
+
+  after { FileUtils.remove_entry(profile_directory) }
+
+  def write_leg(leg, id: "./spec/example_spec.rb[1:1]", hits: 1, count: 1, close: true, seed: 40147, exit_code: 0)
+    directory = File.join(profile_directory, leg)
+    example = { "id" => id, "file_path" => "./spec/example_spec.rb", "status" => "passed" }
+    Paid::RspecImpact.write_json(File.join(directory, "report.json"), {
+      "seed" => seed, "examples" => [ example ], "summary" => { "example_count" => count, "failure_count" => 0,
+        "pending_count" => 0, "errors_outside_of_examples_count" => 0 } })
+    Paid::RspecImpact.write_json(File.join(directory, "execution.json"), { "exit_code" => exit_code, "wall_seconds" => leg == "control" ? 10.0 : 15.0 })
+    Paid::RspecImpact.write_json(File.join(directory, "coverage/.resultset.json"), {
+      "RSpec shard 1/5" => { "coverage" => { "/workspace/app/model.rb" => { "lines" => [ hits, 1, nil ] } } } })
+    events = [ { event: "start", expected_examples: 1 }, { event: "example", id: id, file: example.fetch("file_path"), status: "passed" },
+      { event: "summary", examples: 1, outside_errors: 0, failures: 0, pending: 0 } ]
+    events << { event: "close" } if close
+    File.write(File.join(directory, "events.jsonl"), events.map { |event| JSON.generate(event) }.join("\n") + "\n")
+  end
+
+  # @spec TEST-SUITE-044
+  it "includes export cost without claiming missed-failure or rollout acceptance" do
+    result = described_class.compare(profile_directory)
+    expect(result).to include("comparable" => true, "collection_overhead_seconds" => 7.0,
+      "missed_failure_evidence" => "unknown", "missed_failing_file_fraction" => nil, "full_tia_acceptance" => false)
+  end
+
+  # @spec TEST-SUITE-044
+  it "rejects an interrupted report before computing a cost comparison" do
+    write_leg("collected", count: 2)
+    expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
+  end
+
+  # @spec TEST-SUITE-044
+  it "rejects different examples even when both processes pass" do
+    write_leg("collected", id: "./spec/example_spec.rb[1:2]")
+    expect(described_class.compare(profile_directory)).to include("comparable" => false, "reasons" => [ "reporter_mismatch" ])
+  end
+
+  # @spec TEST-SUITE-044
+  it "rejects lost application coverage even when both reporters pass" do
+    write_leg("collected", hits: 0)
+    expect(described_class.compare(profile_directory)).to include("comparable" => false, "reasons" => [ "application_coverage_lost" ])
+  end
+
+  # @spec TEST-SUITE-044
+  it "rejects a missing finalization event" do
+    write_leg("collected", close: false)
+    expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
+  end
+
+  # @spec TEST-SUITE-044
+  it "rejects a different execution seed" do
+    write_leg("collected", seed: 42)
+    expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
+  end
+
+  # @spec TEST-SUITE-044
+  it "rejects a failed child even when its reporter says passed" do
+    write_leg("collected", exit_code: 1)
+    expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
+  end
+
+  # @spec TEST-SUITE-044
+  it "rejects invalid export timing before reporting savings" do
+    Paid::RspecImpact.write_json(File.join(profile_directory, "collected/export.json"), { "wall_seconds" => -1 })
+    expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
+  end
+end

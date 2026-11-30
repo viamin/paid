@@ -452,6 +452,35 @@ profiling does not relax normal CI requirements. Compare before/after focused
 examples and actual CI wall time. Five jobs reduce latency at the cost of extra
 setup runner minutes; they do not claim a fivefold reduction in total CPU work.
 
+### Manual collector comparison
+
+The existing manual test-prof workflow offers an `impact_pair` option alongside
+the factory profilers. It uses the existing hosted runner and PostgreSQL/Qdrant
+services rather than reserving the operating Paid host for long measurements.
+Allow the manual profiler 360 minutes; its previous one-hour bound cannot cover
+the observed complete suite. This changes no automatic CI gate or runner tier.
+
+Run one complete existing shard twice at the same source revision and seed,
+first without collection and then with CallStrategy. Retain the existing RSpec
+entry point, SimpleCov session and fixture behavior. Use separate fresh databases
+with identical schemas and restricted runtime roles, and fresh equivalent Qdrant
+state. Refuse schema loading into an existing non-empty database or clearing a
+reused service to make a leg look fresh. Record actual tool versions, resource limits and
+cache preparation separately from execution. Respect the impact kill switch.
+
+Preserve JSON results, per-example progress, raw coverage, raw maps and export
+timings even on failure. Compare source/recipe identities, selected shard files,
+reporter IDs, statuses and application coverage before computing a cost ratio.
+Include startup and process finalization, not only RSpec's reported duration.
+Interrupted runs and missing or inconsistent evidence remain incomplete. Passing
+examples alone do not establish zero missed failures or selection savings.
+
+The workflow emits experimental artifacts only. It cannot publish a trusted main
+baseline, enable automatic collection or promote selective execution. Normal
+full tests and the 80% aggregate coverage gate remain authoritative. Manual runs
+queue without cancelling another profiler run. Existing factory profiler options
+retain their behavior.
+
 Normal test logging defaults to `info`, retaining application info, warnings,
 and errors without formatting every SQL debug event. `RAILS_LOG_LEVEL=debug`
 restores SQL diagnostics for investigation. This changes only test logging;
