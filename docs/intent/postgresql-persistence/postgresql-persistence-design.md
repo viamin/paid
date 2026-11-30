@@ -79,7 +79,8 @@ projects account_id index removal (#5850) dropped
 `index_projects_on_account_id` after measurements confirmed
 `index_projects_on_account_id_and_active` (account_id, active) serves
 account_id-only lookups; the concurrent, reversible migration guards on
-covering-index presence, validity, and leading column before dropping.
+covering-index presence, validity, unfiltered scope, relation, and leading
+column before dropping.
 
 Tenant isolation is enforced in PostgreSQL with helper functions driven by
 `paid.current_account_id` and `paid.bypass_tenant_rls`. The application also

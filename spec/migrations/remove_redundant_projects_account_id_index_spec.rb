@@ -90,6 +90,31 @@ RSpec.describe RemoveRedundantProjectsAccountIdIndex do
     expect(index_present?(described_class::UNNEEDED_INDEX_NAME)).to be(true)
   end
 
+  it "refuses to remove the redundant index when the covering composite is on another relation" do
+    original_search_path = connection.select_value("SHOW search_path")
+
+    begin
+      connection.execute("CREATE SCHEMA covering_index_drift")
+      connection.execute(<<~SQL.squish)
+        CREATE TABLE covering_index_drift.widgets (
+          id bigint PRIMARY KEY, account_id bigint, active boolean
+        )
+      SQL
+      connection.execute(<<~SQL.squish)
+        CREATE INDEX index_projects_on_account_id_and_active
+          ON covering_index_drift.widgets (account_id, active)
+      SQL
+      connection.execute("SET search_path = covering_index_drift, public")
+
+      expect { migration.up }.to raise_error(RuntimeError, /#{described_class::COVERING_INDEX_NAME}/)
+    ensure
+      connection.execute("SELECT set_config('search_path', #{connection.quote(original_search_path)}, false)")
+      connection.execute("DROP SCHEMA IF EXISTS covering_index_drift CASCADE")
+    end
+
+    expect(index_present?(described_class::UNNEEDED_INDEX_NAME)).to be(true)
+  end
+
   private
 
   def restore_original_indexes!(legacy_existed)

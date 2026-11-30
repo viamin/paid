@@ -134,7 +134,8 @@
   `index_projects_on_account_id_and_active` composite index; the redundant
   single-column `index_projects_on_account_id` SHALL be removed by a
   reversible concurrent migration that verifies the covering index is present,
-  valid, and leads with account_id before removing anything. Rollback SHALL
+  valid, unfiltered (not partial), on the projects relation, and leads with
+  account_id before removing anything. Rollback SHALL
   restore the removed index (PgHero duplicate-index finding, #5850).
   *Tests:* `spec/migrations/remove_redundant_projects_account_id_index_spec.rb`.
   *Code:* `RemoveRedundantProjectsAccountIdIndex`.
