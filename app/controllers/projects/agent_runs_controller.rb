@@ -878,6 +878,12 @@ module Projects
         return
       end
 
+      if @agent_run.selected_runner_only? && @agent_run.runner.nil? && params[:runner].blank?
+        redirect_to project_agent_run_path(@project, @agent_run),
+          alert: "The selected runner no longer exists. Choose a replacement runner to retry."
+        return
+      end
+
       agent_type = retry_agent_type_for(@agent_run)
       if agent_type.nil?
         redirect_to project_agent_run_path(@project, @agent_run),
@@ -909,7 +915,7 @@ module Projects
         reconciliation: Issues::NoProgressCreatePrHold.release_fact_for(@agent_run.issue),
         # @spec MAINT-015 — retries preserve the maintenance context snapshot.
         **@agent_run.maintenance_context_attributes,
-        **resolved_container_host_attributes(runner: retry_runner),
+        **retry_container_host_attributes(runner: retry_runner),
         trigger_type: "manual",
         status: "queued"
       )
@@ -1377,6 +1383,9 @@ module Projects
 
       host_attributes = resolved_container_host_attributes(runner: resolved_runner)
       external_metadata = host_attributes[:external_metadata] || {}
+      if ActiveModel::Type::Boolean.new.cast(params[:selected_runner_only])
+        external_metadata = external_metadata.merge("runner_selection_mode" => "selected_only")
+      end
       external_metadata = external_metadata.merge("plan_docs" => plan_docs) if plan_docs.any?
 
       ActiveRecord::Base.transaction do
@@ -2124,6 +2133,25 @@ module Projects
         account: current_account,
         requested_container_host: params[:container_host].to_s.presence
       )
+    end
+
+    def retry_container_host_attributes(runner:)
+      requested_host = if params.key?(:container_host)
+        params[:container_host].to_s.presence
+      else
+        @agent_run.container_host_selection["explicit_host"].presence
+      end
+      attributes = Containers::ResolveHostForRun.call(
+        project: @project, runner: runner, account: current_account, requested_container_host: requested_host)
+      selected_only = if params.key?(:selected_runner_only)
+        ActiveModel::Type::Boolean.new.cast(params[:selected_runner_only])
+      else
+        @agent_run.selected_runner_only?
+      end
+      if selected_only
+        attributes[:external_metadata] = attributes.fetch(:external_metadata, {}).merge("runner_selection_mode" => "selected_only")
+      end
+      attributes
     end
 
     def docker_host_selection_context(runner: nil)

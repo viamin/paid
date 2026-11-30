@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [ main ]
 
@@ -38,30 +39,85 @@ jobs:
 
   lint:
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-latest
+    outputs:
+      contracts_changed: ${{ steps.specialized_changes.outputs.contracts_changed }}
+      migrations_changed: ${{ steps.specialized_changes.outputs.migrations_changed }}
+      performance_changed: ${{ steps.specialized_changes.outputs.performance_changed }}
     env:
       BUNDLE_FROZEN: "true"
+      BUNDLE_WITHOUT: temporal
       RUBOCOP_CACHE_ROOT: tmp/rubocop
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Detect specialized CI inputs
+        id: specialized_changes
+        # @spec SPECIALIZED-CI-001 SPECIALIZED-CI-002 SPECIALIZED-CI-003
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          contracts=false
+          migrations=false
+          performance=false
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            contracts=true
+            migrations=true
+            performance=true
+          else
+            changed_files="$(mktemp)"
+            trap 'rm -f "$changed_files"' EXIT
+            git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$changed_files"
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                config/*|lib/*|db/*|bin/*|Gemfile|Gemfile.lock|Rakefile|config.ru|.tool-versions|.ruby-version|.rspec|.simplecov|package.json|yarn.lock|.yarnrc*|.yarn/*|docker-compose.yml|.github/workflows/ci.yml)
+                  contracts=true
+                  migrations=true
+                  performance=true
+                  ;;
+                app/*)
+                  contracts=true
+                  performance=true
+                  ;;
+                docs/api/*|.github/schemathesis-constraints.txt)
+                  contracts=true
+                  ;;
+                scripts/performance/*|spec/performance/*|docs/performance/*)
+                  performance=true
+                  ;;
+              esac
+            done < "$changed_files"
+          fi
+          {
+            echo "contracts_changed=$contracts"
+            echo "migrations_changed=$migrations"
+            echo "performance_changed=$performance"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -212,11 +268,14 @@ jobs:
   mcp-write-tool-inventory:
     name: MCP write-tool inventory
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16.15
@@ -273,17 +332,20 @@ jobs:
             } >> "$GITHUB_ENV"
           fi
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -304,11 +366,17 @@ jobs:
 
   # @spec TEST-SUITE-003
   test-shards:
+    permissions:
+      contents: read
+      actions: read
     name: test-shard (${{ matrix.shard }})
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-24.04
     needs: mcp-write-tool-inventory
     strategy:
@@ -346,6 +414,8 @@ jobs:
       BUNDLE_FROZEN: "true"
       RSPEC_SHARD_INDEX: ${{ matrix.shard }}
       RSPEC_SHARD_COUNT: "5"
+      RSPEC_IMPACT_COLLECT: ${{ vars.PAID_TIA_SHADOW_ENABLED == 'true' && vars.PAID_TIA_DISABLED != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || 'false' }}
+      RSPEC_IMPACT_DISABLED: ${{ (vars.PAID_TIA_SHADOW_ENABLED != 'true' || vars.PAID_TIA_DISABLED == 'true') && '1' || '0' }}
       RAILS_ENV: test
       SECRET_KEY_BASE: test-secret-key-base
       RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
@@ -407,17 +477,20 @@ jobs:
       - name: Prepare workspace cache directories
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -607,6 +680,17 @@ jobs:
         run: |
           curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-connrefused "$QDRANT_URL/healthz"
 
+      - name: Plan test impact shadow
+        if: matrix.shard == 0
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEPENDENCY_SETUP_MAX_ATTEMPTS: "1"
+          DEPENDENCY_SETUP_TIMEOUT: "90s"
+        run: bin/retry-with-process-group bin/rspec-impact plan tmp/rspec-impact-plan.json
+
       - name: Run tests
         # System specs run in a separate workflow (.github/workflows/system_tests.yml)
         # because they need Chromium and built JS/CSS assets.
@@ -615,6 +699,14 @@ jobs:
           bin/rspec-shard
           --format progress --format json
           --out tmp/rspec-shard-${{ matrix.shard }}.json
+
+      - name: Export main test impact map
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          DEPENDENCY_SETUP_MAX_ATTEMPTS: "1"
+          DEPENDENCY_SETUP_TIMEOUT: "90s"
+        run: bin/retry-with-process-group bin/rspec-impact export tmp/rspec-impact-map-${{ matrix.shard }}.json
 
       # @spec TEST-SUITE-006
       - name: Run query performance benchmarks
@@ -629,6 +721,9 @@ jobs:
           path: |
             coverage/.resultset.json
             tmp/rspec-shard-${{ matrix.shard }}.json
+            tmp/rspec-impact-map-${{ matrix.shard }}.json
+            tmp/rspec-impact-collection-${{ matrix.shard }}.json
+            tmp/rspec-impact-plan.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -638,12 +733,12 @@ jobs:
   # expected leg from this run's job list: a missing job is recoverable, a job
   # that ran and did not succeed is failing, and an unavailable jobs API fails
   # closed instead of guessing.
-  # @spec TEST-SUITE-018
+  # @spec TEST-SUITE-018 @spec TEST-SUITE-025
   shard-status:
     name: Classify test shard outcomes
     needs: test-shards
     if: >-
-      always() && needs.test-shards.result != 'success' && needs.test-shards.result != 'skipped'
+      always() && !cancelled() && needs.test-shards.result != 'success' && needs.test-shards.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -700,6 +795,9 @@ jobs:
   # `!cancelled()` to keep a superseded run from starting this expensive job.
   # @spec TEST-SUITE-018 @spec TEST-SUITE-025
   shard-recovery:
+    permissions:
+      contents: read
+      actions: read
     name: Recover dropped test shards
     needs: shard-status
     if: >-
@@ -733,6 +831,8 @@ jobs:
       BUNDLE_FROZEN: "true"
       RECOVERABLE: ${{ needs.shard-status.outputs.recoverable }}
       RSPEC_SHARD_COUNT: "5"
+      RSPEC_IMPACT_COLLECT: ${{ vars.PAID_TIA_SHADOW_ENABLED == 'true' && vars.PAID_TIA_DISABLED != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || 'false' }}
+      RSPEC_IMPACT_DISABLED: ${{ (vars.PAID_TIA_SHADOW_ENABLED != 'true' || vars.PAID_TIA_DISABLED == 'true') && '1' || '0' }}
       RAILS_ENV: test
       SECRET_KEY_BASE: test-secret-key-base
       RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
@@ -793,17 +893,20 @@ jobs:
       - name: Prepare workspace cache directories
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -993,17 +1096,33 @@ jobs:
         # keeps exactly one shard identity in its own report, then stage the
         # per-leg artifact layout the matrix job uploads.
         # @spec TEST-SUITE-018
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           for index in $RECOVERABLE; do
             export RSPEC_SHARD_INDEX="$index"
             rm -f coverage/.resultset.json
-            bin/rspec-shard --format progress --format json --out "tmp/rspec-shard-$index.json"
+            if [ "$index" = "0" ]; then
+              DEPENDENCY_SETUP_MAX_ATTEMPTS=1 DEPENDENCY_SETUP_TIMEOUT=90s bin/retry-with-process-group bin/rspec-impact plan tmp/rspec-impact-plan.json || true
+            fi
+            env -u GH_TOKEN bin/rspec-shard --format progress --format json --out "tmp/rspec-shard-$index.json"
+            if [ "${RSPEC_IMPACT_COLLECT:-false}" = "true" ]; then
+              DEPENDENCY_SETUP_MAX_ATTEMPTS=1 DEPENDENCY_SETUP_TIMEOUT=90s bin/retry-with-process-group bin/rspec-impact export "tmp/rspec-impact-map-$index.json" || true
+            fi
             mkdir -p "tmp/recovered/rspec-shard-$index/coverage" "tmp/recovered/rspec-shard-$index/tmp"
             mv coverage/.resultset.json "tmp/recovered/rspec-shard-$index/coverage/.resultset.json"
             mv "tmp/rspec-shard-$index.json" "tmp/recovered/rspec-shard-$index/tmp/rspec-shard-$index.json"
+            for diagnostic in "tmp/rspec-impact-map-$index.json" "tmp/rspec-impact-collection-$index.json"; do
+              if [ -f "$diagnostic" ]; then mv "$diagnostic" "tmp/recovered/rspec-shard-$index/tmp/"; fi
+            done
+            if [ "$index" = "0" ] && [ -f tmp/rspec-impact-plan.json ]; then
+              mv tmp/rspec-impact-plan.json "tmp/recovered/rspec-shard-$index/tmp/"
+            fi
             # Shard 0 also owns the query-performance slice.
             if [ "$index" = "0" ]; then
-              COVERAGE=false bin/rspec spec/performance
+              env -u GH_TOKEN COVERAGE=false bin/rspec spec/performance
             fi
           done
 
@@ -1015,6 +1134,7 @@ jobs:
           path: |
             tmp/recovered/rspec-shard-0/coverage/.resultset.json
             tmp/recovered/rspec-shard-0/tmp/rspec-shard-0.json
+            tmp/recovered/rspec-shard-0/tmp/rspec-impact-*.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1027,6 +1147,7 @@ jobs:
           path: |
             tmp/recovered/rspec-shard-1/coverage/.resultset.json
             tmp/recovered/rspec-shard-1/tmp/rspec-shard-1.json
+            tmp/recovered/rspec-shard-1/tmp/rspec-impact-*.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1039,6 +1160,7 @@ jobs:
           path: |
             tmp/recovered/rspec-shard-2/coverage/.resultset.json
             tmp/recovered/rspec-shard-2/tmp/rspec-shard-2.json
+            tmp/recovered/rspec-shard-2/tmp/rspec-impact-*.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1051,6 +1173,7 @@ jobs:
           path: |
             tmp/recovered/rspec-shard-3/coverage/.resultset.json
             tmp/recovered/rspec-shard-3/tmp/rspec-shard-3.json
+            tmp/recovered/rspec-shard-3/tmp/rspec-impact-*.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1063,6 +1186,7 @@ jobs:
           path: |
             tmp/recovered/rspec-shard-4/coverage/.resultset.json
             tmp/recovered/rspec-shard-4/tmp/rspec-shard-4.json
+            tmp/recovered/rspec-shard-4/tmp/rspec-impact-*.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1070,11 +1194,12 @@ jobs:
   # @spec TEST-SUITE-004 @spec TEST-SUITE-005 @spec TEST-SUITE-006 @spec TEST-SUITE-018 @spec TEST-SUITE-025 @spec TEST-SUITE-026
   test:
     needs: [ mcp-write-tool-inventory, test-shards, shard-status, shard-recovery ]
-    if: ${{ always() && needs.mcp-write-tool-inventory.result != 'skipped' }}
+    if: ${{ always() && !cancelled() && needs.mcp-write-tool-inventory.result != 'skipped' }}
     runs-on: ubuntu-24.04
     env:
       BUNDLE_FROZEN: "true"
       RSPEC_SHARD_COUNT: "5"
+      BUNDLE_WITHOUT: temporal
     steps:
       - name: Require every test shard to succeed
         # A shard that ran and failed (or was cancelled) always fails this
@@ -1111,34 +1236,51 @@ jobs:
           exit 1
 
       - name: Checkout code
+        if: always() && !cancelled()
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
       - name: Set up Ruby
+        if: always() && !cancelled()
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
-        if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        if: always() && !cancelled() && steps.setup_ruby.outcome == 'failure'
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
 
       - name: Install Ruby dependencies after cache failure
-        if: steps.setup_ruby.outcome == 'failure'
+        if: always() && !cancelled() && steps.setup_ruby.outcome == 'failure'
         run: bundle install --jobs 4 --retry 3
 
       - name: Download all shard reports
+        if: always() && !cancelled()
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v4
         with:
           pattern: rspec-shard-*
           path: tmp/rspec-shards
+
+      - name: Compare test impact shadow with full results
+        if: always() && !cancelled()
+        continue-on-error: true
+        run: bin/rspec-impact report tmp/rspec-impact-report.json
+
+      - name: Upload test impact shadow report
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rspec-impact-shadow-report
+          path: tmp/rspec-impact-report.json
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Check combined coverage
         run: bin/rspec-coverage tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json
@@ -1155,12 +1297,18 @@ jobs:
 
   # @spec MOBILE-API-017
   pact-provider-verification:
+    # @spec SPECIALIZED-CI-004
+    needs: lint
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && (github.event_name != 'pull_request' || needs.lint.outputs.contracts_changed == 'true')
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
 
     services:
       postgres:
@@ -1215,17 +1363,20 @@ jobs:
             } >> "$GITHUB_ENV"
           fi
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1311,12 +1462,18 @@ jobs:
 
   # @spec MOBILE-API-018
   schemathesis:
+    # @spec SPECIALIZED-CI-004 STAGED-CI-005
+    needs: lint
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && (github.event_name != 'pull_request' || needs.lint.outputs.contracts_changed == 'true')
+      && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
 
     services:
       postgres:
@@ -1371,17 +1528,20 @@ jobs:
             } >> "$GITHUB_ENV"
           fi
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1505,12 +1665,18 @@ jobs:
             --exclude-operation-id resolveChatToolCall
 
   migrations:
+    # @spec SPECIALIZED-CI-004
+    needs: lint
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && (github.event_name != 'pull_request' || needs.lint.outputs.migrations_changed == 'true')
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
 
     services:
       postgres:
@@ -1567,17 +1733,20 @@ jobs:
             } >> "$GITHUB_ENV"
           fi
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1595,12 +1764,16 @@ jobs:
 
   fasterer:
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && github.event.action != 'converted_to_draft'
     runs-on: ubuntu-latest
     env:
       BUNDLE_FROZEN: "true"
+      BUNDLE_WITHOUT: temporal
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -1610,14 +1783,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1630,10 +1803,16 @@ jobs:
         run: bundle exec fasterer
 
   performance:
+    # @spec SPECIALIZED-CI-004 STAGED-CI-005
+    needs: lint
     if: >-
-      github.event_name != 'pull_request'
-      || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && (github.event_name != 'pull_request' || needs.lint.outputs.performance_changed == 'true')
+      && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
@@ -1705,17 +1884,20 @@ jobs:
       - name: Prepare workspace cache directories
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1867,3 +2049,33 @@ jobs:
 
       - name: Print performance report
         run: cat tmp/performance/report.md
+
+  ready-validation:
+    name: CI ready validation
+    needs: [lint, schemathesis, performance]
+    # @spec STAGED-CI-005
+    if: >-
+      always() && !cancelled()
+      && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+      && (
+        github.event_name != 'pull_request'
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require ready validation
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          SCHEMA_RESULT: ${{ needs.schemathesis.result }}
+          PERFORMANCE_RESULT: ${{ needs.performance.result }}
+          CONTRACTS_CHANGED: ${{ needs.lint.outputs.contracts_changed }}
+          PERFORMANCE_CHANGED: ${{ needs.lint.outputs.performance_changed }}
+        run: |
+          [ "$LINT_RESULT" = success ] || exit 1
+          if [ "$SCHEMA_RESULT" != success ]; then
+            [ "$SCHEMA_RESULT" = skipped ] && [ "$CONTRACTS_CHANGED" = false ] || exit 1
+          fi
+          if [ "$PERFORMANCE_RESULT" != success ]; then
+            [ "$PERFORMANCE_RESULT" = skipped ] && [ "$PERFORMANCE_CHANGED" = false ] || exit 1
+          fi

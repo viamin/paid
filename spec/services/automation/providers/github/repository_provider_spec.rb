@@ -8,7 +8,7 @@ RSpec.describe Automation::Providers::Github::RepositoryProvider do
   # while still satisfying rubocop's RSpec/VerifiedDoubles rule.
   let(:project_class) do
     Class.new do
-      attr_accessor :github_token
+      attr_accessor :github_token, :review_settings
       def full_name = "acme/widgets"
     end
   end

@@ -20,6 +20,8 @@ module Activities
 
     activity_name "ScanPaidPrs"
 
+    PR_PAGE_SIZE = 10
+
     MIN_COMMENT_LENGTH = 20
     CI_ACTION_DISPATCH_GRACE_PERIOD = 2.minutes
     DEFAULT_CONSECUTIVE_UNSUCCESSFUL_PR_RUNS = 3
@@ -110,6 +112,7 @@ module Activities
     # while reviews keep failing on un-mergeable code (#2324).
     PASS_THROUGH_TRIGGER_TYPES = %w[merge_conflicts].freeze
 
+    # @spec TEMPORAL-ORCHESTRATION-025
     def execute(input)
       @pr_progress_states = {}
       @live_pr_states = {}
@@ -130,7 +133,7 @@ module Activities
       project_id = input[:project_id]
       project = Project.find_by(id: project_id)
       return { prs_to_trigger: [], automation_results: [], project_missing: true } unless project
-      unless pr_scanning_enabled?(project)
+      unless pr_scanning_enabled?(project, paginated: input[:paginated])
         return { prs_to_trigger: [], automation_results: [] }
       end
       return { prs_to_trigger: [], automation_results: [] } if project.account.tenant_setting&.auto_continue? == false
@@ -141,16 +144,21 @@ module Activities
         project.github_token&.client
       end
       return { prs_to_trigger: [], automation_results: [], credential_missing: true } unless client
-      paid_prs = find_paid_prs(project)
-      scanned_prs = paid_prs.reject { |issue| merged_issue?(issue) }
-
+      paid_prs = []
+      pr_issue_ids = []
+      page = {}
       scanned_count = 0
       unchanged_count = 0
       prs_to_trigger = []
       automation_results = []
       pending_review_states = []
       progress_states = []
-      with_periodic_heartbeat("scan_paid_prs", project_id: project_id, pr_count: scanned_prs.size) do
+      rate_budget_exhausted = false
+      with_periodic_heartbeat("scan_paid_prs", project_id: project_id) do
+        page = pr_scan_page(project, input)
+        paid_prs = page.fetch(:prs)
+        pr_issue_ids = paid_prs.map(&:id)
+        scanned_prs = paid_prs.reject { |issue| merged_issue?(issue) }
         scanned_prs.each_with_index do |issue, index|
           heartbeat("scan_paid_prs.pr", project_id: project_id, issue_id: issue.id, pr_number: issue.github_number, index: index, total: scanned_prs.size)
 
@@ -192,9 +200,11 @@ module Activities
           pending_review_states << pending_review_state(issue, result)
           progress_states << serialized_pr_progress_state(project, issue)
           collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle: lifecycle_signals)
-        rescue Temporalio::Error::ApplicationError => e
-          raise unless e.type == "RateLimit"
+        rescue Temporalio::Error::ApplicationError, GithubClient::RateLimitError => e
+          raise unless e.is_a?(GithubClient::RateLimitError) || e.type == "RateLimit"
 
+          rate_budget_exhausted = true
+          pr_issue_ids -= scanned_prs.drop(index).map(&:id)
           logger.warn(
             message: "pr_scanner.rate_budget_exhausted_mid_scan",
             project_id: project_id,
@@ -217,9 +227,11 @@ module Activities
       {
         prs_to_trigger: prs_to_trigger,
         automation_results: automation_results,
-        pr_issue_ids: paid_prs.map(&:id),
+        pr_issue_ids: pr_issue_ids,
         pending_review_states: pending_review_states.compact,
-        pr_progress_states: progress_states
+        pr_progress_states: progress_states,
+        rate_budget_exhausted: rate_budget_exhausted,
+        next_cursor: rate_budget_exhausted ? nil : page[:next_cursor]
       }
     rescue GithubClient::RateLimitError => e
       raise Temporalio::Error::ApplicationError.new(
@@ -240,7 +252,7 @@ module Activities
 
     private
 
-    def pr_scanning_enabled?(project)
+    def pr_scanning_enabled?(project, paginated: false)
       return upstream_conflict_scan_enabled?(project) if upstream_conflict_scan?(project)
 
       # Upstream mode (#4078): no PR follow-up scanning at all — CI signals,
@@ -251,6 +263,9 @@ module Activities
       # on the fork-owned PR head branch (#4082).
       # @spec UPSTREAM-GATE-002 UPSTREAM-GATE-006
       return false unless project.upstream_feature_enabled?(:auto_scan_prs)
+
+      # Paged discovery checks feature authority only for the bounded candidate set.
+      return true if paginated
 
       return true if Automation::FeatureActivation.any_pull_request_feature_enabled?(project:, feature: "auto_scan_prs")
       return true if Automation::FeatureActivation.any_pull_request_feature_enabled?(project:, feature: "auto_merge")
@@ -361,23 +376,38 @@ module Activities
       }.compact
     end
 
-    # @spec PR-ESCALATION-003 @spec LABEL-CONTROL-007
-    def find_paid_prs(project)
+    def pr_scan_page(project, input)
+      return { prs: find_paid_prs(project) } unless input[:paginated]
+
+      candidates = pr_scan_candidate_scope(project)
+      candidates = scannable_prs_scope(project, candidates, verify_parent_trust: false) unless upstream_conflict_scan?(project)
+      through_issue_id = input[:through_issue_id] || candidates.maximum(:id)
+      candidate_ids = candidates.where("issues.id > ? AND issues.id <= ?", input[:after_issue_id].to_i, through_issue_id.to_i)
+        .order(:id).limit(PR_PAGE_SIZE + 1).pluck(:id)
+      page_ids = candidate_ids.first(PR_PAGE_SIZE)
+      next_cursor = { after_issue_id: page_ids.last, through_issue_id: through_issue_id } if candidate_ids.size > PR_PAGE_SIZE
+
+      {
+        prs: find_paid_prs(project, candidate_prs: candidates.where(id: page_ids), verify_features: true).sort_by(&:id),
+        next_cursor: next_cursor
+      }
+    end
+
+    def pr_scan_candidate_scope(project)
       return upstream_conflict_fix_prs(project) if upstream_conflict_scan?(project)
 
-      candidate_prs = project.issues
+      project.issues
         .pull_requests_only
         .local_repository
         .auto_continue_active
         .where(github_state: "open")
+    end
 
-      labeled_prs = activation_scannable_prs(project, candidate_prs)
-      dependabot_prs = if project.auto_merge_dependabot?
-        dependabot_auto_merge_prs(candidate_prs)
-      else
-        candidate_prs.none
-      end
-      scannable_prs = labeled_prs.or(dependabot_prs)
+    # @spec PR-ESCALATION-003 @spec LABEL-CONTROL-007
+    def find_paid_prs(project, candidate_prs: pr_scan_candidate_scope(project), verify_features: false)
+      return candidate_prs if upstream_conflict_scan?(project)
+
+      scannable_prs = scannable_prs_scope(project, candidate_prs)
 
       trusted_creator_logins = trusted_creator_logins_for(project)
       trusted_prs = if trusted_creator_logins.any?
@@ -392,9 +422,19 @@ module Activities
       end
 
       prs = trusted_prs + untrusted_prs.select { |issue| authorized_for_automation_scan?(project, issue) }
-      return prs unless Automation::RolloutGuard.enabled?(project)
+      return prs unless verify_features || Automation::RolloutGuard.enabled?(project)
 
       prs.select { |issue| phase_authorized_for_scan?(project, issue) }
+    end
+
+    def scannable_prs_scope(project, candidate_prs, verify_parent_trust: true)
+      labeled_prs = activation_scannable_prs(project, candidate_prs, verify_parent_trust:)
+      dependabot_prs = if project.auto_merge_dependabot?
+        dependabot_auto_merge_prs(candidate_prs)
+      else
+        candidate_prs.none
+      end
+      labeled_prs.or(dependabot_prs)
     end
 
     # The project prefilter may be admitted by one grant. It must not then
@@ -423,7 +463,7 @@ module Activities
     # @spec AUTOMATION-ACTIVATION-003 @spec AUTO-MERGE-008 LABEL-CONTROL-006
     # @spec LABEL-CONTROL-007 — Ignored-mode projects use Paid-local PR and
     # parent activation state together with Paid-run linkage, never labels.
-    def activation_scannable_prs(project, candidate_prs)
+    def activation_scannable_prs(project, candidate_prs, verify_parent_trust: true)
       if project.label_integration_mode == "ignored"
         return ignored_mode_scannable_prs(project, candidate_prs) if project.auto_scan_prs
 
@@ -443,7 +483,7 @@ module Activities
 
       labels.reduce(candidate_prs.none) do |scope, label|
         scope.or(candidate_prs.where("labels @> ?", [ label ].to_json))
-      end.or(candidate_prs.where(parent_issue_id: catchall_parent_issue_ids(project, candidate_prs)))
+      end.or(candidate_prs.where(parent_issue_id: catchall_parent_issue_ids(project, candidate_prs, verify_trust: verify_parent_trust)))
     end
 
     # Explicit PR activation admits externally opened PRs. A paid-activated
@@ -560,18 +600,17 @@ module Activities
     # PRs whose parent isn't in the candidate set, and a project-wide scan
     # grows unboundedly with every paid-in-full issue ever labeled —
     # crashing GitHub rate limits on setting-off projects with history.
-    def catchall_parent_issue_ids(project, candidate_prs)
+    def catchall_parent_issue_ids(project, candidate_prs, verify_trust: true)
       label = project.feature_activation_label_for("paid_in_full")
       return project.issues.none.select(:id) unless label.present?
 
-      referenced_ids = candidate_prs.where.not(parent_issue_id: nil).distinct.pluck(:parent_issue_id)
-      return project.issues.none.select(:id) if referenced_ids.empty?
-
-      project.issues
+      referenced_ids = candidate_prs.where.not(parent_issue_id: nil).select(:parent_issue_id)
+      parents = project.issues
         .where(is_pull_request: false, id: referenced_ids)
         .where("labels @> ?", [ label ].to_json)
-        .select { |issue| trusted_user_added_label?(project, issue, label) }
-        .map(&:id)
+      return parents.select(:id) unless verify_trust
+
+      parents.select { |issue| trusted_user_added_label?(project, issue, label) }.map(&:id)
     end
 
     def trusted_creator_logins_for(project)

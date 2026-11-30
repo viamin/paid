@@ -26,7 +26,7 @@ module Capacity
     end
 
     def initialize(user:, project: nil, goal: nil, agent_run: nil, docker_snapshot: nil, reserved_agent_memory_bytes: nil, mode: nil,
-      selected_host: nil, selected_host_limit: nil, admission_snapshot: nil, now: Time.current)
+      selected_host: nil, selected_host_limit: nil, admission_snapshot: nil, now: Time.current, requested_resources: nil)
       @user = user
       @project = project
       @goal = goal
@@ -38,6 +38,15 @@ module Capacity
       @selected_host_limit = selected_host_limit
       @admission_snapshot = admission_snapshot
       @now = now
+      if requested_resources
+        raise ArgumentError, "Requested resources must be an object" unless requested_resources.is_a?(Hash)
+
+        values = requested_resources.symbolize_keys
+        unless values.keys.sort == %i[cpu_quota disk_bytes memory_bytes] && values.values.all? { |value| value.is_a?(Integer) && value.positive? }
+          raise ArgumentError, "Requested resources must specify positive CPU, memory and disk limits"
+        end
+        @requested_resource_override = values
+      end
     end
 
     def call
@@ -480,11 +489,11 @@ module Capacity
     end
 
     def user_active_count
-      @user_active_count ||= AgentRun.active_count_for_user(user)
+      @user_active_count ||= AgentRun.active_count_for_user(user) + ReviewDependencyBuild.active_count(user_id: user.id)
     end
 
     def project_active_count
-      @project_active_count ||= project ? AgentRun.active_count_for_project(project) : nil
+      @project_active_count ||= project ? AgentRun.active_count_for_project(project) + ReviewDependencyBuild.active_count(project_id: project.id) : nil
     end
 
     def create_pr_active_count
@@ -498,7 +507,7 @@ module Capacity
     def host_active_count
       return nil unless selected_host_limit
 
-      @host_active_count ||= AgentRun.active_count_for_host(selected_host)
+      @host_active_count ||= AgentRun.active_count_for_host(selected_host) + ReviewDependencyBuild.active_count(container_host: selected_host)
     end
 
     def host_available_slots
@@ -520,7 +529,7 @@ module Capacity
     end
 
     def global_active_count
-      @global_active_count ||= AgentRun.active_count_global
+      @global_active_count ||= AgentRun.active_count_global + ReviewDependencyBuild.active_count
     end
 
     def global_limit
@@ -543,10 +552,13 @@ module Capacity
     end
 
     def candidate_memory_bytes
+      return @requested_resource_override[:memory_bytes] if @requested_resource_override
+
       user.settings.container_memory_bytes.presence || DEFAULT_ESTIMATED_MEMORY_BYTES
     end
 
     def requested_resources
+      return @requested_resource_override if @requested_resource_override
       @requested_resources ||= Capacity::RequestedResources.for_context(
         user: user,
         project: project,
@@ -582,12 +594,20 @@ module Capacity
       end
     end
 
-    def current_global_requested_cpu_quota = global_requested_resources[:cpu_quota]
-    def current_global_requested_memory_bytes = global_requested_resources[:memory_bytes]
-    def current_global_requested_disk_bytes = global_requested_resources[:disk_bytes]
-    def current_host_requested_cpu_quota = host_requested_resources[:cpu_quota]
-    def current_host_requested_memory_bytes = host_requested_resources[:memory_bytes]
-    def current_host_requested_disk_bytes = host_requested_resources[:disk_bytes]
+    def current_global_requested_cpu_quota = global_requested_resources[:cpu_quota] + build_resources[:cpu_quota]
+    def current_global_requested_memory_bytes = global_requested_resources[:memory_bytes] + build_resources[:memory_bytes]
+    def current_global_requested_disk_bytes = global_requested_resources[:disk_bytes] + build_resources[:disk_bytes]
+    def current_host_requested_cpu_quota = host_requested_resources[:cpu_quota] + host_build_resources[:cpu_quota]
+    def current_host_requested_memory_bytes = host_requested_resources[:memory_bytes] + host_build_resources[:memory_bytes]
+    def current_host_requested_disk_bytes = host_requested_resources[:disk_bytes] + host_build_resources[:disk_bytes]
+
+    def build_resources
+      @build_resources ||= ReviewDependencyBuild.requested_resources
+    end
+
+    def host_build_resources
+      @host_build_resources ||= selected_host.present? ? ReviewDependencyBuild.requested_resources(container_host: selected_host) : Capacity::RequestedResources.zero
+    end
 
     def infrastructure_limits
       @infrastructure_limits ||= Capacity::InfrastructureLimits.current(host: selected_host)

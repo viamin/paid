@@ -70,10 +70,12 @@ module Paid
       mode ? "#{DEFAULT_FILE_PREFIX}-#{program}-#{mode}" : "#{DEFAULT_FILE_PREFIX}-#{program}"
     end
 
-    # Write the ready flag. Safe to call repeatedly (overwrites).
+    # Write the ready flag. Safe to call repeatedly (overwrites). Re-marking
+    # readiness after degradation keeps the revision this process booted from.
+    # @spec RAILS-CONTROL-PLANE-041
     def mark_ready!(env = ENV)
       path = file_path(env)
-      revision = boot_revision(env)
+      revision = @boot_revisions.fetch(path) { boot_revision(env) }
       FileUtils.mkdir_p(File.dirname(path))
       @activity_count_lock.synchronize { @boot_revisions[path] = revision }
       write_payload(path, ready_payload(env, revision:))

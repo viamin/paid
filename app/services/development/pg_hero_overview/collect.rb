@@ -34,6 +34,7 @@ module Development
       SUGGESTED_INDEX_MIN_CALLS = 50
       QUERY_STATS_WINDOW = 3.hours
       QUERY_TEXT_LIMIT = 1_000
+      SLOW_QUERY_TEXT_LIMIT = 16_000
 
       def initialize(environment: Rails.env, database: nil, now: -> { Time.current })
         @environment = environment.to_s
@@ -58,7 +59,7 @@ module Development
         indexes = collect_indexes(findings, coverage)
         query_stats = collect_query_stats(findings, coverage)
         collect_suggested_indexes(findings, coverage, query_stats: query_stats, indexes: indexes)
-        collect_extended(findings, coverage)
+        collect_extended(findings, coverage, indexes: indexes)
 
         Result.new(findings: findings, coverage: coverage, skipped: false, database_id: database.id.to_s)
       end
@@ -169,6 +170,7 @@ module Development
         end
       end
 
+      # @spec RAILS-CONTROL-PLANE-040
       def collect_indexes(findings, coverage)
         indexes, timed_out = rescue_timeout([]) { database.indexes }
         coverage[:indexes] = timed_out ? :timeout : :collected
@@ -179,17 +181,29 @@ module Development
             title: "Invalid index #{index.fetch(:name)} on #{index.fetch(:schema)}.#{index.fetch(:table)}",
             observed: { schema: index.fetch(:schema), table: index.fetch(:table), index: index.fetch(:name), valid: false })
         end
+        table_indexes = catalog_by_table(indexes)
         database.duplicate_indexes(indexes: indexes).each do |pair|
           unneeded = pair.fetch(:unneeded_index)
           covering = pair.fetch(:covering_index)
           add_finding(findings, type: :duplicate_index, key: "duplicate_index/#{unneeded.fetch(:schema)}/#{unneeded.fetch(:name)}",
             title: "Duplicate index #{unneeded.fetch(:name)} covered by #{covering.fetch(:name)}",
             observed: { table: "#{unneeded.fetch(:schema)}.#{unneeded.fetch(:table)}",
-                        unneeded_index: unneeded.fetch(:name), covering_index: covering.fetch(:name) })
+                        unneeded_index: unneeded.fetch(:name), covering_index: covering.fetch(:name),
+                        unneeded_definition: unneeded[:definition], covering_definition: covering[:definition],
+                        unneeded_valid: unneeded[:valid], covering_valid: covering[:valid],
+                        unneeded_unique: unneeded[:unique], covering_unique: covering[:unique],
+                        table_indexes: table_indexes.fetch(unneeded.values_at(:schema, :table), []) }.compact)
         end
         indexes
       end
 
+      def catalog_by_table(indexes)
+        indexes.group_by { |index| index.values_at(:schema, :table) }.transform_values do |entries|
+          entries.sort_by { |index| index.fetch(:name) }.map { |index| index.slice(:name, :definition, :valid, :unique) }
+        end
+      end
+
+      # @spec RAILS-CONTROL-PLANE-025 RAILS-CONTROL-PLANE-038
       def collect_query_stats(findings, coverage)
         unless database.query_stats_enabled?
           coverage[:query_stats] = :unavailable
@@ -206,11 +220,12 @@ module Development
         # the window, so slow_queries already judges repeated slowness rather
         # than lifetime cumulative totals (counter resets are absorbed).
         database.slow_queries(query_stats: stats).each do |query|
-          text = filtered_query(query[:query])
+          text = filtered_query(query[:query], limit: nil)
           add_finding(findings, type: :slow_query, key: "slow_query/#{query.fetch(:query_hash)}",
             title: "Slow query: avg #{query[:average_time].round(1)} ms over #{query[:calls]} calls",
             observed: {
-              query: text, average_ms: query[:average_time].round(1), calls: query[:calls],
+              query: text&.truncate_bytes(SLOW_QUERY_TEXT_LIMIT),
+              query_truncated: text.to_s.bytesize > SLOW_QUERY_TEXT_LIMIT, average_ms: query[:average_time].round(1), calls: query[:calls],
               threshold_ms: database.slow_query_ms, threshold_calls: database.slow_query_calls,
               window_hours: QUERY_STATS_WINDOW.to_i / 3600
             })
@@ -242,7 +257,7 @@ module Development
         end
       end
 
-      def collect_extended(findings, coverage)
+      def collect_extended(findings, coverage, indexes:)
         coverage[:extended] = :collected
         threshold_pct = database.cache_hit_rate_threshold
 
@@ -257,12 +272,15 @@ module Development
             observed: { "#{kind}_rate_pct".to_sym => (rate * 100).round(1), threshold_pct: threshold_pct })
         end
 
+        table_indexes = catalog_by_table(indexes || [])
         database.unused_indexes(max_scans: 0, min_size: database.unused_index_bytes).each do |index|
           add_finding(findings, type: :unused_index, key: "unused_index/#{index.fetch(:schema)}/#{index.fetch(:index)}",
             title: "Unused index #{index.fetch(:index)} (#{index[:size_bytes]} bytes)",
             observed: { table: "#{index.fetch(:schema)}.#{index.fetch(:table)}", index: index.fetch(:index),
                         size_bytes: index.fetch(:size_bytes), index_scans: index[:index_scans],
-                        threshold_bytes: database.unused_index_bytes })
+                        threshold_bytes: database.unused_index_bytes,
+                        index_catalog_available: !indexes.nil?,
+                        table_indexes: indexes && table_indexes.fetch(index.values_at(:schema, :table), []) }.compact)
         end
       end
 
@@ -275,10 +293,11 @@ module Development
         )
       end
 
-      def filtered_query(text)
+      def filtered_query(text, limit: QUERY_TEXT_LIMIT)
         return nil if text.blank?
 
-        Development::PgHeroQueryText.call(text.to_s).truncate(QUERY_TEXT_LIMIT)
+        filtered = Development::PgHeroQueryText.call(text.to_s)
+        limit ? filtered.truncate(limit) : filtered
       end
 
       def percent_used(sequence)

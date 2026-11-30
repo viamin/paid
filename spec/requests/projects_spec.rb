@@ -3282,6 +3282,23 @@ RSpec.describe "Projects" do
                                                  quality_threshold: "", timeout_minutes: "" } } } }
         end
 
+        # @spec STAGED-CI-006
+        it "accepts explicit staged CI settings through the project settings endpoint" do
+          policy = { "ready_checks" => [ "Ready CI" ], "deferred_checks" => [ "fuzz" ] }
+          patch project_path(project), params: { project: { review_settings: valid_review_params.merge(ci_stages: policy) } }
+          expect(response).to redirect_to(project)
+          expect(project.reload.review_settings["ci_stages"]).to eq(policy)
+        end
+
+        # @spec STAGED-CI-006
+        it "preserves staged CI policy when editing ordinary review settings" do
+          policy = { "ready_checks" => [ "Ready CI" ], "deferred_checks" => [ "fuzz" ] }
+          project.update!(review_settings: { "ci_stages" => policy })
+          patch project_path(project), params: { project: { review_settings: valid_review_params } }
+          expect(response).to redirect_to(project)
+          expect(project.reload.review_settings["ci_stages"]).to eq(policy)
+        end
+
         it "persists review_settings with correct JSON types" do
           patch project_path(project), params: { project: { review_settings: valid_review_params } }
 

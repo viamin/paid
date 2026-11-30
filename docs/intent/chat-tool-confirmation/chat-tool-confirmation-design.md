@@ -21,6 +21,11 @@ tool's existing refusal or preview behavior; only boolean true can satisfy a
 tool's confirmation guard. This contract applies to chat and MCP dispatch, so
 advertised schemas are not the only protection against malformed clients.
 
+For a confirmed review run, `trigger_agent_run` derives the source PR number
+from the selected pull-request issue in the authorized project. An ordinary
+issue or missing PR is rejected before activation or run creation. Other goals
+retain their existing source identity behavior.
+
 ## Auto-approve eligibility
 
 The per-session "Auto-approve actions" toggle lets a session owner skip the

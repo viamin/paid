@@ -23,6 +23,12 @@
   *Code:* `Paid::TemporalDataConverter`, `Paid.temporal_client`,
   `Paid.temporal_worker_client`.
 
+- [x] **TEMPORAL-ORCHESTRATION-023** — Before executing workflows, a worker
+  SHALL eagerly load application constants outside workflow execution so
+  deterministic constant lookup does not invoke Zeitwerk synchronization.
+  *Tests:* `spec/lib/paid/temporal_worker_boot_spec.rb`.
+  *Code:* `bin/temporal_worker`.
+
 ## Worker Resource Sizing
 
 - [x] **TEMPORAL-ORCHESTRATION-013** — When a Temporal worker receives a first
@@ -277,3 +283,40 @@
 - [D] **TEMPORAL-ORCHESTRATION-004** — When deployment requirements justify a
   hosted Temporal topology, the orchestration layer SHALL update this segment to
   describe the shipped operational model and its verification evidence.
+
+- [x] **TEMPORAL-ORCHESTRATION-024** — The temporary Temporal SDK source
+  dependency build SHALL provision checksum-verified tools before Bundler.
+  Worker boot SHALL activate locked dependencies before readiness helpers load
+  JSON.
+  *Tests:* `spec/lib/paid/temporal_worker_dependency_boot_spec.rb`,
+  `spec/lib/setup_script_spec.rb`.
+  *Code:* `Gemfile`, `bin/install-temporal-build-tools`, `bin/temporal_worker`.
+- [x] **TEMPORAL-ORCHESTRATION-025** — New GitHub poll histories SHALL scan
+  at most ten PRs per activity page within an immutable issue-ID upper bound,
+  limit database candidates before authorization and GitHub reads, cover
+  discovery and authorization with periodic activity heartbeats,
+  execute each completed page's automation decisions before requesting another
+  page, refresh poll progress between PR handoffs, and retain notification
+  inputs from completed pages. Cursor advancement
+  SHALL tolerate closed or deactivated earlier PRs without skipping later work.
+  Unauthorized candidates SHALL advance the cursor without admitting agent work.
+  Rate-budget exhaustion, including GitHub rate-limit exceptions during signal
+  collection, SHALL preserve collected decisions and end the pass.
+  Notification coverage SHALL exclude PRs at and after the interruption.
+  Activity failure SHALL remain unavailable coverage, and cancellation and
+  authentication failures SHALL propagate. Recorded unpaged histories SHALL
+  retain their existing command sequence.
+  *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`,
+  `spec/temporal/workflow_replay_fixtures_spec.rb`.
+  *Code:* `Activities::ScanPaidPrsActivity`, `Workflows::GitHubPollWorkflow`.
+
+- [x] **TEMPORAL-ORCHESTRATION-026** — When a running poll workflow has a
+  server-observed activity heartbeat within the project's existing staleness
+  window, the health checker SHALL NOT restart it solely because persisted
+  step progress is stale. Absent or stale activity heartbeats SHALL retain
+  existing stale-workflow recovery without changing activity deadlines or
+  retry budgets.
+  *Tests:* `spec/jobs/poll_workflow_health_check_job_spec.rb`,
+  `spec/services/project_workflow_manager_spec.rb`.
+  *Code:* `PollWorkflowHealthCheckJob`, `ProjectWorkflowManager.workflow_status`.

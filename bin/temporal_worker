@@ -11,6 +11,7 @@ rescue ArgumentError => error
 end
 ENV["TEMPORAL_WORKER_MODE"] = worker_mode
 
+require_relative "../config/boot"
 require_relative "../app/services/trusted_measurements/deployment_signal"
 require_relative "../lib/paid/worker_readiness"
 require_relative "../lib/paid/worker_readiness/startup_identity"
@@ -44,6 +45,10 @@ end
 # by activities render partials that use route helpers; without eager loading,
 # concurrent threads can hit method_missing simultaneously and fail.
 Rails.application.reload_routes!
+
+# Zeitwerk's autoload monitors are forbidden inside workflow execution.
+# @spec TEMPORAL-ORCHESTRATION-023
+Rails.application.eager_load!
 
 Dir[Rails.root.join("app/temporal/activities/**/*.rb")].each { |f| require f }
 Dir[Rails.root.join("app/temporal/workflows/**/*.rb")].each { |f| require f }

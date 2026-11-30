@@ -74,7 +74,18 @@ module Llm
 
     # The run's pinned runner first, then the configured fallback runners.
     # Identifiers that do not resolve to a runner the caller owns are dropped.
+    # @spec RUNNER-FALLBACK-016
     def candidate_runners
+      if agent_run&.selected_runner_only?
+        selected = agent_run.runner
+        raise configuration_error("The selected runner no longer exists. Choose a runner and retry.") unless selected
+        if @runner_identifier && Runner.for_identifier(@user, @runner_identifier)&.id != selected.id
+          raise configuration_error("A selected-only run cannot use another text runner")
+        end
+
+        return [ selected ]
+      end
+
       if @runner_identifier
         [ Runner.for_identifier(@user, @runner_identifier) ].compact
       elsif agent_run&.effective_runner_record

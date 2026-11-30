@@ -17,6 +17,10 @@ RSpec.describe CloseoutVerificationJob do
   end
 
   before do
+    allow(Capacity::RunAdmission).to receive(:call).and_return(allowed: true)
+    allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(
+      TechnicalPrerequisites::CapabilityInspection::Result.new(host: "local", compatible_hosts: [ "local" ],
+        failures: {}, requirements_error: nil, tool_sidecars_enabled: false, setup_action: nil))
     FeatureFlags.enable!(:automation_phases, project:)
     project.update!(automation_phase_settings: { "phases" => { "release_deployment" => true } })
     StagedCloseoutAdoption::Enroll.call(project:, actor: maintainer, enabled: true)
@@ -37,6 +41,19 @@ RSpec.describe CloseoutVerificationJob do
 
   def validation_result(status, evidence = {})
     TechnicalPrerequisites::ValidateExecution::Result.new(status:, evidence:, setup_action: nil)
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-018
+  it "executes an acceptance-only recipe through the reviewed postmerge job" do
+    recipe.update!(run_before_commit: false)
+    allow(TechnicalPrerequisites::ValidateExecution).to receive(:call).and_return(validation_result("completed", {
+      "checkout" => "a" * 40, "native" => { "exit_code" => 0 }, "cleanup" => { "completed" => true }
+    }))
+
+    described_class.perform_now(agent_run.id)
+
+    expect(TechnicalPrerequisites::ValidateExecution).to have_received(:call).with(agent_run:, native_command: "bin/fixture-check")
+    expect(agent_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("passed")
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-011

@@ -100,6 +100,16 @@ module Automation
             raise PROVIDER_ERROR, "Unsupported merge method: #{method.inspect}"
           end
 
+          # @spec STAGED-CI-003
+          if Ci::StagePolicy.for_merge(project).active?
+            pr = with_errors { client.pull_request(repo, number) }
+            unless (expected_head_sha.nil? || pr.head.sha == expected_head_sha) &&
+                Ci::StagePolicy.merge_ready?(project: project, client: client, pr_data: pr)
+              raise PROVIDER_ERROR, "Ready CI validation has not succeeded for the current PR head"
+            end
+            expected_head_sha ||= pr.head.sha
+          end
+
           options = { merge_method: method.to_s, commit_title:, commit_message: }
           options[:expected_head_sha] = expected_head_sha if expected_head_sha
           response = with_errors { client.merge_pull_request(repo, number, **options) }

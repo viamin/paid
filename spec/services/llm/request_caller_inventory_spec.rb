@@ -14,6 +14,7 @@ RSpec.describe Llm::Request do
     app/services/conflict_repairs/assess_scope.rb
     app/services/cycle_analyses/analyze.rb
     app/services/design_amendments/impact_review.rb
+    app/services/development/pg_hero_overview/plan_repairs.rb
     app/services/feature_intents/assess_design_artifact_candidates.rb
     app/services/feature_intents/assess_facet.rb
     app/services/feature_intents/criteria_clarity_review.rb
