@@ -6,9 +6,9 @@ module MainCi
     module_function
 
     # @spec MAIN-CI-009
-    def read(project:, number:, head_sha:, client:)
+    def read(project:, number:, head_sha:, client:, context: nil)
       repo = project.full_name
-      context = client.pull_request_ci_context(repo, number)
+      context ||= client.pull_request_ci_context(repo, number)
       return unless valid_context?(context, head_sha:)
 
       policy = current_policy(client, repo, context.fetch(:default_sha))

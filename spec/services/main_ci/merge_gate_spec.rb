@@ -30,6 +30,23 @@ RSpec.describe MainCi::MergeGate do
     expect(described_class.allowed?(project: project, number: 42, head_sha: head, client: client)).to be(false)
   end
 
+  # @spec MAIN-CI-007 MAIN-CI-009
+  it "allows an ordinary adapter merge when disabled recovery cannot read GitHub execution evidence" do
+    project.update!(review_settings: {})
+    calls = 0
+    allow(client).to receive(:pull_request_ci_context) do
+      calls += 1
+      raise GithubClient::Error, "unavailable" if calls > 1
+
+      { head: head, base: head, base_ref: "main", default_branch: "main", default_sha: head }
+    end
+    allow(client).to receive(:merge_pull_request).with(project.full_name, 42, merge_method: "squash",
+      commit_title: nil, commit_message: nil, expected_head_sha: head).and_return(merged: true, sha: "d" * 40)
+
+    adapter = Automation::Providers::Github::RepositoryProvider.new(project, client: client)
+    expect(adapter.merge_pull_request(repo: project.full_name, number: 42, method: :squash).merged).to be(true)
+  end
+
   context "with selected verification" do
     let(:base) { "a" * 40 }
     let(:refs) { { head: head, base: base, base_ref: "main", default_branch: "main", default_sha: base } }

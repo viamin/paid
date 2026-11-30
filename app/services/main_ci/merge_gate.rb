@@ -47,10 +47,11 @@ module MainCi
       end
     end
 
-    def allowed?(project:, number:, head_sha:, client:)
+    def allowed?(project:, number:, head_sha:, client:, context: nil)
       policy = Policy.current(project)
       return false unless policy.valid?
-      scope = ExecutionScope.read(project: project, number: number, head_sha: head_sha, client: client)
+
+      scope = ExecutionScope.read(project: project, number: number, head_sha: head_sha, client: client, context: context)
       return false unless scope
       selected = scope[:scope] == "selected"
       return false if selected && (!policy.enabled? || !policy.executor_available?)
