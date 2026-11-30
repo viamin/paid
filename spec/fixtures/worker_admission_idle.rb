@@ -11,7 +11,7 @@ module WorkerAdmissionIdle
       locks = {}
       Temporalio::Testing::WorkflowEnvironment.start_local(
         data_converter: Paid::TemporalDataConverter.new,
-        dev_server_existing_path: ENV.fetch("TEMPORAL_CLI_PATH"),
+        dev_server_existing_path: ENV["TEMPORAL_CLI_PATH"],
         dev_server_startup_timeout: 30
       ) do |environment|
         workers = markers.map do |role, marker|
