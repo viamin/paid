@@ -40,6 +40,7 @@ RSpec.describe WorkflowReplayFixtures, :no_db do
       knowledge_evolution_workflow
       prompt_evolution_workflow
       strategy_evolution_workflow
+      style_guide_evolution_workflow
     ])
     expect(report.fetch("replays").values).to all(be_nil)
   end

@@ -64,10 +64,10 @@ file loads during worker boot. The in-process replay fixtures run after
 cold-worker verification boots a fresh process without eager loading, follows
 `bin/temporal_worker`'s activity/workflow require order, confirms the
 evolution namespaces were still pending autoloads, and replays the
-coordination-policy, knowledge, prompt, and strategy evolution histories with
-the Paid converter (`script/temporal/replay_cold_worker.rb`). Recovery coverage claims
-for evolution workflows require that cold check, not only the eager-loaded
-replay.
+  coordination-policy, knowledge, prompt, strategy, and style-guide evolution
+  histories with the Paid converter (`script/temporal/replay_cold_worker.rb`).
+  Recovery coverage claims for evolution workflows require that cold check, not
+  only the eager-loaded replay.
 
 Paid runs separate Temporal task queues for polling and agent workloads. Poll
 work is isolated from long-running agent execution so time-sensitive repository

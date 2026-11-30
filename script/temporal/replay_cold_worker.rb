@@ -49,6 +49,7 @@ module Script
         knowledge_evolution_workflow
         prompt_evolution_workflow
         strategy_evolution_workflow
+        style_guide_evolution_workflow
       ].freeze
       COLD_NAMESPACES = %w[
         CoordinationPolicyEvolution
