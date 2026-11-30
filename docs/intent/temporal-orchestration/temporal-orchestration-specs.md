@@ -351,7 +351,9 @@
   unregister them. Activity heartbeats SHALL release the Ruby GVL while Core
   may wait for a Ruby slot notification. Source dependency builds SHALL provision
   checksum-verified tools before Bundler. Worker boot SHALL activate locked
-  dependencies before readiness helpers load JSON. Explicit fixed poller
+  dependencies before readiness helpers load JSON. Pre-Rails deployment identity
+  capture SHALL load the trusted-measurement registry before its namespace
+  consumers. Explicit fixed poller
   behavior SHALL preserve admission's configured budgets even when an SDK
   default would auto-enroll in autoscaling. SDK adoption SHALL preserve saved workflow replay,
   activity heartbeat delivery, and admission-lock release across completion
