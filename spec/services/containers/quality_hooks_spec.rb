@@ -15,6 +15,15 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
   let(:project) { create(:project, account: account) }
   let(:user) { project.effective_owner }
 
+  # @spec QUALITY-LOOPS-010
+  it "keeps an acceptance-only mutation recipe out of automatic hooks and scheduled checks" do
+    create(:pre_commit_requirement, :mutation_test, account:, project:,
+      name: "acceptance mutation", command: "bundle exec mutant run --use rspec", run_before_commit: false)
+
+    expect(host.resolve_mutation_command(project, user, [ "ruby" ])).to be_nil
+    expect(host.resolve_scheduled_mutation_command(project, user, [ "ruby" ])).to be_nil
+  end
+
   # Stub the centralized database-availability check the same way the
   # prompts do (#4305, POLYGLOT-TEST-011) so this unit-level spec stays
   # scoped to the hook behavior, not to live service-container provisioning.

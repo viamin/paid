@@ -203,7 +203,7 @@ jobs:
           set -euo pipefail
 
           bundled_with=$(awk '/^BUNDLED WITH$/{getline; gsub(/^ +/, "", $0); print $0}' Gemfile.lock)
-          checksums_bundler=$(grep -E "^  bundler \([0-9]" Gemfile.lock | sed -E 's/.*bundler \(([^)]+)\).*/\1/' | head -n 1)
+          checksums_bundler=$(awk '/^  bundler \([0-9]/ { version=$2; gsub(/[()]/, "", version); print version; exit }' Gemfile.lock)
 
           if [ -z "${bundled_with}" ]; then
             echo "::error::Could not read BUNDLED WITH from Gemfile.lock"

@@ -153,6 +153,49 @@ RSpec.describe Llm::Request do
     )
   end
 
+  # @spec RUNNER-FALLBACK-016
+  it "does not materialize an assessment fallback for a selected-only run" do
+    fallback = create(:runner, user: owner, runner_key: "gemini",
+      tier_models: { "mid" => { "model_id" => "gemini-mid", "provider_id" => 17 } })
+    create(:runner_credential, runner: fallback, account: project.account)
+    allow(AgentHarness).to receive(:provider_class).with(:gemini).and_return(provider_class)
+    run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_raise(AgentHarness::TimeoutError, "primary timed out")
+
+    expect do
+      described_class.call(agent_run: run, prompt: "Assess", timeout: 120,
+        fallback_runner_identifiers: [ fallback.routing_key ])
+    end.to raise_error(AgentHarness::TimeoutError)
+
+    expect(Containers::StandaloneTextExecutor).not_to have_received(:new).with(hash_including(runner: fallback))
+    expect(provider).to have_received(:send_message).once
+  end
+
+  # @spec RUNNER-FALLBACK-016
+  it "rejects an explicit text runner that differs from a selected-only pin" do
+    fallback = create(:runner, user: owner, runner_key: "gemini")
+    run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+
+    expect do
+      described_class.call(agent_run: run, runner: fallback.routing_key, prompt: "Assess", timeout: 30)
+    end.to raise_error(AgentHarness::ConfigurationError, /selected-only/i)
+
+    expect(Containers::StandaloneTextExecutor).not_to have_received(:new)
+  end
+
+  # @spec RUNNER-FALLBACK-016
+  it "fails before choosing a default when a selected-only text runner was deleted" do
+    run.update!(runner: nil, external_metadata: { "runner_selection_mode" => "selected_only" })
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+
+    expect do
+      described_class.call(agent_run: run, prompt: "Assess", timeout: 30)
+    end.to raise_error(AgentHarness::ConfigurationError, /selected runner/i)
+
+    expect(Containers::StandaloneTextExecutor).not_to have_received(:new)
+  end
+
   # @spec PARTIAL-CLOSEOUT-058
   it "tries an authorized fallback after a transport-successful response fails the caller contract" do
     fallback = create(:runner, user: owner, runner_key: "gemini",

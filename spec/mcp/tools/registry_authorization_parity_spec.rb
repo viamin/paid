@@ -69,6 +69,24 @@ RSpec.describe Tools::Registry do
         }
       },
       {
+        tool_name: "get_review_dependency_images", # @spec CONTAINER-RUNTIME-069
+        denied_user: -> { create(:user, :member, account: other_account) },
+        arguments: -> { { project_id: project.id } },
+        ui_call: ->(user) {
+          project_record = Pundit.policy_scope!(user, Project).find(project.id)
+          authorize_record!(user, project_record, :show?, policy_class: ProjectPolicy)
+        }
+      },
+      {
+        tool_name: "manage_review_dependency_image", # @spec CONTAINER-RUNTIME-069
+        denied_user: -> { create(:user, :member, account: account) },
+        arguments: -> { { project_id: project.id, action: "prepare", source_revision: "a" * 40, confirmed: true } },
+        ui_call: ->(user) {
+          project_record = Pundit.policy_scope!(user, Project).find(project.id)
+          authorize_record!(user, project_record, :update?, policy_class: ProjectPolicy)
+        }
+      },
+      {
         tool_name: "get_project_delegation",
         denied_user: -> { create(:user, :member, account: other_account) },
         arguments: -> { { project_id: project.id } },

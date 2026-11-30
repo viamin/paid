@@ -1,0 +1,308 @@
+{
+  "implementation_revision": "30bf4f65b6d5a838cc609a81bebaee51e869c31f",
+  "environment": {
+    "kind": "isolated Docker environment in the operating devcontainer",
+    "cpu_limit": 2,
+    "memory_limit_gib": 3,
+    "existing_database": "paid_tia_shadow_d58",
+    "schema_reset": false,
+    "new_native_build": false,
+    "operating_worker_restart": false,
+    "production_deployment": false
+  },
+  "probe_source": {
+    "base_revision": "6122125294435d456f48db0bda5b7eb5f61bfed1",
+    "kind": "named working-tree overlays; not a commit-bound full-shard acceptance run",
+    "patch_sha256": "d0134cdfbab36866b04239c1fae36c4fd1c33aff8c055ebd8a8159764245d763"
+  },
+  "failing_first": {
+    "startup_contract_examples": 8,
+    "startup_contract_failures": 2,
+    "recipe_regression_examples": 1,
+    "recipe_regression_failures": 1
+  },
+  "focused_verification": {
+    "seed": 24680,
+    "baseline_collection_startup_examples": 38,
+    "baseline_collection_startup_failures": 0,
+    "additional_policy_workflow_provider_startup_examples": 22,
+    "additional_failures": 0,
+    "overlapping_startup_examples": 8,
+    "lint": "passed",
+    "coherence": "exit 0; five existing orphan IDs"
+  },
+  "matched_probe": {
+    "seed": 40147,
+    "execution_order": [
+      "uncollected",
+      "preloaded_native",
+      "legacy_native"
+    ],
+    "examples_per_leg": 227,
+    "same_ids_and_outcomes": true,
+    "reporter_bound_raw_rows_per_collected_leg": 227,
+    "rspec_seconds": {
+      "control": 4.998072913,
+      "native": 15.539270796,
+      "legacy": 25.292408778
+    },
+    "process_receipts": {
+      "control": {
+        "status": 0,
+        "wall_seconds": 15.676533489022404
+      },
+      "native": {
+        "status": 0,
+        "wall_seconds": 31.739493171015056
+      },
+      "legacy": {
+        "status": 0,
+        "wall_seconds": 40.351831294974545
+      }
+    },
+    "profiles": {
+      "native": {
+        "measurements": {
+          "peek_result": {
+            "calls": 575,
+            "seconds": 8.58115683644428
+          },
+          "yaml_dump": {
+            "calls": 4,
+            "seconds": 0.026406474004033953
+          },
+          "execution_detector": {
+            "calls": 348,
+            "seconds": 3.088956139225047
+          }
+        },
+        "first_snapshot": {
+          "total_files": 3670,
+          "project_files": 452
+        },
+        "instrumented_wall_seconds": 19.461812290013768,
+        "source_base": "612212529",
+        "candidate": "framework_preload_working_tree",
+        "collector": "CoverageStrategy"
+      },
+      "legacy": {
+        "measurements": {
+          "peek_result": {
+            "calls": 575,
+            "seconds": 13.676856496866094
+          },
+          "yaml_dump": {
+            "calls": 4,
+            "seconds": 0.06546243000775576
+          },
+          "execution_detector": {
+            "calls": 348,
+            "seconds": 5.573930777987698
+          }
+        },
+        "first_snapshot": {
+          "total_files": 4589,
+          "project_files": 426
+        },
+        "instrumented_wall_seconds": 32.588490842987085,
+        "source_base": "612212529",
+        "candidate": "framework_preload_working_tree",
+        "collector": "CoverageStrategy"
+      }
+    }
+  },
+  "map_difference": {
+    "per_example": {
+      "spec/models/tenant_setting_spec.rb[1:14:1]": [
+        "app/models/account_membership.rb"
+      ]
+    },
+    "per_file": {
+      "spec/models/tenant_setting_spec.rb": [
+        "app/models/account_membership.rb"
+      ]
+    },
+    "extra_preloaded_dependencies": {},
+    "prior_line_counter_evidence": "The same source files at 0219442e67e918bc55a421688a12ef7a2a43ce19 showed class declarations and method headers executing, with permission_level and at_least? body counts both zero. These four source files are unchanged at implementation_revision. This explains the observed class-load-timing difference; it is not a complete map-safety proof."
+  },
+  "remaining_acceptance": [
+    "clean-revision complete native-collected shard and matched control",
+    "full application coverage and dependency comparison",
+    "current-head hosted verification and ordinary Paid review",
+    "complete main collection and trusted baseline publication",
+    "representative campaign and measured whole-CI savings"
+  ],
+  "baseline_published": false,
+  "selective_execution_enabled": false,
+  "executed_ci_savings_seconds": null,
+  "limitations": "Sequential warmed devcontainer checks with other host workloads active. Timing includes profiling overhead. The focused improvement does not establish full-shard or whole-CI savings. The rejected project-line tracing strategy remains unadopted.",
+  "candidate_status": "Configured-framework correction passes focused startup/replay/probe checks and implementation-revision hosted CI, but current clean full native collection exhausted its 45-minute budget and remains unaccepted. The matched control awaits available CPU.",
+  "full_startup_rejection": {
+    "source_sha": "30bf4f65b6d5a838cc609a81bebaee51e869c31f",
+    "shard_index": 0,
+    "shard_count": 5,
+    "scheduled_files": 445,
+    "scope_sha256": "2373e4c267155b786fa791e135ef8101602cea8121714437af12572569c0bb0d",
+    "supervisor_status": 1,
+    "wall_seconds": 26.521694442024454,
+    "examples": 0,
+    "failures": 0,
+    "errors_outside_examples": 1,
+    "error": "Rails.application.eager_load! loaded unconfigured ActiveStorage/ActionMailbox and required missing config/storage.yml",
+    "oom_events": 0,
+    "live_test_processes_after_terminal": 0,
+    "private_qdrant_removed": true,
+    "baseline_published": false
+  },
+  "eager_loading_regression": {
+    "seed": 24680,
+    "failing_first_examples": 1,
+    "failing_first_failures": 1,
+    "fixed_examples": 8,
+    "fixed_failures": 0,
+    "checks": [
+      "application eager loading with coverage-enabled collection",
+      "unused ActiveStorage/ActionMailbox/ActionText engines stay unloaded",
+      "real application statement counters remain positive",
+      "ordinary and disabled startup policy"
+    ],
+    "source_base": "4f9508b08ab786b5099cffa2d95891dd8788b853",
+    "runtime_patch_sha256": "d6981d23dc665a69a564de4406d5bb642eeb5d75f68aadd3bf4f6d8caa24720a",
+    "native_replay_fixture_examples": 17,
+    "native_replay_fixture_failures": 0,
+    "native_replay_collection_enabled": true,
+    "corrected_227_example_probe": {
+      "seed": 40147,
+      "same_ids_and_outcomes_as_prior_control": true,
+      "raw_map_rows": 227,
+      "rspec_seconds": 13.979957189,
+      "wall_seconds": 30.553653632989153,
+      "profile": {
+        "measurements": {
+          "peek_result": {
+            "calls": 575,
+            "seconds": 7.857928376412019
+          },
+          "yaml_dump": {
+            "calls": 4,
+            "seconds": 0.024327498045749962
+          },
+          "execution_detector": {
+            "calls": 348,
+            "seconds": 2.7056225809501484
+          }
+        },
+        "first_snapshot": {
+          "total_files": 3676,
+          "project_files": 452
+        },
+        "instrumented_wall_seconds": 22.597489882988157,
+        "source_base": "4f9508b08ab786b5099cffa2d95891dd8788b853",
+        "candidate": "configured_framework_libraries",
+        "collector": "CoverageStrategy"
+      },
+      "missing_dependencies_by_file": {
+        "spec/models/tenant_setting_spec.rb": [
+          "app/models/account_membership.rb"
+        ]
+      },
+      "limitations": "Working-tree diagnostic; compared with retained earlier controls on unchanged workload files. Host contention and load time vary. Not a clean-revision full-shard acceptance or whole-CI savings measurement."
+    }
+  },
+  "bounded_full_native_collection": {
+    "source_sha": "2241b8f32e5591b1080db6dd36705dc18acf80cd",
+    "supervisor_status": 1,
+    "wall_seconds": 2730.1393884479767,
+    "deadline_seconds": 2700,
+    "attempts": 1,
+    "expected_examples": 6244,
+    "reporter_summary": {
+      "duration": 2667.532081568,
+      "example_count": 3288,
+      "failure_count": 0,
+      "pending_count": 1,
+      "errors_outside_of_examples_count": 0
+    },
+    "reporter_rows": 3288,
+    "missing_examples": 2956,
+    "unexpected_examples": 0,
+    "scheduled_files": 445,
+    "scope_sha256": "a49f8adc1fd23033e0d89dc55cb632ec96d87887dca77d3159bb01b6ebe53c6f",
+    "executed_example_id_files": 276,
+    "accepted": false,
+    "reason": "deadline_exhausted_incomplete_shard",
+    "coverage_accepted": false,
+    "raw_maps_trusted": false,
+    "baseline_published": false,
+    "selective_execution_enabled": false,
+    "environment": {
+      "cpu_limit": 2,
+      "memory_limit_gib": 2,
+      "init": true,
+      "schema_reset": false,
+      "native_sdk_build": false,
+      "memory_peak_bytes": 1168285696,
+      "oom_events": 0,
+      "oom_kill_events": 0,
+      "memory_max_events": 0
+    },
+    "live_test_processes_after_terminal": 0,
+    "owned_qdrant_removed": true,
+    "finished_at": "2026-11-29 13:17:14 UTC",
+    "source_state": "Clean immutable checkout at the tested revision; no project source overlays",
+    "artifact_digests": {
+      "started.json": "174393686ad5bd05aeb7dc42706bec91ffa4540b1cd82f8ccbf946b246ce77a9",
+      "receipt.json": "da93723cc4c2ab12a62d38039ae7424fde656d37761dae8db8659ea89260c5ce",
+      "status.txt": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "run.log": "7677fad1b654f00c6c578e8eb8b29eeeb125421d2f4b8028f7e452586ffc7f22",
+      "driver.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "scope.txt": "a49f8adc1fd23033e0d89dc55cb632ec96d87887dca77d3159bb01b6ebe53c6f",
+      "reporter.json": "996d3915c738b72c875eaeeaa6fabd9c14763c0a7ab8d03a57e824a750f59152",
+      "raw-native-map.yml": "49a4faac6a3f557f16fdec1bd3a2826cfb0166e05b4c418b357a825e308dddd7",
+      "coverage-resultset.json": "7ca481c099c238603dac8eefbb3f38fd40f791bd86519e7bc9ae527a60e52838"
+    },
+    "control": {
+      "state": "prepared, not admitted",
+      "tested_revision": "2241b8f32e5591b1080db6dd36705dc18acf80cd",
+      "scope": "Same 445 scheduled files and 6244 independently discovered IDs, seed 40147, collection disabled",
+      "admission_checks": [
+        {
+          "sampled_at": "2026-11-29T13:19:36.092849+00:00",
+          "window_seconds": 30,
+          "available_cpu_equivalent": 2.665143105887474,
+          "minimum_available_memory_gib": 6.389942169189453,
+          "available_memory_gib": 6.49755859375,
+          "test_cpu_limit": 2,
+          "qdrant_cpu_limit": 0.25,
+          "test_memory_limit_gib": 2,
+          "qdrant_memory_limit_gib": 0.25,
+          "minimum_cpu_reserve": 1,
+          "minimum_memory_reserve_gib": 4,
+          "headroom_sufficient": false
+        },
+        {
+          "sampled_at": "2026-11-29T13:22:25.384797+00:00",
+          "window_seconds": 30,
+          "available_cpu_equivalent": 2.6528863660704722,
+          "minimum_available_memory_gib": 6.2730865478515625,
+          "available_memory_gib": 6.355579376220703,
+          "test_cpu_limit": 2,
+          "qdrant_cpu_limit": 0.25,
+          "test_memory_limit_gib": 2,
+          "qdrant_memory_limit_gib": 0.25,
+          "minimum_cpu_reserve": 1,
+          "minimum_memory_reserve_gib": 4,
+          "headroom_sufficient": false
+        }
+      ]
+    },
+    "limitations": [
+      "Partial zero-failure reporter is not a complete passing shard",
+      "Retained coverage is diagnostic only; SimpleCov reported interrupted processing",
+      "Older full-leg timings used a different file-size-balanced shard and cannot establish current overhead",
+      "No matched current-source uncollected timing is available",
+      "The collector clears its old raw map before suite execution; retained dry-run files are not reused as map input",
+      "Partial results do not establish preserved application coverage, dependency equivalence or whole-CI savings"
+    ]
+  }
+}

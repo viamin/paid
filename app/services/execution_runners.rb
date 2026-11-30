@@ -163,7 +163,7 @@ module ExecutionRunners
 
     def self.from_agent_run(agent_run, worktree_path: nil, service_declarations: nil, requested_resources: nil, architecture: nil)
       capabilities = base_capabilities
-      capabilities << :host_paths if worktree_path.presence || agent_run.worktree_path.presence
+      capabilities << :host_paths if WorkspaceStrategy.from_agent_run(agent_run, worktree_path:).bind_mount?
       declarations = Array(service_declarations || Containers::ServiceProvisioner.new.service_declarations(agent_run))
       capabilities << :service_containers if declarations.any?
       capabilities << :browser_sidecar if agent_run.project.verification_enabled?
@@ -449,6 +449,14 @@ module ExecutionRunners
                           writable_dirs: default_writable_dirs)
       new(mode: :named_volume, mount_point: mount_point, reference: nil,
           writable_dirs: writable_dirs, heartbeat: HeartbeatConfig.new(mount_point: HEARTBEAT_MOUNT_POINT))
+    end
+
+    # @spec CONTAINER-RUNTIME-001 CONTAINER-RUNTIME-043
+    def self.from_agent_run(agent_run, worktree_path: nil)
+      path = worktree_path.presence || agent_run.worktree_path.presence
+      return named_volume if path.blank? || path == DEFAULT_MOUNT_POINT
+
+      bind_mount(reference: path)
     end
 
     def self.bind_mount(reference:, mount_point: DEFAULT_MOUNT_POINT,
@@ -798,13 +806,11 @@ module ExecutionRunners
 
     # Derives the workspace strategy from the agent run: a legacy bind mount
     # when an explicit worktree path is present, otherwise the default named
-    # volume (in-container clone). Volume-name construction stays inside the
+    # volume (in-container clone), including the persisted /workspace directory.
+    # Volume-name construction stays inside the
     # runner; the strategy only records the mode and host reference.
     def self.workspace_strategy_for(agent_run)
-      worktree_path = agent_run.worktree_path.presence
-      return WorkspaceStrategy.bind_mount(reference: worktree_path) if worktree_path
-
-      WorkspaceStrategy.named_volume
+      WorkspaceStrategy.from_agent_run(agent_run)
     end
     private_class_method :workspace_strategy_for
 

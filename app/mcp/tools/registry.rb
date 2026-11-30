@@ -19,6 +19,8 @@ module Tools
       "Tools::UpdateIssueControlState",
       "Tools::UpdateTechnicalMergeBlocker",
       "Tools::TriggerAgentRun",
+      "Tools::ManageReviewDependencyImage",
+      "Tools::GetReviewDependencyImages",
       "Tools::StartMaintenanceRun",
       "Tools::TriggerReadinessBootstrap",
       "Tools::RequestIssueContinuation",

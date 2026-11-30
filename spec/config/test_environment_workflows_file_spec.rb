@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
-require "rails_helper"
+require "spec_helper"
+require "pathname"
 require "psych"
 
 class TestEnvironmentWorkflowsFile < Pathname
 end
 
 RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
+  let(:repository_root) { Pathname.new(File.expand_path("../..", __dir__)) }
   let(:workflow_paths) do
     %w[
       .github/workflows/ci.yml
@@ -19,7 +21,7 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
   end
 
   def workflow_config(path)
-    Psych.safe_load_file(Rails.root.join(path), aliases: true)
+    Psych.safe_load_file(repository_root.join(path), aliases: true)
   end
 
   def test_env_blocks_for(path)
@@ -75,6 +77,7 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
 
       {
         step: steps.fetch(prepare_index),
+        env: job.fetch("env"),
         prepare_index:,
         ruby_index:,
         node_index:
@@ -87,9 +90,17 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
       ".github/workflows/ci.yml" => [ "postgres", "postgres" ],
       ".github/workflows/pr-screenshots-publish.yml" => [ "postgres", "postgres" ],
       ".github/workflows/system_tests.yml" => [ "paid", "paid" ],
-      ".github/workflows/test_prof.yml" => [ "postgres", "postgres" ],
+      ".github/workflows/test_prof.yml" => [ "paid_runtime", "paid_runtime" ],
       ".github/workflows/ephemeral_tests.yml" => [ "postgres", "postgres" ]
     }
+  end
+
+  def expected_cache_preparation(env)
+    commands = [ 'mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"' ]
+    unless env.key?("TMPDIR")
+      commands.unshift('export TMPDIR="$RUNNER_TEMP/paid-build-tmp"', 'echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"')
+    end
+    commands
   end
 
   def libpq_environment_blocks_for(path)
@@ -180,7 +191,8 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
       "expected #{path} not to use a Normalize test master key step"
   end
 
-  it "creates workspace-backed temp and cache directories before Ruby and Node setup in test jobs" do
+  # @spec TEST-SUITE-045
+  it "creates runner-backed temp and cache directories before Ruby and Node setup in test jobs" do
     %w[
       .github/workflows/ci.yml
       .github/workflows/pr-screenshots.yml
@@ -192,9 +204,11 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
       prepare_steps = prepare_workspace_cache_steps_for(path)
 
       expect(prepare_steps).not_to be_empty, "expected #{path} test jobs to prepare workspace cache directories"
-      expect(prepare_steps.map { |item| item.fetch(:step).fetch("run") }).to all(
-        eq('mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"')
-      ), "expected #{path} to create workspace-backed temp, package, and browser cache directories explicitly"
+      prepare_steps.each do |item|
+        env = item.fetch(:env)
+        expect(env.fetch("TMPDIR")).to eq("${{ github.workspace }}/.tmp-build") if env.key?("TMPDIR")
+        expect(item.fetch(:step).fetch("run").lines.map(&:strip)).to eq(expected_cache_preparation(env))
+      end
       expect(prepare_steps).to all(satisfy do |item|
         item.fetch(:prepare_index) < item.fetch(:ruby_index) &&
           item.fetch(:prepare_index) < item.fetch(:node_index)

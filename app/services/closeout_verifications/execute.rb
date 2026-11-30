@@ -64,9 +64,37 @@ module CloseoutVerifications
           return
         end
 
-        agent_run.update!(status: "running", started_at: Time.current)
+        return unless native_capacity_available?
+
+        now = Time.current
+        agent_run.update!(status: "running", started_at: now, provisioning_started_at: now, container_host: nil)
         claim.requirement
       end
+    end
+
+    # @spec STAGED-CLOSEOUT-ADOPTION-019
+    def native_capacity_available?
+      connection = AgentRun.connection
+      unless connection.exec_query("SELECT pg_try_advisory_xact_lock(#{ProcessRunQueueJob::ADVISORY_LOCK_KEY})").rows.dig(0, 0)
+        return record_capacity(allowed: false, reason: "scheduler_busy")
+      end
+
+      inspection = TechnicalPrerequisites::CapabilityInspection.call(agent_run:)
+      return record_capacity(allowed: false, reason: "execution_capability_unavailable") unless inspection.runnable?
+
+      host = inspection.host
+      decision = Capacity::RunAdmission.call(user: agent_run.project.effective_owner, project: agent_run.project,
+        goal: agent_run.goal, agent_run:, selected_host: host,
+        selected_host_limit: Containers.host_registry.host_limit_for(host))
+      record_capacity(allowed: decision[:allowed], reason: decision[:reason], host:)
+    end
+
+    def record_capacity(allowed:, reason:, host: nil)
+      observation = { "host" => host, "reason" => reason, "observed_at" => Time.current.utc.iso8601 }.compact
+      metadata = agent_run.external_metadata.merge("closeout_capacity" => observation)
+      metadata["planned_container_host"] = host if allowed
+      agent_run.update!(external_metadata: metadata)
+      allowed
     end
 
     def admitted_requirement

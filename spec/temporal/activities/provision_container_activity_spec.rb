@@ -16,7 +16,7 @@ RSpec.describe Activities::ProvisionContainerActivity do
       delete: true,
       refresh!: true,
       info: { "State" => { "Running" => true, "ExitCode" => 0 } },
-      exec: nil
+      exec: [ [], [], 0 ]
     )
   end
 

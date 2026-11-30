@@ -94,6 +94,13 @@ provider's supported approval operation remains an authorized operator action,
 and must be revalidated against the current PR head, source repository, and
 changed-file trust boundary before it is invoked.
 
+Projects that opt into [staged CI](../staged-ci/staged-ci-design.md) distinguish
+core draft checks from ready-stage merge evidence. A draft-skipped check is not
+ready coverage. Non-draft scans and final merge requests require the configured
+aggregate gates to succeed for the current head under the GitHub Actions app.
+Missing or unavailable evidence remains pending technical work; it does not
+request human-only approval or weaken existing review gates.
+
 Human-authored PRs take the stricter path. They require owner approval,
 successful checks, mergeability, fresh reviews for the current head, no
 outstanding blocking review feedback, and resolved dependencies before a merge

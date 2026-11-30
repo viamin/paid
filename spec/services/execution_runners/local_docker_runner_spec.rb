@@ -17,7 +17,7 @@ RSpec.describe ExecutionRunners::LocalDockerRunner do
   subject(:runner) { described_class.new }
 
   let(:agent_run) { create(:agent_run, container_host: "local") }
-  let(:backend) { instance_double(Containers::Backends::Base, identifier: "local", supports_host_paths?: true) }
+  let(:backend) { instance_double(Containers::Backends::Base, identifier: "local", supports_host_paths?: true, remote?: false) }
   let(:resources) do
     ExecutionRunners::ExecutionResources.new(
       cpu_cores: 1.0,
@@ -729,6 +729,20 @@ RSpec.describe ExecutionRunners::LocalDockerRunner do
         .to raise_error(ExecutionRunners::ProvisionError, /Egress gateway setup failed/)
     end
 
+    # @spec CONTAINER-RUNTIME-061
+    it "fails closed on a remote backend in development when the gateway adapter cannot be brought up" do
+      allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new("development"))
+      allow(backend).to receive(:remote?).and_return(true)
+      seed_snapshot!
+      stub_failing_gateway!
+
+      allow(Containers::Provision).to receive(:new).and_return(provision_service)
+      expect(provision_service).not_to receive(:provision)
+
+      expect { runner.provision(spec: run_spec) }
+        .to raise_error(ExecutionRunners::ProvisionError, /Egress gateway setup failed/)
+    end
+
     # @spec EGRESS-POLICY-007
     it "removes the gateway allowlist when gateway setup fails after the gateway object is built" do
       allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new("production"))
@@ -779,6 +793,21 @@ RSpec.describe ExecutionRunners::LocalDockerRunner do
     # @spec EGRESS-POLICY-007
     it "fails closed in production when a restricted run has no persisted egress snapshot" do
       allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new("production"))
+
+      allow(Containers::Provision).to receive(:new).and_return(provision_service)
+      expect(provision_service).not_to receive(:provision)
+      expect(Rails.logger).to receive(:warn).with(
+        hash_including(message: "container.egress_gateway.missing_snapshot", agent_run_id: agent_run.id)
+      )
+
+      expect { runner.provision(spec: run_spec) }
+        .to raise_error(ExecutionRunners::ProvisionError, /no egress policy snapshot persisted/)
+    end
+
+    # @spec CONTAINER-RUNTIME-061
+    it "fails closed on a remote backend in development when a restricted run has no persisted egress snapshot" do
+      allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new("development"))
+      allow(backend).to receive(:remote?).and_return(true)
 
       allow(Containers::Provision).to receive(:new).and_return(provision_service)
       expect(provision_service).not_to receive(:provision)
@@ -878,6 +907,8 @@ RSpec.describe ExecutionRunners::LocalDockerRunner do
     end
 
     it "passes the stable Paid ownership labels through to Containers::Provision" do
+      freeze_time
+
       expect(Containers::Provision).to receive(:new).with(
         hash_including(ownership_labels: ownership_label_map)
       ).and_return(provision_service)
@@ -928,6 +959,26 @@ RSpec.describe ExecutionRunners::LocalDockerRunner do
 
     it "keeps the intent reconcileable when cleanup also fails after a post-create runner error" do
       allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new("production"))
+      seed_snapshot!
+      stub_ready_gateway_adapter!
+      allow(NetworkPolicy).to receive(:apply_firewall_rules)
+        .and_raise(NetworkPolicy::Error, "iptables not available")
+      allow(provision_service).to receive_messages(agent_run: agent_run, cleanup: nil)
+      allow(provision_service).to receive(:cleanup).and_raise(StandardError, "docker daemon unavailable")
+
+      expect { runner.provision(spec: run_spec) }
+        .to raise_error(ExecutionRunners::ProvisionError, /Firewall setup failed/)
+
+      intent = ProvisioningIntent.order(:id).last
+      expect(intent.status).to eq("created")
+      expect(intent.provider_resource_id).to eq("abc123")
+      expect(intent).to be_orphaned
+    end
+
+    # @spec CONTAINER-RUNTIME-061
+    it "fails closed on remote firewall failure and retains failed cleanup for reconciliation" do
+      allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new("development"))
+      allow(backend).to receive(:remote?).and_return(true)
       seed_snapshot!
       stub_ready_gateway_adapter!
       allow(NetworkPolicy).to receive(:apply_firewall_rules)

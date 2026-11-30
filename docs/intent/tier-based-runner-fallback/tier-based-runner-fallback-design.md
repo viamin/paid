@@ -17,12 +17,31 @@ run to a tier and resolves the concrete model per runner attempt.
 
 ## Run-Level Contract
 
+An explicitly selected runner can be pinned for a controlled run using
+`external_metadata.runner_selection_mode = "selected_only"`. This requires a
+saved runner and disables queue rerouting, execution fallback, and rate-limit
+fallback for that run, including associated text assessments. Explicit text
+runner overrides must match the saved runner; a missing selected runner fails
+before credential materialization. Provisioning evaluates only that runner and excludes
+unrelated subscription credentials. Runs without this marker retain existing
+fallback behavior. Remote subscription eligibility still applies.
+
 `ModelSelection#tier` is the durable run-level routing contract. A concrete
 `llm_model_id` may still be present for the first attempt or for analytics, but
 fallback eligibility is driven by tier support rather than by matching a single
 concrete model across every runner.
 
 ## Fallback Routing
+
+Managed credential lease contention records a `credential_busy` attempt and
+continues through the existing eligible fallback order, including selected-only
+restrictions. It does not invalidate credentials, trip runner circuits, or mark
+provider quota as exhausted. If the last candidate is busy, the existing run
+waits 30 seconds through the established recoverable unavailable-run path.
+Execution timeouts keep their existing precedence. A later substantive runner
+failure keeps its normal failure outcome. No workflow commands or retry limits
+change; recovery still rechecks normal admission. Cancellation or a guardrail
+pause observed after contention stops fallback before another runner executes.
 
 `Activities::RunAgentActivity` filters candidate runners by tier support,
 resolves the concrete model for each attempt via `Runners::ResolveTierModel`,

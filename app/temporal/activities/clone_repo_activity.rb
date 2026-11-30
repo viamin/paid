@@ -35,6 +35,12 @@ module Activities
           end
         end
 
+        begin
+          ReviewDependencyImages::Verify.call(run: agent_run, container_service: container_service)
+        rescue ArgumentError, ActiveRecord::RecordNotFound, KeyError => error
+          raise Temporalio::Error::ApplicationError.new(error.message, type: "PreparedReviewEnvironmentUnavailable", non_retryable: true)
+        end
+
         heartbeat("clone_repo.install_hooks", agent_run_id: agent_run_id, branch_name: agent_run.branch_name)
         git_ops.install_artifact_excludes
         install_quality_hooks(git_ops, agent_run)

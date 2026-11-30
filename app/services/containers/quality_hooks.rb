@@ -46,7 +46,7 @@ module Containers
       git_ops.install_git_hooks(**install_args)
     end
 
-    def resolve_mutation_command(project, user, languages) # @spec QUALITY-LOOPS-003
+    def resolve_mutation_command(project, user, languages) # @spec QUALITY-LOOPS-003 QUALITY-LOOPS-010
       return unless Array(languages).include?("ruby")
 
       requirement = resolve_mutation_requirement(project, user)
@@ -119,7 +119,7 @@ module Containers
     def resolve_mutation_requirement(project, user)
       PreCommitRequirement
         .resolve(project: project, user: user)
-        .find { |record| record.check_type == "mutation_test" }
+        .find { |record| record.run_before_commit? && record.check_type == "mutation_test" }
     end
 
     def scheduled_mutation_command(command)

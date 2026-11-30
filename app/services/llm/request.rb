@@ -74,7 +74,18 @@ module Llm
 
     # The run's pinned runner first, then the configured fallback runners.
     # Identifiers that do not resolve to a runner the caller owns are dropped.
+    # @spec RUNNER-FALLBACK-016
     def candidate_runners
+      if agent_run&.selected_runner_only?
+        selected = agent_run.runner
+        raise configuration_error("The selected runner no longer exists. Choose a runner and retry.") unless selected
+        if @runner_identifier && Runner.for_identifier(@user, @runner_identifier)&.id != selected.id
+          raise configuration_error("A selected-only run cannot use another text runner")
+        end
+
+        return [ selected ]
+      end
+
       if @runner_identifier
         [ Runner.for_identifier(@user, @runner_identifier) ].compact
       elsif agent_run&.effective_runner_record
@@ -217,8 +228,9 @@ module Llm
       attempt[:provider] = runtime.api_provider.presence || runner.runner_key
       attempt[:model] = runtime.model
       validate_model_policy!(runner, @policy_model_id || runtime.model)
+      text_transport_options = runner.api_key? ? {} : { text_transport: :cli }
       response = provider.send_message(prompt: @prompt, timeout: timeout, mode: :text, tools: :none, dangerous_mode: false,
-        mcp_servers: [], provider_runtime: runtime)
+        mcp_servers: [], provider_runtime: runtime, **text_transport_options)
       attempt[:provider] = response.provider.to_s if response.respond_to?(:provider) && response.provider.present?
       attempt[:model] = response.model if response.respond_to?(:model) && response.model.present?
       response
@@ -263,6 +275,7 @@ module Llm
 
     def normalized_outcome(failure)
       return "timeout" if failure.is_a?(AgentHarness::TimeoutError)
+      return "configuration_error" if failure.is_a?(AgentHarness::AuthMismatchError)
       return "authentication_unavailable" if failure.is_a?(AgentHarness::AuthenticationError)
       return "configuration_error" if failure.is_a?(AgentHarness::ConfigurationError)
 

@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002
+RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002 CONTAINER-RUNTIME-064
   let(:expected_queue_assignments) do
     {
       default: %w[
@@ -20,6 +20,8 @@ RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002
         GithubTokenValidationJob
         HandleExceptionJob
         HumanFeedbackCollectionJob
+        MainCiReconciliationJob
+        MainCiSweepJob
         ModelsSyncJob
         ProcessRunQueueJob
         ProjectHealthCheckJob
@@ -117,6 +119,7 @@ RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002
         StyleGuideExtractionJob
       ],
       low_priority: %w[
+        BuildReviewDependencyImageJob
         CloseoutVerificationJob
         CycleAnalysisJob
         DashboardBroadcastJob
