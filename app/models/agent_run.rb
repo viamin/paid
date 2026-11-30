@@ -354,6 +354,12 @@ class AgentRun < ApplicationRecord
   after_commit :enqueue_partial_closeout_projection, on: [ :create, :update, :destroy ],
     if: :partial_closeout_projection_input_changed?
 
+  # @spec RUNNER-FALLBACK-016
+  def selected_runner_only?
+    external_metadata.to_h["runner_selection_mode"] == "selected_only"
+  end
+
+  validates :runner, presence: true, if: :selected_runner_only?, on: :create
   validates :agent_type, presence: true, inclusion: { in: AGENT_TYPES }
   validates :status, presence: true, inclusion: { in: STATUSES }
   validates :goal, presence: true, inclusion: { in: GOALS }
@@ -3254,6 +3260,7 @@ class AgentRun < ApplicationRecord
   # @return [Containers::Provision::Result] Result with container_id on success
   # @raise [Containers::Provision::ProvisionError] When container creation fails
   def provision_execution_environment(restart_provisioning_cycle: false, **options)
+    options = ReviewDependencyImages::Selection.provision_options(self, options)
     networking_policy = nil
     if authority_grants.blank? || authority_grants["grants"].blank?
       networking_policy = Containers::Provision.networking_policy_for(

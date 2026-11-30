@@ -1,0 +1,77 @@
+# frozen_string_literal: true
+
+require_relative "baseline"
+require_relative "ruby_inputs"
+
+module Paid
+  module RspecImpact
+    class Plan
+      def initialize(root:, client:, candidate:, context: {})
+        @root, @client, @candidate, @context = root, client, RspecImpact.revision(candidate), context
+      end
+
+      # @spec TEST-SUITE-034 TEST-SUITE-035 TEST-SUITE-036 TEST-SUITE-038
+      def call
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        @scope = RspecImpact.inventory(@root, @candidate)
+        return fallback("disabled") if RspecImpact.disabled?
+
+        branch = @client.repository.fetch("default_branch")
+        @policy_sha = RspecImpact.revision(@client.head(branch))
+        ensure_commit(@policy_sha)
+        if RspecImpact.git(@root, "rev-parse", "--is-shallow-repository").strip == "true"
+          RspecImpact.git(@root, "fetch", "--no-tags", "--unshallow", "origin")
+        end
+        @policy = Policy.new(JSON.parse(RspecImpact.git(@root, "show", "#{@policy_sha}:#{POLICY_PATH}")))
+        return fallback("disabled") unless @policy.enabled?
+
+        result = Dir.mktmpdir("paid-impact-baseline") do |directory|
+          baseline = Baseline.new(root: @root, client: @client, policy: @policy, policy_sha: @policy_sha)
+          manifest, paths = baseline.fetch(directory: directory)
+          @baseline_sha = manifest.fetch("source_sha")
+          RspecImpact.git(@root, "merge-base", "--is-ancestor", @baseline_sha, @candidate)
+          evidence = baseline.validate_maps(manifest, paths).except(:source_sha)
+          require "crystalball/ci"
+          prediction = Crystalball::CI::Prediction.call(repository: @root, baseline_sha: @baseline_sha,
+            candidate_sha: @candidate, evidence: evidence.merge(map_paths: paths, max_age_seconds: @policy.age))
+          @raw = prediction.transform_keys(&:to_s)
+          return fallback("conservative_input", @raw) if @policy.conservative?(prediction.fetch(:changed_paths))
+          return fallback(prediction.fetch(:reasons).first || "prediction_unavailable", @raw) unless prediction.fetch(:status) == "selected"
+          ruby_reason = RubyInputs.fallback_reason(root: @root, revisions: [ @baseline_sha, @candidate ], paths: prediction.fetch(:changed_paths))
+          return fallback(ruby_reason, @raw) if ruby_reason
+
+          @raw.merge("spec_files" => (prediction.fetch(:spec_files) + @policy.always_run(@scope)).uniq.sort,
+            "scope" => @scope, "manifest" => manifest, "raw_prediction" => @raw)
+        end
+        result
+      rescue StandardError => error
+        fallback(error.is_a?(Unavailable) ? error.message : "evidence_unavailable")
+      ensure
+        if defined?(started) && started
+          result ||= @last_fallback
+          if result
+            result["planning_seconds"] = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+            result["context"] = @context.merge("candidate_sha" => @candidate, "policy_sha" => @policy_sha)
+            result["full_verification_required"] = true
+            result["selection_fraction"] = @scope.to_a.empty? ? 1.0 : result.fetch("spec_files").size.fdiv(@scope.size)
+            result["rollout_blockers"] = [ "shadow_only", "main_recovery_acceptance_required" ]
+            result["rollout_blockers"] << "source_inspection_audit_incomplete" unless @policy&.data&.fetch("source_inspection_audit_complete", false)
+          end
+        end
+      end
+
+      private
+
+      def fallback(reason, raw = @raw)
+        @last_fallback = { "status" => "fallback", "reasons" => [ reason ], "spec_files" => @scope || [],
+          "scope" => @scope || [], "baseline_sha" => @baseline_sha, "raw_prediction" => raw }
+      end
+
+      def ensure_commit(sha)
+        RspecImpact.git(@root, "cat-file", "-e", "#{sha}^{commit}")
+      rescue Unavailable
+        RspecImpact.git(@root, "fetch", "--no-tags", "origin", sha)
+      end
+    end
+  end
+end

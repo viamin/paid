@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
 
@@ -125,7 +125,7 @@ jobs:
     # Browser and PostgreSQL client setup precede a full Rails boot and page
     # capture. Keep enough headroom for cold GitHub-hosted runners without
     # weakening the required capture check.
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
 
@@ -181,8 +181,11 @@ jobs:
       - name: Prepare workspace cache directories
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
@@ -387,8 +390,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install Temporal native build tools
+        run: bin/install-temporal-build-tools
+
       - name: Set up Ruby
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true

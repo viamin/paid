@@ -128,6 +128,20 @@ RSpec.describe Containers::Backends::RemoteDocker, :no_db do
     expect(Docker::Network).to have_received(:create).with("paid_agent", { "Driver" => "bridge" }, timed_connection)
   end
 
+  # @spec CONTAINER-RUNTIME-060
+  it "scopes container inspection to the supplied deadline" do
+    timed_connection = instance_double(Docker::Connection)
+    allow(connection).to receive_messages(url: "tcp://worker-1.internal:2376", options: { read_timeout: 60 })
+    allow(Docker::Connection).to receive(:new)
+      .with("tcp://worker-1.internal:2376", { read_timeout: 60, timeout: 0.1, retry_limit: 0 })
+      .and_return(timed_connection)
+    allow(Docker::Container).to receive(:get).and_return(container)
+
+    backend.get_container("abc123", deadline: 0.1)
+
+    expect(Docker::Container).to have_received(:get).with("abc123", {}, timed_connection)
+  end
+
   it "builds an image from a Dockerfile string via docker-api's string-body build API" do
     allow(Docker::Image).to receive(:build).with("FROM scratch", { t: "paid-agent:go" }, connection).and_return(image)
 

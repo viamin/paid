@@ -129,6 +129,13 @@
   *Code:* `RestoreNonrecursiveStrategyTenantPolicies`, strategy reference `fx`
   functions and triggers.
 
+- [x] **POSTGRESQL-PERSISTENCE-014** — When a regression test replays a
+  historical schema migration, it SHALL execute through Rails and
+  roll back fixture DDL, preserving rows, indexes, constraints, policies and triggers.
+  *Tests:* `spec/migrations/create_strategies_and_strategy_versions_spec.rb`,
+  `spec/migrations/create_configuration_bundles_spec.rb`, and historical spec
+  paths in `docs/experiments/pghero-index-rollup-2026-11-29.json`.
+
 - [x] **POSTGRESQL-PERSISTENCE-022** — When a migration removes a PgHero-reported
   redundant non-unique index, it SHALL preserve the verified covering index
   and application rows, use concurrent index operations, and recreate the
@@ -145,3 +152,11 @@
   `spec/services/quality_metrics/trend_analysis_spec.rb`,
   `spec/services/prompt_evolution/sample_runs_spec.rb`.
   *Code:* `RemoveRedundantQualityMetricIndexes`.
+
+- [x] **POSTGRESQL-PERSISTENCE-029** — The redundant-index migrations listed
+  in `docs/experiments/pghero-index-rollup-2026-11-29.json` SHALL remove only
+  their declared nonunique indexes, retain covering indexes, rows, constraints
+  and tenant policies, and restore the original index definitions on rollback.
+  Target regression tests SHALL preserve the catalog state present before each example.
+  *Tests:* Per-target `spec/migrations/` paths in the rollup manifest.
+  *Code:* Versioned `db/migrate/` paths in the rollup manifest.

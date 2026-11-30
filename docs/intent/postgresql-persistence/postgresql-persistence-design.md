@@ -143,3 +143,18 @@ policies, and production `pg_stat_statements` monitoring. The development
 PostgreSQL container preloads `pg_stat_statements` for PgHero's current query
 stats; production monitoring remains operational evolution.
 These steps are not blockers to the implemented PostgreSQL foundation.
+
+## Redundant-index rollup
+
+The 2026-11-29 rollup manifest maps each source PR and immutable head to its
+migration version, targets and regression tests. Preserve migration identities
+so previously applied repairs are not replayed under a new version. Generate
+one canonical schema from the combined migrations; do not combine branch schema
+dumps. Constraint repairs and application changes remain separate.
+
+Combined acceptance compares indexes, rows, constraints, RLS flags, policies,
+triggers and functions before removal and after reverse rollback. Historical
+schema-creation tests replay through Rails inside rollback-only fixture DDL
+transactions. Target tests restore their initial catalog state even on failure.
+Source finding issues remain open until the operating dev database verifies
+adoption. Consolidation does not constitute live catalog acceptance.

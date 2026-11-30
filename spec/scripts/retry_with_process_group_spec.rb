@@ -6,6 +6,32 @@ require "shellwords"
 require "timeout"
 
 class RetryWithProcessGroup < Pathname
+  UNREAPED_DESCENDANTS = <<~'PYTHON'
+    import ctypes, json, os, pathlib, subprocess, sys
+    libc = ctypes.CDLL(None, use_errno=True)
+    PR_SET_CHILD_SUBREAPER = 36
+    if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "cannot become child subreaper")
+    command = """
+    import os, pathlib, sys, time
+    child = os.fork()
+    if child == 0:
+        if sys.argv[1] == "live":
+            time.sleep(60)
+        os._exit(0)
+    while sys.argv[1] == "zombie" and pathlib.Path(f'/proc/{child}/stat').read_text().split()[2] != 'Z':
+        time.sleep(0.001)
+    print(child, flush=True)
+    os._exit(0)
+    """
+    result = subprocess.run([sys.argv[1], sys.executable, '-c', command, sys.argv[2]], capture_output=True, text=True, timeout=10)
+    child = int(result.stdout.strip())
+    try:
+        state = pathlib.Path(f'/proc/{child}/stat').read_text().split()[2]
+        print(json.dumps({'status': result.returncode, 'state': state, 'stderr': result.stderr}))
+    finally:
+        os.waitpid(child, 0)
+  PYTHON
 end
 
 class RetryExhaustionFixture
@@ -120,6 +146,19 @@ RSpec.describe RetryWithProcessGroup, :no_db do
     expect { Process.kill(0, child_pid) }.to raise_error(Errno::ESRCH)
   ensure
     FileUtils.rm_f(child_pid_file)
+  end
+
+  # @spec TEST-SUITE-023
+  it "preserves success for zombie descendants and rejects remaining live children" do
+    { "zombie" => 0, "live" => 1 }.each do |mode, expected|
+      stdout, stderr, status = Open3.capture3(fast_supervision.merge("DEPENDENCY_SETUP_TIMEOUT" => "5s"),
+        "python3", "-c", described_class::UNREAPED_DESCENDANTS, script_path, mode)
+
+      expect(status).to be_success, stderr
+      result = JSON.parse(stdout)
+      expect(result.fetch("state")).to eq("Z")
+      expect(result.fetch("status")).to eq(expected), result.fetch("stderr")
+    end
   end
 
   # @spec TEST-SUITE-023

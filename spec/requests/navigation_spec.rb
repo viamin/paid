@@ -9,6 +9,15 @@ RSpec.describe "Navigation" do
 
   before { sign_in user }
 
+  # @spec CONTAINER-RUNTIME-057
+  it "exposes Docker hosts in Operations on desktop and mobile" do
+    get dashboard_path
+
+    document = Nokogiri::HTML(response.body)
+    expect(document.at_css("#operations-menu").at_css(%(a[href="#{docker_hosts_path}"]))).to be_present
+    expect(document.at_css("#mobile-menu").at_css(%(a[href="#{docker_hosts_path}"]))).to be_present
+  end
+
   it "places Inbox as a top-level desktop nav item right after Dashboard and before Projects" do
     get dashboard_path
 

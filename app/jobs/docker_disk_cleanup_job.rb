@@ -39,6 +39,9 @@ class DockerDiskCleanupJob < ApplicationJob
         selection = Containers::RuntimeImageSelector.select(project: project)
         references.concat([ selection.requested_image, selection.image ])
       end
+      ReviewDependencyBuild.where(status: "succeeded").pluck(Arel.sql("receipt->>'local_image_id'")).each do |identity|
+        references << identity if identity.is_a?(String) && identity.match?(/\Asha256:[0-9a-f]{64}\z/)
+      end
       AgentImage.find_each do |image|
         references.concat([ image.reference, image.digest_reference ])
       end

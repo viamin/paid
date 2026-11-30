@@ -121,7 +121,7 @@ RSpec.describe "bin/dev" do # rubocop:disable RSpec/DescribeClass
     Dir.mktmpdir("dev-script-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(
         dir,
-        overmind: { active_tmux_socket_on_start: true, start_sleep: 1 },
+        overmind: { active_tmux_socket_on_start: true, start_sleep: 5 },
         tmux: { empty_session_socket: true }
       )
       empty_socket = File.join(dir, "tmux", "overmind-#{File.basename(dir)}-empty")
@@ -129,7 +129,7 @@ RSpec.describe "bin/dev" do # rubocop:disable RSpec/DescribeClass
       env = dev_script_env(dir)
       first, ready_reader = start_dev_with_ready_pipe(env, script_path, dir)
       expect(ready_reader.read(1)).to eq("1")
-      second_stdout, second_stderr, second_status = run_dev_within(0.5, env, script_path, dir)
+      second_stdout, second_stderr, second_status = run_dev_within(2, env, script_path, dir)
       Process.wait(first)
       ready_reader.close
       expect(second_status.success?).to be(false), -> { "stdout: #{second_stdout}\nstderr: #{second_stderr}" }
@@ -250,11 +250,25 @@ RSpec.describe "bin/dev" do # rubocop:disable RSpec/DescribeClass
       _stdout, stderr, status = Open3.capture3(env, script_path, chdir: dir)
 
       expect(status.success?).to be(true), stderr
-      expect(overmind_invocation_log(dir)).to include("ARGS=start -f Procfile.dev -F config/overmind.tmux.conf")
+      expect(overmind_invocation_log(dir)).to include("ARGS=start --timeout 45 --can-die jobs -f Procfile.dev -F config/overmind.tmux.conf")
       expect(overmind_invocation_log(dir)).not_to include("--auto-restart")
       procfile = File.read(File.expand_path("../../Procfile.dev", __dir__))
       expect(procfile).to include("web: bin/dev-web")
-      expect(procfile).to include("jobs: bin/jobs")
+      expect(procfile).to include("jobs: bin/dev-good-job-worker")
+    end
+  end
+
+  # @spec RAILS-CONTROL-PLANE-041
+  it "allows the configured job drain and preserves a larger supervisor timeout" do
+    Dir.mktmpdir("dev-script-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      env = { "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}", "SKIP_DEV_CLEANUP" => "1",
+              "GOOD_JOB_SHUTDOWN_TIMEOUT" => "60", "GOOD_JOB_FORCE_EXIT_BUFFER_SECONDS" => "10",
+              "OVERMIND_TIMEOUT" => "90" }
+      _stdout, stderr, status = Open3.capture3(env, script_path, chdir: dir)
+
+      expect(status.success?).to be(true), stderr
+      expect(overmind_invocation_log(dir)).to include("ARGS=start --timeout 90 --can-die jobs")
     end
   end
 
@@ -351,7 +365,8 @@ RSpec.describe "bin/dev" do # rubocop:disable RSpec/DescribeClass
         cat <<'OUTPUT'
         ruby 100 puma 8.0.2 (tcp://0.0.0.0:3000) [paid]
         ruby 200 ruby bin/temporal_worker
-        ruby 300 ruby bin/temporal_worker
+        ruby 300 ruby --crash-report=log/crashes/temporal-agent-%p.log bin/temporal_worker --mode=agent
+        bash 999 bash bin/dev-temporal-worker --mode=agent
         ruby 400 unrelated ruby process
         OUTPUT
       BASH

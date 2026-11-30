@@ -65,8 +65,14 @@ work look stalled, and another pool's completions cannot hide a stalled pool.
 The progress window resets when the pool has no eligible waiting work or no
 available thread. When eligible work continuously waits for an available
 thread in its pool without a bounded GoodJob dispatch or completion update, or when the GoodJob process heartbeat is stale, the
-worker withdraws readiness and requests GoodJob's graceful shutdown.  This
-preserves active execution ownership during the configured drain window; a
+worker withdraws readiness. In development, it requests GoodJob's graceful shutdown
+only after degradation persists across fresh observations for thirty seconds;
+a healthy observation resets confirmation and restores readiness with its original
+boot revision before recovery.
+Outside development, existing immediate recovery remains unchanged. Both health
+recovery and signal shutdown start the same forced-exit watchdog before invoking
+GoodJob, and a later signal forces exit even when health recovery began shutdown.
+This preserves active execution ownership during the configured drain window; a
 replacement must let GoodJob's normal ownership and expiry mechanisms decide
 when work is eligible again.  The health monitor never marks readiness healthy
 or renews audit allowances to manufacture progress, and it records only counts,
@@ -260,51 +266,121 @@ an informational exclusion with a recorded reason.
 | Replication lag | Informational exclusion: the development database is a primary, so the Overview's replica-only lag check does not apply. | — |
 | Autovacuum workers shown with long-running queries | Informational exclusion: expected maintenance activity. | — |
 
-### Issue lifecycle
+### Repair assessment and ownership
 
-Findings are deduplicated by the stable identities above. Each actionable
-finding owns at most one GitHub issue labeled `pghero-overview` in each
-tenant self repository; the issue
-body embeds a hidden marker with the finding identity so issues can be
-adopted even if local state is lost. A persisted `pghero_overview_findings`
-row (system infrastructure in the primary database, not tenant data) scopes
-first/last observation, consecutive observations, and the linked issue number
-to the target project. On subsequent scans the existing issue body is refreshed when the
-evidence changed; when the finding disappears the issue is closed with a
-comment recording when it was last observed; if the finding recurs after
-closure the issue is reopened. A per-run cap defers new-issue creation
-beyond the first few findings — deferred findings keep their accumulated
-state and are filed by the next scan, so nothing is dropped.
+Slow-query evidence retains literal-redacted SQL up to 16,000 bytes and marks
+truncation explicitly. A display excerpt must not remove predicates or ordering
+from the assessor's evidence when the sanitized query fits. Oversized or redacted
+queries can still require more evidence; the existing assessment budgets and
+readiness checks continue to apply. Finding identity remains the query hash.
 
-Issue bodies carry the finding type, observed values against their
-thresholds, observation time, database, a PgHero dashboard link, and a
-concrete investigation prompt (run `EXPLAIN`, inspect the relation, check
-pool configuration) that stops short of instructing a schema change.
-Long-running and slow query text is passed through the same literal
-filtering used for stored history before it reaches an issue body; no
-credentials or connection URLs are included.
+Duplicate- and unused-index evidence includes every index on the same schema and table,
+with complete definitions, validity and uniqueness in stable name order. PgHero's
+chosen pair remains evidence, not the only possible covering relation. Partial
+and invalid alternatives are retained as facts, not endorsed as coverers. AI
+compares actual definitions and shared repair scope; collection performs no
+semantic eligibility or grouping. Existing assessment budgets remain enforced.
+
+Stable finding identities track observations independently of work ownership.
+Observation continuity and stale-gap checks use the same scan clock.
+A project-scoped repair owns a selected set of observations and one canonical
+issue or pull request. Several findings may share a repair, including different
+finding types resolved by the same action. An observation alone does not publish
+work. Existing issue links are imported without creating replacement issues;
+trusted PR closing references preserve explicit shared ownership. Consolidating
+existing repairs retains each source's distinct instructions and rationale under
+the canonical owner. Assessments that attach further findings retain both existing
+requirements and the newly assessed instructions and rationale. Exact paragraphs
+are retained once, in order; this is text preservation, not semantic grouping.
+Repeated imports and assessments do not append the same requirements again.
+
+Before publishing new work, the scanner supplies current findings, persisted
+repair coverage, and trusted open GitHub work to a bounded assessment through
+`Llm::Request` and `agent_harness`. The assessment proposes repairs, their exact
+finding keys, rationale, and existing owners, or defers findings with a reason.
+When full evidence exceeds the input budget, AI reads compact indexes of every
+pending observation and open work item, then selects a repair scope and plausible
+owners for detailed assessment. Unselected observations receive a reasoned
+deferral for later scans. Each inference input stays within 90 KB before prompt
+framing; arbitrary inventory tails are never silently discarded. Imported investigations retain their authored text;
+new shared membership appends aggregate evidence instead of replacing it.
+Code validates the complete partition of unassigned actionable findings, known
+same-project owners, database boundaries, and bounded input/output. It makes no
+semantic grouping decisions from table names, category strings, or title matches.
+Assessment, trust, lookup, or validation failure defers publication and surfaces
+incomplete coverage; it never falls back to one issue per finding.
+
+Successful detailed assessments persist their time, evidence fingerprint and
+reason on each assessed observation. A selection-only deferral is pending work,
+not a completed assessment. Bounded selection includes a never-assessed
+observation and the least recently assessed pending observation when each exists.
+This reserves progress for older deferrals even while new observations arrive.
+AI may add related findings and plausible owners from the complete indexes;
+selection does not group findings by naming rules. Selection consumes only
+finding identities, work numbers and the deferral reason; extra response metadata
+is ignored. Required fields, known identities and response bounds remain checked,
+and detailed repair partitions retain strict validation.
+Failures and previews do not advance assessment history.
+
+Publication requires an explicit affirmative readiness decision with supporting
+evidence and no missing prerequisites. Conditional proposals remain deferred
+with their missing evidence. Duplicate- and unused-index assessment includes
+actual definitions, validity and uniqueness for every index on the same schema
+and table, reusing the collected catalog. Unused-index evidence explicitly marks
+an unavailable catalog rather than implying no alternatives exist. Zero
+recorded index scans alone do not establish a safe removal: representative workload, catalog redundancy or measured query
+behavior must support the repair. Retaining a needed covering or search index
+is part of assessing the repair, not a reason to delete it to clear a warning.
+
+The publisher renders all members of a managed repair together. A finding loses
+observation continuity when absent, but can be resolved only when its category
+was collected. The repair closes only after every member is resolved. A missing
+category retains its last evidence and keeps the owner open. Reused human issues
+and PRs remain externally managed; the scanner never rewrites or closes them.
+A `pghero-repair-covers` marker declares coverage without transferring lifecycle
+ownership; scanner-origin finding or repair markers establish managed work.
+Explicitly superseded legacy issue links remain historical aliases and are not
+reopened while a canonical repair owns the finding. Recurrence reuses that owner.
+
+GitHub bodies carry repair and finding markers for recovery after local state
+loss or a remote-write/local-rollback failure. Recovery includes closed issues,
+repairs unlinked observation rows, and preserves an existing link before choosing
+an open then oldest marked owner. Unpublished repairs retained by a capped scan
+recover ambiguous remote publication by their stable repair marker. Newly declared
+coverage joins the existing owner rather than creating another repair with the
+same issue number. Per-run publication caps apply to new repair
+issues, not to the number of observations assessed.
+
+`development:pg_hero_overview_preview` uses the scheduled path with GitHub writes
+suppressed and scan-state changes rolled back. It reports proposed publication,
+existing ownership, deferrals, and incomplete assessment without applying repairs.
+Normal development jobs use the repair-aware path after local schema migration.
 
 ### Coverage semantics
 
-A scan is complete only when every category could be collected. Collection
+A scan is complete only when every category could be collected and repair
+assessment succeeded. Collection
 statement timeouts (the same LockWaitTimeout/QueryCanceled cases the
 Overview rescues), unavailable query stats, and GitHub lookup or write
 failures each yield a failed or explicitly incomplete scan — never an
 apparent all-clear — and categories that could not be observed are excluded
 from disappearance decisions so a timed-out catalog read cannot close a
-still-open issue. GitHub failures never file or close anything: the open
-issue list is read first, and a lookup failure aborts the scan before any
-write, so duplicates cannot be created by a failed lookup. Database errors
-propagate so GoodJob records the failure.
+still-open issue. GitHub work is read before publishing; a lookup failure
+aborts before GitHub writes. Writes can succeed before their response or local
+transaction fails, so retries recover marked remote work before publishing.
+Database errors propagate so GoodJob records the failure.
 
 ### Scheduling and concurrency
 
 The scan runs hourly at a staggered minute, only in development, on the
 maintenance queue. GoodJob concurrency control (total limit 1) prevents
 concurrent scheduled performs. The shared scan entry point additionally holds
-the target project's database row lock across collection, GitHub lookup, and
-issue creation, so manual `perform_now` invocation and scheduled execution
-cannot race to file the same finding. The state rows are also updated
+a transaction-scoped PostgreSQL advisory lock keyed by project across collection,
+GitHub lookup and inference, so manual `perform_now` and scheduled execution cannot
+race to file the same finding. It refreshes the project without a row lock and
+retains Active Record's dirty-record guard. Routine project writes must not wait
+for scanner network calls; other projects use independent scan locks. Commit or
+rollback releases scan exclusion, including failed scans and previews. The state rows are also updated
 transactionally per finding so a retried scan after partial filing resumes from
 the issues it already created instead of duplicating them.
 
@@ -312,7 +388,7 @@ the issues it already created instead of duplicating them.
 
 | Decision | Rationale | Alternative considered |
 | --- | --- | --- |
-| One issue per finding identity instead of one consolidated issue | Individual findings close independently when fixed; a consolidated issue cannot represent per-finding lifecycles without comment bookkeeping. | A single rolling issue is quieter but hides which findings are resolved. |
+| One work owner per assessed repair | A repair may resolve several observations; separate persisted membership preserves each observation and prevents premature closure. | Publishing per observation creates overlapping work and repeated CI; grouping by table alone does not establish shared repair coverage. |
 | Persist scan state in the primary database | Persistence gating and recurrence need observation history that survives process restarts; the table is system infrastructure like the PgHero history tables. | Rails.cache avoids a migration but loses state on cache clears, breaking persistence gating. |
 | Trust PgHero's windowed query stats for slow-query gating | The 3-hour aggregated window with the calls threshold already absorbs counter resets and cumulative totals. | Custom delta tracking duplicates PgHero's combining logic. |
 | Cap new issues per run and defer the rest | Bounds GitHub write volume per scan while the next scan retries deferred findings from persisted state. | Filing everything in one run can burst the API and the Inbox. |
@@ -322,3 +398,44 @@ the issues it already created instead of duplicating them.
 The RDR's earlier Phlex preference remains deferred. Any future view-layer
 migration should update this segment and the representative ERB evidence rather
 than assuming component-layer adoption already happened.
+
+## Worker crash recovery and shutdown
+
+Development Temporal wrappers retry exit 139 at most three times in five
+minutes with increasing delay. Other exits surface to Overmind. INT and TERM
+send TERM to the child without restarting it, including during boot and
+backoff, when background children may still ignore INT. Each role retains Ruby
+crash reports outside the rotating supervisor log. Repeated native crashes
+still stop the stack for investigation. Startup fails if the directory cannot
+be secured. Memory sampling identifies the worker script independently of
+Ruby interpreter options. GoodJob signal handlers dispatch shutdown to normal
+Ruby threads so readiness and shutdown mutexes are never used in trap context.
+
+## Development GoodJob recovery isolation
+
+`bin/dev-good-job-worker` owns one `bin/jobs` child at a time. An unexpected exit,
+including a completed health-triggered shutdown, receives increasing backoff and
+at most three restarts within five minutes. A replacement starts only after the
+previous child exits and removes the jobs readiness marker; it never clears
+GoodJob records or job locks. Operator INT/TERM stops the child or backoff without
+restarting. The child has its own process group so terminal interrupts cannot
+also reach it directly and turn a forwarded signal into a forced second signal.
+The wrapper bounds its stop wait to the configured GoodJob shutdown timeout plus
+force-exit buffer and five seconds, then reaps the child. Dev gives Overmind at
+least another five seconds (45 seconds with defaults), preserving larger explicit
+`OVERMIND_TIMEOUT` values. Shutdown during capsule startup cannot republish a ready
+marker. Overmind permits only the jobs role to exit without stopping its
+siblings, including after retry exhaustion or wrapper failure. An exhausted jobs
+role stays stopped and unready; supervisor diagnostics and the missing readiness
+marker expose the outage while web and Temporal remain available. Explicit later
+Dev startup retains its existing unhealthy-session recovery policy.
+
+## Stable GoodJob development boot and bounded logs
+
+The dedicated `bin/jobs` entrypoint sets a process-role flag before Rails boots.
+Development configuration disables class reloading and eager loads application
+code only for that role. A long-lived notifier, scheduler, or health observer
+must not retain references into an unloaded GoodJob namespace. Source changes
+require a jobs restart; web development retains hot reloading. Rails' native
+file logger rotates development output at twenty MiB with one retained backup,
+so a repeated runtime error cannot consume the workspace filesystem indefinitely.

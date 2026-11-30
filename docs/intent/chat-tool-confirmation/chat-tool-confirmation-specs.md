@@ -3,6 +3,16 @@
 > Testable claims for interactive chat write-tool confirmation. Status markers:
 > `[x]` implemented, `[ ]` gap, `[D]` deferred.
 
+- [x] **CHAT-TOOL-CONFIRMATION-005** - When a confirmed `trigger_agent_run`
+  request selects the review goal, Paid SHALL bind the source PR number from
+  the selected pull-request issue in the authorized project. Missing or ordinary
+  issues SHALL be rejected before activation or run creation; another project's
+  PR SHALL remain inaccessible. Other goals SHALL retain their existing source
+  identity behavior.
+
+  *Tests:* `spec/mcp/tools/trigger_agent_run_spec.rb`.
+  *Code:* `Tools::TriggerAgentRun#perform`.
+
 - [x] **CHAT-TOOL-CONFIRMATION-001** - A pre-dispatch GitHub issue write tool
   exposed to chat SHALL require `confirmed: true` at execution time before
   performing side effects, including GitHub issue creation, issue edits, and

@@ -55,8 +55,8 @@ module Containers
         Docker.info(connection)
       end
 
-      def get_container(id)
-        Docker::Container.get(id, {}, connection)
+      def get_container(id, deadline: nil)
+        Docker::Container.get(id, {}, connection_with_deadline(connection, deadline))
       end
 
       def create_container(config = nil, deadline: nil, **keyword_config)

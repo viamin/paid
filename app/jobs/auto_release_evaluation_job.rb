@@ -162,10 +162,15 @@ class AutoReleaseEvaluationJob < ApplicationJob
       return
     end
 
-    client.merge_pull_request(
-      project.full_name, result.pr_number,
-      merge_method: project.merge_method
-    )
+    # @spec STAGED-CI-003
+    merge_options = { merge_method: project.merge_method }
+    if Ci::StagePolicy.for_merge(project).active?
+      pr_data = client.pull_request(project.full_name, result.pr_number)
+      return unless Ci::StagePolicy.merge_ready?(project: project, client: client, pr_data: pr_data)
+
+      merge_options[:expected_head_sha] = pr_head_sha(pr_data)
+    end
+    client.merge_pull_request(project.full_name, result.pr_number, **merge_options)
 
     add_label(client, project, result.pr_number)
     add_comment(client, project, result)

@@ -5,6 +5,15 @@ require "rails_helper"
 RSpec.describe Containers::ServiceProvisioner do
   let(:provisioner) { described_class.new }
 
+  # @spec CONTAINER-RUNTIME-004
+  it "uses the runtime host for cleanup after active container ownership is cleared" do
+    runtime = build(:service_container, runtime_host: "hetzner-trial", container_host: nil, status: "stopped")
+    backend = instance_double(Containers::Backends::RemoteDocker)
+    allow(Containers).to receive(:backend_for).with("hetzner-trial").and_return(backend)
+
+    expect(provisioner.send(:resolve_backend, service_container: runtime)).to eq(backend)
+  end
+
   def application_database_url(service_container, host, database)
     credentials = Containers::PostgresApplicationRole.credentials_for(service_container, database)
     "postgres://#{credentials[:user]}:#{credentials[:password]}@#{host}:5432/#{database}"
@@ -196,6 +205,72 @@ RSpec.describe Containers::ServiceProvisioner do
         expect(agent_run.service_container_ids).to eq([])
         expect(agent_run.service_environment).to eq({})
       end
+    end
+
+    # @spec CONTAINER-RUNTIME-058
+    it "provisions a separate remote runtime while preserving the local service" do
+      source = create(:service_container, :redis, :running, account: project.account)
+      project.service_containers << source
+      agent_run.update!(container_host: "remote")
+      backend = instance_double(Containers::Backends::RemoteDocker, identifier: "remote")
+      allow(Containers).to receive(:backend_for).with("remote").and_return(backend)
+      provisioned = []
+      allow(provisioner).to receive(:ensure_running!) { |sc, **| provisioned << sc }
+
+      result = provisioner.provision(agent_run)
+
+      runtime = ServiceContainer.find(agent_run.reload.service_container_ids.sole)
+      expect(runtime.id).not_to eq(source.id)
+      expect(runtime).to have_attributes(source_service_container_id: source.id, runtime_host: "remote")
+      expect(source.reload).to have_attributes(container_host: "local", status: "running")
+      expect(provisioned.map(&:id)).to eq([ runtime.id ])
+      expect(result.fetch("REDIS_URL")).to include(runtime.id.to_s)
+      expect(agent_run.service_declaration_snapshot.fetch("declarations").sole.fetch("name")).to eq(source.name)
+    end
+
+    # @spec CONTAINER-RUNTIME-058
+    it "provisions a runtime when another configured service uses its former display name" do
+      source = create(:service_container, :redis, :running, account: project.account, name: "redis")
+      configured = create(:service_container, :redis, account: project.account, name: "redis [remote]")
+      project.service_containers << source
+      agent_run.update!(container_host: "remote")
+      backend = instance_double(Containers::Backends::RemoteDocker, identifier: "remote")
+      allow(Containers).to receive(:backend_for).with("remote").and_return(backend)
+      allow(provisioner).to receive(:ensure_running!)
+
+      environment = provisioner.provision(agent_run)
+
+      runtime = ServiceContainer.find(agent_run.reload.service_container_ids.sole)
+      expect(runtime).to have_attributes(source_service_container_id: source.id, runtime_host: "remote")
+      expect(runtime.name).not_to eq(configured.name)
+      expect(configured.reload).to have_attributes(name: "redis [remote]", source_service_container_id: nil)
+      expect(environment.fetch("REDIS_URL")).to include(runtime.id.to_s)
+      expect(agent_run.service_declaration_snapshot.fetch("declarations").sole.fetch("name")).to eq("redis")
+    end
+
+    # @spec CONTAINER-RUNTIME-058
+    it "reuses the remote runtime identity after its container has stopped" do
+      source = create(:service_container, :redis, :running, account: project.account)
+      first = provisioner.send(:service_runtimes_for_host, [ source ], "remote").sole
+
+      second = provisioner.send(:service_runtimes_for_host, [ source ], "remote").sole
+
+      expect(second.id).to eq(first.id)
+      expect(second).to have_attributes(container_host: nil, runtime_host: "remote")
+      expect(source.host_runtimes.count).to eq(1)
+    end
+
+    # @spec CONTAINER-RUNTIME-058
+    it "rejects changed runtime configuration without replacing the existing service" do
+      source = create(:service_container, :redis, :running, account: project.account)
+      runtime = provisioner.send(:service_runtimes_for_host, [ source ], "remote").sole
+      source.update!(env: { "REQUIREPASS" => "changed" })
+
+      expect do
+        provisioner.send(:service_runtimes_for_host, [ source ], "remote")
+      end.to raise_error(described_class::Error, /drain and recreate/)
+      expect(runtime.reload.env).to eq({})
+      expect(source.reload.status).to eq("running")
     end
 
     context "when a service container is only linked to a different project" do
@@ -995,11 +1070,9 @@ RSpec.describe Containers::ServiceProvisioner do
 
       expect(Docker::Container).to have_received(:create).with(
         hash_including(
-          "ReadonlyRootfs" => true,
           "User" => "postgres",
-          "CapDrop" => [ "ALL" ],
-          "SecurityOpt" => [ "no-new-privileges:true" ],
           "HostConfig" => hash_including(
+            "ReadonlyRootfs" => true,
             "CapDrop" => [ "ALL" ],
             "SecurityOpt" => [ "no-new-privileges:true" ]
           )
@@ -1017,7 +1090,6 @@ RSpec.describe Containers::ServiceProvisioner do
       expect(Docker::Container).to have_received(:create).with(
         hash_including(
           "User" => "postgres",
-          "CapAdd" => [ "CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID" ],
           "HostConfig" => hash_including(
             "CapAdd" => [ "CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID" ],
             "Tmpfs" => hash_including(
@@ -1127,11 +1199,8 @@ RSpec.describe Containers::ServiceProvisioner do
 
         expect(Docker::Container).to have_received(:create).with(
           hash_including(
-            "ReadonlyRootfs" => false,
-            "CapDrop" => [ "ALL" ],
-            "CapAdd" => [],
-            "SecurityOpt" => [ "no-new-privileges:true" ],
             "HostConfig" => hash_including(
+              "ReadonlyRootfs" => false,
               "CapDrop" => [ "ALL" ],
               "CapAdd" => [],
               "SecurityOpt" => [ "no-new-privileges:true" ],
@@ -1153,10 +1222,9 @@ RSpec.describe Containers::ServiceProvisioner do
         expect(Docker::Container).to have_received(:create).with(
           hash_including(
             "Env" => [ "APP_MODE=test" ],
-            "ReadonlyRootfs" => true,
             "User" => "1000:1000",
-            "CapAdd" => [ "NET_BIND_SERVICE" ],
             "HostConfig" => hash_including(
+              "ReadonlyRootfs" => true,
               "CapAdd" => [ "NET_BIND_SERVICE" ],
               "Tmpfs" => {
                 "/var/lib/custom" => "size=65536,mode=0750,uid=1000,gid=1000"
