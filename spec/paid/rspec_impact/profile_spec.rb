@@ -33,9 +33,14 @@ RSpec.describe Paid::RspecImpact::Profile, :no_db do
     File.write(File.join(directory, "events.jsonl"), events.map { |event| JSON.generate(event) }.join("\n") + "\n")
   end
 
+  def replace_coverage(leg, paths)
+    Paid::RspecImpact.write_json(File.join(profile_directory, leg, "coverage/.resultset.json"), {
+      "RSpec shard 1/5" => { "coverage" => paths } })
+  end
+
   # @spec TEST-SUITE-044
   it "includes export cost without claiming missed-failure or rollout acceptance" do
-    result = described_class.compare(profile_directory)
+    result = described_class.compare(profile_directory, root: "/workspace")
     expect(result).to include("comparable" => true, "collection_overhead_seconds" => 7.0,
       "missed_failure_evidence" => "unknown", "missed_failing_file_fraction" => nil, "full_tia_acceptance" => false)
   end
@@ -43,49 +48,72 @@ RSpec.describe Paid::RspecImpact::Profile, :no_db do
   # @spec TEST-SUITE-044
   it "rejects an interrupted report before computing a cost comparison" do
     write_leg("collected", count: 2)
-    expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
+    expect(described_class.compare(profile_directory, root: "/workspace")).to include("comparable" => false, "collection_overhead_seconds" => nil)
   end
 
   # @spec TEST-SUITE-044
   it "rejects different examples even when both processes pass" do
     write_leg("collected", id: "./spec/example_spec.rb[1:2]")
-    expect(described_class.compare(profile_directory)).to include("comparable" => false, "reasons" => [ "reporter_mismatch" ])
+    expect(described_class.compare(profile_directory, root: "/workspace")).to include("comparable" => false, "reasons" => [ "reporter_mismatch" ])
   end
 
   # @spec TEST-SUITE-044
   it "rejects lost application coverage even when both reporters pass" do
     write_leg("collected", hits: 0)
-    expect(described_class.compare(profile_directory)).to include("comparable" => false, "reasons" => [ "application_coverage_lost" ])
+    expect(described_class.compare(profile_directory, root: "/workspace")).to include("comparable" => false, "reasons" => [ "application_coverage_lost" ])
   end
 
   # @spec TEST-SUITE-044
   it "rejects a missing finalization event" do
     write_leg("collected", close: false)
-    expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
+    expect(described_class.compare(profile_directory, root: "/workspace")).to include("comparable" => false, "collection_overhead_seconds" => nil)
   end
 
   # @spec TEST-SUITE-044
   it "rejects a different execution seed" do
     write_leg("collected", seed: 42)
-    expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
+    expect(described_class.compare(profile_directory, root: "/workspace")).to include("comparable" => false, "collection_overhead_seconds" => nil)
   end
 
   # @spec TEST-SUITE-044
   it "rejects a failed child even when its reporter says passed" do
     write_leg("collected", exit_code: 1)
-    expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
+    expect(described_class.compare(profile_directory, root: "/workspace")).to include("comparable" => false, "collection_overhead_seconds" => nil)
   end
 
   # @spec TEST-SUITE-044
   it "rejects invalid export timing before reporting savings" do
     Paid::RspecImpact.write_json(File.join(profile_directory, "collected/export.json"), { "wall_seconds" => -1 })
-    expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
+    expect(described_class.compare(profile_directory, root: "/workspace")).to include("comparable" => false, "collection_overhead_seconds" => nil)
   end
 
   # @spec TEST-SUITE-045
   it "rejects maps that trace the installed dependency cache" do
     Paid::RspecImpact.write_json(File.join(profile_directory, "collected/map.json"), {
       "spec_dependencies" => { "spec/example_spec.rb" => [ "vendor/bundle/ruby/gems/example/lib/example.rb" ] } })
-    expect(described_class.compare(profile_directory)).to include("comparable" => false, "collection_overhead_seconds" => nil)
+    expect(described_class.compare(profile_directory, root: "/workspace")).to include("comparable" => false, "collection_overhead_seconds" => nil)
+  end
+
+  [ "/external/lib/model.rb", "/workspace-other/app/model.rb", "/workspace/spec/fixtures/app/model.rb",
+    "/workspace/app/../spec/model.rb" ].each do |path|
+    # @spec TEST-SUITE-044
+    it "rejects coverage outside the application root: #{path}" do
+      %w[control collected].each { |leg| replace_coverage(leg, path => { "lines" => [ 1 ] }) }
+      expect(described_class.compare(profile_directory, root: "/workspace")).to include("comparable" => false)
+    end
+  end
+
+  # @spec TEST-SUITE-044
+  it "ignores lost coverage from external libraries" do
+    replace_coverage("control", "/workspace/app/model.rb" => { "lines" => [ 1, 1, nil ] },
+      "/external/lib/model.rb" => { "lines" => [ 1 ] })
+    expect(described_class.compare(profile_directory, root: "/workspace")).to include("comparable" => true)
+  end
+
+  # @spec TEST-SUITE-044
+  it "compares equivalent normalized application paths" do
+    replace_coverage("control", "/workspace/app/models/../model.rb" => { "lines" => [ 1, 1, nil ] })
+    replace_coverage("collected", "app/model.rb" => { "lines" => [ 1, 1, nil ] })
+    expect(described_class.compare(profile_directory, root: "/workspace")).to include("comparable" => true)
   end
 end

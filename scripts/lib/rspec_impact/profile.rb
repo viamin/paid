@@ -8,9 +8,9 @@ module Paid
       module_function
 
       # @spec TEST-SUITE-044
-      def compare(directory)
+      def compare(directory, root:)
         identity = RspecImpact.read_json(File.join(directory, "identity.json"))
-        reports = %w[control collected].map { |leg| read_leg(File.join(directory, leg), seed: identity.fetch("seed")) }
+        reports = %w[control collected].map { |leg| read_leg(File.join(directory, leg), seed: identity.fetch("seed"), root: root) }
         control, collected = reports
         map = RspecImpact.read_json(File.join(directory, "collected/map.json"))
         dependencies = map.fetch("spec_dependencies").values.flatten
@@ -33,7 +33,7 @@ module Paid
           "collection_overhead_seconds" => nil, "missed_failure_evidence" => "unknown", "full_tia_acceptance" => false }
       end
 
-      def read_leg(directory, seed:)
+      def read_leg(directory, seed:, root:)
         execution = RspecImpact.read_json(File.join(directory, "execution.json"))
         report = RspecImpact.read_json(File.join(directory, "report.json"))
         RspecImpact.check(report.fetch("seed") == seed, "seed_mismatch")
@@ -59,8 +59,10 @@ module Paid
           event_examples == identities, "incomplete_events")
         coverage = RspecImpact.read_json(File.join(directory, "coverage/.resultset.json"))
         RspecImpact.check(coverage.size == 1, "ambiguous_coverage")
+        prefixes = %w[app lib].map { |directory| File.join(File.expand_path(root), directory, "") }
         covered_lines = coverage.values.first.fetch("coverage").flat_map do |path, data|
-          next [] unless path.include?("/app/") || path.include?("/lib/")
+          path = File.expand_path(path, root)
+          next [] unless prefixes.any? { |prefix| path.start_with?(prefix) }
 
           lines = data.is_a?(Hash) ? data.fetch("lines") : data
           lines.each_index.filter_map { |index| [ path, index + 1 ] if lines[index].is_a?(Numeric) && lines[index].positive? }

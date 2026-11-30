@@ -105,7 +105,7 @@ Dir.mktmpdir("paid-impact-events-", ENV.fetch("RUNNER_TEMP", "/tmp")) do |tempor
   end
 end
 comparison_started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-comparison = Paid::RspecImpact::Profile.compare(output)
+comparison = Paid::RspecImpact::Profile.compare(output, root: root)
 comparison["comparison_seconds"] = Process.clock_gettime(Process::CLOCK_MONOTONIC) - comparison_started
 comparison["artifact_bytes"] = Dir.glob("#{output}/**/*", File::FNM_DOTMATCH).select { |path| File.file?(path) }.sum { |path| File.size(path) }
 comparison["artifact_upload_seconds"] = nil

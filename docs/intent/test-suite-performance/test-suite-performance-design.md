@@ -478,6 +478,9 @@ cache preparation separately from execution. Respect the impact kill switch.
 Preserve JSON results, per-example progress, raw coverage, raw maps and export
 timings even on failure. Compare source/recipe identities, selected shard files,
 reporter IDs, statuses and application coverage before computing a cost ratio.
+Application coverage includes only normalized paths beneath the explicit checkout
+root’s `app/` and `lib/` directories; external libraries and fixture paths cannot
+satisfy or invalidate this comparison.
 Include startup and process finalization, not only RSpec's reported duration.
 Interrupted runs and missing or inconsistent evidence remain incomplete. Passing
 examples alone do not establish zero missed failures or selection savings.
