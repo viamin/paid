@@ -839,7 +839,7 @@ RSpec.describe Activities::RunAgentActivity do
         env = activity.send(:command_env_for, opencode_context, "ping")
         preparation = activity.send(:command_preparation_for, opencode_context, "ping")
 
-        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "ping" ])
+        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", "ping" ])
         expect(env).to include("OPENROUTER_API_KEY" => "sk-openrouter-secret", "OPENAI_BASE_URL" => "https://openrouter.ai/api/v1")
         expect(preparation.file_writes.first.path).to eq("~/.config/opencode/opencode.json")
         config = JSON.parse(preparation.file_writes.first.content)
@@ -853,7 +853,7 @@ RSpec.describe Activities::RunAgentActivity do
 
         command = activity.send(:build_command, opencode_context, prompt)
 
-        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", prompt ])
+        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", prompt ])
       end
     end
 
@@ -961,7 +961,7 @@ RSpec.describe Activities::RunAgentActivity do
       command = activity.send(:build_command, opencode_context, "ping", agent_run: agent_run)
       preparation = activity.send(:command_preparation_for, opencode_context, "ping")
 
-      expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "ping" ])
+      expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", "ping" ])
       expect(preparation.file_writes.first.content).to include("\"model\": \"openrouter/moonshotai/kimi-k2-0905\"")
     end
   end

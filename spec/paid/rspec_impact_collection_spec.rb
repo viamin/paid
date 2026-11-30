@@ -20,6 +20,12 @@ RSpec.describe Paid::RspecImpact do
     FileUtils.remove_entry(directory)
   end
 
+  before do
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with("RSPEC_IMPACT_DISABLED").and_return("0")
+    allow(ENV).to receive(:[]).with("PAID_TIA_DISABLED").and_return(nil)
+  end
+
   def git(*args)
     out, error, status = Open3.capture3("git", "-C", root, *args)
     raise error unless status.success?
@@ -64,7 +70,8 @@ RSpec.describe Paid::RspecImpact do
     5.times.map do |index|
       scope = Paid::RspecShards.select(root: root, count: 5, index: index)
       report = File.join(directory, "report-#{index}.json")
-      env = context.merge("RSPEC_IMPACT_COLLECT" => "true", "RSPEC_SHARD_INDEX" => index.to_s,
+      env = context.merge("RSPEC_IMPACT_COLLECT" => "true", "RSPEC_IMPACT_DISABLED" => "0", "PAID_TIA_DISABLED" => nil,
+        "RSPEC_SHARD_INDEX" => index.to_s,
         "PROBE_COVERAGE" => File.join(directory, "coverage-#{index}"))
       output, status = Open3.capture2e(env, RbConfig.ruby, "-S", "rspec", "-I", "spec", "--require", hook,
         "--format", "json", "--out", report, *scope, chdir: root)
@@ -139,7 +146,7 @@ RSpec.describe Paid::RspecImpact do
     source = setup_source
     scope = Paid::RspecShards.select(root: root, count: 5, index: 0)
     report = File.join(directory, "report.json")
-    output, status = Open3.capture2e({ "GITHUB_SHA" => source, "PAID_TIA_DISABLED" => "true", "RSPEC_IMPACT_COLLECT" => "true",
+    output, status = Open3.capture2e({ "GITHUB_SHA" => source, "PAID_TIA_DISABLED" => "true", "RSPEC_IMPACT_DISABLED" => "0", "RSPEC_IMPACT_COLLECT" => "true",
       "RSPEC_SHARD_INDEX" => "0", "PROBE_COVERAGE" => File.join(directory, "coverage") }, RbConfig.ruby, "-S", "rspec", "-I", "spec",
       "--require", hook, "--format", "json", "--out", report, *scope, chdir: root)
 
