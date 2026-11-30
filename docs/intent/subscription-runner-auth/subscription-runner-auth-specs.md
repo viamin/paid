@@ -192,7 +192,8 @@
   database connections. Application callbacks SHALL enter short executor and
   tenant contexts using current records. Blocking code reads SHALL use a separate
   Redis connection from heartbeat and submission commands. A worker failure SHALL
-  fail the session visibly and clean up the native process and coordination state.
+  fail the session visibly and clean up the native process and coordination state,
+  including credential-validation failures raised after finalization cleanup.
   *Tests:* `spec/services/claude_login_sessions/interactive_login_spec.rb`,
   `spec/services/claude_login_sessions/coordination_spec.rb`.
   *Code:* `ClaudeLoginSessions::InteractiveLogin`, `ClaudeLoginSessions::Coordination`.

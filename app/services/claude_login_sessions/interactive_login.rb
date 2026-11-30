@@ -139,7 +139,7 @@ module ClaudeLoginSessions
       Thread.new do
         yield
       rescue StandardError => e
-        fail_worker(e) if running?
+        fail_worker(e)
       end.tap do |thread|
         thread.report_on_exception = false
       end

@@ -61,7 +61,8 @@ Login I/O and timers run outside Rails execution and database leases. Short
 callbacks re-enter the executor and tenant context and reload the session record.
 Blocking code-queue reads use their own Redis connection so they cannot delay
 heartbeats or submissions. Worker failure marks the session failed and cleans up
-the native process instead of leaving the session running. Capture requires a
+the native process instead of leaving the session running, even when finalization
+cleanup has already stopped the worker. Capture requires a
 nonempty native access token with a known future expiry. The session row lock
 protects the final deadline/state check; canonical credential persistence and
 session completion share one database transaction. Docker security

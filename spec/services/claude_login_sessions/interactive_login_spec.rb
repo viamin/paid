@@ -136,6 +136,33 @@ RSpec.describe ClaudeLoginSessions::InteractiveLogin do
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-013
+    it "fails visibly when credential validation raises after finalization cleanup" do
+      allow(backend).to receive(:exec_in_container).and_return([ [ { claudeAiOauth: {} }.to_json ], [], 0 ])
+      service.instance_variable_set(:@running, true)
+
+      thread = service.send(:spawn_worker_thread) { service.send(:finalize_process!, 0) }
+
+      expect(thread.join(3)).to eq(thread)
+      expect(session_record.reload).to be_failed
+      expect(session_record.error_message).to include("ArgumentError")
+      expect(account.runner_credentials).to be_empty
+      expect(account.account_activity_events.where(action: "runner.claude_login_failed").count).to eq(1)
+      expect(backend).to have_received(:delete_container).with(container, force: true).at_least(:once)
+      expect(service.send(:running?)).to be(false)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-013
+    it "preserves a terminal failure when a stopped worker later raises" do
+      session_record.fail!("Login cancelled")
+
+      thread = service.send(:spawn_worker_thread) { raise IOError, "closed login pipe" }
+
+      expect(thread.join(3)).to eq(thread)
+      expect(session_record.reload.error_message).to eq("Login cancelled")
+      expect(account.account_activity_events.where(action: "runner.claude_login_failed")).to be_empty
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-013
     it "does not capture credentials after the session has failed" do
       session_record.fail!("Session cancelled")
       expect { service.send(:finalize_process!, 0) }.not_to change(RunnerCredential, :count)
