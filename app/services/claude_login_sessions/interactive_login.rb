@@ -135,9 +135,9 @@ module ClaudeLoginSessions
       end
     end
 
-    def spawn_worker_thread(&block)
+    def spawn_worker_thread
       Thread.new do
-        block.call
+        yield
       rescue StandardError => e
         fail_worker(e) if running?
       end.tap do |thread|
