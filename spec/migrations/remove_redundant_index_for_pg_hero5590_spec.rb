@@ -119,4 +119,41 @@ RSpec.describe RemoveRedundantIndexForPgHero5590 do
   ensure
     restore_covering_index!
   end
+
+  def replace_redundant_index!(name:, columns:, unique: false)
+    connection.remove_index :knowledge_chunks, name: name, algorithm: :concurrently if indexes.key?(name)
+    connection.add_index :knowledge_chunks, columns, name: name, unique: unique, algorithm: :concurrently
+  end
+
+  def restore_redundant_index!(name)
+    connection.remove_index :knowledge_chunks, name: name, algorithm: :concurrently if indexes.key?(name)
+    connection.add_index :knowledge_chunks, removed_columns.fetch(name), name: name, algorithm: :concurrently
+  end
+
+  # A same-named redundant index that has drifted to a unique constraint
+  # must not be dropped silently: removing it would also remove the
+  # uniqueness guarantee callers rely on.
+  # @spec POSTGRESQL-PERSISTENCE-022
+  it "refuses to drop a redundant index that has drifted to a unique index" do
+    replace_redundant_index!(name: "index_knowledge_chunks_on_project_id", columns: %w[project_id], unique: true)
+
+    expect { ActiveRecord::Migration.suppress_messages { migration.migrate(:up) } }
+      .to raise_error(ActiveRecord::MigrationError, /index_knowledge_chunks_on_project_id is missing or is not the expected/)
+
+    expect(indexes.keys).to include(*removed_columns.keys)
+  ensure
+    restore_redundant_index!("index_knowledge_chunks_on_project_id")
+  end
+
+  # @spec POSTGRESQL-PERSISTENCE-022
+  it "refuses to drop a redundant index that has drifted to different leading columns" do
+    replace_redundant_index!(name: "index_knowledge_chunks_on_project_id_and_status", columns: %w[status project_id])
+
+    expect { ActiveRecord::Migration.suppress_messages { migration.migrate(:up) } }
+      .to raise_error(ActiveRecord::MigrationError, /index_knowledge_chunks_on_project_id_and_status is missing or is not the expected/)
+
+    expect(indexes.keys).to include(*removed_columns.keys)
+  ensure
+    restore_redundant_index!("index_knowledge_chunks_on_project_id_and_status")
+  end
 end
