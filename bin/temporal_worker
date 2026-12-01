@@ -175,7 +175,7 @@ unless worker_mode == "poll"
     "workflow_task_polls" => agent_workflow_task_polls, "activity_task_polls" => agent_activity_task_polls
   }
 end
-slot_pool_directory = ENV.fetch("PAID_WORKER_SLOT_POOL_DIRECTORY", File.join(startup_root, "tmp/worker-slot-pools"))
+slot_pool_directory = Paid::WorkerAdmission.slot_pool_directory(workspace: startup_root)
 FileUtils.mkdir_p(slot_pool_directory, mode: 0o700)
 slot_pool_directory = File.realpath(slot_pool_directory)
 # Bind to resolved Rails configuration, including Dotenv and URL normalization.
