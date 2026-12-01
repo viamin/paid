@@ -1162,6 +1162,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/temporal/workflows/feature_orchestration_workflow_spec.rb`,
   `spec/temporal/workflows/parallel_agent_execution_workflow_spec.rb`.
   *Code:* `Capacity::RunAdmission`, `AgentRun`,
+  `Automation::LabelPolicy`, `Activities::CheckRunCapacityActivity`,
   `Workflows::GitHubPollWorkflow`, `Workflows::FeatureOrchestrationWorkflow`,
   `Workflows::ParallelAgentExecutionWorkflow`.
 
@@ -1177,5 +1178,10 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   project in the same bounded scheduler pass, while preserving fairness,
   scope-wide policy exclusions, and atomic host reservations. Settings and
   queue explanations SHALL identify the scope of the binding limit.
-  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
-  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/temporal/activities/check_run_capacity_activity_spec.rb`,
+  `spec/temporal/activities/detect_labels_activity_spec.rb`,
+  `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`,
+  `Automation::LabelPolicy`, `Activities::CheckRunCapacityActivity`,
+  `Workflows::GitHubPollWorkflow`.

@@ -245,15 +245,24 @@ module Automation
       when "queue_analyze_issue_run"
         Decision.queue_analyze_issue_run(issue_id: record.id)
       when "start_planning"
-        Decision.start_planning(
-          issue_id: record.id,
-          container_host: project.effective_preferred_docker_host_identifier.presence || Containers.host_registry.default_host
-        )
+        Decision.start_planning(issue_id: record.id, **planning_host_selection(project))
       else
         Decision.noop
       end
 
       Result.new(decisions: [ decision ])
+    end
+
+    def planning_host_selection(project)
+      preferred_host = project.effective_preferred_docker_host_identifier.presence || Containers.host_registry.default_host
+      fallback = project.account.tenant_setting&.docker_host_fallback_behavior
+      return { container_host: preferred_host } unless fallback == Containers::HostRegistry::FALLBACK_CAPACITY_AWARE
+
+      candidates = [ preferred_host, *Containers.host_registry.fallback_candidates_for(preferred_host) ].uniq
+      eligible_hosts = project.account.docker_hosts.placement_ready_for_restricted_agent_runs
+        .where(identifier: candidates)
+        .pluck(:identifier)
+      { container_hosts: candidates & eligible_hosts }
     end
 
     def authorized_trigger?(project, record, trigger)

@@ -55,6 +55,27 @@ RSpec.describe Activities::DetectLabelsActivity do
 
         expect(issue.reload.paid_state).to eq("planning")
       end
+
+      # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+      it "leaves capacity-aware placement open across the preferred and fallback hosts" do
+        project.account.tenant_setting!.update!(docker_host_fallback_behavior: "capacity_aware")
+        create(:docker_host, account: project.account, identifier: "fallback")
+        registry = Containers::HostRegistry::Registry.new(
+          default_host: "remote",
+          fallback_policy: "capacity_aware",
+          hosts: [
+            Containers::HostRegistry::HostDefinition.new(identifier: "remote", backend: nil, max_concurrent_runs: 1, fallback_enabled: true),
+            Containers::HostRegistry::HostDefinition.new(identifier: "fallback", backend: nil, max_concurrent_runs: 1, fallback_enabled: true)
+          ]
+        )
+        allow(Containers).to receive(:host_registry).and_return(registry)
+
+        result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+        expect(result[:decisions]).to eq([
+          { type: "start_planning", issue_id: issue.id, container_hosts: %w[remote fallback] }
+        ])
+      end
     end
 
     context "when issue has build label but is already in_progress" do

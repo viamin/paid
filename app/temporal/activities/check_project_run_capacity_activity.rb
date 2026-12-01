@@ -29,7 +29,8 @@ module Activities
         user: user,
         project: project,
         goal: input[:goal],
-        selected_host: input[:container_host]
+        selected_host: input[:container_host],
+        selected_host_limit: Containers.host_registry.host_limit_for(input[:container_host])
       )
       max_parallel = user.settings.max_parallel_agents_per_project
 

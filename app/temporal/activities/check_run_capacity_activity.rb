@@ -24,14 +24,9 @@ module Activities
       end
 
       # @spec CONTAINER-RUNTIME-073
-      # An explicit host is preserved through the workflow graph so this
+      # The chosen candidate is preserved through the workflow graph so this
       # advisory decision and eventual provisioning use the same backend.
-      admission = Capacity::RunAdmission.call(
-        user: user,
-        project: project,
-        goal: input[:goal],
-        selected_host: input[:container_host]
-      )
+      admission = admission_for(user:, project:, input:)
 
       logger.info(
         message: "concurrency.capacity_check",
@@ -65,6 +60,30 @@ module Activities
     end
 
     private
+
+    def admission_for(user:, project:, input:)
+      return no_eligible_host_admission if input.key?(:container_hosts) && input[:container_hosts].blank?
+
+      candidate_hosts(input).each do |selected_host|
+        admission = Capacity::RunAdmission.call(
+          user: user,
+          project: project,
+          goal: input[:goal],
+          selected_host: selected_host,
+          selected_host_limit: Containers.host_registry.host_limit_for(selected_host)
+        )
+        return admission if admission[:allowed]
+        return admission unless Capacity::RunAdmission::HOST_LOCAL_DENIAL_REASONS.include?(admission[:reason])
+      end
+    end
+
+    def candidate_hosts(input)
+      Array(input[:container_hosts]).presence || [ input[:container_host] ]
+    end
+
+    def no_eligible_host_admission
+      { allowed: false, reason: "no_eligible_container_host", selected_host: nil }
+    end
 
     # BaseActivity normalizes Temporal inputs to symbol-keyed hashes
     def find_user_from_input(input)

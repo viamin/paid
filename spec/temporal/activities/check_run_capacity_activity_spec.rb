@@ -4,6 +4,7 @@ require "rails_helper"
 
 RSpec.describe Activities::CheckRunCapacityActivity do
   let(:activity) { described_class.new }
+  let(:project) { create(:project) }
 
   describe "#execute" do
     it "returns has_capacity: false without a project context (fail closed)" do
@@ -12,6 +13,41 @@ RSpec.describe Activities::CheckRunCapacityActivity do
       expect(result[:has_capacity]).to be false
       expect(result[:user_active_count]).to be_nil
       expect(result[:max_concurrent_runs]).to be_nil
+    end
+
+    # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+    it "selects an eligible fallback when the preferred host has no hardware capacity" do
+      project.created_by.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 1)
+      create(:agent_run, :running, project: project, container_host: "preferred")
+
+      result = activity.execute(project_id: project.id, container_hosts: %w[preferred remote])
+
+      expect(result).to include(has_capacity: true, selected_host: "remote")
+    end
+
+    # @spec CONTAINER-RUNTIME-074 CONTAINER-RUNTIME-075
+    it "does not try another host after a cross-host policy denial" do
+      project.created_by.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 2)
+      project.account.tenant_setting!.update!(max_concurrent_create_pr_runs: 1)
+      create(:agent_run, :running, project: project, goal: "create_pr", container_host: "remote")
+
+      result = activity.execute(project_id: project.id, goal: "create_pr", container_hosts: %w[preferred remote])
+
+      expect(result).to include(
+        has_capacity: false,
+        selected_host: "preferred",
+        reason: "create_pr_hard_ceiling"
+      )
+    end
+
+    it "fails closed when capacity-aware placement has no eligible hosts" do
+      result = activity.execute(project_id: project.id, container_hosts: [])
+
+      expect(result).to include(
+        has_capacity: false,
+        selected_host: nil,
+        reason: "no_eligible_container_host"
+      )
     end
 
     it "does not count queued runs as active" do

@@ -81,10 +81,11 @@ module Workflows
         }, timeout: 30)
       when "start_planning"
         container_host = decision[:container_host]
+        container_hosts = decision[:container_hosts]
         if feature_flag_enabled?(:feature_orchestration, project_id:)
-          start_feature_orchestration_workflow(project_id, decision[:issue_id], container_host:)
+          start_feature_orchestration_workflow(project_id, decision[:issue_id], container_host:, container_hosts:)
         else
-          start_planning_workflow(project_id, decision[:issue_id], container_host:)
+          start_planning_workflow(project_id, decision[:issue_id], container_host:, container_hosts:)
         end
       when "request_review"
         result = request_review(project_id, decision[:pr_number], decision[:reviewers],
@@ -431,8 +432,8 @@ module Workflows
     # Starts the full feature orchestration workflow (plan → parallel execute → aggregate).
     # Used when the feature_orchestration flag is enabled for the project.
     # @spec CONTAINER-RUNTIME-073
-    def start_feature_orchestration_workflow(project_id, issue_id, container_host: nil)
-      capacity_input = { project_id: project_id, container_host: container_host }.compact
+    def start_feature_orchestration_workflow(project_id, issue_id, container_host: nil, container_hosts: nil)
+      capacity_input = { project_id: project_id, container_host: container_host, container_hosts: container_hosts }.compact
       capacity = run_activity(Activities::CheckRunCapacityActivity, capacity_input, timeout: 10)
 
       unless capacity[:has_capacity]
@@ -446,7 +447,8 @@ module Workflows
 
       workflow_id = "orchestrate-#{project_id}-#{issue_id}-#{Temporalio::Workflow.now.to_i}"
 
-      child_input = { project_id: project_id, issue_id: issue_id, container_host: container_host }.compact
+      selected_host = capacity[:selected_host] || container_host
+      child_input = { project_id: project_id, issue_id: issue_id, container_host: selected_host }.compact
 
       Temporalio::Workflow.start_child_workflow(
         Workflows::FeatureOrchestrationWorkflow,
@@ -462,8 +464,8 @@ module Workflows
     # the poll workflow while waiting for capacity, we perform a single capacity check and
     # defer planning to a future poll cycle if needed.
     # @spec CONTAINER-RUNTIME-073
-    def start_planning_workflow(project_id, issue_id, container_host: nil)
-      capacity_input = { project_id: project_id, container_host: container_host }.compact
+    def start_planning_workflow(project_id, issue_id, container_host: nil, container_hosts: nil)
+      capacity_input = { project_id: project_id, container_host: container_host, container_hosts: container_hosts }.compact
       capacity = run_activity(Activities::CheckRunCapacityActivity, capacity_input, timeout: 10)
 
       unless capacity[:has_capacity]
@@ -476,7 +478,8 @@ module Workflows
       end
 
       workflow_id = "plan-#{project_id}-#{issue_id}-#{Temporalio::Workflow.now.to_i}"
-      child_input = { project_id: project_id, issue_id: issue_id, container_host: container_host }.compact
+      selected_host = capacity[:selected_host] || container_host
+      child_input = { project_id: project_id, issue_id: issue_id, container_host: selected_host }.compact
 
       timeout_config = run_activity(Activities::FetchPlanReviewTimeoutActivity,
         { project_id: project_id }, timeout: 10)
