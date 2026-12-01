@@ -30,8 +30,8 @@ module Automation
         }.compact)
       end
 
-      def start_planning(issue_id:)
-        new(type: "start_planning", payload: { issue_id: issue_id })
+      def start_planning(issue_id:, container_host:)
+        new(type: "start_planning", payload: { issue_id: issue_id, container_host: container_host })
       end
 
       def request_review(pr_number:, reviewers:, issue_id: nil, head_sha: nil)

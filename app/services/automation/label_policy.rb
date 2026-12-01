@@ -227,6 +227,7 @@ module Automation
       Automation::LabelPolicy.trusted_user_added_label?(project, record, label)
     end
 
+    # @spec CONTAINER-RUNTIME-073
     def label_decision_for(project, record)
       return Result.noop unless actionable_state?(record)
 
@@ -244,7 +245,10 @@ module Automation
       when "queue_analyze_issue_run"
         Decision.queue_analyze_issue_run(issue_id: record.id)
       when "start_planning"
-        Decision.start_planning(issue_id: record.id)
+        Decision.start_planning(
+          issue_id: record.id,
+          container_host: project.effective_preferred_docker_host_identifier.presence || Containers.host_registry.default_host
+        )
       else
         Decision.noop
       end

@@ -35,11 +35,19 @@ RSpec.describe Activities::DetectLabelsActivity do
     context "when issue has plan label and is new" do
       let(:issue) { create(:issue, project: project, labels: [ "paid-plan" ], paid_state: "new") }
 
+      before do
+        create(:docker_host, account: project.account, identifier: "remote")
+        project.update!(preferred_docker_host_identifier: "remote")
+      end
+
+      # @spec CONTAINER-RUNTIME-073
       it "returns start_planning action" do
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         expect(result[:action]).to eq("start_planning")
-        expect(result[:decisions]).to eq([ { type: "start_planning", issue_id: issue.id } ])
+        expect(result[:decisions]).to eq([
+          { type: "start_planning", issue_id: issue.id, container_host: "remote" }
+        ])
       end
 
       it "updates paid_state to planning" do
