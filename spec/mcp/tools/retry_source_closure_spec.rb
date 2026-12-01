@@ -21,10 +21,15 @@ RSpec.describe Tools::RetrySourceClosure do
 
   # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-065
   it "queues only post-processing for the same run and audits the accepted request" do
-    expect { tool.call(agent_run_id: run.id, confirmed: true) }
+    result = nil
+    expect { result = tool.call(agent_run_id: run.id, confirmed: true) }
       .to have_enqueued_job(SourceClosureRecoveryJob).with(run.id, operator_id: user.id)
     expect(run.reload.status).to eq("waiting_recovery")
     expect(project.agent_runs.count).to eq(1)
+    expect(result).to include(
+      request_status: :queued,
+      audit_persisted: true
+    )
     event = AccountActivityEvent.last
     expect(event).to have_attributes(action: "agent_run.source_closure_recovery_requested", account:, actor: user, subject: run)
     expect(event.metadata).to include("request_boundary" => "mcp", "request_phase" => "requested",
@@ -76,6 +81,7 @@ RSpec.describe Tools::RetrySourceClosure do
       .to have_enqueued_job(SourceClosureRecoveryJob).with(run.id, operator_id: user.id).once
 
     expect(result).to include(queued: true, audit_persisted: false)
+    expect(result).to include(request_status: :queued_without_audit)
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 

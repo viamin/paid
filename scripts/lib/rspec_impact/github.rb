@@ -17,7 +17,12 @@ module Paid
       def head(branch) = get("commits/#{URI.encode_www_form_component(branch)}").fetch("sha")
       def pull_request(number) = get("pulls/#{Integer(number)}")
       def runs(sha) = pages("actions/runs", "workflow_runs", "head_sha" => sha, "event" => "push")
-      def publishers = pages("actions/workflows/test-impact-baseline.yml/runs", "workflow_runs", "event" => "workflow_run", "status" => "success")
+      # The provider's conclusion filter can omit freshly completed successful
+      # runs, so select completed successes from the unfiltered event listing.
+      def publishers
+        pages("actions/workflows/test-impact-baseline.yml/runs", "workflow_runs", "event" => "workflow_run")
+          .select { |run| run["status"] == "completed" && run["conclusion"] == "success" }
+      end
       def artifacts(run_id) = pages("actions/runs/#{Integer(run_id)}/artifacts", "artifacts")
       def jobs(run) = pages("actions/runs/#{Integer(run.fetch('id'))}/attempts/#{Integer(run.fetch('run_attempt'))}/jobs", "jobs")
 
