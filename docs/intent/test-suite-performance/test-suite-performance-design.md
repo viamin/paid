@@ -540,12 +540,15 @@ Run one complete existing shard twice at the same source revision and seed,
 first without collection and then with CallStrategy. Retain the existing RSpec
 entry point, SimpleCov session and fixture behavior. Use separate fresh databases
 with identical schemas and restricted runtime roles, and fresh equivalent Qdrant
-state. Refuse schema loading into an existing non-empty database or clearing a
+state. Set both Rails connection URLs from that leg's fresh database and verified
+PostgreSQL credentials, preserving the normal database-configuration examples.
+Refuse schema loading into an existing non-empty database or clearing a
 reused service to make a leg look fresh. Record actual tool versions, resource limits and
 cache preparation separately from execution. Install ast-grep through the same bounded
 installer as normal shards and require its version before creating a database;
 missing collector tools must not turn a paired leg into skipped integration tests.
-Respect the impact kill switch.
+Pass the repository's `PAID_TIA_DISABLED` variable into the profiler environment
+so its existing kill-switch check can reject paired collection before database setup.
 
 Preserve JSON results, per-example progress, raw coverage, raw maps and export
 timings even on failure. Compare source/recipe identities, selected shard files,
