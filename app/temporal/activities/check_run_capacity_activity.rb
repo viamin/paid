@@ -26,7 +26,8 @@ module Activities
       admission = Capacity::RunAdmission.call(
         user: user,
         project: project,
-        goal: input[:goal]
+        goal: input[:goal],
+        selected_host: input[:container_host]
       )
 
       logger.info(
@@ -38,6 +39,9 @@ module Activities
         has_capacity: admission[:allowed],
         reason: admission[:reason],
         mode: admission[:mode],
+        selected_host: admission[:selected_host],
+        hardware_scope: admission[:hardware_scope],
+        tenant_user_scope: admission[:tenant_user_scope],
         available_memory_bytes: admission[:available_memory_bytes]
       )
 
@@ -49,6 +53,9 @@ module Activities
         global_active_count: admission[:global_active_count],
         global_max_concurrent_executions: admission[:global_max_concurrent_executions],
         global_available_slots: admission[:global_available_slots],
+        selected_host: admission[:selected_host],
+        hardware_scope: admission[:hardware_scope],
+        tenant_user_scope: admission[:tenant_user_scope],
         reason: admission[:reason],
         available_memory_bytes: admission[:available_memory_bytes]
       }

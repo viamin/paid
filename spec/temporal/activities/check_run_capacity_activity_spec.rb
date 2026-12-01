@@ -40,6 +40,20 @@ RSpec.describe Activities::CheckRunCapacityActivity do
     end
 
     context "with project_id providing user context" do
+      # @spec CONTAINER-RUNTIME-073
+      it "checks the supplied host instead of charging remote capacity to local work" do
+        project = create(:project)
+        user = project.created_by
+        user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 1,
+          max_parallel_agents_per_project: 1)
+        create(:agent_run, :running, project: project, container_host: "local")
+
+        result = activity.execute({ project_id: project.id, container_host: "remote" })
+
+        expect(result).to include(has_capacity: true, selected_host: "remote",
+          hardware_scope: "host", tenant_user_scope: "cross_host")
+      end
+
       it "returns false when user reaches their max" do
         project = create(:project)
         user = project.created_by

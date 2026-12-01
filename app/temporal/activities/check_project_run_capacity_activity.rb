@@ -25,7 +25,8 @@ module Activities
       admission = Capacity::RunAdmission.call(
         user: user,
         project: project,
-        goal: input[:goal]
+        goal: input[:goal],
+        selected_host: input[:container_host]
       )
       max_parallel = user.settings.max_parallel_agents_per_project
 
@@ -39,6 +40,9 @@ module Activities
         effective_slots: admission[:available_slots],
         reason: admission[:reason],
         mode: admission[:mode],
+        selected_host: admission[:selected_host],
+        hardware_scope: admission[:hardware_scope],
+        tenant_user_scope: admission[:tenant_user_scope],
         available_memory_bytes: admission[:available_memory_bytes]
       )
 
@@ -50,6 +54,9 @@ module Activities
         user_active_count: admission[:user_active_count],
         max_concurrent_runs: admission[:effective_max_concurrent_runs],
         effective_max_concurrent_runs: admission[:effective_max_concurrent_runs],
+        selected_host: admission[:selected_host],
+        hardware_scope: admission[:hardware_scope],
+        tenant_user_scope: admission[:tenant_user_scope],
         reason: admission[:reason],
         available_memory_bytes: admission[:available_memory_bytes]
       }
