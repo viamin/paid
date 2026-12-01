@@ -1981,7 +1981,9 @@ module Activities
       end
 
       # Other execution error
-      raise RunnerExecutionError, "Agent exited with code #{result[:exit_code]}#{exit_annotation(result)}: #{output.truncate(500)}"
+      raise RunnerExecutionError.new(
+        "Agent exited with code #{result[:exit_code]}#{exit_annotation(result)}: #{output.truncate(500)}",
+        diagnostics: result[:diagnostics] || {})
     rescue Containers::Provision::TimeoutError => e
       # execution_started_at is nil if the timeout fires before execution
       # begins (e.g. during start!/callbacks); recent_timeout_output
@@ -2333,7 +2335,8 @@ module Activities
     def safe_preflight_diagnostics(result)
       raw = result[:diagnostics].is_a?(Hash) ? result[:diagnostics].symbolize_keys : {}
       safe = {}
-      categories = %w[authentication auth_expired configuration transient permanent timeout unavailable rate_limited unknown]
+      categories = %w[authentication authorization auth_expired billing cancelled configuration context_length
+        invalid_request invalid_response transient permanent timeout unavailable rate_limited unknown unsupported]
       category = result[:error_category].to_s
       safe[:error_category] = category if categories.include?(category)
       status = raw[:http_status]
@@ -2341,12 +2344,15 @@ module Activities
       safe[:retryable] = raw[:retryable] if [ true, false ].include?(raw[:retryable])
       delay = raw[:retry_after_seconds]
       safe[:retry_after_seconds] = delay if delay.is_a?(Numeric) && delay.finite? && delay.between?(0, 86_400)
-      codes = %w[authentication_error unauthorized forbidden invalid_request model_not_found timeout connection_error rate_limited server_error unavailable]
+      codes = %w[authentication_error unauthorized forbidden invalid_request model_not_found timeout connection_error
+        rate_limited server_error unavailable billing_unavailable cancelled connection_failed empty_response
+        invalid_configuration invalid_credential invalid_tool_arguments overloaded permission_denied refusal
+        context_length_exceeded service_unavailable unclassified_provider_error unsupported_capability]
       code = raw[:code].to_s
       safe[:code] = code if codes.include?(code)
       safe[:code] = raw[:code] if raw[:code].is_a?(Integer) && raw[:code].between?(0, 999_999)
       stage = raw[:stage].to_s
-      safe[:provider_stage] = stage if %w[preflight auth transport request response cli smoke].include?(stage)
+      safe[:provider_stage] = stage if %w[preflight auth transport request response cli smoke provider_request request_validation].include?(stage)
       safe[:diagnostics_status] = safe.empty? ? "unavailable" : "available"
       safe
     end

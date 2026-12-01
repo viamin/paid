@@ -1918,7 +1918,7 @@ class Runner < ApplicationRecord
       api_provider: (opencode_api_provider if %w[minimax openrouter].include?(opencode_api_provider)),
       env: env,
       unset_env: opencode_direct_outbound_unset_env(env),
-      chat_base_url: (api_config[:base_url] if opencode_api_provider == "minimax"),
+      chat_base_url: (api_config[:messages_base_url] if opencode_api_provider == "minimax"),
       chat_model: (opencode_model_id if opencode_api_provider == "minimax"),
       privacy_routing: (provider_routing if provider_routing&.fetch(:zdr, false)),
       metadata: {

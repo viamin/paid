@@ -3374,6 +3374,8 @@ RSpec.describe Containers::Provision do
       end
 
       it "logs command execution" do
+        expect(agent_run).to receive(:log!).with("system", "container.execute.input_sizes",
+          metadata: hash_including(argv_count: 3, argv_bytes: a_kind_of(Integer)))
         expect(agent_run).to receive(:log!).with("system", "container.execute.start",
           metadata: hash_including(command: anything))
         expect(agent_run).to receive(:log!).with("stdout", "command output\n")
@@ -3401,6 +3403,21 @@ RSpec.describe Containers::Provision do
         expect(mock_container).to receive(:exec).with([ "ls", "-la" ], hash_including(wait: anything))
 
         service.execute([ "ls", "-la" ])
+      end
+
+      # @spec CONTAINER-RUNTIME-077
+      it "records launch byte counts without argument or environment contents" do
+        allow(agent_run).to receive(:log!)
+        command = [ "printf", "private-🌱" ]
+
+        service.execute(command, env: { "TOKEN" => "秘密" * 1_000 })
+
+        expect(agent_run).to have_received(:log!).with(
+          "system", "container.execute.input_sizes",
+          metadata: hash_including(argv_count: 2, argv_bytes: command.sum { |arg| arg.bytesize + 1 },
+            max_argument_bytes: "private-🌱".bytesize,
+            exec_env_count: be >= 1, exec_env_bytes: be >= 6_007,
+            max_exec_env_entry_bytes: 6_006))
       end
 
       it "passes exec environment variables without logging them" do

@@ -217,3 +217,10 @@ Preflight evidence is persisted before fallback or cleanup. A closed allowlist
 retains structured harness categories, status/retry facts and normalized codes;
 provider messages and payloads remain outside diagnostics. Smoke timeouts retain
 the environment identity, retry count, and whether harness preflight passed.
+
+The harness diagnostic allowlist includes public MiniMax normalized categories,
+codes and the `provider_request` and `request_validation` stages. Dependency
+adoption retains the existing isolated text corrections while incorporating
+merged Claude usage-limit classification and MiniMax diagnostics; unrelated CLI
+pins remain unchanged. A healthy preflight result alone does not prove a provider
+request occurred: current GLM preflight may return a no-op result.

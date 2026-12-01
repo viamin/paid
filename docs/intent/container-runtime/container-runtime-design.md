@@ -1217,3 +1217,12 @@ Failure inspection captures container identity, observation time, lifecycle
 timestamps and memory limits before cleanup. Watchdog stop requests/outcomes
 identify the affected container. Missing inspection is unknown evidence;
 exit 137 alone does not prove OOM or identify who stopped the container.
+
+### Command input diagnostics
+
+The execution boundary records argv and exec-environment override counts, byte
+sizes including terminators, and largest entry sizes. These facts accompany
+failed results and runner attempts without retaining argument or environment
+values. Override sizes do not measure inherited container environment or prove a
+platform's aggregate kernel limit. Provider-owned prompt transport remains in
+agent-harness; Paid preserves content and does not truncate prompts to fit argv.

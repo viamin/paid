@@ -76,3 +76,12 @@ for container-authenticated traffic.
 - `app/services/runners/harness_execution_plan.rb`
 - `app/services/containers/harness_executor.rb`
 - `app/services/models/meta_agent_selector.rb`
+
+## Protocol-specific runtime bases
+
+MiniMax OpenCode uses an Anthropic SDK base ending in `/anthropic/v1`.
+The harness Messages transport appends `v1/messages`, so its `chat_base_url`
+uses the `/anthropic` API root. The provider catalog declares both bases;
+Paid passes configuration while agent-harness owns requests and classification.
+A public preflight HTTP fixture verifies the composed path and unchanged CLI
+base without calling a live provider.

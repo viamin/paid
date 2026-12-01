@@ -214,7 +214,8 @@
 - [x] **RUNNER-FALLBACK-018** — Failed harness and smoke preflights SHALL retain
   bounded structured diagnostics in run logs and runner attempts. Paid SHALL
   allowlist categories, normalized codes, numeric status/retry facts, and known
-  stages; raw responses, arbitrary messages, headers, endpoints and credentials
+  stages, including public MiniMax provider-request and request-validation
+  evidence; raw responses, arbitrary messages, headers, endpoints and credentials
   SHALL NOT enter those diagnostics. Smoke timeout evidence SHALL identify the
   container, attempts, and whether harness preflight passed. Unknown inspection
   or provider facts SHALL remain explicitly unavailable. Existing retry and
