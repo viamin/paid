@@ -69,6 +69,14 @@ RSpec.describe RemoveRedundantReviewDependencyBuildProjectIndex do # @spec POSTG
     end.not_to raise_error
   end
 
+  it "refuses removal when the redundant index has included columns" do
+    connection.remove_index :review_dependency_builds, name: legacy
+    connection.add_index :review_dependency_builds, :project_id, name: legacy, include: :status
+
+    expect { migration.migrate(:up) }.to raise_error(ActiveRecord::MigrationError, /project index/)
+    expect(connection.indexes(:review_dependency_builds).find { |index| index.name == legacy }.include).to eq([ "status" ])
+  end
+
   it "refuses removal when the retained index is invalid" do
     connection.remove_index :review_dependency_builds, name: coverer, unique: true
     connection.execute("INSERT INTO review_dependency_builds (project_id, dependency_key, status) VALUES (1, 'base', 'queued')")

@@ -13,7 +13,8 @@ class RemoveRedundantReviewDependencyBuildProjectIndex < ActiveRecord::Migration
     original = indexes.find { |index| index.name == INDEX_NAME }
     return unless original
 
-    unless original.valid? && original.columns == [ "project_id" ] && !original.unique && original.where.nil? && original.using == :btree
+    unless original.valid? && original.columns == [ "project_id" ] && original.include.blank? && !original.unique &&
+        original.where.nil? && original.using == :btree
       raise ActiveRecord::MigrationError, "Review dependency build project index no longer matches the valid nonunique btree prefix"
     end
 
