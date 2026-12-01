@@ -465,7 +465,7 @@ module Containers
     # @raise [StartupTimeoutError] when no output is received within +startup_timeout+ seconds
     # @raise [IdleTimeoutError] when output stops for more than +idle_timeout+ seconds
     # @raise [TimeoutError] when total wall-clock +timeout+ is exceeded
-    # @spec CONTAINER-RUNTIME-019
+    # @spec CONTAINER-RUNTIME-019 CONTAINER-RUNTIME-076
     def execute(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, heartbeat_path: nil, abort_patterns: nil, &block)
       raise ProvisionError, "Container not provisioned" unless container
 
@@ -852,11 +852,13 @@ module Containers
               exit_code: exit_code, duration_ms: elapsed_ms,
               memory_limit_bytes: oom[:memory_limit_bytes], container_running: oom[:container_running])
           end
+          log_system("container.execute.failure_diagnostics", **oom) if exit_code == 137
           Result.failure(
             error: "Command exited with code #{exit_code}",
             stdout: stdout,
             stderr: stderr,
             exit_code: exit_code,
+            diagnostics: oom,
             oom_killed: oom[:oom_killed] || false,
             memory_limit_bytes: oom[:memory_limit_bytes],
             container_running: oom[:container_running]
@@ -866,6 +868,7 @@ module Containers
         log_partial_output(stdout_buffer, stderr_buffer)
         raise
       rescue StartupTimeoutError, IdleTimeoutError => e
+        e.diagnostics.merge!(oom_exit_diagnostics)
         log_partial_output(stdout_buffer, stderr_buffer)
         timeout_value = e.is_a?(StartupTimeoutError) ? startup_timeout : idle_timeout
         log_system("container.execute.timeout",
@@ -905,6 +908,7 @@ module Containers
         begin
           raise_if_watchdog_timeout!(timeout_check)
         rescue StartupTimeoutError, IdleTimeoutError => timeout_error
+          timeout_error.diagnostics.merge!(oom_exit_diagnostics)
           timeout_value = timeout_error.is_a?(StartupTimeoutError) ? startup_timeout : idle_timeout
           log_system(
             "container.execute.timeout",
@@ -922,6 +926,7 @@ module Containers
         begin
           check_deadline_exceeded!(timeout_check, output_received: output_received, last_activity_at: last_activity_at)
         rescue StartupTimeoutError, IdleTimeoutError => timeout_error
+          timeout_error.diagnostics.merge!(oom_exit_diagnostics)
           timeout_value = timeout_error.is_a?(StartupTimeoutError) ? startup_timeout : idle_timeout
           log_system(
             "container.execute.timeout",
@@ -1097,13 +1102,17 @@ module Containers
       info = container.info || {}
       state = info["State"] || {}
       {
-        oom_killed: state["OOMKilled"] == true,
+        container_id: container.id, observed_at: Time.current.utc.iso8601,
+        inspection_status: state.present? ? "available" : "unavailable", container_status: state["Status"],
+        container_started_at: state["StartedAt"], container_finished_at: state["FinishedAt"],
+        container_exit_code: state["ExitCode"],
+        oom_killed: state.key?("OOMKilled") ? state["OOMKilled"] : nil,
         container_running: state["Running"],
         memory_limit_bytes: info.dig("HostConfig", "Memory")
       }
     rescue Docker::Error::DockerError => e
       log_system("container.execute.exit_state_unavailable", error: e.message)
-      {}
+      { container_id: container&.id, observed_at: Time.current.utc.iso8601, inspection_status: "unavailable" }
     end
 
     # Inspects the container's current lifecycle state for status queries.
@@ -5827,7 +5836,9 @@ module Containers
     # Returns true if the container was stopped.
     def watchdog_stop_container!(container)
       WATCHDOG_STOP_ATTEMPTS.times do |attempt|
+        log_system("container.watchdog.stop_requested", container_id: container.id, attempt: attempt + 1)
         backend.stop_container(container, timeout: 0)
+        log_system("container.watchdog.stop_completed", container_id: container.id, attempt: attempt + 1)
         return true
       rescue Docker::Error::DockerError => e
         log_system("container.watchdog.stop_failed",

@@ -4878,6 +4878,35 @@ expect(container_service).to receive(:execute).with(
         expect(agent_run.runners_attempted.first).to include("error_type" => "error")
       end
 
+      # @spec RUNNER-FALLBACK-018
+      it "retains safe harness diagnostics and drops provider payloads" do
+        provider = Object.new
+        provider.define_singleton_method(:preflight_check) do |**_|
+          { healthy: false, reason: "provider unavailable", error_category: :transient,
+            diagnostics: { http_status: 503, retryable: true, retry_after_seconds: 20,
+                           code: "server_error", stage: "request", body: "secret-token", endpoint: "https://secret" } }
+        end
+        allow(activity).to receive(:run_harness_preflight!).and_call_original
+
+        expect {
+          activity.send(:run_harness_preflight!, agent_run: agent_run,
+            harness_provider: provider, runner: "opencode", execution_env: {}, provider_runtime: nil)
+        }.to raise_error(described_class::RunnerExecutionError) { |error|
+          expect(error.diagnostics).to include(error_category: "transient", http_status: 503, retryable: true)
+          expect(error.diagnostics.to_json).not_to include("secret", "endpoint", "body")
+        }
+        log = AgentRunLog.where(agent_run: agent_run, content: "agent_execution.preflight_diagnostics").last
+        expect(log.metadata).to include("http_status" => 503, "runner" => "opencode")
+      end
+
+      # @spec RUNNER-FALLBACK-018
+      it "marks unsupported diagnostic fields unavailable without retaining strings" do
+        result = activity.send(:safe_preflight_diagnostics,
+          { error_category: "secret-token", diagnostics: { code: "secret-token", http_status: "secret-token", retryable: "yes" } })
+
+        expect(result).to eq(diagnostics_status: "unavailable")
+      end
+
       # @spec RUNNER-FALLBACK-013
       it "handles an unhealthy harness preflight result without an error category" do
         harness_provider = instance_double(AgentHarness::Providers::Codex)

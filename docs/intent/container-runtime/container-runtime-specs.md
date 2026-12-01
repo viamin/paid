@@ -1172,3 +1172,11 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   queue explanations SHALL identify the scope of the binding limit.
   *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
   *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`.
+
+- [x] **CONTAINER-RUNTIME-076** — Exit-137 and timeout diagnostics SHALL capture
+  container identity, observation time, available lifecycle timestamps, state and
+  memory limit before cleanup. Paid watchdog stop requests and their outcomes
+  SHALL retain the container identity. Inspection failure SHALL be explicit;
+  absence of OOM evidence SHALL NOT identify an external killer or prove OOM.
+  *Code:* `Containers::Provision`.
+  *Test:* `spec/services/containers/provision_spec.rb`.

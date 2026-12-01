@@ -3576,6 +3576,14 @@ RSpec.describe Containers::Provision do
         )
       end
 
+      # @spec CONTAINER-RUNTIME-076
+      it "retains container identity and inspection state for a SIGKILL" do
+        result = service.execute("opencode run 'Reply with exactly OK.'")
+
+        expect(result[:diagnostics]).to include(container_id: "abc123container", inspection_status: "available", oom_killed: false)
+        expect(result[:diagnostics][:observed_at]).to be_present
+      end
+
       it "records a plain SIGKILL without claiming OOM" do
         allow(agent_run).to receive(:log!)
 
