@@ -5521,8 +5521,7 @@ RSpec.describe Containers::Provision do
       allow(service).to receive(:watchdog_poll_interval).and_return(0.05)
     end
 
-    it "logs unexpected poll errors and keeps running" do
-      allow(service).to receive(:log_system)
+    it "queues unexpected poll errors and keeps running" do
       heartbeat_checks = 0
       resumed_polling = Queue.new
       allow(service).to receive(:heartbeat_age_seconds).with("/tmp/heartbeat") do
@@ -5535,11 +5534,10 @@ RSpec.describe Containers::Provision do
 
       with_running_watchdog { expect(resumed_polling.pop(timeout: 2)).to be(true) }
 
-      expect(service).to have_received(:log_system).with(
+      expect(watchdog_ctx.log_events.pop(true)).to match([
         "container.watchdog.poll_failed",
-        error: anything,
-        error_class: "Errno::ELOOP"
-      )
+        hash_including(error: anything, error_class: "Errno::ELOOP", observed_at: a_kind_of(String))
+      ])
       expect(heartbeat_checks).to be >= 2
       expect(watchdog_state[:timeout_reason]).to be_nil
     end
