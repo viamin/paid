@@ -5083,7 +5083,12 @@ RSpec.describe Containers::Provision do
     end
 
     context "with wall-clock timeout" do
+      # @spec CONTAINER-RUNTIME-076
       it "fires when exec runs past the deadline without output" do
+        allow(mock_container).to receive(:info).and_return(
+          "State" => { "Status" => "exited", "Running" => false, "ExitCode" => 137, "OOMKilled" => false },
+          "HostConfig" => { "Memory" => 4 * 1024 * 1024 * 1024 }
+        )
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &_block|
           Timeout.timeout(5) { sleep 0.01 until container_stopped.true? }
           [ [], [], 137 ]
@@ -5091,7 +5096,15 @@ RSpec.describe Containers::Provision do
 
         expect {
           service.execute("hung_command", timeout: 0.1)
-        }.to raise_error(described_class::TimeoutError, /timed out after 0.1 seconds/)
+        }.to raise_error(described_class::TimeoutError, /timed out after 0.1 seconds/) do |error|
+          expect(error.diagnostics).to include(
+            container_id: "abc123container",
+            inspection_status: "available",
+            container_status: "exited",
+            container_running: false,
+            memory_limit_bytes: 4 * 1024 * 1024 * 1024
+          )
+        end
       end
 
       it "fires via post-exec deadline check when exec returns between watchdog ticks" do
@@ -5175,6 +5188,13 @@ RSpec.describe Containers::Provision do
     end
 
     context "with wall-clock timeout when exec raises Docker error" do
+      before do
+        allow(mock_container).to receive(:info).and_return(
+          "State" => { "Status" => "exited", "Running" => false, "ExitCode" => 137, "OOMKilled" => false },
+          "HostConfig" => { "Memory" => 4 * 1024 * 1024 * 1024 }
+        )
+      end
+
       it "detects wall-clock timeout via post-exec deadline check" do
         # Exec raises a Docker error after the wall-clock deadline, but the
         # watchdog hasn't fired yet (long poll interval). The post-exec
@@ -5187,7 +5207,9 @@ RSpec.describe Containers::Provision do
 
         expect {
           service.execute("hung_command", timeout: 0.1)
-        }.to raise_error(described_class::TimeoutError, /timed out after 0.1 seconds/)
+        }.to raise_error(described_class::TimeoutError, /timed out after 0.1 seconds/) do |error|
+          expect(error.diagnostics).to include(container_id: "abc123container", inspection_status: "available")
+        end
       end
 
       it "reclassifies Docker API timeout race as TimeoutError when elapsed is near the timeout" do
@@ -5204,7 +5226,9 @@ RSpec.describe Containers::Provision do
 
         expect {
           service.execute("hung_command", timeout: 1)
-        }.to raise_error(described_class::TimeoutError, /timed out after 1 seconds/)
+        }.to raise_error(described_class::TimeoutError, /timed out after 1 seconds/) do |error|
+          expect(error.diagnostics).to include(container_id: "abc123container", inspection_status: "available")
+        end
       end
 
       it "does not reclassify Docker error as timeout when elapsed is well below threshold" do

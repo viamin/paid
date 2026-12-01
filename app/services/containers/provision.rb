@@ -873,14 +873,15 @@ module Containers
       rescue StartupTimeoutError, IdleTimeoutError => e
         e.diagnostics.merge!(oom_exit_diagnostics)
         log_partial_output(stdout_buffer, stderr_buffer)
-        timeout_value = e.is_a?(StartupTimeoutError) ? startup_timeout : idle_timeout
+        timeout_value = timeout_value_for(e, timeout:, startup_timeout:, idle_timeout:)
         log_system("container.execute.timeout",
           timeout_type: e.class.name.demodulize,
           timeout: timeout_value,
           **timeout_diagnostics(started_at, output_received, last_activity_at, heartbeat_path),
           **output_summary_diagnostics(stdout_buffer, stderr_buffer))
         raise
-      rescue TimeoutError
+      rescue TimeoutError => e
+        e.diagnostics.merge!(oom_exit_diagnostics)
         log_partial_output(stdout_buffer, stderr_buffer)
         raise
       rescue Docker::Error::DockerError => e
@@ -910,9 +911,9 @@ module Containers
 
         begin
           raise_if_watchdog_timeout!(timeout_check)
-        rescue StartupTimeoutError, IdleTimeoutError => timeout_error
+        rescue TimeoutError => timeout_error
           timeout_error.diagnostics.merge!(oom_exit_diagnostics)
-          timeout_value = timeout_error.is_a?(StartupTimeoutError) ? startup_timeout : idle_timeout
+          timeout_value = timeout_value_for(timeout_error, timeout:, startup_timeout:, idle_timeout:)
           log_system(
             "container.execute.timeout",
             timeout_type: timeout_error.class.name.demodulize,
@@ -928,9 +929,9 @@ module Containers
         # as a wall-clock timeout rather than a generic execution failure.
         begin
           check_deadline_exceeded!(timeout_check, output_received: output_received, last_activity_at: last_activity_at)
-        rescue StartupTimeoutError, IdleTimeoutError => timeout_error
+        rescue TimeoutError => timeout_error
           timeout_error.diagnostics.merge!(oom_exit_diagnostics)
-          timeout_value = timeout_error.is_a?(StartupTimeoutError) ? startup_timeout : idle_timeout
+          timeout_value = timeout_value_for(timeout_error, timeout:, startup_timeout:, idle_timeout:)
           log_system(
             "container.execute.timeout",
             timeout_type: timeout_error.class.name.demodulize,
@@ -959,7 +960,10 @@ module Containers
               source: "docker_api_reclassified",
               **timeout_diagnostics(started_at, output_received, last_activity_at, heartbeat_path),
               **output_summary_diagnostics(stdout_buffer, stderr_buffer))
-            raise TimeoutError, "Command timed out after #{timeout} seconds"
+            raise TimeoutError.new(
+              "Command timed out after #{timeout} seconds",
+              diagnostics: oom_exit_diagnostics
+            )
           end
         end
 
@@ -5707,6 +5711,13 @@ module Containers
         timeout_check.heartbeat_path,
         heartbeat_age
       )
+    end
+
+    def timeout_value_for(error, timeout:, startup_timeout:, idle_timeout:)
+      return startup_timeout if error.is_a?(StartupTimeoutError)
+      return idle_timeout if error.is_a?(IdleTimeoutError)
+
+      timeout
     end
 
     # Starts a watchdog thread that monitors output activity and stops the
