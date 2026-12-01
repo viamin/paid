@@ -67,6 +67,9 @@ Docker isolation settings belong in `HostConfig`: a read-only root filesystem,
 all capabilities dropped except `NET_RAW`, and `no-new-privileges`. The agent
 continues to run as its configured non-root user. Runtime inspection, rather
 than the presence of keys in a create request, establishes these settings.
+OMP home state (`~/.omp`) uses a bounded 256 MiB tmpfs, alongside its existing
+XDG config and data mounts. Batched and fallback setup establish agent ownership
+before CLI execution.
 
 Ownership initialization, credential-directory preparation, report-only sealing,
 and firewall installation are trusted control-plane setup operations. They use
