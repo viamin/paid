@@ -23,17 +23,9 @@ module Activities
         }
       end
 
-      # `container_host` scopes the hardware (user/project) concurrency check
-      # to a specific execution host (CONTAINER-RUNTIME-073). The production
-      # caller — GitHubPollWorkflow's planning/feature-orchestration gating —
-      # runs this advisory check before placement is resolved, so it passes
-      # none: host selection for the resulting runs happens downstream
-      # (ProcessRunQueueJob / provisioning) and may differ per runner. Per
-      # CONTAINER-RUNTIME-073 unresolved placement falls back to a known default
-      # (the project's preferred/default host) rather than resolving a host
-      # eagerly here, which would duplicate the downstream selection (deferred
-      # by RDR-083) and could scope the check to a host the run never uses. A
-      # caller that has already selected a host passes it to scope the check.
+      # @spec CONTAINER-RUNTIME-073
+      # An explicit host is preserved through the workflow graph so this
+      # advisory decision and eventual provisioning use the same backend.
       admission = Capacity::RunAdmission.call(
         user: user,
         project: project,

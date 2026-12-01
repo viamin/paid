@@ -1157,8 +1157,13 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   Unresolved placement SHALL use a known default or fail closed.
   *Tests:* `spec/services/capacity/run_admission_spec.rb`,
   `spec/temporal/activities/check_run_capacity_activity_spec.rb`,
-  `spec/temporal/activities/check_project_run_capacity_activity_spec.rb`.
-  *Code:* `Capacity::RunAdmission`, `AgentRun`.
+  `spec/temporal/activities/check_project_run_capacity_activity_spec.rb`,
+  `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`,
+  `spec/temporal/workflows/feature_orchestration_workflow_spec.rb`,
+  `spec/temporal/workflows/parallel_agent_execution_workflow_spec.rb`.
+  *Code:* `Capacity::RunAdmission`, `AgentRun`,
+  `Workflows::GitHubPollWorkflow`, `Workflows::FeatureOrchestrationWorkflow`,
+  `Workflows::ParallelAgentExecutionWorkflow`.
 
 - [x] **CONTAINER-RUNTIME-074** — When host hardware limits allow work, Paid
   SHALL still enforce tenant owner quotas, account create-PR quotas, deployment

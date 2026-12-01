@@ -80,10 +80,11 @@ module Workflows
           goal: "analyze_issue"
         }, timeout: 30)
       when "start_planning"
+        container_host = decision[:container_host]
         if feature_flag_enabled?(:feature_orchestration, project_id:)
-          start_feature_orchestration_workflow(project_id, decision[:issue_id])
+          start_feature_orchestration_workflow(project_id, decision[:issue_id], container_host:)
         else
-          start_planning_workflow(project_id, decision[:issue_id])
+          start_planning_workflow(project_id, decision[:issue_id], container_host:)
         end
       when "request_review"
         result = request_review(project_id, decision[:pr_number], decision[:reviewers],
@@ -429,8 +430,10 @@ module Workflows
 
     # Starts the full feature orchestration workflow (plan → parallel execute → aggregate).
     # Used when the feature_orchestration flag is enabled for the project.
-    def start_feature_orchestration_workflow(project_id, issue_id)
-      capacity = run_activity(Activities::CheckRunCapacityActivity, { project_id: project_id }, timeout: 10)
+    # @spec CONTAINER-RUNTIME-073
+    def start_feature_orchestration_workflow(project_id, issue_id, container_host: nil)
+      capacity_input = { project_id: project_id, container_host: container_host }.compact
+      capacity = run_activity(Activities::CheckRunCapacityActivity, capacity_input, timeout: 10)
 
       unless capacity[:has_capacity]
         Temporalio::Workflow.logger.info(
@@ -443,9 +446,11 @@ module Workflows
 
       workflow_id = "orchestrate-#{project_id}-#{issue_id}-#{Temporalio::Workflow.now.to_i}"
 
+      child_input = { project_id: project_id, issue_id: issue_id, container_host: container_host }.compact
+
       Temporalio::Workflow.start_child_workflow(
         Workflows::FeatureOrchestrationWorkflow,
-        { project_id: project_id, issue_id: issue_id },
+        child_input,
         id: workflow_id,
         task_queue: Paid::AGENT_TASK_QUEUE,
         parent_close_policy: Temporalio::Workflow::ParentClosePolicy::ABANDON
@@ -456,8 +461,10 @@ module Workflows
     # because ProcessRunQueueJob always starts AgentExecutionWorkflow. Instead of blocking
     # the poll workflow while waiting for capacity, we perform a single capacity check and
     # defer planning to a future poll cycle if needed.
-    def start_planning_workflow(project_id, issue_id)
-      capacity = run_activity(Activities::CheckRunCapacityActivity, { project_id: project_id }, timeout: 10)
+    # @spec CONTAINER-RUNTIME-073
+    def start_planning_workflow(project_id, issue_id, container_host: nil)
+      capacity_input = { project_id: project_id, container_host: container_host }.compact
+      capacity = run_activity(Activities::CheckRunCapacityActivity, capacity_input, timeout: 10)
 
       unless capacity[:has_capacity]
         Temporalio::Workflow.logger.info(
@@ -469,7 +476,7 @@ module Workflows
       end
 
       workflow_id = "plan-#{project_id}-#{issue_id}-#{Temporalio::Workflow.now.to_i}"
-      child_input = { project_id: project_id, issue_id: issue_id }
+      child_input = { project_id: project_id, issue_id: issue_id, container_host: container_host }.compact
 
       timeout_config = run_activity(Activities::FetchPlanReviewTimeoutActivity,
         { project_id: project_id }, timeout: 10)
