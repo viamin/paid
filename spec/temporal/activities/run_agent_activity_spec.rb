@@ -1011,7 +1011,7 @@ RSpec.describe Activities::RunAgentActivity do
 
       expect(runtime).to have_attributes(
         model: "minimax/MiniMax-M3",
-        chat_base_url: "https://api.minimax.io/anthropic/v1",
+        chat_base_url: "https://api.minimax.io/anthropic",
         chat_model: "MiniMax-M3"
       )
     end

@@ -1176,6 +1176,8 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   memory limit before cleanup. Paid watchdog stop requests and their outcomes
   SHALL retain the container identity. Inspection failure SHALL be explicit;
   absence of OOM evidence SHALL NOT identify an external killer or prove OOM.
+  Watchdog events SHALL be persisted by the execution thread so database logging
+  cannot block container termination or change another thread's tenant context.
   *Code:* `Containers::Provision`.
   *Test:* `spec/services/containers/provision_spec.rb`.
 

@@ -1226,3 +1226,8 @@ failed results and runner attempts without retaining argument or environment
 values. Override sizes do not measure inherited container environment or prove a
 platform's aggregate kernel limit. Provider-owned prompt transport remains in
 agent-harness; Paid preserves content and does not truncate prompts to fit argv.
+
+Watchdog threads queue stop and polling events in memory. The execution thread
+persists them after watchdog teardown, preserving tenant context and keeping
+database logging outside the stop path. A stop completion interrupted by teardown
+remains unobserved.
