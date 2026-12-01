@@ -80,4 +80,21 @@ RSpec.describe AgentRuns::RefreshDependencyBottleneckPriority do # @spec QUEUE-T
 
     expect(runs.map { |run| run.reload.dependency_bottleneck_priority_requested_at }).to all(be_present)
   end
+
+  it "uses a fixed query count as the number of candidate projects grows" do
+    create_delivery_graph
+    single_project_queries = count_queries { described_class.call }
+    3.times { create_delivery_graph }
+
+    expect(count_queries { described_class.call }).to eq(single_project_queries)
+  end
+
+  def create_delivery_graph
+    project = create(:project)
+    prerequisite = create(:issue, project:)
+    dependent = create(:issue, project:)
+    IssueDependency.create!(issue: dependent, depends_on_issue: prerequisite)
+    create(:issue, project:, is_pull_request: true, github_state: "open", parent_issue: dependent)
+    create(:agent_run, :queued, :automatic, project:, issue: prerequisite, goal: "create_pr", auto_pick: true)
+  end
 end

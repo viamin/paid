@@ -209,6 +209,12 @@ class ProcessRunQueueJob < ApplicationJob
           # per-user optimization layered on top: it short-circuits this
           # owner's remaining queued runs so a deep backlog for a single
           # user cannot burn the iteration budget one row at a time.
+          ExecutionAuditEvents::Lifecycle.record(
+            event_name: "execution.rejected",
+            actor_id: "process_run_queue",
+            agent_run: next_run,
+            metadata: { reason: "insufficient_docker_capacity" }
+          )
           log_capacity_blocked(user, policy_decision)
           blocked_user_ids.add(user.id)
           next
