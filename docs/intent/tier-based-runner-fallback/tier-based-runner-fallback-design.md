@@ -212,3 +212,8 @@ metadata where available.
 - `app/services/runners/tier_capability.rb`
 - `app/models/model_selection.rb`
 - `app/services/runners/resolve_tier_model.rb`
+
+Preflight evidence is persisted before fallback or cleanup. A closed allowlist
+retains structured harness categories, status/retry facts and normalized codes;
+provider messages and payloads remain outside diagnostics. Smoke timeouts retain
+the environment identity, retry count, and whether harness preflight passed.

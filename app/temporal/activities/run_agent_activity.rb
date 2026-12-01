@@ -667,6 +667,7 @@ module Activities
               error_type: "error",
               error_message: e.message,
               duration_seconds: attempt_duration,
+              diagnostics: e.diagnostics,
               **resolved_run_info
             )
             logger.warn(
@@ -742,6 +743,7 @@ module Activities
               error_type: "error",
               error_message: e.message,
               duration_seconds: attempt_duration,
+              diagnostics: e.diagnostics,
               **resolved_run_info
             )
 
@@ -898,7 +900,14 @@ module Activities
       end
     end
 
-    class RunnerExecutionError < StandardError; end
+    class RunnerExecutionError < StandardError
+      attr_reader :diagnostics
+
+      def initialize(message = nil, diagnostics: {})
+        @diagnostics = diagnostics
+        super(message)
+      end
+    end
     class RunnerModelRejectedError < RunnerExecutionError
       attr_reader :model_id
 
@@ -907,14 +916,7 @@ module Activities
         super(message)
       end
     end
-    class PreflightTimeoutError < RunnerExecutionError
-      attr_reader :diagnostics
-
-      def initialize(message, diagnostics: {})
-        @diagnostics = diagnostics
-        super(message)
-      end
-    end
+    class PreflightTimeoutError < RunnerExecutionError; end
     class RunnerInfraExecutionError < RunnerExecutionError; end
     ProviderExecutionError = RunnerExecutionError
     class RunnerTimeoutError < StandardError
@@ -2126,7 +2128,10 @@ module Activities
         )
         reason += " after harness preflight passed" if harness_preflight_passed
         reason += ". This points to the runner CLI path (container egress, proxy, auth wiring, or upstream API responsiveness). Original error: #{e.message}"
-        raise_preflight_timeout!(agent_run: agent_run, runner: runner, reason: reason, diagnostics: e.diagnostics)
+        diagnostics = e.diagnostics.merge(preflight_environment_diagnostics(agent_run, execution_environment)).merge(
+          stage: "smoke_preflight", smoke_attempts: smoke_attempt, harness_preflight_passed: harness_preflight_passed)
+        agent_run.log!("system", "agent_execution.preflight_diagnostics", metadata: diagnostics.merge(runner: runner))
+        raise_preflight_timeout!(agent_run: agent_run, runner: runner, reason: reason, diagnostics: diagnostics)
       end
 
       sanitized_output = smoke_output(result, prompt)
@@ -2176,10 +2181,12 @@ module Activities
 
       reason = preflight_exit_reason(result, sanitized_output)
       if preflight_sigkill_infra_failure?(result)
-        raise_preflight_infra_failure!(agent_run: agent_run, runner: runner, reason: reason)
+        raise_preflight_infra_failure!(agent_run: agent_run, runner: runner, reason: reason,
+          diagnostics: result[:diagnostics] || {})
       end
 
-      raise_preflight_failure!(agent_run: agent_run, runner: runner, reason: reason)
+      raise_preflight_failure!(agent_run: agent_run, runner: runner, reason: reason,
+        diagnostics: result[:diagnostics] || {})
     rescue Containers::Provision::OutputAbortError => e
       detail = e.detail.to_s
       raise_classified_provider_state!(
@@ -2292,11 +2299,15 @@ module Activities
       strip_prompt_echo([ stderr, stdout ].compact.join("\n").strip, prompt)
     end
 
-    # @spec RUNNER-FALLBACK-013
+    # @spec RUNNER-FALLBACK-013 RUNNER-FALLBACK-018
     def run_harness_preflight!(agent_run:, harness_provider:, runner:, execution_env:, provider_runtime:)
       result = harness_provider.preflight_check(**harness_preflight_options(harness_provider, execution_env, provider_runtime))
 
       return if result[:healthy]
+
+      diagnostics = safe_preflight_diagnostics(result)
+      agent_run.log!("system", "agent_execution.preflight_diagnostics",
+        metadata: diagnostics.merge(runner: runner, stage: "harness_preflight"))
 
       if result[:error_category]&.to_sym == :rate_limited
         reset_at = result[:reset_at] || SUBSCRIPTION_USAGE_LIMIT_BACKOFF.from_now
@@ -2308,11 +2319,41 @@ module Activities
       end
 
       reason = "Harness preflight failed: #{result[:reason] || 'Preflight check failed'}"
-      raise_preflight_failure!(agent_run: agent_run, runner: runner, reason: reason)
+      raise_preflight_failure!(agent_run: agent_run, runner: runner, reason: reason, diagnostics: diagnostics)
     rescue AgentHarness::ConfigurationError, KeyError
       # Runner config unavailable — skip harness preflight and let the
       # smoke execution catch any real issues.
       nil
+    end
+
+    # @spec RUNNER-FALLBACK-018
+    def safe_preflight_diagnostics(result)
+      raw = result[:diagnostics].is_a?(Hash) ? result[:diagnostics].symbolize_keys : {}
+      safe = {}
+      categories = %w[authentication auth_expired configuration transient permanent timeout unavailable rate_limited unknown]
+      category = result[:error_category].to_s
+      safe[:error_category] = category if categories.include?(category)
+      status = raw[:http_status]
+      safe[:http_status] = status if status.is_a?(Integer) && status.between?(100, 599)
+      safe[:retryable] = raw[:retryable] if [ true, false ].include?(raw[:retryable])
+      delay = raw[:retry_after_seconds]
+      safe[:retry_after_seconds] = delay if delay.is_a?(Numeric) && delay.finite? && delay.between?(0, 86_400)
+      codes = %w[authentication_error unauthorized forbidden invalid_request model_not_found timeout connection_error rate_limited server_error unavailable]
+      code = raw[:code].to_s
+      safe[:code] = code if codes.include?(code)
+      safe[:code] = raw[:code] if raw[:code].is_a?(Integer) && raw[:code].between?(0, 999_999)
+      stage = raw[:stage].to_s
+      safe[:provider_stage] = stage if %w[preflight auth transport request response cli smoke].include?(stage)
+      safe[:diagnostics_status] = safe.empty? ? "unavailable" : "available"
+      safe
+    end
+
+    def preflight_environment_diagnostics(agent_run, execution_environment)
+      status = execution_environment.respond_to?(:container_status) ? execution_environment.container_status : {}
+      { container_id: agent_run.container_id, container_host: agent_run.container_host,
+        inspection_status: status.present? ? "available" : "unavailable" }.merge(
+          status.slice(:running, :exit_code, :oom_killed, :memory_limit_bytes)
+        )
     end
 
     def harness_preflight_options(harness_provider, execution_env, provider_runtime)
@@ -3052,9 +3093,9 @@ module Activities
       result[:container_running] != true
     end
 
-    def raise_preflight_failure!(agent_run:, runner:, reason:)
+    def raise_preflight_failure!(agent_run:, runner:, reason:, diagnostics: {})
       log_preflight_failure(agent_run: agent_run, runner: runner, reason: reason)
-      raise RunnerExecutionError, "Preflight check failed: #{reason}"
+      raise RunnerExecutionError.new("Preflight check failed: #{reason}", diagnostics: diagnostics)
     end
 
     def raise_preflight_timeout!(agent_run:, runner:, reason:, diagnostics: {})
@@ -3076,9 +3117,9 @@ module Activities
       reason
     end
 
-    def raise_preflight_infra_failure!(agent_run:, runner:, reason:)
+    def raise_preflight_infra_failure!(agent_run:, runner:, reason:, diagnostics: {})
       log_preflight_failure(agent_run: agent_run, runner: runner, reason: reason)
-      raise RunnerInfraExecutionError, "Preflight check failed: #{reason}"
+      raise RunnerInfraExecutionError.new("Preflight check failed: #{reason}", diagnostics: diagnostics)
     end
 
     # True when an error message indicates the container is gone (died, stopped,
