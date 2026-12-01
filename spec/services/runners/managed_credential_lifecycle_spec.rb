@@ -166,6 +166,46 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
     end
   end
 
+  # Verified against the pinned agent-harness release (#5930 oauth renewal
+  # coverage audit). These pin the real, unstubbed capability facts the audit
+  # found rather than Paid's assumptions about ROTATING_RUNNER_KEYS, so a
+  # silent agent-harness version bump that changes a provider's capability is
+  # noticed here instead of only in production telemetry.
+  # @spec SUBSCRIPTION-RUNNER-AUTH-017
+  describe "pinned agent-harness refresh-exchange capability" do
+    it "does not yet support OpenCode refresh-token exchange (tracked by #5945)" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:opencode)).to be(false)
+    end
+
+    it "does not yet support Gemini refresh-token exchange (tracked by #5946)" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:gemini)).to be(false)
+    end
+
+    it "does not yet support Copilot refresh-token exchange (tracked by #5947)" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:copilot)).to be(false)
+    end
+
+    it "supports Codex and Claude refresh-token exchange, which the managed lifecycle relies on" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:codex)).to be(true)
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:claude)).to be(true)
+    end
+
+    it "marks OpenCode not rotating-refreshable once its access token is fully expired" do
+      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.ago)
+
+      expect(described_class.readiness(credential, runner_key: "opencode")).to eq(:unsupported_refresh)
+    end
+
+    it "attempts and non-fatally fails a near-expiry OpenCode pre-run refresh (#5945)" do
+      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.from_now)
+
+      outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "opencode", provision: true)
+
+      expect(outcome).to eq(:refresh_failed)
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+  end
+
   describe ".credential_for" do
     # @spec SUBSCRIPTION-RUNNER-AUTH-006 LLM-ROUTING-011
     it "prefers an older fresh credential over a newer expired credential without refresh material" do
