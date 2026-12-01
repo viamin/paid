@@ -253,19 +253,35 @@ RSpec.describe "ClaudeLoginSessions" do
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-014
     it "redirects a completed login to credential management with success feedback" do
-      session_record.update!(status: "completed")
+      runner = owner_user.runners.find_or_create_by!(runner_key: "claude")
+      credential = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Renewed Claude Browser Login", token: "renewed-runner-oauth-secret",
+        expires_at: 2.days.from_now)
+      session_record.update!(status: "completed", runner_credential: credential)
       get claude_login_session_path(session_record.external_id)
 
       expect(response).to redirect_to(integration_credentials_path(category: "llm_provider", service_key: "claude"))
       expect(flash[:notice]).to include("connected")
+
+      follow_redirect!
+      expect(response.body).to include("Runner OAuth connections", credential.name, "expires")
+      expect(response.body).to include(runner_runner_credential_path(runner, credential))
+      expect(response.body).not_to include(credential.token)
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-014
-    it "returns a completed login to its safe originating page" do
-      session_record.update!(status: "completed", metadata: { "return_to" => runners_path })
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "returns a completed Oh My Pi login to its safe originating page" do
+      credential = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "omp", name: "Returned Oh My Pi Browser Login", expires_at: 2.days.from_now)
+      return_to = integration_credentials_path(category: "llm_provider", service_key: "omp")
+      session_record.update!(status: "completed", runner_credential: credential,
+        metadata: { "target_runner_key" => "omp", "return_to" => return_to })
       get claude_login_session_path(session_record.external_id)
 
-      expect(response).to redirect_to(runners_path)
+      expect(response).to redirect_to(return_to)
+      follow_redirect!
+      expect(response.body).to include("Runner OAuth connections", credential.name)
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-012
