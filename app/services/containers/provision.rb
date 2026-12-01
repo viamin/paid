@@ -3266,6 +3266,7 @@ module Containers
         "KNOWLEDGE_SEARCH_URL=#{proxy_base}/api/proxy/knowledge/search",
         "PROJECT_ID=#{project.id}",
         "HOME=/home/agent",
+        "CLAUDE_CONFIG_DIR=/home/agent/.claude",
         "BUNDLE_PATH=#{bundle_path}",
         "BUNDLE_APP_CONFIG=/tmp/bundle-config",
         "YARN_CACHE_FOLDER=/workspace/.yarn-cache"
