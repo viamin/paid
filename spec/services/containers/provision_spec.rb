@@ -5322,6 +5322,27 @@ RSpec.describe Containers::Provision do
         expect(container_stopped.true?).to be false
       end
 
+      # @spec CONTAINER-RUNTIME-076
+      it "persists watchdog events on the execution thread" do
+        execution_thread = Thread.current
+        stopped = Queue.new
+        allow(agent_run).to receive(:log!) do
+          raise "watchdog must not write run logs" unless Thread.current == execution_thread
+        end
+        allow(mock_container).to receive(:stop) { stopped << true }
+        allow(mock_container).to receive(:exec) do |_cmd, **_opts, &block|
+          block.call(:stdout, "initial output\n") if block
+          Timeout.timeout(2) { stopped.pop }
+          [ [ "initial output\n" ], [], 137 ]
+        end
+
+        expect {
+          service.execute("stalling_command", timeout: 10, idle_timeout: 0.01)
+        }.to raise_error(described_class::IdleTimeoutError)
+        expect(agent_run).to have_received(:log!).with("system", "container.watchdog.stop_requested",
+          metadata: hash_including(container_id: "abc123container", attempt: 1))
+      end
+
       it "still fires idle timeout when heartbeat file is not touched" do
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &block|
           block.call(:stdout, "initial output\n") if block

@@ -148,7 +148,7 @@ module Containers
       :container, :mutex, :output_received_ref, :last_activity_ref,
       :exec_completed_ref, :timeout_reason_setter,
       :startup_timeout, :idle_timeout, :wall_clock_timeout, :started_at_ref,
-      :heartbeat_path,
+      :heartbeat_path, :log_events,
       keyword_init: true
     )
 
@@ -692,7 +692,8 @@ module Containers
         idle_timeout: idle_timeout,
         wall_clock_timeout: timeout,
         started_at_ref: -> { started_at },
-        heartbeat_path: heartbeat_path
+        heartbeat_path: heartbeat_path,
+        log_events: Queue.new
       )
 
       begin
@@ -980,6 +981,10 @@ module Containers
       ensure
         watchdog_mutex.synchronize { exec_completed = true }
         stop_watchdog(watchdog)
+        until watchdog_ctx.log_events.empty?
+          event, metadata = watchdog_ctx.log_events.pop
+          log_system(event, **metadata)
+        end
         # Persist turn metrics even on error paths so partial progress is recorded.
         safe_flush_streaming_metrics(streaming_event_processor)
         if cleanup_steps&.any?
@@ -5758,6 +5763,8 @@ module Containers
     def start_watchdog(ctx)
       return nil unless ctx.startup_timeout || ctx.idle_timeout || ctx.wall_clock_timeout
 
+      ctx.log_events ||= Queue.new
+      log_event = ->(event, **metadata) { ctx.log_events << [ event, metadata.merge(observed_at: Time.now.utc.iso8601(6)) ] }
       Thread.new do
         loop do
           begin
@@ -5822,11 +5829,11 @@ module Containers
             # returned between releasing the mutex above and reaching here.
             break if ctx.mutex.synchronize { ctx.exec_completed_ref.call }
 
-            watchdog_stop_container!(ctx.container)
+            watchdog_stop_container!(ctx.container, &log_event)
 
             break
           rescue => e
-            log_system(
+            log_event.call(
               "container.watchdog.poll_failed",
               error: e.message,
               error_class: e.class.name
@@ -5846,21 +5853,22 @@ module Containers
     # abstraction (not container.kill) so Swarm service references are resolved
     # correctly. stop(timeout: 0) already sends SIGTERM then immediate SIGKILL.
     # Returns true if the container was stopped.
-    def watchdog_stop_container!(container)
+    def watchdog_stop_container!(container, &log_event)
+      emit = log_event || method(:log_system)
       WATCHDOG_STOP_ATTEMPTS.times do |attempt|
-        log_system("container.watchdog.stop_requested", container_id: container.id, attempt: attempt + 1)
+        emit.call("container.watchdog.stop_requested", container_id: container.id, attempt: attempt + 1)
         backend.stop_container(container, timeout: 0)
-        log_system("container.watchdog.stop_completed", container_id: container.id, attempt: attempt + 1)
+        emit.call("container.watchdog.stop_completed", container_id: container.id, attempt: attempt + 1)
         return true
       rescue Docker::Error::DockerError => e
-        log_system("container.watchdog.stop_failed",
+        emit.call("container.watchdog.stop_failed",
           error: e.message,
           attempt: attempt + 1,
           max_attempts: WATCHDOG_STOP_ATTEMPTS)
         sleep(1) if attempt < WATCHDOG_STOP_ATTEMPTS - 1
       end
 
-      log_system("container.watchdog.stop_exhausted",
+      emit.call("container.watchdog.stop_exhausted",
         message: "All #{WATCHDOG_STOP_ATTEMPTS} stop attempts failed")
       false
     end
