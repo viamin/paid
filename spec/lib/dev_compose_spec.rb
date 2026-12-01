@@ -7,7 +7,10 @@ require "json"
 require "open3"
 require "tmpdir"
 
-RSpec.describe "bin/dev-compose" do # rubocop:disable RSpec/DescribeClass
+module DevCompose
+end
+
+RSpec.describe DevCompose do
   let(:root) { File.expand_path("../..", __dir__) }
   let(:script_path) { File.join(root, "bin/dev-compose") }
 
@@ -30,6 +33,14 @@ RSpec.describe "bin/dev-compose" do # rubocop:disable RSpec/DescribeClass
     Open3.capture3(env, script_path, *args)
   end
 
+  def temporary_checkout(dir, project_name)
+    checkout = File.join(dir, "checkout")
+    FileUtils.mkdir_p(File.join(checkout, "bin"))
+    FileUtils.cp(script_path, File.join(checkout, "bin/dev-compose"))
+    File.write(File.join(checkout, ".env"), "COMPOSE_PROJECT_NAME=#{project_name}\n")
+    checkout
+  end
+
   # @spec CONTAINER-RUNTIME-072
   it "rejects the operating devcontainer's reserved project name from COMPOSE_PROJECT_NAME before calling docker" do
     Dir.mktmpdir("dev-compose-spec") do |dir|
@@ -37,6 +48,38 @@ RSpec.describe "bin/dev-compose" do # rubocop:disable RSpec/DescribeClass
       env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "COMPOSE_PROJECT_NAME" => "paid" }
 
       _stdout, stderr, status = run_dev_compose(env, "ps")
+
+      expect(status.success?).to be(false)
+      expect(stderr).to include('refusing Compose project name "paid"')
+      expect(File.exist?(calls_path)).to be(false)
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-072
+  it "rejects the operating devcontainer's reserved project name from the project .env before calling docker" do
+    Dir.mktmpdir("dev-compose-spec") do |dir|
+      checkout = temporary_checkout(dir, "paid")
+      _docker_stub, calls_path = stub_docker(dir)
+      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "COMPOSE_PROJECT_NAME" => nil }
+
+      _stdout, stderr, status = Open3.capture3(env, File.join(checkout, "bin/dev-compose"), "ps")
+
+      expect(status.success?).to be(false)
+      expect(stderr).to include('refusing Compose project name "paid"')
+      expect(File.exist?(calls_path)).to be(false)
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-072
+  it "rejects the operating devcontainer's reserved project name from a selected env file before calling docker" do
+    Dir.mktmpdir("dev-compose-spec") do |dir|
+      checkout = temporary_checkout(dir, "paid-feature-branch")
+      env_file = File.join(dir, "compose.env")
+      File.write(env_file, "COMPOSE_PROJECT_NAME=paid\n")
+      _docker_stub, calls_path = stub_docker(dir)
+      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "COMPOSE_PROJECT_NAME" => nil }
+
+      _stdout, stderr, status = Open3.capture3(env, File.join(checkout, "bin/dev-compose"), "--env-file", env_file, "ps")
 
       expect(status.success?).to be(false)
       expect(stderr).to include('refusing Compose project name "paid"')
@@ -178,6 +221,26 @@ RSpec.describe "bin/dev-compose" do # rubocop:disable RSpec/DescribeClass
       expect(calls.first).to eq(
         %w[compose --project-directory] + [ root ] + %w[-f] + [ File.join(root, "docker-compose.yml") ] +
           %w[-p paid-feature-branch up --build]
+      )
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-072
+  it "forwards a non-reserved project name from the project .env" do
+    Dir.mktmpdir("dev-compose-spec") do |dir|
+      checkout = temporary_checkout(dir, "paid-feature-branch")
+      _docker_stub, calls_path = stub_docker(dir)
+      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "COMPOSE_PROJECT_NAME" => nil }
+
+      _stdout, stderr, status = Open3.capture3(env, File.join(checkout, "bin/dev-compose"), "ps")
+
+      expect(status.success?).to be(true), -> { "stderr: #{stderr}" }
+      calls = File.readlines(calls_path)
+      expect(calls.length).to eq(1)
+      call = JSON.parse(calls.first)
+      expect(call).to eq(
+        %w[compose --project-name paid-feature-branch --project-directory] + [ checkout ] +
+          %w[-f] + [ File.join(checkout, "docker-compose.yml") ] + %w[ps]
       )
     end
   end

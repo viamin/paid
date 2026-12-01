@@ -1167,7 +1167,8 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   SHALL be launched only through a guard that resolves its Compose project
   name from the last explicit `-p`, attached `-pNAME`, or `--project-name`
   option in Docker Compose's global-option prefix, else
-  `COMPOSE_PROJECT_NAME`, else a deterministic checkout-scoped default distinct
+  the effective `COMPOSE_PROJECT_NAME` (the process environment, then selected
+  `--env-file` values or the project `.env`), else a deterministic checkout-scoped default distinct
   from the operating devcontainer and other checkouts. Before invoking Docker
   Compose, the guard SHALL reject a
   resolved name that matches the operating devcontainer's Compose project

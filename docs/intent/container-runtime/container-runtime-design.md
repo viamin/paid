@@ -1238,7 +1238,8 @@ and is unchanged by this fix.
 the Compose project name from, in order, the last explicit
 `-p`, attached `-pNAME`, or `--project-name` option in Docker Compose's
 global-option prefix (matching Docker Compose),
-`COMPOSE_PROJECT_NAME`, or a deterministic checkout-scoped default formed from
+the effective `COMPOSE_PROJECT_NAME` (the process environment, then selected
+`--env-file` values or the project `.env`), or a deterministic checkout-scoped default formed from
 the checkout root's SHA-256 digest. Before
 building the `docker compose` invocation, it rejects a resolved name matching
 the operating devcontainer's project (`paid`) or implicit build image
