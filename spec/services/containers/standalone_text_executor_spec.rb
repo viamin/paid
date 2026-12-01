@@ -55,6 +55,18 @@ RSpec.describe Containers::StandaloneTextExecutor do
     -> { captured_inputs.last }
   end
 
+  def lost_lease_redis(renewal_attempted)
+    instance_double(Redis, set: true).tap do |redis|
+      allow(redis).to receive(:eval) do |script, **|
+        next 1 if script == Runners::ManagedCredentialLifecycle::SharedManagedAuthLease::RELEASE_SCRIPT
+        next 0 if script == Runners::ManagedCredentialLifecycle::SharedManagedAuthLease::CHECK_SCRIPT
+
+        renewal_attempted << true
+        0
+      end
+    end
+  end
+
   context "with managed Claude native credentials" do # @spec SUBSCRIPTION-RUNNER-AUTH-017
     let(:runner) { user.runners.find_by!(runner_key: "claude") }
     let(:native) do
@@ -121,6 +133,30 @@ RSpec.describe Containers::StandaloneTextExecutor do
       executor = described_class.new(account:, runner:, timeout: 30)
       executor.execute([ "claude", "-p", "hello" ])
       expect(credential.reload.token).to eq("new-login")
+    ensure
+      executor&.close
+    end
+
+    it "aborts before harvesting when the execution lease expires" do
+      renewal_attempted = Queue.new
+      allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis)
+        .and_return(lost_lease_redis(renewal_attempted))
+      stub_const("#{Runners::ManagedCredentialLifecycle}::CLAUDE_LEASE_RENEW_INTERVAL_SECONDS", 0)
+      rotation_read = false
+      stub_text_exec do |_selected, command, _options|
+        if command == Runners::ManagedCredentialLifecycle.rotation_read_command("claude")
+          rotation_read = true
+        else
+          renewal_attempted.pop
+        end
+        [ [], [], 0 ]
+      end
+      executor = described_class.new(account:, runner:, timeout: 30)
+
+      expect { executor.execute([ "claude", "-p", "hello" ]) }
+        .to raise_error(Runners::ManagedCredentialLifecycle::CredentialLeaseLostError)
+      expect(rotation_read).to be(false)
+      expect(credential.reload.token).to eq(native)
     ensure
       executor&.close
     end

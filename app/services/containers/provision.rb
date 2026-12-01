@@ -2203,7 +2203,7 @@ module Containers
     def with_shared_claude_managed_auth_lease(credential, lockfile:, skipped_event:) # @spec SUBSCRIPTION-RUNNER-AUTH-017
       started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: "claude", credential:,
-        timeout: subscription_auth_lock_timeout) do
+        timeout: subscription_auth_lock_timeout) do |lease|
         record_subscription_lease_attempt!(runner_key: "claude", state: RunnerAuthAttempt::LEASE_ACQUIRED,
           started_at:, auth_source: :managed,
           materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
@@ -2215,6 +2215,7 @@ module Containers
           raise
         ensure
           begin
+            lease.ensure_owned!
             harvest_managed_subscription_credential!("claude")
           rescue StandardError => harvest_error
             raise harvest_error unless primary_error

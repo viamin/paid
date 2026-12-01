@@ -44,9 +44,11 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
         true
       end
 
-      def eval(_script, keys:, argv:)
+      def eval(script, keys:, argv:)
         key, token = keys.first, argv.first
         return 0 unless @claims[key] == token
+        return 1 if script == Runners::ManagedCredentialLifecycle::SharedManagedAuthLease::CHECK_SCRIPT
+        return 1 if script == Runners::ManagedCredentialLifecycle::SharedManagedAuthLease::RENEW_SCRIPT
 
         @claims.delete(key)
         1
@@ -152,6 +154,42 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
 
       expect(described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) { :released })
         .to eq(:released)
+    end
+
+    it "makes shared lease loss observable before rotation persistence" do
+      renewal_attempted = Queue.new
+      redis = instance_double(Redis, set: true)
+      allow(redis).to receive(:eval) do |script, **|
+        next 1 if script == described_class::SharedManagedAuthLease::RELEASE_SCRIPT
+        next 0 if script == described_class::SharedManagedAuthLease::CHECK_SCRIPT
+
+        renewal_attempted << true
+        0
+      end
+      allow(described_class).to receive(:managed_auth_redis).and_return(redis)
+      stub_const("#{described_class}::CLAUDE_LEASE_RENEW_INTERVAL_SECONDS", 0)
+
+      expect do
+        described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) do |lease|
+          renewal_attempted.pop
+          lease.ensure_owned!
+          raise "rotation persisted without ownership"
+        end
+      end.to raise_error(described_class::CredentialLeaseLostError)
+    end
+
+    it "leaves ownership verification to a transferred lease receiver" do
+      redis = instance_double(Redis, set: true, eval: 1)
+      allow(described_class).to receive(:managed_auth_redis).and_return(redis)
+
+      described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) do |lease|
+        lease.transfer!
+        lease.release!
+      end
+
+      expect(redis).not_to have_received(:eval).with(
+        described_class::SharedManagedAuthLease::CHECK_SCRIPT, anything
+      )
     end
   end
 
