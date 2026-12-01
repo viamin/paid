@@ -2225,11 +2225,12 @@ RSpec.describe Containers::Provision do
         service.provision
       end
 
-      it "does not copy settings.json into the container even when present on host" do
+      it "does not copy settings.json into the container even when present on host", :host_provenance_regression do
         File.write(File.join(claude_config_dir, "settings.json"), '{"model":"claude-sonnet-4-20250514"}')
 
         service.provision
 
+        expect(RunnerAuthMaterialization.find_by!(agent_run:, runner_key: "claude").auth_source).to eq("host_forwarded")
         exec_calls = []
         expect(mock_container).to have_received(:exec).at_least(:once) do |cmd, **_opts|
           exec_calls << cmd
@@ -6265,7 +6266,7 @@ RSpec.describe Containers::Provision do
         it "rejects native credential write status #{exit_status.inspect} without recording materialization success" do
         create(:runner_credential, account: project.account, created_by: project.created_by,
           runner_key: "claude", auth_kind: "oauth_token",
-          token: file_fixture("claude_credentials_expired.json").read)
+          token: file_fixture("claude_credentials_valid.json").read)
         backend = instance_double(Containers::Backends::Base)
         allow(backend).to receive(:exec_in_container).and_return([ [], [ "Permission denied" ], exit_status ])
         provisioner = described_class.new(agent_run: agent_run, backend: backend)
@@ -6276,15 +6277,14 @@ RSpec.describe Containers::Provision do
         end
       end
 
-      it "materializes expired but refreshable managed native credentials into the container" do
-        create(
-          :runner_credential,
-          account: project.account,
-          created_by: project.created_by,
-          runner_key: "claude",
-          auth_kind: "oauth_token",
-          token: file_fixture("claude_credentials_expired.json").read
-        )
+      it "renews an expired native credential before materializing it into the container" do
+        credential = create(:runner_credential, account: project.account, created_by: project.created_by,
+          runner_key: "claude", auth_kind: "oauth_token", expires_at: 1.hour.ago,
+          token: file_fixture("claude_credentials_expired.json").read)
+        allow(Runners::RefreshClaudeCredential).to receive(:call) do |credential:|
+          credential.update!(token: file_fixture("claude_credentials_valid.json").read, expires_at: 8.hours.from_now)
+          true
+        end
         allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
         allow(service).to receive(:claude_local_config_path).and_return(nil)
         allow(service).to receive(:write_container_file)
@@ -6292,12 +6292,13 @@ RSpec.describe Containers::Provision do
 
         service.send(:seed_claude_credentials!)
 
+        expect(Runners::RefreshClaudeCredential).to have_received(:call).with(credential: credential).once
         expect(service).not_to have_received(:refresh_claude_credentials_if_near_expiry!)
         expect(service).not_to have_received(:seed_host_credentials!)
         expect(service).not_to have_received(:seed_local_credentials!)
         expect(service).to have_received(:write_container_file).with(
           "/home/agent/.claude/.credentials.json",
-          include("expired-access-token")
+          include("valid-access-token")
         )
       end
 
@@ -6318,7 +6319,7 @@ RSpec.describe Containers::Provision do
           created_by: project.created_by,
           runner_key: "claude",
           auth_kind: "oauth_token",
-          token: file_fixture("claude_credentials_expired.json").read
+          token: file_fixture("claude_credentials_valid.json").read
         )
         allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
         allow(service).to receive(:claude_local_config_path).and_return(nil)

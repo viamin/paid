@@ -237,6 +237,8 @@
   claim. Maintenance and execution SHALL serialize refresh and harvest
   for the selected credential; lease contention SHALL fail closed. Native
   runtime rotations SHALL persist only to their original record and generation.
+  An unreadable stored record SHALL NOT prevent maintenance of healthy records;
+  its contents and failure message SHALL NOT be logged or overwritten.
   A run selecting another runner SHALL NOT block on renewal or lease contention
   for optional Claude material. A later explicit Claude execution SHALL obtain
   its own managed lease; existing host and environment-token bindings SHALL NOT
@@ -248,7 +250,8 @@
   `spec/services/containers/provision_spec.rb`,
   `spec/services/containers/standalone_text_executor_spec.rb`,
   `spec/requests/api/standalone_text_credentials_spec.rb`,
-  `spec/jobs/claude_credential_keep_warm_job_spec.rb`.
+  `spec/jobs/claude_credential_keep_warm_job_spec.rb`,
+  `spec/services/containers/provision_runner_auth_attempt_telemetry_2960_spec.rb`.
   *Code:* `Runners::RefreshClaudeCredential`, `Runners::ManagedCredentialLifecycle`,
   `Containers::Provision`, `Containers::ResolveHostForRun`,
   `Containers::StandaloneTextExecutor`, `Api::StandaloneTextCredentialsController`,

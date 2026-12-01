@@ -45,16 +45,25 @@ class ClaudeCredentialKeepWarmJob < ApplicationJob
         .distinct.pluck(:account_id)
     end
     account_ids.each do |account_id|
-      account = Account.find(account_id)
+      account = Account.find_by(id: account_id)
+      next unless account
+
       TenantContext.with(account) do
         account.runner_credentials.for_runner("claude")
           .where(auth_kind: "oauth_token", revoked_at: nil, long_lived: false).find_each do |credential|
-          outcome = Runners::ManagedCredentialLifecycle.refresh_if_near_expiry!(credential, runner_key: "claude")
-          Rails.logger.info(message: "claude_credential.keep_warm.managed", credential_id: credential.id,
-            account_id: account.id, outcome: outcome)
+          refresh_managed_credential(credential)
         end
       end
     end
+  end
+
+  def refresh_managed_credential(credential)
+    outcome = Runners::ManagedCredentialLifecycle.refresh_if_near_expiry!(credential, runner_key: "claude")
+    Rails.logger.info(message: "claude_credential.keep_warm.managed", credential_id: credential.id,
+      account_id: credential.account_id, outcome: outcome)
+  rescue ActiveRecord::Encryption::Errors::Decryption => error
+    Rails.logger.warn(message: "claude_credential.keep_warm.unreadable", credential_id: credential.id,
+      account_id: credential.account_id, error_class: error.class.name)
   end
 
   def claude_refresh_exchange_supported?

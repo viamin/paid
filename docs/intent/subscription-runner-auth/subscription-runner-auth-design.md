@@ -201,7 +201,9 @@ a reconnect or revoke wins over an older exchange. Failed exchanges retain the
 canonical state and never substitute host credentials or API keys.
 
 Keep-warm runs every five minutes against a ten-minute renewal window, for
-managed records and host-forwarded credentials. Native credentials are seeded into warm containers only after run claim.
+managed records and host-forwarded credentials. Unreadable records retain their
+stored state and do not prevent renewal of healthy records. Deleted accounts are
+skipped. Native credentials are seeded into warm containers only after run claim.
 Execution and native-file harvest share a per-credential lease;
 only the selected record and generation may receive a runtime rotation. A lease
 timeout fails closed. Long-lived tokens have no OAuth renewal operation.
