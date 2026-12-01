@@ -51,7 +51,7 @@ module ReviewThreads
       return false unless versions.is_a?(Hash) && versions.present?
 
       current = versions_for(threads, project: project)
-      current.present? && current.all? do |id, digest|
+      current.present? && current.keys.to_set == versions.keys.to_set && current.all? do |id, digest|
         ContentDigest.valid?(versions[id]) && versions[id] == digest
       end
     end
