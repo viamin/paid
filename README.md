@@ -116,13 +116,13 @@ git clone <repo-url> && cd paid
 cp .env.example .env
 
 # Start the full dev stack
-docker compose up --build
+bin/dev-compose up --build
 
 # On first boot, wait for the web service to finish `bin/setup`
 # before using the app. `bin/setup` already runs `bin/rails db:prepare`.
 ```
 
-> **Note**: By default, the checked-in `docker-compose.yml` starts `postgres`, `redis`, `temporal`, `temporal-admin-tools`, `temporal-ui`, `qdrant`, `web`, and `worker` when you run `docker compose up --build`. The compose file wires `DATABASE_URL`, `REDIS_URL`, Temporal, and Qdrant for the app so development-only dashboards such as `rails_performance` work out of the box. The `agent-test` service is profile-gated, so it only starts when its profile is explicitly enabled. Build `paid-agent:latest` with `./scripts/build-agent-image.sh`; that script extracts the Dockerfile build args from `Gemfile.lock` and `agent-harness`. `ANTHROPIC_API_KEY` is passed through today; if you want proxy-based OpenAI or Google auth in Compose, add `OPENAI_API_KEY` and/or `GOOGLE_API_KEY` to the `web` service, and to `worker` as well if you want worker-side flows to see them.
+> **Note**: `bin/dev-compose` wraps `docker compose -f docker-compose.yml` with an isolated Compose project name (default `paid-dev-compose`), so this stack's containers, build-image tags, and volumes stay distinct from the `paid`-named devcontainer (`.devcontainer/compose.yaml`) even if `COMPOSE_PROJECT_NAME` is set or the checkout directory is named `paid`. It refuses to run under that reserved project name. By default, the checked-in `docker-compose.yml` starts `postgres`, `redis`, `temporal`, `temporal-admin-tools`, `temporal-ui`, `qdrant`, `web`, and `worker` when you run `bin/dev-compose up --build`. The compose file wires `DATABASE_URL`, `REDIS_URL`, Temporal, and Qdrant for the app so development-only dashboards such as `rails_performance` work out of the box. The `agent-test` service is profile-gated, so it only starts when its profile is explicitly enabled. Build `paid-agent:latest` with `./scripts/build-agent-image.sh`; that script extracts the Dockerfile build args from `Gemfile.lock` and `agent-harness`. `ANTHROPIC_API_KEY` is passed through today; if you want proxy-based OpenAI or Google auth in Compose, add `OPENAI_API_KEY` and/or `GOOGLE_API_KEY` to the `web` service, and to `worker` as well if you want worker-side flows to see them.
 
 **Database role note**: Compose creates the Rails `paid` role separately from the PostgreSQL admin role so tenant row-level security cannot be bypassed by a superuser connection. If you have an older `postgres-data` volume where `paid` was the bootstrap superuser, recreate that volume before running this branch.
 
@@ -384,7 +384,7 @@ OpenCode and KiloCode direct-outbound API-key entries are the exception: Paid wr
 ### Temporal CLI Access
 
 ```bash
-docker compose exec temporal-admin-tools bash
+bin/dev-compose exec temporal-admin-tools bash
 temporal operator namespace list
 ```
 

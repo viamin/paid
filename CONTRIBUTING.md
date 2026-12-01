@@ -35,10 +35,16 @@ This is the easiest way to get the full stack running.
 ```bash
 git clone <repo-url> && cd paid
 cp .env.example .env
-docker compose up --build
+bin/dev-compose up --build
 ```
 
 On first boot, wait for the `web` service to finish `bin/setup` before using the app.
+
+`bin/dev-compose` wraps `docker compose -f docker-compose.yml` with an isolated
+Compose project name (default `paid-dev-compose`) and refuses to run under the
+operating devcontainer's reserved project name (`paid`), so this stack never
+builds, tags, recreates, or cleans up over the Dev Container option below —
+even when the checkout directory is named `paid`, as above.
 
 By default, the checked-in Compose stack starts:
 

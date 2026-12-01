@@ -1,0 +1,51 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "English"
+
+# Guarded entry point for the root docker-compose.yml dev/test stack.
+#
+# The devcontainer's own Compose project (.devcontainer/compose.yaml) is
+# Paid's operating environment: project name "paid", with an implicit
+# "paid-rails-app" build image for its rails-app service. docker-compose.yml
+# builds the same .devcontainer/Dockerfile for its own "web"/"worker"
+# services, so running it under that same project name -- via an ambient
+# COMPOSE_PROJECT_NAME, a stale .env, or a copy/pasted `-p paid` -- lets a
+# dev/test build/tag/recreate/cleanup action target the operating
+# devcontainer's project, containers, and volumes instead of its own.
+#
+# @spec CONTAINER-RUNTIME-072
+root = File.expand_path("..", __dir__)
+
+RESERVED_PROJECT_NAMES = %w[paid paid-rails-app].freeze
+DEFAULT_PROJECT_NAME = "paid-dev-compose"
+
+def cli_project_name(argv)
+  argv.each_with_index do |arg, index|
+    return argv[index + 1] if %w[-p --project-name].include?(arg)
+    return arg.split("=", 2).last if arg.start_with?("--project-name=")
+  end
+  nil
+end
+
+explicit_name = cli_project_name(ARGV)
+requested_name = explicit_name || ENV["COMPOSE_PROJECT_NAME"] || DEFAULT_PROJECT_NAME
+
+if RESERVED_PROJECT_NAMES.include?(requested_name)
+  warn "bin/dev-compose: refusing Compose project name #{requested_name.inspect} -- " \
+       "it matches Paid's operating devcontainer (.devcontainer/compose.yaml). " \
+       "Unset COMPOSE_PROJECT_NAME, drop -p/--project-name, or pick a different name."
+  exit 1
+end
+
+project_name_args = explicit_name ? [] : [ "--project-name", requested_name ]
+command = [
+  "docker", "compose",
+  *project_name_args,
+  "--project-directory", root,
+  "-f", File.join(root, "docker-compose.yml"),
+  *ARGV
+]
+
+success = system(*command)
+exit(success.nil? ? 127 : (success ? 0 : $CHILD_STATUS.exitstatus))
