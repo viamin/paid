@@ -236,7 +236,8 @@ RSpec.describe Activities::RunAgentActivity do
         timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS,
         provider_runtime: have_attributes(api_provider: "minimax", model: "minimax/MiniMax-M3")
       ).and_return(
-        { healthy: false, reason: "MiniMax Token Plan rate limit reached", error_category: :rate_limited, reset_at: reset_at }
+        { healthy: false, reason: "MiniMax Token Plan rate limit reached", error_category: :rate_limited, reset_at: reset_at,
+          diagnostics: { http_status: 429, retryable: true, retry_after_seconds: 30, code: "rate_limited", stage: "request" } }
       )
       harness_provider
     end
@@ -245,7 +246,11 @@ RSpec.describe Activities::RunAgentActivity do
   def expect_minimax_rate_limited_fallback(agent_run:, minimax_runner:, fallback:, reset_at:)
     expect(agent_run.reload.runners_attempted).to include(
       include("runner" => minimax_runner.routing_key, "error_type" => "rate_limited",
-        "diagnostics" => { "limit_kind" => "subscription_usage" })
+        "diagnostics" => {
+          "error_category" => "rate_limited", "http_status" => 429, "retryable" => true,
+          "retry_after_seconds" => 30, "code" => "rate_limited", "provider_stage" => "request",
+          "diagnostics_status" => "available", "limit_kind" => "subscription_usage"
+        })
     )
     expect(agent_run.runners_attempted).to include(include("success" => true, "runner" => fallback.runner_key))
     state = user.runner_states.find_by!(runner_name: minimax_runner.state_key)
@@ -4793,7 +4798,7 @@ expect(container_service).to receive(:execute).with(
         )
       end
 
-      # @spec RUNNER-FALLBACK-013
+      # @spec RUNNER-FALLBACK-013 RUNNER-FALLBACK-018
       it "uses the structured MiniMax Token Plan limit to mark the attempt and fall back" do
         api_key = create(:runner_api_key, user: user, api_service_type: "minimax")
         minimax_runner = create(:runner, :api_key, user: user, runner_key: "opencode",
