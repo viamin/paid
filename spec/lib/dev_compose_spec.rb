@@ -58,6 +58,20 @@ RSpec.describe "bin/dev-compose" do # rubocop:disable RSpec/DescribeClass
   end
 
   # @spec CONTAINER-RUNTIME-072
+  it "rejects an explicit attached -ppaid argument before calling docker" do
+    Dir.mktmpdir("dev-compose-spec") do |dir|
+      _docker_stub, calls_path = stub_docker(dir)
+      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}" }
+
+      _stdout, stderr, status = run_dev_compose(env, "-ppaid", "up", "--build")
+
+      expect(status.success?).to be(false)
+      expect(stderr).to include('refusing Compose project name "paid"')
+      expect(File.exist?(calls_path)).to be(false)
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-072
   [
     [ "--project-name", "paid-dev-compose", "--project-name", "paid" ],
     [ "-p", "paid-dev-compose", "-p", "paid" ],
