@@ -41,6 +41,31 @@ RSpec.describe ClaudeCredentialKeepWarmJob do
           .and_return(true)
       end
 
+      context "with managed account credentials" do # @spec SUBSCRIPTION-RUNNER-AUTH-017
+        it "renews each account in its own tenant context without selecting revoked or long-lived records" do
+          first_account = create(:account)
+          second_account = create(:account)
+          first = create(:runner_credential, account: first_account, runner_key: "claude", expires_at: 1.minute.ago)
+          second = create(:runner_credential, account: second_account, runner_key: "claude", expires_at: 1.minute.ago)
+          revoked = create(:runner_credential, account: first_account, runner_key: "claude", revoked_at: Time.current)
+          long_lived = create(:runner_credential, account: first_account, runner_key: "claude", long_lived: true)
+          seen = []
+          allow(Runners::ManagedCredentialLifecycle).to receive(:refresh_if_near_expiry!) do |credential, runner_key:|
+            expect(Current.account.id).to eq(credential.account_id)
+            expect(runner_key).to eq("claude")
+            seen << credential.id
+            :refreshed
+          end
+          allow(mock_provision).to receive(:keep_warm_claude_credentials!)
+            .and_return({ refreshed: false, reason: "no_subscription_auth" })
+
+          described_class.perform_now
+
+          expect(seen).to include(first.id, second.id)
+          expect(seen).not_to include(revoked.id, long_lived.id)
+        end
+      end
+
       context "when no subscription auth is present" do
         before do
           allow(mock_provision).to receive(:keep_warm_claude_credentials!)

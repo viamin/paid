@@ -5,26 +5,12 @@ require "digest"
 require "tmpdir"
 
 module Runners
-  # Shared refresh/lease/harvest lifecycle for managed (rotating) subscription
-  # RunnerCredentials (RDR-041 / #2962). Extracted from Containers::Provision so
-  # standalone text execution — Api::StandaloneTextCredentialsController and
-  # Containers::StandaloneTextExecutor — runs the same credential lifecycle as
-  # provisioned agent runs instead of a drifting copy:
-  #
-  # - A near-expiry credential is refreshed server-side under a per-credential
-  #   row lease (RunnerCredential#with_lock) before materialization.
-  # - A CLI rotation written to the native auth file inside a container is
-  #   harvested back into the canonical RunnerCredential after the run, under
-  #   the same per-credential lockfile lease the provisioner uses, so runs
-  #   sharing one credential serialize against each other.
-  #
-  # Size note: the three rotating runners' lifecycles are deliberately
-  # co-located in one service because their storage formats differ while the
-  # refresh/lease/harvest protocol is shared; splitting them would multiply the
-  # call sites this extraction exists to unify.
+  # Canonical refresh, execution leases and native rotation harvest for managed
+  # subscription credentials. Claude exchanges use an isolated process and a
+  # generation-checked write; existing provider adapters retain their contracts.
   # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006 LLM-ROUTING-005
   class ManagedCredentialLifecycle
-    ROTATING_RUNNER_KEYS = %w[codex opencode omp].freeze
+    ROTATING_RUNNER_KEYS = %w[codex opencode omp claude].freeze
     REFRESH_WINDOW_SECONDS = 600
     DEFAULT_LOCK_TIMEOUT_SECONDS = 30
     # The harness reads CLAUDE_CONFIG_DIR from process-global ENV and does not
@@ -33,10 +19,12 @@ module Runners
     LOCKFILE_BASE_PATHS = {
       "codex" => "/tmp/codex-managed-auth",
       "opencode" => "/tmp/opencode-managed-auth",
-      "omp" => "/tmp/omp-managed-auth"
+      "omp" => "/tmp/omp-managed-auth",
+      "claude" => "/tmp/claude-managed-auth"
     }.freeze
 
     class Error < StandardError; end
+    class CredentialBusyError < Error; end
 
     # Raised when a refresh exchange returns a payload that is not usable
     # native auth state; the canonical credential is left untouched.
@@ -135,17 +123,29 @@ module Runners
         expiry <= REFRESH_WINDOW_SECONDS.seconds.from_now
       end
 
-      # Refreshes the canonical credential under a per-credential row lease when
-      # its access token is near expiry. With +provision:+ true (materialization
-      # follows immediately) the post-lock re-check is bypassed so the
-      # materialized auth reflects the token current at window entry, matching
-      # Containers::Provision#refresh_codex_managed_credential_with_lease!.
-      # Exchange failures are non-fatal and reported as :refresh_failed; the
-      # caller proceeds with the existing token, as the provisioner does.
-      def refresh_if_near_expiry!(credential, runner_key:, provision: false)
+      # Claude refresh shares the execution lease and performs provider I/O
+      # before its canonical write lock. Callers already owning that lease must
+      # pass lease_held to avoid trying to reacquire it through another descriptor.
+      def refresh_if_near_expiry!(credential, runner_key:, provision: false, lease_held: false, timeout: nil)
         return :no_credential unless credential
         return :not_rotating unless rotating?(runner_key)
         return :not_needed unless near_expiry?(credential, runner_key: runner_key)
+
+        if runner_key.to_s == "claude"
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout.to_f if timeout
+          refresh = -> do
+            credential.reload
+            return :not_needed unless near_expiry?(credential, runner_key:)
+
+            options = { credential: }
+            options[:timeout] = [ deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0 ].max if deadline
+            RefreshClaudeCredential.call(**options) ? :refreshed : :refresh_failed
+          end
+          return refresh.call if lease_held
+
+          lock_timeout = deadline ? [ deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), DEFAULT_LOCK_TIMEOUT_SECONDS ].min.clamp(0, DEFAULT_LOCK_TIMEOUT_SECONDS) : DEFAULT_LOCK_TIMEOUT_SECONDS
+          return with_managed_auth_lease(runner_key:, credential:, timeout: lock_timeout) { refresh.call }
+        end
 
         credential.with_lock do
           if provision || near_expiry?(credential.reload, runner_key: runner_key)
@@ -155,7 +155,7 @@ module Runners
           end
         end
       rescue AgentHarness::AuthenticationError, AgentHarness::Error, Error, ArgumentError,
-             JSON::ParserError, SystemCallError => e
+             JSON::ParserError, SystemCallError, ActiveRecord::StatementInvalid, RefreshClaudeCredential::Error => e
         Rails.logger.warn(message: "runners.managed_credential_lifecycle.refresh_failed",
           runner_key: runner_key, credential_id: credential&.id, error_class: e.class.name)
         :refresh_failed
@@ -166,6 +166,9 @@ module Runners
       # harness errors) on failure; callers that need a non-raising outcome use
       # refresh_if_near_expiry! instead.
       def exchange_refresh_token!(credential, runner_key:)
+        if runner_key.to_s == "claude"
+          return with_managed_auth_lease(runner_key:, credential:) { RefreshClaudeCredential.call(credential:) }
+        end
         if runner_key.to_s == "codex"
           return RefreshCodexCredential.call(credential: credential) do |native|
             apply_codex_refresh_result!(credential, native)
@@ -189,13 +192,15 @@ module Runners
       # Reads the CLI's native auth state from a container and persists any
       # rotation back into the canonical credential. Never raises for
       # per-rotation failures; the outcome is reported through the result.
-      def harvest(credential:, runner_key:, backend:, container:)
+      def harvest(credential:, runner_key:, backend:, container:, expected_updated_at: nil)
         return Result.new(supported: false, performed: false, reason: "unsupported") unless rotating?(runner_key) && credential
 
         stdout, _stderr, status = backend.exec_in_container(container, rotation_read_command(runner_key), user: "agent")
         return Result.new(supported: true, performed: false, reason: "harvest_failed") unless status.to_i.zero?
 
-        persist_rotation!(credential, runner_key: runner_key, raw: Array(stdout).join)
+        options = { runner_key: runner_key, raw: Array(stdout).join }
+        options[:expected_updated_at] = expected_updated_at if runner_key.to_s == "claude"
+        persist_rotation!(credential, **options)
       rescue Docker::Error::DockerError, SystemCallError => e
         Rails.logger.warn(message: "runners.managed_credential_lifecycle.harvest_failed",
           runner_key: runner_key, credential_id: credential&.id, error_class: e.class.name)
@@ -207,6 +212,7 @@ module Runners
         when "codex" then [ "sh", "-lc", "base64 -w0 /home/agent/.codex/auth.json" ]
         when "opencode" then [ "sh", "-lc", "base64 -w0 /home/agent/.local/share/opencode/auth.json" ]
         when "omp" then [ "python3", "-c", OMP_ROTATION_READ_SCRIPT ]
+        when "claude" then [ "python3", "-c", CLAUDE_ROTATION_READ_SCRIPT ]
         else
           raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
         end
@@ -215,16 +221,31 @@ module Runners
       # Processes raw harvest exec output and persists a valid rotation.
       # Returns the provider Result contract (reasons match the provisioner's
       # telemetry codes) instead of raising for known bad rotations.
-      def persist_rotation!(credential, runner_key:, raw:, timeout: nil) # @spec LLM-ROUTING-005 LLM-ROUTING-013
+      def persist_rotation!(credential, runner_key:, raw:, timeout: nil, expected_updated_at: nil) # @spec LLM-ROUTING-005 LLM-ROUTING-013
         with_persistence_timeout(credential, timeout) do
-          case runner_key.to_s
-          when "codex" then persist_codex_rotation!(credential, raw)
-          when "opencode" then persist_opencode_rotation!(credential, raw)
-          when "omp" then persist_omp_rotation!(credential, raw)
+          if runner_key.to_s == "claude"
+            next rejection_result("materialization_stale") unless credential.persisted?
+
+            credential.with_lock do
+              if credential.runner_key != "claude" || credential.auth_kind != "oauth_token" ||
+                  credential.revoked? || !expected_updated_at || credential.updated_at != expected_updated_at
+                rejection_result("materialization_stale")
+              else
+                persist_claude_rotation!(credential, raw)
+              end
+            end
           else
-            raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
+            case runner_key.to_s
+            when "codex" then persist_codex_rotation!(credential, raw)
+            when "opencode" then persist_opencode_rotation!(credential, raw)
+            when "omp" then persist_omp_rotation!(credential, raw)
+            else
+              raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
+            end
           end
         end
+      rescue ActiveRecord::RecordNotFound
+        rejection_result("materialization_stale")
       rescue ArgumentError, JSON::ParserError => e
         Rails.logger.warn(message: "runners.managed_credential_lifecycle.rotation_rejected",
           runner_key: runner_key, credential_id: credential&.id, error_class: e.class.name)
@@ -244,16 +265,17 @@ module Runners
         "#{base_path}-#{digest}.lock"
       end
 
-      # Holds the per-credential lockfile lease around one container exec so
-      # concurrent runs sharing the credential cannot interleave rotations. On
-      # lock timeout the block proceeds unlocked (matching
-      # Containers::Provision#with_subscription_managed_auth_lock) and the
-      # outcome is surfaced as a warning.
+      # Claude fails closed on contention; other providers retain their existing
+      # timeout policy. A transferred lease belongs to its recovery thread.
       def with_managed_auth_lease(runner_key:, credential:, timeout: DEFAULT_LOCK_TIMEOUT_SECONDS)
         lockfile = managed_auth_lockfile_path(runner_key: runner_key, credential: credential)
         file = File.open(lockfile, File::WRONLY | File::CREAT, 0o600)
         acquired = acquire_lock_with_timeout(file, timeout)
         unless acquired
+          if runner_key.to_s == "claude"
+            file.close
+            raise CredentialBusyError, "Managed Claude credential is busy"
+          end
           Rails.logger.warn(message: "runners.managed_credential_lifecycle.lease_timeout",
             runner_key: runner_key, credential_id: credential&.id, lock_timeout_seconds: timeout)
         end
@@ -282,7 +304,7 @@ module Runners
         return nil if token.blank?
 
         case runner_key.to_s
-        when "omp" then ClaudeCredentials::Secret.parse(token)
+        when "omp", "claude" then ClaudeCredentials::Secret.parse(token)
         when "codex", "opencode" then CodexCredentials::Secret.parse(token)
         end
       end
@@ -429,6 +451,21 @@ module Runners
           expires_at: parsed.expires_at || credential.expires_at, storage_format: "codex_auth_json")
       end
 
+      def persist_claude_rotation!(credential, raw_stdout)
+        return rejection_result("no_rotated_credential") if raw_stdout.to_s.blank?
+
+        raw = Base64.strict_decode64(raw_stdout.to_s)
+        parsed = ClaudeCredentials::Secret.parse(raw)
+        unless parsed.native_credentials_json? && parsed.oauth_token.is_a?(String) && parsed.oauth_token.present? &&
+            parsed.refresh_token.is_a?(String) && parsed.refreshable? && parsed.expires_at && parsed.expires_at > Time.current
+          return rejection_result("malformed_rotated_credential")
+        end
+        return rejection_result("no_rotated_credential") if raw == credential.token.to_s
+
+        update_credential_from_rotation!(credential, token: raw,
+          expires_at: parsed.expires_at, storage_format: "claude_credentials_json")
+      end
+
       def persist_omp_rotation!(credential, raw_stdout)
         payload = raw_stdout.to_s.strip
         return Result.new(supported: true, performed: false, reason: "no_rotated_credential") if payload.blank?
@@ -499,6 +536,16 @@ module Runners
         end
       end
     end
+
+    CLAUDE_ROTATION_READ_SCRIPT = <<~'PYTHON'.freeze
+      import base64, sys
+      with open("/home/agent/.claude/.credentials.json", "rb") as auth:
+          data = auth.read(1048577)
+      if len(data) > 1048576:
+          sys.exit(1)
+      sys.stdout.write(base64.b64encode(data).decode("ascii"))
+    PYTHON
+    private_constant :CLAUDE_ROTATION_READ_SCRIPT
 
     OMP_ROTATION_READ_SCRIPT = <<~'PYTHON'.freeze
       import sqlite3

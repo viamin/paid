@@ -25,7 +25,12 @@ module Api
     end
 
     def render_subscription # @spec LLM-ROUTING-005 LLM-ROUTING-011 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006
-      credential = Runners::ManagedCredentialLifecycle.credential_for(account:, runner_key: runner.runner_key)
+      credential = if runner.runner_key == "claude" && identity[:credential_id]
+        account.runner_credentials.for_runner("claude").where(auth_kind: "oauth_token", revoked_at: nil)
+          .find_by(id: identity[:credential_id])
+      else
+        Runners::ManagedCredentialLifecycle.credential_for(account:, runner_key: runner.runner_key)
+      end
       return render json: { error: "Managed subscription credential is unavailable" }, status: :service_unavailable unless credential
 
       return render_unready_subscription unless refresh_managed_credential!(credential)
@@ -39,6 +44,9 @@ module Api
 
     def refresh_managed_credential!(credential)
       readiness = Runners::ManagedCredentialLifecycle.readiness(credential, runner_key: runner.runner_key)
+      if runner.runner_key == "claude" && identity[:credential_id]
+        return readiness == :fresh && credential.updated_at.iso8601(6) == identity[:credential_generation]
+      end
       return true if readiness == :fresh
       return false unless readiness == :refreshable
 
@@ -49,7 +57,9 @@ module Api
     end
 
     def render_unready_subscription
-      render json: { error: "Managed subscription credential requires reconnecting" }, status: :service_unavailable
+      message = runner.runner_key == "claude" ? "Managed Claude credential renewal is unavailable" :
+        "Managed subscription credential requires reconnecting"
+      render json: { error: message }, status: :service_unavailable
     end
 
     def with_tenant_context
