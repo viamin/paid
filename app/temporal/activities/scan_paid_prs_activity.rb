@@ -698,7 +698,43 @@ module Activities
         end
       end
 
-      merge_retry_trigger(result, retry_trigger, issue)
+      result = merge_retry_trigger(result, retry_trigger, issue)
+      defer_unchanged_review_feedback(project, client, issue, pr_data, result)
+    end
+
+    # @spec FOCUSED-RUN-014
+    def defer_unchanged_review_feedback(project, client, issue, pr_data, result)
+      return result unless result.is_a?(Hash)
+
+      triggers = Array(result[:triggers])
+      thread_types = %w[review_threads review_bot_threads]
+      paired_types = thread_types + %w[review_bot_comments review_bot_review_pending]
+      return result unless triggers.any? { |trigger| thread_types.include?(trigger[:type]) }
+      return result if triggers.any? { |trigger| trigger[:active_run] || !paired_types.include?(trigger[:type]) }
+
+      run = pr_run_history_scope(project, issue).where(goal: "create_pr", status: "no_output", error_message: "no_changes", focus: %w[review_feedback general label_action])
+        .where("external_metadata -> ? IS NOT NULL", ReviewThreads::FollowupAssessment::KEY)
+        .order(completed_at: :desc, id: :desc).first
+      return result unless run
+
+      state = run.external_metadata[ReviewThreads::FollowupAssessment::KEY]
+      head_sha = pr_head_sha(pr_data)
+      return result unless state.is_a?(Hash) && state["head_sha"] == head_sha
+
+      threads = client.review_threads(project.full_name, issue.github_number).reject { |thread| thread[:is_resolved] }
+      return result unless ReviewThreads::FollowupAssessment.blocks?(state, head_sha: head_sha, threads: threads, project: project)
+
+      independent = ci_failure_triggers_with_retry(fetch_check_runs(client, project, pr_data) || [],
+        client: client, project: project, issue: issue)
+      independent.concat(check_merge_conflicts(project, issue, pr_data))
+      independent.concat(check_conversation_comments(client, project, issue, last_completed_run(project, issue)))
+      independent.concat(check_actionable_labels(project, issue))
+      return result.merge(triggers: independent, focus: focus_for(project, independent)) if independent.any?
+
+      logger.info(message: "pr_scanner.review_reconciliation_blocked", agent_run_id: run.id,
+        issue_id: issue.id, head_sha: head_sha, reason: state["reason"],
+        release_condition: state["release_condition"])
+      :skipped
     end
 
     def merge_retry_trigger(result, retry_trigger, issue)
