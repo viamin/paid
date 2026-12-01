@@ -28,26 +28,26 @@ module AgentRuns
     end
 
     def refresh_project(project, runs)
-      dependents = IssueDependency.joins(:issue).where(issue_id: project.issues.select(:id)).where.not(depends_on_issue_id: nil)
+      prerequisites = IssueDependency.joins(:issue).where(issue_id: project.issues.select(:id)).where.not(depends_on_issue_id: nil)
         .excluding_parent_references
-        .pluck(:issue_id, :depends_on_issue_id).group_by(&:last).transform_values { |edges| edges.map(&:first) }
+        .pluck(:issue_id, :depends_on_issue_id).group_by(&:first).transform_values { |edges| edges.map(&:last) }
       delivery_issue_ids = project.issues.where(is_pull_request: true, github_state: "open")
         .where.not(parent_issue_id: nil).pluck(:parent_issue_id).to_set
+      delivery_ancestor_issue_ids = ancestors_of_delivery_issues(prerequisites, delivery_issue_ids)
 
-      runs.each { |run| update_marker(run, unblocks_active_delivery?(run.issue_id, dependents, delivery_issue_ids)) }
+      runs.each { |run| update_marker(run, delivery_ancestor_issue_ids.include?(run.issue_id)) }
     end
 
-    def unblocks_active_delivery?(issue_id, dependents, delivery_issue_ids)
-      frontier = [ issue_id ]
-      visited = Set.new
+    def ancestors_of_delivery_issues(prerequisites, delivery_issue_ids)
+      frontier = delivery_issue_ids.flat_map { |issue_id| prerequisites.fetch(issue_id, []) }
+      ancestors = Set.new
       until frontier.empty?
-        current = frontier.shift
-        next unless visited.add?(current)
-        return true if delivery_issue_ids.include?(current) && current != issue_id
+        current = frontier.pop
+        next unless ancestors.add?(current)
 
-        frontier.concat(dependents.fetch(current, []))
+        frontier.concat(prerequisites.fetch(current, []))
       end
-      false
+      ancestors
     end
 
     def update_marker(run, active)

@@ -61,4 +61,23 @@ RSpec.describe AgentRuns::RefreshDependencyBottleneckPriority do # @spec QUEUE-T
 
     expect(parent_run.reload.dependency_bottleneck_priority_requested_at).to be_nil
   end
+
+  it "promotes every queued prerequisite in a shared delivery graph" do
+    project = create(:project)
+    first_prerequisite = create(:issue, project:)
+    second_prerequisite = create(:issue, project:)
+    shared_dependent = create(:issue, project:)
+    delivery_issue = create(:issue, project:)
+    IssueDependency.create!(issue: shared_dependent, depends_on_issue: first_prerequisite)
+    IssueDependency.create!(issue: shared_dependent, depends_on_issue: second_prerequisite)
+    IssueDependency.create!(issue: delivery_issue, depends_on_issue: shared_dependent)
+    create(:issue, project:, is_pull_request: true, github_state: "open", parent_issue: delivery_issue)
+    runs = [ first_prerequisite, second_prerequisite, shared_dependent ].map do |issue|
+      create(:agent_run, :queued, :automatic, project:, issue:, goal: "create_pr", auto_pick: true)
+    end
+
+    described_class.call
+
+    expect(runs.map { |run| run.reload.dependency_bottleneck_priority_requested_at }).to all(be_present)
+  end
 end
