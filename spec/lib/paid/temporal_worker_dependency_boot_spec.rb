@@ -13,7 +13,7 @@ RSpec.describe "Temporal worker dependency boot" do # rubocop:disable RSpec/Desc
   it "activates the locked dependencies before readiness helpers load JSON" do
     source = <<~RUBY
       worker = #{worker.inspect}
-      prefix = File.read(worker).split("\nrequire_relative \\\"../config/environment\\\"", 2).first
+      prefix = File.read(worker, encoding: "UTF-8").split("\nrequire_relative \\\"../config/environment\\\"", 2).first
       eval(prefix, TOPLEVEL_BINDING, worker)
       require "bundler/setup"
       puts JSON::VERSION
