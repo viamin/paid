@@ -1236,8 +1236,8 @@ and is unchanged by this fix.
 **This PR (implemented).** `bin/dev-compose` wraps
 `docker compose -f docker-compose.yml` for the dev/test stack. It resolves
 the Compose project name from, in order, the last explicit
-`-p`, attached `-pNAME`, or `--project-name` CLI argument (matching Docker
-Compose),
+`-p`, attached `-pNAME`, or `--project-name` option in Docker Compose's
+global-option prefix (matching Docker Compose),
 `COMPOSE_PROJECT_NAME`, or the default `paid-dev-compose`. Before
 building the `docker compose` invocation, it rejects a resolved name matching
 the operating devcontainer's project (`paid`) or implicit build image

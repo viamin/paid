@@ -123,6 +123,24 @@ RSpec.describe "bin/dev-compose" do # rubocop:disable RSpec/DescribeClass
   end
 
   # @spec CONTAINER-RUNTIME-072
+  it "keeps the isolated default when an exec command argument uses -p" do
+    Dir.mktmpdir("dev-compose-spec") do |dir|
+      _docker_stub, calls_path = stub_docker(dir)
+      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}" }
+
+      _stdout, stderr, status = run_dev_compose(env, "exec", "web", "git", "-p", "diff")
+
+      expect(status.success?).to be(true), -> { "stderr: #{stderr}" }
+      calls = File.readlines(calls_path).map { |line| JSON.parse(line) }
+      expect(calls.first).to eq(
+        %w[compose --project-name paid-dev-compose --project-directory] + [ root ] +
+          %w[-f] + [ File.join(root, "docker-compose.yml") ] +
+          %w[exec web git -p diff]
+      )
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-072
   it "honors an explicit non-reserved project name without duplicating the flag" do
     Dir.mktmpdir("dev-compose-spec") do |dir|
       _docker_stub, calls_path = stub_docker(dir)

@@ -19,14 +19,35 @@ root = File.expand_path("..", __dir__)
 
 RESERVED_PROJECT_NAMES = %w[paid paid-rails-app].freeze
 DEFAULT_PROJECT_NAME = "paid-dev-compose"
+GLOBAL_OPTIONS_WITH_VALUE = %w[
+  -f --file --ansi --env-file --parallel --profile --progress --project-directory
+].freeze
+GLOBAL_OPTIONS = %w[--all-resources --compatibility --dry-run].freeze
 
 def cli_project_name(argv)
   project_name = nil
+  index = 0
 
-  argv.each_with_index do |arg, index|
-    project_name = argv[index + 1] if %w[-p --project-name].include?(arg)
-    project_name = arg.split("=", 2).last if arg.start_with?("--project-name=")
-    project_name = arg.delete_prefix("-p").delete_prefix("=") if arg.start_with?("-p") && arg != "-p"
+  while (arg = argv[index])
+    case arg
+    when "-p", "--project-name"
+      project_name = argv[index + 1]
+      index += 2
+    when /\A--project-name=/
+      project_name = arg.split("=", 2).last
+      index += 1
+    when /\A-p=?./
+      project_name = arg.delete_prefix("-p").delete_prefix("=")
+      index += 1
+    when *GLOBAL_OPTIONS_WITH_VALUE
+      index += 2
+    when /\A(?:--file|--ansi|--env-file|--parallel|--profile|--progress|--project-directory)=/, /\A-f./
+      index += 1
+    when *GLOBAL_OPTIONS
+      index += 1
+    else
+      break
+    end
   end
 
   project_name
