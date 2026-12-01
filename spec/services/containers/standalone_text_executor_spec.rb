@@ -55,6 +55,72 @@ RSpec.describe Containers::StandaloneTextExecutor do
     -> { captured_inputs.last }
   end
 
+  context "with managed Claude native credentials" do # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    let(:runner) { user.runners.find_by!(runner_key: "claude") }
+    let(:native) do
+      JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",
+        "expiresAt" => 8.hours.from_now.iso8601 })
+    end
+    let!(:credential) { create(:runner_credential, account:, runner:, token: native, expires_at: 8.hours.from_now) }
+    let(:rotated) do
+      JSON.generate("claudeAiOauth" => { "accessToken" => "new-access", "refreshToken" => "new-refresh",
+        "expiresAt" => 9.hours.from_now.iso8601 })
+    end
+
+    it "harvests before releasing the execution lease and pins proxy materialization" do
+      allow(Containers::StandaloneTextCredential).to receive(:issue).and_call_original
+      stub_text_exec do |_selected, command, _options|
+        if command == Runners::ManagedCredentialLifecycle.rotation_read_command("claude")
+          [ [ Base64.strict_encode64(rotated) ], [], 0 ]
+        else
+          [ [], [], 0 ]
+        end
+      end
+      executor = described_class.new(account:, runner:, timeout: 30)
+      executor.execute([ "claude", "-p", "hello" ])
+      expect(Containers::StandaloneTextCredential).to have_received(:issue).with(hash_including(credential:))
+      expect(credential.reload.token).to eq(rotated)
+      executor.close
+    ensure
+      executor&.close
+    end
+
+    it "passes only the remaining request budget to native renewal" do
+      credential.update!(expires_at: 1.minute.ago)
+      allow(Runners::ManagedCredentialLifecycle).to receive(:refresh_if_near_expiry!) do |selected, **options|
+        expect(options.fetch(:timeout)).to be_between(0, 5)
+        selected.update!(expires_at: 8.hours.from_now)
+        :refreshed
+      end
+      stub_text_exec { [ [], [], 0 ] }
+      executor = described_class.new(account:, runner:, timeout: 10,
+        deadline: Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10)
+
+      executor.execute([ "claude", "-p", "hello" ])
+
+      expect(Runners::ManagedCredentialLifecycle).to have_received(:refresh_if_near_expiry!)
+        .with(credential, hash_including(runner_key: "claude", lease_held: true, timeout: be_between(0, 5)))
+    ensure
+      executor&.close
+    end
+
+    it "preserves a reconnect that arrives during execution" do
+      stub_text_exec do |_selected, command, _options|
+        if command == Runners::ManagedCredentialLifecycle.rotation_read_command("claude")
+          [ [ Base64.strict_encode64(rotated) ], [], 0 ]
+        else
+          credential.update!(token: "new-login")
+          [ [], [], 0 ]
+        end
+      end
+      executor = described_class.new(account:, runner:, timeout: 30)
+      executor.execute([ "claude", "-p", "hello" ])
+      expect(credential.reload.token).to eq("new-login")
+    ensure
+      executor&.close
+    end
+  end
+
   # @spec LLM-ROUTING-003 LLM-ROUTING-005
   it "uses a proxy identity to materialize subscription credentials inside the container" do
     payload = captured_payload

@@ -45,6 +45,7 @@ module Containers
     SUBSCRIPTION_EXEC_VERB_MATCHERS = SUBSCRIPTION_EXEC_VERBS.transform_values do |verb|
       /\b#{Regexp.escape(verb)}\b/
     end.merge(
+      "claude" => /\A\S+/,
       "omp" => /\A(?!auth-broker\b)\S+/
     ).freeze
     SUBSCRIPTION_SHELL_COMMAND_BOUNDARY = /(?:^|(?:;|&&|\|\||\||\n)\s*|\bthen\s+|\bdo\s+)/
@@ -377,7 +378,7 @@ module Containers
       seed_codex_credentials! if agent_run
       seed_gemini_credentials!
       seed_copilot_credentials!
-      seed_claude_credentials!
+      seed_claude_credentials! if agent_run
       seed_omp_credentials! if agent_run
       seed_opencode_credentials! if agent_run
       seed_preview_tunnel_config!
@@ -1254,6 +1255,7 @@ module Containers
     # actual container lifecycle to the claiming run.
     # @spec SUBSCRIPTION-RUNNER-AUTH-009
     def materialize_claimed_runner_credentials!
+      seed_claude_credentials!
       seed_codex_credentials!
       seed_omp_credentials!
       seed_opencode_credentials!
@@ -1753,6 +1755,8 @@ module Containers
         )
       end
 
+      record_unmanaged_materialization!("claude", auth_source: :host_forwarded) if seeded
+
       # Only tag the row as materialized when the seeding path actually wrote
       # the credential; otherwise the local-copy branch silently no-ops and a
       # host_forwarded row would lie about its outcome.
@@ -2025,15 +2029,32 @@ module Containers
     def with_codex_auth_lock(command)
       runner_key = subscription_exec_runner_key(command)
       provenance = materialization_provenance_for(runner_key) if runner_key
-      return yield unless provenance
+      credential = provenance.runner_credential if provenance&.auth_source == RunnerAuthAttempt::AUTH_SOURCE_MANAGED
+      if runner_key == "claude"
+        if provenance&.auth_source == RunnerAuthAttempt::AUTH_SOURCE_MANAGED && !credential
+          raise ProvisionError, "Managed Claude credential is unavailable"
+        end
+        if !provenance && agent_run&.persisted? && subscription_auth_allowed_for?("claude")
+          env = Array(container.info.dig("Config", "Env"))
+          unless env.any? { |entry| entry.to_s.start_with?("CLAUDE_CODE_OAUTH_TOKEN=") }
+            candidate = managed_rotating_runner_credential_for("claude") ||
+              managed_subscription_credential_scope_for("claude")&.order(created_at: :desc, id: :desc)&.first
+            credential = candidate if candidate && ClaudeCredentials::Secret.parse(candidate.token.to_s).native_credentials_json?
+          end
+        end
+      end
+      return yield unless provenance || credential
 
-      if provenance.auth_source == RunnerAuthAttempt::AUTH_SOURCE_MANAGED && provenance.runner_credential
+      if credential
         with_subscription_managed_auth_lock(
           runner_key: runner_key,
-          runner_credential: provenance.runner_credential,
-          lockfile: managed_auth_lockfile_path(runner_key, provenance.runner_credential),
+          runner_credential: credential,
+          lockfile: managed_auth_lockfile_path(runner_key, credential),
           skipped_event: "container.#{runner_key}_managed_harvest_skipped_without_lock"
-        ) { yield }
+        ) do
+          materialize_claude_under_lease!(credential) if runner_key == "claude"
+          yield
+        end
       elsif runner_key == "codex" && provenance.auth_source == RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
         with_codex_host_auth_lock { yield }
       else
@@ -3576,12 +3597,13 @@ module Containers
         # credential_state `:expired`/`:revoked`, letting the eligibility
         # service return `credential_expired` instead of silently falling back
         # to `host_forwarded` (or `managed_auth_missing`).
-        credential = managed_subscription_credential_for(runner_key, require_active: false)
+        credential = runner_key == "claude" ? claude_managed_runner_credential :
+          managed_subscription_credential_for(runner_key, require_active: false)
         auth_source = if credential && managed_subscription_materializable_for?(runner_key, credential: credential)
           Runners::SubscriptionAuthEligibility::AuthSource.new(
             runner_key: runner_key,
             auth_mode: :managed,
-            credential_state: credential.expired? ? :expired : credential.revoked? ? :revoked : :active
+            credential_state: managed_eligibility_state(runner_key, credential)
           )
         else
           Runners::SubscriptionAuthEligibility::AuthSource.new(
@@ -3627,8 +3649,17 @@ module Containers
     def managed_remote_safe_for?(runner_key)
       return false unless Runners::SubscriptionAuthMaterializers.remote_safe?(runner_key)
 
-      credential = managed_subscription_credential_for(runner_key)
-      credential&.active? && managed_subscription_materializable_for?(runner_key, credential: credential)
+      credential = runner_key == "claude" ? claude_managed_runner_credential : managed_subscription_credential_for(runner_key)
+      credential && managed_eligibility_state(runner_key, credential) == :active &&
+        managed_subscription_materializable_for?(runner_key, credential:)
+    end
+
+    def managed_eligibility_state(runner_key, credential)
+      if runner_key == "claude"
+        state = Runners::ManagedCredentialLifecycle.readiness(credential, runner_key:)
+        return %i[fresh refreshable].include?(state) ? :active : :expired
+      end
+      credential.expired? ? :expired : credential.revoked? ? :revoked : :active
     end
 
     # @param require_active [Boolean] When true (default), only returns active
@@ -3778,8 +3809,12 @@ module Containers
     def claude_managed_runner_credential
       return @claude_managed_runner_credential if defined?(@claude_managed_runner_credential)
 
-      @claude_managed_runner_credential = managed_subscription_credential_scope_for("claude")&.active
-        &.order(created_at: :desc, id: :desc)&.first
+      candidate = managed_rotating_runner_credential_for("claude")
+      @claude_managed_runner_credential = if optional_claude_auth?
+        candidate if candidate && Runners::ManagedCredentialLifecycle.readiness(candidate, runner_key: "claude") == :fresh
+      else
+        candidate || managed_subscription_credential_scope_for("claude")&.order(created_at: :desc, id: :desc)&.first
+      end
     end
 
     def claude_managed_secret
@@ -3799,9 +3834,63 @@ module Containers
         end
     end
 
+    def optional_claude_auth?
+      selected = agent_run&.runner
+      selected && (!selected.subscription? || selected.runner_key != "claude")
+    end
+
     def materialize_managed_claude_credentials!
+      credential = claude_managed_runner_credential
+      return false unless credential
+
+      optional = optional_claude_auth?
+      if optional && Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "claude") != :fresh
+        return true
+      end
+
+      timeout = optional ? 0 : Runners::ManagedCredentialLifecycle::DEFAULT_LOCK_TIMEOUT_SECONDS
+      Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: "claude", credential:, timeout:) do
+        materialize_claude_under_lease!(credential, refresh: !optional)
+      end
+    rescue Runners::ManagedCredentialLifecycle::CredentialBusyError
+      return true if optional
+
+      raise ManagedCredentialBusyError, "Could not acquire managed Claude credential lease"
+    end
+
+    def materialize_claude_under_lease!(credential, refresh: true)
+      started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      outcome = if refresh
+        Runners::ManagedCredentialLifecycle.refresh_if_near_expiry!(credential, runner_key: "claude", lease_held: true)
+      else
+        :not_needed
+      end
+      if %i[refreshed refresh_failed].include?(outcome)
+        record_auth_attempt!(runner_key: "claude", attempt_stage: RunnerAuthAttempt::STAGE_REFRESH,
+          auth_source: :managed, materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+          runner_credential: credential, refresh_state: outcome.to_s, result: outcome.to_s,
+          failure_reason: outcome == :refresh_failed ? "exchange_refresh_token_failed" : nil,
+          duration_ms: ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round,
+          metadata: { source: "managed" })
+      end
+      readiness = Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "claude")
+      unless readiness == :fresh
+        return true unless refresh
+
+        message = readiness == :refreshable ? "Managed Claude renewal is temporarily unavailable" :
+          "Managed Claude credential requires reconnecting"
+        raise ProvisionError, message
+      end
+      reset_claude_managed_caches
+      @claude_managed_runner_credential = credential
+      generation = credential.updated_at
       materialization = claude_managed_materialization
-      return false unless materialization&.supported?
+      raise ProvisionError, "Managed Claude credential cannot be materialized" unless materialization&.supported?
+
+      provenance = materialization_provenance_for("claude")
+      if provenance && materialization.mode != Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE
+        raise ProvisionError, "Managed Claude credential format changed; reprovision required"
+      end
 
       materialization.files.each do |path, content|
         write_container_file(path, content)
@@ -3811,6 +3900,20 @@ module Containers
         "managed_env_token"
       else
         "managed_json"
+      end
+
+      unless !credential.reload.revoked? && credential.updated_at == generation
+        raise ProvisionError, "Managed Claude credential changed during materialization"
+      end
+      if provenance
+        unless provenance.runner_credential_id == credential.id && provenance.auth_source == "managed"
+          raise ProvisionError, "Managed Claude credential source changed"
+        end
+        provenance.update!(credential_updated_at: generation, materialized_at: Time.current)
+      elsif materialization.mode == Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE
+        if record_managed_materialization!("claude", credential, generation) == false
+          raise ProvisionError, "Managed Claude credential materialization could not be confirmed"
+        end
       end
 
       log_system("container.claude_credentials_seeded",
@@ -4245,6 +4348,7 @@ module Containers
     end
 
     def subscription_exec_runner_key(command)
+      return "claude" if subscription_exec_command?(command, binary: "claude")
       return "omp" if omp_exec_command?(command)
       return "opencode" if opencode_exec_command?(command)
 
@@ -4690,6 +4794,8 @@ module Containers
       when "codex" then harvest_codex_managed_credential!
       when "opencode" then harvest_opencode_managed_credential!
       when "omp" then harvest_omp_managed_credential!
+      when "claude"
+        harvest_managed_rotation(runner_key: "claude", unsupported_result: unsupported_codex_harvest_result)
       else
         raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
       end
@@ -4848,7 +4954,9 @@ module Containers
       credential.with_lock do
         return stale_materialization_result unless materialization_current?(provenance, credential)
 
-        Runners::ManagedCredentialLifecycle.persist_rotation!(credential, runner_key: runner_key, raw: raw)
+        options = { runner_key: runner_key, raw: raw }
+        options[:expected_updated_at] = provenance.credential_updated_at if runner_key == "claude"
+        Runners::ManagedCredentialLifecycle.persist_rotation!(credential, **options)
       end
     end
 
@@ -4876,6 +4984,7 @@ module Containers
       when "codex" then method(:record_codex_harvest_attempt!)
       when "opencode" then method(:record_opencode_harvest_attempt!)
       when "omp" then method(:record_omp_harvest_attempt!)
+      when "claude" then method(:record_claude_harvest_attempt!)
       else
         raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
       end
@@ -4886,9 +4995,24 @@ module Containers
       when "codex" then reset_codex_managed_caches
       when "opencode" then reset_opencode_managed_caches
       when "omp" then reset_omp_managed_caches
+      when "claude" then reset_claude_managed_caches
       else
         raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
       end
+    end
+
+    def reset_claude_managed_caches
+      %i[@claude_managed_runner_credential @claude_managed_secret @claude_managed_materialization].each do |name|
+        remove_instance_variable(name) if instance_variable_defined?(name)
+      end
+    end
+
+    def record_claude_harvest_attempt!(credential, started_at, result:, failure_reason: nil)
+      record_auth_attempt!(runner_key: "claude", attempt_stage: RunnerAuthAttempt::STAGE_HARVEST,
+        auth_source: :managed, materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+        runner_credential: credential, result:, failure_reason:,
+        duration_ms: ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round,
+        metadata: { source: "managed" })
     end
 
     def record_codex_harvest_attempt!(credential, started_at, result:, failure_reason: nil)

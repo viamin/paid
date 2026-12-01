@@ -2290,6 +2290,143 @@ RSpec.describe Containers::Provision do
         )
       end
 
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "does not renew an unused expired Claude grant for a Codex run", :unselected_auth_regression do
+        selected = create(:runner, user: project.created_by, runner_key: "codex")
+        agent_run.update!(runner: selected)
+        managed_credential.update!(expires_at: 1.minute.ago)
+        allow(Runners::RefreshClaudeCredential).to receive(:call).and_raise(Runners::RefreshClaudeCredential::Error, "exchange_failed")
+
+        expect(service.provision).to be_success
+        expect(Runners::RefreshClaudeCredential).not_to have_received(:call)
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "does not renew an unused expired Claude grant for an API-key run", :unselected_auth_regression do
+        key = create(:provider_api_key, user: project.created_by, api_service_type: "anthropic")
+        selected = create(:runner, :api_key, user: project.created_by, runner_key: "claude", provider_api_key: key)
+        agent_run.update!(runner: selected)
+        managed_credential.update!(expires_at: 1.minute.ago)
+        allow(Runners::RefreshClaudeCredential).to receive(:call).and_raise(Runners::RefreshClaudeCredential::Error, "exchange_failed")
+
+        expect(service.provision).to be_success
+        expect(Runners::RefreshClaudeCredential).not_to have_received(:call)
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "does not wait on an unused Claude execution lease for a Codex run", :unselected_auth_regression do
+        selected = create(:runner, user: project.created_by, runner_key: "codex")
+        agent_run.update!(runner: selected)
+        allow(Runners::ManagedCredentialLifecycle).to receive(:with_managed_auth_lease).and_wrap_original do |original, **options, &block|
+          original.call(**options.merge(timeout: 0), &block)
+        end
+        lockfile = Runners::ManagedCredentialLifecycle.managed_auth_lockfile_path(runner_key: "claude", credential: managed_credential)
+        File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |owner|
+          owner.flock(File::LOCK_EX)
+          expect(service.provision).to be_success
+        end
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "renews only when a later fallback actually executes Claude" do
+        selected = create(:runner, user: project.created_by, runner_key: "codex")
+        agent_run.update!(runner: selected)
+        managed_credential.update!(expires_at: 1.minute.ago)
+        expect(service.provision).to be_success
+        expect(RunnerAuthMaterialization.where(agent_run:, runner_key: "claude")).not_to exist
+        allow(Runners::RefreshClaudeCredential).to receive(:call) do |credential:|
+          credential.update!(expires_at: 8.hours.from_now)
+          true
+        end
+
+        expect(service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { :executed }).to eq(:executed)
+        expect(Runners::RefreshClaudeCredential).to have_received(:call).once
+        expect(RunnerAuthMaterialization.where(agent_run:, runner_key: "claude", runner_credential: managed_credential)).to exist
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "does not replace a recorded host source with an unrelated managed record" do
+        service.instance_variable_set(:@container, mock_container)
+        RunnerAuthMaterialization.create!(account: project.account, project:, agent_run:,
+          runner_key: "claude", auth_source: "host_forwarded", container_id: mock_container.id, materialized_at: Time.current)
+        expect(Runners::RefreshClaudeCredential).not_to receive(:call)
+        original = managed_credential.token
+
+        expect(service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { :executed }).to eq(:executed)
+        expect(managed_credential.reload.token).to eq(original)
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "defers native Claude seeding when a warm container has no claimed run" do
+        entry = create(:container_pool_entry, :warming, project:)
+        warm = described_class.new(project:, pool_entry: entry,
+          workspace_volume: entry.workspace_volume, image: entry.image)
+        expect(warm).not_to receive(:seed_claude_credentials!)
+        expect(warm.provision).to be_success
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "refreshes an expired managed Claude grant before native materialization" do
+        expired = JSON.parse(managed_credential.token)
+        expired.fetch("claudeAiOauth")["expiresAt"] = 1.minute.ago.iso8601
+        managed_credential.update!(token: JSON.generate(expired), expires_at: 1.minute.ago)
+        rotated = JSON.parse(managed_credential.token)
+        rotated.fetch("claudeAiOauth")["accessToken"] = "refreshed-access"
+        rotated.fetch("claudeAiOauth")["expiresAt"] = 8.hours.from_now.iso8601
+        allow(Runners::RefreshClaudeCredential).to receive(:call) do |credential:|
+          credential.update!(token: JSON.generate(rotated), expires_at: 8.hours.from_now)
+          true
+        end
+        allow(service).to receive(:write_container_file).and_call_original
+
+        expect(service.provision).to be_success
+        expect(service).to have_received(:write_container_file)
+          .with("/home/agent/.claude/.credentials.json", managed_credential.reload.token)
+        provenance = RunnerAuthMaterialization.find_by!(agent_run:, runner_key: "claude")
+        expect(provenance.runner_credential_id).to eq(managed_credential.id)
+        expect(provenance.credential_updated_at).to eq(managed_credential.updated_at)
+        expect(RunnerAuthAttempt.where(agent_run:, runner_key: "claude", attempt_stage: "refresh", result: "refreshed"))
+          .to exist
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "fails closed without substituting host credentials when managed renewal fails" do
+        managed_credential.update!(expires_at: 1.minute.ago)
+        allow(Runners::RefreshClaudeCredential).to receive(:call).and_raise(Runners::RefreshClaudeCredential::Error, "exchange_failed")
+        expect(service).not_to receive(:refresh_claude_credentials_if_near_expiry!)
+        expect { service.provision }
+          .to raise_error(Containers::Provision::ProvisionError, "Managed Claude renewal is temporarily unavailable")
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "harvests a native CLI rotation before releasing its execution lease" do
+        service.provision
+        rotated = JSON.parse(managed_credential.token)
+        rotated.fetch("claudeAiOauth")["accessToken"] = "runtime-access"
+        rotated.fetch("claudeAiOauth")["refreshToken"] = "runtime-refresh"
+        allow(Containers.backend).to receive(:exec_in_container).and_return([ [], [], 0 ])
+        allow(Containers.backend).to receive(:exec_in_container).with(mock_container,
+          Runners::ManagedCredentialLifecycle.rotation_read_command("claude"), user: "agent")
+          .and_return([ [ Base64.strict_encode64(JSON.generate(rotated)) ], [], 0 ])
+
+        service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { true }
+
+        expect(ClaudeCredentials::Secret.parse(managed_credential.reload.token).refresh_token).to eq("runtime-refresh")
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "does not execute Claude when the native credential lease is busy" do
+        service.provision
+        allow(service).to receive(:subscription_auth_lock_timeout).and_return(0)
+        lockfile = Runners::ManagedCredentialLifecycle.managed_auth_lockfile_path(runner_key: "claude", credential: managed_credential)
+        File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |owner|
+          owner.flock(File::LOCK_EX)
+          expect do
+            service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { raise "executed without ownership" }
+          end.to raise_error(Containers::Provision::ManagedCredentialBusyError)
+        end
+      end
+
       it "treats the managed credentials json as Claude subscription auth without env token injection" do
         expect(Docker::Container).to receive(:create) do |config|
           env = config["Env"]
@@ -6329,6 +6466,18 @@ RSpec.describe Containers::Provision do
         allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
         allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
         allow(ENV).to receive(:[]).with("PAID_PROXY_EXTERNAL_URL").and_return("http://paid.example:3000")
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "keeps expired refreshable managed Claude eligible despite a host-forwarded copy" do
+        credential = project.account.runner_credentials.for_runner("claude").first!
+        credential.update!(expires_at: 1.minute.ago)
+        allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+        svc = remote_service
+        allow(svc).to receive_messages(claude_local_config_path: nil, codex_local_config_path: nil,
+          gemini_local_config_path: nil, copilot_local_config_path: nil, codex_subscription_auth_host_mount_path: nil)
+
+        expect { svc.send(:validate_backend_mount_support!) }.not_to raise_error
       end
 
       it "does not reject the run on the host-path-incapable backend" do

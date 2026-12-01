@@ -64,7 +64,7 @@ module ClaudeCredentials
       end
 
       def refreshable?
-        refresh_token.present?
+        refresh_token.is_a?(String) && refresh_token.present?
       end
 
       def redacted_metadata
@@ -110,7 +110,7 @@ module ClaudeCredentials
       return Parsed.new(kind: :blank, raw_secret: "", payload: nil) if value.blank?
 
       payload = JSON.parse(value)
-      if payload.is_a?(Hash) && (
+      if payload.is_a?(Hash) && (!payload.key?("claudeAiOauth") || payload["claudeAiOauth"].is_a?(Hash)) && (
         payload["claudeAiOauth"].is_a?(Hash) ||
         payload["accessToken"].present? ||
         payload["oauth_token"].present?

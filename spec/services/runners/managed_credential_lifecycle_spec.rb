@@ -2,6 +2,7 @@
 
 require "rails_helper"
 require "timeout"
+require "open3"
 
 RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005
   let(:account) { create(:account) }
@@ -43,8 +44,83 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(described_class.rotating?("codex")).to be(true)
       expect(described_class.rotating?("opencode")).to be(true)
       expect(described_class.rotating?("omp")).to be(true)
-      expect(described_class.rotating?("claude")).to be(false)
+      expect(described_class.rotating?("claude")).to be(true)
       expect(described_class.rotating?("gemini")).to be(false)
+    end
+  end
+
+  describe "managed Claude rotation" do # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    let(:native) do
+      JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",
+        "expiresAt" => 1.minute.ago.iso8601 })
+    end
+    let(:credential) { create_credential(runner_key: "claude", token: native, expires_at: 1.minute.ago) }
+    let(:rotation) do
+      Base64.strict_encode64(JSON.generate("claudeAiOauth" => { "accessToken" => "new-access",
+        "refreshToken" => "new-refresh", "expiresAt" => 8.hours.from_now.iso8601 }))
+    end
+
+    before do
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+    end
+
+    it "selects a recoverable expired native record" do
+      expect(described_class.readiness(credential, runner_key: "claude")).to eq(:refreshable)
+      expect(described_class.credential_for(account:, runner_key: "claude")).to eq(credential)
+    end
+
+    it "does not advertise malformed refresh values as recoverable" do
+      payload = JSON.parse(native)
+      payload.fetch("claudeAiOauth")["refreshToken"] = 123
+      credential.update!(token: JSON.generate(payload))
+      expect(described_class.readiness(credential, runner_key: "claude")).to eq(:missing_refresh_material)
+      expect(described_class.credential_for(account:, runner_key: "claude")).to be_nil
+    end
+
+    it "persists a valid native rotation for the materialized generation" do
+      result = described_class.persist_rotation!(credential, runner_key: "claude", raw: rotation,
+        expected_updated_at: credential.updated_at)
+      expect(result).to be_performed
+      expect(ClaudeCredentials::Secret.parse(credential.reload.token).refresh_token).to eq("new-refresh")
+    end
+
+    it "preserves a newer login over a stale native harvest" do
+      generation = credential.updated_at
+      credential.update!(token: "new-login")
+      result = described_class.persist_rotation!(credential, runner_key: "claude", raw: rotation,
+        expected_updated_at: generation)
+      expect(result.reason).to eq("materialization_stale")
+      expect(credential.reload.token).to eq("new-login")
+    end
+
+    it "does not harvest without a bound materialization generation" do
+      expect(described_class.persist_rotation!(credential, runner_key: "claude", raw: rotation).reason)
+        .to eq("materialization_stale")
+      expect(credential.reload.token).to eq(native)
+    end
+
+    it "bounds untrusted native-file harvest output" do
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "native.json")
+        File.write(path, "x" * (1024 * 1024 + 1))
+        command = described_class.rotation_read_command("claude")
+        command[-1] = command.last.sub("/home/agent/.claude/.credentials.json", path)
+        stdout, _stderr, status = Open3.capture3(*command)
+        expect(status).not_to be_success
+        expect(stdout).to eq("")
+      end
+    end
+
+    it "never yields when another execution holds the credential lease" do
+      path = described_class.managed_auth_lockfile_path(runner_key: "claude", credential:)
+      File.open(path, File::WRONLY | File::CREAT, 0o600) do |owner|
+        owner.flock(File::LOCK_EX)
+        expect do
+          described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) do
+            raise "executed without ownership"
+          end
+        end.to raise_error(described_class::CredentialBusyError)
+      end
     end
   end
 
@@ -88,11 +164,11 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(outcome).to eq(:not_needed)
     end
 
-    it "does not touch non-rotating runners" do
+    it "does not refresh opaque tokens without an expiry" do
       credential = create_credential(runner_key: "claude", token: "opaque")
       outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "claude", provision: true)
 
-      expect(outcome).to eq(:not_rotating)
+      expect(outcome).to eq(:not_needed)
     end
 
     it "serializes OMP exchanges across different credentials" do
@@ -295,7 +371,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
 
     it "returns an unsupported result for non-rotating runners" do
       allow(backend).to receive(:exec_in_container)
-      result = described_class.harvest(credential: credential, runner_key: "claude",
+      result = described_class.harvest(credential: credential, runner_key: "gemini",
         backend: backend, container: container)
 
       expect(result.supported?).to be(false)
