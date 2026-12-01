@@ -38,6 +38,37 @@ RSpec.describe Paid::RspecImpact::Profile, :no_db do
       "RSpec shard 1/5" => { "coverage" => paths } })
   end
 
+  # @spec TEST-SUITE-043
+  describe ".database_environment" do
+    let(:database_env) do
+      { "PGHOST" => "localhost", "PGPORT" => "5432", "PGUSER" => "paid_runtime", "PGPASSWORD" => "test-only",
+        "DATABASE_URL" => "postgresql://stale/previous" }
+    end
+
+    it "pins both Rails connections to the fresh database and runtime role" do
+      expect(described_class.database_environment("paid_impact_fresh", env: database_env)).to eq(
+        "DATABASE_URL" => "postgresql://paid_runtime:test-only@localhost:5432/paid_impact_fresh",
+        "CABLE_DATABASE_URL" => "postgresql://paid_runtime:test-only@localhost:5432/paid_impact_fresh"
+      )
+    end
+
+    it "escapes credentials without changing them" do
+      database_env.merge!("PGUSER" => "paid+runtime", "PGPASSWORD" => "test +@:/?#%")
+      url = described_class.database_environment("paid_impact_fresh", env: database_env).fetch("DATABASE_URL")
+      connection = URI.parse(url)
+
+      expect(URI.decode_www_form_component(connection.user)).to eq(database_env.fetch("PGUSER"))
+      expect(URI.decode_www_form_component(connection.password)).to eq(database_env.fetch("PGPASSWORD"))
+      expect(connection.path).to eq("/paid_impact_fresh")
+    end
+
+    it "refuses an implicit operating-system database role" do
+      database_env.delete("PGUSER")
+
+      expect { described_class.database_environment("paid_impact_fresh", env: database_env) }.to raise_error(KeyError)
+    end
+  end
+
   # @spec TEST-SUITE-043 TEST-SUITE-044
   describe ".tool_versions" do
     before do
