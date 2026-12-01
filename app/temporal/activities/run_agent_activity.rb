@@ -3293,23 +3293,25 @@ module Activities
       begin
         # Periodically heartbeat while the worker thread is still running.
         until worker.join(interval)
+          record_heartbeat_submission_started(agent_run, details) unless heartbeat_submitted
           begin
-            record_heartbeat_submission_started(agent_run, details) unless heartbeat_submitted
             context.heartbeat(*details)
-            record_heartbeat_submitted(agent_run, details) unless heartbeat_submitted
-            heartbeat_submitted = true
-            check_infinite_loop!(agent_run) if agent_run
           rescue Temporalio::Error::CanceledError
             canceled = true
             raise
+          rescue StandardError => error
+            record_heartbeat_delivery_failure(agent_run, details, error)
+            interrupted = true
+            raise
+          end
+          record_heartbeat_submitted(agent_run, details) unless heartbeat_submitted
+          heartbeat_submitted = true
+          begin
+            check_infinite_loop!(agent_run) if agent_run
           rescue InfiniteLoopError
             # Mark as interrupted so the ensure block terminates the
             # worker instead of joining it (which would re-raise the
             # worker's Interrupt and mask InfiniteLoopError).
-            interrupted = true
-            raise
-          rescue StandardError => error
-            record_heartbeat_delivery_failure(agent_run, details, error)
             interrupted = true
             raise
           end

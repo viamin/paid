@@ -385,6 +385,24 @@ RSpec.describe Activities::RunAgentActivity do
       )
     end
 
+    # @spec TEMPORAL-ORCHESTRATION-029
+    it "does not classify an infinite-loop check error as heartbeat delivery failure" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      provider = Queue.new
+      allow(mock_context).to receive(:heartbeat) { provider << :complete }
+      allow(activity).to receive(:check_infinite_loop!).and_raise(ActiveRecord::ConnectionNotEstablished)
+      allow(activity.logger).to receive(:warn)
+      heartbeat_run = instance_double(AgentRun, id: 42)
+
+      expect {
+        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01, agent_run: heartbeat_run) { provider.pop }
+      }.to raise_error(ActiveRecord::ConnectionNotEstablished)
+
+      expect(activity.logger).not_to have_received(:warn).with(
+        hash_including(message: "agent_execution.heartbeat_delivery_failed")
+      )
+    end
+
     it "propagates exceptions from the block with original backtrace" do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
 
