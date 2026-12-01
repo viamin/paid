@@ -881,11 +881,12 @@ module Activities
 
     # Custom error classes for runner-specific failures
     class RunnerRateLimitError < StandardError
-      attr_reader :reset_at, :limit_kind
+      attr_reader :reset_at, :limit_kind, :diagnostics
 
-      def initialize(message, reset_at: nil, limit_kind: nil)
+      def initialize(message, reset_at: nil, limit_kind: nil, diagnostics: {})
         super(message)
         @limit_kind = limit_kind
+        @diagnostics = diagnostics.is_a?(Hash) ? diagnostics : {}
         @reset_at = reset_at || (SUBSCRIPTION_USAGE_LIMIT_BACKOFF.from_now if limit_kind == :subscription_usage)
       end
     end
@@ -1637,9 +1638,10 @@ module Activities
     end
 
     def rate_limit_diagnostics(error)
-      return {} unless error.limit_kind
+      safe = error.diagnostics.is_a?(Hash) ? error.diagnostics.stringify_keys : {}
+      return safe unless error.limit_kind
 
-      { "limit_kind" => error.limit_kind.to_s }
+      safe.merge("limit_kind" => error.limit_kind.to_s)
     end
 
     # Records a successful runner execution.
@@ -2314,7 +2316,8 @@ module Activities
         raise ProviderRateLimitError.new(
           "Subscription usage limit reached for #{runner}",
           reset_at: reset_at,
-          limit_kind: :subscription_usage
+          limit_kind: :subscription_usage,
+          diagnostics: diagnostics
         )
       end
 
