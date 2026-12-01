@@ -68,6 +68,68 @@ RSpec.describe MainCi::Dispatch do
     expect(state.reload.evidence.fetch("retried_run_ids")).to eq([ 101 ])
   end
 
+  context "when a claimed infrastructure retry outlives its request grace period" do
+    let(:observed_retry) { { id: 101, status: "in_progress", conclusion: nil, run_attempt: 2 } }
+
+    before do
+      state.update!(status: "retrying", evidence: state.evidence.merge(
+        "failure_context" => "network error ECONNRESET", "retried_run_ids" => [ 101 ],
+        "retried_run_attempts" => { "101" => 1 }, "rerun_requested_at" => 6.minutes.ago.iso8601))
+      allow(client).to receive(:actions_run).with(project.full_name, 101).and_return(observed_retry)
+    end
+
+    # @spec MAIN-CI-003
+    it "waits for the active retry without another retry or coding repair" do
+      expect(client).not_to receive(:rerun_workflow_run)
+
+      expect { described_class.call(state: state, client: client) }.not_to change(AgentRun, :count)
+      expect(state.reload.status).to eq("retrying")
+    end
+
+    # @spec MAIN-CI-003
+    it "keeps unavailable retry evidence from authorizing coding" do
+      allow(client).to receive(:actions_run).and_raise(GithubClient::Error, "unavailable")
+
+      expect { described_class.call(state: state, client: client) }.not_to change(AgentRun, :count)
+      expect(state.reload.dispatch_count).to eq(0)
+    end
+
+    # @spec MAIN-CI-003
+    it "waits for reconciliation after the observed retry succeeds" do
+      observed_retry.merge!(status: "completed", conclusion: "success")
+
+      expect { described_class.call(state: state, client: client) }.not_to change(AgentRun, :count)
+      expect(state.reload).to be_blocked
+    end
+
+    # @spec MAIN-CI-003
+    it "does not use another run's terminal failure" do
+      observed_retry.merge!(id: 202, status: "completed", conclusion: "failure")
+
+      expect { described_class.call(state: state, client: client) }.not_to change(AgentRun, :count)
+    end
+
+    # @spec MAIN-CI-003
+    it "admits one bounded coding repair after a confirmed terminal failure" do
+      observed_retry.merge!(status: "completed", conclusion: "failure")
+
+      expect { 2.times { described_class.call(state: state, client: client) } }.to change(AgentRun, :count).by(1)
+      expect(state.reload.dispatch_count).to eq(1)
+    end
+
+    # @spec MAIN-CI-007
+    it "refreshes owner opt-in after observing the retry" do
+      allow(client).to receive(:actions_run) do
+        settings = project.review_settings.deep_dup
+        settings.fetch("main_ci_recovery")["enabled"] = false
+        Project.find(project.id).update!(review_settings: settings)
+        observed_retry.merge(status: "completed", conclusion: "failure")
+      end
+
+      expect { described_class.call(state: state, client: client) }.not_to change(AgentRun, :count)
+    end
+  end
+
   # @spec MAIN-CI-003
   it "preserves budget stops and bounds failed repair attempts" do
     allow(CostBudgets::Check).to receive(:call).with(project).and_return({ allowed: false })
