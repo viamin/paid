@@ -47,6 +47,16 @@ RSpec.describe Paid::RspecImpact::Github do
     expect { client.runs("a" * 40) }.to raise_error(Paid::RspecImpact::Unavailable, "github_incomplete")
   end
 
+  # @spec TEST-SUITE-032
+  it "discovers successful publisher runs without the provider's conclusion filter" do
+    newest = { "id" => 3, "run_attempt" => 1, "status" => "completed", "conclusion" => "success" }
+    stub_request(:get, "https://api.github.com/repos/viamin/paid/actions/workflows/test-impact-baseline.yml/runs")
+      .with(query: { "event" => "workflow_run", "per_page" => "100", "page" => "1" })
+      .to_return(body: JSON.generate("total_count" => 2,
+        "workflow_runs" => [ newest, { "id" => 2, "run_attempt" => 1, "status" => "completed", "conclusion" => "skipped" } ]))
+    expect(client.publishers).to eq([ newest ])
+  end
+
   # @spec TEST-SUITE-033
   it "bounds redirect chains" do
     stub_request(:get, "https://api.github.com/repos/viamin/paid")

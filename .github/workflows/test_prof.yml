@@ -25,6 +25,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PAID_TIA_DISABLED: ${{ vars.PAID_TIA_DISABLED == 'true' && 'true' || 'false' }}
+
 concurrency:
   group: test-prof-${{ github.ref }}-${{ github.run_id }}
   cancel-in-progress: false

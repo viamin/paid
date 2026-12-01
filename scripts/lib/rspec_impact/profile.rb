@@ -1,11 +1,22 @@
 # frozen_string_literal: true
 
+require "uri"
 require_relative "collection"
 
 module Paid
   module RspecImpact
     module Profile
       module_function
+
+      # @spec TEST-SUITE-043
+      def database_environment(database, env: ENV)
+        credentials = %w[PGUSER PGPASSWORD].map do |key|
+          URI.encode_www_form_component(env.fetch(key)).gsub("+", "%20")
+        end.join(":")
+        url = URI::Generic.build(scheme: "postgresql", userinfo: credentials, host: env.fetch("PGHOST"),
+          port: Integer(env.fetch("PGPORT", "5432"), 10), path: "/#{database}").to_s
+        { "DATABASE_URL" => url, "CABLE_DATABASE_URL" => url }
+      end
 
       # @spec TEST-SUITE-043 TEST-SUITE-044
       def tool_versions

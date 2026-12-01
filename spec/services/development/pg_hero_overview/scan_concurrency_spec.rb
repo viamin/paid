@@ -90,6 +90,7 @@ RSpec.describe Development::PgHeroOverview::Scan do
 
   # @spec RAILS-CONTROL-PLANE-039 RAILS-CONTROL-PLANE-042
   it "discards a session when lock acquisition succeeds but its response is interrupted" do
+    original_backend_pid = connection.select_value("SELECT pg_backend_pid()")
     allow(connection).to receive(:exec_query).and_wrap_original do |original, sql, *args|
       result = original.call(sql, *args)
       raise PgHeroScanInterrupted if sql == described_class::ADVISORY_LOCK_SQL
@@ -100,23 +101,31 @@ RSpec.describe Development::PgHeroOverview::Scan do
     expect { scanner(project, -> { raise "collector must not run" }).call }.to raise_error(PgHeroScanInterrupted)
     allow(connection).to receive(:exec_query).and_call_original
 
-    acquired = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do |other|
-        key = other.quote("pghero_overview_scan:#{project.id}")
-        begin
-          other.select_value("SELECT pg_try_advisory_lock(hashtextextended(#{key}, 0))")
-        ensure
-          other.execute("SELECT pg_advisory_unlock_all()")
-        end
-      end
-    end.value
-    expect(acquired).to be(true)
+    expect(acquire_scan_lock_from_another_session(original_backend_pid)).to be(true)
   ensure
     connection.execute("SELECT pg_advisory_unlock_all()")
   end
 
   def scanner(target, collector)
     described_class.new(project: target, client: Object.new, environment: "development", collector: collector)
+  end
+
+  def acquire_scan_lock_from_another_session(original_backend_pid)
+    Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection do |other|
+        expect(other.select_value("SELECT pg_backend_pid()")).not_to eq(original_backend_pid)
+        key = other.quote("pghero_overview_scan:#{project.id}")
+        begin
+          other.transaction do
+            other.execute("SET LOCAL lock_timeout = '1s'")
+            other.execute("SELECT pg_advisory_lock(hashtextextended(#{key}, 0))")
+            true
+          end
+        ensure
+          other.execute("SELECT pg_advisory_unlock_all()")
+        end
+      end
+    end.value
   end
 
   def with_lock_deadline
