@@ -149,6 +149,32 @@ RSpec.describe RetryWithProcessGroup, :no_db do
   end
 
   # @spec TEST-SUITE-023
+  it "recovers an isolated native-tool download after an HTTP 618 response" do
+    with_native_tool_download_stub(failures: 1) do |environment, installer_path, attempts_path, ready_path|
+      _stdout, stderr, status = Open3.capture3(
+        fast_supervision.merge(environment, "DEPENDENCY_SETUP_MAX_ATTEMPTS" => "3"), script_path, installer_path
+      )
+
+      expect(status).to be_success, stderr
+      expect(File.readlines(attempts_path, chomp: true)).to eq(%w[1 2])
+      expect(File.exist?(ready_path)).to be(true)
+    end
+  end
+
+  # @spec TEST-SUITE-023
+  it "fails after bounded HTTP 618 native-tool download attempts without reporting setup success" do
+    with_native_tool_download_stub(failures: 3) do |environment, installer_path, attempts_path, ready_path|
+      _stdout, _stderr, status = Open3.capture3(
+        fast_supervision.merge(environment, "DEPENDENCY_SETUP_MAX_ATTEMPTS" => "3"), script_path, installer_path
+      )
+
+      expect(status.exitstatus).to eq(1)
+      expect(File.readlines(attempts_path, chomp: true)).to eq(%w[1 2 3])
+      expect(File.exist?(ready_path)).to be(false)
+    end
+  end
+
+  # @spec TEST-SUITE-023
   it "preserves success for zombie descendants and rejects remaining live children" do
     { "zombie" => 0, "live" => 1 }.each do |mode, expected|
       stdout, stderr, status = Open3.capture3(fast_supervision.merge("DEPENDENCY_SETUP_TIMEOUT" => "5s"),
@@ -375,6 +401,45 @@ RSpec.describe RetryWithProcessGroup, :no_db do
   end
 
   private
+
+  def with_native_tool_download_stub(failures:)
+    directory = Dir.mktmpdir("native-tool-download")
+    curl_path = File.join(directory, "curl")
+    installer_path = File.join(directory, "install-native-tool")
+    attempts_path = File.join(directory, "attempts")
+    ready_path = File.join(directory, "ready")
+    File.write(curl_path, <<~BASH)
+      #!/usr/bin/env bash
+      set -euo pipefail
+      attempt=1
+      if [[ -f "$NATIVE_TOOL_ATTEMPTS_PATH" ]]; then
+        attempt="$(( $(wc -l < "$NATIVE_TOOL_ATTEMPTS_PATH") + 1 ))"
+      fi
+      printf '%s\\n' "$attempt" >> "$NATIVE_TOOL_ATTEMPTS_PATH"
+      if (( attempt <= #{failures} )); then
+        echo 'curl: (22) The requested URL returned error: 618' >&2
+        exit 22
+      fi
+      : > "$NATIVE_TOOL_READY_PATH"
+    BASH
+    File.write(installer_path, <<~BASH)
+      #!/usr/bin/env bash
+      set -euo pipefail
+      curl --fail --location https://example.invalid/protoc.zip
+    BASH
+    FileUtils.chmod("u+x", curl_path)
+    FileUtils.chmod("u+x", installer_path)
+
+    yield(
+      {
+        "PATH" => "#{directory}:#{ENV.fetch("PATH")}",
+        "NATIVE_TOOL_ATTEMPTS_PATH" => attempts_path,
+        "NATIVE_TOOL_READY_PATH" => ready_path
+      }, installer_path, attempts_path, ready_path
+    )
+  ensure
+    FileUtils.remove_entry(directory) if directory
+  end
 
   def with_recording_sleep(duration)
     directory = Dir.mktmpdir("retry-with-process-group-timer")
