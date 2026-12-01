@@ -2,17 +2,21 @@
 
 require "base64"
 require "digest"
+require "redis"
+require "securerandom"
 require "tmpdir"
 
 module Runners
   # Canonical refresh, execution leases and native rotation harvest for managed
   # subscription credentials. Claude exchanges use an isolated process and a
   # generation-checked write; existing provider adapters retain their contracts.
-  # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006 LLM-ROUTING-005
+  # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006 SUBSCRIPTION-RUNNER-AUTH-017 LLM-ROUTING-005
   class ManagedCredentialLifecycle
     ROTATING_RUNNER_KEYS = %w[codex opencode omp claude].freeze
     REFRESH_WINDOW_SECONDS = 600
     DEFAULT_LOCK_TIMEOUT_SECONDS = 30
+    CLAUDE_LEASE_TTL_SECONDS = 90
+    CLAUDE_LEASE_RENEW_INTERVAL_SECONDS = 30
     # The harness reads CLAUDE_CONFIG_DIR from process-global ENV and does not
     # accept request-local environment overrides, so OMP exchanges cannot overlap.
     OMP_REFRESH_MUTEX = Mutex.new
@@ -61,6 +65,71 @@ module Runners
       ensure
         @file.close unless @file.closed?
       end
+    end
+
+    # Redis is shared by every Paid worker. Token-checked renewal and release
+    # prevent a stale owner from extending or deleting a later owner's claim.
+    class SharedManagedAuthLease
+      RELEASE_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0".freeze
+      RENEW_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) end return 0".freeze
+
+      def initialize(redis:, key:, token:, ttl:)
+        @redis = redis
+        @key = key
+        @token = token
+        @ttl = ttl
+        @mutex = Mutex.new
+        @condition = ConditionVariable.new
+        @renewal_thread = Thread.new { renew_until_released }
+      end
+
+      def transfer!
+        @transferred = true
+      end
+
+      def transferred?
+        @transferred
+      end
+
+      def release!
+        stop_renewal
+        redis.eval(RELEASE_SCRIPT, keys: [ key ], argv: [ token ])
+      end
+
+      private
+
+      attr_reader :redis, :key, :token, :ttl
+
+      def renew_until_released
+        loop do
+          break if released_after_wait?
+
+          renewed = redis.eval(RENEW_SCRIPT, keys: [ key ], argv: [ token, ttl ])
+          break unless renewed == 1
+        end
+      rescue Redis::BaseError, RedisClient::Error => error
+        Rails.logger.warn(message: "runners.managed_credential_lifecycle.lease_renewal_failed",
+          error_class: error.class.name)
+      end
+
+      def released_after_wait?
+        mutex.synchronize do
+          return true if @released
+
+          condition.wait(mutex, CLAUDE_LEASE_RENEW_INTERVAL_SECONDS)
+          @released
+        end
+      end
+
+      def stop_renewal
+        mutex.synchronize do
+          @released = true
+          condition.broadcast
+        end
+        renewal_thread.join
+      end
+
+      attr_reader :mutex, :condition, :renewal_thread
     end
 
     class << self
@@ -268,6 +337,8 @@ module Runners
       # Claude fails closed on contention; other providers retain their existing
       # timeout policy. A transferred lease belongs to its recovery thread.
       def with_managed_auth_lease(runner_key:, credential:, timeout: DEFAULT_LOCK_TIMEOUT_SECONDS)
+        return with_shared_claude_lease(credential:, timeout:) { |lease| yield lease } if runner_key.to_s == "claude"
+
         lockfile = managed_auth_lockfile_path(runner_key: runner_key, credential: credential)
         file = File.open(lockfile, File::WRONLY | File::CREAT, 0o600)
         acquired = acquire_lock_with_timeout(file, timeout)
@@ -287,6 +358,35 @@ module Runners
       end
 
       private
+
+      def with_shared_claude_lease(credential:, timeout:)
+        key = managed_auth_lease_key(runner_key: "claude", credential: credential)
+        redis = managed_auth_redis
+        token = SecureRandom.hex(32)
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout.to_f
+        lease = nil
+        loop do
+          if redis.set(key, token, nx: true, ex: CLAUDE_LEASE_TTL_SECONDS)
+            lease = SharedManagedAuthLease.new(redis:, key:, token:, ttl: CLAUDE_LEASE_TTL_SECONDS)
+            return yield lease
+          end
+
+          break if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+
+          sleep [ deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0.1 ].min
+        end
+        raise CredentialBusyError, "Managed Claude credential is busy"
+      ensure
+        lease&.release! unless lease&.transferred?
+      end
+
+      def managed_auth_lease_key(runner_key:, credential:)
+        "managed-auth-lease:#{runner_key}:#{credential&.id || "missing"}"
+      end
+
+      def managed_auth_redis
+        @managed_auth_redis ||= Redis.new(url: ENV.fetch("REDIS_URL", "redis://127.0.0.1:6379/0"))
+      end
 
       def credential_scope(account:, runner_key:)
         account.runner_credentials.where(revoked_at: nil, auth_kind: "oauth_token").for_runner(runner_key)

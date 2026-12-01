@@ -8,6 +8,11 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   let(:account) { create(:account) }
   let(:user) { create(:user, account: account) }
   let(:valid_codex_auth) { file_fixture("codex_auth_valid.json").read }
+  let(:managed_auth_redis) { instance_double(Redis, set: true, eval: 1) }
+
+  before do
+    allow(described_class).to receive(:managed_auth_redis).and_return(managed_auth_redis)
+  end
 
   def create_credential(runner_key:, token:, expires_at: nil, revoked_at: nil)
     create(:runner_credential, account: account, created_by: user, runner_key: runner_key,
@@ -24,6 +29,29 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   def create_omp_credential(account:, fixture:)
     create(:runner_credential, account: account, created_by: create(:user, account: account), runner_key: "omp",
       auth_kind: "oauth_token", token: file_fixture(fixture).read, expires_at: 1.minute.from_now)
+  end
+
+  def shared_credential_lease_redis
+    Class.new do
+      def initialize
+        @claims = {}
+      end
+
+      def set(key, value, nx:, ex:)
+        return false if nx && @claims.key?(key)
+
+        @claims[key] = value
+        true
+      end
+
+      def eval(_script, keys:, argv:)
+        key, token = keys.first, argv.first
+        return 0 unless @claims[key] == token
+
+        @claims.delete(key)
+        1
+      end
+    end.new
   end
 
   def stub_blocking_omp_exchange(first_started:, second_started:, release:)
@@ -111,16 +139,19 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       end
     end
 
-    it "never yields when another execution holds the credential lease" do
-      path = described_class.managed_auth_lockfile_path(runner_key: "claude", credential:)
-      File.open(path, File::WRONLY | File::CREAT, 0o600) do |owner|
-        owner.flock(File::LOCK_EX)
+    it "never yields when another worker holds the shared credential lease" do
+      allow(described_class).to receive(:managed_auth_redis).and_return(shared_credential_lease_redis)
+
+      described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) do
         expect do
           described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) do
             raise "executed without ownership"
           end
         end.to raise_error(described_class::CredentialBusyError)
       end
+
+      expect(described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) { :released })
+        .to eq(:released)
     end
   end
 
