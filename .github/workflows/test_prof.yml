@@ -36,6 +36,10 @@ jobs:
   profile:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.profiler == 'impact_pair' && '[0,1,2,3,4]' || '[0]') }}
 
     services:
       postgres:
@@ -62,7 +66,7 @@ jobs:
 
     env:
       PROFILE_MODE: ${{ inputs.profiler }}
-      PROFILE_SHARD: ${{ inputs.shard }}
+      PROFILE_SHARD: ${{ matrix.shard }}
       PROFILE_SEED: ${{ inputs.seed }}
       BUNDLE_FROZEN: "true"
       RAILS_ENV: test
@@ -270,7 +274,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-prof-${{ inputs.profiler }}
+          name: test-prof-${{ inputs.profiler }}-${{ matrix.shard }}
           path: tmp/test_prof/**
           if-no-files-found: warn
           retention-days: 7
