@@ -6,10 +6,11 @@ require "open3"
 require "rbconfig"
 
 RSpec.describe "Temporal worker dependency boot" do # rubocop:disable RSpec/DescribeClass
+  let(:root) { File.expand_path("../../..", __dir__) }
+  let(:worker) { File.join(root, "bin/temporal_worker") }
+
   # @spec TEMPORAL-ORCHESTRATION-024
   it "activates the locked dependencies before readiness helpers load JSON" do
-    root = File.expand_path("../../..", __dir__)
-    worker = File.join(root, "bin/temporal_worker")
     source = <<~RUBY
       worker = #{worker.inspect}
       prefix = File.read(worker).split("\nrequire_relative \\\"../config/environment\\\"", 2).first
@@ -35,6 +36,31 @@ RSpec.describe "Temporal worker dependency boot" do # rubocop:disable RSpec/Desc
 
     expect(status.success?).to be(true), stderr
     expect(stdout.lines.map(&:chomp)).to eq(configured.values)
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-024
+  it "keeps the trusted measurement registry available after pre-Rails boot" do
+    source = <<~RUBY
+      require "bundler/setup"
+      require "zeitwerk"
+      worker = #{worker.inspect}
+      boot = File.readlines(worker, encoding: "UTF-8").take_while { |line| !line.include?("../config/environment") }
+      registry_boot = boot.select { |line| line.start_with?("require_relative") && line.include?("trusted_measurements") }.join
+      eval(registry_boot, TOPLEVEL_BINDING, worker)
+      loader = Zeitwerk::Loader.new
+      loader.push_dir(#{File.join(root, "app/services").inspect})
+      loader.setup
+      begin
+        TrustedMeasurements.check_class("unregistered_worker_boot_probe")
+      rescue TrustedMeasurements::UnknownCheckError
+        puts "unregistered measurement rejected"
+      end
+    RUBY
+    stdout, stderr, status = Open3.capture3(worker_boot_environment(root), RbConfig.ruby, "-e", source,
+      unsetenv_others: true)
+
+    expect(status.success?).to be(true), stderr
+    expect(stdout.strip).to eq("unregistered measurement rejected")
   end
 
   def worker_boot_environment(root)
