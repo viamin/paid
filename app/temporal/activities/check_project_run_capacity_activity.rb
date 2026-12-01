@@ -22,6 +22,18 @@ module Activities
         return { has_capacity: false, available_slots: 0, error: "owner_not_found" }
       end
 
+      # `container_host` scopes the hardware (user/project) concurrency check
+      # to a specific execution host (CONTAINER-RUNTIME-073). The production
+      # caller — ParallelAgentExecutionWorkflow (via FeatureOrchestrationWorkflow)
+      # — runs this advisory batch-sizing gate before placement is resolved, so
+      # it passes none: each sub-task's child AgentExecutionWorkflow resolves its
+      # own host at provisioning, and different runners may land on different
+      # hosts. Per CONTAINER-RUNTIME-073 unresolved placement falls back to a
+      # known default (the project's preferred/default host) rather than
+      # resolving a host eagerly here, which would duplicate the downstream
+      # ProcessRunQueueJob/provisioning selection (deferred by RDR-083) and
+      # could scope the check to a host the batch never uses. A caller that has
+      # already selected a host passes it to scope the check to that host.
       admission = Capacity::RunAdmission.call(
         user: user,
         project: project,
