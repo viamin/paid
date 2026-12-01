@@ -1215,3 +1215,8 @@ cleanup and reconciliation even when their active container ownership is cleared
 The [remote runner provider trial guide](../../guides/remote-runner-provider-trial.md)
 owns the operator walkthrough. The [trial acceptance record](../../experiments/remote-runner-trial-acceptance-2026-11-29.md)
 tracks exercised behavior and remaining live checks.
+
+Failure inspection captures container identity, observation time, lifecycle
+timestamps and memory limits before cleanup. Watchdog stop requests/outcomes
+identify the affected container. Missing inspection is unknown evidence;
+exit 137 alone does not prove OOM or identify who stopped the container.
