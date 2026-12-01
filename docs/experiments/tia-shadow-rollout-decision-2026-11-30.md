@@ -19,7 +19,7 @@ rehearsed main-CI recovery path.
 | --- | --- |
 | Trusted full-main baseline archive independently verified (recipe, five map digests, disjoint 2,447-file inventory, per-shard 487/490/490/490/490 files and 6,445/6,279/6,855/6,313/6,410 passed examples, no vendored edges) | `tia-trusted-baseline-verification-2026-11-30.json` |
 | Final source-inspection audit binding to `ce3e6640f` and recipe `1285e164...` (scope digest `a8137ae7...`, 28 changed inputs since `77d53a0bf` reviewed, new subprocess/static-input specs covered by always-run groups) | `tia-source-inspection-audit-final-2026-11-30.json` |
-| Historical candidate selection and injected-regression selected-run correctness against the live trusted baseline | `tia-shadow-historical-selection-2026-11-30.json` |
+| Historical selection plans and partial injected-regression diagnostics against the live trusted baseline | `tia-shadow-historical-selection-2026-11-30.json` |
 | Paired collector acceptance and trusted baseline publication | CI runs 46502638842:2, 46502638809, publisher 46512014211, artifact `15422293256` |
 
 ## Measurements
@@ -30,12 +30,13 @@ rehearsed main-CI recovery path.
   inputs retain full scope by the reviewed conservative policy. The single
   selected historical case (a spec-only change) selected 448 of 2,447 files
   (18.3%), always-run inventory included.
-- **Injected service regression: zero misses.** An injected `eligible?`
+- **Injected service regression: detected in a partial diagnostic.** An injected `eligible?`
   regression in `app/services/issues/enqueue_eligible.rb` was selected through
   real map dependency edges (455 of 2,447 files, 18.6%); executing the
-  map-predicted specs at seed 40147 produced 11 failing examples, all inside
-  the predicted selection. The paired control leg isolates the injection from
-  169 container-only `temporalio` LoadError failures.
+  subset at seed 40147 produced 11 observed injection-only failures in a
+  predicted spec. Only seven predicted specs ran; one native-dependent spec was
+  excluded, and the control had 169 failures. This establishes detection of the
+  demonstrated regression, not zero misses across the full selection or suite.
 - **Shared-setup injection: full scope retained.** A regression injected into
   `spec/support/hotspot_projects.rb` kept the complete 2,447-file scope: the
   raw proposal is retained for measurement while the effective plan stays
@@ -44,9 +45,10 @@ rehearsed main-CI recovery path.
   historical cases), including one trusted baseline artifact download of
   521,767 bytes in about 1.1s. The publisher job measured 59s. One transient
   `github_unavailable` fallback was observed and behaved conservatively.
-- **Potential savings are bounded:** even the best selected cases retain about
-  18% of the suite (roughly 5x), and only for spec-only changes. No executed
-  whole-CI savings are claimed from these local measurements.
+- **Runtime savings remain unmeasured:** the selected cases retain about 18%
+  of spec files, including always-run files. Files have unequal costs, and a
+  selected-file fraction does not establish a speedup or runtime bound. No
+  executed whole-CI savings are claimed from these local measurements.
 
 ## Rollout blockers retained
 

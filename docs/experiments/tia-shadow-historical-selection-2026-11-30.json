@@ -279,8 +279,8 @@
         "injected_only_failure_class": "RSpec::Expectations::ExpectationNotMetError",
         "control_only_failures": 8,
         "control_only_failure_class": "LoadError (temporalio/activity; environment limitation, not selection behavior)",
-        "missed_failures": 0,
-        "missed_failure_conclusion": "Every failure introduced by the injection appears in a map-predicted spec file that is a member of the effective selection, so this injected regression is a zero-miss case. The 169 paired control failures are LoadError artifacts of the container, not regressions.",
+        "missed_failures": null,
+        "missed_failure_conclusion": "Unknown for the full selection or normal full suite. Eleven observed injection-only failures were detected in one predicted spec, but only seven specs ran, one native-dependent spec was excluded, and the control had 169 failures. This is partial diagnostic evidence, not a zero-miss acceptance result.",
         "direct_spec_wall_seconds": 15.71,
         "direct_spec_rspec_seconds": 0.21,
         "seven_spec_rspec_seconds": 87.23
@@ -315,7 +315,7 @@
   },
   "caveats": [
     "Plans run from a local container, not a CI shard; planning and download timings reflect this environment and one live GitHub API round-trip set.",
-    "The 18.3-18.6% selection fractions still include the reviewed always-run inventory, so savings from selective execution would be bounded by roughly a 5x reduction for purely spec-only changes.",
+    "The 18.3\u201318.6% figures describe selected-file fractions, including always-run files. Unequal file costs and unmeasured full-workflow overhead prevent deriving a runtime speedup or savings bound from those fractions.",
     "No full 2447-file verification was executed locally; full-suite comparison evidence remains the CI runs bound to the baseline.",
     "Historical replays replay file states, so changes already superseded at the baseline produce no delta and were skipped (1280db5d6, 9fbf8a961, 69ec10852)."
   ]

@@ -122,3 +122,13 @@ the content digest plus the changed-input review. The audit flag remains
 false: repository-wide missed-failure evidence is still unknown, the
 promotion decision belongs to the owner under #5474, and metaprogrammed
 source readers remain unproven by static inventory.
+
+The same receipt now retains the earlier expanded inventory's individual
+classifications and content hashes for 450 spec candidates and 389 production
+candidates. These counts use a different search pattern set from the broader
+inventory above. All candidate hashes were checked against publisher-discovery
+fix `bc3e9b8aa`; its changed WebMock spec remains always-run and introduces no
+opaque source input. The candidate recipe is
+`01cf92483248f039939892bd1a4fb1a5cfa27b44a84a82e359faa9b7e02b72d6`.
+The baseline remains bound to `ce3e6640f` and its original recipe; retaining this
+review does not make that baseline compatible with the changed consumer.
