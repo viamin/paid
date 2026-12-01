@@ -45,7 +45,7 @@ class ClaudeCredentialKeepWarmJob < ApplicationJob
         .distinct.pluck(:account_id)
     end
     account_ids.each do |account_id|
-      account = Account.find(account_id)
+      account = TenantContext.with_system_access { Account.find(account_id) }
       TenantContext.with(account) do
         account.runner_credentials.for_runner("claude")
           .where(auth_kind: "oauth_token", revoked_at: nil, long_lived: false).find_each do |credential|

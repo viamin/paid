@@ -29,6 +29,7 @@ module Runners
 
     class Error < StandardError; end
     class CredentialBusyError < Error; end
+    class CredentialLeaseLostError < CredentialBusyError; end
 
     # Raised when a refresh exchange returns a payload that is not usable
     # native auth state; the canonical credential is left untouched.
@@ -72,6 +73,7 @@ module Runners
     class SharedManagedAuthLease
       RELEASE_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0".freeze
       RENEW_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) end return 0".freeze
+      CHECK_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return 1 end return 0".freeze
 
       def initialize(redis:, key:, token:, ttl:)
         @redis = redis
@@ -96,6 +98,18 @@ module Runners
         redis.eval(RELEASE_SCRIPT, keys: [ key ], argv: [ token ])
       end
 
+      def ensure_owned!
+        lost = mutex.synchronize { @lost }
+        lost ||= redis.eval(CHECK_SCRIPT, keys: [ key ], argv: [ token ]) != 1
+        return unless lost
+
+        mark_lost
+        raise CredentialLeaseLostError, "Managed Claude credential lease was lost"
+      rescue Redis::BaseError, RedisClient::Error => error
+        mark_lost
+        raise CredentialLeaseLostError, "Managed Claude credential lease ownership could not be verified", cause: error
+      end
+
       private
 
       attr_reader :redis, :key, :token, :ttl
@@ -105,11 +119,19 @@ module Runners
           break if released_after_wait?
 
           renewed = redis.eval(RENEW_SCRIPT, keys: [ key ], argv: [ token, ttl ])
-          break unless renewed == 1
+          next if renewed == 1
+
+          mark_lost
+          break
         end
       rescue Redis::BaseError, RedisClient::Error => error
+        mark_lost
         Rails.logger.warn(message: "runners.managed_credential_lifecycle.lease_renewal_failed",
           error_class: error.class.name)
+      end
+
+      def mark_lost
+        mutex.synchronize { @lost = true }
       end
 
       def released_after_wait?
@@ -368,7 +390,9 @@ module Runners
         loop do
           if redis.set(key, token, nx: true, ex: CLAUDE_LEASE_TTL_SECONDS)
             lease = SharedManagedAuthLease.new(redis:, key:, token:, ttl: CLAUDE_LEASE_TTL_SECONDS)
-            return yield lease
+            result = yield lease
+            lease.ensure_owned! unless lease.transferred?
+            return result
           end
 
           break if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline

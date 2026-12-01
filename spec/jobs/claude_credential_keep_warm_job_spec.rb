@@ -59,6 +59,8 @@ RSpec.describe ClaudeCredentialKeepWarmJob do
           allow(mock_provision).to receive(:keep_warm_claude_credentials!)
             .and_return({ refreshed: false, reason: "no_subscription_auth" })
 
+          TenantContext.clear!
+
           described_class.perform_now
 
           expect(seen).to include(first.id, second.id)

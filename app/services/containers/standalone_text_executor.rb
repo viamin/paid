@@ -233,13 +233,21 @@ module Containers
         end
         @claude_execution_credential = credential
         @claude_execution_generation = credential.updated_at
+        primary_error = nil
         begin
           yield lease
+        rescue Exception => error
+          primary_error = error
+          raise
         ensure
           begin
+            lease.ensure_owned!
             raw = read_managed_credential_rotation if @container
             persist_captured_rotation(credential, raw, lease) if raw
-          rescue Docker::Error::DockerError, SystemCallError, DeadlineExceeded
+          rescue Docker::Error::DockerError, SystemCallError, DeadlineExceeded,
+                 Runners::ManagedCredentialLifecycle::CredentialLeaseLostError
+            raise unless primary_error
+
             log_harvest(Runners::ManagedCredentialLifecycle::Result.new(supported: true,
               performed: false, reason: "harvest_failed"), credential)
           ensure
@@ -295,11 +303,13 @@ module Containers
     # captured rotation and its lockfile lease to a recovery thread, waits only
     # through the candidate deadline, and leaves recovery a fixed write budget.
     def persist_captured_rotation(credential, raw, lease)
+      lease.ensure_owned! if runner.runner_key == "claude"
       return persist_rotation(credential, raw) unless @deadline
 
       lease.transfer!
       thread = begin
         Thread.new do
+          lease.ensure_owned! if runner.runner_key == "claude"
           persist_rotation(credential, raw, timeout: ROTATION_PERSISTENCE_TIMEOUT)
         ensure
           lease.release!
