@@ -88,16 +88,17 @@ RSpec.describe SystemWorkflowFile, :no_db do
     )
   end
 
-  it "installs a pinned Chrome binary for explicit browser specs" do
-    setup_step = system_step("Set up Chrome")
-    export_step = system_step("Export Chromium path")
+  # @spec TOOLCHAIN-PIN-034
+  it "uses the runner Chromium-family browser for explicit browser specs" do
+    setup_step = system_step("Locate Chromium-family browser")
 
-    expect(setup_step).to include("id" => "setup_chrome")
-    expect(setup_step.fetch("uses")).to match(/\Abrowser-actions\/setup-chrome@[0-9a-f]{40}\z/)
-    expect(export_step.fetch("env")).to include(
-      "INSTALLED_CHROME_PATH" => "${{ steps.setup_chrome.outputs.chrome-path }}"
+    expect(setup_step.fetch("run")).to include(
+      "command -v google-chrome",
+      "command -v chromium-browser",
+      "command -v chromium",
+      'echo "::error::No Chrome/Chromium binary found on the runner"'
     )
-    expect(export_step.fetch("run")).to include('echo "CHROMIUM_PATH=$chrome_path" >> "$GITHUB_ENV"')
+    expect(setup_step.fetch("run")).to include('echo "CHROMIUM_PATH=$chrome_path" >> "$GITHUB_ENV"')
   end
 
   # @spec TEST-SUITE-019

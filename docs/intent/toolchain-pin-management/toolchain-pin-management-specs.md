@@ -145,6 +145,14 @@
   *Tests:* `spec/config/system_workflow_file_spec.rb`.
   *Code:* `.github/workflows/system_tests.yml`.
 
+- [x] **TOOLCHAIN-PIN-034** — The system-test job SHALL locate a
+  Chromium-family executable supplied by the GitHub-hosted runner, validate
+  that it is executable, and export its path for browser specs. When no such
+  executable is available, it SHALL fail before the browser suite runs rather
+  than downloading one through a separate network dependency.
+  *Tests:* `spec/config/system_workflow_file_spec.rb`.
+  *Code:* `.github/workflows/system_tests.yml`.
+
 ## Contract-Owned Agent CLI Versions
 
 - [x] **TOOLCHAIN-PIN-030** — `bin/update` SHALL NOT write agent CLI versions

@@ -144,6 +144,11 @@ runtime installation uses the runner's package indexes instead of issuing an
 unguarded duplicate refresh, while retaining the same bounded package-download
 settings as the client fallback installation.
 
+The system-test job uses the Chromium-family browser supplied by the
+GitHub-hosted runner and exports its executable path. It fails before tests when
+the runner provides no executable, rather than downloading a browser through a
+separate network dependency that can make the suite unavailable before it runs.
+
 That looseness needs one guard. The PGDG signing key is fetched at run time,
 and a runner whose download fails must not publish an unverified key: apt then
 treats the repository as unsigned, every later package operation fails with
