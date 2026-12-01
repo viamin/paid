@@ -21,10 +21,13 @@ impact.check(impact.git(root, "status", "--porcelain").empty?, "dirty_profile_so
 impact.check(!File.exist?("coverage"), "existing_coverage")
 sha = impact.revision(impact.git(root, "rev-parse", "HEAD").strip)
 selected = JSON.parse(ENV.fetch("TIA_EXPERIMENT_SELECTED_SPECS"))
+scope = impact.inventory(root, sha)
+full_only = selected == "FULL"
+selected = scope if full_only
 impact.check(selected.is_a?(Array) && selected.all? { |path| path.is_a?(String) }, "invalid_experimental_inventory")
 selected = selected.uniq.sort
-scope = impact.inventory(root, sha)
 impact.check(!selected.empty? && (selected - scope).empty?, "invalid_experimental_inventory")
+leg_order = full_only ? %w[full] : %w[full selected]
 output = File.join(root, "tmp/test_prof/matched_selection")
 impact.check(!File.exist?(output), "existing_profile_output")
 FileUtils.mkdir_p(output)
@@ -40,7 +43,7 @@ identity = { "source_sha" => sha, "recipe" => impact.recipe(root, sha), "seed" =
   "memory_total" => File.readlines("/proc/meminfo").find { |line| line.start_with?("MemTotal:") }&.strip,
   "artifact_upload_seconds" => nil,
   "selected_files" => selected, "selection_sha256" => Digest::SHA256.hexdigest(JSON.generate(selected)),
-  "leg_order" => %w[full selected], "cache_conditions" => "same runner; full first; fresh database and Qdrant per leg; no cache reset",
+  "leg_order" => leg_order, "cache_conditions" => "same runner; full first; fresh database and Qdrant per leg; no cache reset",
   "full_tia_acceptance" => false, "missed_failure_evidence" => "unknown" }
 impact.write_json(File.join(output, "identity.json"), identity)
 run = lambda do |environment, log, *command|
@@ -52,7 +55,7 @@ end
 Dir.mktmpdir("paid-impact-events-", ENV.fetch("RUNNER_TEMP", "/tmp")) do |temporary|
   recorder = File.join(temporary, "profile_events.rb")
   FileUtils.cp(File.join(root, "scripts/lib/rspec_impact/profile_events.rb"), recorder)
-  %w[full selected].each_with_index do |leg, position|
+  leg_order.each_with_index do |leg, position|
     destination = File.join(output, leg)
     FileUtils.mkdir_p(destination)
     database = "paid_impact_#{SecureRandom.hex(12)}"
