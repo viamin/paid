@@ -6,6 +6,15 @@ require_relative "../../../lib/paid/worker_admission"
 require_relative "../../../lib/paid/worker_admission/slot_pool"
 
 RSpec.describe Paid::WorkerAdmission do
+  describe ".process_start_ticks" do
+    it "rejects malformed process metadata with a clear identity error" do
+      allow(File).to receive(:read).with("/proc/self/stat").and_return("unknown")
+
+      expect { described_class.process_start_ticks }
+        .to raise_error(ArgumentError, /process start identity/)
+    end
+  end
+
   # @spec TEMPORAL-ORCHESTRATION-029
   describe ".slot_pool_directory" do
     let(:boot_id) { "9b330e3e-a816-41a3-bbbb-a7c34a3ae578" }
