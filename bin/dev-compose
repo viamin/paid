@@ -21,11 +21,14 @@ RESERVED_PROJECT_NAMES = %w[paid paid-rails-app].freeze
 DEFAULT_PROJECT_NAME = "paid-dev-compose"
 
 def cli_project_name(argv)
+  project_name = nil
+
   argv.each_with_index do |arg, index|
-    return argv[index + 1] if %w[-p --project-name].include?(arg)
-    return arg.split("=", 2).last if arg.start_with?("--project-name=")
+    project_name = argv[index + 1] if %w[-p --project-name].include?(arg)
+    project_name = arg.split("=", 2).last if arg.start_with?("--project-name=")
   end
-  nil
+
+  project_name
 end
 
 explicit_name = cli_project_name(ARGV)

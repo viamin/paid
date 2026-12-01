@@ -58,6 +58,26 @@ RSpec.describe "bin/dev-compose" do # rubocop:disable RSpec/DescribeClass
   end
 
   # @spec CONTAINER-RUNTIME-072
+  [
+    [ "--project-name", "paid-dev-compose", "--project-name", "paid" ],
+    [ "-p", "paid-dev-compose", "-p", "paid" ],
+    [ "--project-name=paid-dev-compose", "-p", "paid" ]
+  ].each do |arguments|
+    it "rejects the last duplicated project-name flag before calling docker" do
+      Dir.mktmpdir("dev-compose-spec") do |dir|
+        _docker_stub, calls_path = stub_docker(dir)
+        env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}" }
+
+        _stdout, stderr, status = run_dev_compose(env, *arguments, "up")
+
+        expect(status.success?).to be(false)
+        expect(stderr).to include('refusing Compose project name "paid"')
+        expect(File.exist?(calls_path)).to be(false)
+      end
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-072
   it "rejects the operating devcontainer's implicit build-image name as a project name" do
     Dir.mktmpdir("dev-compose-spec") do |dir|
       _docker_stub, calls_path = stub_docker(dir)

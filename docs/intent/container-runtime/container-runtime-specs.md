@@ -1165,7 +1165,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
 
 - [x] **CONTAINER-RUNTIME-072** — The root `docker-compose.yml` dev/test stack
   SHALL be launched only through a guard that resolves its Compose project
-  name from an explicit `-p`/`--project-name` argument, else
+  name from the last explicit `-p`/`--project-name` argument, else
   `COMPOSE_PROJECT_NAME`, else a default distinct from the operating
   devcontainer. Before invoking Docker Compose, the guard SHALL reject a
   resolved name that matches the operating devcontainer's Compose project

@@ -1235,8 +1235,9 @@ and is unchanged by this fix.
 
 **This PR (implemented).** `bin/dev-compose` wraps
 `docker compose -f docker-compose.yml` for the dev/test stack. It resolves
-the Compose project name from, in order, an explicit `-p`/`--project-name`
-CLI argument, `COMPOSE_PROJECT_NAME`, or the default `paid-dev-compose`. Before
+the Compose project name from, in order, the last explicit
+`-p`/`--project-name` CLI argument (matching Docker Compose),
+`COMPOSE_PROJECT_NAME`, or the default `paid-dev-compose`. Before
 building the `docker compose` invocation, it rejects a resolved name matching
 the operating devcontainer's project (`paid`) or implicit build image
 (`paid-rails-app`), exiting non-zero without ever invoking `docker`. An
