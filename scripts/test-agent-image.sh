@@ -40,7 +40,7 @@ docker run --rm \
     --security-opt no-new-privileges:true \
     --user agent \
     --tmpfs /tmp:exec,size=1g,mode=1777 \
-    --tmpfs /workspace:size=1g,mode=0755 \
+    --tmpfs /workspace:size=1g,mode=0755,uid=1000,gid=1000 \
     --tmpfs /home/agent/.claude:size=256m,mode=0700,uid=1000,gid=1000 \
     -v "${INNER_SCRIPT}:/tmp/test.sh:ro" \
     "${FULL_IMAGE}" bash /tmp/test.sh
