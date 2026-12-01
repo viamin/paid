@@ -603,7 +603,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
     end
 
     # @spec LLM-ROUTING-013
-    it "does not wait past the candidate deadline for a contended credential lease" do
+    it "executes Codex without waiting for another session credential lease" do
       stub_execs
       now = 100.0
       lease_timeouts = []
@@ -615,10 +615,10 @@ RSpec.describe Containers::StandaloneTextExecutor do
         false
       end
 
-      expect { executor.execute([ "codex", "exec", "hello" ]) }.to raise_error(AgentHarness::TimeoutError)
+      expect { executor.execute([ "codex", "exec", "hello" ]) }.not_to raise_error
 
-      expect(backend).not_to have_received(:exec_in_container_with_stdin)
-      expect(lease_timeouts.first).to eq(1.0)
+      expect(backend).to have_received(:exec_in_container_with_stdin)
+      expect(lease_timeouts).to be_empty
     end
 
     # @spec LLM-ROUTING-013

@@ -117,7 +117,12 @@ module Containers
       timeout = bounded_timeout(timeout)
       raise AgentHarness::TimeoutError, "Isolated text request timed out" unless timeout.positive?
 
-      with_managed_credential_lease(timeout: execution_credential_lease_timeout(timeout)) do
+      if runner.runner_key == "codex"
+        @codex_execution_credential = rotating_subscription_credential
+        @codex_credential_generation = @codex_execution_credential&.updated_at
+      end
+
+      with_execution_credential_lease(timeout: execution_credential_lease_timeout(timeout)) do
         execution_env = materialized_env(env)
         timeout = bounded_timeout(timeout)
         raise AgentHarness::TimeoutError, "Isolated text request timed out" unless timeout.positive?
@@ -212,6 +217,14 @@ module Containers
       (provider.api_key_env_var_names + env.select { |_, value| value == runner.effective_api_secret }.keys).uniq
     end
 
+    # Codex authenticates through the credential endpoint before its CLI starts.
+    # Its refresh row lease never spans command execution.
+    def with_execution_credential_lease(timeout: nil)
+      return yield if runner.runner_key == "codex"
+
+      with_managed_credential_lease(timeout: timeout) { yield }
+    end
+
     def with_managed_credential_lease(timeout: nil)
       credential = rotating_subscription_credential
       return yield unless credential
@@ -231,7 +244,7 @@ module Containers
     end
 
     def harvest_managed_credential # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
-      credential = rotating_subscription_credential
+      credential = @codex_execution_credential || rotating_subscription_credential
       return unless credential
 
       with_managed_credential_lease(timeout: managed_credential_lease_timeout) do |lease|
@@ -284,7 +297,8 @@ module Containers
     def persist_rotation(credential, raw, timeout: nil)
       result = TenantContext.with(account) do
         Runners::ManagedCredentialLifecycle.persist_rotation!(credential,
-          runner_key: runner.runner_key, raw: raw, timeout: timeout)
+          runner_key: runner.runner_key, raw: raw, timeout: timeout,
+          expected_updated_at: @codex_credential_generation)
       end
       log_harvest(result, credential)
     rescue StandardError

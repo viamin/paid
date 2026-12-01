@@ -61,6 +61,13 @@ provider runtime when the harness chooses its transport. The disposable
 executor removes that key from the Docker exec environment and retrieves it
 inside the container through the scoped credential identity. A host key must
 never substitute for the runner's selected credential.
+
+Codex commands do not hold the shared credential file lease. Authentication
+bootstrap serializes canonical refresh before execution. Post-command writeback
+uses a short database lease and skips a revoked or changed credential generation.
+A bootstrap refresh after the executor captured its generation can conservatively
+skip that executor's later harvest; it cannot overwrite the newer canonical state.
+
 Rotating managed credentials (Codex, OpenCode, OMP) reuse the provisioner's
 refresh/lease/harvest lifecycle — `Runners::ManagedCredentialLifecycle` — so a
 standalone request materializes a refreshed token and writes an in-container
