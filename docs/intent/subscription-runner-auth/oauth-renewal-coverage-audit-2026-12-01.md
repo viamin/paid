@@ -121,7 +121,10 @@ around refresh, a provider capability check
 source of truth for whether a runner key can reach `:refreshable` readiness --
 never Paid's own `ROTATING_RUNNER_KEYS` list alone), and harvest writing only
 to the still-current, unrevoked, same-generation canonical record. This audit
-does not change that contract; it verifies that the managed Codex and OMP
-flows, plus host-forwarded Claude credentials, currently satisfy it end-to-end.
-The managed browser-captured Claude flow, OpenCode, Gemini, and Copilot do not
-yet satisfy it; the long-lived Claude setup-token shape does not require it.
+does not change that contract; it verifies that OMP and host-forwarded Claude
+credentials currently satisfy it end-to-end. Managed Codex implements the
+contract's refresh and rotation pieces, but does not have current end-to-end
+unattended coverage: #5208, #5280, and #5262 must land before an expired
+stored Codex credential is supported. The managed browser-captured Claude flow,
+OpenCode, Gemini, and Copilot do not yet satisfy it; the long-lived Claude
+setup-token shape does not require it.
