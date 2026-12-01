@@ -67,6 +67,11 @@ RSpec.describe Containers::StandaloneTextExecutor do
         "expiresAt" => 9.hours.from_now.iso8601 })
     end
 
+    before do
+      allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis)
+        .and_return(instance_double(Redis, set: true, eval: 1))
+    end
+
     it "harvests before releasing the execution lease and pins proxy materialization" do
       allow(Containers::StandaloneTextCredential).to receive(:issue).and_call_original
       stub_text_exec do |_selected, command, _options|

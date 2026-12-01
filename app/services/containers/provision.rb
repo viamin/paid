@@ -2134,6 +2134,10 @@ module Containers
     end
 
     def with_subscription_managed_auth_lock(runner_key:, runner_credential:, lockfile:, skipped_event:)
+      if runner_key == "claude"
+        return with_shared_claude_managed_auth_lease(runner_credential, lockfile:, skipped_event:) { yield }
+      end
+
       # $! can belong to a caller's rescue rather than this operation.
       primary_error = nil
       lock_timeout = subscription_auth_lock_timeout
@@ -2194,6 +2198,41 @@ module Containers
     rescue Exception => error
       primary_error ||= error
       raise primary_error, cause: primary_error.cause
+    end
+
+    def with_shared_claude_managed_auth_lease(credential, lockfile:, skipped_event:) # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: "claude", credential:,
+        timeout: subscription_auth_lock_timeout) do
+        record_subscription_lease_attempt!(runner_key: "claude", state: RunnerAuthAttempt::LEASE_ACQUIRED,
+          started_at:, auth_source: :managed,
+          materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+          runner_credential: credential, metadata: { lockfile: lockfile })
+        begin
+          yield
+        rescue Exception => error
+          primary_error = error
+          raise
+        ensure
+          begin
+            harvest_managed_subscription_credential!("claude")
+          rescue StandardError => harvest_error
+            raise harvest_error unless primary_error
+
+            log_system("container.claude_managed_harvest_failed",
+              error_class: harvest_error.class.name, execution_error_class: primary_error.class.name)
+          end
+        end
+      end
+    rescue Runners::ManagedCredentialLifecycle::CredentialBusyError
+      log_system("container.claude_auth_lock.timeout", lockfile: lockfile,
+        lock_timeout_seconds: subscription_auth_lock_timeout)
+      log_system(skipped_event, credential_id: credential.id)
+      record_subscription_lease_attempt!(runner_key: "claude", state: RunnerAuthAttempt::LEASE_TIMEOUT,
+        started_at:, auth_source: :managed,
+        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+        runner_credential: credential, metadata: { lockfile: lockfile, lock_timeout_seconds: subscription_auth_lock_timeout })
+      raise ManagedCredentialBusyError, "claude"
     end
 
     def record_codex_lease_attempt!(state:, started_at:, auth_source: :host_forwarded,

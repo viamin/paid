@@ -2243,6 +2243,8 @@ RSpec.describe Containers::Provision do
     end
 
     context "with managed Claude credentials json" do
+      let(:managed_auth_redis) { instance_double(Redis, set: true, eval: 1) }
+
       let!(:managed_credential) do
         create(
           :runner_credential,
@@ -2275,6 +2277,7 @@ RSpec.describe Containers::Provision do
           gemini_local_config_path: nil,
           copilot_local_config_path: nil
         )
+        allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis).and_return(managed_auth_redis)
       end
 
       # @spec SUBSCRIPTION-RUNNER-AUTH-017
@@ -2405,13 +2408,12 @@ RSpec.describe Containers::Provision do
       it "does not execute Claude when the native credential lease is busy" do
         service.provision
         allow(service).to receive(:subscription_auth_lock_timeout).and_return(0)
-        lockfile = Runners::ManagedCredentialLifecycle.managed_auth_lockfile_path(runner_key: "claude", credential: managed_credential)
-        File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |owner|
-          owner.flock(File::LOCK_EX)
-          expect do
-            service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { raise "executed without ownership" }
-          end.to raise_error(Containers::Provision::ManagedCredentialBusyError)
-        end
+        allow(Runners::ManagedCredentialLifecycle).to receive(:with_managed_auth_lease)
+          .and_raise(Runners::ManagedCredentialLifecycle::CredentialBusyError)
+
+        expect do
+          service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { raise "executed without ownership" }
+        end.to raise_error(Containers::Provision::ManagedCredentialBusyError)
       end
 
       it "treats the managed credentials json as Claude subscription auth without env token injection" do
