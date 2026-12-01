@@ -21,6 +21,10 @@ on:
         description: "RSpec seed for both paired runs"
         type: string
         default: "40147"
+      selected_specs:
+        description: "Experimental JSON spec inventory; empty retains normal profiling"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -255,12 +259,18 @@ jobs:
           curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-connrefused "$QDRANT_URL/healthz"
 
       - name: Run test-prof
+        env:
+          TIA_EXPERIMENT_SELECTED_SPECS: ${{ inputs.selected_specs }}
         run: |
           set -o pipefail
           mkdir -p tmp/test_prof
           case "$PROFILE_MODE" in
             impact_pair)
-              bin/profile-test-impact
+              if [ -n "$TIA_EXPERIMENT_SELECTED_SPECS" ]; then
+                ruby .ephemeral-tests/tia-selected-pair.rb
+              else
+                bin/profile-test-impact
+              fi
               ;;
             factory_prof)
               FPROF=1 bin/rspec --exclude-pattern "spec/performance/**/*_spec.rb,spec/system/**/*_spec.rb" | tee tmp/test_prof/factory_prof.log
