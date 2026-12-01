@@ -3230,6 +3230,7 @@ module Activities
     #
     # The interval (default 30s) is well under the 120s heartbeat timeout
     # configured on the workflow side, giving plenty of margin.
+    # @spec TEMPORAL-ORCHESTRATION-029
     HEARTBEAT_INTERVAL = 30
 
     def with_periodic_heartbeat(*details, interval: HEARTBEAT_INTERVAL, agent_run: nil)
@@ -3288,11 +3289,15 @@ module Activities
       worker.report_on_exception = false
       canceled = false
       interrupted = false
+      heartbeat_submitted = false
       begin
         # Periodically heartbeat while the worker thread is still running.
         until worker.join(interval)
           begin
+            record_heartbeat_submission_started(agent_run, details) unless heartbeat_submitted
             context.heartbeat(*details)
+            record_heartbeat_submitted(agent_run, details) unless heartbeat_submitted
+            heartbeat_submitted = true
             check_infinite_loop!(agent_run) if agent_run
           rescue Temporalio::Error::CanceledError
             canceled = true
@@ -3303,8 +3308,10 @@ module Activities
             # worker's Interrupt and mask InfiniteLoopError).
             interrupted = true
             raise
-          rescue StandardError
-            # Best-effort; next iteration will retry.
+          rescue StandardError => error
+            record_heartbeat_delivery_failure(agent_run, details, error)
+            interrupted = true
+            raise
           end
         end
       ensure
@@ -3354,6 +3361,35 @@ module Activities
       # intentionally interrupted (infinite loop) — re-raising the
       # Interrupt would mask the InfiniteLoopError already propagating.
       worker.value unless interrupted
+    end
+
+    def record_heartbeat_submission_started(agent_run, details)
+      return unless agent_run
+
+      logger.info(
+        message: "agent_execution.heartbeat_submission_started",
+        agent_run_id: agent_run.id,
+        stage: details.first.to_s
+      )
+    end
+
+    def record_heartbeat_submitted(agent_run, details)
+      return unless agent_run
+
+      logger.info(
+        message: "agent_execution.heartbeat_submitted",
+        agent_run_id: agent_run.id,
+        stage: details.first.to_s
+      )
+    end
+
+    def record_heartbeat_delivery_failure(agent_run, details, error)
+      logger.warn(
+        message: "agent_execution.heartbeat_delivery_failed",
+        agent_run_id: agent_run&.id,
+        stage: details.first.to_s,
+        error_class: error.class.name
+      )
     end
 
     # @spec RUNNER-FALLBACK-002

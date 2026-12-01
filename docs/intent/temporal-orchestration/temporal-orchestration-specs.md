@@ -422,3 +422,20 @@
   cancellation, forced exit, queue changes or increased concurrency.
   *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`.
   *Code:* `bin/dev-roll-workers`, `bin/lib/rolling_worker_handoff.py`.
+
+- [x] **TEMPORAL-ORCHESTRATION-029** — While `RunAgent` waits for a container
+  execution or model-recovery operation, it SHALL submit periodic Temporal
+  heartbeats without treating provider output as heartbeat evidence. It SHALL
+  record bounded, secret-free stage observations before and after the first
+  heartbeat submission and for a delivery failure. A heartbeat delivery failure SHALL
+  stop the in-flight execution cooperatively and propagate to the existing
+  finite activity retry policy; it SHALL not be swallowed as provider failure
+  or fabricated as progress. Healthy quiet execution SHALL remain live, while
+  a genuinely hung provider remains bounded by its existing execution timeout.
+  Cancellation and a late attempt's terminal-state guard SHALL retain their
+  existing cleanup and ownership behavior (#5969).
+  *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`,
+  `spec/temporal/workflows/agent_execution_workflow_spec.rb`,
+  `spec/lib/paid/worker_admission_native_spec.rb`.
+  *Code:* `Activities::RunAgentActivity#with_periodic_heartbeat`,
+  `Workflows::AgentExecutionWorkflow#execute`.
