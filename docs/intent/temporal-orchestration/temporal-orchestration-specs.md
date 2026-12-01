@@ -351,7 +351,8 @@
   worker threads SHALL retain Ruby GC roots until a Ruby thread can safely
   unregister them. Activity heartbeats SHALL release the Ruby GVL while Core
   may wait for a Ruby slot notification. Source dependency builds SHALL provision
-  checksum-verified tools before Bundler. Worker boot SHALL activate locked
+  checksum-verified tools before Bundler and retry bounded transient download
+  failures. Worker boot SHALL activate locked
   dependencies before readiness helpers load JSON. Pre-Rails deployment identity
   capture SHALL load the trusted-measurement registry before its namespace
   consumers. Explicit fixed poller
