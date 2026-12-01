@@ -158,6 +158,9 @@ changes, so in-flight runs replay unchanged, and no completion-path work
 moves to the bounded poll/control queue.
 
 Worker boot eagerly loads the Rails application before workflow execution.
+Pre-Rails deployment identity capture loads the canonical trusted-measurement
+registry before its child namespace, retaining the allowlist and typed
+unknown-check error when Rails initializes its autoloader.
 Workflow constant lookup must not enter Zeitwerk autoload synchronization under
 the SDK determinism tracer. This changes no workflow commands or history.
 
