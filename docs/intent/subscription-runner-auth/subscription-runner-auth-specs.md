@@ -219,9 +219,10 @@
   *Code:* `ClaudeLoginSessions::InteractiveLogin`.
 
 - [x] **SUBSCRIPTION-RUNNER-AUTH-016** — When provisioning Claude native
-  credentials, Paid SHALL make the private config tmpfs writable by the non-root
-  agent, create credential files with private permissions, and reject failed or
-  indeterminate writes before recording materialization success. Error messages
-  SHALL NOT include credential contents or raw command output.
+  credentials or executing Claude Code, Paid SHALL make the private config tmpfs
+  writable by the non-root agent, direct Claude Code global configuration to
+  that tmpfs, create credential files with private permissions, and reject failed
+  or indeterminate writes before recording materialization success. Error
+  messages SHALL NOT include credential contents or raw command output.
   *Tests:* `spec/services/containers/provision_spec.rb`.
   *Code:* `Containers::Provision`.

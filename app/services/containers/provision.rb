@@ -3256,6 +3256,7 @@ module Containers
       agent_run&.external_metadata.to_h[ReviewDependencyImages::Selection::KEY].present?
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-016
     def environment_variables
       proxy_base = proxy_base_url
       bundle_path = prepared_review_dependencies? ? ReviewDependencyImages::Manifest::BUNDLE_PATH : "/tmp/bundle"
@@ -3266,6 +3267,7 @@ module Containers
         "KNOWLEDGE_SEARCH_URL=#{proxy_base}/api/proxy/knowledge/search",
         "PROJECT_ID=#{project.id}",
         "HOME=/home/agent",
+        "CLAUDE_CONFIG_DIR=/home/agent/.claude",
         "BUNDLE_PATH=#{bundle_path}",
         "BUNDLE_APP_CONFIG=/tmp/bundle-config",
         "YARN_CACHE_FOLDER=/workspace/.yarn-cache"

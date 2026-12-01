@@ -1541,12 +1541,17 @@ RSpec.describe Containers::Provision do
         service.provision
       end
 
-      it "sets writable Bundler and Yarn cache paths for all agent containers" do
+      # @spec SUBSCRIPTION-RUNNER-AUTH-016
+      it "sets writable tool state paths for all agent containers" do
+        allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?)
+          .with(:claude).and_return(false)
+
         expect(Docker::Container).to receive(:create) do |config|
           env = config["Env"]
           expect(env).to include("BUNDLE_PATH=/tmp/bundle")
           expect(env).to include("BUNDLE_APP_CONFIG=/tmp/bundle-config")
           expect(env).to include("YARN_CACHE_FOLDER=/workspace/.yarn-cache")
+          expect(env).to include("CLAUDE_CONFIG_DIR=/home/agent/.claude")
           mock_container
         end
 

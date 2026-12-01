@@ -40,7 +40,8 @@ Managed execution fails closed when its credential lease cannot be acquired.
 After execution starts, harvest is attempted before lease release even when
 execution raises. A failed execution can still produce a credential rotation.
 
-Provisioning initializes the private Claude config tmpfs for the non-root agent.
+Provisioning initializes the private Claude config tmpfs for the non-root agent
+and directs Claude Code's global configuration there.
 Native credential writes use private file permissions and must succeed before
 materialization success is recorded; a failed or indeterminate write stops
 provisioning without exposing credential content.
