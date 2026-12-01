@@ -57,10 +57,10 @@ check_tool "   warden" warden --version
 echo ""
 echo "2. CodeGraph Claude MCP setup:"
 # @spec CONTAINER-RUNTIME-062
-CLAUDE_CONFIG_DIR=/home/agent/.claude CODEGRAPH_TELEMETRY=0 \
+CODEGRAPH_TELEMETRY=0 \
     codegraph install --yes --location=global --no-permissions
 
-if ! CLAUDE_CONFIG_DIR=/home/agent/.claude node -e '
+if ! node -e '
 const fs = require("fs");
 const configPath = process.env.CLAUDE_CONFIG_DIR + "/.claude.json";
 const config = JSON.parse(fs.readFileSync(configPath, "utf8"));

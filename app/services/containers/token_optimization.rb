@@ -55,6 +55,7 @@ module Containers
     # Builds the CodeGraph knowledge graph inside the workspace and configures
     # the MCP server for all detected agents. Should be called after the repo
     # is cloned so the full tree is available for indexing.
+    # @spec CONTAINER-RUNTIME-062
     def self.codegraph_setup(container_service:)
       codegraph_init(container_service: container_service)
       codegraph_install(container_service: container_service)
@@ -77,6 +78,7 @@ module Containers
     def self.codegraph_install(container_service:)
       container_service.execute(
         [ "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
+        env: { "CLAUDE_CONFIG_DIR" => "/home/agent/.claude" },
         timeout: CODEGRAPH_INSTALL_TIMEOUT
       )
       Rails.logger.info(message: "container_manager.codegraph_mcp_configured")

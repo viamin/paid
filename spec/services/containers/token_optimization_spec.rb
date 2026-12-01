@@ -89,6 +89,7 @@ RSpec.describe Containers::TokenOptimization do
       )
       expect(container_service).to have_received(:execute).with(
         [ "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
+        env: { "CLAUDE_CONFIG_DIR" => "/home/agent/.claude" },
         timeout: described_class::CODEGRAPH_INSTALL_TIMEOUT
       )
     end
@@ -120,7 +121,8 @@ RSpec.describe Containers::TokenOptimization do
     it "configures MCP globally without modifying project files" do
       expect(container_service).to receive(:execute)
         .with([ "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
-              timeout: described_class::RTK_INIT_TIMEOUT)
+              env: { "CLAUDE_CONFIG_DIR" => "/home/agent/.claude" },
+              timeout: described_class::CODEGRAPH_INSTALL_TIMEOUT)
 
       described_class.codegraph_install(container_service: container_service)
     end

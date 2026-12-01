@@ -39,6 +39,7 @@ docker run --rm \
     --cap-add NET_RAW \
     --security-opt no-new-privileges:true \
     --user agent \
+    --env CLAUDE_CONFIG_DIR=/home/agent/.claude \
     --tmpfs /tmp:exec,size=1g,mode=1777 \
     --tmpfs /workspace:size=1g,mode=0755,uid=1000,gid=1000 \
     --tmpfs /home/agent/.cache:exec,size=512m,mode=0755,uid=1000,gid=1000 \
