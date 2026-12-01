@@ -84,10 +84,7 @@ module Issues
     end
 
     def eligible?
-      Automation::Strategies::AutoPick::DefaultCandidateSource
-        .eligible_scope(project)
-        .where(id: issue.id)
-        .exists?
+      false
     end
 
     # @spec CONFIDENCE-DELIVERY-003 @spec CONFIDENCE-DELIVERY-005
