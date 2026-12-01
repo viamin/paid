@@ -225,3 +225,31 @@
   SHALL NOT include credential contents or raw command output.
   *Tests:* `spec/services/containers/provision_spec.rb`.
   *Code:* `Containers::Provision`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-017** — When a managed native Claude access
+  token approaches or passes expiry and has a supported refresh grant, Paid
+  SHALL attempt bounded renewal through agent-harness, without provider I/O
+  under a database lock or changes to the parent process environment. Failed,
+  malformed, revoked or superseded exchanges SHALL NOT overwrite canonical
+  credentials. A validated native commit observed after the exchange deadline
+  SHALL be persisted without another provider call; caller cancellation SHALL
+  still propagate after the bounded canonical write. Warm containers SHALL defer native credential seeding until run
+  claim. Maintenance and execution SHALL serialize refresh and harvest
+  for the selected credential; lease contention SHALL fail closed. Native
+  runtime rotations SHALL persist only to their original record and generation.
+  A run selecting another runner SHALL NOT block on renewal or lease contention
+  for optional Claude material. A later explicit Claude execution SHALL obtain
+  its own managed lease; existing host and environment-token bindings SHALL NOT
+  switch to another managed identity. Long-lived tokens SHALL remain unchanged. Reconnect and provider usage limits
+  SHALL remain distinct from successful renewal.
+  *Tests:* `spec/services/runners/refresh_claude_credential_spec.rb`,
+  `spec/services/runners/managed_credential_lifecycle_spec.rb`,
+  `spec/services/containers/resolve_host_for_run_spec.rb`,
+  `spec/services/containers/provision_spec.rb`,
+  `spec/services/containers/standalone_text_executor_spec.rb`,
+  `spec/requests/api/standalone_text_credentials_spec.rb`,
+  `spec/jobs/claude_credential_keep_warm_job_spec.rb`.
+  *Code:* `Runners::RefreshClaudeCredential`, `Runners::ManagedCredentialLifecycle`,
+  `Containers::Provision`, `Containers::ResolveHostForRun`,
+  `Containers::StandaloneTextExecutor`, `Api::StandaloneTextCredentialsController`,
+  `ClaudeCredentialKeepWarmJob`.

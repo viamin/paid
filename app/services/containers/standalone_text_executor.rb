@@ -197,10 +197,11 @@ module Containers
       wrapped = env.except(*credential_keys).compact.merge(
         "PAID_MAX_OUTPUT_BYTES" => MAX_OUTPUT_BYTES.to_s
       )
+      identity_options = { account: account, runner: runner, expires_in: credential_expires_in, env_keys: credential_keys }
+      identity_options[:credential] = @claude_execution_credential if @claude_execution_credential
       wrapped.merge(
         "PAID_CREDENTIAL_URL" => "#{Containers::ProxyUrl.resolve(backend: Containers.backend, restricted: false)}/api/proxy/standalone-text-credential",
-        "PAID_CREDENTIAL_IDENTITY" => StandaloneTextCredential.issue(account: account, runner: runner,
-          expires_in: credential_expires_in, env_keys: credential_keys)
+        "PAID_CREDENTIAL_IDENTITY" => StandaloneTextCredential.issue(**identity_options)
       )
     end
 
@@ -217,7 +218,35 @@ module Containers
       return yield unless credential
 
       Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: runner.runner_key,
-        credential: credential, timeout: timeout || managed_credential_lease_timeout) { |lease| yield lease }
+        credential: credential, timeout: timeout || managed_credential_lease_timeout) do |lease|
+        return yield lease unless runner.runner_key == "claude"
+
+        refresh_options = { runner_key: "claude", lease_held: true }
+        refresh_options[:timeout] = bounded_timeout(nil) if @deadline
+        Runners::ManagedCredentialLifecycle.refresh_if_near_expiry!(credential, **refresh_options)
+        raise AgentHarness::TimeoutError, "Isolated text request timed out" if deadline_expired?
+        readiness = Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "claude")
+        unless readiness == :fresh
+          message = readiness == :refreshable ? "Managed Claude renewal is temporarily unavailable" :
+            "Managed Claude credential requires reconnecting"
+          raise Runners::ManagedCredentialLifecycle::Error, message
+        end
+        @claude_execution_credential = credential
+        @claude_execution_generation = credential.updated_at
+        begin
+          yield lease
+        ensure
+          begin
+            raw = read_managed_credential_rotation if @container
+            persist_captured_rotation(credential, raw, lease) if raw
+          rescue Docker::Error::DockerError, SystemCallError, DeadlineExceeded
+            log_harvest(Runners::ManagedCredentialLifecycle::Result.new(supported: true,
+              performed: false, reason: "harvest_failed"), credential)
+          ensure
+            @claude_execution_credential = nil
+          end
+        end
+      end
     end
 
     def managed_credential_lease_timeout
@@ -231,6 +260,8 @@ module Containers
     end
 
     def harvest_managed_credential # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
+      return if runner.runner_key == "claude"
+
       credential = rotating_subscription_credential
       return unless credential
 
@@ -283,8 +314,9 @@ module Containers
 
     def persist_rotation(credential, raw, timeout: nil)
       result = TenantContext.with(account) do
-        Runners::ManagedCredentialLifecycle.persist_rotation!(credential,
-          runner_key: runner.runner_key, raw: raw, timeout: timeout)
+        options = { runner_key: runner.runner_key, raw: raw, timeout: timeout }
+        options[:expected_updated_at] = @claude_execution_generation if runner.runner_key == "claude"
+        Runners::ManagedCredentialLifecycle.persist_rotation!(credential, **options)
       end
       log_harvest(result, credential)
     rescue StandardError
@@ -296,7 +328,12 @@ module Containers
       return nil if runner.api_key?
       return nil unless Runners::ManagedCredentialLifecycle.rotating?(runner.runner_key)
 
-      Runners::ManagedCredentialLifecycle.credential_for(account:, runner_key: runner.runner_key)
+      credential = Runners::ManagedCredentialLifecycle.credential_for(account:, runner_key: runner.runner_key)
+      if runner.runner_key == "claude" && credential &&
+          !ClaudeCredentials::Secret.parse(credential.token.to_s).native_credentials_json?
+        return nil
+      end
+      credential
     end
 
     def log_harvest(result, credential)
