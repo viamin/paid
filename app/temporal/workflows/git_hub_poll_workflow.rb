@@ -447,12 +447,9 @@ module Workflows
 
       workflow_id = "orchestrate-#{project_id}-#{issue_id}-#{Temporalio::Workflow.now.to_i}"
 
-      selected_host = capacity[:selected_host] || container_host
-      child_input = { project_id: project_id, issue_id: issue_id, container_host: selected_host }.compact
-
       Temporalio::Workflow.start_child_workflow(
         Workflows::FeatureOrchestrationWorkflow,
-        child_input,
+        { project_id: project_id, issue_id: issue_id },
         id: workflow_id,
         task_queue: Paid::AGENT_TASK_QUEUE,
         parent_close_policy: Temporalio::Workflow::ParentClosePolicy::ABANDON

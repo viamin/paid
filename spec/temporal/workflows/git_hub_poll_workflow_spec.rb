@@ -852,7 +852,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
     end
 
     # @spec CONTAINER-RUNTIME-073
-    it "uses the selected host for feature capacity and child execution" do
+    it "uses the selected host for feature capacity without pinning child execution" do
       evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_host: "remote" } ] }
 
       allow(workflow).to receive(:run_activity)
@@ -872,13 +872,13 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       )
       expect(Temporalio::Workflow).to have_received(:start_child_workflow).with(
         Workflows::FeatureOrchestrationWorkflow,
-        { project_id: project_id, issue_id: 20, container_host: "remote" },
+        { project_id: project_id, issue_id: 20 },
         anything
       )
     end
 
     # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
-    it "uses the capacity-selected fallback for feature child execution" do
+    it "does not pin feature execution to the capacity-selected fallback" do
       evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_hosts: %w[preferred remote] } ] }
 
       allow(workflow).to receive(:run_activity)
@@ -893,7 +893,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
 
       expect(Temporalio::Workflow).to have_received(:start_child_workflow).with(
         Workflows::FeatureOrchestrationWorkflow,
-        { project_id: project_id, issue_id: 20, container_host: "remote" },
+        { project_id: project_id, issue_id: 20 },
         anything
       )
     end

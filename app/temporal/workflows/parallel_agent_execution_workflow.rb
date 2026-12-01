@@ -12,7 +12,6 @@ module Workflows
   #     - custom_prompt: (optional) Custom prompt for this sub-task
   #     - goal: (optional) Goal type (defaults to "create_pr")
   #   parent_workflow_id: (optional) Identifier for this parallel execution group
-  #   container_host: (optional) Explicit execution host for capacity and children
   #   timeout_seconds: (optional) Overall timeout for all parallel tasks
   #
   # The workflow:
@@ -31,7 +30,6 @@ module Workflows
       sub_tasks = normalize_sub_tasks(input.fetch(:sub_tasks, []))
       parent_wf_id = input[:parent_workflow_id] || Temporalio::Workflow.info.workflow_id
       timeout_seconds = input.fetch(:timeout_seconds, DEFAULT_TIMEOUT_SECONDS)
-      container_host = input[:container_host]
       coordination_policy = normalize_coordination_policy(input[:coordination_policy])
 
       Temporalio::Workflow.logger.info(
@@ -46,7 +44,7 @@ module Workflows
       # Step 1: Check project-level capacity
       capacity = run_activity(
         Activities::CheckProjectRunCapacityActivity,
-        { project_id: project_id, container_host: container_host }.compact,
+        { project_id: project_id },
         timeout: 30
       )
 
@@ -73,7 +71,6 @@ module Workflows
         max_concurrent: max_concurrent,
         parent_wf_id: parent_wf_id,
         timeout_seconds: timeout_seconds,
-        container_host: container_host,
         coordination_policy: coordination_policy
       )
 
@@ -210,8 +207,7 @@ module Workflows
     # then waits for all to complete. Recomputes batch size from the latest
     # capacity check before each batch, and enforces an overall deadline
     # derived from timeout_seconds.
-    # @spec CONTAINER-RUNTIME-073
-    def launch_and_monitor_children(project_id:, sub_tasks:, max_concurrent:, parent_wf_id:, timeout_seconds:, container_host:, coordination_policy:)
+    def launch_and_monitor_children(project_id:, sub_tasks:, max_concurrent:, parent_wf_id:, timeout_seconds:, coordination_policy:)
       deadline = Temporalio::Workflow.now + timeout_seconds
       remaining_tasks = sub_tasks.dup
       all_results = []
@@ -253,7 +249,7 @@ module Workflows
         if batch_index > 0
           capacity = run_activity(
             Activities::CheckProjectRunCapacityActivity,
-            { project_id: project_id, container_host: container_host }.compact,
+            { project_id: project_id },
             timeout: 30
           )
 
@@ -300,7 +296,6 @@ module Workflows
           batch: batch,
           batch_index: batch_index,
           parent_wf_id: parent_wf_id,
-          container_host: container_host,
           deadline: deadline
         )
 
@@ -570,7 +565,7 @@ module Workflows
     # Launches a batch of child workflows in parallel and waits for all to complete.
     # Each child receives the remaining time until the workflow-level deadline,
     # ensuring the overall timeout_seconds cap is respected across all batches.
-    def execute_batch(project_id:, batch:, batch_index:, parent_wf_id:, container_host:, deadline:)
+    def execute_batch(project_id:, batch:, batch_index:, parent_wf_id:, deadline:)
       timestamp = Temporalio::Workflow.now.to_i
       child_timeout = [ (deadline - Temporalio::Workflow.now).to_i, 1 ].max
 
@@ -589,7 +584,6 @@ module Workflows
         }
         child_input[:agent_type] = agent_type if task.key?(:agent_type)
         child_input[:custom_prompt] = task[:custom_prompt] if task[:custom_prompt]
-        child_input[:container_host] = container_host if container_host.present?
 
         Temporalio::Workflow.logger.info(
           message: "parallel_execution.launching_child",
