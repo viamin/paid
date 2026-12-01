@@ -30,10 +30,18 @@ if [ ! -f "${INNER_SCRIPT}" ]; then
     exit 1
 fi
 
-# Run tests inside the container.
-# The inner script is mounted read-only so it can be linted independently by shellcheck
-# and to avoid complex quoting/escaping issues that arise with large bash -c strings.
+# Run the smoke suite under the production isolation contract. The inner script
+# is mounted read-only so it can be linted independently by shellcheck.
+# @spec CONTAINER-RUNTIME-062
 docker run --rm \
+    --read-only \
+    --cap-drop ALL \
+    --cap-add NET_RAW \
+    --security-opt no-new-privileges:true \
+    --user agent \
+    --tmpfs /tmp:exec,size=1g,mode=1777 \
+    --tmpfs /workspace:size=1g,mode=0755 \
+    --tmpfs /home/agent/.claude:size=256m,mode=0700,uid=1000,gid=1000 \
     -v "${INNER_SCRIPT}:/tmp/test.sh:ro" \
     "${FULL_IMAGE}" bash /tmp/test.sh
 
