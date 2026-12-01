@@ -1755,7 +1755,7 @@ module Containers
         )
       end
 
-      record_unmanaged_materialization!("claude", auth_source: :host_forwarded) if seeded
+      record_unmanaged_materialization!("claude", :host_forwarded) if seeded
 
       # Only tag the row as materialized when the seeding path actually wrote
       # the credential; otherwise the local-copy branch silently no-ops and a
