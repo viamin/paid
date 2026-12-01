@@ -16,12 +16,28 @@ RSpec.describe "Native Temporal slot lifecycle" do # rubocop:disable RSpec/Descr
 
   # @spec TEMPORAL-ORCHESTRATION-024
   it "completes heartbeat and GC contention, cancellation, and admission release" do
+    output, status = native_result(script, timeout: 120)
+
+    expect(status.success?).to be(true), output
+    expect(output).to include('"workflows_completed":32', '"cancellation":true', '"admission_released":true')
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-021
+  it "acknowledges both live idle roles before shutting down either worker" do
+    idle_script = File.expand_path("../../fixtures/worker_admission_idle.rb", __dir__)
+    output, status = native_result(idle_script, timeout: 180)
+
+    expect(status.success?).to be(true), output
+    expect(output).to include('"idle_acknowledged":true', '"workers_stayed_live":true', '"post_shutdown_released":true')
+  end
+
+  def native_result(path, timeout:)
     output = +""
     status = nil
-    Open3.popen2e(RbConfig.ruby, script, pgroup: true) do |input, stream, waiter|
+    Open3.popen2e(RbConfig.ruby, path, pgroup: true) do |input, stream, waiter|
       input.close
       begin
-        Timeout.timeout(120) do
+        Timeout.timeout(timeout) do
           output << stream.read
           status = waiter.value
         end
@@ -33,7 +49,6 @@ RSpec.describe "Native Temporal slot lifecycle" do # rubocop:disable RSpec/Descr
       end
     end
 
-    expect(status.success?).to be(true), output
-    expect(output).to include('"workflows_completed":32', '"cancellation":true', '"admission_released":true')
+    [ output, status ]
   end
 end
