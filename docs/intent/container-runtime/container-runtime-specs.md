@@ -38,10 +38,10 @@
   hardened agent container, it SHALL honor `CLAUDE_CONFIG_DIR` and write the
   effective global MCP configuration in the existing writable private Claude
   directory. The image smoke acceptance SHALL execute that setup under the
-  production read-only rootfs, non-root user, dropped-capability, and
-  no-new-privileges contract, then inspect the CodeGraph MCP entry. A setup
-  failure SHALL remain explicit while normal agent execution continues without
-  the optional integration.
+  production automatic-target command, writable config mounts, read-only
+  rootfs, non-root user, dropped-capability, and no-new-privileges contract,
+  then inspect the CodeGraph MCP entry. A setup failure SHALL remain explicit
+  while normal agent execution continues without the optional integration.
   *Tests:* `scripts/test-agent-image.sh`, `scripts/test-agent-image-inner.sh`,
   `spec/services/containers/token_optimization_spec.rb`.
   *Code:* `docker/agent/Dockerfile`, `Containers::TokenOptimization`.

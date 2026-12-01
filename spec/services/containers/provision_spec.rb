@@ -1158,6 +1158,7 @@ RSpec.describe Containers::Provision do
               script.include?("/home/agent/.cache") &&
               script.include?("chown -R agent:agent /home/agent/.claude") &&
               script.include?("/home/agent/.gemini") &&
+              script.include?("/home/agent/.cursor") &&
               script.include?("/home/agent/.cursor-agent") &&
               script.include?("chown -R agent:agent /home/agent/.omp") &&
               script.include?("/home/agent/.config/omp") &&
@@ -1291,6 +1292,16 @@ RSpec.describe Containers::Provision do
           expect(tmpfs).to have_key("/home/agent/.codex")
           expect(tmpfs["/home/agent/.codex"]).to include("mode=0700")
           expect(tmpfs["/home/agent/.codex"]).to include("size=#{256 * 1024 * 1024}")
+          mock_container
+        end
+
+        service.provision
+      end
+
+      # @spec CONTAINER-RUNTIME-062
+      it "provides writable Cursor MCP config storage for CodeGraph auto-install" do
+        expect(Docker::Container).to receive(:create) do |config|
+          expect(config.dig("HostConfig", "Tmpfs", "/home/agent/.cursor")).to eq("size=#{64 * 1024 * 1024},mode=0700")
           mock_container
         end
 

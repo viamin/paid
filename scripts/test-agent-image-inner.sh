@@ -58,7 +58,7 @@ echo ""
 echo "2. CodeGraph Claude MCP setup:"
 # @spec CONTAINER-RUNTIME-062
 CLAUDE_CONFIG_DIR=/home/agent/.claude CODEGRAPH_TELEMETRY=0 \
-    codegraph install --target=claude --yes --location=global --no-permissions
+    codegraph install --yes --location=global --no-permissions
 
 if ! CLAUDE_CONFIG_DIR=/home/agent/.claude node -e '
 const fs = require("fs");
