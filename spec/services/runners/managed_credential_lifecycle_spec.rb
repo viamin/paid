@@ -185,7 +185,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:copilot)).to be(false)
     end
 
-    it "supports Codex and Claude refresh-token exchange, which the managed lifecycle relies on" do
+    it "supports Codex and the Claude exchange used by OMP and host-forwarded credentials" do
       expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:codex)).to be(true)
       expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:claude)).to be(true)
     end

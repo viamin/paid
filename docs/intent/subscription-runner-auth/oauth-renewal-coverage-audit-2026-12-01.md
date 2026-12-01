@@ -28,7 +28,8 @@
 
 | Runner key | OAuth flow / capture | Canonical storage | Expiry representation | Refresh mechanism (verified) | Rotation writeback | Remote-safe | Tests |
 |---|---|---|---|---|---|---|---|
-| `claude` | Browser-code capture (`ClaudeLoginSessions::InteractiveLogin`) or managed setup token paste | `RunnerCredential` (`runner_key: "claude"`), encrypted `token` | `expires_at` + native `claudeAiOauth.expiresAt` (ms/s/ISO normalized) | Server-side `exchange_claude_refresh_token` via agent-harness; **verified supported** (`auth_capabilities(:claude)[:exchange] == true`) | N/A for managed setup token; native-file path relies on keep-warm refresh, which only targets **host-forwarded** files today (tracked separately by #5931) | Yes | `subscription_auth_providers_spec.rb`, `claude_login_sessions/interactive_login_spec.rb`, `provision_spec.rb` |
+| `claude` (managed setup token) | Managed setup-token paste | `RunnerCredential` (`runner_key: "claude"`), encrypted `token` | None; parsed as a long-lived token | None required or available; materialized as `CLAUDE_CODE_OAUTH_TOKEN`, with no native refresh material | N/A | Yes | `subscription_auth_providers_spec.rb`, `provision_spec.rb` |
+| `claude` (browser-captured native credential) | Browser-code capture (`ClaudeLoginSessions::InteractiveLogin`) | `RunnerCredential` (`runner_key: "claude"`), encrypted native `claudeAiOauth` JSON | `expires_at` + native `claudeAiOauth.expiresAt` (ms/s/ISO normalized) | **No managed pre-run exchange.** Provisioning materializes this row as-is; `exchange_claude_refresh_token` only keep-warms **host-forwarded** files (#5931). | None for the managed row; host-forwarded files are refreshed in place | Materialization only; not unattended across expiry | `claude_login_sessions/interactive_login_spec.rb`, `provision_spec.rb` |
 | `codex` | Device-code login (`CodexLoginSessions::DeviceFlow`) | `RunnerCredential` (`runner_key: "codex"`) | `expires_at` from native `auth.json` `tokens.access_token` expiry | `RefreshCodexCredential` -> agent-harness `managed_oauth_recovery`; **verified supported** (`exchange: true` via codex special case) | Per-credential lockfile lease + post-run harvest (`persist_codex_rotation!`) | No (gated; #5280/#5262/#5308 own the remaining release-adoption and provenance work) | `managed_credential_lifecycle_codex_recovery_spec.rb`, `provision_codex_managed_auth_2962_spec.rb` |
 | `opencode` | Same device-code flow, targets `opencode` | `RunnerCredential` (`runner_key: "opencode"`) | Same shape as Codex (`CodexCredentials::Secret`) | Code calls `AgentHarness::Authentication.exchange_refresh_token(:opencode)`; **verified unsupported** (`auth_capabilities(:opencode) == {auth_type: :api_key, exchange: false, ...}`) -- see finding below | Harvest path (reads CLI-rotated `auth.json` via container exec) is independent of the exchange call and unaffected | No | `managed_credential_lifecycle_spec.rb` (harvest only; pre-#5930 there was no coverage of the exchange-capability gate itself) |
 | `omp` | Claude-browser login targets `omp` | `RunnerCredential` (`runner_key: "omp"`), stores Claude-shaped credential | Native `claudeAiOauth.expiresAt` | Remaps exchange key to `:claude`; **verified supported** (reuses Claude's working exchange) | Per-credential lease + post-run SQLite harvest from the OMP auth broker | No (pending remote hardening) | `managed_credential_lifecycle_spec.rb` |
@@ -103,7 +104,7 @@ re-login in between.
 
 | Runner key | Local Docker | Remote Docker | Remaining user action if unsupported |
 |---|---|---|---|
-| `claude` (managed setup token) | Supported -- server-side refresh exchange is live and verified against the harness | Supported (remote-safe materializer) | None |
+| `claude` (managed setup token) | Not applicable -- the managed setup-token shape is long-lived and carries no access-token expiry to renew | Same | Reconfigure only if the long-lived token is revoked |
 | `claude` (native captured credential) | Not yet unattended -- keep-warm only maintains host-forwarded files, not Runner Logins-captured `RunnerCredential` rows (#5931) | Not yet unattended (same gap) | Re-authenticate via Runner Logins once the native credential's access token expires, until #5931 ships |
 | `codex` | Supported once #5208/#5280/#5262 land (readiness, adapter contract, and pin adoption are open); harvest provenance hardening is #5308 | Intentionally blocked (`remote_safe: false`) pending broader hardening | Re-authenticate via Connect Codex if refresh fails before those issues ship |
 | `opencode` | Not yet unattended across full expiry -- pre-run refresh is a verified no-op at the pinned harness (#5945); only in-container CLI self-refresh + harvest can keep it alive, and only while runs occur before full expiry | Not supported (`remote_safe: false`) | Re-authenticate via Runner Logins once the access token fully expires between runs |
@@ -120,6 +121,7 @@ around refresh, a provider capability check
 source of truth for whether a runner key can reach `:refreshable` readiness --
 never Paid's own `ROTATING_RUNNER_KEYS` list alone), and harvest writing only
 to the still-current, unrevoked, same-generation canonical record. This audit
-does not change that contract; it verifies which runner keys currently satisfy
-it end-to-end (`claude`, `codex`, `omp`) and which do not yet (`opencode`,
-`gemini`, `copilot`), and files the gaps accordingly.
+does not change that contract; it verifies that the managed Codex and OMP
+flows, plus host-forwarded Claude credentials, currently satisfy it end-to-end.
+The managed browser-captured Claude flow, OpenCode, Gemini, and Copilot do not
+yet satisfy it; the long-lived Claude setup-token shape does not require it.
