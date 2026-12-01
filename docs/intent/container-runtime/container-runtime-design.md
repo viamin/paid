@@ -1238,7 +1238,8 @@ and is unchanged by this fix.
 the Compose project name from, in order, the last explicit
 `-p`, attached `-pNAME`, or `--project-name` option in Docker Compose's
 global-option prefix (matching Docker Compose),
-`COMPOSE_PROJECT_NAME`, or the default `paid-dev-compose`. Before
+`COMPOSE_PROJECT_NAME`, or a deterministic checkout-scoped default formed from
+the checkout root's SHA-256 digest. Before
 building the `docker compose` invocation, it rejects a resolved name matching
 the operating devcontainer's project (`paid`) or implicit build image
 (`paid-rails-app`), exiting non-zero without ever invoking `docker`. An
@@ -1246,9 +1247,9 @@ accepted explicit name is forwarded as-is (no duplicate `--project-name`
 flag); an accepted default or environment-sourced name is passed through
 `--project-name` so the dev/test stack's containers, build-image tags, and
 named volumes (e.g. `postgres-data`) are scoped under a project distinct from
-the devcontainer's, regardless of checkout directory naming. `docker-compose.yml`
-itself is left unchanged so `ensure-networks-and-qdrant.sh`'s shared-labels
-behavior keeps working.
+the devcontainer's and other worktrees, while repeated calls from one checkout
+retain the same stack. `docker-compose.yml` itself is left unchanged so
+`ensure-networks-and-qdrant.sh`'s shared-labels behavior keeps working.
 
 ### Decisions and alternatives
 

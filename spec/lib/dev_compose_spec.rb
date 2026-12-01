@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require "fileutils"
+require "digest"
 require "json"
 require "open3"
 require "tmpdir"
@@ -105,10 +106,10 @@ RSpec.describe "bin/dev-compose" do # rubocop:disable RSpec/DescribeClass
   end
 
   # @spec CONTAINER-RUNTIME-072
-  it "defaults to a unique, isolated project name distinct from the operating devcontainer" do
+  it "defaults to a checkout-scoped project name distinct from the operating devcontainer" do
     Dir.mktmpdir("dev-compose-spec") do |dir|
       _docker_stub, calls_path = stub_docker(dir)
-      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}" }
+      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "COMPOSE_PROJECT_NAME" => nil }
 
       _stdout, stderr, status = run_dev_compose(env, "ps")
 
@@ -116,9 +117,32 @@ RSpec.describe "bin/dev-compose" do # rubocop:disable RSpec/DescribeClass
       calls = File.readlines(calls_path).map { |line| JSON.parse(line) }
       expect(calls.length).to eq(1)
       expect(calls.first.first(2)).to eq(%w[compose --project-name])
-      expect(calls.first[2]).to eq("paid-dev-compose")
+      expect(calls.first[2]).to eq("paid-dev-compose-#{Digest::SHA256.hexdigest(root)[0, 12]}")
       expect(calls.first[2]).not_to eq("paid")
       expect(calls.first).to include("--project-directory", root, "-f", File.join(root, "docker-compose.yml"), "ps")
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-072
+  it "uses independent default project names for separate checkouts" do
+    Dir.mktmpdir("dev-compose-checkouts") do |dir|
+      checkout_paths = %w[first second].map do |name|
+        checkout = File.join(dir, name)
+        FileUtils.mkdir_p(File.join(checkout, "bin"))
+        FileUtils.cp(script_path, File.join(checkout, "bin/dev-compose"))
+        checkout
+      end
+      _docker_stub, calls_path = stub_docker(dir)
+      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "COMPOSE_PROJECT_NAME" => nil }
+
+      checkout_paths.each do |checkout|
+        _stdout, stderr, status = Open3.capture3(env, File.join(checkout, "bin/dev-compose"), "ps")
+        expect(status.success?).to be(true), -> { "stderr: #{stderr}" }
+      end
+
+      project_names = File.readlines(calls_path).map { |line| JSON.parse(line)[2] }
+      expect(project_names).to eq(checkout_paths.map { |checkout| "paid-dev-compose-#{Digest::SHA256.hexdigest(checkout)[0, 12]}" })
+      expect(project_names.uniq.length).to eq(checkout_paths.length)
     end
   end
 
@@ -126,14 +150,15 @@ RSpec.describe "bin/dev-compose" do # rubocop:disable RSpec/DescribeClass
   it "keeps the isolated default when an exec command argument uses -p" do
     Dir.mktmpdir("dev-compose-spec") do |dir|
       _docker_stub, calls_path = stub_docker(dir)
-      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}" }
+      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "COMPOSE_PROJECT_NAME" => nil }
 
       _stdout, stderr, status = run_dev_compose(env, "exec", "web", "git", "-p", "diff")
 
       expect(status.success?).to be(true), -> { "stderr: #{stderr}" }
       calls = File.readlines(calls_path).map { |line| JSON.parse(line) }
       expect(calls.first).to eq(
-        %w[compose --project-name paid-dev-compose --project-directory] + [ root ] +
+        %w[compose --project-name] + [ "paid-dev-compose-#{Digest::SHA256.hexdigest(root)[0, 12]}" ] +
+          %w[--project-directory] + [ root ] +
           %w[-f] + [ File.join(root, "docker-compose.yml") ] +
           %w[exec web git -p diff]
       )

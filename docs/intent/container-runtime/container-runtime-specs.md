@@ -1167,8 +1167,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   SHALL be launched only through a guard that resolves its Compose project
   name from the last explicit `-p`, attached `-pNAME`, or `--project-name`
   option in Docker Compose's global-option prefix, else
-  `COMPOSE_PROJECT_NAME`, else a default distinct from the operating
-  devcontainer. Before invoking Docker Compose, the guard SHALL reject a
+  `COMPOSE_PROJECT_NAME`, else a deterministic checkout-scoped default distinct
+  from the operating devcontainer and other checkouts. Before invoking Docker
+  Compose, the guard SHALL reject a
   resolved name that matches the operating devcontainer's Compose project
   (`paid`) or its implicit rails-app build image (`paid-rails-app`), without
   starting a build, tag, recreate, or cleanup action. An accepted non-default

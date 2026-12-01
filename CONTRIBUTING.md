@@ -40,11 +40,11 @@ bin/dev-compose up --build
 
 On first boot, wait for the `web` service to finish `bin/setup` before using the app.
 
-`bin/dev-compose` wraps `docker compose -f docker-compose.yml` with an isolated
-Compose project name (default `paid-dev-compose`) and refuses to run under the
-operating devcontainer's reserved project name (`paid`), so this stack never
-builds, tags, recreates, or cleans up over the Dev Container option below —
-even when the checkout directory is named `paid`, as above.
+`bin/dev-compose` wraps `docker compose -f docker-compose.yml` with a
+checkout-scoped Compose project name and refuses to run under the operating
+devcontainer's reserved project name (`paid`), so separate worktrees cannot
+build, tag, recreate, or clean up each other's stacks or the Dev Container
+option below.
 
 By default, the checked-in Compose stack starts:
 

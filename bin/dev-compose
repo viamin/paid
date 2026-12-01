@@ -2,6 +2,7 @@
 # frozen_string_literal: true
 
 require "English"
+require "digest"
 
 # Guarded entry point for the root docker-compose.yml dev/test stack.
 #
@@ -18,7 +19,7 @@ require "English"
 root = File.expand_path("..", __dir__)
 
 RESERVED_PROJECT_NAMES = %w[paid paid-rails-app].freeze
-DEFAULT_PROJECT_NAME = "paid-dev-compose"
+PROJECT_NAME_PREFIX = "paid-dev-compose"
 GLOBAL_OPTIONS_WITH_VALUE = %w[
   -f --file --ansi --env-file --parallel --profile --progress --project-directory
 ].freeze
@@ -53,8 +54,12 @@ def cli_project_name(argv)
   project_name
 end
 
+def default_project_name(root)
+  "#{PROJECT_NAME_PREFIX}-#{Digest::SHA256.hexdigest(root)[0, 12]}"
+end
+
 explicit_name = cli_project_name(ARGV)
-requested_name = explicit_name || ENV["COMPOSE_PROJECT_NAME"] || DEFAULT_PROJECT_NAME
+requested_name = explicit_name || ENV["COMPOSE_PROJECT_NAME"] || default_project_name(root)
 
 if RESERVED_PROJECT_NAMES.include?(requested_name)
   warn "bin/dev-compose: refusing Compose project name #{requested_name.inspect} -- " \
