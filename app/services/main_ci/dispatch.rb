@@ -41,7 +41,7 @@ module MainCi
         @state.update!(repair_run: run, dispatch_count: @state.dispatch_count + 1,
           dispatched_at: Time.current, status: "repair_queued")
       end
-      rerun_ids.each { |id| @client.rerun_workflow_run_failed_jobs(@project.full_name, id) }
+      rerun_ids.each { |id| @client.rerun_workflow_run(@project.full_name, id) }
     end
 
     private

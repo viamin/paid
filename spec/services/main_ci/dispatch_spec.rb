@@ -41,7 +41,7 @@ RSpec.describe MainCi::Dispatch do
     settings.fetch("main_ci_recovery")["enabled"] = false
     Project.find(project.id).update!(review_settings: settings)
 
-    expect(client).not_to receive(:rerun_workflow_run_failed_jobs)
+    expect(client).not_to receive(:rerun_workflow_run)
     expect { described_class.call(state: held_state, client: client) }.not_to change(AgentRun, :count)
     expect(held_state.reload.dispatch_count).to eq(0)
   end
@@ -49,11 +49,23 @@ RSpec.describe MainCi::Dispatch do
   # @spec MAIN-CI-003
   it "commits one infrastructure retry claim before I/O and does not duplicate an ambiguous request" do
     state.update!(evidence: state.evidence.merge("failure_context" => "network error ECONNRESET"))
-    allow(client).to receive(:rerun_workflow_run_failed_jobs).and_raise(GithubClient::Error, "ambiguous timeout")
+    allow(client).to receive(:rerun_workflow_run).and_raise(GithubClient::Error, "ambiguous timeout")
     expect { described_class.call(state: state, client: client) }.to raise_error(GithubClient::Error)
     expect(state.reload.evidence.fetch("retried_run_ids")).to eq([ 101 ])
     expect { described_class.call(state: state, client: client) }.not_to change(AgentRun, :count)
-    expect(client).to have_received(:rerun_workflow_run_failed_jobs).once
+    expect(client).to have_received(:rerun_workflow_run).once
+  end
+
+  # @spec MAIN-CI-003 MAIN-CI-006
+  it "retries every job once so successful shard receipts share the new attempt" do
+    state.update!(evidence: state.evidence.merge("failure_context" => "network error ECONNRESET"))
+    request = stub_request(:post, "https://api.github.com/repos/#{project.full_name}/actions/runs/101/rerun")
+      .to_return(status: 201, body: "{}", headers: { "Content-Type" => "application/json" })
+    retry_client = GithubClient.new(token: "main-ci-test-token")
+
+    expect { 2.times { described_class.call(state: state, client: retry_client) } }.not_to change(AgentRun, :count)
+    expect(request).to have_been_requested.once
+    expect(state.reload.evidence.fetch("retried_run_ids")).to eq([ 101 ])
   end
 
   # @spec MAIN-CI-003
