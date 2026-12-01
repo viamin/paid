@@ -6,6 +6,7 @@ RSpec.describe ReviewThreads::FollowupAssessment do
   let(:project) { create(:project, allowed_github_usernames: [ "viamin" ]) }
   let(:run) { create(:agent_run, project: project, status: "no_output", error_message: "no_changes", source_pull_request_number: 42) }
   let(:thread) { { id: "thread_1", is_resolved: false, comments: [ { author: "viamin", body: "Fix input", path: "input.rb" } ] } }
+  let(:other_thread) { { id: "thread_2", is_resolved: false, comments: [ { author: "viamin", body: "Fix output", path: "output.rb" } ] } }
   let(:versions) { described_class.versions_for([ thread ], project: project) }
 
   # @spec FOCUSED-RUN-014
@@ -19,6 +20,15 @@ RSpec.describe ReviewThreads::FollowupAssessment do
     expect(described_class.blocks?(state, head_sha: "head", threads: [ changed ], project: project)).to be(false)
     expect(described_class.blocks?(state, head_sha: "head", threads: [ thread, thread.merge(id: "new") ], project: project)).to be(false)
     expect(described_class.blocks?(state, head_sha: "head", threads: [], project: project)).to be(false)
+  end
+
+  # @spec FOCUSED-RUN-014
+  it "does not block once part of the captured scope resolves, leaving the rest eligible" do
+    captured_versions = described_class.versions_for([ thread, other_thread ], project: project)
+    state = described_class.record!(run, status: "authorized", reason: "resolution_authorized",
+      head_sha: "head", thread_versions: captured_versions)
+
+    expect(described_class.blocks?(state, head_sha: "head", threads: [ other_thread ], project: project)).to be(false)
   end
 
   # @spec FOCUSED-RUN-014
