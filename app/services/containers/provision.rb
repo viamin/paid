@@ -2599,7 +2599,6 @@ module Containers
         "/home/agent/.cache",
         "/home/agent/.claude",
         "/home/agent/.gemini",
-        "/home/agent/.cursor",
         "/home/agent/.cursor-agent",
         "/home/agent/.kilocode",
         "/home/agent/.config/kilocode",
@@ -2633,7 +2632,6 @@ module Containers
       fix_tmpfs_ownership!(".claude")
       fix_codex_tmpfs_ownership!
       fix_gemini_tmpfs_ownership!
-      fix_tmpfs_ownership!(".cursor")
       fix_cursor_tmpfs_ownership!
       fix_kilocode_tmpfs_ownership!
       fix_kilocode_config_tmpfs_ownership!
@@ -3022,7 +3020,6 @@ module Containers
     #   /home/agent/.claude - tmpfs (256MB, for Claude CLI session/project data)
     #   /home/agent/.codex    - tmpfs (256MB, for Codex CLI config/session data)
     #   /home/agent/.gemini   - tmpfs (64MB, for Gemini CLI config/session data)
-    #   /home/agent/.cursor   - tmpfs (64MB, for Cursor MCP config)
     #   /home/agent/.cursor-agent - tmpfs (64MB, for Cursor agent CLI config/session data)
     #   /home/agent/.kilocode - tmpfs (64MB, for Kilocode CLI plugin/session data)
     #   /home/agent/.config/kilocode - tmpfs (64MB, for Kilocode CLI config)
@@ -3127,10 +3124,6 @@ module Containers
       # Gemini CLI stores config and session data under ~/.gemini.
       # Ownership is fixed by fix_gemini_tmpfs_ownership! after container start.
       tmpfs["/home/agent/.gemini"] = "size=#{64 * 1024 * 1024},mode=0700"
-
-      # CodeGraph auto-detects Cursor and installs its global MCP entry here.
-      # @spec CONTAINER-RUNTIME-062
-      tmpfs["/home/agent/.cursor"] = "size=#{64 * 1024 * 1024},mode=0700"
 
       # Cursor agent CLI stores config and session data under ~/.cursor-agent.
       # Ownership is fixed by fix_cursor_tmpfs_ownership! after container start.

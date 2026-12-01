@@ -45,7 +45,6 @@ docker run --rm \
     --tmpfs /home/agent/.claude:size=256m,mode=0700,uid=1000,gid=1000 \
     --tmpfs /home/agent/.codex:size=256m,mode=0700,uid=1000,gid=1000 \
     --tmpfs /home/agent/.gemini:size=64m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.cursor:size=64m,mode=0700,uid=1000,gid=1000 \
     --tmpfs /home/agent/.cursor-agent:size=64m,mode=0700,uid=1000,gid=1000 \
     --tmpfs /home/agent/.kilocode:size=64m,mode=0700,uid=1000,gid=1000 \
     --tmpfs /home/agent/.config/kilocode:size=64m,mode=0700,uid=1000,gid=1000 \

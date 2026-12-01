@@ -1110,7 +1110,7 @@ RSpec.describe Containers::Provision do
         expect(agent_run).to receive(:log!).with("system", "container.network.ready",
           metadata: hash_including(network: NetworkPolicy::NETWORK_NAME)).ordered
         expect(agent_run).to receive(:log!).with("system", "container.ownership_batch_fixed",
-          metadata: hash_including(dirs_count: 16)).ordered
+          metadata: hash_including(dirs_count: 15)).ordered
         expect(agent_run).to receive(:log!).with("system", "container.codex_config_seeded",
           metadata: hash_including(auth_source: "api_key_proxy")).ordered
         expect(agent_run).to receive(:log!).with("system", "container.firewall.applied",
@@ -1158,7 +1158,6 @@ RSpec.describe Containers::Provision do
               script.include?("/home/agent/.cache") &&
               script.include?("chown -R agent:agent /home/agent/.claude") &&
               script.include?("/home/agent/.gemini") &&
-              script.include?("/home/agent/.cursor") &&
               script.include?("/home/agent/.cursor-agent") &&
               script.include?("chown -R agent:agent /home/agent/.omp") &&
               script.include?("/home/agent/.config/omp") &&
@@ -1292,16 +1291,6 @@ RSpec.describe Containers::Provision do
           expect(tmpfs).to have_key("/home/agent/.codex")
           expect(tmpfs["/home/agent/.codex"]).to include("mode=0700")
           expect(tmpfs["/home/agent/.codex"]).to include("size=#{256 * 1024 * 1024}")
-          mock_container
-        end
-
-        service.provision
-      end
-
-      # @spec CONTAINER-RUNTIME-062
-      it "provides writable Cursor MCP config storage for CodeGraph auto-install" do
-        expect(Docker::Container).to receive(:create) do |config|
-          expect(config.dig("HostConfig", "Tmpfs", "/home/agent/.cursor")).to eq("size=#{64 * 1024 * 1024},mode=0700")
           mock_container
         end
 
