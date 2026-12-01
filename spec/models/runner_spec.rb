@@ -1986,7 +1986,7 @@ RSpec.describe Runner do
     def expect_minimax_runtime(runtime, model:, api_key:)
       expect(runtime.model).to eq("minimax/#{model}")
       expect(runtime.api_provider).to eq("minimax")
-      expect(runtime.chat_base_url).to eq("https://api.minimax.io/anthropic/v1")
+      expect(runtime.chat_base_url).to eq("https://api.minimax.io/anthropic")
       expect(runtime.chat_model).to eq(model)
       expect(runtime.env).to include(
         "ANTHROPIC_API_KEY" => api_key,
@@ -1994,6 +1994,24 @@ RSpec.describe Runner do
       )
       expect(runtime.env).not_to have_key("OPENAI_BASE_URL")
       expect(runtime.metadata[:config]["provider"]).to eq(expected_minimax_provider(model))
+    end
+
+    # @spec AGENT-HARNESS-005
+    it "composes the MiniMax Messages preflight endpoint without a duplicate version path" do
+      minimax_runner = create_opencode_runner(api_provider: "minimax", api_service_type: "minimax",
+        api_key: "test-minimax-key", model: "MiniMax-M3")
+      request = stub_request(:post, "https://api.minimax.io/anthropic/v1/messages")
+        .to_return(status: 401, headers: { "Content-Type" => "application/json" },
+          body: { type: "error", error: { type: "authentication_error", message: "invalid key" } }.to_json)
+      runtime = minimax_runner.agent_harness_runner_runtime
+
+      result = AgentHarness::Providers::Opencode.new.preflight_check(
+        env: runtime.env, provider_runtime: runtime, timeout: 1)
+
+      expect(request).to have_been_requested.once
+      expect(result).to include(healthy: false, error_category: :authentication)
+      expect(result[:diagnostics]).to include(http_status: 401, code: :invalid_credential)
+      expect(runtime.env["ANTHROPIC_BASE_URL"]).to eq("https://api.minimax.io/anthropic/v1")
     end
 
     it "builds runner runtime inputs instead of a local bootstrap wrapper" do # @spec AGENT-HARNESS-004

@@ -28,3 +28,12 @@
   *Tests:* `spec/models/runner_spec.rb`,
   `spec/services/runners/harness_execution_plan_spec.rb`.
   *Code:* `Runner#opencode_direct_outbound_unset_env`.
+
+- [x] **AGENT-HARNESS-005** — When Paid provides a MiniMax OpenCode runtime,
+  its harness Messages preflight base SHALL be the Anthropic API root so the
+  transport composes `/anthropic/v1/messages` exactly once. The OpenCode SDK
+  environment SHALL retain its `/anthropic/v1` base. Authentication, model,
+  proxy isolation and provider-owned response classification SHALL remain
+  unchanged.
+  *Code:* `Runner#opencode_runner_runtime`, `RunnerProviderCatalog`.
+  *Test:* `spec/models/runner_spec.rb`.

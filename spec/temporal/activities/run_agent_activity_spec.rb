@@ -4905,6 +4905,39 @@ expect(container_service).to receive(:execute).with(
       end
 
       # @spec RUNNER-FALLBACK-018
+      it "persists the public MiniMax preflight diagnostic contract" do
+        transport = instance_double(AgentHarness::Api::ChatTransport)
+        allow(transport).to receive(:call).and_return(
+          status: :failed, error: { category: :authentication, code: :invalid_credential,
+            http_status: 401, retryable: false, message: "secret-token" })
+        provider = AgentHarness::Providers::Opencode.new(preflight_transport: transport)
+        runtime = AgentHarness::ProviderRuntime.new(api_provider: "minimax", model: "MiniMax-M3",
+          base_url: "https://example.test/anthropic")
+        allow(activity).to receive(:run_harness_preflight!).and_call_original
+
+        expect {
+          activity.send(:run_harness_preflight!, agent_run: agent_run,
+            harness_provider: provider, runner: "opencode",
+            execution_env: { "MINIMAX_API_KEY" => "secret-token" }, provider_runtime: runtime)
+        }.to raise_error(described_class::RunnerExecutionError) { |error|
+          expect(error.diagnostics).to include(error_category: "authentication", code: "invalid_credential",
+            http_status: 401, retryable: false, provider_stage: "provider_request")
+        }
+        log = AgentRunLog.where(agent_run: agent_run, content: "agent_execution.preflight_diagnostics").last
+        expect(log.metadata).to include("code" => "invalid_credential", "provider_stage" => "provider_request")
+        expect(log.metadata.to_json).not_to include("secret-token", "example.test")
+      end
+
+      # @spec RUNNER-FALLBACK-006
+      it "classifies the public Claude structured usage-limit envelope" do
+        envelope = { type: "result", subtype: "success", is_error: true,
+          api_error_status: 429, api_error: "usage_limit_reached",
+          result: "You've hit your 5-hour limit · resets 7:40am (UTC)" }.to_json
+
+        expect(activity.send(:claude_session_limit_error?, "claude", envelope, "")).to be(true)
+      end
+
+      # @spec RUNNER-FALLBACK-018
       it "marks unsupported diagnostic fields unavailable without retaining strings" do
         result = activity.send(:safe_preflight_diagnostics,
           { error_category: "secret-token", diagnostics: { code: "secret-token", http_status: "secret-token", retryable: "yes" } })
@@ -6226,6 +6259,19 @@ expect(container_service).to receive(:execute).with(
             "error_message" => include("container OOM-killed; memory limit 4.0 GB")
           )
         )
+      end
+
+      # @spec CONTAINER-RUNTIME-077
+      it "retains container launch sizes in the failed runner attempt" do
+        failure = Containers::Provision::Result.failure(
+          error: "exit 255", stdout: "", stderr: "argument list too long", exit_code: 255,
+          diagnostics: { argv_count: 6, max_argument_bytes: 150_440, exec_env_bytes: 2_000 })
+        allow(container_service).to receive(:execute).and_return(failure, exec_success)
+
+        expect(activity.execute(agent_run_id: agent_run.id)[:success]).to be true
+        expect(agent_run.reload.runners_attempted).to include(
+          hash_including("success" => false, "diagnostics" => hash_including(
+            "max_argument_bytes" => 150_440, "exec_env_bytes" => 2_000)))
       end
 
       it "annotates bare SIGKILL without implying the container memory limit fired" do

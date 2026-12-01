@@ -1180,3 +1180,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   absence of OOM evidence SHALL NOT identify an external killer or prove OOM.
   *Code:* `Containers::Provision`.
   *Test:* `spec/services/containers/provision_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-077** — Before executing a container command, Paid
+  SHALL record argument and exec-environment override counts, total byte sizes
+  including string terminators, and largest entry sizes without retaining their
+  values in these diagnostics. Failed command results SHALL retain these sizes
+  for runner-attempt diagnostics. Exec-environment sizes SHALL describe overrides
+  only, without claiming to measure inherited container environment or kernel
+  argument limits.
+  *Code:* `Containers::Provision`, `Activities::RunAgentActivity`.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
