@@ -2,9 +2,7 @@
 # frozen_string_literal: true
 
 require "English"
-require "bundler/setup"
 require "digest"
-require "dotenv"
 
 # Guarded entry point for the root docker-compose.yml dev/test stack.
 #
@@ -69,7 +67,23 @@ end
 
 def compose_project_name_from_env_files(root, env_files)
   paths = env_files.empty? ? [ File.join(root, ".env") ] : env_files
-  paths.reduce({}) { |environment, path| environment.merge(Dotenv.parse(path)) }["COMPOSE_PROJECT_NAME"]
+  paths.filter_map { |path| compose_project_name_from_env_file(path) }.last
+end
+
+def compose_project_name_from_env_file(path)
+  return unless File.file?(path)
+
+  values = File.foreach(path).filter_map do |line|
+    match = line.match(/\A\s*(?:export\s+)?COMPOSE_PROJECT_NAME\s*=\s*(?<value>"[^"]*"|'[^']*'|[^#\s]*)\s*(?:#.*)?\z/)
+    match&.[](:value)
+  end
+  unquote_compose_project_name(values.last)
+end
+
+def unquote_compose_project_name(value)
+  return value unless value&.start_with?('"', "'")
+
+  value[1..-2]
 end
 
 explicit_name, env_files = compose_options(ARGV)

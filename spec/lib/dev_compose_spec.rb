@@ -41,6 +41,30 @@ RSpec.describe DevCompose do
     checkout
   end
 
+  def without_bundler_environment
+    bundle_environment = ENV.keys.grep(/\ABUNDLE_/).to_h { |key| [ key, nil ] }
+    ruby_options = ENV.fetch("RUBYOPT", "").split.reject { |option| option == "-rbundler/setup" }.join(" ")
+
+    bundle_environment.merge("RUBYOPT" => ruby_options)
+  end
+
+  # @spec CONTAINER-RUNTIME-072
+  it "starts Compose without the application bundle installed" do
+    Dir.mktmpdir("dev-compose-spec") do |dir|
+      checkout = temporary_checkout(dir, "paid-feature-branch")
+      _docker_stub, calls_path = stub_docker(dir)
+      env = without_bundler_environment.merge(
+        "PATH" => "#{dir}:#{ENV.fetch('PATH')}",
+        "COMPOSE_PROJECT_NAME" => nil
+      )
+
+      _stdout, stderr, status = Open3.capture3(env, File.join(checkout, "bin/dev-compose"), "ps", chdir: checkout)
+
+      expect(status.success?).to be(true), -> { "stderr: #{stderr}" }
+      expect(File.exist?(calls_path)).to be(true)
+    end
+  end
+
   # @spec CONTAINER-RUNTIME-072
   it "rejects the operating devcontainer's reserved project name from COMPOSE_PROJECT_NAME before calling docker" do
     Dir.mktmpdir("dev-compose-spec") do |dir|
