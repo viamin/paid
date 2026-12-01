@@ -64,17 +64,21 @@ module Activities
     def admission_for(user:, project:, input:)
       return no_eligible_host_admission if input.key?(:container_hosts) && input[:container_hosts].blank?
 
+      last_admission = nil
       candidate_hosts(input).each do |selected_host|
-        admission = Capacity::RunAdmission.call(
+        last_admission = Capacity::RunAdmission.call(
           user: user,
           project: project,
           goal: input[:goal],
           selected_host: selected_host,
           selected_host_limit: Containers.host_registry.host_limit_for(selected_host)
         )
-        return admission if admission[:allowed]
-        return admission unless Capacity::RunAdmission::HOST_LOCAL_DENIAL_REASONS.include?(admission[:reason])
+        return last_admission if last_admission[:allowed]
+        next if Capacity::RunAdmission::HOST_LOCAL_DENIAL_REASONS.include?(last_admission[:reason])
+
+        return last_admission
       end
+      last_admission
     end
 
     def candidate_hosts(input)

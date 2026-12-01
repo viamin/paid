@@ -25,6 +25,21 @@ RSpec.describe Activities::CheckRunCapacityActivity do
       expect(result).to include(has_capacity: true, selected_host: "remote")
     end
 
+    # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+    it "returns the final denial when every candidate host is at capacity" do
+      project.created_by.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 1)
+      create(:agent_run, :running, project: project, container_host: "preferred")
+      create(:agent_run, :running, project: project, container_host: "remote")
+
+      result = activity.execute(project_id: project.id, container_hosts: %w[preferred remote])
+
+      expect(result).to include(
+        has_capacity: false,
+        selected_host: "remote",
+        reason: "user_hard_ceiling"
+      )
+    end
+
     # @spec CONTAINER-RUNTIME-074 CONTAINER-RUNTIME-075
     it "does not try another host after a cross-host policy denial" do
       project.created_by.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 2)
