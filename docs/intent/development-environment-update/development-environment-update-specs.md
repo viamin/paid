@@ -145,7 +145,9 @@
   cohort to an immutable local snapshot, Paid SHALL verify standby identity,
   services and shared budgets before draining, retire originals only after SDK
   acknowledgement, and open replacement admission only after exact original
-  process absence. Launch/stop/release recovery SHALL preserve ownership and
+  process absence. Verified orphan conversion SHALL require a stale socket, no
+  live primary supervisor, unchanged wrapper source and both exact pane chains
+  under one owned tmux server. Launch/stop/release recovery SHALL preserve ownership and
   SHALL NOT repeat uncertain signals or restart other services.
   *Tests:* `spec/support/dev_worker_generations_cases.py`.
 

@@ -1,5 +1,6 @@
 """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-008"""
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -184,6 +185,55 @@ class GenerationCases(unittest.TestCase):
             handoff.return_value.snapshot.return_value = old
             capture.return_value.capture.return_value = {'revision': 'a' * 40}
             self.assertEqual(self.manager.prepare_snapshot(None, local_only=True), 2)
+
+    def orphan_fixture(self):
+        proc = self.root / 'proc'
+        proc.mkdir()
+        executable = self.root / 'tmux'
+        executable.touch()
+        def process(pid, parent, arguments, command):
+            p = proc / str(pid)
+            p.mkdir()
+            (p / 'stat').write_text(f'{pid} (process) S {parent}')
+            (p / 'comm').write_text(command)
+            (p / 'cmdline').write_bytes(b'\0'.join(os.fsencode(arg) for arg in arguments) + b'\0')
+            (p / 'cwd').symlink_to(self.root)
+            (p / 'exe').symlink_to(executable)
+        process(130, 1, ['tmux'], 'tmux: server')
+        old = {}
+        for index, role in enumerate(('poll', 'agent')):
+            pid, wrapper, pane = 100 + index, 110 + index, 120 + index
+            process(pid, wrapper, ['ruby'], 'ruby')
+            process(wrapper, pane, ['bash', 'bin/dev-temporal-worker', '--mode=' + role], 'bash')
+            process(pane, 130, ['sh', '/tmp/overmind-paid-fixture/worker_' + role], 'sh')
+            old[role] = {'pid': pid, 'workspace': str(self.root), 'revision': 'a' * 40}
+        return proc, old, process
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_verified_orphan_tmux_can_retire_workers_without_stopping_other_panes(self):
+        proc, old, _process = self.orphan_fixture()
+        with patch.object(self.manager, 'primary_socket_absent', return_value=True), patch.object(self.manager, 'git', return_value=''):
+            self.assertTrue(self.manager.orphan_can_retire(old, proc_root=proc))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_a_live_supervisor_or_unknown_wrapper_cannot_use_orphan_retirement(self):
+        proc, old, process = self.orphan_fixture()
+        with patch.object(self.manager, 'primary_socket_absent', return_value=True), patch.object(self.manager, 'git', return_value=''):
+            process(200, 1, ['overmind', 'start'], 'overmind')
+            self.assertFalse(self.manager.orphan_can_retire(old, proc_root=proc))
+            for path in (proc / '200').iterdir():
+                path.unlink()
+            (proc / '200').rmdir()
+            (proc / '110/cmdline').write_bytes(b'unknown-wrapper\0')
+            self.assertFalse(self.manager.orphan_can_retire(old, proc_root=proc))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_orphan_retirement_requires_stale_socket_and_unchanged_wrapper_source(self):
+        proc, old, _process = self.orphan_fixture()
+        with patch.object(self.manager, 'primary_socket_absent', return_value=False), patch.object(self.manager, 'git', return_value=''):
+            self.assertFalse(self.manager.orphan_can_retire(old, proc_root=proc))
+        with patch.object(self.manager, 'primary_socket_absent', return_value=True), patch.object(self.manager, 'git', return_value='changed'):
+            self.assertFalse(self.manager.orphan_can_retire(old, proc_root=proc))
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
     def test_drain_failure_retains_same_frozen_standby_for_recovery(self):

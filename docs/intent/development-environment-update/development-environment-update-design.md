@@ -300,3 +300,10 @@ private journal binds that unchanged primary fingerprint to a clean snapshot
 commit. A primary edit, snapshot mutation or invalid journal leaves adoption
 unknown. Production continues to use database observations and its explicit
 deployment identity without consulting local generation files.
+
+A stale primary socket alone does not authorize orphan retirement. A capable
+cohort may convert from orphaned tmux panes only after bounded process discovery
+finds no live primary Overmind, verifies both exact worker-wrapper/pane chains
+under one owned tmux server, and confirms the wrapper source is unchanged from
+the loaded revision. All original launch paths remain fenced through verified
+retirement. Unknown supervision continues to defer; other panes are preserved.

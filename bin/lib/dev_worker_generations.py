@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import socket
 import stat
 import subprocess
 import sys
@@ -150,7 +151,7 @@ class Generations:
         if previous:
             for value in old.values():
                 source_check(value)
-        elif not self.primary_can_retire():
+        elif not self.primary_can_retire() and not self.orphan_can_retire(old):
             raise HandoffError('primary supervisor does not support worker-only retirement')
         pool = old['agent']['slot_pool']['directory']
         if any(value['slot_pool']['directory'] != pool for value in old.values()):
@@ -364,6 +365,59 @@ class Generations:
             except (FileNotFoundError, ProcessLookupError):
                 continue
         return candidates == [True]
+
+    def primary_socket_absent(self):
+        path = Path(self.environment.get('PAID_DEV_UPDATE_OVERMIND_SOCKET',
+                                         self.environment.get('OVERMIND_SOCKET', str(self.root / '.overmind.sock'))))
+        if not path.is_absolute():
+            path = self.root / path
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                probe.settimeout(1)
+                probe.connect(str(path))
+            return False
+        except (FileNotFoundError, ConnectionRefusedError):
+            return True
+        except OSError:
+            return False
+
+    def orphan_can_retire(self, old, *, proc_root=Path('/proc')):
+        if set(old) != {'agent', 'poll'} or not self.primary_socket_absent():
+            return False
+        try:
+            deadline = time.monotonic() + 5
+            for directory in proc_root.iterdir():
+                if time.monotonic() >= deadline:
+                    return False
+                if not directory.name.isdigit() or directory.stat().st_uid != os.getuid():
+                    continue
+                try:
+                    if directory.joinpath('comm').read_text().strip() == 'overmind' and directory.joinpath('cwd').resolve(strict=True) == self.root:
+                        return False
+                except FileNotFoundError:
+                    continue
+            servers = set()
+            for role, value in old.items():
+                if value['workspace'] != str(self.root) or self.git('diff', value['revision'], '--', 'bin/dev-temporal-worker'):
+                    return False
+                def parent(pid):
+                    text = (proc_root / str(pid) / 'stat').read_text()
+                    return int(text[text.rindex(')') + 2:].split()[1])
+                wrapper = proc_root / str(parent(value['pid']))
+                arguments = [os.fsdecode(part) for part in wrapper.joinpath('cmdline').read_bytes().split(b'\0') if part]
+                if arguments != ['bash', 'bin/dev-temporal-worker', '--mode=' + role] or wrapper.joinpath('cwd').resolve(strict=True) != self.root:
+                    return False
+                pane = proc_root / str(parent(int(wrapper.name)))
+                arguments = [os.fsdecode(part) for part in pane.joinpath('cmdline').read_bytes().split(b'\0') if part]
+                if len(arguments) != 2 or arguments[0] != 'sh' or not arguments[1].startswith('/tmp/overmind-') or Path(arguments[1]).name != 'worker_' + role:
+                    return False
+                server = proc_root / str(parent(int(pane.name)))
+                if server.stat().st_uid != os.getuid() or server.joinpath('cwd').resolve(strict=True) != self.root or server.joinpath('exe').resolve(strict=True).name != 'tmux':
+                    return False
+                servers.add(int(server.name))
+            return len(servers) == 1
+        except (OSError, ValueError, KeyError):
+            return False
 
     @staticmethod
     def check_headroom():
