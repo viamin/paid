@@ -201,7 +201,7 @@ RSpec.describe AppleVerificationAttempts::Validate do
     expect(subject.reload).to have_attributes(status: "failed", failure_classification: "unsupported_capability")
   end
 
-  it "marks an xcodegen workflow unsupported when its profile lacks xcodegen" do # @spec APPLE-VERIFY-006, APPLE-WORKER-014
+  it "marks an xcodegen workflow invalid while guest execution remains unavailable" do # @spec APPLE-VERIFY-006, APPLE-WORKER-014
     subject = attempt
     content = <<~YAML
       version: 1
@@ -212,8 +212,6 @@ RSpec.describe AppleVerificationAttempts::Validate do
             project: ColorMatching.xcodeproj
             scheme: ColorMatching
           bootstrap: xcodegen
-          tests:
-            required: true
     YAML
     subject.apple_verification_workflow_revision.update_columns(
       configuration_content: content,
@@ -222,7 +220,8 @@ RSpec.describe AppleVerificationAttempts::Validate do
 
     result = described_class.call(attempt: subject)
 
-    expect(result).to have_attributes(valid: false, classification: "unsupported_capability", reason: "worker profile lacks xcodegen capability")
+    expect(result).to have_attributes(valid: false, classification: "project_configuration",
+      reason: 'unsupported guest operation "generate_xcode_project"')
   end
 
   it "returns the first failing check when multiple preconditions fail" do

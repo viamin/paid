@@ -25,7 +25,7 @@ RSpec.describe AppleVerification::GuestManifest::Build do
     expect(operations[3].fetch("payload")).to eq("workspace" => "Mac.xcworkspace", "scheme" => "Mac")
   end
 
-  it "generates the revision-bound Xcode project before building and testing" do # @spec APPLE-VERIFY-006
+  it "rejects Xcode generation before the guest executor ships it" do # @spec APPLE-VERIFY-006
     attempt = attempt_for(<<~YAML)
       version: 1
       profiles:
@@ -39,33 +39,8 @@ RSpec.describe AppleVerification::GuestManifest::Build do
             required: true
     YAML
 
-    operations = described_class.call(attempt:)
-
-    expect(operations.map { |operation| operation.fetch("type") }).to eq(%w[materialize_source generate_xcode_project build test export_artifacts])
-    expect(operations[1]).to include("payload" => { "spec" => "project.yml" }, "required" => true)
-  end
-
-  it "generates one project before every selected profile operation" do # @spec APPLE-VERIFY-006
-    attempt = attempt_for(<<~YAML)
-      version: 1
-      profiles:
-        ios-app:
-          platform: ios
-          xcode:
-            project: IOS.xcodeproj
-            scheme: IOS
-          bootstrap: spm
-        mac-app:
-          platform: macos
-          xcode:
-            project: Mac.xcodeproj
-            scheme: Mac
-          bootstrap: xcodegen
-    YAML
-
-    operations = described_class.call(attempt:)
-
-    expect(operations.map { |operation| operation.fetch("type") }).to eq(%w[materialize_source generate_xcode_project resolve_swift_packages build build export_artifacts])
+    expect { described_class.call(attempt:) }
+      .to raise_error(AppleVerification::ConfigurationParser::ConfigurationError, /unsupported guest operation/)
   end
 
   # @spec APPLE-WORKER-013
