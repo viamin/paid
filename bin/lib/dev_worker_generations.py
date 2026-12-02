@@ -516,7 +516,7 @@ end
             state['launch_requested'] = True
             self.save(state)
             self.command(['overmind', 'start', '--daemonize', '--any-can-die', '--no-port',
-                          '--auto-restart', '', '--timeout', '45', '--root', str(source), '--procfile', str(procfile),
+                          '--timeout', '45', '--root', str(source), '--procfile', str(procfile),
                           '--socket', socket], cwd=source, environment=environment)
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:

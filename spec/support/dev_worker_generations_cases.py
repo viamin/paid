@@ -513,6 +513,27 @@ class GenerationCases(unittest.TestCase):
                 self.manager.start(state)
             self.assertFalse(any(call.args[0][0:2] == ['overmind', 'start'] for call in commands.call_args_list))
 
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_launcher_disables_restart_through_environment_without_empty_cli_arguments(self):
+        generation = self.root / 'replacement'
+        source = generation / 'source'
+        source.mkdir(parents=True)
+        state = {'source': str(source), 'target': 'a' * 40, 'new_readiness': str(generation), 'pool': str(self.root / 'pool')}
+        def command(arguments, **options):
+            if arguments[0] == 'git':
+                return 'a' * 40
+            if arguments[0:3] == ['bundle', 'exec', 'ruby']:
+                return '["operating_primary", "operating_cable"]'
+            if arguments[0:2] == ['overmind', 'start']:
+                self.assertNotIn('', arguments)
+                self.assertEqual(options['environment']['OVERMIND_AUTO_RESTART'], '')
+                raise HandoffError('fixture launch observed')
+            return ''
+        with patch.object(self.manager, 'command', side_effect=command), patch('dev_worker_generations.subprocess.run') as run:
+            run.return_value.returncode = 1
+            with self.assertRaisesRegex(HandoffError, 'launch observed'):
+                self.manager.start(state)
+
     def test_unchanged_managed_update_still_synchronizes_prompt_defaults(self):
         state = {'phase': 'active', 'new_readiness': str(self.root / 'old')}
         fixture = self.fixture()
