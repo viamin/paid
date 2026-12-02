@@ -56,15 +56,15 @@ The executor may invoke Xcode or Simulator tools for an allowed operation; any
 repository build phase, test target, XCUITest, script, or helper launched by
 those tools is untrusted project code and runs only in the VM.
 
-`generate_xcode_project` is the only project-generation operation. Its payload
-is the literal repository-root `project.yml`; the guest invokes the image-pinned
-`xcodegen` tool only after source materialization and before package resolution,
-build, test, or capture. A workflow that requests it requires the immutable
-worker profile to advertise the `xcodegen` capability. The generated project is
-guest-local output: it is neither a source input nor an artifact unless a later
-allowed artifact operation explicitly exports diagnostics. The guest reports an
-unavailable capability or a failed generation operation; it never substitutes a
-repository setup script or silently continues to build or test.
+`generate_xcode_project` is the planned project-generation operation. Its
+payload is the literal repository-root `project.yml`; the guest will invoke the
+image-pinned `xcodegen` tool only after source materialization and before package
+resolution, build, test, or capture. The control plane may prepare and validate
+the corresponding workflow configuration, but the current protocol vocabulary
+does not admit the operation. Admission requires a coordinated protocol and
+guest-executor implementation, dispatch coverage, and revision-bound live
+acceptance evidence. This prevents a prepared profile from reaching an
+executor that cannot run the operation.
 
 Capture operations declare their platform and capture target. iOS/iPadOS use a
 Simulator screen; macOS uses an application window. Structured results identify
