@@ -631,6 +631,23 @@ RSpec.describe PartialCloseouts::Reconcile do
   end
 
   # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
+  it "keeps a local declaration when a tracked project shares the source repository" do
+    upstream_project = create(:project, :upstream_pr_target, account: project.account,
+      owner: "contributor", repo: "paid-fork", upstream_full_name: project.issue_target_repository.upcase)
+    tracked = create(:issue, project: upstream_project, github_number: 4, github_state: "open")
+    direct_target = create(:issue, project:, github_number: 4, github_state: "open")
+    create(:issue_dependency, issue: parent, depends_on_issue: tracked)
+    live_body = "Human edit\n\n## Dependencies\n\n- Depends on #4"
+    allow(client).to receive(:issue).and_return(OpenStruct.new(body: live_body))
+
+    described_class.call(agent_run: run, assessment: gaps([]))
+
+    expect(direct_target).to be_present
+    expect(parent.dependencies).to contain_exactly(tracked)
+    expect(client).not_to have_received(:update_issue)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
   it "does not add a local same-number dependency when the live body already declares the tracked target" do
     local_same_number = create(:issue, project:, github_number: 3, github_state: "open")
     crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")
