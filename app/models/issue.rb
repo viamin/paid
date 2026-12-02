@@ -20,6 +20,10 @@ class Issue < ApplicationRecord
     "Issue was reopened after closure. An operator must validate its current intent before it can be completed again."
   NON_BLOCKING_OPEN_DEPENDENCY_STATES = %w[recommend_close completed].freeze
   PR_REVIEW_PHASES = %w[draft restarted ready merged escalated].freeze
+  # Both phases are unreviewed draft work: an owner can convert a ready or
+  # escalated PR back to draft, which the scanner records as "restarted" and
+  # every draft-phase signal treats as a fresh draft.
+  DRAFT_PHASES = %w[draft restarted].freeze
   CONTROL_PRIORITIES = %w[P1 P2 P3].freeze
   TDD_REVIEW_STATES = %w[ready_for_review approved changes_requested].freeze
   # @spec LABEL-CONTROL-007. The Paid-local per-item activation state used in
@@ -521,7 +525,7 @@ class Issue < ApplicationRecord
   end
 
   def draft_phase?
-    pr_review_phase.in?(%w[draft restarted])
+    pr_review_phase.in?(DRAFT_PHASES)
   end
 
   def ready_phase?
