@@ -16,6 +16,7 @@ module Inbox
     ENHANCEMENT_ROUND_LIMIT_REASON = /\APaid (?:has )?reached the configured limit of \d+ enhancement re-evaluation rounds for this issue\.\z/
 
     CREATE_PR_RELEASE_CONDITION = "Complete a recovery run and verify the current draft head before marking the pull request ready."
+    CREATE_PR_REASON_PREFIX = "Draft PR #%<number>s stopped before review readiness:"
     RECOVERY_DEFAULTS = { dependency: nil, scanner_attempt: nil, pull_request: nil,
       agent_run: nil, active_run: nil, release_condition: nil }.freeze
 
@@ -40,6 +41,14 @@ module Inbox
     end
 
     def self.call(...) = new(...).call
+
+    def self.create_pr_reason(number:, error:)
+      "#{format(CREATE_PR_REASON_PREFIX, number:)} #{error}".truncate(500)
+    end
+
+    def self.create_pr_reason?(issue:, pull_request:)
+      issue.manual_review_reason.to_s.start_with?(format(CREATE_PR_REASON_PREFIX, number: pull_request.github_number))
+    end
 
     def initialize(issue:)
       @issue = issue

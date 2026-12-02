@@ -452,6 +452,28 @@ RSpec.describe Inbox::Queue do
       expect(entries).not_to include(have_attributes(kind: described_class::MERGE_APPROVAL_KIND, issue: pull_request))
     end
 
+    it "replaces source recovery with the merge decision when the draft becomes ready" do # @spec OPERATOR-INBOX-002M
+      project.update!(auto_merge_mode: "off", auto_pick_enabled: false)
+      source_issue = create_manual_review_issue(github_number: 48,
+        reason: "Draft PR #49 stopped before review readiness: Container stopped")
+      pull_request = create(:issue, :pull_request, project:, github_number: 49, parent_issue: source_issue,
+        pr_review_phase: "draft", awaiting_approval_since: 1.hour.ago, auto_merge_evaluated_at: Time.current,
+        auto_merge_blockers: snapshot_hash(
+          failed: [ blocker(signal: "owner_approved", reason_code: "owner_approval_missing") ],
+          not_evaluated: []
+        ))
+      failed_run = create(:agent_run, :timeout, project:, issue: source_issue,
+        pull_request_number: pull_request.github_number, goal: "create_pr")
+
+      pull_request.update!(pr_review_phase: "ready")
+      entries = described_class.call(user: user)
+
+      expect(entries).to include(have_attributes(kind: described_class::MERGE_APPROVAL_KIND, issue: pull_request))
+      expect(entries).not_to include(have_attributes(kind: described_class::MANUAL_REVIEW_KIND, issue: source_issue))
+      expect(source_issue.reload).to have_attributes(paid_state: "completed", manual_review_reason: nil)
+      expect(failed_run.reload.status).to eq("timeout")
+    end
+
     # @spec OPERATOR-INBOX-002B @spec NOTIFICATION-SEVERITY-008
     it "returns typed entries for visible blocking notifications" do
       notification = create_action_required_notification

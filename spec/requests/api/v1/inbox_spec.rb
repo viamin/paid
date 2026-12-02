@@ -88,6 +88,22 @@ RSpec.describe "Mobile inbox API" do
     )
   end
 
+  it "removes source recovery from the API when its draft becomes ready" do # @spec OPERATOR-INBOX-002M
+    stub_github_comments
+    source_issue = create(:issue, project:, paid_state: "manual_review",
+      manual_review_reason: "Draft PR #74 stopped before review readiness: Container stopped")
+    pull_request = create(:issue, :pull_request, project:, parent_issue: source_issue,
+      github_number: 74, pr_review_phase: "draft")
+    create(:agent_run, :timeout, project:, issue: source_issue,
+      pull_request_number: pull_request.github_number, goal: "create_pr")
+
+    pull_request.update!(pr_review_phase: "ready")
+    get "/api/v1/inbox/entries/manual_review:#{source_issue.id}", headers: headers
+
+    expect(response).to have_http_status(:not_found)
+    expect(source_issue.reload.paid_state).to eq("completed")
+  end
+
   it "keeps technical recovery visible while its replacement run is queued" do # @spec OPERATOR-INBOX-002M
     stub_github_comments
     source_issue = create(:issue, project:, paid_state: "manual_review")

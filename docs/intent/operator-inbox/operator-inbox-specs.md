@@ -172,9 +172,13 @@
   request SHALL NOT
   also appear as a `merge_approval` decision. A structured
   `paid-hold-review` on that pull request remains an independent human-only
-  decision and SHALL remain visible.
+  decision and SHALL remain visible. When GitHub later reports that pull
+  request ready or closed, reconciliation SHALL clear only this source
+  recovery hold while retaining its failed-run history.
   *Code:* `app/temporal/activities/mark_agent_run_failed_activity.rb`,
-  `app/services/inbox/manual_review_recovery.rb`, `app/services/inbox/queue.rb`.
+  `app/services/inbox/manual_review_recovery.rb`,
+  `app/services/inbox/reconcile_manual_review_recovery.rb`,
+  `app/services/inbox/queue.rb`.
   *Test:* `spec/temporal/activities/mark_agent_run_failed_activity_spec.rb`,
   `spec/services/inbox/queue_spec.rb`, `spec/services/inbox/count_spec.rb`,
   `spec/requests/api/v1/inbox_spec.rb`.
