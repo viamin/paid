@@ -422,21 +422,29 @@ RSpec.describe Inbox::Queue do
       expect(entries.map(&:issue)).not_to include(pr)
     end
 
-    it "surfaces a stale draft PR after its creating run terminates without finalization" do # @spec INBOX-FOUNDATION-008
+    it "routes a stalled draft PR away from merge approval while retaining an explicit human hold" do # @spec OPERATOR-INBOX-002K
       stalled_pr = create_stalled_draft_pr(github_number: 44)
-      expired_pr = create_stalled_draft_pr(github_number: 45, completed_at: 31.days.ago)
+      held_pr = create_stalled_draft_pr(github_number: 45)
+      held_pr.update!(labels: [ Automation::Strategies::AutoMerge::HOLD_FOR_REVIEW_LABEL ])
 
       entries = described_class.call(user: user, kind: described_class::MERGE_APPROVAL_KIND)
 
-      expect(entries.map(&:issue)).to include(stalled_pr)
-      expect(entries.map(&:issue)).not_to include(expired_pr)
-      entry = entries.find { |candidate| candidate.issue == stalled_pr }
-      expect(entry).to have_attributes(
-        summary_text: "Automation stopped before review readiness"
-      )
-      expect(entry.guidance).to include(stalled_execution: true)
-      expect(entry.guidance.fetch(:instruction)).to include("has not confirmed this pull request is merge-ready")
+      expect(entries.map(&:issue)).not_to include(stalled_pr)
+      expect(entries).to contain_exactly(have_attributes(issue: held_pr, summary_text: "Human review requested before merging"))
       expect(stalled_pr.reload.pr_review_phase).to eq("draft")
+    end
+
+    it "keeps a stalled draft's source manual-review request without a duplicate merge decision" do # @spec OPERATOR-INBOX-002K
+      source_issue = create_manual_review_issue(github_number: 46, reason: "Recover the stopped implementation.")
+      pull_request = create(:issue, :pull_request, project:, github_number: 47, parent_issue: source_issue,
+        pr_review_phase: "draft")
+      create(:agent_run, :timeout, project:, issue: source_issue, pull_request_number: pull_request.github_number,
+        goal: "create_pr")
+
+      entries = described_class.call(user: user)
+
+      expect(entries).to include(have_attributes(kind: described_class::MANUAL_REVIEW_KIND, issue: source_issue))
+      expect(entries).not_to include(have_attributes(kind: described_class::MERGE_APPROVAL_KIND, issue: pull_request))
     end
 
     # @spec OPERATOR-INBOX-002B @spec NOTIFICATION-SEVERITY-008

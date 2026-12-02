@@ -65,6 +65,16 @@ RSpec.describe "Mobile inbox API" do
     end
   end
 
+  it "does not list a stalled draft as a merge-approval decision" do # @spec OPERATOR-INBOX-002K
+    pull_request = create(:issue, :pull_request, project:, pr_review_phase: "draft")
+    create(:agent_run, :timeout, project:, pull_request_number: pull_request.github_number, goal: "create_pr")
+
+    get "/api/v1/inbox", params: { kind: Inbox::Queue::MERGE_APPROVAL_KIND }, headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch("entries")).to be_empty
+  end
+
   # @spec INBOX-FOUNDATION-012 MOBILE-API-006
   it "ignores a scalar search parameter" do
     issue

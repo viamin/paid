@@ -110,6 +110,13 @@ RSpec.describe Inbox::Count do
       expect(described_class.call(user: user)).to eq(5)
     end
 
+    it "does not count a draft PR with a terminal create_pr failure as merge approval" do # @spec OPERATOR-INBOX-002K
+      pull_request = create(:issue, :pull_request, project:, pr_review_phase: "draft")
+      create(:agent_run, :timeout, project:, pull_request_number: pull_request.github_number, goal: "create_pr")
+
+      expect(described_class.call(user:)).to eq(0)
+    end
+
     # @spec OPERATOR-INBOX-002D
     it "counts open manual_review issues" do
       create(:issue, project: project, paid_state: "manual_review", manual_review_reason: "Round limit reached.")
