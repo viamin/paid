@@ -341,8 +341,10 @@ RSpec.describe PartialCloseouts::Reconcile do
 
     described_class.call(agent_run: run, assessment: gaps([ mixed_case_gap ]))
 
+    replayed_run = AgentRun.find(run.id)
+    allow(replayed_run.project).to receive(:client).and_return(client)
     expect {
-      described_class.call(agent_run: AgentRun.find(run.id), assessment: gaps([ mixed_case_gap ]))
+      described_class.call(agent_run: replayed_run, assessment: gaps([ mixed_case_gap ]))
     }.not_to raise_error
     expect(parent.issue_dependencies.where(depends_on_owner: "viamin", depends_on_repo: "agent-harness", depends_on_number: 517).count).to eq(1)
   end
@@ -588,6 +590,41 @@ RSpec.describe PartialCloseouts::Reconcile do
       project.full_name, parent.github_number,
       body: a_string_including("## Blockers").and(a_string_including("- Requires ##{owner.github_number}"))
     )
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
+  it "preserves local, tracked cross-project, and unresolved external target identities" do
+    local = create(:issue, project:, github_number: 4, github_state: "open")
+    crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")
+    tracked = create(:issue, project: crystalball, github_number: 3, github_state: "open")
+    create(:issue_dependency, issue: parent, depends_on_issue: local)
+    create(:issue_dependency, issue: parent, depends_on_issue: tracked)
+    create(:issue_dependency, issue: parent, depends_on_issue: nil,
+      depends_on_owner: "other", depends_on_repo: "external", depends_on_number: 3)
+
+    described_class.call(agent_run: run, assessment: gaps([]))
+
+    local_references, qualified_references = Issues::ParseDependencies.extract(body: updated_body.sole)
+    expect(local_references).to eq(4 => false)
+    expect(qualified_references).to eq({ [ "viamin", "crystalball", 3 ] => false, [ "other", "external", 3 ] => false })
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
+  it "does not add a local same-number dependency when the live body already declares the tracked target" do
+    local_same_number = create(:issue, project:, github_number: 3, github_state: "open")
+    crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")
+    tracked = create(:issue, project: crystalball, github_number: 3, github_state: "open")
+    create(:issue_dependency, issue: parent, depends_on_issue: tracked)
+    live_body = "Human edit\n\n## Dependencies\n\n- Depends on viamin/crystalball#3"
+    allow(client).to receive(:issue).and_return(OpenStruct.new(body: live_body))
+
+    described_class.call(agent_run: run, assessment: gaps([]))
+
+    expect(local_same_number).to be_present
+    expect(client).not_to have_received(:update_issue)
+    local_references, qualified_references = Issues::ParseDependencies.extract(body: live_body)
+    expect(local_references).to be_empty
+    expect(qualified_references).to eq([ "viamin", "crystalball", 3 ] => false)
   end
 
   it "appends under the existing heading instead of adding a second one" do

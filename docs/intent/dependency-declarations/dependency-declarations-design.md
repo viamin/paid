@@ -58,6 +58,13 @@ Auto-Pick edges when an issue is synchronized and is also called directly by
 comment bodies. This prevents a stale association from bypassing an unresolved
 live declaration.
 
+When reconciliation republishes persisted dependency declarations, it retains
+their repository identity. Same-repository targets render as local references;
+tracked targets in another project and unresolved external targets render as
+qualified `owner/repo#N` references. The renderer compares complete convention
+lines against the live body, so an existing qualified declaration is not
+rewritten into a local same-number dependency.
+
 For Auto-Merge, a qualified reference outside the current repository remains a
 blocking declaration unless its exact normalized owner, repository, and number
 match a project tracked by the same account. The gate verifies that tracked
