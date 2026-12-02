@@ -25,21 +25,26 @@ module Api
     end
 
     def render_subscription # @spec LLM-ROUTING-005 LLM-ROUTING-011 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006
-      credential = if runner.runner_key == "claude" && identity[:credential_id]
-        account.runner_credentials.for_runner("claude").where(auth_kind: "oauth_token", revoked_at: nil)
-          .find_by(id: identity[:credential_id])
-      else
-        Runners::ManagedCredentialLifecycle.credential_for(account:, runner_key: runner.runner_key)
-      end
+      credential = credential_for_identity
       return render json: { error: "Managed subscription credential is unavailable" }, status: :service_unavailable unless credential
 
-      return render_unready_subscription unless refresh_managed_credential!(credential)
+      return render_unready_subscription unless credential_generation_matches?(credential) && refresh_managed_credential!(credential)
 
       materialization = Runners::SubscriptionAuthProviders.for_runner(runner.runner_key)&.materialize(secret: credential.token)
       return render json: { error: "Managed subscription credential cannot be materialized" }, status: :unprocessable_entity unless materialization&.supported?
 
       credential.update_column(:last_used_at, Time.current)
-      render json: { env: materialization.env, files: materialization.files }
+      payload = { env: materialization.env, files: materialization.files }
+      if runner.runner_key == "codex" && identity[:materialization_id]
+        payload[:materialization_receipt] = Containers::StandaloneTextCredential.materialization_receipt(identity: identity, credential: credential)
+      end
+      render json: payload
+    end
+
+    def credential_generation_matches?(credential)
+      return true unless %w[claude codex].include?(runner.runner_key) && identity[:credential_id]
+
+      credential.updated_at.iso8601(6) == identity[:credential_generation]
     end
 
     def refresh_managed_credential!(credential)
@@ -54,6 +59,13 @@ module Api
       return true if outcome == :refreshed
 
       Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: runner.runner_key) == :fresh
+    end
+
+    def credential_for_identity
+      return Runners::ManagedCredentialLifecycle.credential_for(account:, runner_key: runner.runner_key) unless identity.key?(:credential_id)
+
+      account.runner_credentials.where(id: identity[:credential_id], revoked_at: nil, auth_kind: "oauth_token")
+        .for_runner(runner.runner_key).first
     end
 
     def render_unready_subscription

@@ -1842,7 +1842,12 @@ module Containers
         return
       end
 
-      mount = codex_subscription_auth_mount
+      prepared = with_codex_host_auth_lock { seed_host_codex_credentials!(codex_subscription_auth_mount) }
+      raise ManagedCredentialBusyError, "codex" unless prepared
+    end
+
+    def seed_host_codex_credentials!(mount)
+      @codex_host_auth_digest = Digest::SHA256.file(File.join(mount.config_path, "auth.json")).hexdigest
       log_system("container.codex_credentials_shared",
         source_path: mount.host_path,
         auth_source: RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED)
@@ -1874,6 +1879,8 @@ module Containers
         metadata: { source: "host_mount" }
       )
       record_unmanaged_materialization!("codex", :host_forwarded) if seeded
+      record_codex_host_auth_digest!(@codex_host_auth_digest)
+      true
     end
 
     def seed_opencode_credentials!
@@ -2014,17 +2021,8 @@ module Containers
       SH
     end
 
-    # Serializes only Codex CLI executions that share a rotation-risk credential.
-    # Other container commands keep full parallelism, and different credentials
-    # map to different lockfiles.
-    #
-    # Managed credentials require the bounded lease; contention raises before
-    # execution. Host-forwarded Codex retains its legacy unlocked timeout path.
-    #
-    # For a managed RunnerCredential (#2962) the lease is keyed on the
-    # credential id and the rotated auth.json is harvested back into the
-    # canonical credential after the run. For a host-backed auth.json the lease
-    # is keyed on the source path and the rotated file is synced back to disk.
+    # Codex command execution stays concurrent; only login preparation and
+    # credential writes acquire leases. Other rotating runners retain exec leases.
     # @spec SUBSCRIPTION-RUNNER-AUTH-009
     def with_codex_auth_lock(command)
       runner_key = subscription_exec_runner_key(command)
@@ -2045,7 +2043,9 @@ module Containers
       end
       return yield unless provenance || credential
 
-      if credential
+      if runner_key == "codex"
+        with_codex_session_harvest(provenance) { yield }
+      elsif credential
         with_subscription_managed_auth_lock(
           runner_key: runner_key,
           runner_credential: credential,
@@ -2055,10 +2055,29 @@ module Containers
           materialize_claude_under_lease!(credential) if runner_key == "claude"
           yield
         end
-      elsif runner_key == "codex" && provenance.auth_source == RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
-        with_codex_host_auth_lock { yield }
       else
         yield
+      end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-009
+    def with_codex_session_harvest(provenance)
+      primary_error = nil
+      begin
+        yield
+      rescue Exception => error
+        primary_error = error
+        raise
+      ensure
+        begin
+          if provenance.auth_source == RunnerAuthAttempt::AUTH_SOURCE_MANAGED
+            harvest_codex_managed_credential!
+          elsif provenance.auth_source == RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
+            with_codex_host_auth_lock { sync_codex_auth_file_to_source! }
+          end
+        rescue StandardError
+          raise unless primary_error
+        end
       end
     end
 
@@ -2079,9 +2098,7 @@ module Containers
             auth_source: :host_forwarded,
             materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
             metadata: { lockfile: lockfile })
-          result = yield
-          sync_codex_auth_file_to_source!
-          result
+          yield
         else
           log_system("container.codex_auth_lock.timeout",
             lockfile: lockfile,
@@ -2091,7 +2108,7 @@ module Containers
             auth_source: :host_forwarded,
             materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
             metadata: { lockfile: lockfile, lock_timeout_seconds: lock_timeout })
-          yield
+          nil
         end
       ensure
         if acquired
@@ -2102,16 +2119,13 @@ module Containers
       end
     end
 
-    # Managed-credential lease (RDR-041 / #2962). The Codex CLI may rotate
-    # auth.json in-container (ROTATION_CONTAINER_MAY_ROTATE), so runs sharing a
-    # managed credential serialize on a per-credential lockfile and harvest the
-    # rotated state back into the canonical RunnerCredential before releasing.
+    # Codex holds the managed file lease only while preparing native login state.
     def with_codex_managed_auth_lock
       with_subscription_managed_auth_lock(
         runner_key: "codex",
         runner_credential: codex_managed_runner_credential,
         lockfile: codex_managed_auth_lockfile_path,
-        skipped_event: "container.codex_managed_harvest_skipped_without_lock"
+        skipped_event: "container.codex_login_skipped_without_lock"
       ) { yield }
     end
 
@@ -2165,7 +2179,8 @@ module Containers
             raise
           ensure
             begin
-              harvest_managed_subscription_credential!(runner_key)
+              # Codex uses this lease for login; its harvest runs after the command.
+              harvest_managed_subscription_credential!(runner_key) unless runner_key == "codex"
             rescue StandardError => harvest_error
               unless primary_error
                 primary_error = harvest_error
@@ -3981,6 +3996,10 @@ module Containers
       credential = codex_managed_runner_credential
       return false unless credential
 
+      with_codex_managed_auth_lock { materialize_codex_login!(credential) }
+    end
+
+    def materialize_codex_login!(credential)
       refreshed = refresh_codex_managed_credential!(provision: true)
       return false unless refreshed || Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "codex") == :fresh
 
@@ -4519,7 +4538,14 @@ module Containers
         return
       end
 
+      expected_digest = codex_host_auth_digest
+      unless expected_digest && Digest::SHA256.file(source_file).hexdigest == expected_digest
+        log_system("container.codex_host_harvest_skipped_stale_source")
+        return
+      end
+
       File.binwrite(source_file, Base64.strict_decode64(encoded))
+      record_codex_host_auth_digest!(Digest::SHA256.file(source_file).hexdigest)
       log_system("container.codex_auth_synced", source_path: source_path)
       duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round
       record_auth_attempt!(
@@ -4549,14 +4575,31 @@ module Containers
       )
     end
 
+    def codex_host_auth_digest
+      return @codex_host_auth_digest if @codex_host_auth_digest
+
+      snapshot = agent_run&.reload&.external_metadata&.dig("codex_host_auth_snapshot")
+      snapshot["digest"] if snapshot && snapshot["container_id"] == container&.id
+    end
+
+    def record_codex_host_auth_digest!(digest)
+      @codex_host_auth_digest = digest
+      return unless agent_run&.persisted?
+
+      agent_run.with_lock do
+        agent_run.update!(external_metadata: agent_run.external_metadata.merge(
+          "codex_host_auth_snapshot" => { "container_id" => container.id, "digest" => digest }
+        ))
+      end
+    end
+
     def codex_harness_provider
       AgentHarness.provider(:codex)
     end
 
     # Deterministic, per-credential lockfile for the managed auth lease. Keyed
-    # on the RunnerCredential id so runs sharing a credential serialize while
-    # independent credentials stay fully parallel. Delegates to
-    # Runners::ManagedCredentialLifecycle so standalone text execution and
+    # on the RunnerCredential id to protect login preparation and updates.
+    # Delegates to Runners::ManagedCredentialLifecycle so standalone text and
     # agent-run provisions resolve the identical lockfile for one credential.
     def codex_managed_auth_lockfile_path
       managed_auth_lockfile_path("codex", codex_managed_runner_credential)
@@ -4579,9 +4622,8 @@ module Containers
     # the canonical RunnerCredential under a per-credential lease when the access
     # token is near expiry. Returns truthy when a refresh ran, nil otherwise.
     #
-    # When `provision:` is true, the refresh is forced ahead of materialization
-    # even when a near-expiry refresh already ran this tick, so the materialized
-    # auth.json always reflects the freshest server-side state.
+    # Login preparation rechecks expiry under the row lease and materializes
+    # the current canonical state, including a refresh completed by another login.
     def refresh_codex_managed_credential_if_needed!(provision: false)
       credential = codex_managed_runner_credential
       return nil unless credential
@@ -4619,13 +4661,8 @@ module Containers
       refresh_state = RunnerAuthAttempt::REFRESH_NOT_NEEDED
 
       with_codex_managed_refresh_lease(credential) do
-        # Re-check after acquiring the lock: another Paid instance may have
-        # already refreshed this credential while we waited. When called from
-        # materialize_managed_codex_credentials! (provision: true) we bypass
-        # this re-check so the materialized auth.json always reflects the token
-        # that was current when we entered the near-expiry window, not a stale
-        # read from another concurrent refresh attempt.
-        unless provision || codex_managed_credential_near_expiry?(credential.reload)
+        # A concurrent login may already have refreshed the canonical token.
+        unless codex_managed_credential_near_expiry?(credential.reload)
           record_codex_refresh_attempt!(credential, started_at,
             refresh_state: RunnerAuthAttempt::REFRESH_NOT_NEEDED,
             result: RunnerAuthAttempt::RESULT_SKIPPED,
@@ -4705,7 +4742,7 @@ module Containers
 
     # Serializes concurrent refresh attempts on the same managed credential.
     # Uses the RunnerCredential row lock so refresh is safe across hosts once
-    # remote placement is enabled; pairs with the file-based exec lease.
+    # remote placement is enabled; Codex releases its file lease after login setup.
     def with_codex_managed_refresh_lease(credential)
       with_managed_refresh_lease(credential) { yield }
     end

@@ -19,15 +19,28 @@
   keep the canonical credential state in Paid through harvest/writeback, and
   SHALL emit managed auth telemetry for materialization, harvest, and lease
   stages.
-  Execution SHALL NOT start without acquiring the managed credential lease.
-  Harvest SHALL be attempted before release even when execution raises.
+  Codex credential leases SHALL cover only login preparation (refresh and native
+  materialization), and SHALL be released before preflight or command execution.
+  Coding and standalone text sessions sharing a Codex credential SHALL execute
+  concurrently. Host-forwarded Codex file leases SHALL cover only setup and
+  writeback. Harvest SHALL be attempted after execution even when it raises.
+  Standalone Codex materialization SHALL bind the selected credential and its
+  captured generation in the signed identity. Materialization and harvest
+  SHALL NOT reselect a newer credential for that execution.
+  A separate signed receipt SHALL bind the post-refresh materialization
+  generation and execution nonce. Harvest SHALL require that receipt and SHALL
+  preserve a legitimate CLI rotation after the endpoint refreshes the record,
+  while rejecting later canonical updates and receipts from other executions.
   A secondary harvest error SHALL NOT replace the original execution failure.
   When execution succeeds, a raised harvest error SHALL remain visible even
   when the caller is handling an unrelated exception.
   *Tests:* `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`,
-  `spec/services/runners/managed_credential_lifecycle_spec.rb`.
+  `spec/services/runners/managed_credential_lifecycle_spec.rb`,
+  `spec/requests/api/standalone_text_credentials_spec.rb`,
+  `spec/services/containers/standalone_text_executor_spec.rb`.
   *Code:* `Runners::SubscriptionAuthProviders`, `Runners::ManagedCredentialLifecycle`,
-  `Containers::Provision`.
+  `Containers::Provision`, `Containers::StandaloneTextCredential`,
+  `Containers::StandaloneTextExecutor`, `Api::StandaloneTextCredentialsController`.
 
 - [x] **SUBSCRIPTION-RUNNER-AUTH-003** — When Gemini or Copilot managed
   subscription auth is enabled, the system SHALL materialize the minimal native
@@ -131,13 +144,17 @@
 - [x] **SUBSCRIPTION-RUNNER-AUTH-009** — When a rotating managed credential is
   materialized, Paid SHALL persist trusted provenance binding its runner key,
   canonical credential identity and generation, agent run, and container lifecycle.
-  Execution SHALL resolve its lease and writeback source from that provenance,
-  and harvest SHALL write only to that still-current, unrevoked materialized record.
+  Login preparation and writeback SHALL resolve their credential source from
+  that provenance, and harvest SHALL write only to that still-current,
+  unrevoked materialized record.
   Missing, host-forwarded, replacement-container, changed-selection, or stale
   provenance SHALL be explicitly skipped and SHALL NOT establish managed readiness
   or import native auth into a canonical credential.
-  *Tests:* `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`.
-  *Code:* `Containers::Provision`, `RunnerAuthMaterialization`.
+  *Tests:* `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`,
+  `spec/services/containers/standalone_text_executor_spec.rb`,
+  `spec/requests/api/standalone_text_credentials_spec.rb`.
+  *Code:* `Containers::Provision`, `RunnerAuthMaterialization`,
+  `Containers::StandaloneTextExecutor`, `Api::StandaloneTextCredentialsController`.
 
 - [x] **RUNNER-LOGIN-NAV-001** — The application-wide Operations menu
   (desktop and mobile) SHALL expose a single provider-neutral "Runner

@@ -9,7 +9,8 @@ require "tmpdir"
 module Runners
   # Canonical refresh, execution leases and native rotation harvest for managed
   # subscription credentials. Claude exchanges use an isolated process and a
-  # generation-checked write; existing provider adapters retain their contracts.
+  # generation-checked write; Codex command execution remains concurrent while
+  # existing provider adapters retain their contracts.
   # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006 SUBSCRIPTION-RUNNER-AUTH-017 LLM-ROUTING-005
   class ManagedCredentialLifecycle
     ROTATING_RUNNER_KEYS = %w[codex opencode omp claude].freeze
@@ -239,7 +240,7 @@ module Runners
         end
 
         credential.with_lock do
-          if provision || near_expiry?(credential.reload, runner_key: runner_key)
+          if (provision && runner_key.to_s != "codex") || near_expiry?(credential.reload, runner_key: runner_key)
             exchange_refresh_token!(credential, runner_key: runner_key) ? :refreshed : :refresh_failed
           else
             :not_needed
@@ -314,22 +315,19 @@ module Runners
       # telemetry codes) instead of raising for known bad rotations.
       def persist_rotation!(credential, runner_key:, raw:, timeout: nil, expected_updated_at: nil) # @spec LLM-ROUTING-005 LLM-ROUTING-013
         with_persistence_timeout(credential, timeout) do
-          if runner_key.to_s == "claude"
-            next rejection_result("materialization_stale") unless credential.persisted?
+          next rejection_result("materialization_stale") unless credential.persisted?
 
-            credential.with_lock do
-              if credential.runner_key != "claude" || credential.auth_kind != "oauth_token" ||
-                  credential.revoked? || !expected_updated_at || credential.updated_at != expected_updated_at
-                rejection_result("materialization_stale")
-              else
-                persist_claude_rotation!(credential, raw)
-              end
-            end
-          else
+          credential.with_lock do
+            stale = credential.revoked? || (expected_updated_at && credential.updated_at != expected_updated_at)
+            stale ||= runner_key.to_s == "claude" &&
+              (credential.runner_key != "claude" || credential.auth_kind != "oauth_token" || !expected_updated_at)
+            next rejection_result("materialization_stale") if stale
+
             case runner_key.to_s
             when "codex" then persist_codex_rotation!(credential, raw)
             when "opencode" then persist_opencode_rotation!(credential, raw)
             when "omp" then persist_omp_rotation!(credential, raw)
+            when "claude" then persist_claude_rotation!(credential, raw)
             else
               raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
             end
@@ -553,6 +551,11 @@ module Runners
         return rejection_result("malformed_rotated_credential") unless parsed.codex_auth?
 
         return rejection_result("rotated_credential_missing_access_token") unless parsed.access_token.present?
+
+        current = CodexCredentials::Secret.parse(credential.token.to_s)
+        if parsed.tokens == current.tokens
+          return Result.new(supported: true, performed: false, reason: "no_rotated_credential")
+        end
 
         update_credential_from_rotation!(credential, token: rotated,
           expires_at: parsed.expires_at || credential.expires_at, storage_format: "codex_auth_json")
