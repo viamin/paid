@@ -22,8 +22,12 @@
 - [x] **CONTAINER-RUNTIME-059** — Agent containers SHALL receive read-only
   rootfs, dropped capabilities except `NET_RAW`, and no-new-privileges through
   Docker's `HostConfig`. Writable workspace and tmpfs paths SHALL remain usable
-  by the configured non-root agent. Docker inspection SHALL report the effective
-  restrictions, and ordinary agent execs SHALL NOT gain setup privileges.
+  by the configured non-root agent. Claude global configuration and its atomic
+  replacement files SHALL use the private writable Claude directory through
+  `CLAUDE_CONFIG_DIR`. OMP home state at `/home/agent/.omp` SHALL use a 256 MiB,
+  mode-0700 tmpfs with agent ownership established through both batched and
+  fallback setup. Docker inspection SHALL report the effective restrictions,
+  and ordinary agent execs SHALL NOT gain setup privileges.
   *Tests:* `spec/services/containers/provision_spec.rb`,
   `spec/services/containers/provision_for_chat_spec.rb`,
   `spec/services/containers/mcp_provisioner_tool_install_arm_spec.rb`.

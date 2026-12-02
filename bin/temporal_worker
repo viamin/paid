@@ -2,6 +2,7 @@
 # frozen_string_literal: true
 
 require_relative "../config/boot"
+require_relative "../app/services/trusted_measurements"
 require_relative "../app/services/trusted_measurements/deployment_signal"
 require_relative "../lib/paid/worker_readiness"
 require_relative "../lib/paid/worker_readiness/startup_identity"

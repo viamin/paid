@@ -1106,7 +1106,7 @@ RSpec.describe Containers::Provision do
         expect(agent_run).to receive(:log!).with("system", "container.network.ready",
           metadata: hash_including(network: NetworkPolicy::NETWORK_NAME)).ordered
         expect(agent_run).to receive(:log!).with("system", "container.ownership_batch_fixed",
-          metadata: hash_including(dirs_count: 14)).ordered
+          metadata: hash_including(dirs_count: 15)).ordered
         expect(agent_run).to receive(:log!).with("system", "container.codex_config_seeded",
           metadata: hash_including(auth_source: "api_key_proxy")).ordered
         expect(agent_run).to receive(:log!).with("system", "container.firewall.applied",
@@ -1143,6 +1143,7 @@ RSpec.describe Containers::Provision do
         )
       end
 
+      # @spec CONTAINER-RUNTIME-059
       # @spec SUBSCRIPTION-RUNNER-AUTH-016
       it "batches all ownership fixes into a single exec call" do
         service.provision
@@ -1154,6 +1155,7 @@ RSpec.describe Containers::Provision do
               script.include?("chown -R agent:agent /home/agent/.claude") &&
               script.include?("/home/agent/.gemini") &&
               script.include?("/home/agent/.cursor-agent") &&
+              script.include?("chown -R agent:agent /home/agent/.omp") &&
               script.include?("/home/agent/.config/omp") &&
               script.include?("chown agent:agent /home/agent/.codex")
           } ],
@@ -1161,6 +1163,7 @@ RSpec.describe Containers::Provision do
         )
       end
 
+      # @spec CONTAINER-RUNTIME-059
       it "falls back to individual ownership fixes when batch fails" do
         # First exec (batched ownership script) raises, triggering fallback
         exec_count = 0
@@ -1180,6 +1183,23 @@ RSpec.describe Containers::Provision do
           [ "/usr/bin/chown", "-R", "agent:agent", "/home/agent/.claude" ],
           hash_including(user: "root", Privileged: true)
         )
+        expect(mock_container).to have_received(:exec).with(
+          [ "/usr/bin/chown", "-R", "agent:agent", "/home/agent/.omp" ],
+          hash_including(user: "root", Privileged: true)
+        )
+      end
+
+      # @spec CONTAINER-RUNTIME-059
+      it "keeps Claude global config writes inside its private writable mount" do
+        expect(Docker::Container).to receive(:create) do |config|
+          config_directory = config.fetch("Env").find { |entry| entry.start_with?("CLAUDE_CONFIG_DIR=") }
+          expect(config_directory).to eq("CLAUDE_CONFIG_DIR=/home/agent/.claude")
+          expect(config.dig("HostConfig", "Tmpfs", "/home/agent/.claude")).to include("mode=0700")
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          mock_container
+        end
+
+        service.provision
       end
 
       # @spec CONTAINER-RUNTIME-059
@@ -1243,6 +1263,18 @@ RSpec.describe Containers::Provision do
         expect(Docker::Container).to receive(:create) do |config|
           tmp_options = config.dig("HostConfig", "Tmpfs", "/home/agent/.cache")
           expect(tmp_options.split(",")).to include("exec")
+          mock_container
+        end
+
+        service.provision
+      end
+
+      # @spec CONTAINER-RUNTIME-059
+      it "provides bounded writable OMP home storage with a read-only rootfs" do
+        expect(Docker::Container).to receive(:create) do |config|
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          expect(config.dig("HostConfig", "Tmpfs", "/home/agent/.omp")).to eq("size=268435456,mode=0700")
+          expect(config["User"]).to eq("agent")
           mock_container
         end
 
