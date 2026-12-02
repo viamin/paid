@@ -154,3 +154,10 @@
   Target regression tests SHALL preserve the catalog state present before each example.
   *Tests:* Per-target `spec/migrations/` paths in the rollup manifest.
   *Code:* Versioned `db/migrate/` paths in the rollup manifest.
+
+- [x] **POSTGRESQL-PERSISTENCE-030** — Removing the redundant
+  `review_dependency_builds.project_id` index SHALL retain the valid unique
+  `project_id, dependency_key` btree index, preserve rows and project lookup
+  access, and restore the original single-column index definition on rollback.
+  *Tests:* `spec/migrations/remove_redundant_review_dependency_build_project_index_spec.rb`.
+  *Code:* `RemoveRedundantReviewDependencyBuildProjectIndex`.
