@@ -5731,7 +5731,7 @@ module Containers
         output_received,
         timeout_check.heartbeat_path,
         heartbeat_age
-      )
+      ).merge(container_stop_requested: timeout_check.mutex.synchronize { timeout_check.timeout_reason_ref.call.present? })
     end
 
     def timeout_value_for(error, timeout:, startup_timeout:, idle_timeout:)

@@ -2111,7 +2111,7 @@ module Activities
           prompt: prompt
         )
       rescue Containers::Provision::TimeoutError => e
-        environment_available = smoke_attempt < 2 && smoke_retry_environment_available?(
+        environment_available = smoke_attempt < 2 && e.diagnostics[:container_stop_requested] != true && smoke_retry_environment_available?(
           agent_run,
           execution_environment,
           container_id: smoke_environment_id

@@ -4338,6 +4338,23 @@ expect(container_service).to receive(:execute).with(
         }.to raise_error(described_class::RunnerExecutionError, /streaming event/)
       end
 
+      # @spec RUNNER-FALLBACK-014
+      it "does not retry a container with watchdog stop intent while Docker still reports running" do
+        timeout_error = Containers::Provision::TimeoutError.new(
+          "Command timed out after 60 seconds", diagnostics: { container_stop_requested: true })
+        allow(container_service).to receive(:execute).and_raise(timeout_error)
+
+        expect {
+          run_direct_outbound_preflight(activity: activity, agent_run: agent_run,
+            container_service: container_service, provider: create_opencode_provider_for(user), user: user)
+        }.to raise_error(described_class::PreflightTimeoutError, /after 1 attempt/) { |error|
+          expect(error.diagnostics).to include(container_stop_requested: true)
+        }
+
+        expect(container_service).to have_received(:execute).once
+        expect(container_service).not_to have_received(:container_running?)
+      end
+
       it "succeeds if the smoke execution passes on the retry after a first timeout" do
         opencode_provider = create_opencode_provider_for(user)
         timeout_error = Containers::Provision::TimeoutError.new("Command timed out after 60 seconds")

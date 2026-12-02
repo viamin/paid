@@ -224,3 +224,12 @@ adoption retains the existing isolated text corrections while incorporating
 merged Claude usage-limit classification and MiniMax diagnostics; unrelated CLI
 pins remain unchanged. A healthy preflight result alone does not prove a provider
 request occurred: current GLM preflight may return a no-op result.
+
+## Smoke retry after watchdog timeout
+
+A watchdog timeout carries `container_stop_requested: true` once the watchdog
+has selected a stop reason. Smoke retry rejects that environment immediately;
+Docker can still report it running while its stop request is pending. Preserve
+the first timeout and diagnostics, then use normal eligible-runner recovery.
+Physical container inspection remains unchanged, and retry/deadline budgets
+are not renewed.

@@ -5368,7 +5368,9 @@ RSpec.describe Containers::Provision do
 
         expect {
           service.execute("stalling_command", timeout: 10, idle_timeout: 0.01)
-        }.to raise_error(described_class::IdleTimeoutError)
+        }.to raise_error(described_class::IdleTimeoutError) { |error|
+          expect(error.diagnostics).to include(container_stop_requested: true)
+        }
         expect(agent_run).to have_received(:log!).with("system", "container.watchdog.stop_requested",
           metadata: hash_including(container_id: "abc123container", attempt: 1))
       end
