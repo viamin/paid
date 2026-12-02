@@ -307,3 +307,9 @@ finds no live primary Overmind, verifies both exact worker-wrapper/pane chains
 under one owned tmux server, and confirms the wrapper source is unchanged from
 the loaded revision. All original launch paths remain fenced through verified
 retirement. Unknown supervision continues to defer; other panes are preserved.
+
+Untracked `WORKLOG.md` and `docs/auto-pick-unblock-queue-*.md` are operational
+notes. Keep them in the primary checkout and declare their exclusion in the
+snapshot receipt. Continue binding the original primary fingerprint, including
+those notes, so concurrent edits remain detectable. Tracked documentation and
+other untracked source retain normal capture and hooks.

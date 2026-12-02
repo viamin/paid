@@ -96,6 +96,17 @@ class SnapshotCases(unittest.TestCase):
             SourceSnapshot(self.root).capture(self.destination)
         self.assertFalse(self.destination.exists())
 
+    def test_untracked_operational_notes_remain_primary_only_and_are_declared(self):
+        report = self.root / 'docs/auto-pick-unblock-queue-2026-11-14.md'
+        report.parent.mkdir()
+        report.write_text('operator working report\n')
+        (self.root / 'WORKLOG.md').write_text('session notes\n')
+        result = SourceSnapshot(self.root).capture(self.destination)
+        self.assertEqual(set(result['excluded_operational_notes']), {'WORKLOG.md', str(report.relative_to(self.root))})
+        self.assertTrue(report.exists())
+        self.assertFalse((self.destination / report.relative_to(self.root)).exists())
+        self.assertFalse((self.destination / 'WORKLOG.md').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

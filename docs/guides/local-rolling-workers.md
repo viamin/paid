@@ -191,3 +191,7 @@ Local snapshot ownership defers ordinary `--drained` maintenance before stopping
 workers. Schema or dependency changes need coordinated primary-source integration
 and maintenance; the updater does not reopen retired primary launch fences as
 an incidental fallback.
+
+Untracked session notes and auto-pick working reports stay in the primary
+checkout. Snapshot receipts list these exclusions; tracked docs and new source
+are still captured with normal hooks.

@@ -13,6 +13,10 @@ from rolling_worker_handoff import HandoffError
 
 
 class SourceSnapshot:
+    @staticmethod
+    def operational_note(name):
+        return name == 'WORKLOG.md' or Path(name).match('docs/auto-pick-unblock-queue-*.md')
+
     def __init__(self, root):
         self.root = Path(root).resolve(strict=True)
         self.environment = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
@@ -22,7 +26,8 @@ class SourceSnapshot:
         result = subprocess.run(['git', '-C', str(cwd or self.root), *args], env=self.environment,
                                 capture_output=True, timeout=120, check=False)
         if result.returncode:
-            raise HandoffError('local snapshot Git operation failed: ' + args[0])
+            raise HandoffError('local snapshot Git operation failed: ' + args[0] +
+                               '; retained checkout: ' + str(cwd or self.root))
         return result.stdout
 
     def inputs(self):
@@ -43,7 +48,7 @@ class SourceSnapshot:
             secret_file = path.suffix.lower() in ('.key', '.pem', '.p12', '.pfx')
             if unsafe_name or secret_directory or plaintext_credentials or secret_file:
                 raise HandoffError('unsafe local snapshot path')
-            if os.fsencode(name) in untracked and path.parts[0] not in ('app', 'bin', 'lib', 'config', 'docs', 'spec', '.github', '.agents'):
+            if os.fsencode(name) in untracked and not self.operational_note(name) and path.parts[0] not in ('app', 'bin', 'lib', 'config', 'docs', 'spec', '.github', '.agents'):
                 raise HandoffError('untracked file is outside local source directories')
             source = self.root / path
             if any(part.is_symlink() for part in [source, *source.parents] if part != self.root and self.root in part.parents):
@@ -75,6 +80,9 @@ class SourceSnapshot:
         destination = Path(destination)
         before, files = self.inputs()
         primary_identity = self.deployment_identity()
+        untracked = {os.fsdecode(name) for name in self.git('ls-files', '--others', '--exclude-standard', '-z').split(b'\0') if name}
+        excluded = [name for name in files if name in untracked and self.operational_note(name)]
+        files = {name: value for name, value in files.items() if name not in excluded}
         revision = self.git('rev-parse', 'HEAD').decode().strip()
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.git('worktree', 'add', '-b', 'paid/local-snapshot/' + uuid.uuid4().hex, str(destination), revision)
@@ -97,7 +105,7 @@ class SourceSnapshot:
             raise HandoffError('snapshot hooks left a changed source tree')
         return {'revision': self.git('rev-parse', 'HEAD', cwd=destination).decode().strip(),
                 'primary_revision': revision, 'primary_signature': before,
-                'primary_deployment_revision': primary_identity, 'files': list(files)}
+                'primary_deployment_revision': primary_identity, 'files': list(files), 'excluded_operational_notes': excluded}
 
     def deployment_identity(self):
         signal = self.root / 'app/services/trusted_measurements/deployment_signal.rb'
