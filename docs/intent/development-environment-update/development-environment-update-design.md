@@ -205,3 +205,13 @@ the caller's generation; pre-stop abort reopens only unchanged workers.
 - `spec/lib/dev_update_spec.rb`
 - `spec/temporal/activities/trigger_dev_environment_update_activity_spec.rb`
 - `spec/lib/paid/worker_readiness_spec.rb`
+
+### Overmind status compatibility
+
+The installed Overmind Ruby wrapper prints the absolute tmux executable path
+before its native status table. Accept that single known preamble in both
+supervisor validation and process discovery; retain strict table and process
+identity checks. Unknown output remains unavailable. Report discovery failures
+separately from unsupported admission capability so a failed status read does
+not misclassify capable workers as legacy. Dirty or changed worker source still
+requires task-safe drained bootstrap before immutable rolling generations.
