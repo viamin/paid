@@ -2829,6 +2829,25 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#execute", :container_execution do
+    # @spec CONTAINER-RUNTIME-077
+    it "records launch sizes when Docker rejects runner startup" do
+      diagnostics = { argv_count: 3, argv_bytes: 150_440, max_argument_bytes: 150_000,
+                      exec_env_count: 2, exec_env_bytes: 80, max_exec_env_entry_bytes: 50 }
+      allow(git_ops).to receive(:head_sha).and_return("pre_agent_sha_abc123")
+      allow(container_service).to receive(:execute).and_raise(
+        Containers::Provision::ExecutionError.new(
+          "Docker exec error: argument list too long",
+          diagnostics: diagnostics
+        )
+      )
+
+      expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+      expect(agent_run.reload.runners_attempted).to contain_exactly(
+        include("success" => false, "error_type" => "error", "diagnostics" => diagnostics.stringify_keys)
+      )
+    end
+
     # @spec RUNNER-FALLBACK-017
     context "when a managed credential is busy" do
       let(:codex_runner) { create(:runner, user: user, runner_key: "codex") }

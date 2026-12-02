@@ -1215,6 +1215,18 @@ RSpec.describe ExecutionRunners::LocalDockerRunner do
         .to raise_error(ExecutionRunners::OutputAbortError) { |e| expect(e.matched_output).to eq("quota exceeded") }
     end
 
+    it "preserves diagnostics when translating an execution error" do
+      allow(provision_service).to receive(:execute).and_raise(
+        Containers::Provision::ExecutionError.new("exec failed", diagnostics: { argv_bytes: 150_440 })
+      )
+
+      expect { runner.start(handle: handle, command: "echo ok", timeout: 60, startup_timeout: 30,
+        idle_timeout: 30, abort_patterns: nil, preparation: nil, heartbeat_path: nil) }
+        .to raise_error(ExecutionRunners::ExecutionError) { |error|
+          expect(error.diagnostics).to eq(argv_bytes: 150_440)
+        }
+    end
+
     it "raises ProvisionError when the agent run record is missing" do
       allow(AgentRun).to receive(:find).and_raise(ActiveRecord::RecordNotFound)
 
