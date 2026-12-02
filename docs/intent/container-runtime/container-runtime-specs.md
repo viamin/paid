@@ -1082,8 +1082,11 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
 - [x] **CONTAINER-RUNTIME-064** — When a project owner confirms dependency
   preparation for the Paid pilot, Paid SHALL admit at most one isolated build
   per project/dependency identity, record its finite limits and terminal receipt,
-  and retain failed/exhausted attempts without automatic renewal. Preparation
-  SHALL use the `low_priority` queue. A pre-execution capacity deferral or enqueue
+  and retain failed/exhausted attempts without automatic renewal. Scoped calls
+  SHALL apply each remaining Docker request budget to their read timeout
+  and monotonic request deadline without changing shared connection defaults.
+  A shorter inherited read timeout SHALL NOT cut off a valid image commit.
+  Preparation SHALL use the `low_priority` queue. A pre-execution capacity deferral or enqueue
   failure SHALL remain unspent and require a new confirmed request
   to requeue. Reconciliation SHALL preserve an unspent deferral's requeue
   eligibility and original failure reason. Queue expiry SHALL use the latest confirmed enqueue time, and
@@ -1185,3 +1188,15 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`,
   `Automation::LabelPolicy`, `Activities::CheckRunCapacityActivity`,
   `Workflows::GitHubPollWorkflow`.
+
+- [x] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
+  image digest after a commit-response timeout, reconciliation MAY recognize the
+  artifact from that same consumed attempt only after verifying complete zero-exit
+  native phases, independent container absence, immutable image ownership,
+  admitted base/architecture, creation after the recorded failed response, and
+  creation within the original execution budget.
+  It SHALL retain the original failed status, terminal receipt and completion time
+  in the recovery record, record the actor, and never execute or renew the attempt.
+  Missing, mismatched, incomplete or late evidence SHALL leave the failure intact.
+  Publication, registration and review selection SHALL retain their separate gates.
+  *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
