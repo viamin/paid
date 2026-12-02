@@ -17,15 +17,17 @@ module Inbox
 
     CREATE_PR_RELEASE_CONDITION = "Complete a recovery run and verify the current draft head before marking the pull request ready."
     RECOVERY_DEFAULTS = { dependency: nil, scanner_attempt: nil, pull_request: nil,
-      agent_run: nil, release_condition: nil }.freeze
+      agent_run: nil, active_run: nil, release_condition: nil }.freeze
 
-    Recovery = Data.define(:kind, :dependency, :scanner_attempt, :pull_request, :agent_run, :release_condition) do
+    Recovery = Data.define(:kind, :dependency, :scanner_attempt, :pull_request, :agent_run, :active_run,
+      :release_condition) do
       def enhancement? = kind == :enhancement
       def reopen_review? = kind == :reopen_review
       def dependency? = kind == :dependency
       def scanner? = kind == :scanner
       def create_pr? = kind == :create_pr
       def unknown? = kind == :unknown
+      def current_run = active_run || agent_run
       def stop_reason
         AgentRun::ErrorMessageSanitizer.call(text: agent_run&.error_message).presence || "No stop reason was recorded."
       end
@@ -63,7 +65,7 @@ module Inbox
 
     def create_pr_recovery
       recovery(kind: :create_pr, pull_request: draft_pull_request, agent_run: failed_create_pr_run,
-        release_condition: CREATE_PR_RELEASE_CONDITION)
+        active_run: active_replacement_run, release_condition: CREATE_PR_RELEASE_CONDITION)
     end
 
     def draft_pull_request
@@ -79,8 +81,7 @@ module Inbox
     def failed_create_pr_run
       return @failed_create_pr_run if defined?(@failed_create_pr_run)
 
-      failure = latest_failed_create_pr_run
-      @failed_create_pr_run = failure && !active_replacement_run?(failure) ? failure : nil
+      @failed_create_pr_run = latest_failed_create_pr_run
     end
 
     def latest_failed_create_pr_run
@@ -88,20 +89,21 @@ module Inbox
         .where(is_pull_request: true, github_state: "open", pr_review_phase: Issue::DRAFT_PHASES)
         .select(:github_number)
       issue.agent_runs
-        .where(goal: "create_pr", pull_request_number: draft_numbers, status: AgentRun::TERMINAL_FAILURE_STATUSES)
+        .where(goal: "create_pr", pull_request_number: draft_numbers,
+          status: AgentRun::TERMINAL_FAILURE_STATUSES + [ "retried" ])
         .order(completed_at: :desc, id: :desc)
         .first
     end
 
-    # A replacement create_pr run queued or running after this failure means
-    # recovery already owns the prerequisite, so the failed run is no longer
-    # the bounded next action. Requesting recovery again would advertise a
-    # redundant retry while the active replacement is still unstarted.
-    def active_replacement_run?(failure)
-      issue.agent_runs
+    def active_replacement_run
+      return @active_replacement_run if defined?(@active_replacement_run)
+      return @active_replacement_run = nil unless failed_create_pr_run
+
+      @active_replacement_run = issue.agent_runs
         .where(goal: "create_pr", status: AgentRun::UNFINISHED_STATUSES)
-        .where("agent_runs.id > ?", failure.id)
-        .exists?
+        .where("agent_runs.id > ?", failed_create_pr_run.id)
+        .order(id: :desc)
+        .first
     end
 
     def blocking_dependency

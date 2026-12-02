@@ -366,7 +366,9 @@ lane is the technical-recovery projection: selected detail and API responses
 identify the draft PR and recorded head, retain the sanitized stop reason,
 state that review readiness requires a successful recovery run and verified
 current head, and link to the failed run where the operator can inspect or
-retry it. Parking the source prevents ordinary failed-issue admission from
+retry it. After a retry queues, the same projection retains the terminal stop
+evidence and links to the active replacement run until recovery finishes.
+Parking the source prevents ordinary failed-issue admission from
 starting a competing PR attempt. It also coordinates the source and PR
 projections: the source owns execution recovery while only an explicit
 `paid-hold-review` can independently put the draft PR in `merge_approval`.

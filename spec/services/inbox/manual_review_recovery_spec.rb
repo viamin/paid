@@ -87,15 +87,18 @@ RSpec.describe Inbox::ManualReviewRecovery do
   end
 
   # @spec OPERATOR-INBOX-002M
-  it "stops requesting create_pr recovery once a replacement run is queued" do
+  it "projects a queued replacement as the active create_pr recovery" do
     issue = create(:issue, project:, paid_state: "manual_review")
     pull_request = create(:issue, :pull_request, project:, github_number: 63,
       pr_review_phase: "draft")
-    create(:agent_run, :timeout, project:, issue:, goal: "create_pr",
+    failed_run = create(:agent_run, :timeout, project:, issue:, goal: "create_pr",
       pull_request_number: pull_request.github_number)
-    create(:agent_run, :queued, project:, issue:, goal: "create_pr")
+    replacement_run = create(:agent_run, :queued, project:, issue:, goal: "create_pr")
+    failed_run.update!(status: "retried")
 
-    expect(described_class.call(issue:).kind).to eq(:unknown)
+    expect(described_class.call(issue:)).to have_attributes(
+      kind: :create_pr, pull_request:, agent_run: failed_run, active_run: replacement_run
+    )
   end
 
   # @spec OPERATOR-INBOX-002L

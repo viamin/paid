@@ -30,10 +30,13 @@
       <dl class="mt-2 space-y-2">
         <div><dt class="font-medium">Draft head</dt><dd><%= recovery.pull_request.last_scanned_head_sha.presence || "Not recorded" %></dd></div>
         <div><dt class="font-medium">Stop reason</dt><dd><%= recovery.stop_reason %></dd></div>
+        <% if recovery.active_run %>
+          <div><dt class="font-medium">Recovery status</dt><dd><%= recovery.active_run.status.humanize %></dd></div>
+        <% end %>
         <div><dt class="font-medium">Ready when</dt><dd><%= recovery.release_condition %></dd></div>
       </dl>
-      <%= link_to "Inspect recovery run ##{recovery.agent_run.id}",
-            project_agent_run_path(entry.project, recovery.agent_run),
+      <%= link_to "Inspect recovery run ##{recovery.current_run.id}",
+            project_agent_run_path(entry.project, recovery.current_run),
             data: { inbox_action: "", inbox_primary_action: "", turbo_frame: "_top" },
             class: "mt-3 inline-flex font-semibold underline" %>
     </div>
