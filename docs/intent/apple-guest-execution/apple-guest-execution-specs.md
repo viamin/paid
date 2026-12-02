@@ -14,7 +14,9 @@
   deprecated, retired, or revoked, the system SHALL enforce the documented
   lifecycle transition, require a future retirement time while deprecating an
   image, and require a passing smoke test before promotion;
-  only active images SHALL be schedulable for new work.
+  only active images SHALL be schedulable for new work. Images published before
+  XcodeGen support SHALL remain eligible for deprecation, retirement, and
+  revocation without mutating their immutable toolchain facts.
   *Tests:* `spec/models/apple_verification_image_spec.rb`.
   *Code:* `AppleVerificationImage`.
 

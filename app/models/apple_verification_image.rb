@@ -18,7 +18,7 @@ class AppleVerificationImage < ApplicationRecord
   DIGEST_FORMAT = /\Asha256:[0-9a-f]{64}\z/
   IMMUTABLE_FACTS = %w[digest name toolchain resources network_capability gui_account smoke_test provenance account_id].freeze
   GUI_ACCOUNT_REQUIREMENTS = { "admin" => false, "apple_id" => false, "personal_data" => false, "host_credentials" => false, "persistent_secret_keychain" => false, "ready_gui_session" => true }.freeze
-  TOOLCHAIN_KEYS = %w[macos_version macos_build xcode_version xcode_build xcodegen_version sdk_versions simulator_runtimes executor_version].freeze
+  TOOLCHAIN_KEYS = %w[macos_version macos_build xcode_version xcode_build sdk_versions simulator_runtimes executor_version].freeze
   RESOURCE_KEYS = %w[cpu_count memory_gib disk_gib].freeze
 
   belongs_to :account
@@ -104,6 +104,11 @@ class AppleVerificationImage < ApplicationRecord
 
   def toolchain_is_complete
     errors.add(:toolchain, "must record all macOS, Xcode, SDK, runtime, and executor facts") unless object_with_keys?(toolchain, TOOLCHAIN_KEYS)
+    errors.add(:toolchain, "must pin the XcodeGen version") if xcodegen_version_required? && toolchain["xcodegen_version"].blank?
+  end
+
+  def xcodegen_version_required?
+    new_record? || attribute_in_database(:toolchain).to_h.key?("xcodegen_version")
   end
 
   def resources_are_complete

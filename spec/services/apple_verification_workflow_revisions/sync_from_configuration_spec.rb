@@ -141,7 +141,8 @@ RSpec.describe AppleVerificationWorkflowRevisions::SyncFromConfiguration do
     expect { described_class.call(project:, content: xcodegen_yaml) }
       .to raise_error(described_class::NoCompatibleWorkerProfileError, /capability: xcodegen/)
 
-    create(:apple_worker_profile, account:, name: "ios-xcodegen",
+    image = create(:apple_verification_image, account:)
+    create(:apple_worker_profile, account:, name: "ios-xcodegen", image_digest: image.digest,
       capabilities: { "capabilities" => %w[build test launch ui_flow screenshot xcodegen] },
       constraints: { "platforms" => [ "ios" ], "xcode_version" => ">= 26.0" })
 

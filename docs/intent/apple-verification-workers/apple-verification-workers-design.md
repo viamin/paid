@@ -54,8 +54,9 @@ dependency bootstrap declaration limited to Swift Package Manager or the
 guest-image `xcodegen` capability. `xcodegen` always generates the project
 from literal repository-root `project.yml`; it accepts neither a repository
 setup command nor an alternate generator path. A profile needing it binds only
-to a worker profile that advertises that capability, so changing the approved
-configuration produces a new digest requiring normal reapproval. A tests
+to a worker profile that advertises that capability and references an image
+with a pinned XcodeGen version, so changing the approved configuration produces
+a new digest requiring normal reapproval. A tests
 block, and declarative UI-flow captures built from an allowlisted operation
 vocabulary. An unknown flow operation or an unsupported bootstrap system
 (CocoaPods, Carthage, Bazel, Tuist) raises a deterministic diagnostic before

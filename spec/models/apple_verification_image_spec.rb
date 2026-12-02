@@ -16,7 +16,27 @@ RSpec.describe AppleVerificationImage, type: :model do # @spec APPLE-VERIFY-001,
     image.toolchain.delete("xcodegen_version")
 
     expect(image).not_to be_valid
-    expect(image.errors[:toolchain]).to include("must record all macOS, Xcode, SDK, runtime, and executor facts")
+    expect(image.errors[:toolchain]).to include("must pin the XcodeGen version")
+  end
+
+  it "preserves lifecycle updates for images published before XcodeGen support" do
+    image = create(:apple_verification_image, :active)
+    image.update_column(:toolchain, image.toolchain.except("xcodegen_version"))
+
+    retirement_at = 2.weeks.from_now
+    expect { image.deprecate!(reason: "Xcode successor", retirement_at: retirement_at) }
+      .to change { image.reload.status }.from("active").to("deprecated")
+
+    travel_to(retirement_at + 1.second) do
+      expect { image.retire!(reason: "migration complete") }
+        .to change { image.reload.status }.from("deprecated").to("retired")
+    end
+
+    revoked = create(:apple_verification_image, :active)
+    revoked.update_column(:toolchain, revoked.toolchain.except("xcodegen_version"))
+
+    expect { revoked.revoke!(reason: "security incident") }
+      .to change { revoked.reload.status }.from("active").to("revoked")
   end
 
   it "requires immutable credential-free HTTPS guest-executor provenance" do
