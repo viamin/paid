@@ -1193,3 +1193,24 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   Missing, mismatched, incomplete or late evidence SHALL leave the failure intact.
   Publication, registration and review selection SHALL retain their separate gates.
   *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-078** — Exit-137 and timeout diagnostics SHALL capture
+  container identity, observation time, available lifecycle timestamps, state and
+  memory limit before cleanup. Paid watchdog stop requests and their outcomes
+  SHALL retain the container identity. Inspection failure SHALL be explicit;
+  absence of OOM evidence SHALL NOT identify an external killer or prove OOM.
+  Watchdog events SHALL be persisted by the execution thread so database logging
+  cannot block container termination or change another thread's tenant context.
+  *Code:* `Containers::Provision`.
+  *Test:* `spec/services/containers/provision_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-077** — Before executing a container command, Paid
+  SHALL record argument and exec-environment override counts, total byte sizes
+  including string terminators, and largest entry sizes without retaining their
+  values in these diagnostics. Failed command results SHALL retain these sizes
+  for runner-attempt diagnostics. Exec-environment sizes SHALL describe overrides
+  only, without claiming to measure inherited container environment or kernel
+  argument limits.
+  *Code:* `Containers::Provision`, `Activities::RunAgentActivity`.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
