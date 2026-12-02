@@ -4912,6 +4912,18 @@ expect(container_service).to receive(:execute).with(
         expect(result).to eq(diagnostics_status: "unavailable")
       end
 
+      # @spec RUNNER-FALLBACK-018
+      it "retains the Codex harness installation failure category" do
+        provider = AgentHarness::Providers::Codex.new
+        allow(provider).to receive_messages(auth_status_for_env: { valid: true }, codex_cli_version: nil)
+
+        preflight = provider.preflight_check(env: {}, timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS)
+        result = activity.send(:safe_preflight_diagnostics, preflight)
+
+        expect(preflight[:error_category]).to eq(:installation)
+        expect(result).to eq(error_category: "installation", diagnostics_status: "available")
+      end
+
       # @spec RUNNER-FALLBACK-013
       it "handles an unhealthy harness preflight result without an error category" do
         harness_provider = instance_double(AgentHarness::Providers::Codex)

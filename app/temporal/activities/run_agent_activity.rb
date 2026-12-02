@@ -2333,7 +2333,7 @@ module Activities
     def safe_preflight_diagnostics(result)
       raw = result[:diagnostics].is_a?(Hash) ? result[:diagnostics].symbolize_keys : {}
       safe = {}
-      categories = %w[authentication auth_expired configuration transient permanent timeout unavailable rate_limited unknown]
+      categories = %w[authentication auth_expired configuration installation transient permanent timeout unavailable rate_limited unknown]
       category = result[:error_category].to_s
       safe[:error_category] = category if categories.include?(category)
       status = raw[:http_status]
