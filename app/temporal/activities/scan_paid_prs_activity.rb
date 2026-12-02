@@ -659,6 +659,8 @@ module Activities
           type: "review_goal_retry",
           details: "Retrying failed review-goal run (attempt #{failed_count + 1}/#{max_retries})"
         }
+        retry_purpose = review_goal_retry_purpose(project, issue, progress_state:)
+        retry_trigger[:tdd_review_purpose] = retry_purpose if retry_purpose.present?
       end
 
       result = case issue.pr_review_phase
@@ -2369,6 +2371,11 @@ module Activities
       return false if latest_run.review_posted_at.present?
 
       true
+    end
+
+    def review_goal_retry_purpose(project, issue, progress_state: nil)
+      latest_run = latest_finished_automatic_review_run(project, issue, progress_state:)
+      latest_run&.external_metadata.to_h["tdd_review_purpose"]
     end
 
     def last_completed_run(project, issue)

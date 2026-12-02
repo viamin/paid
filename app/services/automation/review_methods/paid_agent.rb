@@ -63,14 +63,14 @@ module Automation
       # review-goal retry is due. This mirrors the behavior previously
       # encoded in +Automation::PullRequestEvaluator+ and trusts the scan
       # to only emit the triggers when the method is actually enabled.
-      def decision
+      def decision # @spec TDD-PR-008
         return nil unless should_queue_review_run?
 
         Automation::Decision.queue_review_run(
           issue_id: signals.issue_id,
           source_pull_request_number: signals.pr_number,
           focus: signals.focus,
-          tdd_review_purpose: signals.trigger(TRIGGER_TYPE)&.dig(:tdd_review_purpose)
+          tdd_review_purpose: review_purpose
         )
       end
 
@@ -83,6 +83,11 @@ module Automation
         return false unless pending
 
         pending[:active_run] != true
+      end
+
+      def review_purpose
+        trigger = signals.trigger(TRIGGER_TYPE) || signals.trigger(RETRY_TRIGGER_TYPE)
+        trigger&.dig(:tdd_review_purpose)
       end
 
       def pending_message(trigger)

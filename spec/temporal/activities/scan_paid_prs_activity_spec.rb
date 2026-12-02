@@ -12852,6 +12852,31 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(decision_types_for(result)).not_to include("queue_create_pr_run")
     end
 
+    it "preserves the test-contract purpose when a mixed-method review retries" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      enable_paid_agent_review!
+      mixed_settings = project.review_settings.deep_merge("methods" => { "copilot" => { "enabled" => true } })
+      project.update!(review_settings: mixed_settings)
+      pull_request
+      create(:agent_run, :failed, :review_goal,
+        project: project,
+        issue: pull_request,
+        source_pull_request_number: 42,
+        external_metadata: { "tdd_review_purpose" => "test_contract" })
+      stub_github_for_pr(draft: true, reviews: [], checks: [ { name: "rspec", conclusion: "failure" } ])
+
+      result = activity.execute(project_id: project.id)
+
+      scan = automation_scan_results(result).first
+      expect(scan[:triggers]).to include(
+        hash_including(type: "review_goal_retry", tdd_review_purpose: "test_contract")
+      )
+      expect(scan[:triggers]).not_to include(hash_including(type: "paid_agent_review_pending"))
+      expect(result[:automation_results].flat_map { |entry| entry[:decisions] }).to include(
+        hash_including(type: "queue_review_run", tdd_review_purpose: "test_contract")
+      )
+    end
+
     it "applies paid-tests-approved and queues implementation in non-strict mode after a clean paid_agent review" do
       project.update!(tdd_mode: "non_strict")
       pull_request
