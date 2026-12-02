@@ -17,6 +17,8 @@ module FeatureIntents
     QUALIFIED_ISSUE_PATTERN = %r{(?<![\w./-])([\w.-]+/[\w.-]+)#(\d+)}
     BARE_ISSUE_PATTERN = %r{(?<![\w./-])#(\d+)}
     FILE_EXTENSION_PATTERN = /\.[a-z0-9]{1,4}\z/i
+    IMPLEMENTATION_PREREQUISITE_BULLET_PATTERN = /^\s*[-*]\s+(?:\*\*)?implementation(?:\s+issue)?\s+prerequisite(?:\*\*)?\s*:?\s*/i
+    IMPLEMENTATION_TRACKED_PATTERN = /\btracked\s+(?:in|by)\b.*/i
     COALESCING_WINDOW = 30.seconds
     ARTIFACT_BATCH_SIZE = 10
 
@@ -342,7 +344,43 @@ module FeatureIntents
     end
 
     def explicit_references(body)
-      references_from(relationship_text(body)) + ownership_table_references(body)
+      references_from(relationship_text(body)) + ownership_table_references(body) +
+        implementation_prerequisite_references(body)
+    end
+
+    # The canonical RDR metadata declaration of implementation ownership: an
+    # "Implementation prerequisite" bullet whose text names the owning issue
+    # after "tracked in"/"tracked by". An issue mentioned elsewhere in the
+    # document (related work, `Depends on`/`Blocked by`) is never swept in
+    # here, preserving the distinction between ownership and other mentions.
+    # @spec DESIGN-RECONCILIATION-005
+    def implementation_prerequisite_references(body)
+      metadata_bullet_text(body, IMPLEMENTATION_PREREQUISITE_BULLET_PATTERN).flat_map do |text|
+        tracked = text[IMPLEMENTATION_TRACKED_PATTERN]
+        tracked ? references_from(tracked) : []
+      end.uniq
+    end
+
+    def metadata_bullet_text(body, start_pattern)
+      bullets = []
+      current = nil
+      body.to_s.each_line do |line|
+        if line.match?(start_pattern)
+          bullets << (current = line.sub(start_pattern, "").strip)
+        elsif current && continuation_line?(line)
+          current << " " << line.strip
+        else
+          current = nil
+        end
+      end
+      bullets
+    end
+
+    def continuation_line?(line)
+      return false if line.strip.empty?
+      return false if line.match?(/^\s*[-*]\s+/)
+
+      !line.match?(MARKDOWN_HEADING_PATTERN)
     end
 
     def references_from(text, local_bare: true)

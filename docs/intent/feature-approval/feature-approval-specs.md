@@ -306,6 +306,24 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
   `app/jobs/feature_intents/reconcile_design_artifacts_job.rb`,
   `app/jobs/feature_intents/design_artifact_reconciliation_sweep_job.rb`.
 
+- [x] **DESIGN-RECONCILIATION-005** — When an RDR's `## Metadata` section
+  contains an `**Implementation prerequisite:**` or `**Implementation issue
+  prerequisite:**` bullet whose text names the owning issue after "tracked
+  in" or "tracked by" (a GitHub issue URL, repository-qualified shorthand, or
+  local bare `#number`), the system SHALL treat that reference as explicit
+  implementation ownership with the same structural weight as a relationship
+  keyword or ownership-table row. An issue mentioned elsewhere in the artifact
+  — related work, a `Depends on`/`Blocked by` dependency, or incidental prose
+  — SHALL NOT be read as this declaration and SHALL NOT alone authorize or
+  establish completion of implementation work. A verified owning issue SHALL
+  resolve an existing `missing_tree`/`partial_tree` finding for that artifact
+  without requiring semantic assessment; an unauthorized or unrecognized
+  owning reference SHALL remain `unverifiable` or `partial_tree` per the
+  existing coverage rules, never silently resolved. Failed repository or
+  issue reads SHALL continue to leave coverage `unverifiable`.
+  *Tests:* `spec/jobs/feature_intents/reconcile_design_artifacts_job_spec.rb`.
+  *Code:* `app/jobs/feature_intents/reconcile_design_artifacts_job.rb`.
+
 - [x] **DESIGN-RECONCILIATION-003** — When one reconciliation sweep examines
   one or more design artifacts, the system SHALL construct and reuse one
   job-scoped, minimal issue-fact snapshot per account-authorized project for
