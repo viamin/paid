@@ -50,7 +50,12 @@ durable external VM identity.
 into a typed `AppleVerification::Configuration`: one or more named profiles,
 each with a platform, an optional compatible worker constraint, an Xcode
 project or workspace with scheme, application bundle identifier, and optional test plan, an optional
-dependency bootstrap declaration limited to Swift Package Manager, a tests
+dependency bootstrap declaration limited to Swift Package Manager or the
+guest-image `xcodegen` capability. `xcodegen` always generates the project
+from literal repository-root `project.yml`; it accepts neither a repository
+setup command nor an alternate generator path. A profile needing it binds only
+to a worker profile that advertises that capability, so changing the approved
+configuration produces a new digest requiring normal reapproval. A tests
 block, and declarative UI-flow captures built from an allowlisted operation
 vocabulary. An unknown flow operation or an unsupported bootstrap system
 (CocoaPods, Carthage, Bazel, Tuist) raises a deterministic diagnostic before
@@ -79,7 +84,8 @@ before any worker is provisioned. Sync only ever touches a draft; an approved
 revision's binding is immutable, so a functional change always lands in a new
 or updated draft, never in place.
 
-`AppleVerification::GuestManifest::Build` derives the guest's `build` and
+`AppleVerification::GuestManifest::Build` derives the guest's generation,
+`build` and
 `test` operations from that approved content, carrying the selected project or
 workspace and scheme in each operation's closed payload and the optional test
 plan in the test payload.

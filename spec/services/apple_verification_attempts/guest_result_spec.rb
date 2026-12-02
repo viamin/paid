@@ -33,6 +33,16 @@ RSpec.describe AppleVerificationAttempts::GuestResult do
     expect(result).to have_attributes(status: "failed", failure_classification: "test_assertion")
   end
 
+  it "classifies a failed generated-project operation explicitly" do # @spec APPLE-VERIFY-006
+    revision = build_stubbed(:apple_verification_workflow_revision, required_checks: [ "mac-app.tests" ])
+    manifest = { "operations" => [ { "type" => "generate_xcode_project", "payload" => { "spec" => "project.yml" }, "required" => true }, { "type" => "test", "payload" => { "scheme" => "ColorMatching" }, "required" => true } ] }
+    operations = [ { "type" => "generate_xcode_project", "status" => "failed" }, { "type" => "test", "status" => "succeeded" } ]
+
+    result = described_class.call(revision:, manifest:, operations:)
+
+    expect(result).to have_attributes(status: "failed", failure_classification: "project_generation")
+  end
+
   # @spec APPLE-ATTEMPT-012
   it "succeeds when advisory test and capture operations fail after required work succeeds" do
     revision = build_stubbed(:apple_verification_workflow_revision, required_checks: [ "ios-app.tests" ])

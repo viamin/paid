@@ -201,6 +201,30 @@ RSpec.describe AppleVerificationAttempts::Validate do
     expect(subject.reload).to have_attributes(status: "failed", failure_classification: "unsupported_capability")
   end
 
+  it "marks an xcodegen workflow unsupported when its profile lacks xcodegen" do # @spec APPLE-VERIFY-006, APPLE-WORKER-014
+    subject = attempt
+    content = <<~YAML
+      version: 1
+      profiles:
+        mac-app:
+          platform: macos
+          xcode:
+            project: ColorMatching.xcodeproj
+            scheme: ColorMatching
+          bootstrap: xcodegen
+          tests:
+            required: true
+    YAML
+    subject.apple_verification_workflow_revision.update_columns(
+      configuration_content: content,
+      content_digest: "sha256:#{Digest::SHA256.hexdigest(content)}"
+    )
+
+    result = described_class.call(attempt: subject)
+
+    expect(result).to have_attributes(valid: false, classification: "unsupported_capability", reason: "worker profile lacks xcodegen capability")
+  end
+
   it "returns the first failing check when multiple preconditions fail" do
     project.update!(apple_verification_mode: "off")
     subject = attempt

@@ -45,3 +45,21 @@
   `spec/lib/apple_verification/guest_connection_spec.rb`.
   *Code:* `AppleVerification::ExecuteGuestJob`,
   `AppleVerification::GuestConnection`.
+
+- [x] **APPLE-VERIFY-006** — When a digest-bound Apple workflow declares
+  `bootstrap: xcodegen`, the system SHALL require an immutable worker profile
+  that advertises `xcodegen`, dispatch exactly one required
+  `generate_xcode_project` operation for literal `project.yml` after source
+  materialization and before package resolution, build, test, or capture, and
+  reject arbitrary generator paths or setup commands. The guest SHALL report an
+  unavailable capability or failed generation explicitly and SHALL not treat
+  unexecuted required tests as passed.
+  *Tests:* `spec/services/apple_verification/configuration_parser_spec.rb`,
+  `spec/services/apple_verification/guest_manifest/build_spec.rb`,
+  `spec/lib/apple_verification/guest_protocol_spec.rb`,
+  `spec/services/apple_verification_attempts/validate_spec.rb`,
+  `spec/services/apple_verification_attempts/guest_result_spec.rb`.
+  *Code:* `AppleVerification::ConfigurationParser`,
+  `AppleVerification::GuestManifest::Build`,
+  `AppleVerification::GuestProtocol`, `AppleVerificationAttempts::Validate`,
+  `AppleVerificationAttempts::GuestResult`.

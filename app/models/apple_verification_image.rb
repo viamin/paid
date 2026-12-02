@@ -4,6 +4,7 @@ require "uri"
 
 # @spec APPLE-VERIFY-001
 # @spec APPLE-VERIFY-002
+# @spec APPLE-VERIFY-006
 class AppleVerificationImage < ApplicationRecord
   SmokeTestRequiredError = Class.new(StandardError)
   STATUSES = %w[candidate active deprecated retired revoked].freeze
@@ -17,7 +18,7 @@ class AppleVerificationImage < ApplicationRecord
   DIGEST_FORMAT = /\Asha256:[0-9a-f]{64}\z/
   IMMUTABLE_FACTS = %w[digest name toolchain resources network_capability gui_account smoke_test provenance account_id].freeze
   GUI_ACCOUNT_REQUIREMENTS = { "admin" => false, "apple_id" => false, "personal_data" => false, "host_credentials" => false, "persistent_secret_keychain" => false, "ready_gui_session" => true }.freeze
-  TOOLCHAIN_KEYS = %w[macos_version macos_build xcode_version xcode_build sdk_versions simulator_runtimes executor_version].freeze
+  TOOLCHAIN_KEYS = %w[macos_version macos_build xcode_version xcode_build xcodegen_version sdk_versions simulator_runtimes executor_version].freeze
   RESOURCE_KEYS = %w[cpu_count memory_gib disk_gib].freeze
 
   belongs_to :account

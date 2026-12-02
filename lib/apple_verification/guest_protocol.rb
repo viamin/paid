@@ -3,9 +3,10 @@
 module AppleVerification
   # @spec APPLE-VERIFY-003
   # @spec APPLE-VERIFY-004
+  # @spec APPLE-VERIFY-006
   class GuestProtocol
     VERSION = 1
-    OPERATION_TYPES = %w[materialize_source resolve_swift_packages inspect_xcode build test boot_simulator install_app launch_app ui_action capture collect_diagnostics export_artifacts].freeze
+    OPERATION_TYPES = %w[materialize_source generate_xcode_project resolve_swift_packages inspect_xcode build test boot_simulator install_app launch_app ui_action capture collect_diagnostics export_artifacts].freeze
     SHELL_FIELDS = %w[command shell script executable].freeze
     CAPTURE_STAGES = %w[launch readiness action selection export].freeze
     ROOT_FIELDS = %w[version source_lanes operations].freeze
@@ -14,6 +15,7 @@ module AppleVerification
     XCODE_CONTAINER_FIELDS = %w[project workspace].freeze
     PAYLOAD_FIELDS = {
       "materialize_source" => %w[digest],
+      "generate_xcode_project" => %w[spec],
       "resolve_swift_packages" => [],
       "inspect_xcode" => %w[scheme],
       "build" => %w[scheme],
@@ -76,6 +78,7 @@ module AppleVerification
         validate_fields!(operation, OPERATION_FIELDS, "operation", optional_fields: OPERATION_OPTIONAL_FIELDS)
         validate_required!(operation)
         validate_payload!(type, operation["payload"])
+        validate_generation_payload!(operation.fetch("payload")) if type == "generate_xcode_project"
         validate_capture_payload!(operation.fetch("payload")) if type == "capture"
       end
 
@@ -112,6 +115,12 @@ module AppleVerification
         return unless payload.key?("project") && payload.key?("workspace")
 
         raise InvalidManifestError, "Xcode operation must not contain both project and workspace"
+      end
+
+      def validate_generation_payload!(payload)
+        return if payload["spec"] == "project.yml"
+
+        raise InvalidManifestError, "Xcode generation spec must be project.yml"
       end
 
       def validate_fields!(value, allowed_fields, name, optional_fields: [])
