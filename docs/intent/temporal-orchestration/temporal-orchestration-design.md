@@ -158,6 +158,9 @@ changes, so in-flight runs replay unchanged, and no completion-path work
 moves to the bounded poll/control queue.
 
 Worker boot eagerly loads the Rails application before workflow execution.
+Pre-Rails deployment identity capture loads the canonical trusted-measurement
+registry before its child namespace, retaining the allowlist and typed
+unknown-check error when Rails initializes its autoloader.
 Workflow constant lookup must not enter Zeitwerk autoload synchronization under
 the SDK determinism tracer. This changes no workflow commands or history.
 
@@ -264,13 +267,49 @@ the selected worker mode and activity-slot counts. Regular activities can
 consume an additional database connection through heartbeat helper threads, so
 pool sizing must account for both activity slots and heartbeat threads.
 
+## Task-Safe Worker Quiescence
+
+The selected protocol closes future reservations before waiting for exclusive
+ownership of every already-issued workflow and remote activity permit. It uses
+the installed SDK's public custom-slot callbacks; no hypothetical lifecycle
+method or private bridge operation is required. The request is not an
+acknowledgement. Only exclusive ownership of the complete affected role set,
+with unchanged trusted boot identities, authorizes a stop.
+
+Permits retain shared ownership from reservation through SDK release. New
+blocking reservations wait cancellably after a request, while eager reservation
+attempts return immediately. Notification callbacks never acquire an admission
+fence after assignment and never publish readiness files. Existing fixed slot
+counts, queues, task deadlines, retries and shutdown grace are preserved.
+
+The capability covers Paid's registered workflows and remote activity boundary.
+The unused fixed local-activity supplier remains unchanged. General local
+activity, Nexus or additional worker configurations must not advertise this
+capability without their own proven ownership protocol. Both poll and agent
+roles, including sticky workflow polling and enabled remote eager admission,
+require real SDK/server verification before TEMPORAL-ORCHESTRATION-021 can be
+marked implemented.
+
+The standalone updater uses a controller outside restarted services, with
+serialized generation ownership, persistent fail-closed requests and
+non-inherited lock descriptors. Timeout before acknowledgement aborts only the
+caller's request without stopping workers; an interrupted acknowledged update
+has an explicit recoverable generation, never a false success. The Bash caller
+uses non-inherited control pipes. An optional bounded completion handshake keeps
+the controller available until the caller reads the durable final outcome;
+losing that caller never retains admission locks after completion. Unsupported
+legacy workers and missing or ambiguous readiness defer before stop. A
+controlled empty-workload maintenance bootstrap is separate from steady-state
+adoption. The complete protocol, legacy preconditions and real verification
+matrix are in [the quiescence decision](decisions/task-safe-worker-quiescence.md).
+
 ## Health control routing alternatives
 
-| Choice | Decision | Rationale |
-| --- | --- | --- |
-| Existing poll worker for the bounded health activity | Selected | Its activity registration and capacity already exist independently of long agent work. |
-| New worker process or larger agent slot count | Rejected | Adds capacity and deployment complexity without isolating the observed control dependency. |
-| Longer health deadline on the agent queue | Rejected | A queued check still supplies no endpoint observation and can discard completed work. |
+| Choice | Decision | Alternatives | Rationale |
+| --- | --- | --- | --- |
+| Existing poll worker for the bounded health activity | Selected | New worker process or larger agent slot count | Its activity registration and capacity already exist independently of long agent work. |
+| Longer health deadline on the agent queue | Rejected | Existing poll worker | A queued check still supplies no endpoint observation and can discard completed work. |
+| Task-safe worker quiescence | Two-stage request and reservation-to-release ownership through public SDK suppliers, subject to real verification | Activity-body locks; permit transfer after assignment; reader renewal without a request; shutdown as a reversible fence | Closing renewal lets outstanding poll and eager permits settle before exclusive acknowledgement. Unproven or legacy roles defer, and unknown supervisor state never proves absence. |
 
 ## Deferred Work
 
@@ -304,3 +343,42 @@ server-observed activity heartbeat. A heartbeat within the existing project
 staleness window prevents a restart even when a scan has not returned. Stale or
 absent heartbeats retain existing restart behavior. Heartbeats do not extend
 activity deadlines, retry budgets, or agent admission authority.
+
+## Local rolling worker handoff
+
+The [operator walkthrough](../../guides/local-rolling-workers.md) covers
+bootstrap, handoff and rollback.
+
+`bin/dev-roll-workers` hands off between two separately supervised, immutable
+Temporal worker generations. It operates on explicit poll/agent readiness
+files, verifies live PID/start-time identities, the actual gate path/inode and
+the replacement's source identity, then fences the old generation with the existing admission request
+files. New workers may consume tasks while old admitted work finishes. The
+command sends TERM only after every old admission lock is exclusively held;
+it never cancels an activity or extends a retry or activity deadline.
+
+Worker generations on the same control-plane machine share file-backed SDK
+slot budgets for each role and task type. Durable pool UUIDs, configuration
+identities and lease inode manifests prevent replacement files from creating
+a second budget. Permits, including unused polls,
+retain their shared budget lease until SDK release. Local activities can finish
+while their parent workflow drains. This budget does not replace application
+or physical execution-host admission. Replacement boot memory and database
+connections still require operator capacity preflight.
+
+Readiness files, metrics listeners, source directories and supervisor instances
+must be distinct. The replacement must run a clean, fixed source revision and
+use the same operating database and Temporal namespace. The operator explicitly
+confirms workflow compatibility: this command does not introduce worker
+versioning or authorize replay-incompatible workflow changes. Legacy workers
+without shared-budget metadata require a one-time ordinary drained update.
+
+A durable handoff journal owns drain requests and the pool until completion
+or rollback, so a later handoff cannot strand an earlier generation. A timeout leaves the old
+workers draining and the replacement serving; repeating the command resumes
+that handoff. Rollback drains the replacement before reopening old admission.
+The controller revalidates the cohort during recovery and before retirement.
+It records termination intent before signalling and never blindly repeats TERM.
+Unknown process state, another controller's requests, changed source, changed
+budgets or unsupported workers fail closed. Web and GoodJob updates remain
+separate; Temporal handoff alone does not attest their adoption.

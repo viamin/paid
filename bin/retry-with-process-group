@@ -256,7 +256,7 @@ for attempt in $(seq 1 "$attempt_limit"); do
   fi
 
   if [[ "$attempt" -lt "$attempt_limit" ]]; then
-    echo "::warning::JavaScript dependency install timed out or failed (attempt $attempt/$attempt_limit); retrying"
+    echo "::warning::Dependency setup timed out or failed (attempt $attempt/$attempt_limit); retrying"
     wait_for_backoff "$((attempt * backoff_seconds))"
   fi
 done

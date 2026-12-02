@@ -101,9 +101,9 @@ RSpec.describe Paid::WorkerReadiness::StartupIdentity do
         module Kernel
           def require_relative(path)
             if path == "../config/environment"
-              require "active_support/core_ext/object/blank"
+                require "active_support/core_ext/object/blank"
               puts "reached Rails boot"
-              puts Paid::WorkerReadiness.default_file_name
+                puts Paid::WorkerReadiness.default_file_name
               exit 0
             end
 

@@ -381,7 +381,7 @@ RSpec.describe Llm::AnalyzePartialCloseout do
       )
       expect(provider).to have_received(:send_message).with(
         prompt: a_string_including("Return only a JSON object"), timeout: described_class::TIMEOUT,
-        mode: :text, tools: :none, dangerous_mode: false, mcp_servers: [],
+        mode: :text, text_transport: :cli, tools: :none, dangerous_mode: false, mcp_servers: [],
         provider_runtime: an_object_having_attributes(model: "runner-mid")
       )
     end

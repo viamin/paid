@@ -64,6 +64,50 @@ RSpec.describe Paid::WorkerReadiness do
       expect(JSON.parse(File.read(file_path)).fetch("revision")).to eq("a" * 40)
     end
 
+    it "retains one admission boot identity through observations and changed checkout signals" do # @spec TEMPORAL-ORCHESTRATION-021
+      fields = %w[activity_slots activity_task_polls local_activity_slots workflow_slots workflow_task_polls]
+      identity = Paid::WorkerAdmission.boot_identity(
+        workspace: tmpdir, revision: "a" * 40, profiles: { "agent" => fields.to_h { |field| [ field, 4 ] } }
+      )
+      env = { "WORKER_READINESS_FILE" => file_path, "PAID_DEPLOYED_REVISION" => "b" * 40 }
+      described_class.mark_ready_with_admission!(identity, env)
+      initial = JSON.parse(File.read(file_path))
+      expect(initial.fetch("admission")).to eq(identity)
+      expect(initial.fetch("revision")).to eq("a" * 40)
+
+      described_class.with_activity_observation(env) do
+        observed = JSON.parse(File.read(file_path))
+        expect(observed.fetch("admission")).to eq(identity)
+        expect(observed.fetch("revision")).to eq("a" * 40)
+        expect(observed.fetch("active_activities")).to eq(1)
+      end
+      described_class.heartbeat!(env, health: "healthy")
+      described_class.mark_ready!(env)
+      expect(JSON.parse(File.read(file_path)).fetch("admission")).to eq(identity)
+      expect(JSON.parse(File.read(file_path)).fetch("revision")).to eq("a" * 40)
+    end
+
+    it "preserves boot identity and the self-observed clock against heartbeat metadata" do # @spec TEMPORAL-ORCHESTRATION-021
+      fields = %w[activity_slots activity_task_polls local_activity_slots workflow_slots workflow_task_polls]
+      identity = Paid::WorkerAdmission.boot_identity(
+        workspace: tmpdir, revision: "a" * 40, profiles: { "agent" => fields.to_h { |field| [ field, 4 ] } }
+      )
+      env = { "WORKER_READINESS_FILE" => file_path }
+      described_class.mark_ready_with_admission!(identity, env)
+
+      described_class.heartbeat!(env, health: "healthy", pid: 0,
+        revision: "b" * 40, admission: { "protocol" => 0 }, heartbeat_at: "caller-clock")
+
+      heartbeat = JSON.parse(File.read(file_path))
+      expect(heartbeat).to include("pid" => identity.fetch("pid"), "revision" => identity.fetch("revision"), "admission" => identity)
+      expect(heartbeat.fetch("heartbeat_at")).not_to eq("caller-clock")
+    end
+
+    it "does not advertise a Temporal capability for another readiness path" do # @spec TEMPORAL-ORCHESTRATION-021
+      described_class.mark_ready!("WORKER_READINESS_FILE" => file_path)
+      expect(JSON.parse(File.read(file_path))).not_to have_key("admission")
+    end
+
     it "creates the readiness file" do
       env = { "WORKER_READINESS_FILE" => file_path }
       described_class.mark_ready!(env)
@@ -93,7 +137,7 @@ RSpec.describe Paid::WorkerReadiness do
       expect(payload.fetch("heartbeat_at")).to match(/\d{4}-\d{2}-\d{2}T/)
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-004
+    # @spec TEMPORAL-ORCHESTRATION-020
     it "publishes a coarse active activity count without exposing activity data" do
       env = { "WORKER_READINESS_FILE" => file_path }
       described_class.mark_ready!(env)
@@ -107,13 +151,34 @@ RSpec.describe Paid::WorkerReadiness do
       expect(JSON.parse(File.read(file_path))).to include("active_activities" => 0)
     end
 
+    # @spec TEMPORAL-ORCHESTRATION-020
+    it "observes activity ownership without claiming to control SDK admission" do
+      env = { "WORKER_READINESS_FILE" => file_path }
+      described_class.mark_ready!(env)
+      activity, release = start_owned_activity(env)
+      expect(JSON.parse(File.read(file_path))).to include("active_activities" => 1)
+      release << true
+      activity.join
+      expect(JSON.parse(File.read(file_path))).to include("active_activities" => 0)
+    ensure
+      release << true if activity&.alive?
+      activity&.join
+    end
+
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-003
     it "writes JSON with the booted checkout revision" do
+      checkout = File.join(tmpdir, "checkout")
+      expect(system("git", "init", "--initial-branch=fixture", checkout, out: File::NULL, err: File::NULL)).to be(true)
+      expect(system("git", "-C", checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+        "commit", "--allow-empty", "--message", "test: fixture revision", out: File::NULL, err: File::NULL)).to be(true)
+      revision, status = Open3.capture2("git", "-C", checkout, "rev-parse", "HEAD")
+      expect(status.success?).to be(true)
+      allow(described_class).to receive(:default_revision_root).and_return(checkout)
       env = { "WORKER_READINESS_FILE" => file_path }
       described_class.mark_ready!(env)
 
       payload = JSON.parse(File.read(file_path))
-      expect(payload["revision"]).to eq(`git -C #{Rails.root} rev-parse HEAD`.strip)
+      expect(payload["revision"]).to eq(revision.strip)
     end
 
     it "prefers PAID_DEPLOYED_REVISION for the payload revision when set" do
@@ -124,7 +189,7 @@ RSpec.describe Paid::WorkerReadiness do
       expect(payload["revision"]).to eq("deployed-sha")
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-004
+    # @spec TEMPORAL-ORCHESTRATION-020
     it "retains the boot revision while activity ownership changes" do
       env = { "WORKER_READINESS_FILE" => file_path, "PAID_DEPLOYED_REVISION" => "booted-sha" }
       described_class.mark_ready!(env)
@@ -160,7 +225,7 @@ RSpec.describe Paid::WorkerReadiness do
     it "does not raise when the file cannot be written" do
       env = { "WORKER_READINESS_FILE" => file_path }
       allow(File).to receive(:rename).and_call_original
-      allow(File).to receive(:rename).with(/#{Regexp.escape(file_path)}\.#{Process.pid}\.tmp/, file_path)
+      allow(File).to receive(:rename).with(anything, file_path)
         .and_raise(Errno::EACCES, file_path)
 
       expect { described_class.mark_ready!(env) }
@@ -230,4 +295,16 @@ RSpec.describe Paid::WorkerReadiness do
     end
   end
 
+  def start_owned_activity(env)
+    entered = Queue.new
+    release = Queue.new
+    activity = Thread.new do
+      described_class.with_activity_observation(env) do
+        entered << true
+        release.pop
+      end
+    end
+    entered.pop
+    [ activity, release ]
+  end
 end

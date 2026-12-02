@@ -481,6 +481,7 @@ module Activities
             )
             logger.info(message: "agent_execution.credential_busy", runner: runner,
               agent_run_id: agent_run.id, duration_seconds: attempt_duration)
+            break if agent_run.reload.finished? || agent_run.paused?
           rescue RunnerRateLimitError => e
             last_error = "rate_limited"
             rate_limit_kinds << e.limit_kind

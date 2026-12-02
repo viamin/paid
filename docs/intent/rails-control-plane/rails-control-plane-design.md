@@ -373,16 +373,34 @@ Database errors propagate so GoodJob records the failure.
 ### Scheduling and concurrency
 
 The scan runs hourly at a staggered minute, only in development, on the
-maintenance queue. GoodJob concurrency control (total limit 1) prevents
+maintenance queue. GoodJob concurrency control (perform limit 1, enqueue limit 1) prevents
 concurrent scheduled performs. The shared scan entry point additionally holds
-a transaction-scoped PostgreSQL advisory lock keyed by project across collection,
+a session-scoped PostgreSQL advisory lock keyed by project across collection,
 GitHub lookup and inference, so manual `perform_now` and scheduled execution cannot
 race to file the same finding. It refreshes the project without a row lock and
 retains Active Record's dirty-record guard. Routine project writes must not wait
-for scanner network calls; other projects use independent scan locks. Commit or
-rollback releases scan exclusion, including failed scans and previews. The state rows are also updated
-transactionally per finding so a retried scan after partial filing resumes from
-the issues it already created instead of duplicating them.
+for scanner network calls; other projects use independent scan locks. An ensure
+block releases scan exclusion on completion or failure. If acquisition is
+interrupted before its outcome is known, the connection is discarded to release
+any session lock. Observation, ownership,
+assessment and repair checkpoints commit without a transaction spanning GitHub
+calls. Previews retain an enclosing rollback transaction.
+
+Publication changes at most 25 repairs per pass and stops between repairs at a 240-second
+elapsed-time budget, below the job's 300-second hard timeout. Remaining work is
+reported as incomplete and schedules a publication-only continuation after a
+minute. For projects already started, continuations use saved observations and
+current trusted GitHub state without collecting, assessing, incrementing
+persistence rounds or creating new issues.
+GitHub retries retain their four-attempt limit and carry per-project progress.
+Completed projects are skipped, interrupted publication resumes from saved
+evidence, and unvisited projects still collect. Timeout continuations retain
+the same progress so one account cannot suppress another account’s scan.
+Updates prefer the least recently updated owners so a busy repair cannot starve
+others. At most ten continuations run before an explicit failure; the hourly
+scan can reassess remaining work. Existing queued scans coalesce continuation
+requests and dry runs never schedule publication.
+Publication completion is logged separately and does not claim a fresh clean scan.
 
 ### Decisions and alternatives
 

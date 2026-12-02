@@ -336,6 +336,8 @@ module Containers
     # because SignalException inherits from Exception, not StandardError.
     #
     # @return [Result] Result object with success/failure status
+    # @spec SUBSCRIPTION-RUNNER-AUTH-016
+    # @spec CONTAINER-RUNTIME-059
     def provision
       agent_run&.execution_ingress_policy&.validate_supported!
       log_system("container.provision.start", image: options[:image], backend: backend_identifier)
@@ -2528,6 +2530,7 @@ module Containers
       dirs = [
         options[:workspace_mount],
         "/home/agent/.cache",
+        "/home/agent/.claude",
         "/home/agent/.gemini",
         "/home/agent/.cursor-agent",
         "/home/agent/.kilocode",
@@ -2535,6 +2538,7 @@ module Containers
         "/home/agent/.local/share/kilo",
         "/home/agent/.config/opencode",
         "/home/agent/.local/share/opencode",
+        "/home/agent/.omp",
         "/home/agent/.config/omp",
         "/home/agent/.local/share/omp",
         "/home/agent/.copilot"
@@ -2558,6 +2562,7 @@ module Containers
     def fix_ownership_individually!
       fix_workspace_ownership!
       fix_cache_tmpfs_ownership!
+      fix_tmpfs_ownership!(".claude")
       fix_codex_tmpfs_ownership!
       fix_gemini_tmpfs_ownership!
       fix_cursor_tmpfs_ownership!
@@ -2566,6 +2571,7 @@ module Containers
       fix_kilocode_data_tmpfs_ownership!
       fix_opencode_config_tmpfs_ownership!
       fix_opencode_data_tmpfs_ownership!
+      fix_tmpfs_ownership!(".omp")
       fix_omp_config_tmpfs_ownership!
       fix_omp_data_tmpfs_ownership!
       fix_copilot_tmpfs_ownership!
@@ -2807,8 +2813,11 @@ module Containers
 
     def write_container_file(path, content)
       encoded = Base64.strict_encode64(content)
-      cmd = "echo #{Shellwords.escape(encoded)} | base64 -d > #{Shellwords.escape(path)}"
-      backend.exec_in_container(container, [ "sh", "-lc", cmd ], user: "agent")
+      cmd = "umask 077; echo #{Shellwords.escape(encoded)} | base64 -d > #{Shellwords.escape(path)}"
+      result = backend.exec_in_container(container, [ "sh", "-lc", cmd ], user: "agent")
+      raise ProvisionError, "Failed to write container file" unless result&.last == 0
+
+      result
     end
 
     def prepare_heartbeat_dir!
@@ -2950,6 +2959,7 @@ module Containers
     #   /home/agent/.local/share/kilo - tmpfs (256MB, for Kilocode CLI data)
     #   /home/agent/.config/opencode         - tmpfs (64MB, for OpenCode CLI config)
     #   /home/agent/.local/share/opencode    - tmpfs (256MB, for OpenCode CLI data)
+    #   /home/agent/.omp                     - tmpfs (256MB, for OMP home state)
     #   /home/agent/.config/omp              - tmpfs (64MB, for OMP CLI config)
     #   /home/agent/.local/share/omp         - tmpfs (256MB, for OMP CLI data + auth import file)
     #   /home/agent/.copilot                 - tmpfs (64MB, for GitHub Copilot CLI config)
@@ -3082,6 +3092,9 @@ module Containers
       # @spec CONTAINER-RUNTIME-029
       tmpfs["/home/agent/.config/opencode"] = "size=#{64 * 1024 * 1024},mode=0700"
       tmpfs["/home/agent/.local/share/opencode"] = "size=#{256 * 1024 * 1024},mode=0700"
+
+      # OMP 18 stores home state outside its XDG config and data paths.
+      tmpfs["/home/agent/.omp"] = "size=#{256 * 1024 * 1024},mode=0700"
 
       # OMP (Oh My Pi) stores config under ~/.config/omp and data under
       # ~/.local/share/omp — the same layout as OpenCode. Ownership is fixed by
@@ -3260,6 +3273,7 @@ module Containers
         "KNOWLEDGE_SEARCH_URL=#{proxy_base}/api/proxy/knowledge/search",
         "PROJECT_ID=#{project.id}",
         "HOME=/home/agent",
+        "CLAUDE_CONFIG_DIR=/home/agent/.claude",
         "BUNDLE_PATH=#{bundle_path}",
         "BUNDLE_APP_CONFIG=/tmp/bundle-config",
         "YARN_CACHE_FOLDER=/workspace/.yarn-cache"
@@ -4987,11 +5001,7 @@ module Containers
       creds_file = File.join(source_path, ".credentials.json")
       return nil unless File.file?(creds_file)
 
-      raw = JSON.parse(File.read(creds_file))
-      expires_raw = raw.dig("claudeAiOauth", "expiresAt") ||
-                    raw["expiresAt"] ||
-                    raw["expires_at"]
-      expires_raw ? Time.parse(expires_raw.to_s) : nil
+      ClaudeCredentials::Secret.parse(File.read(creds_file)).expires_at
     rescue JSON::ParserError, ArgumentError, SystemCallError
       nil
     end

@@ -1,0 +1,76 @@
+# frozen_string_literal: true
+
+require "securerandom"
+
+module Paid
+  module WorkerAdmission
+    PROTOCOL = 1
+    SCOPE = "paid-workflow-and-remote-activity"
+    PROFILE_FIELDS = %w[activity_slots activity_task_polls local_activity_slots workflow_slots workflow_task_polls].freeze
+    ROLE_SETS = [ [ "agent" ], [ "poll" ], [ "agent", "poll" ] ].freeze
+
+    module_function
+
+    def lock_path(readiness_file)
+      "#{readiness_file}.admission.lock"
+    end
+
+    def request_path(readiness_file)
+      "#{readiness_file}.admission.request"
+    end
+
+    def gate_identity(readiness_file)
+      path = File.join(File.realpath(File.dirname(File.expand_path(readiness_file))), File.basename(readiness_file))
+      File.open(lock_path(path), File::RDWR | File::CREAT | File::NOFOLLOW | File::NONBLOCK, 0o600) do |file|
+        info = file.stat
+        unless info.file? && info.uid == Process.uid && (info.mode & 0o077).zero?
+          raise ArgumentError, "unsafe admission gate"
+        end
+        { "readiness_file" => path, "device" => info.dev, "inode" => info.ino }.freeze
+      end
+    end
+
+    # Capture once at worker boot, before readiness is published. A later
+    # checkout or changing environment cannot rewrite this process identity.
+    # @spec TEMPORAL-ORCHESTRATION-021
+    def boot_identity(workspace:, revision:, profiles:, slot_pool_directory: nil, deployment_revision: nil, service_identity: nil, readiness_file: nil, slot_pool_identity: nil)
+      raise ArgumentError, "unknown boot revision" unless revision.to_s.match?(/\A[0-9a-f]{40}\z/)
+      raise ArgumentError, "unknown worker roles" unless ROLE_SETS.include?(profiles.keys.sort)
+
+      normalized_profiles = profiles.transform_values do |profile|
+        raise ArgumentError, "incomplete worker profile" unless profile.keys.sort == PROFILE_FIELDS
+
+        profile.transform_values do |value|
+          Integer(value).tap { |count| raise ArgumentError, "worker profile must be positive" unless count.positive? }
+        end.freeze
+      end.freeze
+
+      identity = {
+        "protocol" => PROTOCOL,
+        "scope" => SCOPE,
+        "boot_id" => SecureRandom.uuid.freeze,
+        "pid" => Process.pid,
+        "process_start_ticks" => process_start_ticks,
+        "workspace" => File.realpath(workspace).freeze,
+        "revision" => revision.dup.freeze,
+        "profiles" => normalized_profiles
+      }
+      if slot_pool_directory
+        raise ArgumentError, "shared pool and gate identities required" unless slot_pool_identity && readiness_file
+
+        identity["slot_pool"] = slot_pool_identity
+        identity["admission_gate"] = gate_identity(readiness_file)
+        identity["deployment_revision"] = deployment_revision
+        identity["service_identity"] = service_identity
+      end
+      identity.freeze
+    end
+
+    def process_start_ticks
+      # /proc stat's comm field may contain spaces or parentheses. Fields
+      # after its final ')' begin with field 3; starttime is field 22.
+      stat = File.read("/proc/self/stat")
+      Integer(stat[(stat.rindex(")") + 2)..].split.fetch(19))
+    end
+  end
+end

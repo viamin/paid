@@ -70,9 +70,17 @@ dev_supervisor_overmind_status_output() {
   dev_supervisor_run_overmind overmind status 2>&1
 }
 
-# A successful command is useful only when its output matches Overmind's
-# status grammar. Otherwise an empty parse could be mistaken for no workers.
-# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-004
+dev_supervisor_overmind_has_dead_processes() {
+  local output="$1"
+  printf '%s\n' "$output" | awk 'NR > 1 { print $3 }' | grep -qx 'dead'
+}
+
+# Whether `overmind status` output matches its real PROCESS/PID/STATUS
+# grammar (header row, then one row per process with a numeric PID and a
+# running/dead STATUS). A zero exit status only proves the command ran, not
+# that its output parsed as status rows — unparseable text must not be
+# treated as proof that no row names a Temporal worker process.
+# @spec TEMPORAL-ORCHESTRATION-019
 dev_supervisor_overmind_status_well_formed() {
   local output="$1"
   printf '%s\n' "$output" | awk '
@@ -88,11 +96,6 @@ dev_supervisor_overmind_status_well_formed() {
     }
     END { exit(valid && rows > 0 ? 0 : 1) }
   '
-}
-
-dev_supervisor_overmind_has_dead_processes() {
-  local output="$1"
-  printf '%s\n' "$output" | awk 'NR > 1 { print $3 }' | grep -qx 'dead'
 }
 
 dev_supervisor_log_line() {
@@ -413,21 +416,22 @@ dev_supervisor_workspace_tmux_sessions() {
   done < <(dev_supervisor_tmux_sockets)
 }
 
-# Names the windows the stop path would terminate in this workspace. Failed
-# inspection emits no names here; the stop path independently fails closed.
-# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-004
+# Lists the Overmind window names of same-workspace tmux panes so the updater
+# can tell whether an orphaned (socket-less) supervisor session still hosts
+# worker_poll/worker_agent Temporal workers. Overmind names each tmux window
+# after its Procfile process, so the window name identifies the process. A
+# server that cannot be inspected emits no window name and is skipped here:
+# enumeration never force-kills, and an uninspectable orphaned session is
+# failed before setup by the stop path's own guard (RAILS-CONTROL-PLANE-019),
+# not silently assumed to hold workers.
+# @spec TEMPORAL-ORCHESTRATION-019
 dev_supervisor_workspace_tmux_window_names() {
   local socket panes window_name pane_path
-  local failed=0
 
   while IFS= read -r socket; do
     [ -n "$socket" ] || continue
     if ! panes="$(LC_ALL=C tmux -S "$socket" list-panes -a -F '#{pane_current_path}|#{window_name}' 2>&1)"; then
       printf '%s\n' "$panes" >> "$(dev_supervisor_tmux_log)"
-      case "$panes" in
-        "no server running on $socket"|"error connecting to $socket (No such file or directory)") ;;
-        *) failed=1 ;;
-      esac
       continue
     fi
 
@@ -436,7 +440,6 @@ dev_supervisor_workspace_tmux_window_names() {
       printf '%s\n' "$window_name"
     done <<< "$panes"
   done < <(dev_supervisor_tmux_sockets)
-  return "$failed"
 }
 
 # @spec RAILS-CONTROL-PLANE-019

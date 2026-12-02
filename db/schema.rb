@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_053225) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -3066,6 +3066,27 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_053225) do
     t.index ["session_token"], name: "index_login_sessions_on_session_token", unique: true
   end
 
+  create_table "main_ci_states", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.datetime "created_at", null: false
+    t.integer "dispatch_count", default: 0, null: false
+    t.datetime "dispatched_at"
+    t.string "episode_key", limit: 36
+    t.jsonb "evidence", default: {}, null: false, comment: "Redacted main-CI failure and complete verified-baseline provenance."
+    t.datetime "failed_at"
+    t.string "failed_sha", limit: 40
+    t.string "observed_sha", limit: 40
+    t.bigint "project_id", null: false
+    t.bigint "repair_run_id"
+    t.string "status", default: "unverified", null: false
+    t.datetime "updated_at", null: false
+    t.datetime "verified_at"
+    t.string "verified_sha", limit: 40
+    t.index ["account_id"], name: "index_main_ci_states_on_account_id"
+    t.index ["project_id"], name: "index_main_ci_states_on_project_id", unique: true
+    t.index ["repair_run_id"], name: "index_main_ci_states_on_repair_run_id"
+  end
+
   create_table "maintenance_finding_occurrences", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.string "agent_assessment", limit: 32
@@ -4191,7 +4212,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_053225) do
     t.index ["account_id"], name: "index_review_dependency_builds_on_account_id"
     t.index ["agent_image_id"], name: "index_review_dependency_builds_on_agent_image_id"
     t.index ["project_id", "dependency_key"], name: "idx_review_dependency_build_identity", unique: true
-    t.index ["project_id"], name: "index_review_dependency_builds_on_project_id"
     t.index ["user_id"], name: "index_review_dependency_builds_on_user_id"
   end
 
@@ -5540,6 +5560,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_053225) do
   add_foreign_key "login_sessions", "integration_credentials"
   add_foreign_key "login_sessions", "runner_credentials"
   add_foreign_key "login_sessions", "users", column: "created_by_id"
+  add_foreign_key "main_ci_states", "accounts"
+  add_foreign_key "main_ci_states", "agent_runs", column: "repair_run_id"
+  add_foreign_key "main_ci_states", "projects"
   add_foreign_key "maintenance_finding_occurrences", "accounts", on_delete: :cascade
   add_foreign_key "maintenance_finding_occurrences", "maintenance_findings", on_delete: :cascade
   add_foreign_key "maintenance_finding_occurrences", "maintenance_reports", on_delete: :cascade
@@ -7714,6 +7737,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_053225) do
   SQL
 
   execute <<~SQL
+    ALTER TABLE "public"."main_ci_states" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."main_ci_states" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
     ALTER TABLE "public"."maintenance_finding_occurrences" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."maintenance_finding_occurrences" FORCE ROW LEVEL SECURITY;
   SQL
@@ -9810,6 +9838,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_053225) do
       FOR ALL
       USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
       WITH CHECK ((paid_tenant_bypass() OR (account_id = paid_current_account_id())));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."main_ci_states"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR ((account_id = paid_current_account_id()) AND (EXISTS ( SELECT 1
+   FROM projects
+  WHERE ((projects.id = main_ci_states.project_id) AND (projects.account_id = main_ci_states.account_id)))) AND ((repair_run_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM agent_runs
+  WHERE ((agent_runs.id = main_ci_states.repair_run_id) AND (agent_runs.project_id = main_ci_states.project_id))))))))
+      WITH CHECK ((paid_tenant_bypass() OR ((account_id = paid_current_account_id()) AND (EXISTS ( SELECT 1
+   FROM projects
+  WHERE ((projects.id = main_ci_states.project_id) AND (projects.account_id = main_ci_states.account_id)))) AND ((repair_run_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM agent_runs
+  WHERE ((agent_runs.id = main_ci_states.repair_run_id) AND (agent_runs.project_id = main_ci_states.project_id))))))));
   SQL
 
   execute <<~SQL

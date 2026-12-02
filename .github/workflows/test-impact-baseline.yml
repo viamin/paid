@@ -18,11 +18,17 @@ permissions:
 jobs:
   publish:
     if: >-
-      vars.PAID_TIA_SHADOW_ENABLED == 'true'
-      && vars.PAID_TIA_DISABLED != 'true'
-      && (github.event_name == 'workflow_dispatch'
-          || (github.event.workflow_run.event == 'push'
-              && github.event.workflow_run.head_repository.full_name == github.repository))
+      vars.PAID_TIA_DISABLED != 'true'
+      && ((github.event_name == 'workflow_dispatch' && vars.PAID_TIA_SHADOW_ENABLED == 'true')
+          || (github.event_name == 'workflow_run'
+              && github.event.workflow_run.event == 'push'
+              && github.event.workflow_run.head_repository.full_name == github.repository
+              && (vars.PAID_TIA_SHADOW_ENABLED == 'true'
+                  || (vars.PAID_TIA_BOOTSTRAP_SHA != ''
+                      && vars.PAID_TIA_BOOTSTRAP_SHA == github.event.workflow_run.head_sha))))
+    env:
+      BUNDLE_FROZEN: "true"
+      BUNDLE_WITHOUT: temporal
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

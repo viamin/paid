@@ -4,14 +4,14 @@
 require_relative "../lib/paid/temporal_worker_config"
 
 begin
-  worker_mode = Paid::TemporalWorkerConfig.launch_mode(ARGV)
+  worker_mode = Paid::TemporalWorkerConfig.bind_launch_mode!(ARGV)
 rescue ArgumentError => error
   warn error.message
   exit 1
 end
-ENV["TEMPORAL_WORKER_MODE"] = worker_mode
 
 require_relative "../config/boot"
+require_relative "../app/services/trusted_measurements"
 require_relative "../app/services/trusted_measurements/deployment_signal"
 require_relative "../lib/paid/worker_readiness"
 require_relative "../lib/paid/worker_readiness/startup_identity"
@@ -39,6 +39,7 @@ begin
 ensure
   $VERBOSE = original_verbose
 end
+require_relative "lib/worker_admission_slot_supplier"
 
 # Eagerly load routes before spawning worker threads to avoid a race condition
 # with Rails 8.1's lazy route loading (LazyRouteSet). Turbo broadcasts triggered
@@ -63,6 +64,7 @@ workflows = Workflows.constants.map { |c| Workflows.const_get(c) }
 # GitHubPollWorkflow runs on the poll queue; everything else on the agent queue.
 poll_workflows = workflows.select { |w| w == Workflows::GitHubPollWorkflow }
 agent_workflows = workflows.reject { |w| w == Workflows::GitHubPollWorkflow }
+
 puts "Starting Temporal worker..."
 puts "Worker mode: #{worker_mode}"
 puts "Activities: #{activities.map(&:name).join(", ")}"
@@ -161,6 +163,47 @@ forced_exit_buffer = ENV.fetch("TEMPORAL_FORCE_EXIT_BUFFER_SECONDS", "10").to_i
 forced_exit_timeout = graceful_shutdown + forced_exit_buffer
 
 activity_instances = activities.map(&:new)
+readiness_file = Paid::WorkerReadiness.file_path
+admission_profiles = {}
+unless worker_mode == "agent"
+  admission_profiles["poll"] = {
+    "workflow_slots" => poll_workflow_slots, "activity_slots" => poll_activity_slots,
+    "local_activity_slots" => poll_local_activity_slots,
+    "workflow_task_polls" => poll_workflow_task_polls, "activity_task_polls" => poll_activity_task_polls
+  }
+end
+unless worker_mode == "poll"
+  admission_profiles["agent"] = {
+    "workflow_slots" => agent_workflow_slots, "activity_slots" => agent_activity_slots,
+    "local_activity_slots" => agent_local_activity_slots,
+    "workflow_task_polls" => agent_workflow_task_polls, "activity_task_polls" => agent_activity_task_polls
+  }
+end
+slot_pool_directory = ENV.fetch("PAID_WORKER_SLOT_POOL_DIRECTORY", File.join(startup_root, "tmp/worker-slot-pools"))
+FileUtils.mkdir_p(slot_pool_directory, mode: 0o700)
+slot_pool_directory = File.realpath(slot_pool_directory)
+# Bind to resolved Rails configuration, including Dotenv and URL normalization.
+# Only a digest of non-secret endpoint fields is published.
+service_identity = Digest::SHA256.hexdigest(JSON.generate({
+  databases: %w[primary cable].map do |name|
+    ActiveRecord::Base.configurations.configs_for(env_name: Rails.env, name:).configuration_hash.slice(:adapter, :host, :port, :database, :username)
+  end,
+  temporal: [ Paid.temporal_address, Paid.temporal_namespace, Paid.poll_task_queue, Paid.agent_task_queue ]
+}))
+admission_identity = Paid::WorkerAdmission.boot_identity(
+  workspace: startup_root, revision: startup_boot_revision, profiles: admission_profiles,
+  slot_pool_directory:, deployment_revision: startup_identity.revision, service_identity:, readiness_file:,
+  slot_pool_identity: Paid::WorkerAdmission.slot_pool_identity(directory: slot_pool_directory, profiles: admission_profiles)
+)
+
+# A replacement cannot poll before the handoff verifies both generations.
+if ENV["PAID_WORKER_STANDBY"] == "1"
+  File.open(Paid::WorkerAdmission.request_path(readiness_file), File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |file|
+    file.write(JSON.generate(kind: "standby", boot_id: admission_identity.fetch("boot_id")))
+    file.flush
+    file.fsync
+  end
+end
 
 workers = case worker_mode
 when "poll"
@@ -172,13 +215,17 @@ when "poll"
       task_queue: Paid.poll_task_queue,
       activities: activity_instances,
       workflows: poll_workflows,
-      tuner: Temporalio::Worker::Tuner.create_fixed(
+      tuner: Paid::WorkerAdmission.tuner(
         workflow_slots: poll_workflow_slots,
         activity_slots: poll_activity_slots,
-        local_activity_slots: poll_local_activity_slots
+        local_activity_slots: poll_local_activity_slots,
+        workflow_task_polls: poll_workflow_task_polls, activity_task_polls: poll_activity_task_polls, readiness_file:,
+        pool_directory: slot_pool_directory, role: "poll"
       ),
-      max_concurrent_activity_task_polls: poll_activity_task_polls,
-      max_concurrent_workflow_task_polls: poll_workflow_task_polls,
+      **Paid::WorkerAdmission::WORKFLOW_POLLER_OPTIONS,
+      **Paid::WorkerAdmission.poller_options(
+        workflow_task_polls: poll_workflow_task_polls, activity_task_polls: poll_activity_task_polls
+      ),
       graceful_shutdown_period: graceful_shutdown
     )
   ]
@@ -191,13 +238,17 @@ when "agent"
       task_queue: Paid.agent_task_queue,
       activities: activity_instances,
       workflows: agent_workflows,
-      tuner: Temporalio::Worker::Tuner.create_fixed(
+      tuner: Paid::WorkerAdmission.tuner(
         workflow_slots: agent_workflow_slots,
         activity_slots: agent_activity_slots,
-        local_activity_slots: agent_local_activity_slots
+        local_activity_slots: agent_local_activity_slots,
+        workflow_task_polls: agent_workflow_task_polls, activity_task_polls: agent_activity_task_polls, readiness_file:,
+        pool_directory: slot_pool_directory, role: "agent"
       ),
-      max_concurrent_activity_task_polls: agent_activity_task_polls,
-      max_concurrent_workflow_task_polls: agent_workflow_task_polls,
+      **Paid::WorkerAdmission::WORKFLOW_POLLER_OPTIONS,
+      **Paid::WorkerAdmission.poller_options(
+        workflow_task_polls: agent_workflow_task_polls, activity_task_polls: agent_activity_task_polls
+      ),
       graceful_shutdown_period: graceful_shutdown
     )
   ]
@@ -210,13 +261,17 @@ else
       task_queue: Paid.poll_task_queue,
       activities: activity_instances,
       workflows: poll_workflows,
-      tuner: Temporalio::Worker::Tuner.create_fixed(
+      tuner: Paid::WorkerAdmission.tuner(
         workflow_slots: poll_workflow_slots,
         activity_slots: poll_activity_slots,
-        local_activity_slots: poll_local_activity_slots
+        local_activity_slots: poll_local_activity_slots,
+        workflow_task_polls: poll_workflow_task_polls, activity_task_polls: poll_activity_task_polls, readiness_file:,
+        pool_directory: slot_pool_directory, role: "poll"
       ),
-      max_concurrent_activity_task_polls: poll_activity_task_polls,
-      max_concurrent_workflow_task_polls: poll_workflow_task_polls,
+      **Paid::WorkerAdmission::WORKFLOW_POLLER_OPTIONS,
+      **Paid::WorkerAdmission.poller_options(
+        workflow_task_polls: poll_workflow_task_polls, activity_task_polls: poll_activity_task_polls
+      ),
       graceful_shutdown_period: graceful_shutdown
     ),
     # Agent worker: handles AgentExecutionWorkflow, PlanningWorkflow, etc. on the agent queue.
@@ -226,13 +281,17 @@ else
       task_queue: Paid.agent_task_queue,
       activities: activity_instances,
       workflows: agent_workflows,
-      tuner: Temporalio::Worker::Tuner.create_fixed(
+      tuner: Paid::WorkerAdmission.tuner(
         workflow_slots: agent_workflow_slots,
         activity_slots: agent_activity_slots,
-        local_activity_slots: agent_local_activity_slots
+        local_activity_slots: agent_local_activity_slots,
+        workflow_task_polls: agent_workflow_task_polls, activity_task_polls: agent_activity_task_polls, readiness_file:,
+        pool_directory: slot_pool_directory, role: "agent"
       ),
-      max_concurrent_activity_task_polls: agent_activity_task_polls,
-      max_concurrent_workflow_task_polls: agent_workflow_task_polls,
+      **Paid::WorkerAdmission::WORKFLOW_POLLER_OPTIONS,
+      **Paid::WorkerAdmission.poller_options(
+        workflow_task_polls: agent_workflow_task_polls, activity_task_polls: agent_activity_task_polls
+      ),
       graceful_shutdown_period: graceful_shutdown
     )
   ]
@@ -284,7 +343,7 @@ at_exit do
   readiness_heartbeat.stop
   Paid::WorkerReadiness.mark_not_ready!
 end
-Paid::WorkerReadiness.mark_ready!
+Paid::WorkerReadiness.mark_ready_with_admission!(admission_identity)
 puts "Temporal worker ready (readiness file: #{Paid::WorkerReadiness.file_path}, " \
      "heartbeat roles: #{readiness_roles.join(", ")}, revision: #{startup_boot_revision})"
 Temporalio::Worker.run_all(*workers, cancellation: shutdown_cancellation)

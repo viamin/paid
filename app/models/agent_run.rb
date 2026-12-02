@@ -954,16 +954,12 @@ class AgentRun < ApplicationRecord
     queue_entered_at || created_at
   end
 
-  # Checks whether the given user has capacity for another agent run.
-  #
-  # Capacity is determined by the user's max_concurrent_runs setting capped by
-  # the account tenant guardrail when one is configured.
-  # Returns false (fail closed) when no user is provided, so orphaned
-  # projects or unresolvable owners cannot bypass concurrency limits.
-  def self.has_run_capacity?(user: nil)
+  # Read-only admission query for a selected host, including cross-host policy.
+  # @spec CONTAINER-RUNTIME-073
+  def self.has_run_capacity?(user: nil, container_host: nil)
     return false unless user
 
-    active_count_for_user(user) < user.account.tenant_max_concurrent_runs(user.settings.max_concurrent_runs)
+    Capacity::RunAdmission.preview(user: user, selected_host: container_host)[:allowed]
   end
 
   # Returns the count of active runs attributable to the given user.
@@ -971,12 +967,13 @@ class AgentRun < ApplicationRecord
   # orphaned projects (created_by_id IS NULL) in the user's account,
   # but only when the user is the account's effective fallback owner
   # (matching Project#effective_owner's resolution chain).
-  def self.active_count_for_user(user)
-    scope = capacity_inflight.joins(:project).where(projects: { created_by_id: user.id })
+  def self.active_count_for_user(user, container_host: nil)
+    runs = container_host.nil? ? capacity_inflight : capacity_inflight_for_host(container_host)
+    scope = runs.joins(:project).where(projects: { created_by_id: user.id })
 
     if orphaned_project_owner?(user)
       scope = scope.or(
-        capacity_inflight.joins(:project).where(
+        runs.joins(:project).where(
           projects: { created_by_id: nil, account_id: user.account_id }
         )
       )
@@ -986,8 +983,9 @@ class AgentRun < ApplicationRecord
   end
 
   # Returns the count of active runs for a given project.
-  def self.active_count_for_project(project)
-    capacity_inflight.where(project_id: project.id).count
+  def self.active_count_for_project(project, container_host: nil)
+    runs = container_host.nil? ? capacity_inflight : capacity_inflight_for_host(container_host)
+    runs.where(project_id: project.id).count
   end
 
   # RDR-048 (#2947): count inflight runs against a per-host ceiling. A run's

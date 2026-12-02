@@ -107,6 +107,16 @@ reaps a timed-out curl descendant before the next fresh connection. The
 downloaded archive remains checksum-verified before installation; exhausted
 retries fail the shard rather than skipping structural-search coverage.
 
+Every CI, system, screenshot, mutation, ephemeral, and profiling workflow that
+installs the Temporal native build tools uses that same finite process-group
+supervisor. A transient release download failure starts a fresh complete
+installer attempt, while the installer keeps its pinned Rust, rustup, and
+protoc versions, TLS defaults, checksums, and verification-before-execution or
+extraction. Exhaustion remains a failed setup step; it never represents a
+passing test or profiling run. The installer remains a prepared-image manifest
+input, so changing its bytes follows ordinary manifest invalidation rather than
+reusing an incompatible prepared image.
+
 ## Platform-dropped shard recovery
 
 GitHub Actions occasionally drops a matrix leg (or another job) entirely during
@@ -313,6 +323,10 @@ change invalidates its recipe. A PR-supplied workflow list is never authority.
 The recovery state remains responsible for its verified revision, failure
 sequence and merge blocker; a published map cannot clear that blocker.
 
+The artifact-only publisher excludes native Temporal dependencies from its
+frozen bundle setup. It evaluates JSON proof without a worker SDK; producer
+workflows retain their required full application and native verification.
+
 Consumers discover baselines by the reviewed publisher workflow identity and
 successful default-branch run provenance, then verify artifact IDs and digests.
 Revalidate the producing workflows' latest attempts and terminal results before
@@ -350,6 +364,11 @@ spec files. Normalized file arguments preserve spaces and pass through an argv
 array. No example or file cap may truncate a selection. Valid empty selections
 remain distinguishable from unavailable evidence. Shadow mode still runs the
 complete normal scope for either outcome.
+
+Failure comparisons attribute examples to the originating spec in their canonical
+RSpec IDs. Shared-example definition locations may point into support files and
+do not identify the selected spec. Missing, malformed or out-of-scope example
+identities leave missed-failure evidence unknown.
 
 ### Conservative input policy
 
@@ -402,12 +421,72 @@ The shadow report states an explicit decision and its supporting revisions,
 observations, gaps and rollback path. Enabling selective execution belongs to
 issue #5474 and requires this evidence plus #5473's enabled/rehearsed recovery path.
 Until then, full tests and full coverage remain required on every normal PR.
-Automatic collection and all baseline-workflow invocations, including manual
-dispatch, remain disabled unless the repository variable `PAID_TIA_SHADOW_ENABLED` is explicitly `true`. Keep it disabled until
+Automatic shadow collection and manual baseline rehearsals remain disabled
+unless `PAID_TIA_SHADOW_ENABLED` is explicitly `true`. The exact-main bootstrap
+below permits only its named full push and trusted baseline publication.
+Keep automatic shadow disabled until
 issue #5472 retains the paired full-run acceptance, coverage and cost evidence.
 An owner kill switch disables prediction/collection without changing those
 requirements. Draft/ready CI policy, human holds, review requirements, merge
 permissions and infrastructure spend remain governed by their existing owners.
+
+### Selective PR execution
+
+Selective execution requires an explicit go decision and recovery-rehearsal
+reference in the reviewed default-branch policy, a completed source-input
+audit, and the separate `PAID_TIA_SELECTIVE_ENABLED` repository opt-in. Missing
+or invalid acceptance data retains full execution. The kill switch immediately
+restores full verification. Main pushes always run the full suite and coverage
+gate; selected PR evidence cannot publish a baseline.
+
+Compute one immutable plan in the existing MCP inventory preflight and share it
+with all five normal shards and dropped-shard recovery. Bind it to the workflow
+run and attempt, tested merge commit, PR head and base, policy and baseline.
+Read the tested base from the checked-out merge commit's first parent. PR event
+and API base SHAs can be historical; they do not establish the current branch
+tip. Keep target-branch identity and current default-branch tip checks.
+
+Before automatic shadow activation, `PAID_TIA_BOOTSTRAP_SHA` may opt one exact
+main push revision into full collection. This breaks the map-bootstrap cycle
+without enabling automatic collection for subsequent revisions. The existing
+preflight supplies one collection decision to normal and recovered shards;
+both kill switches take precedence. PRs, other branches and manual rehearsals
+cannot use the bootstrap. The baseline publisher accepts only the matching
+trusted main-push producer and retains all complete-green, current-main and
+recipe checks. Clear the SHA after retaining the verified baseline receipt.
+This opt-in grants no selective-execution or merge authority.
+
+Revalidate PR and default-branch identity in the final gate. A compatible older
+verified baseline remains eligible: include every intervening main change in
+the cumulative delta. This does not establish that the current tip is healthy;
+the merge gate still requires current verified main. Changed integration inputs,
+an unverified baseline or unavailable proof require full fallback before
+execution, or fail the final gate if already selected.
+
+The shard runner intersects the authorized file selection with its normal
+partition without truncation. A valid empty partition records an explicit
+zero-work receipt instead of invoking RSpec with no file arguments. The stable
+`test` check requires all five current receipts and reporter results; skipped,
+missing, duplicate, cancelled or stale legs cannot satisfy it. Selected PR
+coverage is reported as selected scope and cannot satisfy the full-main 80%
+coverage gate. System and query contracts remain mandatory.
+
+An after-suite receipt records loaded files, not process success. The final
+gate also requires successful shard jobs and finalized reporter results.
+Full receipts are opt-in for CI so ordinary local RSpec filtering remains
+available; an authorized selected execution always records its scope.
+
+The final verification step names its scope in the existing job metadata. Paid
+reads that step in the current CI attempt when authorizing a merge and rejects
+missing, conflicting or incomplete scope for selective execution,
+and requires enabled, available, healthy main recovery for selected results.
+The scope record retains the tested integration and base revisions. Merge
+authorization rechecks that base against current verified main, even when main
+advanced after CI completed.
+This uses GitHub evidence and the existing main-recovery merge gate rather than
+making CI call the operating devcontainer. The stable required check retains
+its existing name, and planning uses an existing runner rather than another
+job.
 
 ### Decisions and alternatives
 
@@ -451,6 +530,63 @@ opt-in test-prof workflow must allow a full suite to finish within its timeout;
 profiling does not relax normal CI requirements. Compare before/after focused
 examples and actual CI wall time. Five jobs reduce latency at the cost of extra
 setup runner minutes; they do not claim a fivefold reduction in total CPU work.
+
+### Manual collector comparison
+
+Collection must observe project code, not dependency installations or build
+scratch files. After the normal Ruby cache restores, move the installed bundle
+into the runner temporary directory without reinstalling gems. Preserve compiled
+files and repair only installation-local path references. Keep build scratch
+outside the checkout too. Bind this preparation helper into the collection
+recipe and reject exported maps containing the dependency-cache namespace.
+
+The existing manual test-prof workflow offers an `impact_pair` option alongside
+the factory profilers. It uses the existing hosted runner and PostgreSQL/Qdrant
+services rather than reserving the operating Paid host for long measurements.
+Allow the manual profiler 360 minutes; its previous one-hour bound cannot cover
+the observed complete suite. This changes no automatic CI gate or runner tier.
+
+Run one complete existing shard twice at the same source revision and seed,
+first without collection and then with CallStrategy. Retain the existing RSpec
+entry point, SimpleCov session and fixture behavior. Use separate fresh databases
+with identical schemas and restricted runtime roles, and fresh equivalent Qdrant
+state. Set both Rails connection URLs from that leg's fresh database and verified
+PostgreSQL credentials, preserving the normal database-configuration examples.
+Refuse schema loading into an existing non-empty database or clearing a
+reused service to make a leg look fresh. Record actual tool versions, resource limits and
+cache preparation separately from execution. Install ast-grep through the same bounded
+installer as normal shards and require its version before creating a database;
+missing collector tools must not turn a paired leg into skipped integration tests.
+Pass the repository's `PAID_TIA_DISABLED` variable into the profiler environment
+so its existing kill-switch check can reject paired collection before database setup.
+
+Preserve JSON results, per-example progress, raw coverage, raw maps and export
+timings even on failure. Compare source/recipe identities, selected shard files,
+reporter IDs, statuses and application coverage before computing a cost ratio.
+Application coverage includes only normalized paths beneath the explicit checkout
+root’s `app/` and `lib/` directories; external libraries and fixture paths cannot
+satisfy or invalidate this comparison.
+Include startup and process finalization, not only RSpec's reported duration.
+Coverage-probe subprocesses write into separate temporary directories, preserving
+the parent session and its single-session verification. Failed comparisons retain
+a controlled evidence-rejection reason. Interrupted runs and missing or inconsistent
+evidence remain incomplete. Passing
+examples alone do not establish zero missed failures or selection savings.
+
+Static-input review retains standalone UI-change detection, Apple live-plan
+execution and dependency-image historical-recipe specs as explicit always-run
+contracts. Mapping eligibility and trusted-measurement contracts also remain
+always-run because implementation digests read source bytes without invoking
+the changed method. These contracts read or execute Paid source outside the
+parent example's traced calls. Their inclusion must not depend on the current
+presence of constants in that source. This coverage is one part of the source-input audit; the audit flag
+remains false until the complete inventory and indirect readers are accepted.
+
+The workflow emits experimental artifacts only. It cannot publish a trusted main
+baseline, enable automatic collection or promote selective execution. Normal
+full tests and the 80% aggregate coverage gate remain authoritative. Manual runs
+queue without cancelling another profiler run. Existing factory profiler options
+retain their behavior.
 
 Normal test logging defaults to `info`, retaining application info, warnings,
 and errors without formatting every SQL debug event. `RAILS_LOG_LEVEL=debug`

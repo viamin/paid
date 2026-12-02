@@ -356,6 +356,14 @@ class GithubClient
     handle_errors { client.get("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}") }
   end
 
+  # @spec MAIN-CI-003 MAIN-CI-006
+  def rerun_workflow_run(repo, run_id)
+    handle_errors do
+      client.post("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}/rerun")
+      true
+    end
+  end
+
   # Re-runs only the failed jobs in a GitHub Actions workflow run.
   #
   # @param repo [String] Repository in "owner/name" format
@@ -784,6 +792,67 @@ class GithubClient
       response = client.combined_status(repo, ref)
       { state: response.state, total_count: response.total_count }
     end
+  end
+
+  # @spec MAIN-CI-001 MAIN-CI-006
+  def default_branch_head(repo)
+    handle_errors do
+      branch = client.repository(repo).default_branch
+      { branch: branch, sha: client.ref(repo, "heads/#{branch}").object.sha }
+    end
+  end
+
+  # Exact-SHA proofs reject truncation; branch history is bounded discovery only.
+  # @spec MAIN-CI-002 MAIN-CI-006
+  def full_verification_runs(repo, sha: nil, branch:, event: "push")
+    handle_errors do
+      options = { head_sha: sha, event: event, branch: (branch if event == "push"), per_page: WORKFLOW_RUNS_PER_PAGE,
+        headers: { "Cache-Control" => "no-cache" } }.compact
+      response = client.repository_workflow_runs(repo, **options)
+      raise Error, "Full verification workflow results are truncated" if sha && (response.total_count != response.workflow_runs.size || response.total_count > WORKFLOW_RUNS_PER_PAGE)
+
+      response.workflow_runs.map do |run|
+        { id: run.id, run_attempt: run.run_attempt, path: run.path, event: run.event, head_branch: run.head_branch,
+          head_sha: run.head_sha, status: run.status, conclusion: run.conclusion, html_url: run.html_url }
+      end
+    end
+  end
+
+  # @spec MAIN-CI-009
+  def workflow_attempt_jobs(repo, run_id:, attempt:)
+    handle_errors do
+      raise Error, "Invalid workflow identity" unless Integer(run_id).positive? && Integer(attempt).positive?
+
+      response = client.get("repos/#{repo}/actions/runs/#{Integer(run_id)}/attempts/#{Integer(attempt)}/jobs", per_page: 100)
+      raise Error, "Workflow job evidence is truncated" unless response.total_count == response.jobs.size && response.jobs.size <= 100
+
+      response.jobs.map do |job|
+        { id: job.id, run_id: job.run_id, head_sha: job.head_sha, name: job.name,
+          status: job.status, conclusion: job.conclusion,
+          steps: Array(job.steps).map { |step| { name: step.name, status: step.status, conclusion: step.conclusion } } }
+      end
+    end
+  end
+
+  # A POST binds default-branch policy and PR refs without the shared GET cache.
+  # @spec MAIN-CI-009
+  def pull_request_ci_context(repo, number)
+    owner, name = repo.split("/", 2)
+    query = <<~GRAPHQL
+      query($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          defaultBranchRef { name target { oid } }
+          pullRequest(number: $number) { baseRefOid headRefOid baseRefName merged mergeCommit { oid } }
+        }
+      }
+    GRAPHQL
+    data = graphql_request(query, owner: owner, name: name, number: number)
+    raise_graphql_errors(data, context: "reading CI refs for #{repo}##{number}")
+    repository = data.dig("data", "repository") || {}
+    pr = repository["pullRequest"] || {}
+    { base: pr["baseRefOid"], head: pr["headRefOid"], base_ref: pr["baseRefName"],
+      default_branch: repository.dig("defaultBranchRef", "name"), default_sha: repository.dig("defaultBranchRef", "target", "oid"),
+      merged: pr["merged"], merge_sha: pr.dig("mergeCommit", "oid") }
   end
 
   # Lists GitHub Actions workflow runs for a specific commit SHA, deduped to
