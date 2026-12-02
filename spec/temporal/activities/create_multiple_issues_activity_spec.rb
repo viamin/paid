@@ -146,7 +146,7 @@ RSpec.describe Activities::CreateMultipleIssuesActivity do
     end
 
     it "does not report a feature-planning run complete when local issue linkage is incomplete" do
-      brief_issue = create(:issue, project: project)
+      brief_issue = create(:issue, project: project, github_number: 100)
       feature_intent = create(:feature_intent, project: project)
       create(:feature_intent_issue, feature_intent: feature_intent, issue: brief_issue)
       agent_run.update!(issue: brief_issue)
