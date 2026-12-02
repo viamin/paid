@@ -12,6 +12,7 @@ module FeatureIntents
     RELATIONSHIP_LINE_PATTERN = /^\s*(?:[-*]\s+)?(?:\*\*)?(?:implements|closes|fixes|resolves|tracks|depends on|blocked by|related issues?)(?:\s*:)?(?:\*\*)?\s*:?\s+(.+)$/i
     RELATIONSHIP_HEADING_PATTERN = /^\s{0,3}\#{1,6}\s+(?:\*\*)?(?:implements|closes|fixes|resolves|tracks|depends on|blocked by|related issues?)(?:\*\*)?\s*#*\s*$/i
     MARKDOWN_HEADING_PATTERN = /^\s{0,3}\#{1,6}\s+/
+    METADATA_HEADING_PATTERN = /^\s{0,3}\#{2}\s+(?:\*\*)?metadata(?:\*\*)?\s*#*\s*$/i
     OWNERSHIP_HEADING_PATTERN = /^\s{0,3}\#{1,6}\s+(?:\*\*)?(?:issue |work |implementation )?ownership(?:\*\*)?\s*$/i
     GITHUB_ISSUE_URL_PATTERN = %r{https?://github\.com/([\w.-]+)/([\w.-]+)/issues/(\d+)}i
     QUALIFIED_ISSUE_PATTERN = %r{(?<![\w./-])([\w.-]+/[\w.-]+)#(\d+)}
@@ -348,7 +349,7 @@ module FeatureIntents
         implementation_prerequisite_references(body)
     end
 
-    # The canonical RDR metadata declaration of implementation ownership: an
+    # The canonical RDR Metadata declaration of implementation ownership: an
     # "Implementation prerequisite" bullet whose text names the owning issue
     # after "tracked in"/"tracked by". An issue mentioned elsewhere in the
     # document (related work, `Depends on`/`Blocked by`) is never swept in
@@ -364,10 +365,17 @@ module FeatureIntents
     def metadata_bullet_text(body, start_pattern)
       bullets = []
       current = nil
+      in_metadata = false
       body.to_s.each_line do |line|
-        if line.match?(start_pattern)
+        if line.match?(METADATA_HEADING_PATTERN)
+          in_metadata = true
+          current = nil
+        elsif line.match?(MARKDOWN_HEADING_PATTERN)
+          in_metadata = false
+          current = nil
+        elsif in_metadata && line.match?(start_pattern)
           bullets << (current = line.sub(start_pattern, "").strip)
-        elsif current && continuation_line?(line)
+        elsif in_metadata && current && continuation_line?(line)
           current << " " << line.strip
         else
           current = nil
