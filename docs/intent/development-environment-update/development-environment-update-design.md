@@ -235,8 +235,9 @@ Compatibility is conservative and cumulative: compare each loaded worker
 revision and the control-plane checkout with the fetched target. Only activity,
 service, model, job, presentation, documentation and test changes can roll
 automatically. Workflow commands, configuration, schemas, dependencies,
-worker infrastructure and unknown paths require drained maintenance. A dirty
-initial source, legacy worker or supervisor that cannot isolate retirement retains the existing drained bootstrap path.
+worker infrastructure and unknown paths require drained maintenance. A capable mutable primary cohort uses the local snapshot conversion below.
+Legacy workers and supervisors that cannot isolate retirement retain the
+existing drained bootstrap path.
 After a managed generation exists, validation failures cannot fall through to
 an unrelated whole-supervisor restart.
 
@@ -260,3 +261,41 @@ drain, and remains pending until target readiness is verified. Migrations
 retain the migration-before-post-pull-admission contract. `--rollback` resumes
 the current handoff in reverse before retirement; retirement requires a new
 forward update instead. Checkouts and journals are retained for diagnosis.
+
+## Local worker snapshots
+
+`bin/dev-update --snapshot` captures the current effective source on main into
+a private local branch and worktree. Normal commit hooks remain mandatory. It
+preserves the primary HEAD, index, tracked edits and untracked source. Ignored
+configuration is supplied through the existing operating-configuration path;
+secret-looking paths, symlink edits, oversized captures, unresolved conflicts
+and source races defer before worker admission. Snapshots and their commit IDs
+remain local and retained for recovery. An upstream revision absent from the
+primary checkout requires normal integration first, rather than reporting the
+uncaptured revision adopted.
+
+The first snapshot conversion requires a capable primary cohort whose supervisor
+allows worker-only retirement. Boot the frozen replacement in standby, validate
+source, service identity and shared capacity, then drain and retire the exact
+primary worker instances before releasing standby admission. Preserve web,
+GoodJob, running owners, queued tasks and all budgets. Record launch and stop
+intent before external effects. Unknown outcomes retain a recoverable journal;
+never repeat a termination signal. Recovery verifies the same snapshot and
+worker identities. An interrupted standby release can resume only for those
+recorded replacement boots after proving the originals absent.
+
+Subsequent snapshots compare the loaded immutable trees with the captured tree.
+Only existing compatible-path changes may overlap; other changes defer to
+maintenance. Reuse the shared-pool handoff and rollback protocol. A completed
+local snapshot handoff does not merge its commit into main or restart web and
+GoodJob, and never invokes setup or database pruning. Changes to the primary
+workspace during an admitted handoff remain for the next snapshot. Ordinary
+upstream update requests must defer while an active local snapshot owns worker
+source, preserving the snapshot until an explicit update or maintenance choice.
+
+Trusted worker adoption retains the primary deployment identity as its evidence
+context. For an active local snapshot, resolve worker identity only when the
+private journal binds that unchanged primary fingerprint to a clean snapshot
+commit. A primary edit, snapshot mutation or invalid journal leaves adoption
+unknown. Production continues to use database observations and its explicit
+deployment identity without consulting local generation files.

@@ -85,6 +85,46 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+  it "keeps a pending snapshot out of setup and database pruning" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(2)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
+      _, _, status = Open3.capture3(env, script_path, "--snapshot", chdir: dir)
+      expect(status.exitstatus).to eq(2)
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+  it "targets the primary supervisor when invoked from a snapshot worker" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      primary_socket = File.join(dir, "primary.sock")
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "import os\nopen('target-socket', 'w').write(os.environ['OVERMIND_SOCKET'])\nraise SystemExit(2)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
+        "OVERMIND_SOCKET" => File.join(dir, "snapshot.sock"), "PAID_DEV_UPDATE_OVERMIND_SOCKET" => primary_socket)
+      _, _, status = Open3.capture3(env, script_path, "--snapshot", chdir: dir)
+      expect(status.exitstatus).to eq(2)
+      expect(File.read(File.join(dir, "target-socket"))).to eq(primary_socket)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+  it "does not turn an unsupported snapshot into ordinary maintenance" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(3)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
+      _, _, status = Open3.capture3(env, script_path, "--snapshot", chdir: dir)
+      expect(status.success?).to be(false)
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+    end
+  end
+
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
   it "uses ordinary drained maintenance for an unmanaged explicit drained request" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
@@ -1551,7 +1591,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     FileUtils.cp(script_source, script_path)
     FileUtils.chmod("+x", script_path)
     FileUtils.cp(File.expand_path("../../bin/lib/dev_supervisor.sh", __dir__), File.join(dir, "bin", "lib", "dev_supervisor.sh"))
-    %w[dev_worker_admission.sh worker_admission.py worker_admission_cohort.py rolling_worker_handoff.py dev_worker_generations.py].each do |name|
+    %w[dev_worker_admission.sh worker_admission.py worker_admission_cohort.py rolling_worker_handoff.py dev_worker_generations.py dev_worker_snapshot.py].each do |name|
       FileUtils.cp(File.expand_path("../../bin/lib/#{name}", __dir__), File.join(dir, "bin", "lib", name))
     end
 

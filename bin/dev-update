@@ -35,7 +35,7 @@ trap worker_admission_cleanup EXIT
 MODE="${1:---lightweight}"
 LOG_PREFIX="[dev-update]"
 DEFAULT_OVERMIND_SOCKET="${APP_ROOT}/.overmind.sock"
-OVERMIND_SOCKET="${OVERMIND_SOCKET:-$DEFAULT_OVERMIND_SOCKET}"
+OVERMIND_SOCKET="${PAID_DEV_UPDATE_OVERMIND_SOCKET:-${OVERMIND_SOCKET:-$DEFAULT_OVERMIND_SOCKET}}"
 if [[ "$OVERMIND_SOCKET" != /* ]]; then
   OVERMIND_SOCKET="${APP_ROOT}/${OVERMIND_SOCKET}"
 fi
@@ -887,6 +887,8 @@ try_worker_generation_update() {
   case "$MODE" in
     --drained) generation_mode=drained ;;
     --rollback) generation_mode=rollback ;;
+    --snapshot) generation_mode=snapshot ;;
+    --recover) generation_mode=recover ;;
   esac
   python3 "$APP_ROOT/bin/lib/dev_worker_generations.py" --workspace "$APP_ROOT" \
     --mode "$generation_mode" || result=$?
@@ -900,6 +902,7 @@ try_worker_generation_update() {
       exit 2
       ;;
     3)
+      [ "$MODE" != --snapshot ] || fail "Snapshot update requires a verified capable worker cohort."
       [ "$MODE" != --drained ] || MODE=--full
       return
       ;;
@@ -1037,7 +1040,7 @@ case "$MODE" in
       run_admission_recovery
     fi
     ;;
-  --full|--drained|--rollback)
+  --full|--drained|--rollback|--snapshot)
     configure_logging
     log_trigger_context
     check_failure_lock
@@ -1045,7 +1048,7 @@ case "$MODE" in
     run_full_restart
     ;;
   *)
-    echo "Usage: bin/dev-update [--lightweight|--full|--drained|--recover|--rollback]" >&2
+    echo "Usage: bin/dev-update [--lightweight|--full|--drained|--recover|--rollback|--snapshot]" >&2
     exit 1
     ;;
 esac

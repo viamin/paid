@@ -16,8 +16,9 @@ import sys
 import time
 import uuid
 
-from rolling_worker_handoff import Handoff, HandoffError, cohort_check, read_json, source_check, stop_process
+from rolling_worker_handoff import Handoff, HandoffError, cohort_check, read_json, service_check, source_check, stop_process
 from worker_admission import AdmissionError, Drain, read_json as admission_read_json, write_json
+from dev_worker_snapshot import SourceSnapshot
 
 
 ROLES = ('poll', 'agent')
@@ -74,8 +75,14 @@ class Generations:
     def run(self, mode='auto'):
         if self.state_path.exists() or self.state_path.is_symlink():
             state = read_json(self.state_path)
+            if state.get('phase', '').startswith('bootstrap_'):
+                if mode not in ('auto', 'snapshot', 'recover'):
+                    raise HandoffError('initial snapshot conversion must finish its recorded drain and activation')
+                return self.resume_snapshot(state)
             if state.get('phase') not in ('starting', 'handoff', 'adopted', 'active', 'maintenance', 'stopped'):
                 raise HandoffError('unknown generation phase')
+            if mode == 'drained' and state.get('local_snapshot'):
+                raise HandoffError('local snapshot maintenance requires coordinated source integration; current workers are preserved')
             if mode == 'finish-drained':
                 return self.finish_drained(state)
             if mode == 'verify-stopped':
@@ -91,15 +98,25 @@ class Generations:
                     state['phase'] = 'active'
                     state['new_readiness'] = state['old_readiness']
                     state['target'] = state['old_revision']
+                    if state.get('previous_source'):
+                        state.update(state['previous_source'])
                     self.save(state)
                     return 0
                 return 2
             if state['phase'] != 'active':
                 return self.resume(state)
+            if mode == 'recover':
+                for value in self.controller(state).snapshot(readiness_paths(state['new_readiness'])).values():
+                    source_check(value)
+                return 0
+            if mode == 'snapshot' or state.get('local_snapshot'):
+                return self.prepare_snapshot(state)
         else:
             state = None
-            if mode in ('verify-stopped', 'finish-drained', 'rollback'):
+            if mode in ('verify-stopped', 'finish-drained', 'rollback', 'recover'):
                 raise HandoffError('no managed generation owns this operation')
+            if mode == 'snapshot':
+                return self.prepare_snapshot(None)
             if mode == 'drained':
                 return 3
             paths = readiness_paths(self.initial_readiness)
@@ -115,8 +132,144 @@ class Generations:
                     return 3
             # Auto-stashed local changes cannot become an immutable generation.
             if self.git('status', '--porcelain', '--untracked-files=normal'):
-                return 3
+                raise HandoffError('dirty primary source requires bin/dev-update --snapshot')
         return self.prepare(state)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    def prepare_snapshot(self, previous):
+        if self.environment.get('RAILS_ENV', 'development') != 'development' or self.git('rev-parse', '--abbrev-ref', 'HEAD') != 'main':
+            raise HandoffError('local snapshots require the development primary checkout on main')
+        self.git('fetch', 'origin', 'main')
+        if self.git('rev-parse', 'FETCH_HEAD') != self.git('rev-parse', 'HEAD'):
+            raise HandoffError('integrate upstream into the primary checkout before snapshotting local fixes')
+        old_directory = Path(previous['new_readiness']) if previous else self.initial_readiness
+        probe = Handoff(self.directory / 'probe', readiness_paths(old_directory), readiness_paths(old_directory), compatible_workflows=True)
+        old = probe.snapshot(readiness_paths(old_directory))
+        cohort_check(list(old.values()))
+        if previous:
+            for value in old.values():
+                source_check(value)
+        elif not self.primary_can_retire():
+            raise HandoffError('primary supervisor does not support worker-only retirement')
+        pool = old['agent']['slot_pool']['directory']
+        if any(value['slot_pool']['directory'] != pool for value in old.values()):
+            raise HandoffError('old roles do not share one slot pool')
+        self.check_headroom()
+        self.check_database_headroom(old)
+        generation = self.directory / uuid.uuid4().hex
+        private_directory(generation)
+        snapshot = SourceSnapshot(self.root).capture(generation / 'source')
+        changes = set()
+        for value in old.values():
+            changes.update(self.git('diff', '--name-only', '-z', value['revision'], snapshot['revision']).split('\0'))
+        changes.discard('')
+        if previous and not compatible_changes(changes):
+            raise HandoffError('local snapshot changes require drained maintenance')
+        if previous and not changes:
+            return 0
+        state = {'phase': 'starting' if previous else 'bootstrap_starting',
+                 'target': snapshot['revision'], 'old_revision': old['agent']['revision'],
+                 'old_readiness': str(old_directory), 'new_readiness': str(generation),
+                 'source': str(generation / 'source'), 'handoff': str(generation / 'handoff'),
+                 'pool': pool, 'local_snapshot': True, 'snapshot': snapshot,
+                 'generation': generation.name}
+        if not previous:
+            # Workflow commands, dependencies and schemas must already match the operating cohort.
+            restricted = ('app/temporal/workflows/', 'config/', 'db/', 'Gemfile', 'package.json', 'yarn.lock')
+            if any(path.startswith(restricted) for path in changes):
+                raise HandoffError('initial snapshot requires an already-adopted workflow, schema and dependency baseline')
+            state['bootstrap_originals'] = old
+        else:
+            state['previous_source'] = {key: previous.get(key) for key in ('source', 'generation', 'snapshot', 'local_snapshot')}
+        self.save(state)
+        return self.resume(state) if previous else self.resume_snapshot(state)
+
+    def validate_snapshot_replacement(self, state):
+        controller = self.controller(state)
+        new = controller.snapshot(readiness_paths(state['new_readiness']))
+        old = state['bootstrap_originals']
+        service_check(old, new)
+        cohort_check([*old.values(), *new.values()])
+        for role, value in new.items():
+            if value['revision'] != state['target'] or value['slot_pool'] != old[role]['slot_pool'] or value['profiles'] != old[role]['profiles']:
+                raise HandoffError('snapshot source or shared capacity changed')
+            source_check(value)
+        return new
+
+    def resume_snapshot(self, state):
+        if state['phase'] == 'bootstrap_starting':
+            self.start(state)
+            new = self.validate_snapshot_replacement(state)
+            self.controller(state).standby(new)
+            state['bootstrap_replacement'] = new
+            state['phase'] = 'bootstrap_draining'
+            self.save(state)
+        if state['phase'] == 'bootstrap_draining':
+            if self.validate_snapshot_replacement(state) != state['bootstrap_replacement']:
+                raise HandoffError('snapshot standby boot changed during drain')
+            if self.stop_bootstrap_originals(state) == 2:
+                return 2
+            state['phase'] = 'bootstrap_activating'
+            self.save(state)
+        if state['phase'] != 'bootstrap_activating':
+            raise HandoffError('unknown snapshot bootstrap phase')
+        return self.activate_snapshot(state)
+
+    def stop_bootstrap_originals(self, state):
+        controller = self.controller(state)
+        old = state['bootstrap_originals']
+        requested = state.get('bootstrap_stop_requested', [])
+        if requested:
+            if len(requested) != len(old):
+                raise HandoffError('bootstrap stop is uncertain; inspect original process and signal intent')
+            return 2 if any(controller.live(value) for value in old.values()) else 0
+        if controller.snapshot(readiness_paths(state['old_readiness'])) != old:
+            raise HandoffError('original bootstrap cohort changed')
+        processes = {role: {'pid': value['pid'], 'start_ticks': value['process_start_ticks']} for role, value in old.items()}
+        directory = Path(state['old_readiness'])
+        gates = [directory / ('paid-worker-ready-temporal_worker' + suffix) for suffix in ('', '-both', '-agent', '-poll')]
+        drain = Drain(str(self.root), readiness_paths(directory), state['target'], processes, gate_paths=gates)
+        try:
+            drain.acquire(self.timeout)
+            cohort_check([*old.values(), *state['bootstrap_replacement'].values()])
+            drain.checkpoint('stopping')
+            state['bootstrap_admission_generation'] = drain.generation
+            state['bootstrap_stop_requested'] = []
+            for value in old.values():
+                state['bootstrap_stop_requested'].append(str(value['pid']) + ':' + str(value['process_start_ticks']))
+                self.save(state)
+                stop_process(value)
+            deadline = time.monotonic() + self.timeout
+            while any(controller.live(value) for value in old.values()):
+                if time.monotonic() >= deadline:
+                    return 2
+                time.sleep(0.05)
+            drain.checkpoint('stopped')
+            return 0
+        finally:
+            drain.close()
+
+    def activate_snapshot(self, state):
+        controller = self.controller(state)
+        if any(controller.live(value) for value in state['bootstrap_originals'].values()):
+            raise HandoffError('snapshot original process remains alive')
+        acknowledgement = read_json(self.root / 'tmp/worker-admission.json')
+        if (acknowledgement.get('phase') != 'acknowledged' or
+                acknowledgement.get('update_phase') not in ('stopping', 'stopped') or
+                acknowledgement.get('generation') != state.get('bootstrap_admission_generation') or
+                acknowledgement.get('target_revision') != state['target'] or
+                acknowledgement.get('snapshots') != state['bootstrap_originals']):
+            raise HandoffError('snapshot original acknowledgement is not verified')
+        new = self.validate_snapshot_replacement(state)
+        if new != state['bootstrap_replacement']:
+            raise HandoffError('snapshot replacement boot changed before activation')
+        with Handoff.lock(Path(state['pool']) / 'rolling-controller.lock'):
+            if (Path(state['pool']) / 'rolling-handoff.json').exists():
+                raise HandoffError('another handoff owns the shared pool')
+            controller.new_requests({'new': new, 'generation': state['generation']}, release=True)
+        state['phase'] = 'active'
+        self.save(state)
+        return 0
 
     def prepare(self, previous):
         if self.environment.get('RAILS_ENV', 'development') != 'development':
@@ -273,8 +426,13 @@ end
                               'print JSON.generate([Paid::WorktreeDatabaseNames.development_primary_name, '
                               'Paid::WorktreeDatabaseNames.development_cable_name])'])
         primary, cable = json.loads(names)
+        primary_socket = Path(self.environment.get('PAID_DEV_UPDATE_OVERMIND_SOCKET',
+                                                  self.environment.get('OVERMIND_SOCKET', str(self.root / '.overmind.sock'))))
+        if not primary_socket.is_absolute():
+            primary_socket = self.root / primary_socket
         environment.update(PAID_DEVELOPMENT_DATABASE=primary, PAID_DEVELOPMENT_CABLE_DATABASE=cable,
                            PAID_WORKER_SLOT_POOL_DIRECTORY=state['pool'], PAID_WORKER_STANDBY='1',
+                           PAID_DEV_UPDATE_OVERMIND_SOCKET=str(primary_socket),
                            TEMPORAL_PROMETHEUS_BIND_ADDRESS='127.0.0.1:0', OVERMIND_AUTO_RESTART='')
         self.command(['bundle', 'check'], cwd=source, environment=environment, timeout=60)
         procfile = generation / 'Procfile'
@@ -284,7 +442,8 @@ end
                 marker = readiness_paths(generation)[role]
                 assignments = {**{key: environment[key] for key in (
                     'PAID_DEVELOPMENT_DATABASE', 'PAID_DEVELOPMENT_CABLE_DATABASE',
-                    'PAID_WORKER_SLOT_POOL_DIRECTORY', 'PAID_WORKER_STANDBY', 'TEMPORAL_PROMETHEUS_BIND_ADDRESS')},
+                    'PAID_WORKER_SLOT_POOL_DIRECTORY', 'PAID_WORKER_STANDBY', 'TEMPORAL_PROMETHEUS_BIND_ADDRESS',
+                    'PAID_DEV_UPDATE_OVERMIND_SOCKET')},
                     'TEMPORAL_WORKER_MODE': role, 'WORKER_READINESS_FILE': str(marker),
                     'PAID_DEV_UPDATE_WORKSPACE': str(self.root)}
                 prefix = ' '.join(key + '=' + shlex.quote(value) for key, value in assignments.items())
@@ -330,7 +489,8 @@ end
                 return 2
             state['phase'] = 'adopted'
             self.save(state)
-        self.update_primary(state)
+        if not state.get('local_snapshot'):
+            self.update_primary(state)
         state['phase'] = 'active'
         self.save(state)
         return 0
@@ -441,7 +601,7 @@ end
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', type=Path, required=True)
-    parser.add_argument('--mode', choices=('auto', 'drained', 'rollback', 'verify-stopped', 'finish-drained'), default='auto')
+    parser.add_argument('--mode', choices=('auto', 'snapshot', 'recover', 'drained', 'rollback', 'verify-stopped', 'finish-drained'), default='auto')
     parser.add_argument('--timeout', type=float, default=120)
     arguments = parser.parse_args()
     try:

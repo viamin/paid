@@ -25,11 +25,12 @@ Use `bin/dev-update --drained` for incompatible changes such as migrations,
 workflow changes, dependencies, configuration or worker infrastructure.
 Managed workers must finish their admitted tasks before the full update runs.
 Use `bin/dev-update --rollback` to reverse an unfinished handoff before
-retirement. A dirty primary checkout is preserved; managed updates defer
-until its edits are committed or otherwise handled by the operator.
+retirement. A dirty primary checkout is preserved; use the local snapshot path below to
+admit its effective source without committing main.
 
-Legacy workers, mutable initial source and an initial supervisor that cannot
-tolerate worker retirement require the ordinary drained bootstrap first.
+Legacy workers and an initial supervisor that cannot tolerate worker retirement
+require the ordinary drained bootstrap first. A capable mutable cohort can use
+the snapshot path's initial SDK drain and worker-only retirement.
 Updated `bin/dev` starts the primary supervisor with Temporal workers allowed
 to retire independently. Once generations are managed, direct `bin/dev`
 refuses to restart them; use the updater's recovery or drained modes.
@@ -163,3 +164,30 @@ Verify application health and each role's boot/source identity after adoption.
 A successful Temporal handoff alone is not evidence that web or GoodJob loaded
 the same code. Record the actual revision, environment, completed checks and
 any missing live acceptance in the tracking issue before closing it by PR.
+
+## Local fixes without changing main
+
+Run `bin/dev-update --snapshot` to freeze the current effective local source.
+It creates a private local Git branch/worktree using normal hooks and preserves
+the primary HEAD, staging state and edits. Integrate upstream first when main is
+behind origin/main. Ignored operating configuration is supplied separately.
+Secret-looking untracked paths, symlink edits, conflicts and source races defer
+before admission. The snapshot path runs no setup or database pruning.
+
+First conversion boots a standby, verifies service and shared-slot identities,
+then waits for SDK quiescence and retires only the primary Temporal workers.
+Web and GoodJob remain running. Initial conversion uses forward recovery through
+`bin/dev-update --recover`; uncertain signal intent needs inspection and is
+never repeated. After conversion, compatible snapshots overlap through the
+normal rolling protocol; `--rollback` remains available before retirement.
+
+The snapshot commit remains local and is never merged into main. Later edits
+are input to the next snapshot, even while an admitted handoff is pending.
+Automatic updates can capture compatible local changes when upstream is already
+integrated; an uncaptured upstream revision defers explicitly. This preserves
+the source being tested rather than reporting a different revision adopted.
+
+Local snapshot ownership defers ordinary `--drained` maintenance before stopping
+workers. Schema or dependency changes need coordinated primary-source integration
+and maintenance; the updater does not reopen retired primary launch fences as
+an incidental fallback.
