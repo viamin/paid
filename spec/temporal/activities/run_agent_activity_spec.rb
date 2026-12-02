@@ -5222,7 +5222,11 @@ expect(container_service).to receive(:execute).with(
             AgentRun.where(id: agent_run.id).update_all(container_id: nil)
             raise Containers::Provision::TimeoutError.new(
               "smoke timed out",
-              diagnostics: { "elapsed_seconds" => 60, "output_received" => true }
+              diagnostics: {
+                "container_id" => "abc123",
+                "elapsed_seconds" => 60,
+                "output_received" => true
+              }
             )
           end
 
@@ -5248,7 +5252,8 @@ expect(container_service).to receive(:execute).with(
             "runner" => "claude_code",
             "success" => false,
             "error_type" => "preflight_timeout",
-            "error_message" => a_string_matching(/smoke timed out/)
+            "error_message" => a_string_matching(/smoke timed out/),
+            "diagnostics" => hash_including("container_id" => "abc123")
           ),
           hash_including("runner" => "cursor", "success" => true)
         )
@@ -5256,6 +5261,8 @@ expect(container_service).to receive(:execute).with(
           hash_including("error_message" => a_string_matching(/No container provisioned/))
         )
         expect(agent_run.container_id).to eq("reprovisioned-123")
+        diagnostics_log = AgentRunLog.find_by!(agent_run: agent_run, content: "agent_execution.preflight_diagnostics")
+        expect(diagnostics_log.metadata).to include("container_id" => "abc123")
         expect(container_service).to have_received(:execute).exactly(3).times
       end
     end

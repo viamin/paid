@@ -2130,7 +2130,7 @@ module Activities
         )
         reason += " after harness preflight passed" if harness_preflight_passed
         reason += ". This points to the runner CLI path (container egress, proxy, auth wiring, or upstream API responsiveness). Original error: #{e.message}"
-        diagnostics = e.diagnostics.merge(preflight_environment_diagnostics(agent_run, execution_environment)).merge(
+        diagnostics = preflight_environment_diagnostics(agent_run, execution_environment).merge(e.diagnostics).merge(
           stage: "smoke_preflight", smoke_attempts: smoke_attempt, harness_preflight_passed: harness_preflight_passed)
         agent_run.log!("system", "agent_execution.preflight_diagnostics", metadata: diagnostics.merge(runner: runner))
         raise_preflight_timeout!(agent_run: agent_run, runner: runner, reason: reason, diagnostics: diagnostics)
