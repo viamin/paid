@@ -3300,23 +3300,25 @@ class AgentRun < ApplicationRecord
   # @return [Containers::Provision::Result] Result with stdout, stderr, exit_code
   # @raise [Containers::Provision::ProvisionError] When container not provisioned
   # @raise [Containers::Provision::TimeoutError] When command times out
-  def execute_in_execution_environment(command, timeout: nil, stream: true, env: {}, preparation: nil)
+  def execute_in_execution_environment(command, timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil)
     if @current_handle
-      return execute_via_runner(command, timeout: timeout, env: env, preparation: preparation)
+      return execute_via_runner(command, timeout: timeout, env: env, preparation: preparation, stdin_data: stdin_data)
     end
 
     ensure_container_service!
-    @container_service.execute(command, timeout: timeout, stream: stream, env: env, preparation: preparation)
+    @container_service.execute(command, timeout: timeout, stream: stream, env: env, preparation: preparation,
+      **(stdin_data.nil? ? {} : { stdin_data: stdin_data }))
   end
 
   # Compatibility shim for legacy container-named callers.
-  def execute_in_container(command, timeout: nil, stream: true, env: {}, preparation: nil)
+  def execute_in_container(command, timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil)
     execute_in_execution_environment(
       command,
       timeout: timeout,
       stream: stream,
       env: env,
-      preparation: preparation
+      preparation: preparation,
+      **(stdin_data.nil? ? {} : { stdin_data: stdin_data })
     )
   end
 
@@ -3804,12 +3806,13 @@ class AgentRun < ApplicationRecord
 
   # Executes a command via the runner interface. Translates
   # ExecutionResult back to Provision::Result for caller compatibility.
-  def execute_via_runner(command, timeout: nil, env: {}, preparation: nil)
+  def execute_via_runner(command, timeout: nil, env: {}, preparation: nil, stdin_data: nil)
     runner = ExecutionRunners.resolve_for(self)
     result = runner.start(
       handle: handle_with_env(env), command: command, timeout: timeout,
       startup_timeout: nil, idle_timeout: nil, abort_patterns: nil,
-      preparation: preparation, heartbeat_path: nil
+      preparation: preparation, heartbeat_path: nil,
+      **(stdin_data.nil? ? {} : { stdin_data: stdin_data })
     )
     Containers::Provision::Result.success(
       stdout: result.stdout, stderr: result.stderr, exit_code: result.exit_code,

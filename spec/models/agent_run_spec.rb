@@ -3487,6 +3487,18 @@ RSpec.describe AgentRun do
           expect(result[:stdout]).to eq("runner-output\n")
         end
 
+        # @spec AGENT-HARNESS-006
+        it "passes stdin through the legacy container shim into the selected runner" do
+          agent_run = create(:agent_run, worktree_path: worktree_path)
+          agent_run.instance_variable_set(:@current_handle, mock_handle)
+          mock_handle.metadata["agent_run_id"] = agent_run.id
+
+          agent_run.execute_in_container(%w[codex exec -], stdin_data: "exact input")
+
+          expect(mock_runner).to have_received(:start).with(hash_including(
+            command: %w[codex exec -], stdin_data: "exact input"))
+        end
+
         it "merges per-call env into the handle metadata passed to the runner" do
           agent_run = create(:agent_run, worktree_path: worktree_path)
           FeatureFlags.enable!(:execution_runner_enabled, project: agent_run.project)

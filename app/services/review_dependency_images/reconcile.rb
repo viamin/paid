@@ -2,7 +2,7 @@
 
 module ReviewDependencyImages
   # Reconciliation never renews or executes a build attempt.
-  # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-065 CONTAINER-RUNTIME-076
+  # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-065 CONTAINER-RUNTIME-076 CONTAINER-RUNTIME-079
   class Reconcile
     def self.call(build:, user:, backend: Containers.backend, local_image_id: nil)
       raise Pundit::NotAuthorizedError unless ProjectPolicy.new(user, build.project).update?
@@ -47,7 +47,7 @@ module ReviewDependencyImages
       raise ArgumentError, "Immutable artifact digest required" unless image_id.is_a?(String) && image_id.match?(/\Asha256:[0-9a-f]{64}\z/)
       return build if build.status == "succeeded" && build.receipt.dig("artifact_recovery", "image_id") == image_id
 
-      response_failed_at = verify_attempt!(build)
+      response_failed_at = verify_attempt!(build, image_id)
       ensure_container_absent!(backend, build.container_id)
       image = backend.get_image(image_id)
       created_at = verified_artifact_time(build, image, image_id, response_failed_at)
@@ -55,9 +55,10 @@ module ReviewDependencyImages
       recovery = { "original_status" => build.status, "original_receipt" => original,
         "original_completed_at" => build.completed_at.utc.iso8601(6), "actor_id" => user.id,
         "recovered_at" => Time.current.utc.iso8601(6), "image_id" => image_id,
+        "kind" => original["local_image_id"].present? ? "committed_cleanup" : "lost_commit_response",
         "image_created_at" => created_at.utc.iso8601(9) }
       receipt = original.except("failure", "error_class", "error_message").merge(
-        "local_image_id" => image_id, "build_exit_code" => 0, "artifact_recovery" => recovery)
+        "local_image_id" => image_id, "build_exit_code" => 0, "cleanup_verified" => true, "artifact_recovery" => recovery)
       build.update!(status: "succeeded", completed_at: created_at, receipt: receipt)
       Accounts::RecordActivity.call(account: build.account, actor: user, subject: build,
         action: "review_dependencies.artifact_recovered", metadata: { build_id: build.id, image_id: image_id, source_revision: build.source_revision, original_status: "failed" })
@@ -65,16 +66,16 @@ module ReviewDependencyImages
     end
     private_class_method :recover_artifact!
 
-    def self.verify_attempt!(build)
+    def self.verify_attempt!(build, image_id)
       receipt = build.receipt
       unless build.status == "failed" && build.started_at && build.completed_at && build.container_id.present? &&
-          receipt["attempt_consumed"] == true && receipt["cleanup_verified"] == true && receipt["local_image_id"].blank?
+          receipt["attempt_consumed"] == true && (receipt["cleanup_verified"] == true || receipt["local_image_id"].present?)
         raise ArgumentError, "Cleaned-up consumed failed attempt required"
       end
       unless receipt["failure"] == "preparation_failed" && receipt["error_class"] == "Docker::Error::TimeoutError"
         raise ArgumentError, "Original Docker commit timeout required"
       end
-      response_failed_at = response_failure_time(receipt)
+      response_failed_at = receipt["local_image_id"].present? ? recorded_commit_time(build, image_id) : response_failure_time(receipt)
       raise ArgumentError, "Original execution limits differ" unless receipt["limits"] == ReviewDependencyBuild::LIMITS
       unless response_failed_at >= build.started_at && response_failed_at <= build.started_at + receipt.fetch("limits").fetch("timeout_seconds")
         raise ArgumentError, "Original commit response failure time is outside the attempt"
@@ -92,6 +93,17 @@ module ReviewDependencyImages
       response_failed_at
     end
     private_class_method :verify_attempt!
+
+    def self.recorded_commit_time(build, image_id)
+      receipt = build.receipt
+      unless receipt["local_image_id"] == image_id && receipt["build_exit_code"] == 0 &&
+          receipt["cleanup_error_class"] == receipt["error_class"] &&
+          receipt.values_at("monitor_error_class", "monitor_cleanup_error_class").all?(&:blank?)
+        raise ArgumentError, "Successful recorded commit with cleanup timeout required"
+      end
+      build.started_at
+    end
+    private_class_method :recorded_commit_time
 
     def self.response_failure_time(receipt)
       Time.iso8601(receipt.fetch("response_failed_at"))
@@ -120,7 +132,8 @@ module ReviewDependencyImages
       end
       created_at = Time.iso8601(info["Created"].to_s)
       unless created_at > response_failed_at && created_at >= build.started_at &&
-          created_at <= build.started_at + build.receipt.fetch("limits").fetch("timeout_seconds") && created_at <= Time.current
+          created_at <= build.started_at + build.receipt.fetch("limits").fetch("timeout_seconds") && created_at <= Time.current &&
+          (build.receipt["local_image_id"].blank? || created_at <= build.completed_at)
         raise ArgumentError, "Artifact creation is outside the original attempt"
       end
       created_at
