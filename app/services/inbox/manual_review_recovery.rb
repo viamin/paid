@@ -71,7 +71,7 @@ module Inbox
       return @draft_pull_request = nil unless failed_create_pr_run
 
       @draft_pull_request = issue.project.issues.find_by(
-        is_pull_request: true, github_state: "open", pr_review_phase: "draft",
+        is_pull_request: true, github_state: "open", pr_review_phase: Issue::DRAFT_PHASES,
         github_number: failed_create_pr_run.pull_request_number
       )
     end
@@ -79,13 +79,29 @@ module Inbox
     def failed_create_pr_run
       return @failed_create_pr_run if defined?(@failed_create_pr_run)
 
+      failure = latest_failed_create_pr_run
+      @failed_create_pr_run = failure && !active_replacement_run?(failure) ? failure : nil
+    end
+
+    def latest_failed_create_pr_run
       draft_numbers = issue.project.issues
-        .where(is_pull_request: true, github_state: "open", pr_review_phase: "draft")
+        .where(is_pull_request: true, github_state: "open", pr_review_phase: Issue::DRAFT_PHASES)
         .select(:github_number)
-      @failed_create_pr_run = issue.agent_runs
+      issue.agent_runs
         .where(goal: "create_pr", pull_request_number: draft_numbers, status: AgentRun::TERMINAL_FAILURE_STATUSES)
         .order(completed_at: :desc, id: :desc)
         .first
+    end
+
+    # A replacement create_pr run queued or running after this failure means
+    # recovery already owns the prerequisite, so the failed run is no longer
+    # the bounded next action. Requesting recovery again would advertise a
+    # redundant retry while the active replacement is still unstarted.
+    def active_replacement_run?(failure)
+      issue.agent_runs
+        .where(goal: "create_pr", status: AgentRun::UNFINISHED_STATUSES)
+        .where("agent_runs.id > ?", failure.id)
+        .exists?
     end
 
     def blocking_dependency

@@ -141,7 +141,7 @@ module Activities
       return @draft_pull_requests[agent_run.id] = nil unless agent_run.create_pr_goal? && agent_run.issue && agent_run.pull_request_number
 
       @draft_pull_requests[agent_run.id] = agent_run.project.issues.find_by(
-        is_pull_request: true, github_state: "open", pr_review_phase: "draft",
+        is_pull_request: true, github_state: "open", pr_review_phase: Issue::DRAFT_PHASES,
         github_number: agent_run.pull_request_number
       )
     end
