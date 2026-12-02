@@ -234,3 +234,10 @@ the first timeout and diagnostics, then recover fresh infrastructure through
 the normal eligible-runner policy before executing a fallback.
 Physical container inspection remains unchanged, and retry/deadline budgets
 are not renewed.
+
+## Timeout exit stop intent
+
+Every execution timeout publishes its final watchdog stop intent after watchdog
+teardown, including post-exec deadline and Docker API reclassification exits.
+Smoke retries and provider fallback consume that final state before reusing
+a container; unchanged live-container retry and execution budgets still apply.

@@ -1171,7 +1171,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
   *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`.
 
-- [x] **CONTAINER-RUNTIME-076** — Exit-137 and timeout diagnostics SHALL capture
+- [x] **CONTAINER-RUNTIME-078** — Exit-137 and timeout diagnostics SHALL capture
   container identity, observation time, available lifecycle timestamps, state and
   memory limit before cleanup. Paid watchdog stop requests and their outcomes
   SHALL retain the container identity. Inspection failure SHALL be explicit;

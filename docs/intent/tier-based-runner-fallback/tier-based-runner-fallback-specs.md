@@ -186,7 +186,8 @@
   system SHALL retry that smoke only after confirming that the run's persisted
   reference still identifies its execution environment and it remains
   available without watchdog stop intent. Watchdog timeouts SHALL publish stop
-  intent in their diagnostics before escaping, and a pending stop SHALL reject
+  intent in their diagnostics after watchdog teardown and before escaping,
+  including post-exec deadline and Docker API reclassification paths, and a pending stop SHALL reject
   reuse even while Docker reports the container running. If preparation cleanup
   invalidated or replaced the environment,
   the system SHALL retain the original timeout and diagnostics as

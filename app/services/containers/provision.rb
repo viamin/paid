@@ -466,7 +466,7 @@ module Containers
     # @raise [StartupTimeoutError] when no output is received within +startup_timeout+ seconds
     # @raise [IdleTimeoutError] when output stops for more than +idle_timeout+ seconds
     # @raise [TimeoutError] when total wall-clock +timeout+ is exceeded
-    # @spec CONTAINER-RUNTIME-019 CONTAINER-RUNTIME-076
+    # @spec CONTAINER-RUNTIME-019 CONTAINER-RUNTIME-078
     # Docker's upgraded stdin stream stays open; frame input by length and
     # close the child pipe so EOF-driven CLIs finish without hanging.
     # @spec AGENT-HARNESS-006
@@ -1023,6 +1023,14 @@ module Containers
           end
         end
       end
+    # @spec RUNNER-FALLBACK-014
+    rescue TimeoutError => error
+      # Teardown closes the race with a watchdog selecting a late stop.
+      if watchdog_mutex
+        stop_requested = watchdog_mutex.synchronize { timeout_reason.present? }
+        error.diagnostics[:container_stop_requested] = error.diagnostics[:container_stop_requested] == true || stop_requested
+      end
+      raise
     end
 
     # @spec CONTAINER-RUNTIME-077
