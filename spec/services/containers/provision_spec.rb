@@ -4063,7 +4063,7 @@ RSpec.describe Containers::Provision do
         FileUtils.rm_rf(codex_config_dir)
       end
 
-      it "acquires a per-config file lock around Codex execution" do
+      it "acquires a per-config file lock for Codex credential writeback" do
         lockfile = service.send(:codex_auth_lockfile_path)
         FileUtils.rm_f(lockfile)
 
@@ -4072,7 +4072,7 @@ RSpec.describe Containers::Provision do
         expect(File.exist?(lockfile)).to be true
       end
 
-      it "logs lock acquisition for Codex execution" do
+      it "logs lock acquisition for Codex credential writeback" do
         allow(agent_run).to receive(:log!)
 
         service.execute([ "codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--", "prompt" ])
