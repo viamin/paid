@@ -1438,8 +1438,9 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   response that omits the source issue SHALL leave its confirmation pending.
   The repair SHALL retain each persisted target's repository identity: a
   same-repository target is local, while a tracked cross-project or unresolved
-  external target is qualified; an already equivalent live body SHALL not be
-  rewritten.
+  external target is qualified. It SHALL retain deployment-required edge
+  semantics for either reference form; an already equivalent live body SHALL
+  not be rewritten.
   *Code:* `app/services/partial_closeouts/reconcile.rb`,
   `app/services/partial_closeouts/confirm_sync.rb`,
   `app/temporal/activities/fetch_issues_activity.rb`.

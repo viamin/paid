@@ -597,16 +597,16 @@ RSpec.describe PartialCloseouts::Reconcile do
     local = create(:issue, project:, github_number: 4, github_state: "open")
     crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")
     tracked = create(:issue, project: crystalball, github_number: 3, github_state: "open")
-    create(:issue_dependency, issue: parent, depends_on_issue: local)
-    create(:issue_dependency, issue: parent, depends_on_issue: tracked)
+    create(:issue_dependency, issue: parent, depends_on_issue: local, requires_deployment: true)
+    create(:issue_dependency, issue: parent, depends_on_issue: tracked, requires_deployment: true)
     create(:issue_dependency, issue: parent, depends_on_issue: nil,
       depends_on_owner: "other", depends_on_repo: "external", depends_on_number: 3)
 
     described_class.call(agent_run: run, assessment: gaps([]))
 
     local_references, qualified_references = Issues::ParseDependencies.extract(body: updated_body.sole)
-    expect(local_references).to eq(4 => false)
-    expect(qualified_references).to eq({ [ "viamin", "crystalball", 3 ] => false, [ "other", "external", 3 ] => false })
+    expect(local_references).to eq(4 => true)
+    expect(qualified_references).to eq({ [ "viamin", "crystalball", 3 ] => true, [ "other", "external", 3 ] => false })
   end
 
   # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
@@ -646,6 +646,21 @@ RSpec.describe PartialCloseouts::Reconcile do
     local_references, qualified_references = Issues::ParseDependencies.extract(body: live_body)
     expect(local_references).to be_empty
     expect(qualified_references).to eq([ "viamin", "crystalball", 3 ] => false)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
+  it "does not rewrite an equivalent qualified deployment declaration" do
+    crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")
+    tracked = create(:issue, project: crystalball, github_number: 3, github_state: "open")
+    create(:issue_dependency, issue: parent, depends_on_issue: tracked, requires_deployment: true)
+    live_body = "Human edit\n\n## Dependencies\n\n- Blocked by deployment of viamin/crystalball#3"
+    allow(client).to receive(:issue).and_return(OpenStruct.new(body: live_body))
+
+    described_class.call(agent_run: run, assessment: gaps([]))
+
+    expect(client).not_to have_received(:update_issue)
+    _, qualified_references = Issues::ParseDependencies.extract(body: live_body)
+    expect(qualified_references).to eq([ "viamin", "crystalball", 3 ] => true)
   end
 
   it "appends under the existing heading instead of adding a second one" do

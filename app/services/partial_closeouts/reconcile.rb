@@ -625,11 +625,19 @@ module PartialCloseouts
 
     def append_dependency_reference(dependency, references)
       target = dependency.depends_on_issue
-      return references.first << target.github_number if target&.project_id == agent_run.project_id
-      return references.last << [ target.github_number, target.project.issue_target_repository ] if target
+      if target&.project_id == agent_run.project_id
+        return references.last << [ target.github_number, nil, true ] if dependency.requires_deployment?
+
+        return references.first << target.github_number
+      end
+      if target
+        return references.last << [ target.github_number, target.project.issue_target_repository,
+          dependency.requires_deployment? ]
+      end
       return unless dependency.external?
 
-      references.last << [ dependency.depends_on_number, "#{dependency.depends_on_owner}/#{dependency.depends_on_repo}" ]
+      references.last << [ dependency.depends_on_number,
+        "#{dependency.depends_on_owner}/#{dependency.depends_on_repo}", dependency.requires_deployment? ]
     end
 
     def record_pending_sync!(expected_body)
