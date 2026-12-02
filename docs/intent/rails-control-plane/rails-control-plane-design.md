@@ -334,9 +334,24 @@ is part of assessing the repair, not a reason to delete it to clear a warning.
 
 The publisher renders all members of a managed repair together. A finding loses
 observation continuity when absent, but can be resolved only when its category
-was collected. The repair closes only after every member is resolved. A missing
-category retains its last evidence and keeps the owner open. Reused human issues
+was collected. Slow-query observation status is not repair completion: an absent
+slow warning starts recovery evidence but does not resolve it. Automatic slow-query
+recovery requires two fresh, below-threshold samples for the same query hash, each
+with at least PgHero's configured minimum call count, separated by at least one
+hour. A sample is fresh only when its call count increases from the preceding
+confirmation; a retained reread, low traffic, missing shape, history expiry, or
+counter reset cannot confirm recovery. A changed query shape requires recorded
+representative execution or acceptance evidence for the repair; the scanner does
+not substitute a new shape for the old identity. Sustained recurrence requires two
+fresh qualifying slow observations under the same thresholds and one-hour duration
+before reopening a managed owner. The repair closes only after every member is
+resolved and any explicit repair acceptance requirement is recorded as satisfied.
+A missing category retains its last evidence and keeps the owner open. Reused human issues
 and PRs remain externally managed; the scanner never rewrites or closes them.
+Manual or externally managed closure never supplies repair acceptance evidence;
+the scanner leaves it unchanged, including on recurrence, so the owner can make
+the explicit lifecycle decision. Scanner-managed closures may reopen only after
+the sustained-recurrence evidence described above.
 A `pghero-repair-covers` marker declares coverage without transferring lifecycle
 ownership; scanner-origin finding or repair markers establish managed work.
 Explicitly superseded legacy issue links remain historical aliases and are not
@@ -409,6 +424,7 @@ Publication completion is logged separately and does not claim a fresh clean sca
 | One work owner per assessed repair | A repair may resolve several observations; separate persisted membership preserves each observation and prevents premature closure. | Publishing per observation creates overlapping work and repeated CI; grouping by table alone does not establish shared repair coverage. |
 | Persist scan state in the primary database | Persistence gating and recurrence need observation history that survives process restarts; the table is system infrastructure like the PgHero history tables. | Rails.cache avoids a migration but loses state on cache clears, breaking persistence gating. |
 | Trust PgHero's windowed query stats for slow-query gating | The 3-hour aggregated window with the calls threshold already absorbs counter resets and cumulative totals. | Custom delta tracking duplicates PgHero's combining logic. |
+| Require fresh evidence to close or reopen slow-query work | Window membership can change with traffic and retained history without a repair. Two call-count-advancing samples over one hour distinguish a measured recovery or recurrence from an hourly boundary crossing. | Treating one absent or present warning as a lifecycle transition causes flapping and cannot prove the repair's acceptance. |
 | Cap new issues per run and defer the rest | Bounds GitHub write volume per scan while the next scan retries deferred findings from persisted state. | Filing everything in one run can burst the API and the Inbox. |
 
 ## Deferred Work

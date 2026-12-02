@@ -142,7 +142,8 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
     end
 
     it "retains a completed repair when a later GitHub write fails" do
-      allow(client).to receive(:update_issue).with(anything, 101, state: "closed").and_raise(GithubClient::Error, "later failure")
+      allow(client).to receive(:update_issue).with(anything, 101, state: "closed", body: anything)
+        .and_raise(GithubClient::Error, "later failure")
 
       expect { publisher.resume }.to raise_error(GithubClient::Error, "later failure")
       expect(PgHeroOverviewRepair.find_by!(project: project, github_issue_number: 100).resolved_at).to be_present
@@ -255,10 +256,66 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
     result = filer.sync(observed_findings: [], actionable_findings: [], rows: { f.key => row },
       collected_categories: Set.new(%i[indexes]))
 
-    expect(client).to have_received(:update_issue).with("viamin/paid", 7, state: "closed")
-    expect(comments.first).to include("no longer observed", "2026-11-20T12:00:00Z")
+    expect(client).to have_received(:update_issue).with("viamin/paid", 7, state: "closed", body: anything)
+    expect(comments.first).to include("Recovery evidence confirmed", "2026-11-20T12:00:00Z")
     expect(result.closed).to eq(1)
     expect(row.reload.resolved_at).to be_present
+  end
+
+  # @spec RAILS-CONTROL-PLANE-043
+  it "requires two fresh hourly slow-query recovery samples before closing" do
+    slow = finding(type: :slow_query, key: "slow_query/991", category: :query_stats,
+      observed: { average_ms: 245, calls: 12, threshold_ms: 100, threshold_calls: 5 })
+    row = row_for(slow, github_issue_number: 7, observation: slow.to_h.as_json)
+    issue = github_issue(number: 7, body: legacy_body(slow))
+    allow(client).to receive(:all_issues) { [ issue ] }
+
+    first = filer.sync(observed_findings: [], actionable_findings: [], rows: { slow.key => row },
+      collected_categories: Set[:query_stats], recovery_samples: { slow.identity => { calls: 20, average_ms: 50 } })
+    expect(first.closed).to eq(0)
+    expect(issue.state).to eq("open")
+
+    later = described_class.new(project: project, client: client, now: -> { Time.utc(2026, 11, 21, 13) })
+    second = later.sync(observed_findings: [], actionable_findings: [], rows: { slow.key => row.reload },
+      collected_categories: Set[:query_stats], recovery_samples: { slow.identity => { calls: 28, average_ms: 50 } })
+    expect(second.closed).to eq(1)
+    expect(client).to have_received(:update_issue).with("viamin/paid", 7, state: "closed",
+      body: include("Resolution evidence", "recovering"))
+  end
+
+  # @spec RAILS-CONTROL-PLANE-043
+  it "does not treat an hourly slow-absent-slow sequence as recovery or recurrence" do
+    slow = finding(type: :slow_query, key: "slow_query/991", category: :query_stats,
+      observed: { average_ms: 245, calls: 12, threshold_ms: 100, threshold_calls: 5 })
+    row = row_for(slow, github_issue_number: 7, observation: slow.to_h.as_json)
+    issue = github_issue(number: 7, body: legacy_body(slow), state: "closed")
+    allow(client).to receive(:all_issues) { [ issue ] }
+
+    filer.sync(observed_findings: [], actionable_findings: [], rows: { slow.key => row },
+      collected_categories: Set[:query_stats], recovery_samples: {})
+    result = filer.sync(observed_findings: [ slow ], actionable_findings: [ slow ], rows: { slow.key => row.reload },
+      collected_categories: Set[:query_stats], recovery_samples: { slow.identity => { calls: 18, average_ms: 245 } })
+
+    expect(result.reopened).to eq(0)
+    expect(client).not_to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything)
+  end
+
+  # @spec RAILS-CONTROL-PLANE-043
+  it "rejects missing, low-call, and retained slow-query samples as recovery evidence" do
+    slow = finding(type: :slow_query, key: "slow_query/991", category: :query_stats,
+      observed: { average_ms: 245, calls: 12, threshold_ms: 100, threshold_calls: 5 })
+    row = row_for(slow, github_issue_number: 7, observation: slow.to_h.as_json)
+    issue = github_issue(number: 7, body: legacy_body(slow))
+    allow(client).to receive(:all_issues) { [ issue ] }
+
+    [ {}, { slow.identity => { calls: 4, average_ms: 50 } }, { slow.identity => { calls: 20, average_ms: 50 } },
+      { slow.identity => { calls: 20, average_ms: 50 } } ].each do |samples|
+      filer.sync(observed_findings: [], actionable_findings: [], rows: { slow.key => row.reload },
+        collected_categories: Set[:query_stats], recovery_samples: samples)
+    end
+
+    expect(issue.state).to eq("open")
+    expect(row.reload.resolved_at).to be_nil
   end
 
   # @spec RAILS-CONTROL-PLANE-029

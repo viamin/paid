@@ -5,7 +5,7 @@
 # self repository that owns the issue. System infrastructure in the primary
 # database (like the PgHero history tables), not tenant-owned data.
 #
-# @spec RAILS-CONTROL-PLANE-027 RAILS-CONTROL-PLANE-028
+  # @spec RAILS-CONTROL-PLANE-027 RAILS-CONTROL-PLANE-028 RAILS-CONTROL-PLANE-043
 class PgHeroOverviewFinding < ApplicationRecord
   self.table_name = "pghero_overview_findings"
 

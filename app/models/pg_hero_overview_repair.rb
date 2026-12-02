@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # One selected repair owns any number of independently observed findings.
-# @spec RAILS-CONTROL-PLANE-033 RAILS-CONTROL-PLANE-034
+# @spec RAILS-CONTROL-PLANE-033 RAILS-CONTROL-PLANE-034 RAILS-CONTROL-PLANE-043
 class PgHeroOverviewRepair < ApplicationRecord
   self.table_name = "pghero_overview_repairs"
 

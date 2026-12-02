@@ -12,6 +12,8 @@ module Development
       DEFAULT_CAP = Policy::MAX_NEW_ISSUES_PER_RUN
       BODY_TEXT_LIMIT = 1_500
       PUBLICATION_LIMIT = 25
+      SLOW_QUERY_CONFIRMATIONS = 2
+      SLOW_QUERY_CONFIRMATION_WINDOW = 1.hour
 
       Result = Data.define(:created, :updated, :reopened, :closed, :deferred, :deferred_keys,
         :planning_error, :repair_plans, :assessed_keys, :pending_repairs) do
@@ -33,7 +35,8 @@ module Development
         @clock = clock
       end
 
-      def sync(observed_findings:, actionable_findings:, rows:, collected_categories:)
+      # @spec RAILS-CONTROL-PLANE-043
+      def sync(observed_findings:, actionable_findings:, rows:, collected_categories:, recovery_samples: {})
         @actionable_identities = actionable_findings.map(&:identity).to_set
         observed = observed_findings.index_by(&:identity)
         observed_findings.each do |finding|
@@ -42,12 +45,17 @@ module Development
           row.update!(finding_type: finding.type, observation: finding.to_h.as_json,
             first_seen_at: row.first_seen_at || @now.call, last_seen_at: @now.call,
             consecutive_observations: [ row.consecutive_observations.to_i, 1 ].max, resolved_at: nil)
+          record_slow_observation(row, recovery_samples[finding.identity]) if finding.type == :slow_query
         end
         findings_scope.find_each do |row|
           next if observed.key?("#{row.database}/#{row.finding_key}") || row.resolved_at.present?
           next unless collected_categories.include?(Policy.category_for(row.finding_type.to_sym))
 
-          row.update!(resolved_at: @now.call)
+          if row.finding_type == "slow_query"
+            record_slow_recovery(row, recovery_samples["#{row.database}/#{row.finding_key}"])
+          else
+            row.update!(resolved_at: @now.call)
+          end
         end
         prepare_publication
         PgHeroOverviewRepair.transaction do
@@ -129,6 +137,60 @@ module Development
           maintain_repair(repair)
         end
         0
+      end
+
+      def record_slow_recovery(row, sample)
+        evidence = row.recovery_evidence || {}
+        return unless qualifying_slow_sample?(row, sample, below_threshold: true)
+        return unless fresh_sample?(evidence, sample)
+
+        confirmations = evidence.fetch("state", nil) == "recovering" ? evidence.fetch("confirmations", 0) + 1 : 1
+        started_at = evidence.fetch("started_at", @now.call.utc.iso8601)
+        evidence = { "state" => "recovering", "confirmations" => confirmations,
+                     "started_at" => started_at, "last_calls" => sample[:calls] || sample["calls"],
+                     "last_average_ms" => sample[:average_ms] || sample["average_ms"] }
+        eligible = confirmations >= SLOW_QUERY_CONFIRMATIONS && Time.iso8601(started_at) <= @now.call - SLOW_QUERY_CONFIRMATION_WINDOW
+        row.update!(recovery_evidence: evidence, resolved_at: eligible ? @now.call : nil)
+      end
+
+      def record_slow_observation(row, sample)
+        unless row.repair&.resolved_at
+          row.update!(recovery_evidence: {}) if row.recovery_evidence.present?
+          return
+        end
+        evidence = row.recovery_evidence || {}
+        return unless qualifying_slow_sample?(row, sample, below_threshold: false)
+        return unless fresh_sample?(evidence, sample)
+
+        confirmations = evidence.fetch("state", nil) == "recurring" ? evidence.fetch("confirmations", 0) + 1 : 1
+        row.update!(recovery_evidence: { "state" => "recurring", "confirmations" => confirmations,
+          "started_at" => evidence.fetch("started_at", @now.call.utc.iso8601),
+          "last_calls" => sample[:calls] || sample["calls"], "last_average_ms" => sample[:average_ms] || sample["average_ms"] })
+      end
+
+      def qualifying_slow_sample?(row, sample, below_threshold:)
+        return false unless sample
+
+        observed = row.observation.fetch("observed", {})
+        calls = sample[:calls] || sample["calls"]
+        average = sample[:average_ms] || sample["average_ms"]
+        meets_calls = calls.to_i >= observed.fetch("threshold_calls", Float::INFINITY)
+        meets_average = if below_threshold
+          average.to_f < observed.fetch("threshold_ms", -Float::INFINITY)
+        else
+          average.to_f >= observed.fetch("threshold_ms", Float::INFINITY)
+        end
+        meets_calls && meets_average
+      end
+
+      def fresh_sample?(evidence, sample)
+        (sample[:calls] || sample["calls"]).to_i > evidence.fetch("last_calls", 0).to_i
+      end
+
+      def slow_recurrence_confirmed?(row)
+        evidence = row.recovery_evidence || {}
+        evidence["state"] == "recurring" && evidence["confirmations"].to_i >= SLOW_QUERY_CONFIRMATIONS &&
+          Time.iso8601(evidence.fetch("started_at")) <= @now.call - SLOW_QUERY_CONFIRMATION_WINDOW
       end
 
       # @spec RAILS-CONTROL-PLANE-036
@@ -286,15 +348,15 @@ module Development
         return unless issue
 
         if !active
-          if issue.state == "open"
-            write_issue(issue.number, state: "closed")
+          if issue.state == "open" && repair.acceptance_evidence.blank?
+            write_issue(issue.number, state: "closed", body: refreshed_body(repair, members, issue))
             @client.add_comment(@project.full_name, issue.number,
-              "Covered findings no longer observed; last observed #{members.map(&:last_seen_at).max.utc.iso8601}.") unless @dry_run
+              "Recovery evidence confirmed for every covered finding; last observed #{members.map(&:last_seen_at).max.utc.iso8601}.") unless @dry_run
             @counts[:closed] += 1
+            repair.update!(resolved_at: repair.resolved_at || @now.call)
           end
-          repair.update!(resolved_at: repair.resolved_at || @now.call)
         elsif issue.state != "open"
-          return unless members.any? { |row| @actionable_identities.include?("#{row.database}/#{row.finding_key}") }
+          return unless members.any? { |row| reopenable?(row) }
           write_issue(issue.number, state: "open", body: refreshed_body(repair, members, issue))
           repair.update!(resolved_at: nil, issue_last_updated_at: @now.call)
           @client.add_comment(@project.full_name, issue.number, "Covered finding observed again; reopening.") unless @dry_run
@@ -313,6 +375,12 @@ module Development
           repair.update!(resolved_at: nil, issue_last_updated_at: @now.call)
           @counts[:updated] += 1
         end
+      end
+
+      def reopenable?(row)
+        return false unless @actionable_identities.include?("#{row.database}/#{row.finding_key}")
+
+        row.finding_type != "slow_query" || slow_recurrence_confirmed?(row)
       end
 
       def refreshed_body(repair, members, issue)
@@ -339,7 +407,7 @@ module Development
             ### #{finding.title}
             **Finding type:** #{finding.type}
             **Observed at:** #{finding.observed_at.utc.iso8601}
-            Status: #{row.resolved_at ? 'no longer observed' : 'observed; incomplete categories retain previous evidence'}
+            Status: #{member_status(row)}
             #{observed_sections(finding)}
           MEMBER
         end.join("\n")
@@ -359,8 +427,24 @@ module Development
           ## Covered observations
           #{evidence}
 
-          This issue closes only when every covered observation disappears from a successfully collected category.
+          ## Resolution evidence
+          #{members.sort_by(&:finding_key).map { |row| resolution_evidence(row) }.join("\n")}
+
+          This issue closes only when every covered observation has required resolution and acceptance evidence.
         BODY
+      end
+
+      def member_status(row)
+        return "observed; incomplete categories retain previous evidence" if row.resolved_at.nil?
+
+        "recovery confirmed"
+      end
+
+      def resolution_evidence(row)
+        evidence = row.recovery_evidence || {}
+        state = evidence["state"] || (row.resolved_at ? "confirmed" : "awaiting observation")
+        confirmations = evidence["confirmations"] || 0
+        "- #{row.database}/#{row.finding_key}: #{state} (#{confirmations} fresh confirmations)"
       end
 
       def issue_labels
