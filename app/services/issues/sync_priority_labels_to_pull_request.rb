@@ -29,25 +29,58 @@ module Issues
       reconcile(issue: issue, project: issue.project)
     end
 
+    # Reconcile when the implementation relation itself changes. This is
+    # deliberately separate from issue-label changes: a P1 issue can be
+    # linked after its last label update.
+    def self.call_for_pull_request(pull_request) # @spec PRIORITY-LABEL-SYNC-006
+      return unless pull_request.is_pull_request?
+
+      reconcile_pull_request(project: pull_request.project, pull_request: pull_request)
+    rescue GithubClient::Error
+      pull_request.implementation_issues.each { |issue| SyncPriorityLabelsToPullRequestJob.perform_later(issue.id) }
+    end
+
     def self.reconcile(issue:, project:)
       return unless project.inherit_priority_labels?
 
-      pull_request = issue.associated_paid_pull_request
-      return unless pull_request
+      pull_requests_for(issue).each do |pull_request|
+        to_add, to_remove = label_diff(project, pull_request, fallback_issue: issue)
+        next if to_add.empty? && to_remove.empty?
 
-      to_add, to_remove = label_diff(project, issue, pull_request)
-      return if to_add.empty? && to_remove.empty?
-
-      reconcile_labels(project, pull_request, to_add: to_add, to_remove: to_remove)
+        reconcile_labels(project, pull_request, to_add: to_add, to_remove: to_remove)
+      end
     end
     private_class_method :reconcile
 
-    def self.label_diff(project, issue, pull_request)
-      desired = project.priority_labels_among(issue.labels)
+    def self.reconcile_pull_request(project:, pull_request:)
+      return unless project.inherit_priority_labels?
+      return unless pull_request.github_state == "open"
+
+      to_add, to_remove = label_diff(project, pull_request)
+      reconcile_labels(project, pull_request, to_add:, to_remove:) unless to_add.empty? && to_remove.empty?
+    end
+    private_class_method :reconcile_pull_request
+
+    def self.pull_requests_for(issue)
+      (issue.implementation_pull_requests.where(github_state: "open") + [ issue.associated_paid_pull_request ]).compact.uniq
+    end
+    private_class_method :pull_requests_for
+
+    def self.label_diff(project, pull_request, fallback_issue: nil)
+      desired = highest_priority_labels(project, pull_request, fallback_issue:)
       current = project.priority_labels_among(pull_request.labels)
       [ desired - current, current - desired ]
     end
     private_class_method :label_diff
+
+    def self.highest_priority_labels(project, pull_request, fallback_issue: nil)
+      issues = pull_request.implementation_issues.to_a
+      issues << pull_request.parent_issue if pull_request.parent_issue
+      issues << fallback_issue if fallback_issue
+      labels = issues.flat_map { |issue| project.priority_labels_among(issue.labels) }
+      project.priority_label_names.filter_map { |label| label if labels.include?(label) }.first(1)
+    end
+    private_class_method :highest_priority_labels
 
     def self.reconcile_labels(project, pull_request, to_add:, to_remove:)
       client = project.client
