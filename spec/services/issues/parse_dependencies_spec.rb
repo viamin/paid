@@ -573,6 +573,27 @@ RSpec.describe Issues::ParseDependencies do
         expect(issue.issue_dependencies.where.not(depends_on_owner: nil)).to be_empty
       end
 
+      # @spec DEPENDENCY-DECLARATIONS-012
+      it "preserves a shared-repository binding when the source project owns that repository" do
+        direct_project = create(:project, account: account, owner: "viamin", repo: "paid")
+        upstream_project = create(
+          :project,
+          :upstream_pr_target,
+          account: account,
+          owner: "fork-owner",
+          repo: "paid-fork",
+          upstream_full_name: "viamin/paid"
+        )
+        create(:issue, project: direct_project, github_number: 4)
+        upstream_dep = create(:issue, project: upstream_project, github_number: 4)
+        issue = create(:issue, project: direct_project, body: "Depends on viamin/paid#4")
+        create(:issue_dependency, issue: issue, depends_on_issue: upstream_dep)
+
+        described_class.call(issue: issue)
+
+        expect(issue.dependencies.reload).to contain_exactly(upstream_dep)
+      end
+
       it "creates external dependency when project is not synced" do
         issue = create(:issue, project: project,
                        body: "Depends on unknown-org/unknown-repo#9042")

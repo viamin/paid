@@ -856,7 +856,7 @@ module Issues
       cross_refs.to_h do |owner, repo, number|
         key = [ owner.downcase, repo.downcase, number ]
         project = (issue.project if key.first(2) == source_key)
-        [ key, project || preferred_lookup[key] || repository_lookup[key.first(2)] ]
+        [ key, preferred_lookup[key] || project || repository_lookup[key.first(2)] ]
       end
     end
 
