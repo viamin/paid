@@ -1839,14 +1839,17 @@ module Activities
 
       pre_agent_sha = capture_head_sha(execution_environment, agent_run)
 
-      run_runner_preflight!(
-        agent_run: agent_run,
-        execution_environment: execution_environment,
-        command_context: command_context,
-        runner: runner,
-        execution_env: command_env,
-        provider_runtime: provider_runtime
-      )
+      # @spec RUNNER-FALLBACK-019
+      with_periodic_heartbeat("preflight", runner) do
+        run_runner_preflight!(
+          agent_run: agent_run,
+          execution_environment: execution_environment,
+          command_context: command_context,
+          runner: runner,
+          execution_env: command_env,
+          provider_runtime: provider_runtime
+        )
+      end
 
       agent_run.log!("system", "Starting #{runner} agent in container")
       agent_run.log!("system", "Prompt: #{prompt.truncate(500)}")

@@ -226,3 +226,13 @@
   rate-limit decisions SHALL remain unchanged.
   *Code:* `Activities::RunAgentActivity`.
   *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [x] **RUNNER-FALLBACK-019** — While a runner's harness preflight, smoke
+  retries or state repair is executing, Paid SHALL emit periodic Temporal
+  heartbeats through the existing activity-thread boundary and preserve tenant
+  context in the worker thread. Cancellation and preflight errors SHALL
+  propagate without executing the main agent after cancellation. Preflight
+  SHALL NOT invoke main-output loop detection or change smoke deadlines,
+  retry counts, activity timeouts or concurrency.
+  *Code:* `Activities::RunAgentActivity#run_agent_with_runner`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.

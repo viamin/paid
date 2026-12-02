@@ -3072,6 +3072,56 @@ expect(container_service).to receive(:execute).with(
         activity.execute(agent_run_id: agent_run.id)
       end
 
+      context "when runner preflight waits", :preflight_heartbeat do
+        let(:preflight_context) { instance_double(Temporalio::Activity::Context) }
+
+        before do
+          allow(git_ops).to receive(:has_changes_since?).and_return(false)
+          allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(preflight_context)
+          allow(preflight_context).to receive(:heartbeat)
+          allow(activity).to receive(:with_periodic_heartbeat).and_wrap_original do |original, *details, **options, &block|
+            if details.first == "preflight"
+              original.call(*details, **options, interval: 0.01, &block)
+            else
+              block.call
+            end
+          end
+        end
+
+        # @spec RUNNER-FALLBACK-019
+        it "heartbeats before a blocked preflight finishes" do
+          heartbeats = Queue.new
+          received_heartbeat = false
+          allow(preflight_context).to receive(:heartbeat) do |*details|
+            heartbeats << details if details.first == "preflight"
+          end
+          allow(activity).to receive(:run_runner_preflight!) do
+            received_heartbeat = Timeout.timeout(1) { heartbeats.pop.first == "preflight" }
+          rescue Timeout::Error
+            received_heartbeat = false
+          end
+
+          expect(activity).not_to receive(:check_infinite_loop!)
+          result = activity.execute(agent_run_id: agent_run.id)
+
+          expect(result[:success]).to be(true)
+          expect(received_heartbeat).to be(true)
+          expect(preflight_context).to have_received(:heartbeat).with("preflight", anything).at_least(:once)
+        end
+
+        # @spec RUNNER-FALLBACK-019
+        it "propagates cancellation during preflight without executing the agent" do
+          allow(preflight_context).to receive(:heartbeat) do |*details|
+            raise Temporalio::Error::CanceledError, "cancelled preflight" if details.first == "preflight"
+          end
+          allow(activity).to receive(:run_runner_preflight!) { sleep 0.05 }
+          expect(container_service).not_to receive(:execute)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError, "cancelled preflight")
+        end
+      end
+
       it "marks the run running before runner setup and preflight" do # @spec TEMPORAL-ORCHESTRATION-005
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
         allow(Containers::TokenOptimization).to receive(:rtk_init_for_runner) do
