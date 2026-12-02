@@ -339,7 +339,7 @@ slow warning starts recovery evidence but does not resolve it. Automatic slow-qu
 recovery requires two fresh, below-threshold samples for the same query hash, each
 with at least PgHero's configured minimum call count, separated by at least one
 hour. A sample is fresh only when its call count increases from the preceding
-confirmation; a retained reread, low traffic, missing shape, history expiry, or
+qualifying sample; a retained reread, low traffic, missing shape, history expiry, or
 counter reset cannot confirm recovery. A changed query shape requires recorded
 representative execution or acceptance evidence for the repair; the scanner does
 not substitute a new shape for the old identity. Sustained recurrence requires two

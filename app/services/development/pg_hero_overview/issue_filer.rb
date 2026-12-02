@@ -144,13 +144,9 @@ module Development
         return unless qualifying_slow_sample?(row, sample, below_threshold: true)
         return unless fresh_sample?(evidence, sample)
 
-        confirmations = evidence.fetch("state", nil) == "recovering" ? evidence.fetch("confirmations", 0) + 1 : 1
-        started_at = evidence.fetch("started_at", @now.call.utc.iso8601)
-        evidence = { "state" => "recovering", "confirmations" => confirmations,
-                     "started_at" => started_at, "last_calls" => sample[:calls] || sample["calls"],
-                     "last_average_ms" => sample[:average_ms] || sample["average_ms"] }
-        eligible = confirmations >= SLOW_QUERY_CONFIRMATIONS && Time.iso8601(started_at) <= @now.call - SLOW_QUERY_CONFIRMATION_WINDOW
-        row.update!(recovery_evidence: evidence, resolved_at: eligible ? @now.call : nil)
+        evidence = advance_slow_evidence(evidence, state: "recovering", sample: sample)
+        resolved_at = evidence["confirmations"] >= SLOW_QUERY_CONFIRMATIONS ? @now.call : nil
+        row.update!(recovery_evidence: evidence, resolved_at: resolved_at)
       end
 
       def record_slow_observation(row, sample)
@@ -162,10 +158,22 @@ module Development
         return unless qualifying_slow_sample?(row, sample, below_threshold: false)
         return unless fresh_sample?(evidence, sample)
 
-        confirmations = evidence.fetch("state", nil) == "recurring" ? evidence.fetch("confirmations", 0) + 1 : 1
-        row.update!(recovery_evidence: { "state" => "recurring", "confirmations" => confirmations,
-          "started_at" => evidence.fetch("started_at", @now.call.utc.iso8601),
-          "last_calls" => sample[:calls] || sample["calls"], "last_average_ms" => sample[:average_ms] || sample["average_ms"] })
+        row.update!(recovery_evidence: advance_slow_evidence(evidence, state: "recurring", sample: sample))
+      end
+
+      def advance_slow_evidence(evidence, state:, sample:)
+        now = @now.call
+        continuing = evidence["state"] == state
+        last_confirmation_at = continuing ? evidence["last_confirmation_at"] || evidence["started_at"] : nil
+        confirmation_due = last_confirmation_at.nil? || Time.iso8601(last_confirmation_at) <= now - SLOW_QUERY_CONFIRMATION_WINDOW
+        confirmations = continuing ? evidence.fetch("confirmations", 0) : 0
+        confirmations += 1 if confirmation_due
+        confirmation_at = confirmation_due ? now.utc.iso8601 : last_confirmation_at
+
+        { "state" => state, "confirmations" => confirmations,
+          "started_at" => continuing ? evidence.fetch("started_at") : now.utc.iso8601,
+          "last_confirmation_at" => confirmation_at,
+          "last_calls" => sample[:calls] || sample["calls"], "last_average_ms" => sample[:average_ms] || sample["average_ms"] }
       end
 
       def qualifying_slow_sample?(row, sample, below_threshold:)
@@ -189,8 +197,7 @@ module Development
 
       def slow_recurrence_confirmed?(row)
         evidence = row.recovery_evidence || {}
-        evidence["state"] == "recurring" && evidence["confirmations"].to_i >= SLOW_QUERY_CONFIRMATIONS &&
-          Time.iso8601(evidence.fetch("started_at")) <= @now.call - SLOW_QUERY_CONFIRMATION_WINDOW
+        evidence["state"] == "recurring" && evidence["confirmations"].to_i >= SLOW_QUERY_CONFIRMATIONS
       end
 
       # @spec RAILS-CONTROL-PLANE-036

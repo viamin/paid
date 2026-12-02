@@ -360,6 +360,33 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
   end
 
   # @spec RAILS-CONTROL-PLANE-043
+  it "does not let a later resume confirm closely spaced recurrence samples" do
+    slow = finding(type: :slow_query, key: "slow_query/991", category: :query_stats,
+      observed: { average_ms: 245, calls: 12, threshold_ms: 100, threshold_calls: 5 })
+    repair = PgHeroOverviewRepair.create!(project: project, database: "primary", repair_key: "issue/7",
+      title: "Slow query", managed_issue: true, github_issue_number: 7, resolved_at: Time.utc(2026, 11, 21, 11))
+    row = row_for(slow, repair: repair, github_issue_number: 7, observation: slow.to_h.as_json,
+      resolved_at: Time.utc(2026, 11, 21, 11))
+    issue = github_issue(number: 7, body: legacy_body(slow), state: "closed")
+    allow(client).to receive(:all_issues) { [ issue ] }
+
+    filer.sync(observed_findings: [ slow ], actionable_findings: [ slow ], rows: { slow.key => row },
+      collected_categories: Set[:query_stats], recovery_samples: { slow.identity => { calls: 20, average_ms: 245 } })
+    minute_later = described_class.new(project: project, client: client, now: -> { Time.utc(2026, 11, 21, 12, 1) })
+    minute_later.sync(observed_findings: [ slow ], actionable_findings: [ slow ], rows: { slow.key => row.reload },
+      collected_categories: Set[:query_stats], recovery_samples: { slow.identity => { calls: 28, average_ms: 245 } })
+
+    one_hour_later = described_class.new(project: project, client: client, now: -> { Time.utc(2026, 11, 21, 13) })
+    result = one_hour_later.resume
+
+    expect(result.reopened).to eq(0)
+    expect(row.reload.recovery_evidence).to include(
+      "confirmations" => 1, "last_calls" => 28, "last_confirmation_at" => "2026-11-21T12:00:00Z"
+    )
+    expect(client).not_to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything)
+  end
+
+  # @spec RAILS-CONTROL-PLANE-043
   it "rejects missing, low-call, and retained slow-query samples as recovery evidence" do
     slow = finding(type: :slow_query, key: "slow_query/991", category: :query_stats,
       observed: { average_ms: 245, calls: 12, threshold_ms: 100, threshold_calls: 5 })
