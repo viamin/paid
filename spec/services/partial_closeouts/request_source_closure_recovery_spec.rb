@@ -53,4 +53,15 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery do
     expect(result).to be_enqueue_failed
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
+
+  # @spec PARTIAL-CLOSEOUT-065
+  it "does not accept or audit a request after the run leaves waiting recovery" do
+    run.update!(status: "completed")
+
+    result = described_class.call(agent_run: run, actor: user, boundary: "ui")
+
+    expect(result).to be_not_waiting
+    expect(SourceClosureRecoveryJob).not_to have_been_enqueued
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
+  end
 end
