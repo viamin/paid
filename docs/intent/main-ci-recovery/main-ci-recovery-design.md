@@ -27,7 +27,13 @@ cannot clear recovery.
 
 A confirmed main failure records bounded redacted logs, job identifiers and
 failing RSpec locations before repair dispatch or infrastructure retry. Known
-infrastructure failures receive at most one failed-jobs rerun per failed run.
+infrastructure failures receive at most one complete-workflow rerun per failed run.
+All shard receipts must belong to that retry attempt; reusing successful jobs
+from an earlier attempt cannot establish complete verification.
+After the initial retry-request grace period, observe the claimed run before
+dispatching coding against its failure evidence. Active, successful or unavailable
+retry observations wait for reconciliation; only a confirmed terminal failure
+permits coding repair. Observation never renews the infrastructure retry claim.
 When complete current-main verification resolves an episode, retain its redacted
 evidence in a ten-episode history and clear active failure examples and retry
 claims. A later episode must not inherit those claims, including when GitHub
