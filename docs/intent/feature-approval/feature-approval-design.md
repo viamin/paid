@@ -122,7 +122,8 @@ also imply a local issue); declared ownership-table rows may pair a repository
 with a bare number. An RDR's `## Metadata` `**Implementation prerequisite:**`
 (or `**Implementation issue prerequisite:**`) bullet is the canonical
 declaration of implementation ownership: when its text names the owning issue
-after "tracked in"/"tracked by" (RDR-083's committed form), that reference is
+immediately after "tracked in"/"tracked by" (RDR-083's committed form), only
+that reference is
 structural evidence, exactly like a relationship keyword or ownership-table
 row. An issue mentioned elsewhere in the same document — related work, a
 `Depends on`/`Blocked by` dependency, or incidental prose — is never read as

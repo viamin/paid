@@ -622,6 +622,28 @@ response = instance_double(AgentHarness::Response, success?: false, output: nil)
   end
 
   # @spec DESIGN-RECONCILIATION-005
+  it "associates only the owner immediately following the implementation-tracking phrase" do
+    project.update!(owner: "viamin", repo: "paid")
+    create(:issue, project:, github_number: 5913)
+    create(:issue, project:, github_number: 5914)
+    artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(
+      path: "docs/rdrs/RDR-083-host-scoped-hardware-concurrency.md", revision: "a" * 40,
+      body: <<~MARKDOWN
+        ## Metadata
+
+        - **Status:** Final
+        - **Implementation prerequisite:** Implementation is tracked in [#5913](https://github.com/viamin/paid/issues/5913) and Depends on #5914.
+      MARKDOWN
+    )
+    allow(FeatureIntents::DiscoverRdrArtifacts).to receive(:call).with(project:, after_path: nil, limit: described_class::ARTIFACT_BATCH_SIZE, revision: nil).and_return(discovery([ artifact ]))
+
+    described_class.perform_now(project.id)
+
+    expect(DesignArtifactFinding.count).to eq(0)
+    expect(DesignArtifactAssociation.pluck(:issue_identity)).to eq([ "viamin/paid#5913" ])
+  end
+
+  # @spec DESIGN-RECONCILIATION-005
   it "does not treat an implementation-prerequisite bullet outside Metadata as declared ownership" do
     create(:issue, project:, github_number: 5913)
     artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(

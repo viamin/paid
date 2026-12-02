@@ -74,8 +74,8 @@ cycles.
 Automated design-artifact reconciliation only treats an issue mention as the
 *owner* of an RDR's implementation when the `## Metadata` section says so
 explicitly. Use an `**Implementation prerequisite:**` (or `**Implementation
-issue prerequisite:**`) bullet whose text names the owning issue after the
-phrase "tracked in" or "tracked by", for example:
+issue prerequisite:**`) bullet whose text names the owning issue immediately
+after the phrase "tracked in" or "tracked by", for example:
 
 > - **Implementation prerequisite:** Final RDR-NNN and reconciled `SEGMENT`
 >   EARS claims. Implementation is tracked in [#1234](https://github.com/<owner>/<repo>/issues/1234).

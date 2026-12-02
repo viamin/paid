@@ -19,7 +19,15 @@ module FeatureIntents
     BARE_ISSUE_PATTERN = %r{(?<![\w./-])#(\d+)}
     FILE_EXTENSION_PATTERN = /\.[a-z0-9]{1,4}\z/i
     IMPLEMENTATION_PREREQUISITE_BULLET_PATTERN = /^\s*[-*]\s+(?:\*\*)?implementation(?:\s+issue)?\s+prerequisite(?:\*\*)?\s*:?\s*/i
-    IMPLEMENTATION_TRACKED_PATTERN = /\btracked\s+(?:in|by)\b.*/i
+    IMPLEMENTATION_TRACKED_REFERENCE_PATTERN = %r{
+      \btracked\s+(?:in|by)\s+
+      (?<reference>
+        \[[^\]]*\]\(https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+\)
+        | https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+
+        | [\w.-]+/[\w.-]+\#\d+
+        | \#\d+
+      )
+    }ix
     COALESCING_WINDOW = 30.seconds
     ARTIFACT_BATCH_SIZE = 10
 
@@ -357,8 +365,8 @@ module FeatureIntents
     # @spec DESIGN-RECONCILIATION-005
     def implementation_prerequisite_references(body)
       metadata_bullet_text(body, IMPLEMENTATION_PREREQUISITE_BULLET_PATTERN).flat_map do |text|
-        tracked = text[IMPLEMENTATION_TRACKED_PATTERN]
-        tracked ? references_from(tracked) : []
+        reference = text[IMPLEMENTATION_TRACKED_REFERENCE_PATTERN, :reference]
+        reference ? references_from(reference) : []
       end.uniq
     end
 

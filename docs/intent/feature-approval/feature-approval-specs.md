@@ -308,8 +308,8 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
 
 - [x] **DESIGN-RECONCILIATION-005** — When an RDR's `## Metadata` section
   contains an `**Implementation prerequisite:**` or `**Implementation issue
-  prerequisite:**` bullet whose text names the owning issue after "tracked
-  in" or "tracked by" (a GitHub issue URL, repository-qualified shorthand, or
+  prerequisite:**` bullet whose text names the owning issue immediately after
+  "tracked in" or "tracked by" (a GitHub issue URL, repository-qualified shorthand, or
   local bare `#number`), the system SHALL treat that reference as explicit
   implementation ownership with the same structural weight as a relationship
   keyword or ownership-table row. An issue mentioned elsewhere in the artifact
