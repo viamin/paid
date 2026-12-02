@@ -69,11 +69,16 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
       3.times.map do |index|
         item = finding(key: "invalid_index/public/batch_#{index}")
         repair = PgHeroOverviewRepair.create!(project: project, database: "primary",
-          repair_key: "batch_#{index}", title: "Batch #{index}", managed_issue: true, github_issue_number: 100 + index)
+          repair_key: "batch_#{index}", title: "Batch #{index}", managed_issue: true, github_issue_number: 100 + index,
+          acceptance_evidence: accepted_evidence)
         row_for(item, repair: repair, github_issue_number: 100 + index,
           observation: item.to_h.as_json, resolved_at: publication_now, last_seen_at: publication_now)
         github_issue(number: 100 + index, body: "<!-- pghero-overview-repair: batch_#{index} -->")
       end
+    end
+
+    let(:accepted_evidence) do
+      { "status" => "satisfied", "kind" => "representative_execution", "reference" => "verification/run-42" }
     end
 
     before do
@@ -248,6 +253,9 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
   it "closes a tracked issue whose finding disappeared and records the last observation" do
     f = finding
     row = row_for(f, github_issue_number: 7)
+    repair = row.create_repair!(project: project, database: "primary", repair_key: "issue/7",
+      title: "Structural repair", managed_issue: true, github_issue_number: 7)
+    repair.record_acceptance!(kind: "verification", reference: "verification/run-41")
     row.update!(last_seen_at: Time.utc(2026, 11, 20, 12))
     allow(client).to receive(:all_issues) { [ github_issue(number: 7, body: legacy_body(f)) ] }
     comments = []
@@ -267,6 +275,9 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
     slow = finding(type: :slow_query, key: "slow_query/991", category: :query_stats,
       observed: { average_ms: 245, calls: 12, threshold_ms: 100, threshold_calls: 5 })
     row = row_for(slow, github_issue_number: 7, observation: slow.to_h.as_json)
+    repair = row.create_repair!(project: project, database: "primary", repair_key: "issue/7", title: "Slow query",
+      managed_issue: true, github_issue_number: 7)
+    repair.record_acceptance!(kind: "representative_execution", reference: "verification/run-43")
     issue = github_issue(number: 7, body: legacy_body(slow))
     allow(client).to receive(:all_issues) { [ issue ] }
 
@@ -281,6 +292,29 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
     expect(second.closed).to eq(1)
     expect(client).to have_received(:update_issue).with("viamin/paid", 7, state: "closed",
       body: include("Resolution evidence", "recovering"))
+  end
+
+  # @spec RAILS-CONTROL-PLANE-043
+  it "keeps an existing managed repair open while its authored acceptance remains incomplete" do
+    slow = finding(type: :slow_query, key: "slow_query/991", category: :query_stats,
+      observed: { average_ms: 245, calls: 12, threshold_ms: 100, threshold_calls: 5 })
+    repair = PgHeroOverviewRepair.create!(project: project, database: "primary", repair_key: "issue/5893",
+      title: "Existing slow-query repair", managed_issue: true, github_issue_number: 5893)
+    row = row_for(slow, repair: repair, github_issue_number: 5893, observation: slow.to_h.as_json,
+      resolved_at: 1.hour.ago)
+    issue = github_issue(number: 5893, body: "Retain the authored acceptance requirement.\n\n#{legacy_body(slow)}")
+    allow(client).to receive(:all_issues) { [ issue ] }
+
+    result = filer.sync(observed_findings: [], actionable_findings: [], rows: { slow.key => row },
+      collected_categories: Set[:query_stats])
+
+    expect(result.closed).to eq(0)
+    expect(issue.state).to eq("open")
+    expect(repair.reload.acceptance_evidence).to include(
+      "status" => "pending", "requirement" => include("Retain the authored acceptance requirement"),
+      "source" => "github_issue/5893"
+    )
+    expect(client).not_to have_received(:update_issue).with("viamin/paid", 5893, state: "closed", body: anything)
   end
 
   # @spec RAILS-CONTROL-PLANE-043

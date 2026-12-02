@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -3512,6 +3512,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
     t.datetime "last_seen_at", null: false
     t.jsonb "observation", default: {}, null: false
     t.bigint "project_id", null: false
+    t.jsonb "recovery_evidence", default: {}, null: false, comment: "Fresh slow-query recovery or recurrence confirmations."
     t.bigint "repair_id"
     t.datetime "resolved_at"
     t.datetime "updated_at", null: false
@@ -3520,6 +3521,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
   end
 
   create_table "pghero_overview_repairs", comment: "Project-scoped development database repair ownership.", force: :cascade do |t|
+    t.jsonb "acceptance_evidence", default: {"status" => "pending", "requirement" => "Record explicit repair acceptance before automatic closure."}, null: false, comment: "Recorded explicit acceptance required before automatic repair closure."
     t.datetime "created_at", null: false
     t.text "database", null: false
     t.bigint "github_issue_number"

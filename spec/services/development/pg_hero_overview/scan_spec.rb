@@ -52,6 +52,12 @@ RSpec.describe Development::PgHeroOverview::Scan do
     Struct.new(:number, :body, :state, :title, :user).new(number, body, state, "PgHero repair", Struct.new(:login).new("viamin"))
   end
 
+  def accept_repair(target_project = project)
+    PgHeroOverviewRepair.find_by!(project: target_project).record_acceptance!(
+      kind: "verification", reference: "verification/scan-spec"
+    )
+  end
+
   before do
     # These lifecycle cases receive independent repairs from the external assessor.
     allow(Llm::Request).to receive(:call) do |prompt:, **|
@@ -110,6 +116,7 @@ RSpec.describe Development::PgHeroOverview::Scan do
   # @spec RAILS-CONTROL-PLANE-042
   it "can close saved resolutions after a later assessment times out" do
     scanner(findings: [ structural_finding ]).call
+    accept_repair
     row = PgHeroOverviewFinding.find_by!(project: project, finding_key: structural_finding.key)
     allow(Llm::Request).to receive(:call).and_raise(ApplicationJob::PerformTimeoutError, "assessment interrupted")
 
@@ -175,6 +182,7 @@ RSpec.describe Development::PgHeroOverview::Scan do
     allow(other_client).to receive_messages(all_issues: [], add_comment: nil)
 
     scanner(findings: [ structural_finding ]).call
+    accept_repair
     scanner(findings: [ structural_finding ], target_project: other_project, target_client: other_client).call
 
     expect(PgHeroOverviewFinding.where(finding_key: "invalid_index/public/idx_broken").pluck(:project_id, :github_issue_number))
@@ -182,7 +190,7 @@ RSpec.describe Development::PgHeroOverview::Scan do
 
     scanner(findings: []).call
 
-    expect(client).to have_received(:update_issue).with("viamin/paid", 77, state: "closed")
+    expect(client).to have_received(:update_issue).with("viamin/paid", 77, state: "closed", body: anything)
     expect(other_client).not_to have_received(:update_issue)
     expect(PgHeroOverviewFinding.find_by!(project: other_project, finding_key: "invalid_index/public/idx_broken").resolved_at).to be_nil
   end
@@ -222,12 +230,13 @@ RSpec.describe Development::PgHeroOverview::Scan do
   # @spec RAILS-CONTROL-PLANE-027 RAILS-CONTROL-PLANE-029
   it "closes the issue when a collected category no longer shows the finding and reopens on recurrence" do
     scanner(findings: [ structural_finding ]).call
+    accept_repair
     row = PgHeroOverviewFinding.find_by!(finding_key: "invalid_index/public/idx_broken")
     allow(client).to receive(:all_issues) { [ github_issue(77, "body", "open") ] }
 
     closed = scanner(findings: []).call
     expect(closed.closed).to eq(1)
-    expect(client).to have_received(:update_issue).with("viamin/paid", 77, state: "closed")
+    expect(client).to have_received(:update_issue).with("viamin/paid", 77, state: "closed", body: anything)
     expect(row.reload.resolved_at).to be_present
 
     allow(client).to receive(:all_issues) { [ github_issue(77, "body", "closed") ] }

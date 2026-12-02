@@ -347,8 +347,9 @@ module Development
         # Missing or newly untrusted work is not evidence of a closed issue.
         return unless issue
 
+        record_authored_acceptance(repair, issue)
         if !active
-          if issue.state == "open" && repair.acceptance_evidence.blank?
+          if issue.state == "open" && repair.acceptance_satisfied?
             write_issue(issue.number, state: "closed", body: refreshed_body(repair, members, issue))
             @client.add_comment(@project.full_name, issue.number,
               "Recovery evidence confirmed for every covered finding; last observed #{members.map(&:last_seen_at).max.utc.iso8601}.") unless @dry_run
@@ -381,6 +382,11 @@ module Development
         return false unless @actionable_identities.include?("#{row.database}/#{row.finding_key}")
 
         row.finding_type != "slow_query" || slow_recurrence_confirmed?(row)
+      end
+
+      def record_authored_acceptance(repair, issue)
+        authored = issue.body.to_s.split("<!-- pghero-overview-repair:", 2).first.to_s.strip
+        repair.record_pending_acceptance!(requirement: authored, source: "github_issue/#{issue.number}")
       end
 
       def refreshed_body(repair, members, issue)
@@ -429,6 +435,7 @@ module Development
 
           ## Resolution evidence
           #{members.sort_by(&:finding_key).map { |row| resolution_evidence(row) }.join("\n")}
+          - Repair acceptance: #{repair.acceptance_evidence.fetch('status')}
 
           This issue closes only when every covered observation has required resolution and acceptance evidence.
         BODY
