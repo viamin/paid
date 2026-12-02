@@ -27,6 +27,10 @@
   Standalone Codex materialization SHALL bind the selected credential and its
   captured generation in the signed identity. Materialization and harvest
   SHALL NOT reselect a newer credential for that execution.
+  A separate signed receipt SHALL bind the post-refresh materialization
+  generation and execution nonce. Harvest SHALL require that receipt and SHALL
+  preserve a legitimate CLI rotation after the endpoint refreshes the record,
+  while rejecting later canonical updates and receipts from other executions.
   A secondary harvest error SHALL NOT replace the original execution failure.
   When execution succeeds, a raised harvest error SHALL remain visible even
   when the caller is handling an unrelated exception.

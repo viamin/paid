@@ -34,7 +34,11 @@ module Api
       return render json: { error: "Managed subscription credential cannot be materialized" }, status: :unprocessable_entity unless materialization&.supported?
 
       credential.update_column(:last_used_at, Time.current)
-      render json: { env: materialization.env, files: materialization.files }
+      payload = { env: materialization.env, files: materialization.files }
+      if runner.runner_key == "codex" && identity[:materialization_id]
+        payload[:materialization_receipt] = Containers::StandaloneTextCredential.materialization_receipt(identity: identity, credential: credential)
+      end
+      render json: payload
     end
 
     def selected_subscription_credential
