@@ -284,7 +284,9 @@
   large-base-import/small-repair case stays within the established bounded
   context. Every unverified path SHALL receive bounded diff evidence as a
   complete or truthfully excerpt-marked patch or an explicit no-patch note
-  (binary or API-omitted). When the complete inventory or per-path evidence
+  (binary or API-omitted) for each applicable comparison side. Overlapping
+  paths SHALL reserve at least 200 characters per available textual side,
+  or that side's complete shorter patch, within the existing total budget. When the complete inventory or per-path evidence
   cannot be held within the established bounds, or path metadata contains
   control characters, Paid SHALL fail closed before the harness call with an
   explicit input-coverage reason rather than omit paths the response must
@@ -299,6 +301,7 @@
   `app/services/conflict_repairs/scope_evidence.rb`,
   `app/services/github_client.rb` (`#compare_files_payload`).
   *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`,
+  `spec/services/conflict_repairs/scope_evidence_spec.rb`,
   `spec/services/github_client_spec.rb`.
 - [x] **AUTO-MERGE-012** — Technical acceptance, integration, and verification
   stops SHALL be bounded internal PR state, independent of GitHub labels.
