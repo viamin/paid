@@ -40,6 +40,10 @@ Codex acquires its credential lease only for login preparation: canonical refres
 and native credential materialization. The lease is released before CLI preflight
 or command execution, allowing concurrent sessions sharing one credential.
 Canonical writeback uses a short row lock and rejects stale or revoked provenance.
+Standalone Codex identities bind the selected credential and its captured
+generation. Materialization and harvest use that same record rather than
+reselecting a newer account credential. A canonical refresh during materialization
+changes the generation, so harvest conservatively skips the earlier snapshot.
 Post-command harvest runs even when execution raises and preserves that failure.
 Host-forwarded Codex likewise limits its file lease to credential setup and
 writeback. A source digest bound to the container lifecycle survives activity

@@ -552,6 +552,20 @@ RSpec.describe Containers::StandaloneTextExecutor do
     expect(backend).to have_received(:stop_container).with(container, timeout: 0).at_least(:once)
   end
 
+  # @spec SUBSCRIPTION-RUNNER-AUTH-002
+  it "skips Codex harvest when no managed credential was captured" do
+    stub_text_exec { [ [], [], 0 ] }
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+    executor.execute([ "codex", "exec", "hello" ])
+    create(:runner_credential, account: account, runner: runner,
+      token: file_fixture("codex_auth_valid.json").read)
+
+    executor.close
+
+    expect(backend).not_to have_received(:exec_in_container).with(container,
+      [ "sh", "-lc", "base64 -w0 /home/agent/.codex/auth.json" ], hash_including(user: "agent"))
+  end
+
   describe "rotating managed credentials" do
     let(:valid_codex_auth) { file_fixture("codex_auth_valid.json").read }
     let(:credential) do
@@ -600,6 +614,37 @@ RSpec.describe Containers::StandaloneTextExecutor do
     before do
       captured_payload
       credential.update!(token: valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "includes signed Codex provenance in the credential identity" do
+      inputs = []
+      stub_text_exec do |_selected, _command, options|
+        inputs << options
+        [ [], [], 0 ]
+      end
+
+      described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
+      identity = text_options(inputs).fetch(:Env).find { |entry| entry.start_with?("PAID_CREDENTIAL_IDENTITY=") }.split("=", 2).last
+
+      expect(Containers::StandaloneTextCredential.verify(identity)).to include(
+        credential_id: credential.id, credential_generation: credential.updated_at.iso8601(6))
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "leases the captured Codex credential for harvest after a newer login is added" do
+      stub_execs(rotation_stdout: Base64.strict_encode64(rotated_codex_auth))
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+      executor.execute([ "codex", "exec", "hello" ])
+      newer = create(:runner_credential, account: account, runner: runner, token: valid_codex_auth)
+      allow(Runners::ManagedCredentialLifecycle).to receive(:with_managed_auth_lease).and_call_original
+
+      executor.close
+
+      expect(Runners::ManagedCredentialLifecycle).to have_received(:with_managed_auth_lease)
+        .with(runner_key: "codex", credential: credential, timeout: anything)
+      expect(JSON.parse(credential.reload.token)).to eq(JSON.parse(rotated_codex_auth))
+      expect(newer.reload.token).to eq(valid_codex_auth)
     end
 
     # @spec LLM-ROUTING-013

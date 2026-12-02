@@ -15,6 +15,76 @@ RSpec.describe "Standalone text credentials" do
     )
   end
 
+  def bound_codex_identity(credential)
+    Rails.application.message_verifier("standalone-text-credential").generate(
+      { account_id: account.id, runner_id: runner.id, credential_id: credential.id,
+        credential_generation: credential.updated_at.iso8601(6) },
+      expires_in: 30, purpose: "standalone-text-credential")
+  end
+
+  # @spec SUBSCRIPTION-RUNNER-AUTH-002
+  it "retains signed Codex provenance when another credential becomes latest" do
+    credential = create(:runner_credential, account: account, runner: runner,
+      token: valid_codex_auth, expires_at: 1.day.from_now)
+    provider = instance_double(Runners::SubscriptionAuthProviders::Codex, materialize: materialization_double)
+    allow(Runners::SubscriptionAuthProviders).to receive(:for_runner).with("codex").and_return(provider)
+    identity = bound_codex_identity(credential)
+    newer_auth = JSON.parse(valid_codex_auth)
+    newer_auth["tokens"]["refresh_token"] = "v1.newer-credential-refresh-token"
+    create(:runner_credential, account: account, runner: runner,
+      token: JSON.generate(newer_auth), expires_at: 1.day.from_now)
+
+    post "/api/proxy/standalone-text-credential", headers: { "Authorization" => "Bearer #{identity}" }
+
+    expect(response).to have_http_status(:ok)
+    expect(provider).to have_received(:materialize).with(secret: credential.token)
+  end
+
+  # @spec SUBSCRIPTION-RUNNER-AUTH-002
+  it "rejects a stale bound Codex generation" do
+    credential = create(:runner_credential, account: account, runner: runner,
+      token: valid_codex_auth, expires_at: 1.day.from_now)
+    identity = bound_codex_identity(credential)
+    credential.update!(updated_at: credential.updated_at + 1.second)
+
+    post "/api/proxy/standalone-text-credential", headers: { "Authorization" => "Bearer #{identity}" }
+
+    expect(response).to have_http_status(:service_unavailable)
+    expect(response.parsed_body).not_to have_key("files")
+    expect(credential.reload.last_used_at).to be_nil
+  end
+
+  # @spec SUBSCRIPTION-RUNNER-AUTH-002
+  it "does not replace a revoked bound Codex credential with a newer record" do
+    credential = create(:runner_credential, account: account, runner: runner,
+      token: valid_codex_auth, expires_at: 1.day.from_now)
+    identity = bound_codex_identity(credential)
+    credential.update!(revoked_at: Time.current)
+    newer = create(:runner_credential, account: account, runner: runner,
+      token: valid_codex_auth, expires_at: 1.day.from_now)
+
+    post "/api/proxy/standalone-text-credential", headers: { "Authorization" => "Bearer #{identity}" }
+
+    expect(response).to have_http_status(:service_unavailable)
+    expect(response.parsed_body).not_to have_key("files")
+    expect(newer.reload.last_used_at).to be_nil
+  end
+
+  # @spec SUBSCRIPTION-RUNNER-AUTH-002
+  it "does not replace a wrong-account binding with the account credential" do
+    local = create(:runner_credential, account: account, runner: runner,
+      token: valid_codex_auth, expires_at: 1.day.from_now)
+    foreign = create(:runner_credential, account: create(:account), runner_key: "codex",
+      token: valid_codex_auth, expires_at: 1.day.from_now)
+    identity = bound_codex_identity(foreign)
+
+    post "/api/proxy/standalone-text-credential", headers: { "Authorization" => "Bearer #{identity}" }
+
+    expect(response).to have_http_status(:service_unavailable)
+    expect(response.parsed_body).not_to have_key("files")
+    expect(local.reload.last_used_at).to be_nil
+  end
+
   # @spec LLM-ROUTING-003 LLM-ROUTING-005
   it "materializes only the credential selected by a scoped proxy identity" do
     credential = create(:runner_credential, account: account, runner: runner)

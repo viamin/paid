@@ -202,10 +202,11 @@ module Containers
       wrapped = env.except(*credential_keys).compact.merge(
         "PAID_MAX_OUTPUT_BYTES" => MAX_OUTPUT_BYTES.to_s
       )
+      identity_options = { account: account, runner: runner, expires_in: credential_expires_in, env_keys: credential_keys }
+      identity_options[:credential] = @codex_execution_credential if @codex_execution_credential
       wrapped.merge(
         "PAID_CREDENTIAL_URL" => "#{Containers::ProxyUrl.resolve(backend: Containers.backend, restricted: false)}/api/proxy/standalone-text-credential",
-        "PAID_CREDENTIAL_IDENTITY" => StandaloneTextCredential.issue(account: account, runner: runner,
-          expires_in: credential_expires_in, env_keys: credential_keys)
+        "PAID_CREDENTIAL_IDENTITY" => StandaloneTextCredential.issue(**identity_options)
       )
     end
 
@@ -226,7 +227,7 @@ module Containers
     end
 
     def with_managed_credential_lease(timeout: nil)
-      credential = rotating_subscription_credential
+      credential = runner.runner_key == "codex" ? @codex_execution_credential : rotating_subscription_credential
       return yield unless credential
 
       Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: runner.runner_key,
@@ -244,7 +245,7 @@ module Containers
     end
 
     def harvest_managed_credential # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
-      credential = @codex_execution_credential || rotating_subscription_credential
+      credential = runner.runner_key == "codex" ? @codex_execution_credential : rotating_subscription_credential
       return unless credential
 
       with_managed_credential_lease(timeout: managed_credential_lease_timeout) do |lease|
