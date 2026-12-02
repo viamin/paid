@@ -160,6 +160,22 @@ failure on the `AgentRun` in two forms:
 This keeps the consequential state change idempotent while satisfying the
 visibility requirement when GitHub is unavailable or rejects the comment.
 
+## Reconciliation of delivery and technical blocks
+
+The semantic disposition distinguishes a missing product decision from two
+non-question outcomes: delivered work and a technical block. The assessment
+records bounded evidence references and the source revision it assessed. A
+delivered result reconciles to the existing recommend-close/acceptance path;
+it never marks source acceptance complete from agent prose, a linked pull
+request, or a merge alone. A technical block identifies either the existing
+owner or the external prerequisite and its release condition. It is surfaced
+as a blocking Inbox remediation item, not a clarifying question, and never
+suggests a retry before that release condition changes.
+
+Reconciliation does not replace an explicit pause, human hold, retry limit,
+or active ownership. A persisted assessment is reused only while its source
+revision remains current; a later revision receives a fresh assessment.
+
 ## Retry and deduplication
 
 The activity remains safe to retry:

@@ -99,6 +99,24 @@ RSpec.describe "Mobile inbox API" do
     )
   end
 
+  it "projects a no-output technical prerequisite as remediation, not a clarifying question" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-028
+    blocked_issue = create(:issue, :manual_review, project:)
+    notification = Notifications::Publish.call(
+      account:, source: "no_output_technical_block", subject: blocked_issue, severity: :error, blocking: true,
+      nav_section: "projects", title: "No-output work is technically blocked",
+      description: "Temporal upstream fix #1234 is unreleased.",
+      metadata: { "remediation_steps" => [ "Temporal upstream fix #1234 is unreleased.",
+        "The upstream release containing #1234 is available." ] }
+    )
+
+    get "/api/v1/inbox/entries/action_required:#{notification.id}", headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.dig("entry", "remediation_steps")).to eq([
+      "Temporal upstream fix #1234 is unreleased.", "The upstream release containing #1234 is available."
+    ])
+  end
+
   # @spec LAYERED-VERIFY-015 MOBILE-API-008 MCP-INBOX-TOOLS-002
   it "renders bounded layered-verification detail through the shared Inbox projection" do
     detail = layered_verification_finding

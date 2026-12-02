@@ -1015,3 +1015,13 @@
   *Test:* `spec/services/inbox/decision_brief_spec.rb`,
   `spec/serializers/api/v1/inbox_entry_serializer_spec.rb`,
   `spec/services/inbox/chat_context_spec.rb`, `spec/requests/inbox_spec.rb`.
+
+- [x] **OPERATOR-INBOX-028** — When a no-output run is technically blocked by
+  an existing owner or external prerequisite, Inbox and its API projection
+  SHALL render the persisted prerequisite and release condition as an
+  `action_required` remediation item, rather than a clarifying-question entry
+  or a retry instruction. A genuine unresolved product question SHALL remain
+  in the clarifying-question lane.
+  *Tests:* `spec/requests/api/v1/inbox_spec.rb`.
+  *Code:* `app/services/inbox/queue.rb`,
+  `app/serializers/api/v1/inbox_entry_serializer.rb`.
