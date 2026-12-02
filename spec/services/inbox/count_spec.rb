@@ -122,6 +122,31 @@ RSpec.describe Inbox::Count do
       expect(Inbox::Queue.call(user:, kind: Inbox::Queue::MERGE_APPROVAL_KIND)).to be_empty
     end
 
+    it "removes source recovery from the count when its draft closes" do # @spec OPERATOR-INBOX-002M
+      source_issue = create(:issue, project:, paid_state: "manual_review",
+        manual_review_reason: "Draft PR #73 stopped before review readiness: Container stopped")
+      pull_request = create(:issue, :pull_request, project:, parent_issue: source_issue,
+        github_number: 73, pr_review_phase: "draft")
+      create(:agent_run, :timeout, project:, issue: source_issue,
+        pull_request_number: pull_request.github_number, goal: "create_pr")
+
+      expect { pull_request.update!(github_state: "closed") }
+        .to change { described_class.call(user:) }.from(1).to(0)
+      expect(source_issue.reload).to have_attributes(paid_state: "completed", manual_review_reason: nil)
+    end
+
+    it "preserves an independent source hold when its draft closes" do # @spec OPERATOR-INBOX-002M
+      source_issue = create(:issue, project:, paid_state: "manual_review", manual_review_reason: "operator note")
+      pull_request = create(:issue, :pull_request, project:, parent_issue: source_issue,
+        github_number: 75, pr_review_phase: "draft")
+      create(:agent_run, :timeout, project:, issue: source_issue,
+        pull_request_number: pull_request.github_number, goal: "create_pr")
+
+      expect { pull_request.update!(github_state: "closed") }
+        .not_to change { described_class.call(user:) }.from(1)
+      expect(source_issue.reload).to have_attributes(paid_state: "manual_review", manual_review_reason: "operator note")
+    end
+
     # @spec OPERATOR-INBOX-002D
     it "counts open manual_review issues" do
       create(:issue, project: project, paid_state: "manual_review", manual_review_reason: "Round limit reached.")

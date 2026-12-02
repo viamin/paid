@@ -132,7 +132,7 @@ module Activities
     def draft_create_pr_recovery_reason(agent_run)
       pull_request = draft_pull_request_for(agent_run)
       error = AgentRun::ErrorMessageSanitizer.call(text: agent_run.error_message).presence || "The run stopped without a recorded reason."
-      "Draft PR ##{pull_request.github_number} stopped before review readiness: #{error}".truncate(500)
+      Inbox::ManualReviewRecovery.create_pr_reason(number: pull_request.github_number, error:)
     end
 
     def draft_pull_request_for(agent_run)
