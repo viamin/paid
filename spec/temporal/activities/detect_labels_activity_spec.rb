@@ -57,15 +57,17 @@ RSpec.describe Activities::DetectLabelsActivity do
       end
 
       # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
-      it "leaves capacity-aware placement open across the preferred and fallback hosts" do
+      it "limits capacity-aware placement to hosts ready for every agent runner" do
         project.account.tenant_setting!.update!(docker_host_fallback_behavior: "capacity_aware")
         create(:docker_host, account: project.account, identifier: "fallback")
+        create(:docker_host, account: project.account, identifier: "restricted-only", required_infra_network_status: "failing")
         registry = Containers::HostRegistry::Registry.new(
           default_host: "remote",
           fallback_policy: "capacity_aware",
           hosts: [
             Containers::HostRegistry::HostDefinition.new(identifier: "remote", backend: nil, max_concurrent_runs: 1, fallback_enabled: true),
-            Containers::HostRegistry::HostDefinition.new(identifier: "fallback", backend: nil, max_concurrent_runs: 1, fallback_enabled: true)
+            Containers::HostRegistry::HostDefinition.new(identifier: "fallback", backend: nil, max_concurrent_runs: 1, fallback_enabled: true),
+            Containers::HostRegistry::HostDefinition.new(identifier: "restricted-only", backend: nil, max_concurrent_runs: 1, fallback_enabled: true)
           ]
         )
         allow(Containers).to receive(:host_registry).and_return(registry)

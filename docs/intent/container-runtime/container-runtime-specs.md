@@ -1150,7 +1150,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/services/review_dependency_images/register_spec.rb`,
   `spec/services/review_dependency_images/selection_spec.rb`.
 
-- [x] **CONTAINER-RUNTIME-073** — When admitting work to a selected backend,
+- [ ] **CONTAINER-RUNTIME-073** — When admitting work to a selected backend,
   Paid SHALL apply user manual concurrency and project parallelism to that
   backend's agent and dependency-build reservations only, including its declared
   host aliases, planned-host reservations, and conservative legacy-local rows.
@@ -1173,7 +1173,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/capacity/run_admission_spec.rb`.
   *Code:* `Capacity::RunAdmission`.
 
-- [x] **CONTAINER-RUNTIME-075** — When one host denies hardware admission,
+- [ ] **CONTAINER-RUNTIME-075** — When one host denies hardware admission,
   Paid SHALL retain eligible work for another host for the same owner and
   project in the same bounded scheduler pass, while preserving fairness,
   scope-wide policy exclusions, and atomic host reservations. Settings and

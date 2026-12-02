@@ -259,7 +259,7 @@ module Automation
       return { container_host: preferred_host } unless fallback == Containers::HostRegistry::FALLBACK_CAPACITY_AWARE
 
       candidates = [ preferred_host, *Containers.host_registry.fallback_candidates_for(preferred_host) ].uniq
-      eligible_hosts = project.account.docker_hosts.placement_ready_for_restricted_agent_runs
+      eligible_hosts = project.account.docker_hosts.placement_ready_for_agent_runs
         .where(identifier: candidates)
         .pluck(:identifier)
       { container_hosts: candidates & eligible_hosts }
