@@ -4,7 +4,7 @@ require "base64"
 require "timeout"
 
 module ReviewDependencyImages
-  # @spec CONTAINER-RUNTIME-065
+  # @spec CONTAINER-RUNTIME-065 CONTAINER-RUNTIME-076
   class Build
     MAX_OUTPUT_BYTES = 2.megabytes
     MONITOR_INTERVAL_SECONDS = 2
@@ -100,7 +100,7 @@ module ReviewDependencyImages
         raise ArgumentError, @storage_failure if @storage_failure
 
         # No review credentials were ever materialized in this container.
-        @image = @backend.commit_container(@container, deadline: remaining, changes: [ "USER agent", "WORKDIR /workspace", "CMD [\"/bin/bash\"]" ])
+        @image = commit_container
         @build.update!(receipt: @build.receipt.merge("local_image_id" => @image.id, "build_exit_code" => 0))
       rescue StandardError => error
         @error = error
@@ -116,6 +116,7 @@ module ReviewDependencyImages
           receipt.merge!(error_receipt("monitor_error", @monitor_error))
           receipt.merge!(error_receipt("monitor_cleanup_error", @monitor_cleanup_error))
           receipt.merge!(error_receipt("cleanup_error", @cleanup_error))
+          receipt["response_failed_at"] = @response_failed_at.utc.iso8601(6) if @response_failed_at
           if @deferred
             receipt["deferrals"] = (Array(receipt["deferrals"]) + [ { "at" => Time.current.utc.iso8601, "reason" => receipt["error_message"] } ]).last(10)
           end
@@ -127,6 +128,13 @@ module ReviewDependencyImages
     end
 
     private
+
+    def commit_container
+      @backend.commit_container(@container, deadline: remaining, changes: [ "USER agent", "WORKDIR /workspace", "CMD [\"/bin/bash\"]" ])
+    rescue Docker::Error::TimeoutError
+      @response_failed_at = Time.current
+      raise
+    end
 
     def container_config
       { "Image" => @build.base_image, "Cmd" => [ "ruby", "-e", "sleep [Float(ARGV.fetch(0)) - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max", @deadline.to_s ],

@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-065
+RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-065 CONTAINER-RUNTIME-076
   let(:project) { create(:project) }
   let(:record) { create(:review_dependency_build, project: project) }
   let(:backend) { Containers::Backends::LocalDocker.new }
@@ -65,6 +65,15 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
     described_class.call(build: record, backend: backend)
     expect(record.reload.status).to eq("failed")
     expect(backend).to have_received(:delete_container).with(container, force: true, deadline: 10)
+  end
+
+  # @spec CONTAINER-RUNTIME-076
+  it "records the commit response failure before cleanup" do
+    allow(backend).to receive(:commit_container).and_raise(Docker::Error::TimeoutError.new("response deadline"))
+
+    described_class.call(build: record, backend: backend)
+
+    expect(record.reload.receipt.fetch("response_failed_at")).to be_present
   end
 
   it "does not accept an artifact when cleanup fails" do
