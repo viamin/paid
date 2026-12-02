@@ -24,13 +24,23 @@
   Coding and standalone text sessions sharing a Codex credential SHALL execute
   concurrently. Host-forwarded Codex file leases SHALL cover only setup and
   writeback. Harvest SHALL be attempted after execution even when it raises.
+  Standalone Codex materialization SHALL bind the selected credential and its
+  captured generation in the signed identity. Materialization and harvest
+  SHALL NOT reselect a newer credential for that execution.
+  A separate signed receipt SHALL bind the post-refresh materialization
+  generation and execution nonce. Harvest SHALL require that receipt and SHALL
+  preserve a legitimate CLI rotation after the endpoint refreshes the record,
+  while rejecting later canonical updates and receipts from other executions.
   A secondary harvest error SHALL NOT replace the original execution failure.
   When execution succeeds, a raised harvest error SHALL remain visible even
   when the caller is handling an unrelated exception.
   *Tests:* `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`,
-  `spec/services/runners/managed_credential_lifecycle_spec.rb`.
+  `spec/services/runners/managed_credential_lifecycle_spec.rb`,
+  `spec/requests/api/standalone_text_credentials_spec.rb`,
+  `spec/services/containers/standalone_text_executor_spec.rb`.
   *Code:* `Runners::SubscriptionAuthProviders`, `Runners::ManagedCredentialLifecycle`,
-  `Containers::Provision`.
+  `Containers::Provision`, `Containers::StandaloneTextCredential`,
+  `Containers::StandaloneTextExecutor`, `Api::StandaloneTextCredentialsController`.
 
 - [x] **SUBSCRIPTION-RUNNER-AUTH-003** — When Gemini or Copilot managed
   subscription auth is enabled, the system SHALL materialize the minimal native
