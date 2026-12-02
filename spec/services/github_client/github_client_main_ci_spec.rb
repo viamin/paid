@@ -6,6 +6,21 @@ RSpec.describe GithubClient do
   let(:client) { described_class.new(token: "main-ci-test-token") }
   let(:sha) { "a" * 40 }
 
+  # @spec MAIN-CI-003 MAIN-CI-006
+  it "requests a complete workflow rerun" do
+    request = stub_request(:post, "https://api.github.com/repos/o/r/actions/runs/5/rerun")
+      .to_return(status: 201, body: "{}", headers: { "Content-Type" => "application/json" })
+    expect(client.rerun_workflow_run("o/r", 5)).to be(true)
+    expect(request).to have_been_requested.once
+  end
+
+  # @spec MAIN-CI-003
+  it "preserves provider failures when requesting a complete rerun" do
+    stub_request(:post, "https://api.github.com/repos/o/r/actions/runs/5/rerun")
+      .to_return(status: 403, body: { message: "Forbidden" }.to_json)
+    expect { client.rerun_workflow_run("o/r", 5) }.to raise_error(GithubClient::Error)
+  end
+
   # @spec MAIN-CI-001 MAIN-CI-006
   it "reads the default branch from the repository and binds workflow proof to event and SHA" do
     stub_request(:get, "https://api.github.com/repos/o/r").to_return(body: { default_branch: "trunk" }.to_json,

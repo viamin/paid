@@ -19,6 +19,23 @@ RSpec.describe Tools::ManageReviewDependencyImage do # @spec CONTAINER-RUNTIME-0
     expect { tool.call(project_id: project.id, action: "prepare", confirmed: true) }.to raise_error(Pundit::NotAuthorizedError)
   end
 
+  # @spec CONTAINER-RUNTIME-076
+  it "requires confirmation before artifact reconciliation" do
+    expect do
+      manager.call(project_id: project.id, action: "reconcile", local_image_id: "sha256:#{'a' * 64}", confirmed: false)
+    end.to raise_error(ArgumentError, /Confirmation/)
+  end
+
+  # @spec CONTAINER-RUNTIME-076
+  it "scopes artifact reconciliation to the authorized project" do
+    record = create(:review_dependency_build)
+
+    expect do
+      manager.call(project_id: project.id, action: "reconcile", build_id: record.id,
+        local_image_id: "sha256:#{'a' * 64}", confirmed: true)
+    end.to raise_error(ActiveRecord::RecordNotFound)
+  end
+
   it "limits receipts to the authorized project and tenant" do
     record = create(:review_dependency_build, project: project, user: owner)
     create(:review_dependency_build)

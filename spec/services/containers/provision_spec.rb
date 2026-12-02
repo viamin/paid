@@ -1190,6 +1190,19 @@ RSpec.describe Containers::Provision do
       end
 
       # @spec CONTAINER-RUNTIME-059
+      it "keeps Claude global config writes inside its private writable mount" do
+        expect(Docker::Container).to receive(:create) do |config|
+          config_directory = config.fetch("Env").find { |entry| entry.start_with?("CLAUDE_CONFIG_DIR=") }
+          expect(config_directory).to eq("CLAUDE_CONFIG_DIR=/home/agent/.claude")
+          expect(config.dig("HostConfig", "Tmpfs", "/home/agent/.claude")).to include("mode=0700")
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          mock_container
+        end
+
+        service.provision
+      end
+
+      # @spec CONTAINER-RUNTIME-059
       it "configures container with security hardening" do
         expect(Docker::Container).to receive(:create) do |config|
           expect(config).not_to have_key("ReadonlyRootfs")
@@ -4094,7 +4107,7 @@ RSpec.describe Containers::Provision do
         FileUtils.rm_rf(codex_config_dir)
       end
 
-      it "acquires a per-config file lock around Codex execution" do
+      it "acquires a per-config file lock for Codex credential writeback" do
         lockfile = service.send(:codex_auth_lockfile_path)
         FileUtils.rm_f(lockfile)
 
@@ -4103,7 +4116,7 @@ RSpec.describe Containers::Provision do
         expect(File.exist?(lockfile)).to be true
       end
 
-      it "logs lock acquisition for Codex execution" do
+      it "logs lock acquisition for Codex credential writeback" do
         allow(agent_run).to receive(:log!)
 
         service.execute([ "codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--", "prompt" ])

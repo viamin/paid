@@ -4,7 +4,8 @@ require "rails_helper"
 
 RSpec.describe AgentRuns::Cancel do
   describe ".call" do
-    let(:agent_run) { create(:agent_run, status: "running", started_at: 2.minutes.ago) }
+    let(:project) { create(:project, :inactive) }
+    let(:agent_run) { create(:agent_run, project: project, status: "running", started_at: 2.minutes.ago) }
 
     it "marks the run as cancelled" do
       described_class.call(agent_run: agent_run)

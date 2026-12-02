@@ -27,6 +27,9 @@ module MainCi
         return unless CostBudgets::Check.call(@project)[:allowed]
         return if @state.dispatch_count >= MAX_REPAIR_ATTEMPTS
         return if waiting_for_rerun?
+        # Retry observation performs I/O; opt-in can change before the claim.
+        policy = Policy.current(@project)
+        return unless @project.reload.active? && policy.enabled? && policy.executor_available?
         rerun_ids = claim_infrastructure_retry
         next if rerun_ids.any?
 
@@ -41,17 +44,30 @@ module MainCi
         @state.update!(repair_run: run, dispatch_count: @state.dispatch_count + 1,
           dispatched_at: Time.current, status: "repair_queued")
       end
-      rerun_ids.each { |id| @client.rerun_workflow_run_failed_jobs(@project.full_name, id) }
+      rerun_ids.each { |id| @client.rerun_workflow_run(@project.full_name, id) }
     end
 
     private
 
     def waiting_for_rerun?
       attempted_at = @state.evidence["rerun_requested_at"]
-      return false unless attempted_at && Time.iso8601(attempted_at) > 5.minutes.ago
+      return false unless attempted_at
 
       attempts = @state.evidence.fetch("retried_run_attempts", {})
-      @state.evidence.fetch("failed_runs", []).all? { |run| attempts[run.fetch("id").to_s] == run.fetch("run_attempt", 1) }
+      failed = @state.evidence.fetch("failed_runs", [])
+      return true if Time.iso8601(attempted_at) > 5.minutes.ago &&
+        failed.all? { |run| attempts[run.fetch("id").to_s] == run.fetch("run_attempt", 1) }
+
+      retried = @state.evidence.fetch("retried_run_ids", [])
+      failed.any? do |run|
+        next false unless retried.include?(run.fetch("id"))
+
+        observed = @client.actions_run(@project.full_name, run.fetch("id")).to_h
+        observed[:id] != run.fetch("id") || observed[:status] != "completed" ||
+          !%w[failure timed_out cancelled action_required startup_failure].include?(observed[:conclusion])
+      end
+    rescue GithubClient::Error
+      true
     end
 
     def claim_infrastructure_retry

@@ -52,6 +52,15 @@ module Activities
         return { triggered: false, reason: "not_self_repo" }
       end
 
+      if ENV["PAID_EXECUTOR_REVISION"].present?
+        logger.info(
+          message: "dev_update.skipped_pinned_executor",
+          project_id: project.id,
+          pr_number: pr_number
+        )
+        return { triggered: false, reason: "pinned_recovery_executor" }
+      end
+
       changed_files = fetch_changed_files(project, pr_number)
       return { triggered: false, reason: "no_changed_files" } if changed_files.empty?
 
