@@ -138,12 +138,28 @@ module Activities
     def draft_pull_request_for(agent_run)
       @draft_pull_requests ||= {}
       return @draft_pull_requests[agent_run.id] if @draft_pull_requests.key?(agent_run.id)
-      return @draft_pull_requests[agent_run.id] = nil unless agent_run.create_pr_goal? && agent_run.issue && agent_run.pull_request_number
+      return @draft_pull_requests[agent_run.id] = nil unless agent_run.create_pr_goal? && agent_run.issue
+
+      pull_request_number = draft_pull_request_number_for(agent_run)
+      return @draft_pull_requests[agent_run.id] = nil unless pull_request_number
 
       @draft_pull_requests[agent_run.id] = agent_run.project.issues.find_by(
         is_pull_request: true, github_state: "open", pr_review_phase: Issue::DRAFT_PHASES,
-        github_number: agent_run.pull_request_number
+        github_number: pull_request_number
       )
+    end
+
+    def draft_pull_request_number_for(agent_run)
+      return agent_run.pull_request_number if agent_run.pull_request_number
+
+      draft_numbers = agent_run.project.issues
+        .where(is_pull_request: true, github_state: "open", pr_review_phase: Issue::DRAFT_PHASES)
+        .select(:github_number)
+      agent_run.issue.agent_runs
+        .where(goal: "create_pr", pull_request_number: draft_numbers,
+          status: AgentRun::TERMINAL_FAILURE_STATUSES + [ "retried" ])
+        .order(completed_at: :desc, id: :desc)
+        .pick(:pull_request_number)
     end
 
     def timeout_error_with_diagnostics(agent_run, error)

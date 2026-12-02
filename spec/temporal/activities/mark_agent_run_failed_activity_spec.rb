@@ -60,6 +60,23 @@ RSpec.describe Activities::MarkAgentRunFailedActivity do
       )
     end
 
+    it "preserves draft recovery when a replacement fails before recording the PR number" do # @spec OPERATOR-INBOX-002M
+      issue = create(:issue, project:, paid_state: "manual_review",
+        manual_review_reason: "Draft PR #74 stopped before review readiness: Runner stopped")
+      pull_request = create(:issue, :pull_request, project:, github_number: 74, pr_review_phase: "draft")
+      create(:agent_run, :retried, project:, issue:, goal: "create_pr",
+        pull_request_number: pull_request.github_number)
+      replacement = create(:agent_run, :running, project:, issue:, goal: "create_pr",
+        pull_request_number: nil)
+
+      activity.execute(agent_run_id: replacement.id, error: "Provisioning failed")
+
+      expect(issue.reload).to have_attributes(
+        paid_state: "manual_review",
+        manual_review_reason: "Draft PR #74 stopped before review readiness: Runner stopped"
+      )
+    end
+
     # @spec ISSUE-ENHANCEMENT-021
     it "parks a transient automatic enhancement failure with durable technical provenance" do
       issue = create(:issue, :in_progress, project: project, github_updated_at: Time.current.change(usec: 0))
