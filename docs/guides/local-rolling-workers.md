@@ -169,8 +169,8 @@ any missing live acceptance in the tracking issue before closing it by PR.
 
 Run `bin/dev-update --snapshot` to freeze the current effective local source.
 It creates a private local Git branch/worktree using normal hooks and preserves
-the primary HEAD, staging state and edits. Integrate upstream first when main is
-behind origin/main. Ignored operating configuration is supplied separately.
+the primary HEAD, staging state and edits. An explicit snapshot freezes only the local tree, including when main is
+behind origin/main; it does not claim upstream adoption. Ignored operating configuration is supplied separately.
 Secret-looking untracked paths, symlink edits, conflicts and source races defer
 before admission. The snapshot path runs no setup or database pruning.
 

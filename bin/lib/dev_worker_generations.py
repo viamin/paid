@@ -110,13 +110,13 @@ class Generations:
                     source_check(value)
                 return 0
             if mode == 'snapshot' or state.get('local_snapshot'):
-                return self.prepare_snapshot(state)
+                return self.prepare_snapshot(state, local_only=mode == 'snapshot')
         else:
             state = None
             if mode in ('verify-stopped', 'finish-drained', 'rollback', 'recover'):
                 raise HandoffError('no managed generation owns this operation')
             if mode == 'snapshot':
-                return self.prepare_snapshot(None)
+                return self.prepare_snapshot(None, local_only=True)
             if mode == 'drained':
                 return 3
             paths = readiness_paths(self.initial_readiness)
@@ -136,12 +136,13 @@ class Generations:
         return self.prepare(state)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-012
-    def prepare_snapshot(self, previous):
+    def prepare_snapshot(self, previous, *, local_only=False):
         if self.environment.get('RAILS_ENV', 'development') != 'development' or self.git('rev-parse', '--abbrev-ref', 'HEAD') != 'main':
             raise HandoffError('local snapshots require the development primary checkout on main')
-        self.git('fetch', 'origin', 'main')
-        if self.git('rev-parse', 'FETCH_HEAD') != self.git('rev-parse', 'HEAD'):
-            raise HandoffError('integrate upstream into the primary checkout before snapshotting local fixes')
+        if not local_only:
+            self.git('fetch', 'origin', 'main')
+            if self.git('rev-parse', 'FETCH_HEAD') != self.git('rev-parse', 'HEAD'):
+                raise HandoffError('integrate upstream before an automatic snapshot update; --snapshot freezes only the local tree')
         old_directory = Path(previous['new_readiness']) if previous else self.initial_readiness
         probe = Handoff(self.directory / 'probe', readiness_paths(old_directory), readiness_paths(old_directory), compatible_workflows=True)
         old = probe.snapshot(readiness_paths(old_directory))

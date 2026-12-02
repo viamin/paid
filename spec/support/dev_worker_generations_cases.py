@@ -164,6 +164,27 @@ class GenerationCases(unittest.TestCase):
             capture.assert_not_called()
             start.assert_not_called()
 
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    def test_explicit_snapshot_captures_only_local_source_without_fetching_upstream(self):
+        fixture = self.fixture()
+        old = fixture.handoff.snapshot(fixture.old)
+        def git(*arguments):
+            if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
+                return 'main'
+            if arguments[0] == 'diff':
+                return ''
+            raise AssertionError(arguments)
+        with patch.object(self.manager, 'git', side_effect=git), \
+                patch('dev_worker_generations.Handoff') as handoff, \
+                patch('dev_worker_generations.cohort_check'), \
+                patch('dev_worker_generations.SourceSnapshot') as capture, \
+                patch.object(self.manager, 'primary_can_retire', return_value=True), \
+                patch.object(self.manager, 'check_headroom'), patch.object(self.manager, 'check_database_headroom'), \
+                patch.object(self.manager, 'resume_snapshot', return_value=2):
+            handoff.return_value.snapshot.return_value = old
+            capture.return_value.capture.return_value = {'revision': 'a' * 40}
+            self.assertEqual(self.manager.prepare_snapshot(None, local_only=True), 2)
+
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
     def test_drain_failure_retains_same_frozen_standby_for_recovery(self):
         new = {'agent': {'pid': 1}}

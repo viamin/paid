@@ -270,9 +270,10 @@ preserves the primary HEAD, index, tracked edits and untracked source. Ignored
 configuration is supplied through the existing operating-configuration path;
 secret-looking paths, symlink edits, oversized captures, unresolved conflicts
 and source races defer before worker admission. Snapshots and their commit IDs
-remain local and retained for recovery. An upstream revision absent from the
-primary checkout requires normal integration first, rather than reporting the
-uncaptured revision adopted.
+remain local and retained for recovery. An automatic upstream request requires normal integration first when its
+revision is absent from the primary checkout. Explicit snapshot requests freeze
+only the local tree, including when main is behind, without claiming upstream
+adoption.
 
 The first snapshot conversion requires a capable primary cohort whose supervisor
 allows worker-only retirement. Boot the frozen replacement in standby, validate
