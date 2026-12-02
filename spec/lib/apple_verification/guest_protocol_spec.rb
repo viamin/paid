@@ -9,6 +9,7 @@ RSpec.describe AppleVerification::GuestProtocol do # @spec APPLE-VERIFY-003, APP
         "version" => 1,
         "operations" => [
           { "type" => "materialize_source", "payload" => { "digest" => "sha256:source" } },
+          { "type" => "generate_xcode_project", "payload" => { "spec" => "project.yml" } },
           { "type" => "resolve_swift_packages", "payload" => {} },
           { "type" => "inspect_xcode", "payload" => { "scheme" => "App" } },
           { "type" => "build", "payload" => { "project" => "App.xcodeproj", "scheme" => "App" } },
@@ -35,6 +36,14 @@ RSpec.describe AppleVerification::GuestProtocol do # @spec APPLE-VERIFY-003, APP
 
       expect { described_class.validate!(manifest) }
         .to raise_error(described_class::InvalidManifestError, "Xcode operation must not contain both project and workspace")
+    end
+
+    it "accepts only the revision-bound project.yml for Xcode generation" do # @spec APPLE-VERIFY-006
+      manifest = { "version" => 1, "operations" => [ { "type" => "generate_xcode_project", "payload" => { "spec" => "project.yml" } } ] }
+
+      expect(described_class.validate!(manifest)).to eq(manifest)
+      expect { described_class.validate!("version" => 1, "operations" => [ { "type" => "generate_xcode_project", "payload" => { "spec" => "config/project.yml" } } ]) }
+        .to raise_error(described_class::InvalidManifestError, /project\.yml/)
     end
 
     it "rejects unsupported protocol versions, operations, malformed payloads, and shell text" do
