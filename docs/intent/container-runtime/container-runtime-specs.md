@@ -1193,3 +1193,30 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   Missing, mismatched, incomplete or late evidence SHALL leave the failure intact.
   Publication, registration and review selection SHALL retain their separate gates.
   *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-080** — When a project opts into automatic prepared
+  review dependencies, a new automatic PR review SHALL select only an exact
+  compatible registered image using uncached head identity and bounded immutable
+  dependency inputs. The match SHALL include project/account, admitted host,
+  successful cleanup, active image, base image, recipe, Ruby runtime and platform.
+  Selection SHALL be idempotent and retain fresh-checkout verification. Disabled
+  mode, manual/non-review runs, explicit selections and live environments SHALL
+  retain their existing behavior. Selection SHALL NOT build/register images,
+  execute repository code on the host or alter pilot flags.
+  *Code:* `ReviewDependencyImages::AutomaticSelection`,
+  `ReviewDependencyImages::Selection`, `AgentRun`.
+  *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
+  `spec/services/review_dependency_images/selection_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-081** — When automatic prepared review admission or
+  image verification fails, Paid SHALL persist a sanitized typed unavailable
+  outcome and stop before provider execution. The PR scanner SHALL honor the
+  latest review run's recorded environment failure for its bound head without
+  requiring review prose or a marker, scheduling coding or granting clean-review
+  credit. A newer review or changed known head SHALL preserve normal admission;
+  an unknown-head failure SHALL remain unavailable until an explicit normal retry.
+  *Code:* `ReviewDependencyImages::AutomaticSelection`,
+  `Activities::ProvisionContainerActivity`, `Activities::CloneRepoActivity`,
+  `Activities::ScanPaidPrsActivity`.
+  *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.

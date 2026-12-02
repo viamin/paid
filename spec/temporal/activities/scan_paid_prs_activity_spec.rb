@@ -3939,6 +3939,75 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "with a recorded prepared-review environment failure", :recorded_environment do
+      let(:failed_head) { "abc123" }
+
+      before do
+        enable_paid_agent_review!
+        create(:issue, :pull_request, project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ], pr_review_phase: "ready")
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42,
+          external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "unavailable", "head_sha" => failed_head,
+            "reason" => "compatible_image_unavailable"
+          } })
+        stub_github_for_pr(reviews: [
+          { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+            body: "Preparation could not finish; no review marker was submitted.", submitted_at: 1.hour.ago }
+        ], review_threads: [])
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "stops without scheduling coding or another review retry" do
+        result = activity.execute(project_id: project.id)
+        types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+        expect(types).to include("review_environment_unavailable")
+        expect(types).not_to include("review_goal_retry", "review_bot_comments", "review_bot_review_pending", "paid_agent_review_pending")
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "retains counters and phase even when earlier operational failures reached the streak limit" do
+        pr = project.issues.find_by!(github_number: 42)
+        2.times do |index|
+          at = (index + 2).hours.ago
+          create(:agent_run, :failed, project: project, issue: pr, goal: "create_pr", trigger_type: "automatic",
+            source_pull_request_number: 42, error_message: "All runners exhausted",
+            created_at: at, started_at: at, completed_at: at + 1.minute)
+        end
+        before_counts = pr.attributes.slice("pr_followup_count", "draft_review_count", "review_goal_retry_count")
+        result = activity.execute(project_id: project.id)
+        types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+        expect(types).to eq([ "review_environment_unavailable" ])
+        expect(pr.reload.pr_review_phase).to eq("ready")
+        expect(pr.labels).not_to include("paid-escalated")
+        expect(pr.attributes.slice(*before_counts.keys)).to eq(before_counts)
+      end
+
+      context "when the known head changes" do
+        let(:failed_head) { "previous-head" }
+
+        # @spec CONTAINER-RUNTIME-081
+        it "retains normal review admission" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).not_to include("review_environment_unavailable")
+        end
+      end
+
+      context "when the failed head could not be read" do
+        let(:failed_head) { nil }
+
+        # @spec CONTAINER-RUNTIME-081
+        it "keeps the failure unavailable until new review evidence exists" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).to include("review_environment_unavailable")
+          expect(types).not_to include("review_goal_retry")
+        end
+      end
+    end
+
     context "when paid_agent posted a limited review because its environment was unavailable" do
       before do
         enable_paid_agent_review!
