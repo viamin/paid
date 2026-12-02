@@ -1086,6 +1086,14 @@ owned-container cleanup; killing the client alone is insufficient. Failed or
 incomplete builds publish no selectable image. Retained images contain reusable
 dependencies and provenance, never review credentials or another run's state.
 
+The storage monitor is part of this terminal lifecycle: a monitor or its
+forced-delete cleanup cannot prevent final receipt and status persistence. A
+cleanup delete that races with another deletion is idempotent only after an
+independent container lookup proves absence. The receipt retains sanitized
+primary monitor and secondary cleanup failures separately; it preserves the
+original execution receipt and consumed attempt without retrying or renewing
+the build budget.
+
 Scoped Docker calls, including image commit, use their remaining budget for both
 the read timeout and monotonic request deadline. A shorter inherited read timeout
 must not interrupt an otherwise valid operation; shared connection defaults remain

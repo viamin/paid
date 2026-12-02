@@ -1112,7 +1112,13 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   terminate owned work and record cleanup; phase output SHALL be bounded before
   accumulation in the control plane, with partial diagnostics retained on transport
   failure. Unresolved cleanup SHALL retain capacity and block deletion until
-  reconciled. No incomplete image SHALL be selectable.
+  reconciled. A storage-monitor failure or its forced-delete cleanup failure
+  SHALL NOT escape terminal finalization: Paid SHALL persist the failed terminal
+  status and original execution receipt, retain the consumed attempt without
+  automatic retry or budget renewal, and retain sanitized primary-monitor and
+  secondary-cleanup errors separately. A concurrent delete or NotFound SHALL
+  be idempotent only when an independent lookup proves owned-container absence.
+  No incomplete image SHALL be selectable.
 - [x] **CONTAINER-RUNTIME-066** — When registering a prepared review image,
   Paid SHALL require a successful cleaned-up build and the exact published OCI
   artifact, retain its project/input/runtime/recipe identity in AgentImage
