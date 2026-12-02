@@ -74,6 +74,30 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequest do
       expect(github_client).not_to have_received(:remove_labels_from_issue)
     end
 
+    it "mirrors a manual implementation link when it is established after triage" do # @spec PRIORITY-LABEL-SYNC-001 PRIORITY-LABEL-SYNC-006
+      issue = create(:issue, project: project, labels: [ "P1" ])
+      pull_request = create(:issue, :pull_request, project: project, labels: [ "P2", "manual" ])
+      create(:pull_request_implementation_link, pull_request: pull_request, issue: issue)
+      allow(github_client).to receive(:remove_labels_from_issue).and_return(removed: [ "P2" ], failed: [])
+
+      described_class.call_for_pull_request(pull_request)
+
+      expect(github_client).to have_received(:add_labels_to_issue).with("viamin/paid", pull_request.github_number, [ "P1" ])
+      expect(pull_request.reload.labels).to contain_exactly("P1", "manual")
+    end
+
+    it "uses the highest priority across a PR's implementation issues" do # @spec PRIORITY-LABEL-SYNC-001 PRIORITY-LABEL-SYNC-006
+      p2 = create(:issue, project: project, labels: [ "P2" ])
+      p1 = create(:issue, project: project, labels: [ "P1" ])
+      pull_request = create(:issue, :pull_request, project: project, labels: [ "manual" ])
+      create(:pull_request_implementation_link, pull_request: pull_request, issue: p2)
+      create(:pull_request_implementation_link, pull_request: pull_request, issue: p1)
+
+      described_class.call_for_pull_request(pull_request)
+
+      expect(github_client).to have_received(:add_labels_to_issue).with("viamin/paid", pull_request.github_number, [ "P1" ])
+    end
+
     # @spec PRIORITY-LABEL-SYNC-002
     it "does not sync when inherit_priority_labels is disabled" do
       project.update!(inherit_priority_labels: false)

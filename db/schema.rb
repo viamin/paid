@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_063828) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -4066,6 +4066,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
     t.index ["status", "created_at"], name: "index_provisioning_intents_on_status_and_created_at"
   end
 
+  create_table "pull_request_implementation_links", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "evidence", null: false
+    t.bigint "issue_id", null: false
+    t.bigint "pull_request_id", null: false
+    t.datetime "updated_at", null: false
+    t.index ["issue_id"], name: "index_pull_request_implementation_links_on_issue_id"
+    t.index ["pull_request_id", "issue_id"], name: "index_pr_implementation_links_on_pr_and_issue", unique: true
+    t.index ["pull_request_id"], name: "index_pull_request_implementation_links_on_pull_request_id"
+  end
+
   create_table "quality_gate_events", comment: "Records each threshold breach and recovery observed by the quality gate system.", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.string "event_type", limit: 20, null: false, comment: "Quality gate transition being recorded: trigger or recovery."
@@ -5654,6 +5665,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
   add_foreign_key "provisioning_intents", "accounts"
   add_foreign_key "provisioning_intents", "agent_runs"
   add_foreign_key "provisioning_intents", "projects"
+  add_foreign_key "pull_request_implementation_links", "issues"
+  add_foreign_key "pull_request_implementation_links", "issues", column: "pull_request_id"
   add_foreign_key "quality_gate_events", "projects"
   add_foreign_key "quality_gate_events", "quality_metrics"
   add_foreign_key "quality_gate_events", "quality_thresholds"

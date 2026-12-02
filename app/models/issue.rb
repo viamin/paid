@@ -94,6 +94,12 @@ class Issue < ApplicationRecord
 
   belongs_to :project
   belongs_to :parent_issue, class_name: "Issue", optional: true
+  has_many :implementation_links, class_name: "PullRequestImplementationLink", foreign_key: :pull_request_id,
+    dependent: :destroy, inverse_of: :pull_request
+  has_many :implementation_issues, through: :implementation_links, source: :issue
+  has_many :implemented_by_links, class_name: "PullRequestImplementationLink", foreign_key: :issue_id,
+    dependent: :destroy, inverse_of: :issue
+  has_many :implementation_pull_requests, through: :implemented_by_links, source: :pull_request
   # @spec UNIFIED-WORK-ITEMS-007
   has_one :migrated_work_item, class_name: "WorkItem", foreign_key: :legacy_issue_id,
     dependent: :restrict_with_exception, inverse_of: :legacy_issue

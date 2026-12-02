@@ -75,4 +75,27 @@ RSpec.describe Issues::ReconcilePullRequestSource do
 
     expect(upstream_pull_request.reload.parent_issue_id).to be_nil
   end
+
+  it "links a manually opened PR from a closing reference" do # @spec EAGER-QUEUE-010 PRIORITY-LABEL-SYNC-006
+    source = create(:issue, project: project, github_number: 12)
+    pull_request = create(:issue, :pull_request, project: project, body: "Closes #12")
+
+    described_class.call(pull_request: pull_request)
+
+    expect(pull_request.reload.implementation_issues).to contain_exactly(source)
+    expect(pull_request.parent_issue).to eq(source)
+  end
+
+  it "records every closing-reference implementation issue without treating dependencies as sources" do # @spec PRIORITY-LABEL-SYNC-006
+    first = create(:issue, project: project, github_number: 12)
+    second = create(:issue, project: project, github_number: 14)
+    create(:issue, project: project, github_number: 13)
+    pull_request = create(:issue, :pull_request, project: project,
+      body: "Resolves #12 and #14. Depends on #13. See #13.")
+
+    described_class.call(pull_request: pull_request)
+
+    expect(pull_request.reload.implementation_issues).to contain_exactly(first, second)
+    expect(pull_request.parent_issue).to be_nil
+  end
 end

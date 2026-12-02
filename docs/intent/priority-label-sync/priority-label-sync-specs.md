@@ -52,3 +52,14 @@
   `Issues::SyncPriorityLabelsToPullRequestJob`.
   *Test:* `spec/services/issues/sync_priority_labels_to_pull_request_spec.rb`,
   `spec/jobs/issues/sync_priority_labels_to_pull_request_job_spec.rb`.
+
+- [x] **PRIORITY-LABEL-SYNC-006** — When an explicit implementation link is
+  added, changed, or removed for an open pull request, the system SHALL
+  reconcile its priority even if the linked issue's labels are unchanged. When
+  several implementation issues link to one pull request, it SHALL mirror the
+  highest configured priority among them; dependency declarations and ordinary
+  mentions SHALL NOT create implementation links.
+  *Code:* `Issues::ReconcilePullRequestSource`,
+  `Issues::SyncPriorityLabelsToPullRequest.call_for_pull_request`.
+  *Test:* `spec/services/issues/reconcile_pull_request_source_spec.rb`,
+  `spec/services/issues/sync_priority_labels_to_pull_request_spec.rb`.

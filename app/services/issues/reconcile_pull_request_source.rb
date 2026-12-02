@@ -18,25 +18,25 @@ module Issues
     # without writing. Mirrors +call+'s early-out: an already-linked PR has
     # nothing left to reconcile.
     def self.candidate_source_issues(pull_request) # @spec EAGER-QUEUE-012
-      return [] if pull_request.parent_issue_id.present?
-
-      new(pull_request: pull_request).sources
+      new(pull_request: pull_request).sources.map(&:issue)
     end
 
-    def initialize(pull_request:)
+    def initialize(pull_request:, development_issue_numbers: nil)
       @pull_request = pull_request
+      @development_issue_numbers = development_issue_numbers
     end
 
-    def call # @spec EAGER-QUEUE-009 EAGER-QUEUE-010
+    def call # @spec EAGER-QUEUE-009 EAGER-QUEUE-010 PRIORITY-LABEL-SYNC-006
       return pull_request unless pull_request.is_pull_request?
-      return pull_request if pull_request.parent_issue_id.present?
 
       matches = sources
-      source = matches.first
-      return pull_request unless source
-      return conflict unless matches.one?
+      reconcile_links(matches)
+      SyncPriorityLabelsToPullRequest.call_for_pull_request(pull_request)
+      source = matches.first&.issue
+      return pull_request unless source && matches.one?
+      return conflict if pull_request.parent_issue_id.present? && pull_request.parent_issue_id != source.id
 
-      pull_request.update!(parent_issue: source)
+      pull_request.update!(parent_issue: source) unless pull_request.parent_issue_id.present?
       pull_request
     end
 
@@ -47,14 +47,21 @@ module Issues
     # persisted `pull_request_url` is repo-qualified, so require it to match
     # this PR's actual GitHub URL before treating the run as evidence.
     def sources
+      run_sources + explicit_sources
+    end
+
+    def run_sources
       pull_request.project.agent_runs
         .where(goal: "create_pr", pull_request_number: pull_request.github_number, pull_request_url: pull_request.github_url)
         .includes(issue: :parent_issue)
         .filter_map { |run| source_issue(run.issue) }
         .uniq
+        .map { |issue| Source.new(issue, "agent_run") }
     end
 
     private
+
+    Source = Data.define(:issue, :evidence)
 
     attr_reader :pull_request
 
@@ -62,6 +69,25 @@ module Issues
       return unless issue
 
       issue.is_pull_request? ? issue.parent_issue : issue
+    end
+
+    def explicit_sources
+      numbers = pull_request.closing_referenced_issue_numbers | Array(@development_issue_numbers).map(&:to_i)
+      pull_request.project.issues.where(is_pull_request: false, github_number: numbers).map do |issue|
+        Source.new(issue, Array(@development_issue_numbers).map(&:to_i).include?(issue.github_number) ? "github_development" : "closing_reference")
+      end
+    end
+
+    def reconcile_links(matches)
+      # Producing-run evidence is stronger than text or GitHub relationship
+      # evidence for the same issue, so preserve it when both are present.
+      desired = matches.reverse.index_by { |match| match.issue.id }
+      pull_request.implementation_links.where.not(issue_id: desired.keys).where.not(evidence: "agent_run").destroy_all
+      desired.each_value do |match|
+        link = pull_request.implementation_links.find_or_initialize_by(issue: match.issue)
+        link.evidence = match.evidence if link.new_record? || link.evidence != "agent_run"
+        link.save! if link.changed?
+      end
     end
 
     def conflict
