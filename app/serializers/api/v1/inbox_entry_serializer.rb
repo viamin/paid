@@ -309,7 +309,8 @@ module Api
           head_sha: recovery.pull_request.last_scanned_head_sha,
           stop_reason: recovery.stop_reason,
           release_condition: recovery.release_condition,
-          agent_run_id: recovery.agent_run.id }
+          agent_run_id: recovery.current_run.id,
+          agent_run_status: recovery.current_run.status }
       end
 
       def manual_review_list_payload

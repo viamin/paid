@@ -166,7 +166,10 @@
   `failed` state. The existing manual-review Inbox entry SHALL identify the
   draft pull request and current recorded head, show the sanitized run stop
   reason and the release condition for review readiness, and link to the
-  failed run as the bounded recovery action. The draft pull request SHALL NOT
+  failed run as the bounded recovery action. When a replacement recovery run
+  is queued or running, the entry SHALL retain the terminal stop evidence and
+  expose that active run instead of becoming an unknown hold. The draft pull
+  request SHALL NOT
   also appear as a `merge_approval` decision. A structured
   `paid-hold-review` on that pull request remains an independent human-only
   decision and SHALL remain visible.
