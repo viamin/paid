@@ -806,14 +806,13 @@ RSpec.describe Workflows::GitHubPollWorkflow do
     it "uses the capacity-selected fallback for planning child execution" do
       evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_hosts: %w[preferred remote] } ] }
 
+      stub_planning_workflow_start(workflow)
       allow(workflow).to receive(:run_activity)
         .with(Activities::CheckRunCapacityActivity, anything, timeout: anything)
         .and_return({ has_capacity: true, selected_host: "remote" })
       allow(workflow).to receive(:run_activity)
         .with(Activities::FetchPlanReviewTimeoutActivity, anything, timeout: anything)
         .and_return({ plan_review_timeout_hours: 24 })
-      allow(Temporalio::Workflow).to receive(:now).and_return(Time.now)
-
       workflow.send(:handle_automation_result, evaluation, project_id)
 
       expect(workflow).to have_received(:run_activity).with(
