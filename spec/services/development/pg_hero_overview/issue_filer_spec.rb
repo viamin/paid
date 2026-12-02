@@ -14,6 +14,7 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
     [ Development::PgHeroOverview::IssueFiler::LABEL, project.generated_label_name, project.automation_label_name ].uniq
   end
   let(:created_bodies) { [] }
+  let(:repair_callbacks) { [] }
 
   def finding(type: :invalid_index, key: "invalid_index/public/idx_broken", observed: { table: "public.issues" }, category: :indexes, persistence_required: false)
     Development::PgHeroOverview::Finding.new(
@@ -38,6 +39,19 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
     "<!-- pghero-overview-finding: #{finding.identity} -->\nAuthored investigation."
   end
 
+  def fail_next_resolution_checkpoint_for(repair, resolved:)
+    failed = false
+    callback = proc do
+      change = changes_to_save["resolved_at"]
+      next unless id == repair.id && change && change.last.present? == resolved && !failed
+
+      failed = true
+      raise ActiveRecord::StatementInvalid, "checkpoint failure"
+    end
+    PgHeroOverviewRepair.set_callback(:update, :before, callback)
+    repair_callbacks << callback
+  end
+
   before do
     # These lifecycle cases receive independent repairs from the external assessor.
     allow(Llm::Request).to receive(:call) do |prompt:, **|
@@ -60,6 +74,10 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
     allow(client).to receive(:issue) do |_, number|
       github_issue(number: number, state: "closed", body: "<!-- pghero-overview-finding: primary/invalid_index/public/idx_broken -->")
     end
+  end
+
+  after do
+    repair_callbacks.each { |callback| PgHeroOverviewRepair.skip_callback(:update, :before, callback) }
   end
 
   # @spec RAILS-CONTROL-PLANE-042
@@ -161,6 +179,38 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
       publisher(publication_limit: 1).resume
 
       expect(client).to have_received(:update_issue).with(anything, 100, state: "closed", body: anything).once
+    end
+
+    it "reconciles a closed issue after its local resolution checkpoint fails" do
+      repair = PgHeroOverviewRepair.find_by!(project: project, github_issue_number: 100)
+      fail_next_resolution_checkpoint_for(repair, resolved: true)
+
+      expect { publisher(publication_limit: 1).resume }
+        .to raise_error(ActiveRecord::StatementInvalid, "checkpoint failure")
+      expect(publication_issues.first.state).to eq("closed")
+      expect(repair.reload.resolved_at).to be_nil
+
+      publisher(publication_limit: 1).resume
+
+      expect(repair.reload.resolved_at).to be_present
+      expect(client).to have_received(:update_issue).with(anything, 100, state: "closed", body: anything).once
+    end
+
+    it "reconciles an open issue after its local recurrence checkpoint fails" do
+      publisher(publication_limit: 1).resume
+      repair = PgHeroOverviewRepair.find_by!(project: project, github_issue_number: 100)
+      repair.findings.first.update!(resolved_at: nil)
+      fail_next_resolution_checkpoint_for(repair, resolved: false)
+
+      expect { publisher(publication_limit: 1).resume }
+        .to raise_error(ActiveRecord::StatementInvalid, "checkpoint failure")
+      expect(publication_issues.first.state).to eq("open")
+      expect(repair.reload.resolved_at).to be_present
+
+      publisher(publication_limit: 1).resume
+
+      expect(repair.reload.resolved_at).to be_nil
+      expect(client).to have_received(:update_issue).with(anything, 100, state: "open", body: anything).once
     end
 
     it "does not reopen a transient finding before its persistence gate" do

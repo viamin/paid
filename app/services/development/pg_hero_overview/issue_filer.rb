@@ -356,7 +356,9 @@ module Development
 
         record_authored_acceptance(repair, issue)
         if !active
-          if issue.state == "open" && repair.acceptance_satisfied?
+          if issue.state == "closed" && repair.acceptance_satisfied?
+            repair.update!(resolved_at: repair.resolved_at || @now.call)
+          elsif repair.acceptance_satisfied?
             write_issue(issue.number, state: "closed", body: refreshed_body(repair, members, issue))
             repair.update!(resolved_at: repair.resolved_at || @now.call)
             @counts[:closed] += 1
@@ -370,6 +372,7 @@ module Development
           @client.add_comment(@project.full_name, issue.number, "Covered finding observed again; reopening.") unless @dry_run
           @counts[:reopened] += 1
         else
+          repair.update!(resolved_at: nil) if repair.resolved_at?
           marker = "<!-- pghero-overview-repair:"
           imported = !issue.body.to_s.include?(marker)
           covered = @snapshot.finding_keys(issue)
