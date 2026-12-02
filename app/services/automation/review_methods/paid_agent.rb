@@ -69,7 +69,8 @@ module Automation
         Automation::Decision.queue_review_run(
           issue_id: signals.issue_id,
           source_pull_request_number: signals.pr_number,
-          focus: signals.focus
+          focus: signals.focus,
+          tdd_review_purpose: signals.trigger(TRIGGER_TYPE)&.dig(:tdd_review_purpose)
         )
       end
 

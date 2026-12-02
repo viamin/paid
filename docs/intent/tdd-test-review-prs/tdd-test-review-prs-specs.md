@@ -89,3 +89,14 @@
   test revisions beyond the cap. A zero limit SHALL remain disabled and an
   explicit operator restart SHALL retain its established counter-reset
   semantics.
+
+- [x] **TDD-PR-008** — A non-strict automated test-review run SHALL carry an
+  immutable `test_contract` purpose and SHALL use agent_harness to assess only
+  the red-phase tests and permitted intent documentation. It SHALL NOT reject
+  a valid proposed contract solely because production implementation is absent,
+  and unavailable local test capability SHALL be reported as a limitation
+  rather than a clean verdict.
+  *Code:* `app/models/agent_run.rb`,
+  `app/temporal/activities/scan_paid_prs_activity.rb`.
+  *Test:* `spec/models/agent_run_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
