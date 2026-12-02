@@ -53,7 +53,7 @@ mkdir -p "$native_tools"
 export CARGO_HOME="$native_tools/cargo" RUSTUP_HOME="$native_tools/rustup"
 export PATH="$CARGO_HOME/bin:$native_tools/protoc/bin:$PATH"
 if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
-  curl --fail --location --retry 3 "https://static.rust-lang.org/rustup/archive/${rustup_version}/${rust_target}/rustup-init" -o "$native_tools/rustup-init"
+  curl --fail --location --retry 3 --retry-all-errors "https://static.rust-lang.org/rustup/archive/${rustup_version}/${rust_target}/rustup-init" -o "$native_tools/rustup-init"
   verify_checksum "$rustup_checksum" "$native_tools/rustup-init"
   chmod +x "$native_tools/rustup-init"
   "$native_tools/rustup-init" -y --profile minimal --default-toolchain "$rust_version" --no-modify-path
@@ -61,7 +61,7 @@ fi
 "$CARGO_HOME/bin/rustup" toolchain install "$rust_version" --profile minimal --no-self-update
 "$CARGO_HOME/bin/rustup" default "$rust_version"
 if [ ! -x "$native_tools/protoc/bin/protoc" ]; then
-  curl --fail --location --retry 3 "https://github.com/protocolbuffers/protobuf/releases/download/v${protoc_version}/protoc-${protoc_version}-${protoc_target}.zip" -o "$native_tools/protoc.zip"
+  curl --fail --location --retry 3 --retry-all-errors "https://github.com/protocolbuffers/protobuf/releases/download/v${protoc_version}/protoc-${protoc_version}-${protoc_target}.zip" -o "$native_tools/protoc.zip"
   verify_checksum "$protoc_checksum" "$native_tools/protoc.zip"
   unzip -oq "$native_tools/protoc.zip" -d "$native_tools/protoc"
 fi

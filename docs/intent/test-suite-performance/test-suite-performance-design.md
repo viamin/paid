@@ -365,6 +365,11 @@ array. No example or file cap may truncate a selection. Valid empty selections
 remain distinguishable from unavailable evidence. Shadow mode still runs the
 complete normal scope for either outcome.
 
+Failure comparisons attribute examples to the originating spec in their canonical
+RSpec IDs. Shared-example definition locations may point into support files and
+do not identify the selected spec. Missing, malformed or out-of-scope example
+identities leave missed-failure evidence unknown.
+
 ### Conservative input policy
 
 Use full fallback for schema/migrations, dependencies and lockfiles,
