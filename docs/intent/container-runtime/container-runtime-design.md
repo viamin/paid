@@ -1111,6 +1111,14 @@ become successful; ordinary failed or incomplete attempts remain failed.
 Publication, registration and per-review selection still require their normal
 independent confirmations (CONTAINER-RUNTIME-076).
 
+An image whose digest was already recorded before cleanup failed may also be
+explicitly reconciled. Require the original successful phases and commit result,
+the same recorded immutable digest, no monitoring failure, matching image
+provenance, creation before the original terminal time and within its budget,
+and fresh independent container absence. Preserve the failed receipt and actor
+in the recovery record; no compilation or attempt renewal occurs
+(CONTAINER-RUNTIME-079).
+
 The first implementation supports only the measured local Docker backend at a
 configured infrastructure rate of zero. Billed backends refuse preparation until
 build usage participates in infrastructure spend accounting. Builds reserve

@@ -1214,3 +1214,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Code:* `Containers::Provision`, `Activities::RunAgentActivity`.
   *Tests:* `spec/services/containers/provision_spec.rb`,
   `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-079** — When an owner explicitly confirms an image
+  already recorded by a failed build, reconciliation MAY recognize its completed
+  artifact only after verifying successful complete native phases and commit,
+  the original immutable digest, no monitoring failure, matching artifact
+  ownership/base/architecture/runtime, creation before the original completion
+  time and within its admitted budget, and independent container absence.
+  Recovery SHALL preserve the original failed receipt, status, completion time
+  and confirming actor without executing or renewing the attempt. Publication,
+  registration and review selection SHALL retain their separate gates.
+  *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
