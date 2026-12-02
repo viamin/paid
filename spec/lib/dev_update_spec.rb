@@ -56,6 +56,30 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     ENV["DEV_SUPERVISOR_FAST_DIAGNOSTICS"] = previous
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-013
+  it "updates with and without migrations without invoking destructive database pruning" do
+    [ false, true ].each do |migration_trigger|
+      Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+        script_path = prepare_script_fixture(dir)
+        write_executable(File.join(dir, "bin", "prune-worktree-databases"), <<~BASH)
+          #!/usr/bin/env bash
+          touch prune-invoked
+          exit 0
+        BASH
+        %w[poll agent].each { |mode| FileUtils.rm_f(worker_readiness_path(mode)) }
+        env = migration_trigger_env(dir)
+        env.delete("DEV_UPDATE_CHANGED_FILES") unless migration_trigger
+        env.delete("DEV_UPDATE_RESTART_TRIGGER_FILES") unless migration_trigger
+
+        stdout, stderr, status = Open3.capture3(env, script_path, "--full", chdir: dir)
+
+        expect(status.success?).to be(true), "stdout=#{stdout}\nstderr=#{stderr}\n#{read_updater_log(dir)}"
+        expect(File.exist?(File.join(dir, "setup-ran"))).to be(true)
+        expect(File.exist?(File.join(dir, "prune-invoked"))).to be(false)
+      end
+    end
+  end
+
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
   it "leaves a pending rolling handoff serving work without pulling or stopping services" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|

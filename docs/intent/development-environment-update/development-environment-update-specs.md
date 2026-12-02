@@ -158,3 +158,11 @@
   local snapshot operations SHALL NOT invoke setup or database pruning.
   *Tests:* `spec/support/dev_worker_generations_cases.py`,
   `spec/lib/dev_update_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-013** — When development updates run setup,
+  migrations, restart or recovery, the updater SHALL preserve orphaned worktree
+  databases and SHALL NOT invoke destructive database pruning. The standalone
+  pruning tool SHALL remain available for an operator dry run and separately
+  authorized cleanup.
+  *Code:* `bin/dev-update`.
+  *Test:* `spec/lib/dev_update_spec.rb`.

@@ -19,6 +19,13 @@ reading GitHub changes or launching `bin/dev-update`. This leaves explicit
 operator adoption and recovery available without making automatic updates
 responsible for choosing a new known-good revision (MAIN-CI-010).
 
+## Database Retention
+
+Development updates run required migrations but never prune worktree databases.
+A removed worktree does not prove its database has no retained data. Operators
+can inspect `bin/prune-worktree-databases` in its default dry-run mode; destructive
+cleanup requires the separate database-safety confirmation and snapshot process.
+
 ## Auto-Stash Safety
 
 Before pulling, the updater may temporarily stash a dirty working tree. The
