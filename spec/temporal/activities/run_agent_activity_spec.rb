@@ -5308,6 +5308,27 @@ expect(container_service).to receive(:execute).with(
         end
       end
 
+      # @spec RUNNER-FALLBACK-014
+      it "reprovisions before fallback when a watchdog stop is pending but Docker reports running" do
+        calls = 0
+        allow(container_service).to receive(:execute) do
+          calls += 1
+          if calls == 1
+            raise Containers::Provision::TimeoutError.new("smoke timed out",
+              diagnostics: { container_stop_requested: true })
+          end
+          exec_success
+        end
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result).to include(success: true, final_runner: "cursor")
+        expect(agent_run.reload.container_id).to eq("reprovisioned-123")
+        expect(agent_run.runners_attempted.first).to include("error_type" => "preflight_timeout",
+          "diagnostics" => hash_including("container_stop_requested" => true))
+        expect(agent_run).to have_received(:provision_execution_environment).once
+      end
+
       it "records the preflight timeout and recovers only for the fallback runner" do # @spec RUNNER-FALLBACK-014, CONTAINER-RUNTIME-050
         result = activity.execute(agent_run_id: agent_run.id)
 

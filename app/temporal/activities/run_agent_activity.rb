@@ -629,7 +629,7 @@ module Activities
             )
             break if fallback_remaining.blank?
 
-            if container_unavailable_for_fallback?(agent_run)
+            if e.diagnostics[:container_stop_requested] == true || container_unavailable_for_fallback?(agent_run)
               break unless recover_container_for_fallback!(
                 agent_run: agent_run,
                 runner: runner,

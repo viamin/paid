@@ -230,6 +230,7 @@ request occurred: current GLM preflight may return a no-op result.
 A watchdog timeout carries `container_stop_requested: true` once the watchdog
 has selected a stop reason. Smoke retry rejects that environment immediately;
 Docker can still report it running while its stop request is pending. Preserve
-the first timeout and diagnostics, then use normal eligible-runner recovery.
+the first timeout and diagnostics, then recover fresh infrastructure through
+the normal eligible-runner policy before executing a fallback.
 Physical container inspection remains unchanged, and retry/deadline budgets
 are not renewed.

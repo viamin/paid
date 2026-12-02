@@ -192,7 +192,8 @@
   the system SHALL retain the original timeout and diagnostics as
   the failed attempt's `preflight_timeout` outcome, SHALL NOT replace it with
   `ContainerNotProvisioned`, and MAY reprovision only through the existing
-  fallback recovery policy before a later eligible runner executes. Eligibility
+  fallback recovery policy before a later eligible runner executes. A pending
+  watchdog stop SHALL require fresh infrastructure for that eligible fallback. Eligibility
   SHALL include the attempt-time tier-model resolution gate, except that
   direct-outbound runners remain eligible when their tier resolution fails.
   *Code:* `Activities::RunAgentActivity#run_runner_preflight!`,
