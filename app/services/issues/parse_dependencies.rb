@@ -683,15 +683,14 @@ module Issues
       adj = adjacency || IssueDependency.account_adjacency(account)
 
       cross_refs = cross_deps.keys
-      preferred_projects = current_local_by_id.values.filter_map { |dependency| dependency.depends_on_issue&.project }
-      project_lookup = build_project_lookup(account, cross_refs, preferred_projects)
+      project_lookup = build_project_lookup(account, cross_refs, current_local_by_id.values)
       issues_by_project = build_issue_lookup(project_lookup, cross_refs)
 
       cross_refs.each do |owner, repo, number|
         requires_deployment = cross_deps[[ owner, repo, number ]]
         declaration = provenance[:cross][[ owner, repo, number ]]
         project_key = [ owner.downcase, repo.downcase ]
-        project = project_lookup[project_key]
+        project = project_lookup[[ *project_key, number ]]
         # Preserve the deployment flag from a matching local ref so a plain
         # self-repo cross-ref (e.g. "Depends on owner/repo#N") cannot silently
         # downgrade a dep that a local "Awaits deployment of #N" already
@@ -839,21 +838,26 @@ module Issues
     end
 
     # Batch-loads projects for all unique issue-repository pairs in cross_refs.
-    def build_project_lookup(account, cross_refs, preferred_projects)
+    def build_project_lookup(account, cross_refs, current_dependencies)
       pairs = cross_refs
         .map { |owner, repo, _| [ owner.downcase, repo.downcase ] }
         .uniq
 
       projects = projects_for_issue_repositories(account, pairs)
-      lookup = projects.sort_by { |project| project.upstream_pr_target? ? 0 : 1 }.index_by do |project|
+      repository_lookup = projects.sort_by { |project| project.upstream_pr_target? ? 0 : 1 }.index_by do |project|
         issue_repository_key(project)
       end
-      # Preserve an existing tracked edge when multiple Paid projects read the
-      # same issue repository; the declaration cannot distinguish those rows.
-      preferred_projects.each { |project| lookup[issue_repository_key(project)] = project }
-      lookup[issue_repository_key(issue.project)] = issue.project
+      preferred_lookup = current_dependencies.to_h do |dependency|
+        target = dependency.depends_on_issue
+        [ [ *issue_repository_key(target.project), target.github_number ], target.project ]
+      end
+      source_key = issue_repository_key(issue.project)
 
-      lookup
+      cross_refs.to_h do |owner, repo, number|
+        key = [ owner.downcase, repo.downcase, number ]
+        project = (issue.project if key.first(2) == source_key)
+        [ key, project || preferred_lookup[key] || repository_lookup[key.first(2)] ]
+      end
     end
 
     def projects_for_issue_repositories(account, pairs)
@@ -875,7 +879,7 @@ module Issues
       refs_by_project_id = Hash.new { |h, k| h[k] = Set.new }
 
       cross_refs.each do |owner, repo, number|
-        project = project_lookup[[ owner.downcase, repo.downcase ]]
+        project = project_lookup[[ owner.downcase, repo.downcase, number ]]
         refs_by_project_id[project.id] << number if project
       end
 
