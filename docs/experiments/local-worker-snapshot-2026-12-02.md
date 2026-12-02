@@ -52,7 +52,15 @@ service processes remained alive. No owner was cancelled and no deadline,
 concurrency allowance or retry budget was increased. Fresh retired readiness
 observations can keep the trusted adoption check unknown for five minutes.
 
-These are devcontainer operating checks. Native workflow-history replay and
-old-generation agent CLI overlap were not exercised. The missing primary
+A subsequent forward handoff verified real agent CLI overlap at
+2026-12-02T23:54:48Z: old worker1841783 retained RunAgent33580 while replacement
+worker1854368 admitted RunAgent33572. Both had fresh SDK heartbeats and recent
+CLI output. Recorded source/cohort/shared-capacity checks matched; old admission
+was fenced, replacement admission was open, and no stop intent was recorded.
+The old owner remained running under its original allowance. Detailed evidence
+is in `real-agent-overlap.json` beside the other private receipts.
+
+These are devcontainer operating checks. Native workflow-history replay was
+not exercised. The missing primary
 supervisor remains separately tracked in #6054. Later local source edits require
 another snapshot before claiming current adoption.
