@@ -610,6 +610,20 @@ RSpec.describe PartialCloseouts::Reconcile do
   end
 
   # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
+  it "publishes a tracked upstream target with its issue repository identity" do
+    upstream_project = create(:project, :upstream_pr_target, account: project.account,
+      owner: "contributor", repo: "paid-fork", upstream_full_name: "viamin/paid")
+    tracked = create(:issue, project: upstream_project, github_number: 3, github_state: "open")
+    create(:issue_dependency, issue: parent, depends_on_issue: tracked)
+
+    described_class.call(agent_run: run, assessment: gaps([]))
+
+    local_references, qualified_references = Issues::ParseDependencies.extract(body: updated_body.sole)
+    expect(local_references).to be_empty
+    expect(qualified_references).to eq([ "viamin", "paid", 3 ] => false)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
   it "does not add a local same-number dependency when the live body already declares the tracked target" do
     local_same_number = create(:issue, project:, github_number: 3, github_state: "open")
     crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")

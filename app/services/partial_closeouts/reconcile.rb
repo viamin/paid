@@ -626,7 +626,7 @@ module PartialCloseouts
     def append_dependency_reference(dependency, references)
       target = dependency.depends_on_issue
       return references.first << target.github_number if target&.project_id == agent_run.project_id
-      return references.last << [ target.github_number, target.project.full_name ] if target
+      return references.last << [ target.github_number, target.project.issue_target_repository ] if target
       return unless dependency.external?
 
       references.last << [ dependency.depends_on_number, "#{dependency.depends_on_owner}/#{dependency.depends_on_repo}" ]
