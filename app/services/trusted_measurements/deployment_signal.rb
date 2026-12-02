@@ -78,7 +78,8 @@ module TrustedMeasurements
         JSON.parse(file.read(65_537))
       end
       return unless state.is_a?(Hash)
-      return deployment_revision unless state["local_snapshot"] == true
+      return deployment_revision if !state.key?("local_snapshot") || state["local_snapshot"] == false
+      return unless state["local_snapshot"] == true
       return unless state["phase"] == "active" && state.dig("snapshot", "primary_deployment_revision") == deployment_revision
       return unless current(root:, environment:) == deployment_revision
       return unless state["target"].to_s.match?(/\A[0-9a-f]{40}\z/) && state["generation"].to_s.match?(/\A[0-9a-f]{32}\z/)

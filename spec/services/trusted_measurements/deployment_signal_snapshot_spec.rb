@@ -63,6 +63,9 @@ RSpec.describe TrustedMeasurements::DeploymentSignal do
       journal.chmod(0o644)
       expect(described_class.for_workers(root:, deployment_revision: primary, environment: "development")).to be_nil
       journal.chmod(0o600)
+      state = JSON.parse(journal.read).merge("local_snapshot" => "true")
+      journal.write(state.to_json)
+      expect(described_class.for_workers(root:, deployment_revision: primary, environment: "development")).to be_nil
       journal.write("{")
       expect(described_class.for_workers(root:, deployment_revision: primary, environment: "development")).to be_nil
     end
