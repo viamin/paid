@@ -1190,6 +1190,19 @@ RSpec.describe Containers::Provision do
       end
 
       # @spec CONTAINER-RUNTIME-059
+      it "keeps Claude global config writes inside its private writable mount" do
+        expect(Docker::Container).to receive(:create) do |config|
+          config_directory = config.fetch("Env").find { |entry| entry.start_with?("CLAUDE_CONFIG_DIR=") }
+          expect(config_directory).to eq("CLAUDE_CONFIG_DIR=/home/agent/.claude")
+          expect(config.dig("HostConfig", "Tmpfs", "/home/agent/.claude")).to include("mode=0700")
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          mock_container
+        end
+
+        service.provision
+      end
+
+      # @spec CONTAINER-RUNTIME-059
       it "configures container with security hardening" do
         expect(Docker::Container).to receive(:create) do |config|
           expect(config).not_to have_key("ReadonlyRootfs")
