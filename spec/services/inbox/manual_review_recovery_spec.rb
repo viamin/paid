@@ -60,6 +60,44 @@ RSpec.describe Inbox::ManualReviewRecovery do
     expect(described_class.call(issue: pending_issue).authorize_new_remediation?).to be(false)
   end
 
+  # @spec OPERATOR-INBOX-002M
+  it "classifies a stalled draft PR's create_pr recovery from a terminal failure" do
+    issue = create(:issue, project:, paid_state: "manual_review")
+    pull_request = create(:issue, :pull_request, project:, github_number: 61,
+      pr_review_phase: "draft")
+    run = create(:agent_run, :timeout, project:, issue:, goal: "create_pr",
+      pull_request_number: pull_request.github_number)
+
+    recovery = described_class.call(issue:)
+
+    expect(recovery).to have_attributes(kind: :create_pr, pull_request:, agent_run: run)
+  end
+
+  # @spec OPERATOR-INBOX-002M
+  it "classifies create_pr recovery when an owner restarted the draft PR" do
+    issue = create(:issue, project:, paid_state: "manual_review")
+    pull_request = create(:issue, :pull_request, project:, github_number: 62,
+      pr_review_phase: "restarted")
+    run = create(:agent_run, :timeout, project:, issue:, goal: "create_pr",
+      pull_request_number: pull_request.github_number)
+
+    recovery = described_class.call(issue:)
+
+    expect(recovery).to have_attributes(kind: :create_pr, pull_request:, agent_run: run)
+  end
+
+  # @spec OPERATOR-INBOX-002M
+  it "stops requesting create_pr recovery once a replacement run is queued" do
+    issue = create(:issue, project:, paid_state: "manual_review")
+    pull_request = create(:issue, :pull_request, project:, github_number: 63,
+      pr_review_phase: "draft")
+    create(:agent_run, :timeout, project:, issue:, goal: "create_pr",
+      pull_request_number: pull_request.github_number)
+    create(:agent_run, :queued, project:, issue:, goal: "create_pr")
+
+    expect(described_class.call(issue:).kind).to eq(:unknown)
+  end
+
   # @spec OPERATOR-INBOX-002L
   it "keeps an unprovenanced manual-review hold visibly unknown" do
     issue = create(:issue, project:, paid_state: "manual_review", manual_review_reason: "operator note")
