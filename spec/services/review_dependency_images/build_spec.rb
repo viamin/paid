@@ -69,9 +69,43 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
 
   it "does not accept an artifact when cleanup fails" do
     allow(backend).to receive(:delete_container).and_raise(Docker::Error::ServerError.new("cleanup unavailable"))
+    allow(backend).to receive(:get_container).and_return(container)
     described_class.call(build: record, backend: backend)
     expect(record.reload.status).to eq("failed")
-    expect(record.receipt["cleanup_verified"]).to be(false)
+    expect(record.receipt).to include("cleanup_verified" => false,
+      "cleanup_error_class" => "Docker::Error::ServerError")
+  end
+
+  it "finalizes a monitor failure while retaining its concurrent cleanup failure" do
+    build = described_class.new(record, backend)
+    allow(build).to receive(:monitor_storage) do
+      build.instance_variable_set(:@monitor_error, Docker::Error::ServerError.new("monitor unavailable"))
+      build.instance_variable_set(:@monitor_cleanup_error, Docker::Error::ConflictError.new("already deleting"))
+      build.instance_variable_set(:@storage_failure, "Preparation monitoring failed or execution was disabled")
+    end
+    allow(backend).to receive(:delete_container).and_raise(Docker::Error::ConflictError.new("already deleting"))
+    allow(backend).to receive(:get_container).and_raise(Docker::Error::NotFoundError.new("gone"))
+
+    expect { build.call }.not_to raise_error
+
+    receipt = record.reload.receipt
+    expect(record.status).to eq("failed")
+    expect(receipt).to include("attempt_consumed" => true, "cleanup_verified" => true,
+      "monitor_error_class" => "Docker::Error::ServerError",
+      "monitor_cleanup_error_class" => "Docker::Error::ConflictError")
+    expect(receipt.fetch("phases")).not_to be_empty
+  end
+
+  it "verifies cleanup after a concurrent deletion conflict" do
+    allow(backend).to receive(:delete_container).and_raise(Docker::Error::ConflictError.new("already deleting"))
+    allow(backend).to receive(:get_container).and_raise(Docker::Error::NotFoundError.new("gone"))
+
+    described_class.call(build: record, backend: backend)
+
+    expect(record.reload).to have_attributes(status: "succeeded")
+    expect(record.receipt).to include("cleanup_verified" => true,
+      "cleanup_error_class" => "Docker::Error::ConflictError")
+    expect(backend).to have_received(:get_container).with(container.id)
   end
 
   it "records failure while propagating interruption" do

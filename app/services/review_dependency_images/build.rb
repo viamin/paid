@@ -7,6 +7,7 @@ module ReviewDependencyImages
   # @spec CONTAINER-RUNTIME-065
   class Build
     MAX_OUTPUT_BYTES = 2.megabytes
+    MONITOR_INTERVAL_SECONDS = 2
     class OutputLimitError < StandardError; end
 
     # The supervisor's lifetime bounds work even if the API client disappears.
@@ -112,6 +113,9 @@ module ReviewDependencyImages
           receipt = @build.receipt.merge("cleanup_verified" => @cleanup_verified == true,
             "error_class" => @error&.class&.name, "error_message" => (@error && AgentRun::ErrorMessageSanitizer.call(text: @error.message)), "failure" => (@deferred ? "capacity_deferred_before_execution" : (@error ? "preparation_failed" : nil)),
             "attempt_consumed" => !@deferred)
+          receipt.merge!(error_receipt("monitor_error", @monitor_error))
+          receipt.merge!(error_receipt("monitor_cleanup_error", @monitor_cleanup_error))
+          receipt.merge!(error_receipt("cleanup_error", @cleanup_error))
           if @deferred
             receipt["deferrals"] = (Array(receipt["deferrals"]) + [ { "at" => Time.current.utc.iso8601, "reason" => receipt["error_message"] } ]).last(10)
           end
@@ -175,46 +179,92 @@ module ReviewDependencyImages
       @monitor_mutex = Mutex.new
       @monitor_condition = ConditionVariable.new
       @monitor = Thread.new do
-        loop do
-          break if @monitor_mutex.synchronize { @monitor_condition.wait(@monitor_mutex, 2); @stop_monitor }
-
-          ActiveRecord::Base.connection_pool.with_connection do
-            Prepare.ensure_controls!(project: @build.project, backend: @backend)
-          end
-          observation = @backend.backing_storage_observation
-          unless observation[:available_bytes].is_a?(Numeric) && observation[:available_bytes] > 5.gigabytes && observation[:scope] && observation[:observed_at] && observation[:observed_at] >= 30.seconds.ago
-            @storage_failure = "Backing storage reserve unavailable"
-            @backend.delete_container(@container, force: true, deadline: 5)
-            break
-          end
-        end
-      rescue StandardError
+        monitor_storage_loop
+      rescue StandardError => error
+        @monitor_error = error
         @storage_failure = "Preparation monitoring failed or execution was disabled"
-        @backend.delete_container(@container, force: true, deadline: 5)
+        cleanup_monitor_container
       end
       @monitor.report_on_exception = false
+    end
+
+    def monitor_storage_loop
+      loop do
+        break if monitor_stopped?
+
+        ActiveRecord::Base.connection_pool.with_connection do
+          Prepare.ensure_controls!(project: @build.project, backend: @backend)
+        end
+        observation = @backend.backing_storage_observation
+        next if valid_storage_observation?(observation)
+
+        @storage_failure = "Backing storage reserve unavailable"
+        cleanup_monitor_container
+        break
+      end
+    end
+
+    def monitor_stopped?
+      @monitor_mutex.synchronize do
+        @monitor_condition.wait(@monitor_mutex, MONITOR_INTERVAL_SECONDS)
+        @stop_monitor
+      end
+    end
+
+    def valid_storage_observation?(observation)
+      observation[:available_bytes].is_a?(Numeric) && observation[:available_bytes] > 5.gigabytes && observation[:scope] && observation[:observed_at] && observation[:observed_at] >= 30.seconds.ago
+    end
+
+    def cleanup_monitor_container
+      @backend.delete_container(@container, force: true, deadline: 5)
+    rescue Docker::Error::NotFoundError
+      nil
+    rescue StandardError => error
+      @monitor_cleanup_error = error
     end
 
     def stop_monitor
       return unless @monitor
 
-      @monitor_mutex.synchronize { @stop_monitor = true; @monitor_condition.signal }
-      @monitor.join(10)
-      @error ||= Timeout::Error.new("Storage monitor did not terminate") if @monitor.alive?
-      @error ||= ArgumentError.new(@storage_failure) if @storage_failure
+      begin
+        @monitor_mutex.synchronize { @stop_monitor = true; @monitor_condition.signal }
+        @monitor.join(10)
+      rescue StandardError => error
+        @monitor_join_error = error
+      ensure
+        @error ||= Timeout::Error.new("Storage monitor did not terminate") if @monitor.alive?
+        @error ||= @monitor_join_error
+        @error ||= @monitor_error
+        @error ||= ArgumentError.new(@storage_failure) if @storage_failure
+      end
     end
 
     def cleanup
       return @cleanup_verified = !@creation_requested unless @container
 
       @backend.delete_container(@container, force: true, deadline: 10)
-      @backend.get_container(@container.id)
-      @cleanup_verified = false
-    rescue Docker::Error::NotFoundError
-      @cleanup_verified = true
     rescue StandardError => error
-      @error ||= error
-      @cleanup_verified = false
+      @cleanup_error = error unless error.is_a?(Docker::Error::NotFoundError)
+    ensure
+      @cleanup_verified = owned_container_absent?
+      @error ||= @cleanup_error unless @cleanup_verified
+    end
+
+    def owned_container_absent?
+      @backend.get_container(@container.id)
+      false
+    rescue Docker::Error::NotFoundError
+      true
+    rescue StandardError => error
+      @cleanup_error ||= error
+      false
+    end
+
+    def error_receipt(prefix, error)
+      return {} unless error
+
+      { "#{prefix}_class" => error.class.name,
+        "#{prefix}_message" => AgentRun::ErrorMessageSanitizer.call(text: error.message) }
     end
   end
 end
