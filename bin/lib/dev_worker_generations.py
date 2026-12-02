@@ -26,10 +26,11 @@ ROLES = ('poll', 'agent')
 COMPATIBLE_PREFIXES = ('app/services/', 'app/models/', 'app/jobs/', 'app/controllers/',
                        'app/views/', 'app/helpers/', 'app/assets/', 'app/javascript/',
                        'app/temporal/activities/', 'spec/', 'docs/')
+CONTROLLER_FILES = ('bin/dev-update', 'bin/lib/dev_worker_generations.py', 'bin/lib/dev_worker_snapshot.py')
 
 
 def compatible_changes(paths):
-    return all('\n' not in path and path.startswith(COMPATIBLE_PREFIXES) for path in paths)
+    return all('\n' not in path and (path in CONTROLLER_FILES or path.startswith(COMPATIBLE_PREFIXES)) for path in paths)
 
 
 def readiness_paths(directory):
@@ -96,13 +97,7 @@ class Generations:
                     raise HandoffError('rollback requires an unfinished handoff before retirement')
                 result = self.handoff(state, rollback=True)
                 if result == 'rolled_back':
-                    state['phase'] = 'active'
-                    state['new_readiness'] = state['old_readiness']
-                    state['target'] = state['old_revision']
-                    if state.get('previous_source'):
-                        state.update(state['previous_source'])
-                    self.save(state)
-                    return 0
+                    return self.restore_previous(state)
                 return 2
             if state['phase'] != 'active':
                 return self.resume(state)
@@ -540,6 +535,8 @@ end
             self.save(state)
         if state['phase'] == 'handoff':
             result = self.handoff(state)
+            if result == 'rolled_back':
+                return self.restore_previous(state)
             if result != 'complete':
                 return 2
             state['phase'] = 'adopted'
@@ -547,6 +544,15 @@ end
         if not state.get('local_snapshot'):
             self.update_primary(state)
         state['phase'] = 'active'
+        self.save(state)
+        return 0
+
+    def restore_previous(self, state):
+        state['phase'] = 'active'
+        state['new_readiness'] = state['old_readiness']
+        state['target'] = state['old_revision']
+        if state.get('previous_source'):
+            state.update(state['previous_source'])
         self.save(state)
         return 0
 

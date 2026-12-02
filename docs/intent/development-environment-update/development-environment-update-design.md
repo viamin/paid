@@ -235,7 +235,10 @@ Compatibility is conservative and cumulative: compare each loaded worker
 revision and the control-plane checkout with the fetched target. Only activity,
 service, model, job, presentation, documentation and test changes can roll
 automatically. Workflow commands, configuration, schemas, dependencies,
-worker infrastructure and unknown paths require drained maintenance. A capable mutable primary cohort uses the local snapshot conversion below.
+worker infrastructure and unknown paths require drained maintenance. The updater
+and its two snapshot/generation controller scripts run outside worker execution
+and may overlap; worker entrypoints, SDK/admission code and other bin/lib files
+retain the drained requirement. A capable mutable primary cohort uses the local snapshot conversion below.
 Legacy workers and supervisors that cannot isolate retirement retain the
 existing drained bootstrap path.
 After a managed generation exists, validation failures cannot fall through to

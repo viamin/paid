@@ -21,9 +21,10 @@ class GenerationCases(unittest.TestCase):
 
     def test_only_known_compatible_paths_roll(self):
         self.assertTrue(compatible_changes(['app/services/containers/provision.rb',
-                                           'app/temporal/activities/run_agent_activity.rb', 'docs/guide.md']))
+                                           'app/temporal/activities/run_agent_activity.rb', 'docs/guide.md',
+                                           'bin/dev-update', 'bin/lib/dev_worker_generations.py', 'bin/lib/dev_worker_snapshot.py']))
         for path in ['app/temporal/workflows/agent.rb', 'config/database.yml', 'db/migrate/new.rb',
-                     'Gemfile.lock', 'bin/dev-update', 'lib/paid/worker_admission.rb', 'unknown',
+                     'Gemfile.lock', 'bin/dev-temporal-worker', 'bin/temporal_worker', 'lib/paid/worker_admission.rb', 'unknown',
                      'Procfile.dev', 'app/services/new\nconfig/database.yml']:
             self.assertFalse(compatible_changes([path]), path)
 
@@ -66,6 +67,18 @@ class GenerationCases(unittest.TestCase):
         self.assertEqual(state['snapshot']['primary_deployment_revision'], 'old-primary')
         self.assertEqual(state['source'], 'old/source')
         self.assertEqual(state['generation'], 'old')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    def test_recover_finishes_a_recorded_rollback_without_forward_adoption(self):
+        state = {'phase': 'handoff', 'target': 'b' * 40, 'old_revision': 'a' * 40,
+                 'old_readiness': 'old', 'local_snapshot': True,
+                 'previous_source': {'source': 'old/source', 'generation': 'old', 'snapshot': {'primary_deployment_revision': 'old-primary'}}}
+        with patch.object(self.manager, 'handoff', return_value='rolled_back'), \
+                patch.object(self.manager, 'update_primary') as update:
+            self.assertEqual(self.manager.resume(state), 0)
+            update.assert_not_called()
+        self.assertEqual(state['target'], 'a' * 40)
+        self.assertEqual(state['snapshot']['primary_deployment_revision'], 'old-primary')
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
     def test_bootstrap_cannot_activate_until_both_original_instances_are_absent(self):
