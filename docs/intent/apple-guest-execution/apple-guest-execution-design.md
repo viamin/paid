@@ -21,7 +21,9 @@ pinned XcodeGen version,
 installed SDKs and Simulator runtimes, executor version, resource envelope,
 network capability, GUI-account posture, and smoke-test result. These facts are
 immutable after publication; correcting or rebuilding an image creates another
-record with another digest.
+record with another digest. Images published before XcodeGen support may retain
+their original toolchain facts while moving through deprecation, retirement, or
+revocation; they cannot back an XcodeGen-capable worker profile.
 
 An image begins as `candidate`. `promote!` permits `candidate -> active` only
 after a passing smoke test. Operators can deprecate an active image only with a

@@ -82,10 +82,11 @@
 - [x] **APPLE-WORKER-014** — When a repository configuration declares
   `bootstrap: xcodegen`, workflow sync and attempt validation SHALL select or
   accept only an active immutable worker profile advertising the `xcodegen`
-  capability; a missing capability SHALL fail explicitly as unsupported before
-  guest provisioning.
+  capability and referencing an image with a pinned XcodeGen version; a missing
+  capability SHALL fail explicitly as unsupported before guest provisioning.
   *Tests:* `spec/services/apple_verification_workflow_revisions/sync_from_configuration_spec.rb`,
-  `spec/services/apple_verification_attempts/validate_spec.rb`.
+  `spec/services/apple_verification_attempts/validate_spec.rb`,
+  `spec/models/apple_verification_workers_spec.rb`.
   *Code:* `AppleVerification::Configuration`,
   `AppleVerificationWorkflowRevisions::SyncFromConfiguration`,
-  `AppleVerificationAttempts::Validate`.
+  `AppleVerificationAttempts::Validate`, `AppleWorkerProfile`.
