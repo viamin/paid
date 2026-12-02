@@ -1086,6 +1086,23 @@ owned-container cleanup; killing the client alone is insufficient. Failed or
 incomplete builds publish no selectable image. Retained images contain reusable
 dependencies and provenance, never review credentials or another run's state.
 
+Scoped Docker calls, including image commit, use their remaining budget for both
+the read timeout and monotonic request deadline. A shorter inherited read timeout
+must not interrupt an otherwise valid operation; shared connection defaults remain
+unchanged (CONTAINER-RUNTIME-064).
+
+A Docker commit can finish after its client loses the response. An owner may
+explicitly reconcile that immutable artifact using its digest. This requires all
+native phases to have completed successfully, fresh proof that the owned container
+is absent, matching build/owner labels, base image and architecture, and an image
+created after the recorded response failure but within the original attempt budget.
+Retain the original failed status, receipt and completion time in the recovery
+record and audit the confirming actor. Reconciliation creates no container and
+does not renew the consumed attempt. Only this verified completed artifact may
+become successful; ordinary failed or incomplete attempts remain failed.
+Publication, registration and per-review selection still require their normal
+independent confirmations (CONTAINER-RUNTIME-076).
+
 The first implementation supports only the measured local Docker backend at a
 configured infrastructure rate of zero. Billed backends refuse preparation until
 build usage participates in infrastructure spend accounting. Builds reserve
