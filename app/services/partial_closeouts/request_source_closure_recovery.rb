@@ -20,12 +20,14 @@ module PartialCloseouts
 
     # @spec PARTIAL-CLOSEOUT-065
     def call
-      return Result.new(status: :not_waiting, event: nil) unless agent_run.reload.waiting_recovery?
+      agent_run.with_lock do
+        return Result.new(status: :not_waiting, event: nil) unless agent_run.waiting_recovery?
 
-      job = SourceClosureRecoveryJob.perform_later(agent_run.id, operator_id: actor.id)
-      return Result.new(status: :enqueue_failed, event: nil) unless job && job.successfully_enqueued?
+        job = SourceClosureRecoveryJob.perform_later(agent_run.id, operator_id: actor.id)
+        return Result.new(status: :enqueue_failed, event: nil) unless job && job.successfully_enqueued?
 
-      record_accepted_request(job)
+        record_accepted_request(job)
+      end
     end
 
     private

@@ -55,8 +55,31 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery do
   end
 
   # @spec PARTIAL-CLOSEOUT-065
-  it "does not accept or audit a request after the run leaves waiting recovery" do
-    run.update!(status: "completed")
+  it "serializes acceptance with a state change at the enqueue boundary" do
+    competing_run = AgentRun.find(run.id)
+    original_perform_later = SourceClosureRecoveryJob.method(:perform_later)
+    allow(SourceClosureRecoveryJob).to receive(:perform_later) do |*arguments, **options|
+      lock_error = Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          competing_run.with_lock("FOR UPDATE NOWAIT") { competing_run.update!(status: "completed") }
+        rescue ActiveRecord::LockWaitTimeout => error
+          error
+        end
+      end.value
+      expect(lock_error).to be_a(ActiveRecord::LockWaitTimeout)
+      original_perform_later.call(*arguments, **options)
+    end
+
+    result = described_class.call(agent_run: run, actor: user, boundary: "ui")
+
+    expect(result).to be_queued
+    expect(run.reload).to be_waiting_recovery
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to exist
+  end
+
+  # @spec PARTIAL-CLOSEOUT-065
+  it "rejects a state change that wins the acceptance lock" do
+    AgentRun.find(run.id).update!(status: "completed")
 
     result = described_class.call(agent_run: run, actor: user, boundary: "ui")
 
