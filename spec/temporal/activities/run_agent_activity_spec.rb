@@ -508,6 +508,63 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   # @spec RUNNER-FALLBACK-018
+  describe "normalized harness rate limits", :normalized_preflight_limits do
+    let(:harness_provider) { AgentHarness::Providers::Opencode.new }
+    let(:limit_type) { :subscription }
+    let(:preflight_diagnostics) do
+      { category: :transient, code: :rate_limited, status: :failed,
+        retry_after_seconds: 120, limit_type: limit_type }
+    end
+
+    before do
+      allow(harness_provider).to receive(:preflight_check).and_return(
+        healthy: false, preflight: :performed, error_category: :transient,
+        diagnostics: preflight_diagnostics)
+    end
+
+    # @spec RUNNER-FALLBACK-013
+    it "retains subscription cooldowns from normalized public diagnostic codes" do
+      expect {
+        activity.send(:run_harness_preflight!, agent_run: agent_run, harness_provider: harness_provider,
+          runner: "opencode", execution_env: {}, provider_runtime: nil)
+      }.to raise_error(described_class::ProviderRateLimitError) { |error|
+        expect(error.limit_kind).to eq(:subscription_usage)
+        expect(error.reset_at).to be_within(5.seconds).of(120.seconds.from_now)
+        expect(error.diagnostics).to include(code: "rate_limited", limit_type: "subscription")
+      }
+    end
+
+    context "with unrecognized limit metadata" do
+      let(:limit_type) { "untrusted-limit-payload" }
+
+      # @spec RUNNER-FALLBACK-013 RUNNER-FALLBACK-018
+      it "omits arbitrary metadata without asserting a subscription usage limit" do
+        expect {
+          activity.send(:run_harness_preflight!, agent_run: agent_run, harness_provider: harness_provider,
+            runner: "opencode", execution_env: {}, provider_runtime: nil)
+        }.to raise_error(described_class::ProviderRateLimitError) { |error|
+          expect(error.limit_kind).to be_nil
+          expect(error.diagnostics.to_s).not_to include("untrusted-limit-payload")
+        }
+      end
+    end
+
+    context "without subscription evidence" do
+      let(:limit_type) { nil }
+
+      # @spec RUNNER-FALLBACK-013
+      it "retains a generic cooldown without asserting a subscription usage limit" do
+        expect {
+          activity.send(:run_harness_preflight!, agent_run: agent_run, harness_provider: harness_provider,
+            runner: "opencode", execution_env: {}, provider_runtime: nil)
+        }.to raise_error(described_class::ProviderRateLimitError) { |error|
+          expect(error.limit_kind).to be_nil
+          expect(error.reset_at).to be_within(5.seconds).of(120.seconds.from_now)
+        }
+      end
+    end
+  end
+
   it "retains the GLM preflight stage without inventing a successful provider check" do
     diagnostics = activity.send(:safe_preflight_diagnostics,
       healthy: true, preflight: :skipped, diagnostics: {

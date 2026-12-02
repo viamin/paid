@@ -167,7 +167,9 @@
   `spec/services/agent_runs/issue_dispatch_failure_history_spec.rb`.
 
 - [x] **RUNNER-FALLBACK-013** — When `agent-harness` reports a structured
-  provider subscription usage limit for a runner attempt, the system SHALL
+  provider subscription usage limit for a runner attempt, through either the
+  legacy rate-limit category or a normalized rate-limit code with subscription
+  evidence, the system SHALL
   record that public attempt as `rate_limited`, mark the corresponding
   `RunnerState` unavailable until the provider-supplied reset time or a bounded
   subscription-limit retry window, and continue to eligible fallback runners.

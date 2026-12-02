@@ -2314,12 +2314,14 @@ module Activities
         metadata: diagnostics.merge(runner: runner, stage: "harness_preflight"))
       return result[:preflight]&.to_sym == :skipped ? :skipped : :performed if result[:healthy]
 
-      if result[:error_category]&.to_sym == :rate_limited
-        reset_at = result[:reset_at] || SUBSCRIPTION_USAGE_LIMIT_BACKOFF.from_now
+      if result[:error_category]&.to_sym == :rate_limited || diagnostics[:code] == "rate_limited"
+        subscription_limit = result[:error_category]&.to_sym == :rate_limited || diagnostics[:limit_type] == "subscription"
+        reset_at = result[:reset_at] || diagnostics[:retry_after_seconds]&.seconds&.from_now || SUBSCRIPTION_USAGE_LIMIT_BACKOFF.from_now
+        reason = subscription_limit ? "Subscription usage limit reached for #{runner}" : "Rate limited by #{runner}"
         raise ProviderRateLimitError.new(
-          "Subscription usage limit reached for #{runner}",
+          reason,
           reset_at: reset_at,
-          limit_kind: :subscription_usage,
+          limit_kind: (:subscription_usage if subscription_limit),
           diagnostics: diagnostics
         )
       end
@@ -2351,6 +2353,8 @@ module Activities
       safe[:retryable] = raw[:retryable] if [ true, false ].include?(raw[:retryable])
       delay = raw[:retry_after_seconds]
       safe[:retry_after_seconds] = delay if delay.is_a?(Numeric) && delay.finite? && delay.between?(0, 86_400)
+      limit_type = raw[:limit_type].to_s
+      safe[:limit_type] = limit_type if %w[subscription metered_credits].include?(limit_type)
       codes = %w[authentication_error unauthorized forbidden invalid_request model_not_found timeout connection_error
         rate_limited server_error unavailable billing_unavailable cancelled connection_failed empty_response
         invalid_configuration invalid_credential invalid_tool_arguments overloaded permission_denied refusal

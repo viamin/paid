@@ -224,3 +224,11 @@ adoption retains the existing isolated text corrections while incorporating
 merged Claude usage-limit classification and MiniMax diagnostics; unrelated CLI
 pins remain unchanged. A healthy preflight result alone does not prove a provider
 request occurred: current GLM preflight may return a no-op result.
+
+## Normalized preflight rate limits
+
+Public harness preflight diagnostics may report a normalized `rate_limited`
+code under a transient category. Paid maps that code to its existing cooldown
+handling, preserving retry-after evidence. Subscription usage is recorded only
+when the public result identifies it or uses the legacy subscription-limit
+category; generic rate limits do not become subscription-limit claims.
