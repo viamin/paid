@@ -3365,6 +3365,25 @@ RSpec.describe Containers::Provision do
         allow(mock_container).to receive(:info).and_return({ "State" => { "Running" => true, "ExitCode" => 0 } })
       end
 
+      # @spec AGENT-HARNESS-006
+      it "streams a large exact input through an EOF-driven child command" do
+        prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
+        backend = service.send(:backend)
+        allow(backend).to receive(:exec_in_container_with_stdin) do |_container, command, stdin:, **_options, &stream|
+          stdout, stderr, status = Open3.capture3(*command, stdin_data: stdin.read, binmode: true)
+          stream.call(:stdout, stdout)
+          [ [ stdout ], [ stderr ], status.exitstatus ]
+        end
+        sink = [ "python3", "-c", "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())" ]
+
+        result = Timeout.timeout(10) { service.execute(sink, stdin_data: prompt, timeout: 5) }
+
+        expect(result).to be_success
+        expect(result[:stdout].strip).to eq(Digest::SHA256.hexdigest(prompt))
+        expect(backend).to have_received(:exec_in_container_with_stdin).with(mock_container,
+          satisfy { |command| command.none? { |part| part.bytesize > 4_096 } }, hash_including(:stdin, wait: 5))
+      end
+
       it "returns success result with stdout" do
         result = service.execute("echo 'hello'")
 

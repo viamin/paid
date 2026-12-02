@@ -85,3 +85,21 @@ uses the `/anthropic` API root. The provider catalog declares both bases;
 Paid passes configuration while agent-harness owns requests and classification.
 A public preflight HTTP fixture verifies the composed path and unchanged CLI
 base without calling a live provider.
+
+## Explicit stdin transport
+
+Paid preserves optional `stdin_data` from the public harness plan, including
+when review flags or authentication wrappers transform the command. The last
+command argument remains provider-owned; it must not be replaced with the
+original prompt. Smoke execution uses the same transport as coding execution.
+
+Docker's upgraded attachment remains open while output streams. Coding execs
+therefore read the declared byte length in a bounded Python launcher, then
+send those exact bytes through a child pipe that closes at EOF. Prompt content
+never becomes an argument or environment entry. The existing container
+watchdog, output handling, preparation cleanup and authentication boundaries
+still apply. Standalone text execution retains its existing framed launcher.
+
+GLM preflight results distinguish performed checks from skipped unsupported
+runtimes. Paid records only allowlisted stage/status/operation diagnostics;
+a skipped check does not establish successful provider connectivity.

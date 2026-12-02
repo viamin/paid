@@ -507,6 +507,19 @@ RSpec.describe Activities::RunAgentActivity do
     end
   end
 
+  # @spec RUNNER-FALLBACK-018
+  it "retains the GLM preflight stage without inventing a successful provider check" do
+    diagnostics = activity.send(:safe_preflight_diagnostics,
+      healthy: true, preflight: :skipped, diagnostics: {
+        status: :skipped, code: :unsupported_runtime, operation: :chat,
+        stage: :provider_selection, provider_message: "secret"
+      })
+
+    expect(diagnostics).to include(preflight: "skipped", provider_status: "skipped",
+      provider_operation: "chat", provider_stage: "provider_selection", code: "unsupported_runtime")
+    expect(diagnostics.to_s).not_to include("secret")
+  end
+
   describe "#build_command" do
     it "builds a sh -c wrapper for Codex subscription auth" do
       context = described_class::CommandContext.new(
@@ -522,7 +535,23 @@ RSpec.describe Activities::RunAgentActivity do
       expect(script).to include("-u OPENAI_API_KEY")
       expect(script).to include("codex")
       expect(command[3]).to eq("--")
-      expect(command[4]).to eq("say 'hi'")
+      expect(command[4]).to eq("-")
+      expect(activity.send(:command_stdin_options, context, "say 'hi'")).to eq(stdin_data: "say 'hi'")
+    end
+
+    # @spec AGENT-HARNESS-006
+    it "keeps large Codex review input out of every shell argument" do
+      run = create(:agent_run, :running, project: project, goal: "review", source_pull_request_number: 42)
+      context = described_class::CommandContext.new(runner_candidate: "codex", runner: "codex", user: nil)
+      prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
+
+      command = activity.send(:build_command, context, prompt, agent_run: run)
+      options = activity.send(:command_stdin_options, context, prompt, agent_run: run)
+
+      expect(command.last).to eq("-")
+      expect(command.sum(&:bytesize)).to be < 4_096
+      expect(options).to eq(stdin_data: prompt)
+      expect(command[2]).to include("--disable apps", "--add-dir")
     end
 
     it "disables Codex app connectors for review-goal runs" do
@@ -540,7 +569,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(script).to include("apps")
       expect(script).to include("--add-dir")
       expect(script).to include("/tmp/bundle")
-      expect(command.last).to eq("review prompt")
+      expect(command.last).to eq("-")
     end
 
     it "keeps Codex app connectors enabled for non-review runs" do
@@ -572,7 +601,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(script).to include("codex")
       expect(script).to include("--add-dir")
       expect(script).to include("/tmp/bundle")
-      expect(command.last).to eq("say 'hi'")
+      expect(command.last).to eq("-")
     end
 
     it "preserves trailing Codex harness args when adding bundle access and review disables" do
@@ -625,7 +654,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(command[4]).to eq("say 'hi'")
     end
 
-    it "preserves multi-line prompts as a positional parameter" do
+    it "preserves multi-line Codex prompts through explicit stdin" do
       multiline_prompt = "First line\nSecond line\n  indented third"
       context = described_class::CommandContext.new(
         runner_candidate: "codex",
@@ -634,7 +663,8 @@ RSpec.describe Activities::RunAgentActivity do
       )
       command = activity.send(:build_command, context, multiline_prompt)
 
-      expect(command.last).to eq(multiline_prompt)
+      expect(command.last).to eq("-")
+      expect(activity.send(:command_stdin_options, context, multiline_prompt)).to eq(stdin_data: multiline_prompt)
       expect(command[2]).not_to include("\n")
     end
 
@@ -1305,7 +1335,8 @@ RSpec.describe Activities::RunAgentActivity do
         command = activity.send(:build_command, context, prompt, agent_run: agent_run)
 
         expect(command[2]).to include("--model gpt-6-astra", "PAID_CODEX_SUBSCRIPTION_AUTH", "env -u OPENAI_API_KEY")
-        expect(command.last).to eq(prompt)
+        expect(command.last).to eq("-")
+        expect(activity.send(:command_stdin_options, context, prompt, agent_run: agent_run)).to eq(stdin_data: prompt)
       end
     end
   end
@@ -4236,8 +4267,9 @@ expect(container_service).to receive(:execute).with(
         activity.execute(agent_run_id: agent_run.id)
 
         expect(container_service).to have_received(:execute).with(
-          array_including("Reply with exactly OK."),
+          array_including("-"),
           hash_including(
+            stdin_data: "Reply with exactly OK.",
             timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS,
             idle_timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS
           )

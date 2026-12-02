@@ -94,9 +94,10 @@ gem "aws-sdk-s3", require: false
 # correction (viamin/agent-harness#563).
 # Temporary CLI text corrections; remove after viamin/agent-harness#585
 # and viamin/agent-harness#590 release. Includes merged Claude limit
-# classification (#595) and MiniMax diagnostics (#597) without CLI pin changes.
+# classification (#595), MiniMax/GLM diagnostics (#597/#601), and Codex
+# stdin transport (#600) without CLI pin changes.
 gem "agent-harness", "0.46.3", git: "https://github.com/viamin/agent-harness.git",
-  ref: "9399917f0c366ca0122d8edcd70b41d6b80997a9"
+  ref: "b1f091659b2189dcf210b770bf6f710a419acdec"
 
 
 # Runtime model registry for canonical model metadata, pricing, and capabilities.
