@@ -12,6 +12,8 @@
         Scanner evidence confirms the finding recurred after the merged fix. Review the evidence below, then authorize one new remediation run if another fix attempt is appropriate.
       <% elsif recovery.scanner? %>
         Scanner verification is still pending or incomplete. No operator action is needed; the verifier revisits it on the next scan.
+      <% elsif recovery.create_pr? %>
+        Paid stopped before the draft pull request reached review readiness. Recover and verify the current draft head before continuing review.
       <% elsif recovery.enhancement? && entry.questions.any? %>
         Paid stopped enhancing this issue and preserved its latest clarifying questions. Answer them below to resume, or start a new enhancement run.
       <% elsif recovery.enhancement? %>
@@ -21,6 +23,21 @@
       <% end %>
     </p>
   </div>
+
+  <% if recovery.create_pr? %>
+    <div class="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-900">
+      <h3 class="font-semibold">Technical recovery</h3>
+      <dl class="mt-2 space-y-2">
+        <div><dt class="font-medium">Draft head</dt><dd><%= recovery.pull_request.last_scanned_head_sha.presence || "Not recorded" %></dd></div>
+        <div><dt class="font-medium">Stop reason</dt><dd><%= recovery.stop_reason %></dd></div>
+        <div><dt class="font-medium">Ready when</dt><dd><%= recovery.release_condition %></dd></div>
+      </dl>
+      <%= link_to "Inspect recovery run ##{recovery.agent_run.id}",
+            project_agent_run_path(entry.project, recovery.agent_run),
+            data: { inbox_action: "", inbox_primary_action: "", turbo_frame: "_top" },
+            class: "mt-3 inline-flex font-semibold underline" %>
+    </div>
+  <% end %>
 
   <div class="space-y-3">
     <h3 class="text-sm font-semibold text-gray-900">Why this is in your inbox</h3>
@@ -102,7 +119,7 @@
       recorded issue state on GitHub is the primary control, so it is projected
       as the designated primary item action (@spec OPERATOR-INBOX-027). %>
   <% recovery_specific_primary = policy(entry.project).run_agent? &&
-        (recovery.reopen_review? || recovery.authorize_new_remediation? || recovery.enhancement?) ||
+        (recovery.reopen_review? || recovery.authorize_new_remediation? || recovery.enhancement? || recovery.create_pr?) ||
         recovery.enhancement? && entry.questions.any? %>
   <div class="flex flex-wrap items-center gap-3">
     <% if policy(entry.project).run_agent? && recovery.enhancement? %>

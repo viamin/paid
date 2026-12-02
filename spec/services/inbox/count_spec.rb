@@ -110,11 +110,16 @@ RSpec.describe Inbox::Count do
       expect(described_class.call(user: user)).to eq(5)
     end
 
-    it "does not count a draft PR with a terminal create_pr failure as merge approval" do # @spec OPERATOR-INBOX-002K
-      pull_request = create(:issue, :pull_request, project:, pr_review_phase: "draft")
-      create(:agent_run, :timeout, project:, pull_request_number: pull_request.github_number, goal: "create_pr")
+    it "counts a stalled draft once through source recovery, not merge approval" do # @spec OPERATOR-INBOX-002M
+      source_issue = create(:issue, project:, paid_state: "manual_review",
+        manual_review_reason: "Draft PR #72 stopped before review readiness: Container stopped")
+      pull_request = create(:issue, :pull_request, project:, parent_issue: source_issue,
+        github_number: 72, pr_review_phase: "draft")
+      create(:agent_run, :timeout, project:, issue: source_issue,
+        pull_request_number: pull_request.github_number, goal: "create_pr")
 
-      expect(described_class.call(user:)).to eq(0)
+      expect(described_class.call(user:)).to eq(1)
+      expect(Inbox::Queue.call(user:, kind: Inbox::Queue::MERGE_APPROVAL_KIND)).to be_empty
     end
 
     # @spec OPERATOR-INBOX-002D

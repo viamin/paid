@@ -65,14 +65,26 @@ RSpec.describe "Mobile inbox API" do
     end
   end
 
-  it "does not list a stalled draft as a merge-approval decision" do # @spec OPERATOR-INBOX-002K
-    pull_request = create(:issue, :pull_request, project:, pr_review_phase: "draft")
-    create(:agent_run, :timeout, project:, pull_request_number: pull_request.github_number, goal: "create_pr")
+  it "routes a stalled draft to source recovery instead of merge approval" do # @spec OPERATOR-INBOX-002M
+    source_issue = create(:issue, project:, paid_state: "manual_review",
+      manual_review_reason: "Draft PR #72 stopped before review readiness: Container stopped")
+    pull_request = create(:issue, :pull_request, project:, parent_issue: source_issue,
+      github_number: 72, pr_review_phase: "draft", last_scanned_head_sha: "a" * 40)
+    run = create(:agent_run, :timeout, project:, issue: source_issue,
+      pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
 
     get "/api/v1/inbox", params: { kind: Inbox::Queue::MERGE_APPROVAL_KIND }, headers: headers
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body.fetch("entries")).to be_empty
+
+    get "/api/v1/inbox/entries/manual_review:#{source_issue.id}", headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch("manual_review").fetch("technical_recovery")).to include(
+      "pull_request_number" => 72, "head_sha" => "a" * 40,
+      "stop_reason" => "Container stopped", "agent_run_id" => run.id
+    )
   end
 
   # @spec INBOX-FOUNDATION-012 MOBILE-API-006
