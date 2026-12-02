@@ -434,16 +434,21 @@ RSpec.describe Inbox::Queue do
       expect(stalled_pr.reload.pr_review_phase).to eq("draft")
     end
 
-    it "keeps a stalled draft's source manual-review request without a duplicate merge decision" do # @spec OPERATOR-INBOX-002K
-      source_issue = create_manual_review_issue(github_number: 46, reason: "Recover the stopped implementation.")
+    it "keeps a stalled draft's source recovery with no duplicate merge decision" do # @spec OPERATOR-INBOX-002M
+      source_issue = create_manual_review_issue(github_number: 46,
+        reason: "Draft PR #47 stopped before review readiness: Container stopped")
       pull_request = create(:issue, :pull_request, project:, github_number: 47, parent_issue: source_issue,
-        pr_review_phase: "draft")
-      create(:agent_run, :timeout, project:, issue: source_issue, pull_request_number: pull_request.github_number,
-        goal: "create_pr")
+        pr_review_phase: "draft", last_scanned_head_sha: "a" * 40)
+      run = create(:agent_run, :timeout, project:, issue: source_issue, pull_request_number: pull_request.github_number,
+        goal: "create_pr", error_message: "Container stopped")
 
       entries = described_class.call(user: user)
 
-      expect(entries).to include(have_attributes(kind: described_class::MANUAL_REVIEW_KIND, issue: source_issue))
+      recovery_entry = entries.find { |entry| entry.kind == described_class::MANUAL_REVIEW_KIND && entry.issue == source_issue }
+      expect(recovery_entry.manual_review_recovery).to have_attributes(
+        kind: :create_pr, pull_request:, agent_run: run,
+        release_condition: "Complete a recovery run and verify the current draft head before marking the pull request ready."
+      )
       expect(entries).not_to include(have_attributes(kind: described_class::MERGE_APPROVAL_KIND, issue: pull_request))
     end
 

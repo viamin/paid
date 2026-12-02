@@ -32,6 +32,20 @@ RSpec.describe Activities::MarkAgentRunFailedActivity do
       expect(issue.reload.paid_state).to eq("failed")
     end
 
+    it "parks a source issue for recovery when create_pr leaves a draft PR" do # @spec OPERATOR-INBOX-002M
+      issue = create(:issue, :in_progress, project:)
+      pull_request = create(:issue, :pull_request, project:, github_number: 72, pr_review_phase: "draft")
+      agent_run = create(:agent_run, :running, project:, issue:, goal: "create_pr",
+        pull_request_number: pull_request.github_number)
+
+      activity.execute(agent_run_id: agent_run.id, error: "Container stopped")
+
+      expect(issue.reload).to have_attributes(
+        paid_state: "manual_review",
+        manual_review_reason: "Draft PR #72 stopped before review readiness: Container stopped"
+      )
+    end
+
     # @spec ISSUE-ENHANCEMENT-021
     it "parks a transient automatic enhancement failure with durable technical provenance" do
       issue = create(:issue, :in_progress, project: project, github_updated_at: Time.current.change(usec: 0))

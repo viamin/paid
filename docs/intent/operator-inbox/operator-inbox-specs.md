@@ -160,6 +160,22 @@
   `spec/services/inbox/availability_spec.rb`, `spec/requests/inbox_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
+- [x] **OPERATOR-INBOX-002M** — When a terminal `create_pr` run leaves its
+  source issue with a matching open draft pull request, failure finalization
+  SHALL park the source issue in `manual_review` instead of the retryable
+  `failed` state. The existing manual-review Inbox entry SHALL identify the
+  draft pull request and current recorded head, show the sanitized run stop
+  reason and the release condition for review readiness, and link to the
+  failed run as the bounded recovery action. The draft pull request SHALL NOT
+  also appear as a `merge_approval` decision. A structured
+  `paid-hold-review` on that pull request remains an independent human-only
+  decision and SHALL remain visible.
+  *Code:* `app/temporal/activities/mark_agent_run_failed_activity.rb`,
+  `app/services/inbox/manual_review_recovery.rb`, `app/services/inbox/queue.rb`.
+  *Test:* `spec/temporal/activities/mark_agent_run_failed_activity_spec.rb`,
+  `spec/services/inbox/queue_spec.rb`, `spec/services/inbox/count_spec.rb`,
+  `spec/requests/api/v1/inbox_spec.rb`.
+
 - [x] **OPERATOR-INBOX-024** — When an operator selects a supported pull-request
   Inbox entry (`merge_approval`, `escalated_pr`, or `test_review_pending`), the
   system SHALL expose one typed workflow-milestone projection to the detail
