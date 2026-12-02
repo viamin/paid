@@ -172,6 +172,11 @@ with cleanup's in-memory assignments and observes any concurrent persisted
 state; normal cancellation remains idempotent, and callers that already made a
 terminal lifecycle decision may request cleanup without another status update.
 
+Successful conditional cleanup marks only the persisted reference fields clean
+on the current instance, so host-auth reprovisioning can acquire its normal row
+lock. Unrelated pending changes remain dirty, and a concurrent replacement's
+persisted references remain untouched.
+
 ### Remote setup probes
 
 Remote setup callback and dry-run probes retain their containers until Paid has
