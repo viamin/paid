@@ -351,10 +351,10 @@ module Development
         if !active
           if issue.state == "open" && repair.acceptance_satisfied?
             write_issue(issue.number, state: "closed", body: refreshed_body(repair, members, issue))
+            repair.update!(resolved_at: repair.resolved_at || @now.call)
+            @counts[:closed] += 1
             @client.add_comment(@project.full_name, issue.number,
               "Recovery evidence confirmed for every covered finding; last observed #{members.map(&:last_seen_at).max.utc.iso8601}.") unless @dry_run
-            @counts[:closed] += 1
-            repair.update!(resolved_at: repair.resolved_at || @now.call)
           end
         elsif issue.state != "open"
           return unless members.any? { |row| reopenable?(row) }

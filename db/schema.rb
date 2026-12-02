@@ -3521,7 +3521,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_120000) do
   end
 
   create_table "pghero_overview_repairs", comment: "Project-scoped development database repair ownership.", force: :cascade do |t|
-    t.jsonb "acceptance_evidence", default: {"status" => "pending", "requirement" => "Record explicit repair acceptance before automatic closure."}, null: false, comment: "Recorded explicit acceptance required before automatic repair closure."
+    t.jsonb "acceptance_evidence", default: {"status" => "not_required"}, null: false, comment: "Explicit repair acceptance requirement and evidence, when required."
     t.datetime "created_at", null: false
     t.text "database", null: false
     t.bigint "github_issue_number"

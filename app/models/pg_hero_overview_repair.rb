@@ -3,7 +3,7 @@
 # One selected repair owns any number of independently observed findings.
 # @spec RAILS-CONTROL-PLANE-033 RAILS-CONTROL-PLANE-034 RAILS-CONTROL-PLANE-043
 class PgHeroOverviewRepair < ApplicationRecord
-  ACCEPTANCE_STATUSES = %w[pending satisfied].freeze
+  ACCEPTANCE_STATUSES = %w[not_required pending satisfied].freeze
 
   self.table_name = "pghero_overview_repairs"
 
@@ -19,10 +19,10 @@ class PgHeroOverviewRepair < ApplicationRecord
     findings.order(:finding_key).map { |row| "#{row.database}/#{row.finding_key}" }
   end
 
-  def acceptance_satisfied? = acceptance_evidence["status"] == "satisfied"
+  def acceptance_satisfied? = acceptance_evidence["status"] != "pending"
 
   def record_pending_acceptance!(requirement:, source:)
-    return if acceptance_satisfied? || requirement.blank?
+    return if acceptance_evidence["status"] == "satisfied" || requirement.blank?
 
     update!(acceptance_evidence: {
       "status" => "pending", "requirement" => requirement, "source" => source

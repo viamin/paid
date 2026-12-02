@@ -69,16 +69,11 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
       3.times.map do |index|
         item = finding(key: "invalid_index/public/batch_#{index}")
         repair = PgHeroOverviewRepair.create!(project: project, database: "primary",
-          repair_key: "batch_#{index}", title: "Batch #{index}", managed_issue: true, github_issue_number: 100 + index,
-          acceptance_evidence: accepted_evidence)
+          repair_key: "batch_#{index}", title: "Batch #{index}", managed_issue: true, github_issue_number: 100 + index)
         row_for(item, repair: repair, github_issue_number: 100 + index,
           observation: item.to_h.as_json, resolved_at: publication_now, last_seen_at: publication_now)
         github_issue(number: 100 + index, body: "<!-- pghero-overview-repair: batch_#{index} -->")
       end
-    end
-
-    let(:accepted_evidence) do
-      { "status" => "satisfied", "kind" => "representative_execution", "reference" => "verification/run-42" }
     end
 
     before do
@@ -153,6 +148,19 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
       expect { publisher.resume }.to raise_error(GithubClient::Error, "later failure")
       expect(PgHeroOverviewRepair.find_by!(project: project, github_issue_number: 100).resolved_at).to be_present
       expect(PgHeroOverviewRepair.find_by!(project: project, github_issue_number: 101).resolved_at).to be_nil
+    end
+
+    it "checkpoints a successful close before a follow-up comment fails" do
+      allow(client).to receive(:add_comment).with(anything, 100, anything)
+        .and_raise(GithubClient::Error, "comment failure")
+
+      expect { publisher(publication_limit: 1).resume }.to raise_error(GithubClient::Error, "comment failure")
+      expect(PgHeroOverviewRepair.find_by!(project: project, github_issue_number: 100).resolved_at).to be_present
+
+      allow(client).to receive(:add_comment).with(anything, 100, anything).and_return(nil)
+      publisher(publication_limit: 1).resume
+
+      expect(client).to have_received(:update_issue).with(anything, 100, state: "closed", body: anything).once
     end
 
     it "does not reopen a transient finding before its persistence gate" do
@@ -268,6 +276,23 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
     expect(comments.first).to include("Recovery evidence confirmed", "2026-11-20T12:00:00Z")
     expect(result.closed).to eq(1)
     expect(row.reload.resolved_at).to be_present
+  end
+
+  # @spec RAILS-CONTROL-PLANE-043
+  it "closes an ordinary repair with no explicit acceptance requirement" do
+    structural = finding
+    row = row_for(structural, github_issue_number: 7)
+    repair = row.create_repair!(project: project, database: "primary", repair_key: "issue/7",
+      title: "Structural repair", managed_issue: true, github_issue_number: 7)
+    issue = github_issue(number: 7, body: "<!-- pghero-overview-repair: issue/7 -->")
+    allow(client).to receive(:all_issues) { [ issue ] }
+
+    result = filer.sync(observed_findings: [], actionable_findings: [], rows: { structural.key => row },
+      collected_categories: Set[:indexes])
+
+    expect(result.closed).to eq(1)
+    expect(repair.reload.acceptance_evidence).to eq("status" => "not_required")
+    expect(client).to have_received(:update_issue).with("viamin/paid", 7, state: "closed", body: anything)
   end
 
   # @spec RAILS-CONTROL-PLANE-043
