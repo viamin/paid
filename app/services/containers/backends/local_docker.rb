@@ -175,7 +175,7 @@ module Containers
       def connection_with_deadline(connection, deadline)
         return connection unless deadline
 
-        Docker::Connection.new(connection.url, connection.options.merge(timeout: deadline, retry_limit: 0))
+        Docker::Connection.new(connection.url, connection.options.merge(timeout: deadline, read_timeout: deadline, retry_limit: 0))
       end
 
       def host_memory

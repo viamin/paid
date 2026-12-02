@@ -1,14 +1,16 @@
 # frozen_string_literal: true
 
 module ReviewDependencyImages
-  # Cleanup only: this operation cannot renew or execute a build attempt.
-  # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-065
+  # Reconciliation never renews or executes a build attempt.
+  # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-065 CONTAINER-RUNTIME-076
   class Reconcile
-    def self.call(build:, user:, backend: Containers.backend)
+    def self.call(build:, user:, backend: Containers.backend, local_image_id: nil)
       raise Pundit::NotAuthorizedError unless ProjectPolicy.new(user, build.project).update?
       raise ArgumentError, "Build backend changed" unless backend.is_a?(Containers::Backends::LocalDocker) && backend.identifier == build.container_host
 
       build.with_lock do
+        return recover_artifact!(build, user, backend, local_image_id) if local_image_id
+
         deferred = build.status == "deferred"
         return build if deferred && build.receipt["cleanup_verified"] == true
 
@@ -38,5 +40,79 @@ module ReviewDependencyImages
         build
       end
     end
+
+    def self.recover_artifact!(build, user, backend, image_id)
+      raise ArgumentError, "Prepared dependency pilot is development-only" if Rails.env.production?
+      raise ArgumentError, "Prepared review dependency preparation is disabled" unless FeatureFlags.enabled?(:prepared_review_dependency_builds, project: build.project)
+      raise ArgumentError, "Immutable artifact digest required" unless image_id.is_a?(String) && image_id.match?(/\Asha256:[0-9a-f]{64}\z/)
+      return build if build.status == "succeeded" && build.receipt.dig("artifact_recovery", "image_id") == image_id
+
+      verify_attempt!(build)
+      ensure_container_absent!(backend, build.container_id)
+      image = backend.get_image(image_id)
+      created_at = verified_artifact_time(build, image, image_id)
+      original = build.receipt.deep_dup
+      recovery = { "original_status" => build.status, "original_receipt" => original,
+        "original_completed_at" => build.completed_at.utc.iso8601(6), "actor_id" => user.id,
+        "recovered_at" => Time.current.utc.iso8601(6), "image_id" => image_id,
+        "image_created_at" => created_at.utc.iso8601(9) }
+      receipt = original.except("failure", "error_class", "error_message").merge(
+        "local_image_id" => image_id, "build_exit_code" => 0, "artifact_recovery" => recovery)
+      build.update!(status: "succeeded", completed_at: created_at, receipt: receipt)
+      Accounts::RecordActivity.call(account: build.account, actor: user, subject: build,
+        action: "review_dependencies.artifact_recovered", metadata: { build_id: build.id, image_id: image_id, source_revision: build.source_revision, original_status: "failed" })
+      build
+    end
+    private_class_method :recover_artifact!
+
+    def self.verify_attempt!(build)
+      receipt = build.receipt
+      unless build.status == "failed" && build.started_at && build.completed_at && build.container_id.present? &&
+          receipt["attempt_consumed"] == true && receipt["cleanup_verified"] == true && receipt["local_image_id"].blank?
+        raise ArgumentError, "Cleaned-up consumed failed attempt required"
+      end
+      unless receipt["failure"] == "preparation_failed" && receipt["error_class"] == "Docker::Error::TimeoutError"
+        raise ArgumentError, "Original Docker commit timeout required"
+      end
+      raise ArgumentError, "Original execution limits differ" unless receipt["limits"] == ReviewDependencyBuild::LIMITS
+      phases = receipt["phases"]
+      unless phases.is_a?(Array) && phases.all? { |phase| phase.is_a?(Hash) && phase["exit_code"] == 0 && phase["output_complete"] == true } &&
+          phases.map { |phase| phase["phase"] } == %w[native_tools network_isolation dependencies]
+        raise ArgumentError, "Complete successful native phases required"
+      end
+      manifest = Manifest.new(build.manifest)
+      unless manifest.key == build.dependency_key && manifest.data.values_at("project_id", "repository", "base_image") ==
+          [ build.project_id, build.project.full_name, build.base_image ] && receipt["ownership_token"].to_s.match?(/\A[0-9a-f]{32}\z/)
+        raise ArgumentError, "Original artifact provenance differs"
+      end
+    end
+    private_class_method :verify_attempt!
+
+    def self.ensure_container_absent!(backend, container_id)
+      backend.get_container(container_id, deadline: 5)
+      raise ArgumentError, "Owned container is still present"
+    rescue Docker::Error::NotFoundError
+      # Independent daemon evidence; no deletion or execution during recovery.
+    end
+    private_class_method :ensure_container_absent!
+
+    def self.verified_artifact_time(build, image, image_id)
+      info = image.info
+      expected_labels = { "dev.paid.review-dependency-build" => build.id.to_s,
+        "dev.paid.review-dependency-owner" => build.receipt.fetch("ownership_token") }
+      config = info.fetch("Config", {})
+      unless image.id == image_id && info["Parent"] == build.base_image && info["Architecture"] == build.manifest.fetch("architecture") &&
+          config.values_at("User", "WorkingDir", "Cmd") == [ "agent", "/workspace", [ "/bin/bash" ] ] &&
+          expected_labels.all? { |key, value| config.fetch("Labels", {})[key] == value }
+        raise ArgumentError, "Artifact identity or ownership differs"
+      end
+      created_at = Time.iso8601(info["Created"].to_s)
+      unless created_at > build.completed_at && created_at >= build.started_at &&
+          created_at <= build.started_at + build.receipt.fetch("limits").fetch("timeout_seconds") && created_at <= Time.current
+        raise ArgumentError, "Artifact creation is outside the original attempt"
+      end
+      created_at
+    end
+    private_class_method :verified_artifact_time
   end
 end
