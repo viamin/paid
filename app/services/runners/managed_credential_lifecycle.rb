@@ -122,6 +122,10 @@ module Runners
           renewed = redis.eval(RENEW_SCRIPT, keys: [ key ], argv: [ token, ttl ])
           next if renewed == 1
 
+          # Renewal returned 0: the TTL expired or another worker owns the key.
+          # Record the loss so the owning operation observes it through
+          # ensure_owned! and fails closed before harvesting or persisting a
+          # rotation under a claim it no longer holds.
           mark_lost
           break
         end

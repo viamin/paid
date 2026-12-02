@@ -56,6 +56,27 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
     end.new
   end
 
+  # A shared-lease Redis double whose first renewal keeps the claim and whose
+  # next renewal returns 0 (the TTL expired or another worker took the key).
+  # CHECK then reports loss so the owning operation fails closed mid-execution.
+  def redis_lost_after_first_renewal(renewed_once:, lease_lost:)
+    renewals = 0
+    lost = false
+    instance_double(Redis, set: true).tap do |redis|
+      allow(redis).to receive(:eval) do |script, **|
+        next 1 if script == described_class::SharedManagedAuthLease::RELEASE_SCRIPT
+        next(lost ? 0 : 1) if script == described_class::SharedManagedAuthLease::CHECK_SCRIPT
+
+        renewals += 1
+        next(renewed_once << true) && 1 if renewals == 1
+
+        lost = true
+        lease_lost << true if renewals == 2
+        0
+      end
+    end
+  end
+
   def stub_blocking_omp_exchange(first_started:, second_started:, release:)
     invocation_count = 0
     allow(AgentHarness::Authentication).to receive(:exchange_refresh_token) do
@@ -232,6 +253,30 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
           raise "rotation persisted without ownership"
         end
       end.to raise_error(described_class::CredentialLeaseLostError)
+    end
+
+    # A lease that is healthy when execution starts but lost mid-flight (the
+    # renewal thread's RENEW returns 0 after the first success) must abort the
+    # owning operation before it harvests or persists a rotation under the stale
+    # claim, since another worker may already hold the credential by then.
+    it "aborts a long-running operation when renewal is lost mid-execution" do
+      renewed_once = Queue.new
+      lease_lost = Queue.new
+      allow(described_class).to receive(:managed_auth_redis)
+        .and_return(redis_lost_after_first_renewal(renewed_once:, lease_lost:))
+      stub_const("#{described_class}::CLAUDE_LEASE_RENEW_INTERVAL_SECONDS", 0)
+
+      expect do
+        described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) do |lease|
+          renewed_once.pop
+          lease_lost.pop
+          lease.ensure_owned!
+          described_class.persist_rotation!(credential, runner_key: "claude", raw: rotation,
+            expected_updated_at: credential.updated_at)
+        end
+      end.to raise_error(described_class::CredentialLeaseLostError)
+
+      expect(ClaudeCredentials::Secret.parse(credential.reload.token).oauth_token).to eq("access")
     end
 
     it "leaves ownership verification to a transferred lease receiver" do
