@@ -160,6 +160,13 @@ RSpec.describe Containers::Provision do
     end
   end
 
+  def with_login_shell_command_shim(command, argument)
+    with_login_shell_path_replacement do |login_shell_dir, observed_uid_path|
+      with_failing_command_shim(command, argument, login_shell_dir:) { |env| yield(env) }
+      expect(File.read(observed_uid_path).to_i).to be > 0
+    end
+  end
+
   # Breaks the Git exclusion update after the snapshot already removed the
   # original target: appending to a directory fails with the same redirect
   # error (exit 2) the read-only exclude probe reproduced. Restores the
@@ -4714,23 +4721,18 @@ RSpec.describe Containers::Provision do
       with_preparation_repository do |repository, remote|
         initialize_preparation_repository(repository, remote)
         paths, originals = create_preexisting_preparation_targets(repository)
-        git_dir = git!(repository, "rev-parse", "--absolute-git-dir").strip
-        exclude_path = File.join(git_dir, "info", "exclude")
+        exclude_path = File.join(git!(repository, "rev-parse", "--absolute-git-dir").strip, "info", "exclude")
         env_recorder = []
         preparation_service = local_preparation_service(repository, env_recorder: env_recorder)
 
         exclude_before = File.read(exclude_path)
 
-        with_login_shell_path_replacement do |login_shell_dir, observed_uid_path|
-          with_failing_command_shim("git", "--assume-unchanged", login_shell_dir:) do |shim_env|
-            expect {
-              preparation_service.send(:materialize_preparation_file, preparation_write(paths[:tracked]), env: shim_env)
-            }.to raise_error(described_class::ExecutionError, /injected git --assume-unchanged failure/) { |error|
-              expect(error.exit_code).to eq(1)
-            }
-          end
-
-          expect(File.read(observed_uid_path).to_i).to be > 0
+        with_login_shell_command_shim("git", "--assume-unchanged") do |shim_env|
+          expect {
+            preparation_service.send(:materialize_preparation_file, preparation_write(paths[:tracked]), env: shim_env)
+          }.to raise_error(described_class::ExecutionError, /injected git --assume-unchanged failure/) { |error|
+            expect(error.exit_code).to eq(1)
+          }
         end
 
         expect(File.binread(paths[:tracked])).to eq(originals[:tracked])
@@ -4746,23 +4748,18 @@ RSpec.describe Containers::Provision do
       with_preparation_repository do |repository, remote|
         initialize_preparation_repository(repository, remote)
         paths, originals = create_preexisting_preparation_targets(repository)
-        git_dir = git!(repository, "rev-parse", "--absolute-git-dir").strip
-        exclude_path = File.join(git_dir, "info", "exclude")
+        exclude_path = File.join(git!(repository, "rev-parse", "--absolute-git-dir").strip, "info", "exclude")
         env_recorder = []
         preparation_service = local_preparation_service(repository, env_recorder: env_recorder)
 
         exclude_before = File.read(exclude_path)
 
-        with_login_shell_path_replacement do |login_shell_dir, observed_uid_path|
-          with_failing_command_shim("base64", "-d", login_shell_dir:) do |shim_env|
-            expect {
-              preparation_service.send(:materialize_preparation_file, preparation_write(paths[:tracked]), env: shim_env)
-            }.to raise_error(described_class::ExecutionError, /injected base64 -d failure/) { |error|
-              expect(error.exit_code).to eq(1)
-            }
-          end
-
-          expect(File.read(observed_uid_path).to_i).to be > 0
+        with_login_shell_command_shim("base64", "-d") do |shim_env|
+          expect {
+            preparation_service.send(:materialize_preparation_file, preparation_write(paths[:tracked]), env: shim_env)
+          }.to raise_error(described_class::ExecutionError, /injected base64 -d failure/) { |error|
+            expect(error.exit_code).to eq(1)
+          }
         end
 
         expect(File.binread(paths[:tracked])).to eq(originals[:tracked])
