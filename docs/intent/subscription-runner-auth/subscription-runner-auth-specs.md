@@ -140,8 +140,11 @@
   Missing, host-forwarded, replacement-container, changed-selection, or stale
   provenance SHALL be explicitly skipped and SHALL NOT establish managed readiness
   or import native auth into a canonical credential.
-  *Tests:* `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`.
-  *Code:* `Containers::Provision`, `RunnerAuthMaterialization`.
+  *Tests:* `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`,
+  `spec/services/containers/standalone_text_executor_spec.rb`,
+  `spec/requests/api/standalone_text_credentials_spec.rb`.
+  *Code:* `Containers::Provision`, `RunnerAuthMaterialization`,
+  `Containers::StandaloneTextExecutor`, `Api::StandaloneTextCredentialsController`.
 
 - [x] **RUNNER-LOGIN-NAV-001** — The application-wide Operations menu
   (desktop and mobile) SHALL expose a single provider-neutral "Runner

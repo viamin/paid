@@ -5,8 +5,10 @@ module Containers
   class StandaloneTextCredential
     PURPOSE = "standalone-text-credential"
 
-    def self.issue(account:, runner:, expires_in:, env_keys: [])
-      verifier.generate({ account_id: account.id, runner_id: runner.id, env_keys: env_keys },
+    def self.issue(account:, runner:, expires_in:, env_keys: [], credential: nil)
+      identity = { account_id: account.id, runner_id: runner.id, env_keys: env_keys }
+      identity[:credential_id] = credential.id if credential
+      verifier.generate(identity,
         expires_in: expires_in, purpose: PURPOSE)
     end
 

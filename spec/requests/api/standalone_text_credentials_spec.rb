@@ -29,6 +29,23 @@ RSpec.describe "Standalone text credentials" do
     expect(credential.reload.last_used_at).to be_present
   end
 
+  # @spec SUBSCRIPTION-RUNNER-AUTH-009
+  it "materializes the credential bound to the proxy identity" do
+    bound_credential = create(:runner_credential, account: account, runner: runner)
+    newer_credential = create(:runner_credential, account: account, runner: runner)
+    provider = instance_double(Runners::SubscriptionAuthProviders::Codex, materialize: materialization_double)
+    allow(Runners::SubscriptionAuthProviders).to receive(:for_runner).with("codex").and_return(provider)
+    identity = Containers::StandaloneTextCredential.issue(account: account, runner: runner,
+      credential: bound_credential, expires_in: 30)
+
+    post "/api/proxy/standalone-text-credential", headers: { "Authorization" => "Bearer #{identity}" }
+
+    expect(response).to have_http_status(:ok)
+    expect(provider).to have_received(:materialize).with(secret: bound_credential.token)
+    expect(bound_credential.reload.last_used_at).to be_present
+    expect(newer_credential.reload.last_used_at).to be_nil
+  end
+
   # @spec LLM-ROUTING-003 LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
   it "refreshes a near-expiry managed credential before materializing it" do
     credential = create(:runner_credential, account: account, runner: runner,

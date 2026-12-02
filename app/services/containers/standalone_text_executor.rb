@@ -117,10 +117,8 @@ module Containers
       timeout = bounded_timeout(timeout)
       raise AgentHarness::TimeoutError, "Isolated text request timed out" unless timeout.positive?
 
-      if runner.runner_key == "codex"
-        @codex_execution_credential = rotating_subscription_credential
-        @codex_credential_generation = @codex_execution_credential&.updated_at
-      end
+      @execution_credential ||= rotating_subscription_credential
+      @execution_credential_generation ||= @execution_credential&.updated_at
 
       with_execution_credential_lease(timeout: execution_credential_lease_timeout(timeout)) do
         execution_env = materialized_env(env)
@@ -205,7 +203,7 @@ module Containers
       wrapped.merge(
         "PAID_CREDENTIAL_URL" => "#{Containers::ProxyUrl.resolve(backend: Containers.backend, restricted: false)}/api/proxy/standalone-text-credential",
         "PAID_CREDENTIAL_IDENTITY" => StandaloneTextCredential.issue(account: account, runner: runner,
-          expires_in: credential_expires_in, env_keys: credential_keys)
+          expires_in: credential_expires_in, env_keys: credential_keys, credential: @execution_credential)
       )
     end
 
@@ -226,7 +224,7 @@ module Containers
     end
 
     def with_managed_credential_lease(timeout: nil)
-      credential = rotating_subscription_credential
+      credential = @execution_credential || rotating_subscription_credential
       return yield unless credential
 
       Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: runner.runner_key,
@@ -244,7 +242,7 @@ module Containers
     end
 
     def harvest_managed_credential # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
-      credential = @codex_execution_credential || rotating_subscription_credential
+      credential = @execution_credential || rotating_subscription_credential
       return unless credential
 
       with_managed_credential_lease(timeout: managed_credential_lease_timeout) do |lease|
@@ -298,7 +296,7 @@ module Containers
       result = TenantContext.with(account) do
         Runners::ManagedCredentialLifecycle.persist_rotation!(credential,
           runner_key: runner.runner_key, raw: raw, timeout: timeout,
-          expected_updated_at: @codex_credential_generation)
+          expected_updated_at: @execution_credential_generation)
       end
       log_harvest(result, credential)
     rescue StandardError

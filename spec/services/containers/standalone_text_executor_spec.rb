@@ -621,6 +621,21 @@ RSpec.describe Containers::StandaloneTextExecutor do
       expect(lease_timeouts).to be_empty
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009
+    it "binds the materialization identity to the credential it will harvest" do
+      stub_execs
+      issued = nil
+      allow(Containers::StandaloneTextCredential).to receive(:issue) do |**options|
+        issued = options
+        create(:runner_credential, account: account, created_by: user, runner: runner)
+        "scoped-identity"
+      end
+
+      described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
+
+      expect(issued).to include(credential: credential)
+    end
+
     # @spec LLM-ROUTING-013
     it "defers a blocked post-command credential harvest at the candidate deadline" do
       stub_execs
