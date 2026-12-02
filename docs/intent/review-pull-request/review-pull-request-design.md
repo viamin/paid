@@ -170,3 +170,11 @@ body-only feedback. If the diff itself cannot be obtained,
 the reviewer records an actionable unavailable stop rather than inventing a
 clean or complete review. Review bodies retain only the concise failure
 category and terminal outcome, never raw dependency output or credentials.
+
+## Historical limited review compatibility
+
+For Paid review-bot authors only, the exact historical bounded-preparation-timeout
+notice also identifies an unavailable review environment. Match the complete
+canonical paragraph, not keywords or inferred meaning. The same terminal stop
+applies as for the current marker: no coding retry or clean-review credit.
+Other authors and ordinary review findings retain their existing handling.

@@ -2798,6 +2798,10 @@ module Activities
 
     BODY_ONLY_REVIEW_PROVIDER_KEYS = %w[codex paid_agent].freeze
     PAID_REVIEW_ENVIRONMENT_UNAVAILABLE_MARKER = "<!-- paid-review-environment-unavailable -->".freeze
+    LEGACY_PAID_REVIEW_ENVIRONMENT_NOTICE = (
+      "Limited static review: bounded dependency preparation timed out. " \
+      "No local tests were run. This is not a clean review or merge authorization."
+    ).freeze
 
     # @spec FOCUSED-RUN-012, REVIEW-PR-009
     def check_review_bot_status(reviews, unresolved_threads, project: nil, last_run: nil, client: nil, issue: nil,
@@ -3801,7 +3805,9 @@ module Activities
       return false unless review.is_a?(Hash)
       return false unless RunnerSupport.runner_bot_username_for?("paid_agent", review[:user_login])
 
-      review[:body].to_s.include?(PAID_REVIEW_ENVIRONMENT_UNAVAILABLE_MARKER)
+      body = review[:body].to_s
+      body.include?(PAID_REVIEW_ENVIRONMENT_UNAVAILABLE_MARKER) ||
+        body.lines.any? { |line| line.strip == LEGACY_PAID_REVIEW_ENVIRONMENT_NOTICE }
     end
 
     def paid_agent_review_clean?(body)
