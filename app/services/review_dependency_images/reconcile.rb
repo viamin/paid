@@ -47,10 +47,10 @@ module ReviewDependencyImages
       raise ArgumentError, "Immutable artifact digest required" unless image_id.is_a?(String) && image_id.match?(/\Asha256:[0-9a-f]{64}\z/)
       return build if build.status == "succeeded" && build.receipt.dig("artifact_recovery", "image_id") == image_id
 
-      verify_attempt!(build)
+      response_failed_at = verify_attempt!(build)
       ensure_container_absent!(backend, build.container_id)
       image = backend.get_image(image_id)
-      created_at = verified_artifact_time(build, image, image_id)
+      created_at = verified_artifact_time(build, image, image_id, response_failed_at)
       original = build.receipt.deep_dup
       recovery = { "original_status" => build.status, "original_receipt" => original,
         "original_completed_at" => build.completed_at.utc.iso8601(6), "actor_id" => user.id,
@@ -74,7 +74,11 @@ module ReviewDependencyImages
       unless receipt["failure"] == "preparation_failed" && receipt["error_class"] == "Docker::Error::TimeoutError"
         raise ArgumentError, "Original Docker commit timeout required"
       end
+      response_failed_at = response_failure_time(receipt)
       raise ArgumentError, "Original execution limits differ" unless receipt["limits"] == ReviewDependencyBuild::LIMITS
+      unless response_failed_at >= build.started_at && response_failed_at <= build.started_at + receipt.fetch("limits").fetch("timeout_seconds")
+        raise ArgumentError, "Original commit response failure time is outside the attempt"
+      end
       phases = receipt["phases"]
       unless phases.is_a?(Array) && phases.all? { |phase| phase.is_a?(Hash) && phase["exit_code"] == 0 && phase["output_complete"] == true } &&
           phases.map { |phase| phase["phase"] } == %w[native_tools network_isolation dependencies]
@@ -85,8 +89,16 @@ module ReviewDependencyImages
           [ build.project_id, build.project.full_name, build.base_image ] && receipt["ownership_token"].to_s.match?(/\A[0-9a-f]{32}\z/)
         raise ArgumentError, "Original artifact provenance differs"
       end
+      response_failed_at
     end
     private_class_method :verify_attempt!
+
+    def self.response_failure_time(receipt)
+      Time.iso8601(receipt.fetch("response_failed_at"))
+    rescue KeyError, ArgumentError, TypeError
+      raise ArgumentError, "Original commit response failure time required"
+    end
+    private_class_method :response_failure_time
 
     def self.ensure_container_absent!(backend, container_id)
       backend.get_container(container_id, deadline: 5)
@@ -96,7 +108,7 @@ module ReviewDependencyImages
     end
     private_class_method :ensure_container_absent!
 
-    def self.verified_artifact_time(build, image, image_id)
+    def self.verified_artifact_time(build, image, image_id, response_failed_at)
       info = image.info
       expected_labels = { "dev.paid.review-dependency-build" => build.id.to_s,
         "dev.paid.review-dependency-owner" => build.receipt.fetch("ownership_token") }
@@ -107,7 +119,7 @@ module ReviewDependencyImages
         raise ArgumentError, "Artifact identity or ownership differs"
       end
       created_at = Time.iso8601(info["Created"].to_s)
-      unless created_at > build.completed_at && created_at >= build.started_at &&
+      unless created_at > response_failed_at && created_at >= build.started_at &&
           created_at <= build.started_at + build.receipt.fetch("limits").fetch("timeout_seconds") && created_at <= Time.current
         raise ArgumentError, "Artifact creation is outside the original attempt"
       end

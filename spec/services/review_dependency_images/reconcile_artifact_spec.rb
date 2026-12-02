@@ -12,7 +12,7 @@ RSpec.describe ReviewDependencyImages::Reconcile do
         "limits" => ReviewDependencyBuild::LIMITS, "ownership_token" => "e" * 32,
         "cleanup_verified" => true, "attempt_consumed" => true,
         "failure" => "preparation_failed", "error_class" => "Docker::Error::TimeoutError",
-        "error_message" => "read timeout reached",
+        "error_message" => "read timeout reached", "response_failed_at" => (started_at + 30.seconds).utc.iso8601(6),
         "phases" => %w[native_tools network_isolation dependencies].map do |phase|
           { "phase" => phase, "exit_code" => 0, "output_complete" => true }
         end
@@ -60,6 +60,15 @@ RSpec.describe ReviewDependencyImages::Reconcile do
   end
 
   # @spec CONTAINER-RUNTIME-076
+  it "recovers an image completed after the response failure but before cleanup" do
+    info["Created"] = (record.started_at + 40.seconds).utc.iso8601(9)
+
+    recover
+
+    expect(record.reload.status).to eq("succeeded")
+  end
+
+  # @spec CONTAINER-RUNTIME-076
   it "keeps a repeat confirmation idempotent" do
     recover
     receipt = record.reload.receipt.deep_dup
@@ -101,7 +110,7 @@ RSpec.describe ReviewDependencyImages::Reconcile do
     "another base" => ->(data, _) { data["Parent"] = "sha256:#{'a' * 64}" },
     "another architecture" => ->(data, _) { data["Architecture"] = "unknown" },
     "a root image" => ->(data, _) { data["Config"]["User"] = "root" },
-    "a pre-failure image" => ->(data, build) { data["Created"] = (build.completed_at - 1.second).utc.iso8601 },
+    "a pre-response-failure image" => ->(data, build) { data["Created"] = (Time.iso8601(build.receipt.fetch("response_failed_at")) - 1.second).utc.iso8601 },
     "a future image" => ->(data, _) { data["Created"] = 1.minute.from_now.utc.iso8601 },
     "an over-budget image" => ->(data, build) { data["Created"] = (build.started_at + ReviewDependencyBuild::TIMEOUT_SECONDS + 1).utc.iso8601 }
   }.each do |description, change|
@@ -145,6 +154,14 @@ RSpec.describe ReviewDependencyImages::Reconcile do
     record.update!(receipt: record.receipt.merge("error_class" => "ArgumentError"))
 
     expect { recover }.to raise_error(ArgumentError, /timeout/i)
+    expect(record.reload.status).to eq("failed")
+  end
+
+  # @spec CONTAINER-RUNTIME-076
+  it "requires the recorded commit response failure time" do
+    record.update!(receipt: record.receipt.except("response_failed_at"))
+
+    expect { recover }.to raise_error(ArgumentError, /response failure time/i)
     expect(record.reload.status).to eq("failed")
   end
 
