@@ -64,6 +64,9 @@ tracked targets in another project and unresolved external targets render as
 qualified `owner/repo#N` references. The renderer compares complete convention
 lines against the live body, so an existing qualified declaration is not
 rewritten into a local same-number dependency.
+Authoritative parsing resolves those declarations through the same issue-target
+repository identity. If multiple Paid projects read that repository, an
+existing tracked edge remains bound to its project across synchronization.
 
 For Auto-Merge, a qualified reference outside the current repository remains a
 blocking declaration unless its exact normalized owner, repository, and number

@@ -174,7 +174,7 @@ module Issues
     def synchronize_dependencies
       local_deps, cross_deps, provenance = resolve_dependencies
 
-      current_deps = issue.issue_dependencies.to_a
+      current_deps = issue.issue_dependencies.includes(depends_on_issue: :project).to_a
       current_local_by_id = current_deps.select(&:local?).index_by(&:depends_on_issue_id)
       current_external_by_key = current_deps.select(&:external?).index_by do |d|
         [ d.depends_on_owner.downcase, d.depends_on_repo.downcase, d.depends_on_number ]
@@ -672,7 +672,7 @@ module Issues
       new_local_deps
     end
 
-    def sync_cross_project_deps(cross_deps, local_deps, current_state, new_local_deps, provenance)
+    def sync_cross_project_deps(cross_deps, local_deps, current_state, new_local_deps, provenance) # @spec DEPENDENCY-DECLARATIONS-012
       current_local_by_id = current_state[:local_by_id]
       current_external_by_key = current_state[:external_by_key]
       resolved_ids = Set.new
@@ -683,7 +683,8 @@ module Issues
       adj = adjacency || IssueDependency.account_adjacency(account)
 
       cross_refs = cross_deps.keys
-      project_lookup = build_project_lookup(account, cross_refs)
+      preferred_projects = current_local_by_id.values.filter_map { |dependency| dependency.depends_on_issue&.project }
+      project_lookup = build_project_lookup(account, cross_refs, preferred_projects)
       issues_by_project = build_issue_lookup(project_lookup, cross_refs)
 
       cross_refs.each do |owner, repo, number|
@@ -837,26 +838,36 @@ module Issues
       match_data[1] if match_data
     end
 
-    # Batch-loads projects for all unique owner/repo pairs in cross_refs
-    def build_project_lookup(account, cross_refs)
-      lookup = {}
-      self_key = [ issue.project.owner.downcase, issue.project.repo.downcase ]
-      lookup[self_key] = issue.project
-
-      other_pairs = cross_refs
+    # Batch-loads projects for all unique issue-repository pairs in cross_refs.
+    def build_project_lookup(account, cross_refs, preferred_projects)
+      pairs = cross_refs
         .map { |owner, repo, _| [ owner.downcase, repo.downcase ] }
         .uniq
-        .reject { |pair| pair == self_key }
 
-      if other_pairs.any?
-        conditions = other_pairs.map { "(LOWER(owner) = ? AND LOWER(repo) = ?)" }.join(" OR ")
-        values = other_pairs.flatten
-        account.projects.where(conditions, *values).each do |project|
-          lookup[[ project.owner.downcase, project.repo.downcase ]] = project
-        end
+      projects = projects_for_issue_repositories(account, pairs)
+      lookup = projects.sort_by { |project| project.upstream_pr_target? ? 0 : 1 }.index_by do |project|
+        issue_repository_key(project)
       end
+      # Preserve an existing tracked edge when multiple Paid projects read the
+      # same issue repository; the declaration cannot distinguish those rows.
+      preferred_projects.each { |project| lookup[issue_repository_key(project)] = project }
+      lookup[issue_repository_key(issue.project)] = issue.project
 
       lookup
+    end
+
+    def projects_for_issue_repositories(account, pairs)
+      return [] if pairs.empty?
+
+      conditions = pairs.map do
+        "(LOWER(owner) = ? AND LOWER(repo) = ?) OR LOWER(upstream_full_name) = ?"
+      end.join(" OR ")
+      values = pairs.flat_map { |owner, repo| [ owner, repo, "#{owner}/#{repo}" ] }
+      account.projects.where(conditions, *values)
+    end
+
+    def issue_repository_key(project)
+      project.issue_target_repository.downcase.split("/", 2)
     end
 
     # Batch-loads issues for all resolved projects and referenced numbers

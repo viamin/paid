@@ -614,13 +614,20 @@ RSpec.describe PartialCloseouts::Reconcile do
     upstream_project = create(:project, :upstream_pr_target, account: project.account,
       owner: "contributor", repo: "paid-fork", upstream_full_name: "viamin/paid")
     tracked = create(:issue, project: upstream_project, github_number: 3, github_state: "open")
+    direct_project = create(:project, account: project.account, owner: "viamin", repo: "paid")
+    create(:issue, project: direct_project, github_number: 3, github_state: "open")
     create(:issue_dependency, issue: parent, depends_on_issue: tracked)
 
     described_class.call(agent_run: run, assessment: gaps([]))
 
-    local_references, qualified_references = Issues::ParseDependencies.extract(body: updated_body.sole)
+    parent.update!(body: updated_body.sole)
+    Issues::ParseDependencies.call(issue: parent)
+
+    local_references, qualified_references = Issues::ParseDependencies.extract(body: parent.body)
     expect(local_references).to be_empty
     expect(qualified_references).to eq([ "viamin", "paid", 3 ] => false)
+    expect(parent.reload.dependencies).to contain_exactly(tracked)
+    expect(parent.issue_dependencies.where(depends_on_issue_id: nil)).to be_empty
   end
 
   # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
