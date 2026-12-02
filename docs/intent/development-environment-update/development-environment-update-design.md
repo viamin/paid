@@ -13,6 +13,12 @@ instead of continuing an update from an unknown working-tree state, and it must
 only claim a restart-worthy change was adopted once the long-lived worker
 processes provably run the updated code.
 
+Merge-triggered updates first respect the known-good recovery executor pin
+(`PAID_EXECUTOR_REVISION`). A pinned process reports a skipped update before
+reading GitHub changes or launching `bin/dev-update`. This leaves explicit
+operator adoption and recovery available without making automatic updates
+responsible for choosing a new known-good revision (MAIN-CI-010).
+
 ## Auto-Stash Safety
 
 Before pulling, the updater may temporarily stash a dirty working tree. The
@@ -214,3 +220,43 @@ once per invocation. A migration failure stops the update before restart and
 is reported as a migration failure. Setup and orphan database pruning remain
 part of the stopped restart path. Successful migration does not imply worker
 adoption: failed admission still reports the update as deferred.
+
+## Rolling Worker Updates
+
+Manual and automatic updates enter `bin/dev-update`. Before pulling into a
+worker's source checkout, the updater attempts a compatible rolling handoff.
+The generation manager owns private, persistent state under
+`tmp/dev-worker-generations`, detached immutable Git worktrees and separate
+Overmind supervisors. It reuses `TEMPORAL-ORCHESTRATION-028` for admission,
+shared capacity, exact process retirement and rollback. The application update
+activity continues to invoke the same standalone updater.
+
+Compatibility is conservative and cumulative: compare each loaded worker
+revision and the control-plane checkout with the fetched target. Only activity,
+service, model, job, presentation, documentation and test changes can roll
+automatically. Workflow commands, configuration, schemas, dependencies,
+worker infrastructure and unknown paths require drained maintenance. A dirty
+initial source, legacy worker or supervisor that cannot isolate retirement retains the existing drained bootstrap path.
+After a managed generation exists, validation failures cannot fall through to
+an unrelated whole-supervisor restart.
+
+A replacement boots in standby with the operating database names and shared
+slot pool, isolated readiness, inherited operating configuration and available
+bootstrap memory and database connection headroom. Dependencies are checked, never installed or migrated by the
+rolling path. Source and service identities are verified before admission.
+Pending handoffs return a distinct status and retain both generations; the new
+workers accept tasks while the old admitted tasks finish. Repeated invocations
+resume the pinned handoff before fetching another target. The primary checkout
+and other services update only after the old cohort is retired, preserving
+old source files throughout execution. Web and GoodJob restart independently;
+the updater never stops their supervisor to perform a rolling handoff.
+
+`--drained` requests exclusive maintenance. Managed workers use the existing
+SDK drain protocol and instance-bound retirement before the ordinary full
+update can run. Durable stop intent prevents repeated termination signals;
+unknown process visibility and incomplete maintenance require recovery. A
+verified stopped receipt is required to bypass the ordinary primary-cohort
+drain, and remains pending until target readiness is verified. Migrations
+retain the migration-before-post-pull-admission contract. `--rollback` resumes
+the current handoff in reverse before retirement; retirement requires a new
+forward update instead. Checkouts and journals are retained for diagnosis.

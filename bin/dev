@@ -14,6 +14,14 @@ if [[ "$OVERMIND_SOCKET" != /* ]]; then
   export OVERMIND_SOCKET="${APP_ROOT}/${OVERMIND_SOCKET}"
 fi
 
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+if [ -e "$APP_ROOT/tmp/dev-worker-generations/current.json" ] || [ -L "$APP_ROOT/tmp/dev-worker-generations/current.json" ]; then
+  if [ "${PAID_MANAGED_WORKERS_STOPPED:-0}" != 1 ] || ! python3 "$APP_ROOT/bin/lib/dev_worker_generations.py" --workspace "$APP_ROOT" --mode verify-stopped; then
+    echo "Managed worker generations are active. Use bin/dev-update to update or recover them." >&2
+    exit 1
+  fi
+fi
+
 if ! command -v overmind &> /dev/null
 then
   echo "Installing overmind..."
@@ -208,7 +216,7 @@ DEV_SUPERVISOR_MONITOR_PID=$!
 dev_supervisor_log_line "$(dev_supervisor_overmind_log)" \
   "started overmind monitor pid=${DEV_SUPERVISOR_MONITOR_PID}"
 
-if dev_supervisor_run_overmind overmind start --timeout "$job_supervisor_timeout" --can-die "jobs${OVERMIND_CAN_DIE:+,$OVERMIND_CAN_DIE}" -f Procfile.dev -F "$(dev_supervisor_tmux_config)" "$@" \
+if dev_supervisor_run_overmind overmind start --timeout "$job_supervisor_timeout" --can-die "jobs,worker_poll,worker_agent${OVERMIND_CAN_DIE:+,$OVERMIND_CAN_DIE}" -f Procfile.dev -F "$(dev_supervisor_tmux_config)" "$@" \
   > >(tee -a "$(dev_supervisor_overmind_log)") \
   2> >(tee -a "$(dev_supervisor_overmind_log)" >&2); then
   :
