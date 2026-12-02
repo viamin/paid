@@ -637,7 +637,7 @@ module Containers
       cmd_array = close_stdin_for_codex_exec(command)
       cmd_array = cmd_array.is_a?(Array) ? cmd_array : [ "sh", "-c", cmd_array ]
       exec_options = { wait: timeout, Env: exec_environment(env) }
-      input_sizes = execution_input_sizes(cmd_array, exec_options[:Env])
+      input_sizes = execution_input_sizes(cmd_array, env)
       log_system("container.execute.input_sizes", **input_sizes)
       cleanup_steps = apply_execution_preparation(preparation, env: env)
 
@@ -1005,9 +1005,9 @@ module Containers
     end
 
     # @spec CONTAINER-RUNTIME-077
-    def execution_input_sizes(command, exec_env)
+    def execution_input_sizes(command, exec_env_overrides)
       argument_sizes = command.map { |part| part.to_s.bytesize }
-      environment_sizes = Array(exec_env).map { |entry| entry.to_s.bytesize }
+      environment_sizes = exec_env_overrides.map { |key, value| "#{key}=#{value}".bytesize }
       { argv_count: argument_sizes.size, argv_bytes: argument_sizes.sum + argument_sizes.size,
         max_argument_bytes: argument_sizes.max || 0,
         exec_env_count: environment_sizes.size, exec_env_bytes: environment_sizes.sum + environment_sizes.size,
