@@ -15,7 +15,8 @@
   project ID and repository after normal tenant authorization and project-policy
   checks.
 
-  *Tests:* `spec/services/chat_sessions/build_system_prompt_spec.rb`,
+  *Tests:* `spec/system/chat_issue_destination_confirmation_spec.rb`,
+  `spec/services/chat_sessions/build_system_prompt_spec.rb`,
   `spec/views/chat_messages/tool_call_partial_spec.rb`,
   `spec/services/chat_sessions/resolve_tool_call_call_chat_issue_destination_confirmation_spec.rb`.
   *Code:* `ChatSessions::BuildSystemPrompt::DEFAULT_BASE_IDENTITY`,
