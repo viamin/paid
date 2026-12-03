@@ -392,3 +392,8 @@ failed preflight, stale readiness, and workers lacking this protocol defer
 adoption. Legacy workers require a separately safe bootstrap; the updater does
 not signal an active legacy worker to install the protocol. Web adoption remains
 separate, and no receipt attests the dirty primary checkout as deployed.
+
+A pending GoodJob adoption does not fence an already serving local Temporal
+generation or prevent another compatible pinned Temporal update. The updater
+continues to report pending GoodJob adoption separately. Mutable primary source
+updates still wait for GoodJob to leave that source.

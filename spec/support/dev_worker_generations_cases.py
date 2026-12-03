@@ -120,14 +120,14 @@ class GenerationCases(unittest.TestCase):
 
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-016
-    def test_snapshot_remains_adopted_while_goodjob_is_draining(self):
+    def test_snapshot_temporal_workers_stay_active_while_goodjob_is_pending(self):
         state = {'phase': 'handoff', 'target': 'a' * 40, 'local_snapshot': True}
         self.manager.adopt_jobs.return_value = False
         with patch.object(self.manager, 'handoff', return_value='complete'), \
                 patch.object(self.manager, 'update_primary') as update:
             self.assertEqual(self.manager.resume(state), 2)
             update.assert_not_called()
-        self.assertEqual(json.loads(self.manager.state_path.read_text())['phase'], 'adopted')
+        self.assertEqual(json.loads(self.manager.state_path.read_text())['phase'], 'active')
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
     def test_snapshot_ownership_never_reopens_primary_fences_via_ordinary_maintenance(self):
@@ -788,7 +788,11 @@ class GoodJobAdoptionCases(unittest.TestCase):
 
     def stop_worker(self):
         self.worker.terminate()
-        self.worker.wait(timeout=5)
+        try:
+            self.worker.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.worker.kill()
+            self.worker.wait(timeout=5)
 
     def write_marker(self):
         self.marker.write_text(json.dumps(self.payload))
