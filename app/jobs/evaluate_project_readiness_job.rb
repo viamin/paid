@@ -15,7 +15,7 @@ class EvaluateProjectReadinessJob < ApplicationJob
 
     worktree_service.with_temporary_checkout(worktree_service.current_commit_sha) do |repo_path|
       project.update!(repo_profile: Projects::DetectRepoProfile.call(project:, repo_path:))
-      Projects::Readiness::Record.call(project:, repo_path:)
+      Projects::Readiness::Record.call(project: project.reload, repo_path:)
     end
   end
 end

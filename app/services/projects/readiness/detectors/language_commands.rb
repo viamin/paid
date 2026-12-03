@@ -25,7 +25,7 @@ module Projects
         end
 
         def ecosystem
-          @ecosystem ||= Prompts::LanguageCommands.detected_language(project)
+          @ecosystem ||= Prompts::LanguageCommands.test_languages(project).first
         end
 
         def test_directory_candidates
