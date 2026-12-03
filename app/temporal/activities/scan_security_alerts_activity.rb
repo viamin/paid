@@ -147,6 +147,9 @@ module Activities
         dependabot_fetch_error_at: nil
       )
       resolve_dependabot_ingestion_notification(project)
+    rescue SecurityAlerts::DependabotAlertsDisabledError => e
+      project.update_columns(dependabot_permission_error_at: Time.current)
+      publish_dependabot_ingestion_failure(project, e.message, "disabled_repository_configuration")
     rescue SecurityAlerts::DependabotPermissionsError => e
       # Dependabot permission failures have their own one-hour backoff and
       # visible coverage failure. Keeping them local lets the independent
@@ -308,6 +311,11 @@ module Activities
     rescue GithubClient::ApiError => e
       raise unless e.status == 403
 
+      if e.message.downcase.include?("dependabot alerts are disabled for this repository")
+        raise SecurityAlerts::DependabotAlertsDisabledError,
+          "Dependabot alerts are disabled for #{project.full_name}. Enable them in GitHub repository settings."
+      end
+
       raise SecurityAlerts::DependabotPermissionsError,
         "GitHub token lacks permission to read Dependabot alerts for #{project.full_name}."
     rescue GithubClient::NotFoundError => e
@@ -329,12 +337,18 @@ module Activities
     end
 
     def publish_dependabot_ingestion_failure(project, message, reason)
+      disabled = reason == "disabled_repository_configuration"
       Notifications::Publish.call(
         account: project.account, source: "dependabot_alert_coverage_ingestion", subject: project,
         severity: :error, blocking: true, nav_section: "projects",
-        title: "Dependabot alert coverage is unavailable", description: message,
-        metadata: { project_id: project.id, reason: reason }
+        title: disabled ? "Dependabot alerts are disabled for this repository" : "Dependabot alert access is unavailable",
+        description: disabled ? "Enable alerts and the dependency graph in GitHub for #{project.full_name}. Automatic security update pull requests remain a separate choice. Open #{github_security_settings_url(project)}." : "#{message} Review Administration: write and Dependabot alert access at #{github_security_settings_url(project)}.",
+        metadata: { project_id: project.id, reason: reason, github_settings_url: github_security_settings_url(project) }
       )
+    end
+
+    def github_security_settings_url(project)
+      "https://github.com/#{project.full_name}/settings/security_analysis"
     end
 
     # A recovered scan (or disabling Dependabot scanning) ends the ingestion
