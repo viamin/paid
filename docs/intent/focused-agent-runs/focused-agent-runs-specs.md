@@ -228,3 +228,21 @@
   *Tests:* `spec/services/review_threads/followup_assessment_spec.rb`,
   `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **FOCUSED-RUN-015** — When a follow-up assessment encounters an
+  unsuccessful response without a permanent failure signal or a transient
+  harness failure, Paid SHALL allow at most two text requests sharing the
+  existing120-second budget. Each request SHALL receive only the remaining
+  allowance. Paid SHALL
+  persist bounded request categories, exit codes and allowlisted attempt traces,
+  including failures preceding success, without raw error or provider content.
+  Typed authentication, configuration, rate-limit, billing and quota failures,
+  explicit nonretryability, cancellation, invalid and inconclusive outcomes
+  SHALL NOT retry. Unknown unsuccessful responses SHALL retain their unknown
+  classification. Cancellation SHALL propagate.
+  Exhausted recovery SHALL retain the head/thread-bound technical stop;
+  recovery SHALL NOT repeat coding, renew historical allowances or change
+  workflow commands. Resolution SHALL retain its current-head evidence checks.
+  *Code:* `AssessFollowupReviewThreadsActivity`, `ReviewThreads::FollowupAssessment`.
+  *Tests:* `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
+  `spec/services/review_threads/followup_assessment_spec.rb`.

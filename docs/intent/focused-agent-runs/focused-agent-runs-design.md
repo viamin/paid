@@ -250,3 +250,21 @@ coding rounds and does not create a human-only hold or merge authorization.
 Independent CI, conflict, conversation and review-request work remains eligible.
 Resolution still checks current head and thread versions before GitHub writes.
 Activity and scanner behavior changes without changing workflow command order.
+
+### Bounded assessment recovery
+
+One assessment activity may make at most two text requests sharing the existing
+120-second request budget including cleanup. Each request receives only the
+remaining time; the first request retains its existing allowance.
+Only unsuccessful responses without a permanent failure signal and transient
+harness failures may retry. Typed authentication, configuration, rate-limit,
+billing and quota signals do not retry; unknown unsuccessful responses remain
+explicitly unknown and receive at most one retry. Cancellation propagates. Invalid or
+inconclusive semantic results do not retry and cannot authorize resolution.
+
+Persist each request's bounded category, exit code and allowlisted routing
+trace with the head/thread-bound assessment. Exclude raw errors, prompts,
+responses, credentials and unknown trace fields. A successful retry retains the
+prior failure evidence. Recovery uses the existing LLM policy and activity;
+it creates no coding run, changes no workflow commands and does not renew a
+historical run's budget. Exhaustion retains the existing technical stop.

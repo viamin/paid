@@ -10,6 +10,7 @@ module Activities
     include Llm::OutputNormalizer
 
     TIMEOUT = 120
+    PERMANENT_FAILURES = %w[authentication_unavailable configuration_error rate_limited billing_unavailable quota_exhausted].freeze
     DISPOSITIONS = %w[repaired invalid outdated already_fixed].freeze
     TRUNCATION_MARKER = "[TRUNCATED TO EVIDENCE BUDGET]"
     COMMENT_BYTES = 2_000
@@ -21,6 +22,7 @@ module Activities
     MAX_PROMPT_BYTES = 55_000
 
     def execute(input)
+      requests = []
       agent_run = AgentRun.find(input[:agent_run_id])
       head_sha = nil
       threads = []
@@ -50,37 +52,93 @@ module Activities
       assessment_prompt = prompt(head_sha, prompt_threads, diff_evidence)
       return unavailable("prompt_budget_exceeded", agent_run, head_sha, threads) if assessment_prompt.bytesize > MAX_PROMPT_BYTES
 
-      record_assessment(agent_run, "pending", "model_request", head_sha, threads)
-      response = Llm::Request.call(prompt: assessment_prompt, agent_run: agent_run, timeout: TIMEOUT)
-      return unavailable("provider_unsuccessful", agent_run, head_sha, threads) unless response.success?
+      record_assessment(agent_run, "pending", "model_request", head_sha, threads, requests: requests)
+      response, failure = request_assessment(assessment_prompt, agent_run, head_sha, threads, requests: requests)
+      return unavailable(failure, agent_run, head_sha, threads, requests: requests) unless response
 
       thread_versions = threads.to_h { |thread| [ thread[:id].to_s, ReviewThreads::ContentDigest.call(thread) ] }
       assessment = parse(response.output, head_sha, thread_versions)
       if assessment
-        record_assessment(agent_run, "authorized", "supported_resolution", head_sha, threads)
+        record_assessment(agent_run, "authorized", "supported_resolution", head_sha, threads, requests: requests)
         assessment
       else
         payload = JSON.parse(strip_markdown_fence(response.output.to_s))
         inconclusive = payload.is_a?(Hash) && payload.keys.sort == %w[authorized head_sha resolutions] &&
           payload["authorized"] == true && payload["head_sha"] == head_sha && payload["resolutions"] == []
         status, reason = inconclusive ? %w[inconclusive no_supported_resolution] : %w[unavailable invalid_assessment]
-        record_assessment(agent_run, status, reason, head_sha, threads)
+        record_assessment(agent_run, status, reason, head_sha, threads, requests: requests)
         unavailable_result
       end
+    rescue AgentHarness::CancelledError
+      raise
     rescue AgentHarness::Error, GithubClient::Error, JSON::ParserError => error
       logger.warn(message: "agent_execution.review_thread_assessment_failed", agent_run_id: input[:agent_run_id], error_class: error.class.name)
       reason = case error
       when JSON::ParserError then "invalid_json"
-      when AgentHarness::TimeoutError then "verification_timeout"
-      when AgentHarness::AuthenticationError then "authentication_unavailable"
-      when AgentHarness::ConfigurationError then "configuration_error"
       when GithubClient::Error then "github_unavailable"
-      else "verification_error"
+      else assessment_error_reason(error)
       end
-      unavailable(reason, agent_run, head_sha, threads)
+      unavailable(reason, agent_run, head_sha, threads, requests: requests)
     end
 
     private
+
+    # @spec FOCUSED-RUN-015
+    def request_assessment(prompt, run, head_sha, threads, requests:)
+      deadline = assessment_now + TIMEOUT
+      failure = nil
+      ReviewThreads::FollowupAssessment::MAX_REQUESTS.times do |index|
+        record_assessment(run, "pending", "assessment_retry", head_sha, threads, requests: requests) if index.positive?
+        remaining = (deadline - assessment_now).floor
+        if remaining <= 0
+          return [ nil, "verification_timeout" ]
+        end
+        begin
+          response = Llm::Request.call(prompt: prompt, agent_run: run, timeout: remaining)
+          metadata = response.metadata.to_h.symbolize_keys
+          category = response.success? ? "success" : response_failure_reason(metadata)
+          requests << request_diagnostic(response, category, exit_code: response.exit_code, retryable: metadata[:retryable])
+          return [ response, nil ] if response.success?
+
+          failure = category
+          return [ nil, failure ] if PERMANENT_FAILURES.include?(category) || metadata[:retryable] == false
+        rescue AgentHarness::CancelledError
+          raise
+        rescue AgentHarness::Error => error
+          failure = assessment_error_reason(error)
+          requests << request_diagnostic(error, failure)
+          raise if PERMANENT_FAILURES.include?(failure)
+        end
+      end
+      [ nil, failure ]
+    end
+
+    def assessment_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    def request_diagnostic(subject, category, exit_code: nil, retryable: nil)
+      { category: category, exit_code: exit_code, retryable: retryable, trace: Llm::Request.attempt_trace_for(subject) }
+    end
+
+    def assessment_error_reason(error)
+      case error
+      when AgentHarness::TimeoutError then "verification_timeout"
+      when AgentHarness::AuthenticationError then "authentication_unavailable"
+      when AgentHarness::ConfigurationError, AgentHarness::AuthMismatchError then "configuration_error"
+      when AgentHarness::RateLimitError then "rate_limited"
+      else "verification_error"
+      end
+    end
+
+    def response_failure_reason(metadata)
+      case (metadata[:error_category] || metadata[:category]).to_s
+      when "auth_expired", "authentication", "authentication_unavailable" then "authentication_unavailable"
+      when "configuration", "configuration_error" then "configuration_error"
+      when "rate_limited" then "rate_limited"
+      when "billing", "billing_unavailable", "credit_exhausted" then "billing_unavailable"
+      when "quota_exhausted" then "quota_exhausted"
+      else "provider_unsuccessful"
+      end
+    end
 
     # Re-applies the prompt-assembly trust boundary on the freshly fetched
     # thread comments. A captured thread ID does not make every current reply
@@ -232,17 +290,17 @@ module Activities
       [ thread_id, rationale.strip ]
     end
 
-    def record_assessment(run, status, reason, head_sha, threads)
+    def record_assessment(run, status, reason, head_sha, threads, requests: nil)
       versions = ReviewThreads::FollowupAssessment.versions_for(threads, project: run.project)
       previous = run.external_metadata[ReviewThreads::FollowupAssessment::KEY].to_h
       versions = previous.fetch("thread_versions", {}) if versions.empty?
       head_sha ||= previous["head_sha"]
       ReviewThreads::FollowupAssessment.record!(run, status: status, reason: reason,
-        head_sha: head_sha, thread_versions: versions)
+        head_sha: head_sha, thread_versions: versions, requests: requests)
     end
 
-    def unavailable(reason, run, head_sha, threads)
-      record_assessment(run, "unavailable", reason, head_sha, threads)
+    def unavailable(reason, run, head_sha, threads, requests: nil)
+      record_assessment(run, "unavailable", reason, head_sha, threads, requests: requests)
       unavailable_result
     end
 
