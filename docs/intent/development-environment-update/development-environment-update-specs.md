@@ -2,6 +2,38 @@
 
 > Testable claims for safe automatic development-checkout updates.
 
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-015** — When an operator prepares an
+  accepted-executor transition, Paid SHALL bind a separate clean worktree in
+  the same repository, its exact accepted revision, fresh successful main-push
+  CI and system verification, private target readiness paths and existing
+  operating configuration. It SHALL preserve the editing checkout, index,
+  untracked work and private snapshots. Missing evidence, unsafe paths,
+  configuration conflicts and source drift SHALL defer before worker signals.
+  *Code:* `bin/lib/dev_executor_handoff.py`.
+  *Tests:* `spec/lib/paid/dev_executor_handoff_spec.rb`,
+  `spec/support/dev_executor_handoff_cases.py`.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-016** — While an accepted-executor
+  transition owns maintenance, ordinary generation updates SHALL defer. Paid
+  SHALL reuse the unchanged 120-second exclusive SDK drain, record exact stop
+  intent, revalidate the bound source after acknowledgement, retain target
+  launch fences and refuse a launch plan while original services remain live.
+  Recovery SHALL retain the target and SHALL NOT repeat uncertain signals.
+  *Code:* `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
+  *Tests:* `spec/support/dev_executor_handoff_cases.py`,
+  `spec/support/dev_worker_generations_cases.py`.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-017** — Paid SHALL complete an executor
+  transition only after verifying exact new worker boots, clean target source,
+  matching executor assertions, unchanged services/profiles/shared capacity,
+  loaded GoodJob identity, target-owned web health and a detached healthy
+  supervisor. It SHALL release only its target fences and retain old retirement
+  evidence. Failed or changed boots SHALL remain incomplete. Recovery from a
+  partial release SHALL accept only the recorded target instances. Ordinary
+  updates from the retired editing workspace SHALL remain deferred.
+  *Code:* `bin/dev`, `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
+  *Tests:* `spec/support/dev_executor_handoff_cases.py`.
+
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-001** — When `git stash push
   --include-untracked` fails while `bin/dev-update` handles a dirty working
   tree, the updater SHALL record exactly one `git-stash` failure and stop

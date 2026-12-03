@@ -316,3 +316,106 @@ notes. Keep them in the primary checkout and declare their exclusion in the
 snapshot receipt. Continue binding the original primary fingerprint, including
 those notes, so concurrent edits remain detectable. Tracked documentation and
 other untracked source retain normal capture and hooks.
+
+## Accepted executor workspaces
+
+An explicit executor transition may replace a local snapshot cohort with a
+separate, clean checkout of an accepted main revision. The editing checkout,
+its index, tracked edits, untracked source, working notes and private snapshots
+remain intact. Web, GoodJob and both Temporal roles must ultimately run from
+the accepted checkout; moving only the Temporal workers does not establish an
+accepted control plane.
+
+The operator supplies the target worktree, exact revision, private readiness
+directory and retained full-green verification evidence. Before admission,
+validate that the worktree belongs to the same repository, is distinct from the
+editing checkout, has clean committed source and has the requested revision.
+Verify frozen dependencies, database and queued-work compatibility, operating
+service identity, shared slot budgets and the required ignored configuration.
+Workflow bodies and the patch-guard registry must match the old cohort; this
+coordinator defers replay-sensitive source changes for separate qualification.
+Preserve existing signing material through the supported configuration path;
+do not generate replacement credentials during adoption. The executor revision
+assertion must match the target actually started. Main-CI recovery configuration
+remains a separate action after verified adoption.
+
+The generation manager records this target before closing admission. A pending
+transition owns the update journal: ordinary snapshot, update and recovery paths
+must defer rather than select another target or restart the editing checkout.
+Use the existing unchanged 120-second exclusive SDK protocol for the complete
+old cohort. Revalidate target source after acknowledgement and before recording
+stop intent. Busy, changing or unknown observations defer before signals.
+
+After exact old worker absence, the operator stops the remaining old supervisor
+services through their normal interface and starts the accepted checkout through
+the supported detached bootstrap. The new target uses its own private launch
+and readiness paths; retired editing-checkout fences remain closed. Target
+admission stays closed until the complete intended target cohort is verified.
+The operation preserves service, queue, profile, database and shared-pool
+identities and never changes task attempts, deadlines or resource allowances.
+Normal finite producer pauses require independently warmed restoration and an
+unchanged absolute expiry.
+
+Completion requires fresh target PID/start-time identities, clean target source,
+matching executor assertions, expected service and capacity identities, a durable
+healthy supervisor, web health and loaded GoodJob identity. Only then archive
+the old managed ownership with its retirement evidence and identify the accepted
+checkout as the operating workspace. Retain an explicit retirement marker in the
+editing checkout's generation file so older bootstrap and update scripts also
+refuse to revive it. A partial target or failed boot remains
+incomplete, retaining the exact target and persistent fences. Recovery verifies
+existing launch and stop intent before proceeding; it neither repeats uncertain
+signals nor silently restores a preview runtime.
+
+The operator retains the source, environment, phase outcomes and remaining
+limitations. Fixture verification covers target/source drift, busy deferral,
+controller loss, boot failure, exact target completion and preview preservation.
+Live acceptance must separately verify the actual all-role transition; fixtures
+alone do not establish operating adoption.
+
+### Operator sequence
+
+Run the reviewed `bin/lib/dev_executor_handoff.py` coordinator with `--workspace`
+pointing at the editing checkout. Its own source may come from a separate
+reviewed checkout; do not copy it over editing work. Use the operating environment
+and explicitly retain `PAID_DEVELOPMENT_DATABASE` and
+`PAID_DEVELOPMENT_CABLE_DATABASE`. The target must have matching frozen Ruby and
+JavaScript dependencies already available. Preparation does not install them.
+
+1. Preserve the editing checkout's HEAD, index, working changes and notes with a
+   manifest and backup. Select a clean accepted-main worktree. Retain a JSON
+   evidence file with `source_sha` and `verified_runs`, each containing `id`,
+   `path` and `run_attempt`. The coordinator independently checks the current
+   GitHub run attempts, required successful jobs and policy freshness bound.
+2. Invoke `--mode prepare --target-workspace TARGET --revision SHA --readiness
+   TARGET/tmp/executor-ready --verification EVIDENCE`. This binds operating
+   configuration and reserves all four target SDK launch paths. A failed
+   preparation is not permission to start workers.
+3. Acquire the normal finite producer pauses with independent warmed restoration,
+   including other projects sharing these workers. Preserve existing active
+   work. Once AgentRuns and executing GoodJobs are idle, invoke `--mode drain`.
+   This uses the existing 120-second protocol. A busy or failed attempt requires
+   inspection of its recorded phase; never widen the timeout or force signals.
+4. After exact old SDK absence, stop the remaining old supervisor through its
+   normal graceful interface. Prove every recorded original process absent.
+   Invoke `--mode launch-plan`; it refuses live originals and returns the exact
+   detached bootstrap argv, working directory, safe environment additions and
+   inherited variables to unset. Retain fresh resource admission for this cold
+   start and preserve normal scheduling priority and CPU affinity.
+5. Execute that plan once through the normal supported `bin/dev --detach`
+   interface. A successful launcher exit alone is insufficient. Invoke `--mode
+   finish` only after the target is ready; this verifies actual boots and source,
+   loaded job identity, kernel ownership of the supervisor control socket,
+   target-owned web health and unchanged service and capacity identities before
+   releasing its target SDK requests. Restore owned producer pauses immediately
+   after verified completion, or through their independent expiry restoration.
+
+All commands after preparation use only `--workspace` and `--mode`; supplying a
+different target is rejected. `--mode recover` inspects the same recorded target
+and never launches another bootstrap. For an uncertain bootstrap outcome, inspect
+the existing target processes before taking any further action. A stopped target
+may receive the same launch plan only after proving no previous launch remains.
+Before stop intent, `--mode abort` requires unchanged original workers and safely
+aborted old admission before removing owned target requests. After stop intent,
+keep admission closed and recover the exact recorded transition. Never delete
+journals, reopen retired editing-checkout gates or restore previews as fallback.
