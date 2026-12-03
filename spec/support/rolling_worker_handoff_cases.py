@@ -177,6 +177,18 @@ class HandoffCases(unittest.TestCase):
                 self.handoff.run(2)
         self.assertEqual(self.signals, [])
 
+    def test_recovery_checks_all_gates_before_reopening_replacement(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+            gate = Path(str(self.old['poll']) + '.admission.lock')
+            gate.rename(str(gate) + '.held')
+            gate.touch(mode=0o600)
+            with self.assertRaisesRegex(HandoffError, 'worker admission lock was replaced'):
+                self.make().run(.02)
+            for path in self.new.values():
+                self.assertTrue(Path(str(path) + '.admission.request').exists())
+            self.assertEqual(self.signals, [])
+
     def test_resume_revalidates_complete_process_cohort(self):
         with self.active(self.old):
             self.handoff.run(.02)
