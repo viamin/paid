@@ -35,7 +35,7 @@ module FacetConfidence
 
         return failure("the reference collection work item must be an open native child of this closeout") unless valid_collection_issue?
 
-        blockers = collection_status.blockers.reject { |blocker| evaluation_escalation_blocker?(blocker) }
+        blockers = admission_blockers
         return failure("the closeout entry point is blocked until its recorded prerequisites resolve: #{blockers.map(&:message).join(' ')}") if blockers.any?
 
         corpus = FacetConfidence::Corpus.new(path: CloseoutEvaluationPacket::MANIFEST_PATH)
@@ -98,8 +98,41 @@ module FacetConfidence
         Issues::CloseoutStatus.call(collection_issue)
       end
 
+      def admission_blockers
+        return collection_status.blockers.reject { |blocker| evaluation_escalation_blocker?(blocker) } unless collection_issue
+
+        parent_blockers + collection_blockers
+      end
+
+      def parent_blockers
+        closeout_status.blockers.reject { |blocker| circular_child_blocker?(blocker) }
+      end
+
+      def collection_blockers
+        collection_status.blockers.reject do |blocker|
+          evaluation_escalation_blocker?(blocker) || circular_child_blocker?(blocker)
+        end
+      end
+
+      # Only the named collection child and its explicitly dependent
+      # measurement work can be exempted. Any other child remains a parent or
+      # collection admission blocker, as do blockers without child evidence.
+      def circular_child_blocker?(blocker)
+        child_ids = Array(blocker.evidence&.fetch("children", nil)).filter_map { |child| child["id"] }
+        blocker.code == :open_native_children && child_ids.any? && (child_ids - circular_child_ids).empty?
+      end
+
+      def circular_child_ids
+        @circular_child_ids ||= begin
+          child_ids = Issue.where(project: project, parent_issue_id: [ issue.id, collection_issue.id ], github_state: "open").pluck(:id)
+          dependent_ids = IssueDependency.where(issue_id: child_ids, depends_on_issue_id: collection_issue.id).pluck(:issue_id)
+          [ collection_issue.id, *dependent_ids ]
+        end
+      end
+
       def valid_collection_issue?
-        collection_issue.nil? || (collection_issue.project_id == project.id && collection_issue.parent_issue_id == issue.id && collection_issue.github_state == "open")
+        collection_issue.nil? || (collection_issue.project_id == project.id && !collection_issue.is_pull_request? &&
+          collection_issue.parent_issue_id == issue.id && collection_issue.github_state == "open")
       end
 
       # The typed escalation is cleared by this exact evaluation. It must not

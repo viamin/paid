@@ -3,8 +3,8 @@
 module FacetConfidence
   module CloseoutEvaluation
     # Starts the one typed, prerequisite-owned collection needed by a parent
-    # closeout. It deliberately uses the owning child's admission status: the
-    # parent remains blocked by its implementation and measurement children.
+    # closeout. Parent admission remains in force except for the explicitly
+    # linked collection/measurement cycle.
     # @spec FACET-CONFIDENCE-024
     class ReferenceCollection
       Result = Data.define(:success, :error, :evaluation, :resumed, :collection_issue) do
@@ -38,15 +38,19 @@ module FacetConfidence
           source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, subject_type: "Issue")
           .includes(:subject).filter_map do |notification|
             child = notification.subject
-            next unless child.is_a?(Issue) && child.project_id == project.id && child.parent_issue_id == issue.id
-            next unless InboxEscalation.for(notification)
-            next unless PartialCloseouts::PrerequisiteOccurrences.for(notification).any? { |occurrence|
-              occurrence["workflow"] == InboxEscalation::WORKFLOW && occurrence["source_issue_number"].to_i == issue.github_number
-            }
+            next unless child.is_a?(Issue) && !child.is_pull_request? && child.project_id == project.id &&
+              child.parent_issue_id == issue.id && child.github_state == "open"
+            next unless typed_collection_occurrence?(notification)
 
             child
           end.uniq
         candidates.sole if candidates.one?
+      end
+
+      def typed_collection_occurrence?(notification)
+        PartialCloseouts::PrerequisiteOccurrences.for(notification).any? do |occurrence|
+          occurrence["workflow"] == InboxEscalation::WORKFLOW && occurrence["source_issue_number"].to_i == issue.github_number
+        end
       end
 
       def failure(error)

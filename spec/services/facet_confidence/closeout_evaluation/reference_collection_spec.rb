@@ -10,6 +10,18 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
   let(:parent) { create(:issue, project:, github_number: 4323) }
   let(:collection) { create(:issue, project:, parent_issue: parent, github_number: 4662) }
   let!(:measurement) { create(:issue, project:, parent_issue: parent, github_number: 4661) }
+  let(:measurement_dependency) { create(:issue_dependency, issue: measurement, depends_on_issue: collection) }
+
+  def ready_status
+    instance_double(Issues::CloseoutStatus::Result, blockers: [])
+  end
+
+  def circular_parent_status
+    measurement_dependency
+    blocker = Issues::CloseoutStatus::Blocker.new(code: :open_native_children, message: "collection and measurement remain open",
+      evidence: { "children" => [ { "id" => collection.id }, { "id" => measurement.id } ] }, recovery: "complete work")
+    instance_double(Issues::CloseoutStatus::Result, blockers: [ blocker ])
+  end
 
   def typed_notification
     create(:notification, :error, account:, subject: collection,
@@ -22,7 +34,8 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
 
   it "collects the typed child corpus while parent measurement remains unfinished" do
     typed_notification
-    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(instance_double(Issues::CloseoutStatus::Result, blockers: []))
+    allow(Issues::CloseoutStatus).to receive(:call).with(parent).and_return(circular_parent_status)
+    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(ready_status)
 
     result = described_class.call(project:, issue: parent, actor: owner)
 
@@ -32,9 +45,53 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
     expect(measurement.reload.github_state).to eq("open")
   end
 
+  it "keeps an unrelated blocker on the parent closeout" do
+    typed_notification
+    parent_blocker = Issues::CloseoutStatus::Blocker.new(code: :operator_pause, message: "parent human hold", evidence: {}, recovery: "decide")
+    allow(Issues::CloseoutStatus).to receive(:call).with(parent)
+      .and_return(instance_double(Issues::CloseoutStatus::Result, blockers: [ parent_blocker ]))
+    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(ready_status)
+
+    result = described_class.call(project:, issue: parent, actor: owner)
+
+    expect(result).not_to be_success
+    expect(result.error).to include("parent human hold")
+  end
+
+  it "keeps an unrelated child on the parent closeout" do
+    typed_notification
+    unrelated_child = create(:issue, project:, parent_issue: parent, github_number: 4663)
+    blocker = Issues::CloseoutStatus::Blocker.new(code: :open_native_children, message: "unrelated child remains open",
+      evidence: { "children" => [ { "id" => collection.id }, { "id" => measurement.id }, { "id" => unrelated_child.id } ] }, recovery: "complete work")
+    allow(Issues::CloseoutStatus).to receive(:call).with(parent)
+      .and_return(instance_double(Issues::CloseoutStatus::Result, blockers: [ blocker ]))
+    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(ready_status)
+
+    result = described_class.call(project:, issue: parent, actor: owner)
+
+    expect(result).not_to be_success
+    expect(result.error).to include("unrelated child remains open")
+  end
+
+  it "finds a typed collection occurrence on a mixed prerequisite notification" do
+    notification = typed_notification
+    notification.update!(metadata: { "prerequisites" => [
+      notification.metadata.fetch("prerequisites").sole,
+      { "identity" => "generic", "criterion" => "Attach run log", "source_issue_number" => parent.github_number }
+    ] })
+    allow(Issues::CloseoutStatus).to receive(:call).with(parent).and_return(circular_parent_status)
+    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(ready_status)
+
+    result = described_class.call(project:, issue: parent, actor: owner)
+
+    expect(result).to be_success
+    expect(result.collection_issue).to eq(collection)
+  end
+
   it "keeps an unrelated blocker on the owning collection work item" do
     typed_notification
     blocker = Issues::CloseoutStatus::Blocker.new(code: :operator_pause, message: "human hold", evidence: {}, recovery: "decide")
+    allow(Issues::CloseoutStatus).to receive(:call).with(parent).and_return(circular_parent_status)
     allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(instance_double(Issues::CloseoutStatus::Result, blockers: [ blocker ]))
 
     result = described_class.call(project:, issue: parent, actor: owner)
