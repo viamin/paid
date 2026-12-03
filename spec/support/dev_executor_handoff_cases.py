@@ -25,6 +25,7 @@ class ExecutorCases(unittest.TestCase):
         self.editing.mkdir()
         self.target.mkdir()
         self.manager = Generations(self.editing)
+        self.manager.environment['RAILS_ENV'] = 'development'
         self.manager.directory.mkdir(parents=True, mode=0o700)
         self.executor = ExecutorHandoff(self.manager)
         self.revision = 'b' * 40
@@ -223,6 +224,15 @@ class ExecutorCases(unittest.TestCase):
         self.assertEqual(plan['argv'][:2], ['bin/dev', '--detach'])
         self.assertIn('DEV_DETACHED', plan['unset'])
 
+    def test_launch_plan_clears_inherited_bundle_git_and_supervisor_overrides(self):
+        self.launch_fixture()
+        with patch.object(self.executor, 'validate_bound'), patch.object(self.executor, 'verify_originals_gone'), \
+                patch.object(self.executor, 'runtime_present', return_value=False), \
+                patch.dict(os.environ, {'GIT_DIR': '/wrong/repository'}):
+            plan = self.executor.launch_plan()
+        self.assertLessEqual({'BUNDLE_GEMFILE', 'BUNDLE_BIN_PATH', 'RUBYOPT', 'RUBYLIB', 'PORT', 'TMUX',
+                              'GIT_DIR', 'TEMPORAL_WORKER_MODE', 'PAID_MANAGED_WORKERS_STOPPED'}, set(plan['unset']))
+
     def test_launch_plan_refuses_missing_roles_and_symlinked_definitions(self):
         self.launch_fixture()
         with patch.object(self.executor, 'validate_bound'), patch.object(self.executor, 'verify_originals_gone'):
@@ -240,6 +250,19 @@ class ExecutorCases(unittest.TestCase):
                 patch.object(self.executor, 'runtime_present', return_value=True):
             with self.assertRaisesRegex(HandoffError, 'already present'):
                 self.executor.launch_plan()
+
+    def test_process_visibility_is_needed_only_for_runtime_candidates(self):
+        for arguments in (b'/sbin/init\0', b'ruby\0bin/temporal_worker\0'):
+            with self.subTest(arguments=arguments):
+                with patch.object(Path, 'iterdir', return_value=iter([Path('/proc/123')])), \
+                        patch('dev_executor_handoff.bounded_bytes', return_value=arguments), \
+                        patch.object(Path, 'resolve', side_effect=PermissionError('opaque')) as resolve:
+                    if arguments.startswith(b'ruby'):
+                        with self.assertRaises(PermissionError):
+                            self.executor.runtime_present(self.target)
+                    else:
+                        self.assertFalse(self.executor.runtime_present(self.target))
+                        resolve.assert_not_called()
 
     def test_launch_plan_requires_original_services_absent(self):
         state = self.prepared()
@@ -436,6 +459,31 @@ class ExecutorCases(unittest.TestCase):
             self.executor.verify_supervisor_socket(path, os.getpid())
             with self.assertRaisesRegex(HandoffError, 'another process'):
                 self.executor.verify_supervisor_socket(path, os.getpid() + 100000)
+
+    def test_web_health_requires_ownership_of_the_exact_ipv4_loopback_listener(self):
+        def listener(address, inode):
+            return f'0: {address}:0BB8 00000000:0000 0A 0:0 0:0 0 1001 0 {inode}\n'
+        cases = [
+            ('ipv6 cannot borrow ipv4 health', listener('0100007F', 111), listener('0' * 32, 222), 222, True),
+            ('another interface cannot borrow loopback health', listener('0100000A', 111), '', 111, True),
+            ('a shared port with another owner is ambiguous', listener('0100007F', 111) + listener('0100007F', 333), '', 111, True),
+            ('owned loopback listener', listener('0100007F', 111), '', 111, False)
+        ]
+        for name, ipv4, ipv6, owned, rejected in cases:
+            with self.subTest(name=name):
+                tables = {'tcp': 'header\n' + ipv4, 'tcp6': 'header\n' + ipv6}
+                with patch.object(Path, 'read_text', autospec=True, side_effect=lambda path: tables[path.name]), \
+                        patch.object(Path, 'iterdir', return_value=iter([Path('/proc/123/fd/7')])), \
+                        patch('dev_executor_handoff.os.readlink', return_value=f'socket:[{owned}]'), \
+                        patch('dev_executor_handoff.http.client.HTTPConnection') as client:
+                    client.return_value.getresponse.return_value.status = 200
+                    if rejected:
+                        with self.assertRaisesRegex(HandoffError, 'listener'):
+                            self.executor.verify_web_health(123)
+                        client.assert_not_called()
+                    else:
+                        self.executor.verify_web_health(123)
+                        client.return_value.request.assert_called_once_with('GET', '/up')
 
     def test_completion_records_target_before_releasing_only_owned_fences(self):
         state = self.prepared()

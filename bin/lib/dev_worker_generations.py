@@ -23,6 +23,8 @@ from dev_worker_snapshot import SourceSnapshot
 
 
 ROLES = ('poll', 'agent')
+BOOTSTRAP_ENVIRONMENT_OVERRIDES = ('BUNDLE_BIN_PATH', 'BUNDLE_GEMFILE', 'BUNDLER_SETUP', 'BUNDLER_VERSION',
+                                   'RUBYLIB', 'RUBYOPT', 'RUBYGEMS_GEMDEPS', 'PORT', 'TMUX')
 COMPATIBLE_PREFIXES = ('app/services/', 'app/models/', 'app/jobs/', 'app/controllers/',
                        'app/views/', 'app/helpers/', 'app/assets/', 'app/javascript/',
                        'app/temporal/activities/', 'spec/', 'docs/')
@@ -52,9 +54,7 @@ class Generations:
         self.initial_readiness = Path(readiness or os.environ.get('TMPDIR', '/tmp')).absolute()
         self.timeout = timeout
         self.environment = {key: value for key, value in os.environ.items()
-                            if not key.startswith('GIT_') and key not in (
-                                'BUNDLE_BIN_PATH', 'BUNDLE_GEMFILE', 'BUNDLER_SETUP', 'BUNDLER_VERSION',
-                                'RUBYLIB', 'RUBYOPT', 'RUBYGEMS_GEMDEPS', 'PORT', 'TMUX')}
+                            if not key.startswith('GIT_') and key not in BOOTSTRAP_ENVIRONMENT_OVERRIDES}
 
     def save(self, state):
         write_json(self.state_path, state)

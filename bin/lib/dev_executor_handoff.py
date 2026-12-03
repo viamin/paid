@@ -20,12 +20,14 @@ import time
 import uuid
 from urllib.parse import quote
 
-from dev_worker_generations import Generations, private_directory, readiness_paths
+from dev_worker_generations import BOOTSTRAP_ENVIRONMENT_OVERRIDES, Generations, private_directory, readiness_paths
 from dev_worker_snapshot import SourceSnapshot
 from rolling_worker_handoff import Handoff, HandoffError, cohort_check, read_json, service_check, source_check
 from worker_admission import AdmissionError, Drain, process_start_ticks, write_json
 from worker_admission_cohort import bounded_bytes, process_snapshot
 
+ROLE_ENVIRONMENT_OVERRIDES = ('WORKER_READINESS_FILE', 'PAID_WORKER_STANDBY', 'TEMPORAL_WORKER_MODE',
+                              'TEMPORAL_PROMETHEUS_BIND_ADDRESS', 'DEV_DETACHED', 'PAID_MANAGED_WORKERS_STOPPED')
 
 PREFLIGHT = '''
 require "json"
@@ -246,7 +248,7 @@ class ExecutorHandoff:
 
     def environment(self, state):
         environment = dict(self.manager.environment)
-        for key in ('WORKER_READINESS_FILE', 'PAID_WORKER_STANDBY', 'TEMPORAL_WORKER_MODE', 'DEV_DETACHED'):
+        for key in ROLE_ENVIRONMENT_OVERRIDES:
             environment.pop(key, None)
         environment.update(state['environment'])
         return environment
@@ -418,13 +420,12 @@ class ExecutorHandoff:
             if time.monotonic() >= deadline:
                 raise HandoffError('runtime observation exceeded its bound')
             try:
-                if path.joinpath('cwd').resolve(strict=True) != workspace:
-                    continue
                 args = bounded_bytes(path / 'cmdline').split(b'\0')
                 names = {Path(os.fsdecode(value)).name for value in args if value}
-                if names.intersection({'dev', 'dev-web', 'dev-good-job-worker', 'jobs', 'temporal_worker', 'dev-temporal-worker', 'overmind'}):
-                    return True
-                if b'bin/rails' in args and b'server' in args:
+                candidate = names.intersection({'dev', 'dev-web', 'dev-good-job-worker', 'jobs', 'temporal_worker', 'dev-temporal-worker', 'overmind'})
+                if not candidate and not (b'bin/rails' in args and b'server' in args):
+                    continue
+                if path.joinpath('cwd').resolve(strict=True) == workspace:
                     return True
             except (FileNotFoundError, ProcessLookupError):
                 continue
@@ -464,9 +465,8 @@ class ExecutorHandoff:
         prepared.chmod(0o600)
         state['launch_plan'] = {'cwd': state['target'], 'argv': ['bin/dev', '--detach', '--procfile', str(prepared)],
                                 'environment': state['environment'],
-                                'unset': ['DEV_DETACHED', 'PAID_WORKER_STANDBY', 'WORKER_READINESS_FILE',
-                                          'TEMPORAL_WORKER_MODE', 'TEMPORAL_PROMETHEUS_BIND_ADDRESS',
-                                          'PAID_MANAGED_WORKERS_STOPPED']}
+                                'unset': [*BOOTSTRAP_ENVIRONMENT_OVERRIDES, *ROLE_ENVIRONMENT_OVERRIDES,
+                                          *sorted(key for key in os.environ if key.startswith('GIT_'))]}
         state['phase'] = 'launching'
         self.save(state)
         return state['launch_plan']
@@ -620,18 +620,18 @@ class ExecutorHandoff:
     @staticmethod
     def verify_web_health(pid):
         listeners = set()
-        for table in ('tcp', 'tcp6'):
-            for line in Path('/proc/net', table).read_text().splitlines()[1:]:
-                fields = line.split()
-                if fields[3] == '0A' and int(fields[1].split(':')[1], 16) == 3000:
-                    listeners.add('socket:[' + fields[9] + ']')
+        for line in Path('/proc/net/tcp').read_text().splitlines()[1:]:
+            fields = line.split()
+            address, port = fields[1].split(':')
+            if fields[3] == '0A' and int(port, 16) == 3000 and address in ('00000000', '0100007F'):
+                listeners.add('socket:[' + fields[9] + ']')
         owned = set()
         for path in (Path('/proc') / str(pid) / 'fd').iterdir():
             try:
                 owned.add(os.readlink(path))
             except FileNotFoundError:
                 continue
-        if not listeners.intersection(owned):
+        if not listeners or not listeners.issubset(owned):
             raise HandoffError('web health listener is not owned by the target')
         connection = http.client.HTTPConnection('127.0.0.1', 3000, timeout=5)
         try:
