@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+--pattern spec/services/runners/refresh_claude_credential_spec.rb
+--tag interrupt_refresh_regression
+--format json
+--out tmp/test_prof/interrupt-refresh.json
+--seed 58870
