@@ -178,9 +178,9 @@ module Activities
         nil
       else
         Timeout.timeout(budget, PullRequestMetadataDeadlineExceeded) do
-          metadata = client.pull_request(project.full_name, agent_run.source_pull_request_number)
+          pr = client.pull_request(project.full_name, agent_run.source_pull_request_number)
           @conflict_repair_ref_oids = client.pull_request_ref_oids(project.full_name, agent_run.source_pull_request_number)
-          metadata
+          pr
         end
       end
       record_pr_metadata_diagnostics(budget:, elapsed_seconds: monotonic_now - started)
@@ -193,7 +193,7 @@ module Activities
         error_class: e.class.name
       )
       record_pr_metadata_diagnostics(budget:, elapsed_seconds: monotonic_now - started)
-      nil
+      pr
     end
 
     def result(agent_run)
