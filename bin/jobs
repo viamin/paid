@@ -14,6 +14,7 @@
 ENV["GOOD_JOB_EXECUTION_MODE"] = "external"
 ENV["PAID_GOOD_JOB_WORKER"] = "1"
 
+require_relative "../config/boot"
 require_relative "../lib/paid/good_job_worker/source_adoption"
 source_root = File.expand_path("..", __dir__)
 source_environment = [ENV["RAILS_ENV"], ENV["RACK_ENV"], "development"].find { |value| value && !value.empty? }
@@ -90,7 +91,7 @@ if Rails.env.development?
   if expected_revision && startup_identity != "development:#{expected_revision}:#{adoption::CLEAN_DIGEST}"
     raise "GoodJob target source differs from its pinned revision"
   end
-  receipt = adoption.execution_receipt(max_threads: GoodJob.configuration.max_threads,
+  receipt = adoption.execution_receipt(max_threads: GoodJob.configuration.threads,
     queues: GoodJob.configuration.queue_string)
   expected = ENV["PAID_GOOD_JOB_ADOPTION_EXPECTED"]
   raise "GoodJob database or limits changed during adoption" if expected && JSON.parse(expected) != receipt
