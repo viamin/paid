@@ -1,0 +1,84 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+require "ostruct"
+
+RSpec.describe Inbox::ResolveVerifiedLayeredVerificationFinding do
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028
+  it "records revision-bound successful acceptance evidence without altering retained observations" do
+    finding, result, user = finding_with_current_evidence
+    retained_observations = finding.observations.deep_dup
+
+    expect {
+      described_class.call(finding:, user:, code_revision: "b" * 40, source_revision: finding.obligation.external_revision,
+        check_result_ids: [ result.id ], reason: "The scoped acceptance check now passes.")
+    }.to change { finding.reload.status }.from("open").to("resolved")
+
+    expect(finding.observations).to eq(retained_observations)
+    expect(finding.decision.fetch("verified_repair_resolution")).to include(
+      "resolved_by_id" => user.id, "code_revision" => "b" * 40,
+      "source_revision" => finding.obligation.external_revision, "check_result_ids" => [ result.id ]
+    )
+  end
+
+  # @spec LAYERED-VERIFY-033
+  it "rejects stale code scope and preserves the open finding" do
+    finding, result, user = finding_with_current_evidence
+
+    expect {
+      described_class.call(finding:, user:, code_revision: "a" * 40, source_revision: finding.obligation.external_revision,
+        check_result_ids: [ result.id ], reason: "The scoped acceptance check now passes.")
+    }.to raise_error(described_class::StaleRevisionError, /code revision changed/)
+
+    expect(finding.reload.status).to eq("open")
+  end
+
+  # @spec LAYERED-VERIFY-033
+  it "rejects a changed obligation source even when the code revision is current" do
+    finding, result, user = finding_with_current_evidence
+    allow(@github_client).to receive(:file_content)
+      .with(finding.project.full_name, path: "docs/intent/payments-specs.md", ref: "b" * 40).and_return("changed source")
+
+    expect {
+      described_class.call(finding:, user:, code_revision: "b" * 40, source_revision: finding.obligation.external_revision,
+        check_result_ids: [ result.id ], reason: "The scoped acceptance check now passes.")
+    }.to raise_error(described_class::StaleRevisionError, /obligation source changed/)
+
+    expect(finding.reload.status).to eq("open")
+  end
+
+  # @spec LAYERED-VERIFY-033
+  it "preserves failed or uncertain acceptance evidence instead of resolving" do
+    finding, result, user = finding_with_current_evidence(execution_state: "incomplete", obligation_coverage: "unresolved")
+
+    expect {
+      described_class.call(finding:, user:, code_revision: "b" * 40, source_revision: finding.obligation.external_revision,
+        check_result_ids: [ result.id ], reason: "The scoped acceptance check now passes.")
+    }.to raise_error(described_class::InvalidEvidenceError, /completed, supported/)
+
+    expect(finding.reload.status).to eq("open")
+  end
+
+  private
+
+  def finding_with_current_evidence(execution_state: "completed", obligation_coverage: "supported")
+    account = create(:account)
+    user = create(:user, :owner, account:)
+    project = create(:project, account:, created_by: user)
+    source = "PAYMENTS-017 requires one captured charge."
+    obligation = create(:layered_verification_obligation, project:, canonical_source_path: "docs/intent/payments-specs.md",
+      external_revision: Digest::SHA256.hexdigest(source))
+    @github_client = instance_double(GithubClient)
+    allow(GithubClient).to receive(:new).and_return(@github_client)
+    allow(@github_client).to receive(:ref).with(project.full_name, "heads/#{project.default_branch}")
+      .and_return(OpenStruct.new(object: OpenStruct.new(sha: "b" * 40)))
+    allow(@github_client).to receive(:file_content).with(project.full_name, path: "docs/intent/payments-specs.md", ref: "b" * 40).and_return(source)
+    audit = create(:agent_run, project:, goal: "layered_verification_audit")
+    finding = create(:layered_verification_finding, project:, obligation:, agent_run: audit,
+      observations: [ { "check_result_ids" => [] } ])
+    result = create(:layered_verification_check_result, obligation:, agent_run: audit,
+      execution_state:, obligation_coverage:,
+      input_revision: { "code" => "b" * 40, "external_revision" => obligation.external_revision })
+    [ finding, result, user ]
+  end
+end

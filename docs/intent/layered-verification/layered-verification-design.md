@@ -482,6 +482,28 @@ exception record (mirroring `IntentConformanceResolution#resolution_type:
 implementation_exception`, scoped to the exact revision it was granted
 against), closes it.
 
+### Verified repair resolution
+
+An authorized operator may resolve an existing finding only through the shared
+`Inbox::ResolveVerifiedLayeredVerificationFinding` command. The Inbox, bearer
+API, and MCP surfaces authorize their project action and then pass the same
+finding, current code revision, obligation source revision, targeted new check
+result IDs, actor, and rationale to that command. It records those inputs with
+the resolution, changes the finding to `resolved`, and leaves the original
+finding, observations, detecting results, limitations, and prior decisions
+unchanged. This records a verified implementation repair; it neither approves
+nor changes canonical intent and it never starts a repair run.
+
+Immediately before resolution, the command fetches the current default-branch
+revision, confirms the canonical source content still matches the obligation's
+recorded source revision, and requires every targeted result to belong to the
+finding's obligation, bind both the current code revision and source revision,
+and report `completed` plus `supported`. `failed_assertion`, `execution_error`,
+`incomplete`, `not_run`, `non_applicable`, stale, or mismatched evidence keeps
+the finding open with its uncertainty visible. A later distinct contradictory
+observation reopens that same finding through the existing identity and
+observation path; an exact replay remains a no-op.
+
 ### Stale-action validation
 
 Before honoring any Inbox action on a finding (approve a clarification,

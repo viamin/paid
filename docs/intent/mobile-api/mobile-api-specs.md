@@ -235,6 +235,16 @@
   *Tests:* `spec/lib/committee/drivers_mobile_inbox_contract_spec.rb`.
   *Code:* `docs/api/openapi.yaml`.
 
+- [x] **MOBILE-API-021** — When a bearer-token client resolves a retained
+  layered-verification finding as a verified implementation repair, it SHALL
+  use the same revision-bound command as the Inbox and MCP surfaces, require
+  the `inbox` scope and project authorization, and return the resolved finding
+  identity and status. Stale revisions or incomplete, failed, or mismatched
+  acceptance evidence SHALL return an error without resolving the finding.
+  *Tests:* `spec/requests/api/v1/inbox_spec.rb`.
+  *Code:* `Api::V1::InboxController#resolve_verified_layered_verification_finding`,
+  `docs/api/openapi.yaml`.
+
 ## Non-goals (pinned)
 
 - [ ] **MOBILE-API-020** — The `/api/v1` namespace SHALL NOT expose

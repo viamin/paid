@@ -3014,6 +3014,29 @@ RSpec.describe "Inbox" do
     expect(finding.reload).to have_attributes(status: "open")
   end
 
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028
+  it "resolves a finding from the Inbox only with current targeted successful evidence" do
+    finding = create_layered_verification_finding
+    source = "PAYMENTS-017 requires one captured charge."
+    finding.obligation.update!(external_revision: Digest::SHA256.hexdigest(source))
+    result = create(:layered_verification_check_result, obligation: finding.obligation, agent_run: finding.agent_run,
+      execution_state: "completed", obligation_coverage: "supported",
+      input_revision: { "code" => "b" * 40, "external_revision" => finding.obligation.external_revision })
+    key = entry_id(Inbox::Queue::LAYERED_VERIFICATION_FINDING_KIND, finding)
+    allow(github_client).to receive(:ref).with("acme/alpha", "heads/main")
+      .and_return(OpenStruct.new(object: OpenStruct.new(sha: "b" * 40)))
+    allow(github_client).to receive(:file_content)
+      .with("acme/alpha", path: "docs/intent/payments-specs.md", ref: "b" * 40).and_return(source)
+
+    post resolve_verified_layered_verification_finding_path(key), params: {
+      resolution: { code_revision: "b" * 40, source_revision: finding.obligation.external_revision,
+                    check_result_ids: [ result.id ], reason: "The scoped acceptance check now passes." }
+    }
+
+    expect(response).to redirect_to(inbox_path)
+    expect(finding.reload.status).to eq("resolved")
+  end
+
   def create_layered_verification_finding
     source = "PAYMENTS-017 requires one captured charge."
     allow(github_client).to receive(:file_content)

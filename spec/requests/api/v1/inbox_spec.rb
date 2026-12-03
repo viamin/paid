@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "ostruct"
 
 RSpec.describe "Mobile inbox API" do
   around do |example|
@@ -114,6 +115,32 @@ RSpec.describe "Mobile inbox API" do
       a_hash_including("id" => detail[:result].id, "freshness" => "matches_audit_revision")
     )
     expect(response.parsed_body.dig("entry", "supported_actions")).to eq([ "defer" ])
+  end
+
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028 MOBILE-API-021
+  it "resolves a finding through the scoped API only with current successful evidence and removes it from the count" do
+    detail = layered_verification_finding
+    source = "PAYMENTS-42 requires one settlement."
+    detail[:finding].obligation.update!(canonical_source_path: "docs/intent/payments-specs.md",
+      external_revision: Digest::SHA256.hexdigest(source))
+    acceptance_result = create(:layered_verification_check_result, obligation: detail[:finding].obligation,
+      agent_run: detail[:audit], execution_state: "completed", obligation_coverage: "supported",
+      input_revision: { "code" => "b" * 40, "external_revision" => detail[:finding].obligation.external_revision })
+    github_client = instance_double(GithubClient)
+    allow(GithubClient).to receive(:new).and_return(github_client)
+    allow(github_client).to receive(:ref).with(project.full_name, "heads/#{project.default_branch}")
+      .and_return(OpenStruct.new(object: OpenStruct.new(sha: "b" * 40)))
+    allow(github_client).to receive(:file_content).with(project.full_name, path: "docs/intent/payments-specs.md", ref: "b" * 40).and_return(source)
+
+    expect(Inbox::Count.call(user:)).to eq(1)
+    post "/api/v1/inbox/entries/layered_verification_finding:#{detail[:finding].id}/resolve_verified_layered_verification_finding",
+      params: { code_revision: "b" * 40, source_revision: detail[:finding].obligation.external_revision,
+                check_result_ids: [ acceptance_result.id ], reason: "The scoped acceptance check now passes." }.to_json,
+      headers: headers.merge("Content-Type" => "application/json")
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to include("finding_id" => detail[:finding].id, "status" => "resolved")
+    expect(Inbox::Count.call(user:)).to eq(0)
   end
 
   # @spec AUTO-PICK-QUEUE-015 MOBILE-API-006

@@ -77,6 +77,8 @@ Rails.application.routes.draw do
   post "inbox/:entry_id/restore", to: "inbox#restore_entry", as: :inbox_entry_restore
   post "inbox/:entry_id/layered-verification-decision", to: "inbox#decide_layered_verification_finding",
     as: :inbox_layered_verification_finding_decision
+  post "inbox/:entry_id/resolve-verified-layered-verification-finding",
+    to: "inbox#resolve_verified_layered_verification_finding", as: :resolve_verified_layered_verification_finding
   get "inbox/:entry_id/supplement", to: "inbox#supplement", as: :inbox_entry_supplement
   get "inbox/:entry_id/history", to: "inbox#history", as: :inbox_entry_history
   get "inbox/:entry_id", to: "inbox#show", as: :inbox_entry
@@ -490,6 +492,8 @@ Rails.application.routes.draw do
       get "inbox/entries/:entry_id", to: "inbox#show"
       post "inbox/entries/:entry_id/chat", to: "inbox#chat"
       post "inbox/entries/:entry_id/resolve_reopen_review", to: "inbox#resolve_reopen_review"
+      post "inbox/entries/:entry_id/resolve_verified_layered_verification_finding",
+        to: "inbox#resolve_verified_layered_verification_finding"
       # RDR-077: the same personal removal surface as the web Inbox.
       post "inbox/entries/:entry_id/remove", to: "inbox#remove_entry"
       post "inbox/entries/:entry_id/restore", to: "inbox#restore_entry"
