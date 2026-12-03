@@ -21,18 +21,21 @@ module FacetConfidence
 
       def self.call(...) = new(...).call
 
-      def initialize(project:, issue:, actor:, status: nil)
+      def initialize(project:, issue:, actor:, status: nil, collection_issue: nil)
         @project = project
         @issue = issue
         @actor = actor
         @status = status
+        @collection_issue = collection_issue
       end
 
       def call
         return failure("the originating work item must belong to this project") unless @issue.project_id == @project.id
         return failure("an authenticated operator must start the evaluation") if @actor.blank?
 
-        blockers = closeout_status.blockers.reject { |blocker| evaluation_escalation_blocker?(blocker) }
+        return failure("the reference collection work item must be an open native child of this closeout") unless valid_collection_issue?
+
+        blockers = collection_status.blockers.reject { |blocker| evaluation_escalation_blocker?(blocker) }
         return failure("the closeout entry point is blocked until its recorded prerequisites resolve: #{blockers.map(&:message).join(' ')}") if blockers.any?
 
         corpus = FacetConfidence::Corpus.new(path: CloseoutEvaluationPacket::MANIFEST_PATH)
@@ -44,6 +47,7 @@ module FacetConfidence
         evaluation = FacetConfidenceEvaluation.create!(
           project: @project,
           issue: @issue,
+          collection_issue: @collection_issue,
           status: "labeling",
           corpus_path: CloseoutEvaluationPacket::MANIFEST_PATH,
           corpus_digest: digest,
@@ -74,7 +78,7 @@ module FacetConfidence
 
       private
 
-      attr_reader :project, :issue, :actor, :status
+      attr_reader :project, :issue, :actor, :status, :collection_issue
 
       # The generation key pins the revision the closeout's recorded
       # assessment covers — the same revision the packet displays and the
@@ -86,6 +90,16 @@ module FacetConfidence
 
       def closeout_status
         @status || Issues::CloseoutStatus.call(@issue)
+      end
+
+      def collection_status
+        return closeout_status unless collection_issue
+
+        Issues::CloseoutStatus.call(collection_issue)
+      end
+
+      def valid_collection_issue?
+        collection_issue.nil? || (collection_issue.project_id == project.id && collection_issue.parent_issue_id == issue.id && collection_issue.github_state == "open")
       end
 
       # The typed escalation is cleared by this exact evaluation. It must not

@@ -1,0 +1,45 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+# @spec FACET-CONFIDENCE-024
+RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
+  let(:account) { create(:account) }
+  let(:owner) { create(:user, :owner, account:) }
+  let(:project) { create(:project, account:, created_by: owner) }
+  let(:parent) { create(:issue, project:, github_number: 4323) }
+  let(:collection) { create(:issue, project:, parent_issue: parent, github_number: 4662) }
+  let!(:measurement) { create(:issue, project:, parent_issue: parent, github_number: 4661) }
+
+  def typed_notification
+    create(:notification, :error, account:, subject: collection,
+      source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, blocking: true,
+      metadata: { "workflow" => FacetConfidence::CloseoutEvaluation::InboxEscalation::WORKFLOW,
+        "prerequisites" => [ { "identity" => "reference", "kind" => "human",
+          "workflow" => FacetConfidence::CloseoutEvaluation::InboxEscalation::WORKFLOW,
+          "source_issue_number" => parent.github_number, "source_revision" => "parent-revision" } ] })
+  end
+
+  it "collects the typed child corpus while parent measurement remains unfinished" do
+    typed_notification
+    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(instance_double(Issues::CloseoutStatus::Result, blockers: []))
+
+    result = described_class.call(project:, issue: parent, actor: owner)
+
+    expect(result).to be_success
+    expect(result.collection_issue).to eq(collection)
+    expect(result.evaluation).to have_attributes(issue: parent, collection_issue: collection, created_by: owner)
+    expect(measurement.reload.github_state).to eq("open")
+  end
+
+  it "keeps an unrelated blocker on the owning collection work item" do
+    typed_notification
+    blocker = Issues::CloseoutStatus::Blocker.new(code: :operator_pause, message: "human hold", evidence: {}, recovery: "decide")
+    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(instance_double(Issues::CloseoutStatus::Result, blockers: [ blocker ]))
+
+    result = described_class.call(project:, issue: parent, actor: owner)
+
+    expect(result).not_to be_success
+    expect(result.error).to include("human hold")
+  end
+end

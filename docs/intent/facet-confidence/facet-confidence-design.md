@@ -155,6 +155,15 @@ assessments rather than calibrated probabilities, and that a completed
 evaluation neither closes the source issue nor enables delivery or changes the
 default 80/80 thresholds.
 
+When a typed prerequisite occurrence is owned by one open native child, the
+parent Inbox also exposes a reference-collection entry point. It binds the
+evaluation to that child while retaining the parent as the source closeout and
+source revision. Only that child's own closeout admission blockers are assessed
+for collection: this permits the required evidence to be collected before a
+downstream measurement child or final parent closure completes. It does not
+bypass unrelated parent holds, arbitrary children, or any blocker on the
+owning child. Ambiguous or untyped child work has no collection entry point.
+
 Start/Resume begins one persisted evaluation per originating closeout, pinned
 to the frozen corpus digest and the closeout's recorded source revision:
 repeated clicks resume the same evaluation, and a changed corpus digest or
