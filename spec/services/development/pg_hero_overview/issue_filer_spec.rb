@@ -370,24 +370,39 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
   end
 
   # @spec RAILS-CONTROL-PLANE-043
-  it "keeps an existing managed repair open while its authored acceptance remains incomplete" do
-    slow = finding(type: :slow_query, key: "slow_query/991", category: :query_stats,
-      observed: { average_ms: 245, calls: 12, threshold_ms: 100, threshold_calls: 5 })
+  it "preserves authored investigation text without treating it as an acceptance requirement" do
+    structural = finding
     repair = PgHeroOverviewRepair.create!(project: project, database: "primary", repair_key: "issue/5893",
-      title: "Existing slow-query repair", managed_issue: true, github_issue_number: 5893)
-    row = row_for(slow, repair: repair, github_issue_number: 5893, observation: slow.to_h.as_json,
-      resolved_at: 1.hour.ago)
-    issue = github_issue(number: 5893, body: "Retain the authored acceptance requirement.\n\n#{legacy_body(slow)}")
+      title: "Existing repair", managed_issue: true, github_issue_number: 5893)
+    row = row_for(structural, repair: repair, github_issue_number: 5893, resolved_at: 1.hour.ago)
+    issue = github_issue(number: 5893, body: "Investigated the index and query plan.\n\n#{legacy_body(structural)}")
     allow(client).to receive(:all_issues) { [ issue ] }
 
-    result = filer.sync(observed_findings: [], actionable_findings: [], rows: { slow.key => row },
-      collected_categories: Set[:query_stats])
+    result = filer.sync(observed_findings: [], actionable_findings: [], rows: { structural.key => row },
+      collected_categories: Set[:indexes])
+
+    expect(result.closed).to eq(1)
+    expect(repair.reload.acceptance_evidence).to eq("status" => "not_required")
+    expect(client).to have_received(:update_issue).with("viamin/paid", 5893, state: "closed",
+      body: start_with("Investigated the index and query plan."))
+  end
+
+  # @spec RAILS-CONTROL-PLANE-043
+  it "keeps a managed repair open while its explicit acceptance requirement remains incomplete" do
+    structural = finding
+    repair = PgHeroOverviewRepair.create!(project: project, database: "primary", repair_key: "issue/5893",
+      title: "Existing repair", managed_issue: true, github_issue_number: 5893)
+    repair.record_pending_acceptance!(requirement: "Verify representative execution", source: "repair_plan/41")
+    row = row_for(structural, repair: repair, github_issue_number: 5893, resolved_at: 1.hour.ago)
+    issue = github_issue(number: 5893, body: "Investigation context.\n\n#{legacy_body(structural)}")
+    allow(client).to receive(:all_issues) { [ issue ] }
+
+    result = filer.sync(observed_findings: [], actionable_findings: [], rows: { structural.key => row },
+      collected_categories: Set[:indexes])
 
     expect(result.closed).to eq(0)
-    expect(issue.state).to eq("open")
     expect(repair.reload.acceptance_evidence).to include(
-      "status" => "pending", "requirement" => include("Retain the authored acceptance requirement"),
-      "source" => "github_issue/5893"
+      "status" => "pending", "requirement" => "Verify representative execution", "source" => "repair_plan/41"
     )
     expect(client).not_to have_received(:update_issue).with("viamin/paid", 5893, state: "closed", body: anything)
   end

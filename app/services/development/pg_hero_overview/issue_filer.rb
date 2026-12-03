@@ -354,7 +354,6 @@ module Development
         # Missing or newly untrusted work is not evidence of a closed issue.
         return unless issue
 
-        record_authored_acceptance(repair, issue)
         if !active
           if issue.state == "closed" && repair.acceptance_satisfied?
             repair.update!(resolved_at: repair.resolved_at || @now.call)
@@ -392,11 +391,6 @@ module Development
         return false unless @actionable_identities.include?("#{row.database}/#{row.finding_key}")
 
         row.finding_type != "slow_query" || slow_recurrence_confirmed?(row)
-      end
-
-      def record_authored_acceptance(repair, issue)
-        authored = issue.body.to_s.split("<!-- pghero-overview-repair:", 2).first.to_s.strip
-        repair.record_pending_acceptance!(requirement: authored, source: "github_issue/#{issue.number}")
       end
 
       def refreshed_body(repair, members, issue)
