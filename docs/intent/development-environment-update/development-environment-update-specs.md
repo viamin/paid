@@ -158,3 +158,14 @@
   local snapshot operations SHALL NOT invoke setup or database pruning.
   *Tests:* `spec/support/dev_worker_generations_cases.py`,
   `spec/lib/dev_update_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-014** — Before starting either role in a
+  worker snapshot, Paid SHALL link the existing nonempty primary development
+  fallback signing file into the ignored snapshot configuration. Explicit
+  environment or encrypted-credential signing configuration SHALL remain
+  supported without generating a fallback. Empty/unavailable fallback files,
+  conflicting snapshot files and external temporary-directory links SHALL defer
+  before launch. Recovery SHALL NOT rewrite signing configuration in a started
+  generation. Secret values SHALL NOT enter Git, launch arguments or diagnostics.
+  *Code:* `bin/lib/dev_worker_generations.py`.
+  *Test:* `spec/support/dev_worker_generations_cases.py`.

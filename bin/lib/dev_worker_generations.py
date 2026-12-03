@@ -463,6 +463,29 @@ end
         if capacity['available'] < capacity['required']:
             raise HandoffError('replacement database connection headroom is insufficient')
 
+    def share_development_secret(self, source):
+        original = self.root / 'tmp/local_secret.txt'
+        if not original.exists() and not original.is_symlink():
+            configured = self.command(['bundle', 'exec', 'ruby', '-rdotenv', '-e',
+                                       'Dotenv.load(".env.development.local", ".env.local", ".env.development", ".env"); '
+                                       'require "./config/application"; '
+                                       'key = ENV["SECRET_KEY_BASE"] || Rails.application.credentials.secret_key_base; '
+                                       'print((!ENV["SECRET_KEY_BASE_DUMMY"] && key.present?) ? "configured" : "fallback")'])
+            if configured == 'configured':
+                return
+            raise HandoffError('primary development signing configuration is unavailable; preserve existing workers')
+        if not original.is_file() or original.stat().st_size == 0:
+            raise HandoffError('primary development signing file is unavailable or empty')
+        destination = Path(source) / 'tmp/local_secret.txt'
+        if destination.parent.is_symlink() or (destination.parent.exists() and not destination.parent.is_dir()):
+            raise HandoffError('replacement temporary directory is unsafe')
+        if destination.is_symlink() and destination.resolve() == original.resolve():
+            return
+        if destination.exists() or destination.is_symlink():
+            raise HandoffError('replacement signing file already exists; inspect the recorded generation')
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        destination.symlink_to(original)
+
     def start(self, state):
         source = Path(state['source'])
         generation = Path(state['new_readiness'])
@@ -478,6 +501,7 @@ end
             if original.is_file() and not destination.exists():
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.symlink_to(original)
+        self.share_development_secret(source)
         environment = dict(self.environment)
         names = self.command(['bundle', 'exec', 'ruby', '-rdotenv', '-rjson', '-r./config/worktree_database_names', '-e',
                               'Dotenv.load(".env.development.local", ".env.local", ".env.development", ".env"); '

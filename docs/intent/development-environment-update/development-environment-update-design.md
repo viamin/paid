@@ -316,3 +316,18 @@ notes. Keep them in the primary checkout and declare their exclusion in the
 snapshot receipt. Continue binding the original primary fingerprint, including
 those notes, so concurrent edits remain detectable. Tracked documentation and
 other untracked source retain normal capture and hooks.
+
+## Development signing configuration
+
+Immutable worker snapshots share the primary Rails development fallback secret
+through an ignored `tmp/local_secret.txt` link created before either role starts.
+A separate generated key breaks worker-signed credential delivery to the primary
+web application. Parallel first boots can also read Rails' fallback file while
+it is still empty. The updater neither generates a replacement primary key nor
+copies secret values into Git, launch arguments, metadata or logs.
+
+When no fallback file exists, the updater accepts only verified explicit
+`SECRET_KEY_BASE` or encrypted-credential configuration. Empty primary files,
+conflicting snapshot files and unsafe temporary directories defer without
+changing running workers. A started generation's signing configuration is never
+rewritten. Signing-key rotation requires coordinated web/worker adoption.

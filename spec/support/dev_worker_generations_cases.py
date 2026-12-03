@@ -19,6 +19,68 @@ class GenerationCases(unittest.TestCase):
         self.manager.environment['RAILS_ENV'] = 'development'
         self.manager.directory.mkdir(mode=0o700, parents=True)
 
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_snapshot_links_the_primary_signing_file_before_parallel_worker_boot(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.write_text('fixture-development-key')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        self.manager.share_development_secret(source)
+        destination = source / 'tmp/local_secret.txt'
+        self.assertTrue(destination.is_symlink())
+        self.assertEqual(destination.resolve(), primary.resolve())
+        self.assertEqual(destination.read_text(), 'fixture-development-key')
+        self.manager.share_development_secret(source)
+        self.assertTrue(destination.is_symlink())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_an_empty_primary_signing_file_defers_instead_of_spreading_a_boot_race(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.touch()
+        with self.assertRaisesRegex(HandoffError, 'signing'):
+            self.manager.share_development_secret(self.root / 'replacement/source')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_missing_fallback_signing_file_defers_without_generating_a_new_primary_key(self):
+        with patch.object(self.manager, 'command', return_value='fallback'):
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(self.root / 'replacement/source')
+        self.assertFalse((self.root / 'tmp/local_secret.txt').exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_explicit_environment_or_credentials_signing_configuration_needs_no_local_file(self):
+        source = self.root / 'replacement/source'
+        with patch.object(self.manager, 'command', return_value='configured') as command:
+            self.manager.share_development_secret(source)
+        self.assertIn('credentials.secret_key_base', command.call_args.args[0][-1])
+        self.assertFalse((source / 'tmp/local_secret.txt').exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_an_existing_snapshot_signing_file_is_preserved_and_rejected(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.write_text('primary-fixture')
+        source = self.root / 'replacement/source'
+        destination = source / 'tmp/local_secret.txt'
+        destination.parent.mkdir(parents=True)
+        destination.write_text('standby-fixture')
+        with self.assertRaisesRegex(HandoffError, 'signing'):
+            self.manager.share_development_secret(source)
+        self.assertEqual(destination.read_text(), 'standby-fixture')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_signing_link_cannot_follow_an_external_temporary_directory(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.write_text('primary-fixture')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        (source / 'tmp').symlink_to(self.root / 'tmp', target_is_directory=True)
+        with self.assertRaisesRegex(HandoffError, 'temporary'):
+            self.manager.share_development_secret(source)
+
     def test_only_known_compatible_paths_roll(self):
         self.assertTrue(compatible_changes(['app/services/containers/provision.rb',
                                            'app/temporal/activities/run_agent_activity.rb', 'docs/guide.md',
@@ -471,6 +533,8 @@ class GenerationCases(unittest.TestCase):
             self.assertFalse(any(call.args[0] in ('merge', 'pull', 'worktree') for call in calls.call_args_list))
 
     def test_replacement_pins_operating_identity_without_persisting_secrets(self):
+        self.root.joinpath('tmp').mkdir(exist_ok=True)
+        self.root.joinpath('tmp/local_secret.txt').write_text('fixture-development-key')
         generation = self.root / 'replacement'
         source = generation / 'source'
         source.mkdir(parents=True)
@@ -500,6 +564,8 @@ class GenerationCases(unittest.TestCase):
         self.assertNotIn('private-password', procfile)
         self.assertNotIn('private-token', procfile)
         self.assertTrue(source.joinpath('.env').is_symlink())
+        self.assertTrue(source.joinpath('tmp/local_secret.txt').is_symlink())
+        self.assertNotIn('fixture-development-key', procfile)
 
     def test_database_capacity_failure_defers_before_replacement_boot(self):
         profiles = {'agent': {'profiles': {'agent': {}}}, 'poll': {'profiles': {'poll': {}}}}
@@ -534,6 +600,8 @@ class GenerationCases(unittest.TestCase):
             command.assert_not_called()
 
     def test_uncertain_launch_cannot_start_a_second_replacement_supervisor(self):
+        self.root.joinpath('tmp').mkdir(exist_ok=True)
+        self.root.joinpath('tmp/local_secret.txt').write_text('fixture-development-key')
         generation = self.root / 'replacement'
         source = generation / 'source'
         source.mkdir(parents=True)
@@ -554,6 +622,8 @@ class GenerationCases(unittest.TestCase):
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
     def test_launcher_disables_restart_through_environment_without_empty_cli_arguments(self):
+        self.root.joinpath('tmp').mkdir(exist_ok=True)
+        self.root.joinpath('tmp/local_secret.txt').write_text('fixture-development-key')
         generation = self.root / 'replacement'
         source = generation / 'source'
         source.mkdir(parents=True)
