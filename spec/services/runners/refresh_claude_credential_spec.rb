@@ -171,31 +171,38 @@ RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-A
     expect(credential.reload.token).to include("new-refresh")
   end
 
-  it "retains a native rotation when the operating drain interrupts the exchange", :interrupt_refresh_regression do
-    cancellation = Interrupt.new("operating cancellation")
-    expect(service).to receive(:exchange).once do |directory|
-      File.write(File.join(directory, ".credentials.json"), rotated)
-      Thread.current.raise(cancellation)
+  context "with production connection locking", :interrupt_refresh_regression do
+    # Fixture ThreadMonitor overrides interrupt masks; production uses NullLock.
+    self.lock_threads = false
+
+    it "retains a native rotation when the operating drain interrupts the exchange" do
+      expect(ActiveRecord::Base.connection.lock).to equal(ActiveSupport::Concurrency::NullLock)
+      cancellation = Interrupt.new("operating cancellation")
+      expect(service).to receive(:exchange).once do |directory|
+        File.write(File.join(directory, ".credentials.json"), rotated)
+        Thread.current.raise(cancellation)
+      end
+
+      expect { service.call }.to raise_error(Interrupt) do |error|
+        expect(error).to equal(cancellation)
+      end
+      expect(credential.reload.token).to include("new-refresh")
     end
 
-    expect { service.call }.to raise_error(Interrupt) do |error|
-      expect(error).to equal(cancellation)
-    end
-    expect(credential.reload.token).to include("new-refresh")
-  end
+    it "finishes the canonical write before propagating an operating interrupt" do
+      expect(ActiveRecord::Base.connection.lock).to equal(ActiveSupport::Concurrency::NullLock)
+      cancellation = Interrupt.new("operating cancellation")
+      stub_exchange
+      expect(service).to receive(:persist).and_wrap_original do |original, *arguments, **options|
+        Thread.current.raise(cancellation)
+        original.call(*arguments, **options)
+      end
 
-  it "finishes the canonical write before propagating an operating interrupt", :interrupt_refresh_regression do
-    cancellation = Interrupt.new("operating cancellation")
-    stub_exchange
-    expect(service).to receive(:persist).and_wrap_original do |original, *arguments, **options|
-      Thread.current.raise(cancellation)
-      original.call(*arguments, **options)
+      expect { service.call }.to raise_error(Interrupt) do |error|
+        expect(error).to equal(cancellation)
+      end
+      expect(credential.reload.token).to include("new-refresh")
     end
-
-    expect { service.call }.to raise_error(Interrupt) do |error|
-      expect(error).to equal(cancellation)
-    end
-    expect(credential.reload.token).to include("new-refresh")
   end
 
   it "does not mistake unchanged usable material for a completed refresh" do
