@@ -522,5 +522,7 @@ failures when no tmux socket responds.
   Persisted-job corrections SHALL be limited to unperformed, unlocked work and
   preserve identity, arguments, attempts and schedule; changing class defaults
   alone SHALL NOT be claimed as adoption of already queued work.
-  *Tests:* `spec/jobs/process_run_queue_job_priority_spec.rb`.
+  *Tests:* `spec/config/application_job_queue_priority_spec.rb`,
+  `spec/jobs/delayed_human_feedback_collection_job_spec.rb`,
+  `spec/jobs/process_run_queue_job_priority_spec.rb`.
   *Code:* `ProcessRunQueueJob`, `HumanFeedbackCollectionJob`.
