@@ -116,7 +116,10 @@ limited-environment marker that `ScanPaidPrsActivity` recognizes without
 emitting review-feedback triggers or ready advancement; it SHALL emit the
 terminal environment stop without scheduling a coding or review run. If the
 diff is unavailable, it SHALL instead expose an actionable unavailable stop.
-External CI and source acceptance remain distinct evidence.
+External CI and source acceptance remain distinct evidence. Verified current-head
+prepared-image recovery under CONTAINER-RUNTIME-081 MAY request a normal review
+within existing budgets, without clean-review credit or repeated attempts against
+the same image and head.
   *Code:* `app/services/prompts/goal_review_pull_request.rb` (`TEMPLATE`),
   `app/temporal/activities/scan_paid_prs_activity.rb`
   (`#check_review_bot_status`), and

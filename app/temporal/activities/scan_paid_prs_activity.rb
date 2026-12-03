@@ -116,6 +116,7 @@ module Activities
     def execute(input)
       @pr_progress_states = {}
       @live_pr_states = {}
+      @review_environment_recoveries = {}
       @label_applied_at_cache = {}
       # Per-scan caches must be reset each execute: bin/temporal_worker builds
       # activity instances once at boot and the temporalio SDK invokes execute
@@ -644,6 +645,12 @@ module Activities
 
       # @spec CONTAINER-RUNTIME-081
       if ReviewDependencyImages::AutomaticSelection.blocked?(project: project, pr_number: issue.github_number, head_sha: head_sha)
+        recovered = restored_review_environment_triggers(project, issue, client)
+        if recovered.any?
+          return { issue_id: issue.id, pr_number: issue.github_number, phase: issue.pr_review_phase,
+                   focus: "review_feedback", triggers: recovered }
+        end
+
         return { issue_id: issue.id, pr_number: issue.github_number, phase: issue.pr_review_phase,
                  focus: "review_feedback", triggers: [ { type: "review_environment_unavailable", details: "Recorded review environment unavailable" } ] }
       end
@@ -2813,9 +2820,12 @@ module Activities
       paid_agent_limit_reached_for_latest_review =
         paid_agent_review_limit_reached_for_review?(project, reviews, latest, issue)
 
-      # A limited Case C review is terminal and must not be masked by a newer
-      # body-only clean comment, which would otherwise allow auto-merge.
+      # A body-only clean comment cannot waive a limited review. Only verified
+      # prepared capability can request another review, without clean credit.
       if paid_agent_limited_review?(latest)
+        recovered = restored_review_environment_triggers(project, issue, client)
+        return recovered if recovered.any?
+
         return [ { type: "review_environment_unavailable", details: "Review environment unavailable" } ]
       end
 
@@ -2930,6 +2940,24 @@ module Activities
     MAX_REVIEW_GOAL_RETRIES = 3
     REVIEW_GOAL_RETRYABLE_FAILURE_STATUSES = Reviews::AutomaticRunHistory::RETRYABLE_FAILURE_STATUSES
 
+    # @spec CONTAINER-RUNTIME-081
+    def restored_review_environment_triggers(project, issue, client)
+      return [] unless project && issue && project.review_enabled? && project.review_method(:paid_agent).enabled?
+      return [] if issue.escalated_phase?
+
+      head_sha = live_pr_states.dig(issue.id, :head_sha)
+      key = [ issue.id, head_sha ]
+      @review_environment_recoveries ||= {}
+      unless @review_environment_recoveries.key?(key)
+        @review_environment_recoveries[key] = ReviewDependencyImages::AutomaticSelection.recovery_available?(
+          project: project, pr_number: issue.github_number, head_sha: head_sha, input_client: client
+        )
+      end
+      return [] unless @review_environment_recoveries[key]
+
+      check_paid_agent_review_status(project, issue, environment_recovered: true)
+    end
+
     # Returns a paid_agent_review_pending trigger when no up-to-date completed
     # automatic paid_agent review-goal run exists and the max_review_rounds
     # limit has not been reached. Unfinished automatic review runs keep
@@ -2943,7 +2971,7 @@ module Activities
     # Returns [] when the retry limit is reached so no more review-goal runs
     # are queued (#1002). Callers separately decide whether that exhaustion
     # should escalate the PR or let another enabled bot continue review gating.
-    def check_paid_agent_review_status(project, issue, progress_state: nil)
+    def check_paid_agent_review_status(project, issue, progress_state: nil, environment_recovered: false)
       return [] unless issue
 
       progress_state ||= pr_progress_state(project, issue)
@@ -2975,6 +3003,10 @@ module Activities
 
       if max_rounds.present? && finished_count >= max_rounds.to_i
         return []
+      end
+
+      if environment_recovered
+        return [ { type: "paid_agent_review_pending", details: "Compatible prepared review environment restored" } ]
       end
 
       # When review-goal runs finish without a usable review, re-emit the trigger so the
