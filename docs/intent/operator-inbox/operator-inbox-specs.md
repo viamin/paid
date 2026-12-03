@@ -1020,9 +1020,11 @@
   retained layered-verification finding has been independently verified
   repaired, the Inbox, scoped bearer API, and MCP SHALL invoke the same
   revision-bound resolution command and expose matching list/count state. The
-  command SHALL retain the evidence and rationale that justified the action,
-  refuse stale source or code scope and incomplete/failed acceptance evidence,
-  and leave canonical-intent approval on its separate workflow.
+  command SHALL retain the evidence and rationale that justified each action in
+  an append-only resolution history, so resolving a recurrence appends a new
+  receipt without discarding earlier repair audit history. It SHALL refuse
+  stale source or code scope and incomplete/failed acceptance evidence, and
+  leave canonical-intent approval on its separate workflow.
   *Code:* `Inbox::ResolveVerifiedLayeredVerificationFinding`,
   `InboxController`, `Api::V1::InboxController`,
   `Tools::ResolveVerifiedLayeredVerificationFinding`.

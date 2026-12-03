@@ -488,11 +488,12 @@ An authorized operator may resolve an existing finding only through the shared
 `Inbox::ResolveVerifiedLayeredVerificationFinding` command. The Inbox, bearer
 API, and MCP surfaces authorize their project action and then pass the same
 finding, current code revision, obligation source revision, targeted new check
-result IDs, actor, and rationale to that command. It records those inputs with
-the resolution, changes the finding to `resolved`, and leaves the original
-finding, observations, detecting results, limitations, and prior decisions
-unchanged. This records a verified implementation repair; it neither approves
-nor changes canonical intent and it never starts a repair run.
+result IDs, actor, and rationale to that command. It appends those inputs as one
+receipt in the finding's append-only `verified_repair_resolutions` decision
+history, changes the finding to `resolved`, and leaves the original finding,
+observations, detecting results, limitations, and prior decisions unchanged.
+This records a verified implementation repair; it neither approves nor changes
+canonical intent and it never starts a repair run.
 
 Immediately before resolution, the command fetches the current default-branch
 revision, confirms the canonical source content still matches the obligation's
@@ -502,7 +503,9 @@ and report `completed` plus `supported`. `failed_assertion`, `execution_error`,
 `incomplete`, `not_run`, `non_applicable`, stale, or mismatched evidence keeps
 the finding open with its uncertainty visible. A later distinct contradictory
 observation reopens that same finding through the existing identity and
-observation path; an exact replay remains a no-op.
+observation path; an exact replay remains a no-op. Resolving such a recurrence
+appends a further receipt to the same history, so no earlier repair receipt
+(actor, rationale, revisions, or evidence IDs) is ever overwritten.
 
 ### Stale-action validation
 

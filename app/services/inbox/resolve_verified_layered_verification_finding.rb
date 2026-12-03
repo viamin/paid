@@ -26,7 +26,7 @@ module Inbox
         validate_current_scope!
         results = targeted_results
         validate_results!(results)
-        finding.update!(status: "resolved", decision: finding.decision.merge("verified_repair_resolution" => resolution_record))
+        finding.update!(status: "resolved", decision: decision_with_appended_resolution)
       end
       finding
     end
@@ -95,6 +95,16 @@ module Inbox
         "code_revision" => code_revision, "source_revision" => source_revision,
         "check_result_ids" => check_result_ids.sort
       }
+    end
+
+    # Append-only: a finding reopened by a recurrence and resolved again must keep
+    # every earlier repair receipt (LAYERED-VERIFY-017 reopen path).
+    def decision_with_appended_resolution
+      finding.decision.merge("verified_repair_resolutions" => prior_resolutions + [ resolution_record ])
+    end
+
+    def prior_resolutions
+      Array(finding.decision["verified_repair_resolutions"])
     end
 
     def obligation = finding.obligation
