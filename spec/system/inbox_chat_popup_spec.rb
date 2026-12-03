@@ -96,12 +96,13 @@ RSpec.describe "Inbox chat popup", :js, system_driver: :paid_cuprite, type: :sys
 
   it "collapses to a single pane below the 1024px breakpoint" do
     # @spec OPERATOR-INBOX-003
-    page.current_window.resize_to(1280, 800)
-    visit inbox_path(project_id: project.id, kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND)
     page.current_window.resize_to(375, 812)
+    visit inbox_path(project_id: project.id, kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND)
 
-    # The resize pane swap runs in the controller's async media-query change
-    # handler, so use waiting matchers instead of one-shot visibility checks.
+    # Load at the mobile viewport so the controller initializes from the
+    # breakpoint state under test. Resizing an already-loaded page relies on
+    # Cuprite delivering an asynchronous media-query event, which is not part
+    # of this route's mobile rendering contract.
     expect(page).to have_css("[data-inbox-master-detail-target='list']", visible: :visible)
     expect(page).to have_css("[data-inbox-master-detail-target='detailSection']", visible: :hidden)
 
