@@ -188,3 +188,18 @@
   generation. Secret values SHALL NOT enter Git, launch arguments or diagnostics.
   *Code:* `bin/lib/dev_worker_generations.py`.
   *Test:* `spec/support/dev_worker_generations_cases.py`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-015** — When an explicit committed local
+  worker revision is requested, Paid SHALL require a full commit SHA descending
+  from every active immutable local worker revision, then retain cumulative
+  compatibility, readiness, shared-budget, admission, retirement and rollback
+  checks. Bootstrap and unpinned inputs SHALL defer. The primary HEAD, index,
+  pending edits and other services SHALL remain unchanged. Checkout mutation or
+  source races SHALL defer before admission. Pending handoffs SHALL retain their
+  existing pinned target. Receipts SHALL identify excluded primary changes and
+  SHALL NOT authorize an adoption claim for the whole dirty primary source.
+  Ordinary full-workspace snapshots SHALL retain their existing contract.
+  *Code:* `bin/dev-update`, `bin/lib/dev_worker_snapshot.py`,
+  `bin/lib/dev_worker_generations.py`.
+  *Tests:* `spec/support/dev_worker_snapshot_cases.py`,
+  `spec/support/dev_worker_generations_cases.py`, `spec/lib/dev_update_spec.rb`.

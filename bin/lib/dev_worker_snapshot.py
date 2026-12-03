@@ -4,6 +4,7 @@
 """
 import hashlib
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -106,6 +107,28 @@ class SourceSnapshot:
         return {'revision': self.git('rev-parse', 'HEAD', cwd=destination).decode().strip(),
                 'primary_revision': revision, 'primary_signature': before,
                 'primary_deployment_revision': primary_identity, 'files': list(files), 'excluded_operational_notes': excluded}
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def capture_commit(self, destination, revision):
+        if not re.fullmatch(r'[0-9a-f]{40}', revision):
+            raise HandoffError('snapshot revision must be a full commit SHA')
+        resolved = self.git('rev-parse', '--verify', revision + '^{commit}').decode().strip()
+        if resolved != revision:
+            raise HandoffError('snapshot revision must identify a commit')
+        before, files = self.inputs()
+        primary_identity = self.deployment_identity()
+        primary_revision = self.git('rev-parse', 'HEAD').decode().strip()
+        destination = Path(destination)
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.git('worktree', 'add', '-b', 'paid/local-snapshot/' + uuid.uuid4().hex, str(destination), revision)
+        if self.inputs()[0] != before or self.deployment_identity() != primary_identity:
+            raise HandoffError('primary source changed during snapshot capture')
+        if self.git('rev-parse', 'HEAD', cwd=destination).decode().strip() != revision or self.git('status', '--porcelain', '--untracked-files=normal', cwd=destination):
+            raise HandoffError('pinned snapshot source changed during checkout')
+        return {'revision': revision, 'capture_mode': 'commit',
+                'primary_revision': primary_revision, 'primary_signature': before,
+                'primary_deployment_revision': None, 'observed_primary_deployment_revision': primary_identity,
+                'files': [], 'excluded_primary_changes': list(files)}
 
     def discard(self, destination):
         destination = Path(destination)
