@@ -12341,6 +12341,16 @@ RSpec.describe Activities::ScanPaidPrsActivity do
   end
 
   describe "TDD test-review gating" do
+    before do
+      allow(Llm::Request).to receive(:call) do |prompt:, **|
+        sources = JSON.parse(prompt.split("Feedback:\n", 2).last)
+        output = JSON.generate(outcome: "contract_defect", defects: sources.map { |source|
+          { source_key: source.fetch("source_key"), body: source.fetch("body") }
+        })
+        instance_double(AgentHarness::Response, success?: true, output:)
+      end
+    end
+
     let(:pull_request) do
       create(:issue, :pull_request,
         project: project,
@@ -13035,6 +13045,44 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         .with(project.full_name, 42, [ "paid-test-changes-requested" ])
     end
 
+    it "defers an existing review's missing-implementation feedback to implementation" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      pull_request
+      stub_non_strict_tdd_review(review_body: "Implement the production behavior so this test passes.")
+      stub_tdd_feedback_classification(outcome: "missing_implementation")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
+        hash_including(type: "tdd_tests_approved")
+      )
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(pull_request.reload.labels).to contain_exactly("paid-generated", "paid-automation", "paid-tests-approved")
+    end
+
+    it "does not replay a test-only revision after no changes to phase-incompatible feedback" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      pull_request
+      feedback_payload = {
+        "reviews" => [ { "review_id" => 1, "author" => "paid-code-reviewer[bot]", "body" => "Implement production." } ],
+        "threads" => []
+      }
+      create(:agent_run, :no_output, project: project, source_pull_request_number: 42, goal: "create_pr", tdd_phase: "test_writing",
+        error_message: "no_changes", external_metadata: { "tdd_review_feedback" => {
+          "fingerprint" => Digest::SHA256.hexdigest(feedback_payload.to_json)
+        } })
+      stub_current_non_strict_tdd_review(review_body: "Implement production.")
+      stub_tdd_feedback_classification(outcome: "missing_implementation")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
+        hash_including(type: "tdd_tests_approved")
+      )
+      expect(decision_types_for(result)).not_to include("escalate")
+    end
+
     [ "labels", "local control" ].each do |control|
       it "escalates instead of scheduling an eleventh automated rejected-test revision with #{control}" do # @spec TDD-PR-007
         project.update!(tdd_mode: "non_strict", max_draft_review_rounds: 10)
@@ -13153,6 +13201,13 @@ RSpec.describe Activities::ScanPaidPrsActivity do
   end
 
   private
+
+  def stub_tdd_feedback_classification(outcome:, feedback: nil)
+    defects = Array(feedback)
+    allow(Llm::Request).to receive(:call).and_return(
+      instance_double(AgentHarness::Response, success?: true, output: JSON.generate(outcome:, defects:))
+    )
+  end
 
   # Helper to stub GitHub API calls with sensible defaults.
   # Override specific parameters to test different signal combinations.
