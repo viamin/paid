@@ -39,16 +39,38 @@ module AgentRuns
       return unless automatic_authorization?(agent_run)
       return unless Automation::RolloutGuard.enabled?(agent_run.project)
 
-      capability = PHASE_CAPABILITIES[agent_run.goal]
-      return if capability.nil?
+      policy = effective_policy_for(agent_run)
+      policy unless policy.permitted?
+    end
 
-      policy = Automation::EffectivePolicy.call(
+    # One effective policy for a queued run's execution authority. A
+    # report-only acceptance audit is a closeout report rather than issue
+    # preparation: its authority is the delegated Merge/issue-closure policy
+    # captured when the audit was admitted. Every other goal keeps the phase
+    # that owns its capability.
+    # @spec AUTOMATION-PHASES-020 @spec PARTIAL-CLOSEOUT-066
+    def self.effective_policy_for(agent_run)
+      if acceptance_audit_run?(agent_run)
+        return unless agent_run.issue
+
+        return PartialCloseouts::AuditAuthority.call(issue: agent_run.issue, request: agent_run.continuation_request)
+      end
+
+      capability = PHASE_CAPABILITIES[agent_run.goal]
+      return unless capability
+
+      Automation::EffectivePolicy.call(
         project: agent_run.project.reload,
         phase: Automation::Phases.for_capability(capability),
         work_item: agent_run,
         trigger: :automatic
       )
-      policy unless policy.permitted?
+    end
+
+    # The durable typed provenance of a report-only acceptance audit: its
+    # continuation request records the mode the run was authorized under.
+    def self.acceptance_audit_run?(agent_run)
+      agent_run.continuation_request&.evidence&.fetch("continuation_mode", nil) == "acceptance_audit"
     end
 
     def initialize(agent_run, after_claim: false)
@@ -106,7 +128,8 @@ module AgentRuns
 
     def cancel_phase_unauthorized_run
       cancel_run(reason: "Authorization for #{agent_run.goal} was withdrawn before the run started " \
-                         "(#{@phase_policy.reason}); it will be re-seeded when the phase permits it again")
+                         "(#{@phase_policy.reason}); it will be re-seeded when the authority permits it again",
+        deferral: true)
     end
 
     def continuation_run?
@@ -263,13 +286,14 @@ module AgentRuns
     # post-claim recheck while the run has its private claim sentinel, closing
     # the policy-change race between peek and claim. A workflow ID or running
     # status is already executing and remains owned by the normal lifecycle.
-    def cancel_run(reason: nil)
+    def cancel_run(reason: nil, deferral: false)
       reason ||= "This issue is no longer eligible for automatic work. " \
                  "It will be queued again when it becomes eligible."
 
       cancelled = agent_run.with_lock do
         next false unless cancellable_before_execution?
 
+        mark_authorization_withdrawn if deferral
         agent_run.cancel!(error: reason)
       end
 
@@ -278,6 +302,16 @@ module AgentRuns
     rescue => e
       log_failure(e)
       false
+    end
+
+    # A queued run the system cancelled because its execution authority was
+    # withdrawn before it started. The marker separates that deferral from an
+    # operator's cancellation, so closeout recovery may re-seed the former
+    # and never revive the latter.
+    def mark_authorization_withdrawn
+      agent_run.update!(external_metadata: agent_run.external_metadata.merge(
+        AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY => true
+      ))
     end
 
     def cancellable_before_execution?
