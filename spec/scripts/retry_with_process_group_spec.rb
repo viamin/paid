@@ -471,7 +471,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
 
   def wait_for_child_pid_file(path)
     Timeout.timeout(2, RuntimeError, "Timed out waiting for child PID file: #{path}") do
-      sleep 0.01 until File.exist?(path)
+      sleep 0.01 until File.size?(path)
     end
   end
 

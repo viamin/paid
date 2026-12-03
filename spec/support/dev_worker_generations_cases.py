@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from dev_worker_generations import Generations, compatible_changes, readiness_paths
 from rolling_worker_handoff import HandoffError
@@ -19,6 +19,29 @@ class GenerationCases(unittest.TestCase):
         self.manager.environment['RAILS_ENV'] = 'development'
         self.manager.directory.mkdir(mode=0o700, parents=True)
 
+    def resolved_key(self, fingerprint='a' * 64):
+        """Answer the signing probe with one resolved key."""
+        return patch.object(self.manager, 'command', return_value='paid_signing:' + fingerprint)
+
+    def operating_command(self, arguments, **_options):
+        """Answer the operating probes with fixed operating configuration."""
+        if arguments[0] == 'git':
+            return 'a' * 40
+        if arguments[0:3] == ['bundle', 'exec', 'ruby']:
+            if '-rjson' in arguments:
+                return '["operating_primary", "operating_cable"]'
+            return 'paid_signing:' + 'a' * 64
+        return ''
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_primary_supervisor_inspection_skips_an_inaccessible_process(self):
+        process = MagicMock()
+        process.name = '1234'
+        process.stat.return_value.st_uid = os.getuid()
+        process.joinpath.return_value.resolve.side_effect = PermissionError
+        with patch('dev_worker_generations.Path.iterdir', return_value=[process]):
+            self.assertEqual(list(self.manager.primary_supervisors()), [])
+
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
     def test_snapshot_links_the_primary_signing_file_before_parallel_worker_boot(self):
         primary = self.root / 'tmp/local_secret.txt'
@@ -26,12 +49,14 @@ class GenerationCases(unittest.TestCase):
         primary.write_text('fixture-development-key')
         source = self.root / 'replacement/source'
         source.mkdir(parents=True)
-        self.manager.share_development_secret(source)
+        with self.resolved_key():
+            self.manager.share_development_secret(source, dict(self.manager.environment))
         destination = source / 'tmp/local_secret.txt'
         self.assertTrue(destination.is_symlink())
         self.assertEqual(destination.resolve(), primary.resolve())
         self.assertEqual(destination.read_text(), 'fixture-development-key')
-        self.manager.share_development_secret(source)
+        with self.resolved_key():
+            self.manager.share_development_secret(source, dict(self.manager.environment))
         self.assertTrue(destination.is_symlink())
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
@@ -40,22 +65,90 @@ class GenerationCases(unittest.TestCase):
         primary.parent.mkdir(parents=True, exist_ok=True)
         primary.touch()
         with self.assertRaisesRegex(HandoffError, 'signing'):
-            self.manager.share_development_secret(self.root / 'replacement/source')
+            self.manager.share_development_secret(self.root / 'replacement/source', dict(self.manager.environment))
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
     def test_missing_fallback_signing_file_defers_without_generating_a_new_primary_key(self):
-        with patch.object(self.manager, 'command', return_value='fallback'):
+        with self.resolved_key('missing'):
             with self.assertRaisesRegex(HandoffError, 'signing'):
-                self.manager.share_development_secret(self.root / 'replacement/source')
+                self.manager.share_development_secret(self.root / 'replacement/source', dict(self.manager.environment))
         self.assertFalse((self.root / 'tmp/local_secret.txt').exists())
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
-    def test_explicit_environment_or_credentials_signing_configuration_needs_no_local_file(self):
+    def test_explicit_environment_signing_configuration_needs_no_local_file(self):
         source = self.root / 'replacement/source'
-        with patch.object(self.manager, 'command', return_value='configured') as command:
-            self.manager.share_development_secret(source)
-        self.assertIn('credentials.secret_key_base', command.call_args.args[0][-1])
+        environment = dict(self.manager.environment)
+        with patch.object(self.manager, 'primary_supervisor_environment', return_value={'SECRET_KEY_BASE': 'primary-secret'}), \
+                self.resolved_key():
+            self.manager.share_development_secret(source, environment)
+        self.assertEqual(environment['SECRET_KEY_BASE'], 'primary-secret')
         self.assertFalse((source / 'tmp/local_secret.txt').exists())
+        self.assertFalse((self.root / 'tmp/local_secret.txt').exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_shell_only_secret_is_not_shared_with_the_replacement_worker(self):
+        source = self.root / 'replacement/source'
+        environment = dict(self.manager.environment, SECRET_KEY_BASE='shell-secret')
+        with self.resolved_key():
+            self.manager.share_development_secret(source, environment)
+        self.assertNotIn('SECRET_KEY_BASE', environment)
+        self.assertFalse((source / 'tmp/local_secret.txt').exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_blank_primary_secret_defers_before_the_replacement_boot(self):
+        source = self.root / 'replacement/source'
+        with patch.object(self.manager, 'primary_supervisor_environment', return_value={'SECRET_KEY_BASE': ' '}), \
+                self.resolved_key():
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_the_signing_probe_reads_the_environment_of_the_running_primary(self):
+        source = self.root / 'replacement/source'
+        with patch.object(self.manager, 'primary_supervisor_environment', return_value={'SECRET_KEY_BASE': 'primary-secret'}), \
+                self.resolved_key() as command:
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        primary_probe, worker_probe = command.call_args_list
+        self.assertEqual(primary_probe.kwargs['cwd'], self.root)
+        self.assertEqual(worker_probe.kwargs['cwd'], source)
+        self.assertEqual(primary_probe.kwargs['environment'], worker_probe.kwargs['environment'])
+        self.assertEqual(primary_probe.kwargs['environment']['SECRET_KEY_BASE'], 'primary-secret')
+        self.assertNotIn('-rdotenv', primary_probe.args[0])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_replacement_key_that_differs_from_the_primary_defers_before_the_boot(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.write_text('fixture-development-key')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        def command(arguments, **options):
+            digest = 'b' * 64 if options.get('cwd') == self.root else 'c' * 64
+            return 'paid_signing:' + digest
+        with patch.object(self.manager, 'command', side_effect=command):
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+        self.assertTrue((source / 'tmp/local_secret.txt').is_symlink())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_failing_signing_probe_defers_with_a_signing_error(self):
+        source = self.root / 'replacement/source'
+        with patch.object(self.manager, 'command', side_effect=HandoffError('generation operation failed: bundle')):
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_vanished_primary_signing_file_defers_before_the_replacement_launch(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.write_text('fixture-development-key')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        with self.resolved_key():
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        primary.unlink()
+        with self.assertRaisesRegex(HandoffError, 'signing'):
+            self.manager.verify_signing_configuration(source)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
     def test_an_existing_snapshot_signing_file_is_preserved_and_rejected(self):
@@ -67,7 +160,7 @@ class GenerationCases(unittest.TestCase):
         destination.parent.mkdir(parents=True)
         destination.write_text('standby-fixture')
         with self.assertRaisesRegex(HandoffError, 'signing'):
-            self.manager.share_development_secret(source)
+            self.manager.share_development_secret(source, dict(self.manager.environment))
         self.assertEqual(destination.read_text(), 'standby-fixture')
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
@@ -79,7 +172,7 @@ class GenerationCases(unittest.TestCase):
         source.mkdir(parents=True)
         (source / 'tmp').symlink_to(self.root / 'tmp', target_is_directory=True)
         with self.assertRaisesRegex(HandoffError, 'temporary'):
-            self.manager.share_development_secret(source)
+            self.manager.share_development_secret(source, dict(self.manager.environment))
 
     def test_only_known_compatible_paths_roll(self):
         self.assertTrue(compatible_changes(['app/services/containers/provision.rb',
@@ -611,13 +704,7 @@ class GenerationCases(unittest.TestCase):
         state['pool'] = str(self.root / 'operating-pool')
         self.manager.environment['DATABASE_URL'] = 'postgres://example:private-password@localhost/paid'
         self.root.joinpath('.env').write_text('PRIVATE_TOKEN=private-token')
-        def command(arguments, **_options):
-            if arguments[0] == 'git':
-                return 'a' * 40
-            if arguments[0:3] == ['bundle', 'exec', 'ruby']:
-                return '["operating_primary", "operating_cable"]'
-            return ''
-        with patch.object(self.manager, 'command', side_effect=command), \
+        with patch.object(self.manager, 'command', side_effect=self.operating_command), \
                 patch.object(self.manager, 'controller') as controller, \
                 patch('dev_worker_generations.subprocess.run') as run, patch('dev_worker_generations.source_check'):
             run.return_value.returncode = 0
@@ -674,13 +761,7 @@ class GenerationCases(unittest.TestCase):
         source.mkdir(parents=True)
         state = {'source': str(source), 'target': 'a' * 40, 'new_readiness': str(generation),
                  'pool': str(self.root / 'pool'), 'launch_requested': True}
-        def command(arguments, **_options):
-            if arguments[0] == 'git':
-                return 'a' * 40
-            if arguments[0:3] == ['bundle', 'exec', 'ruby']:
-                return '["operating_primary", "operating_cable"]'
-            return ''
-        with patch.object(self.manager, 'command', side_effect=command) as commands, \
+        with patch.object(self.manager, 'command', side_effect=self.operating_command) as commands, \
                 patch('dev_worker_generations.subprocess.run') as run:
             run.return_value.returncode = 1
             with self.assertRaisesRegex(HandoffError, 'launch is uncertain'):
@@ -696,15 +777,11 @@ class GenerationCases(unittest.TestCase):
         source.mkdir(parents=True)
         state = {'source': str(source), 'target': 'a' * 40, 'new_readiness': str(generation), 'pool': str(self.root / 'pool')}
         def command(arguments, **options):
-            if arguments[0] == 'git':
-                return 'a' * 40
-            if arguments[0:3] == ['bundle', 'exec', 'ruby']:
-                return '["operating_primary", "operating_cable"]'
             if arguments[0:2] == ['overmind', 'start']:
                 self.assertNotIn('', arguments)
                 self.assertEqual(options['environment']['OVERMIND_AUTO_RESTART'], '')
                 raise HandoffError('fixture launch observed')
-            return ''
+            return self.operating_command(arguments, **options)
         with patch.object(self.manager, 'command', side_effect=command), patch('dev_worker_generations.subprocess.run') as run:
             run.return_value.returncode = 1
             with self.assertRaisesRegex(HandoffError, 'launch observed'):
