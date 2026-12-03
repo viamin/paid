@@ -1,0 +1,260 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+require "ostruct"
+
+# @spec AUTO-MERGE-015
+RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
+  include ActiveJob::TestHelper
+
+  let(:project) { create(:project, auto_scan_prs: true, auto_fix_merge_conflicts: true) }
+  let(:requester) { create(:user, :member, account: project.account) }
+  let(:issue) { create(:issue, :pull_request, project:, github_number: 42) }
+  let(:run) do
+    create(:agent_run, :automatic, :failed, project:, issue:, initiating_user: requester, goal: "create_pr", focus: "merge_conflict",
+      source_pull_request_number: 42, result_commit_sha: "result-sha",
+      external_metadata: { "pre_run_head_sha" => "pre-sha", "conflict_repair_scope_assessment" => {
+        "status" => "unavailable", "head_sha" => "result-sha", "integration_base_sha" => "base-sha" } })
+  end
+
+  before do
+    allow(CostBudgets::Check).to receive(:call).and_return(allowed: true)
+  end
+
+  def schedule
+    run
+    described_class.call(project:, issue:, head_sha: "result-sha", base_sha: "base-sha")
+  end
+
+  it "admits one durable job and charges one follow-up across repeated scans" do
+    expect { 2.times { schedule } }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).exactly(:once)
+    expect(issue.reload.pr_followup_count).to eq(1)
+    expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+      "head_sha" => "result-sha", "base_sha" => "base-sha", "status" => "queued")
+    expect(run).to have_attributes(status: "failed", result_commit_sha: "result-sha")
+  end
+
+  it "does not admit a substantive rejection" do
+    run.external_metadata["conflict_repair_scope_assessment"]["status"] = "rejected"
+    run.save!
+    expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+  end
+
+  it "does not admit a paused project" do
+    project.update!(paused: true)
+    expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+  end
+
+  it "does not admit disabled automatic conflict repair" do
+    project.update!(auto_fix_merge_conflicts: false)
+    expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+  end
+
+  it "respects the existing follow-up cap" do
+    project.update!(max_pr_followup_runs: 1)
+    issue.update!(pr_followup_count: 1)
+    expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+  end
+
+  it "respects an exhausted cost budget" do
+    allow(CostBudgets::Check).to receive(:call).and_return(allowed: false)
+    expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+  end
+
+  it "does not renew admission after a terminal unavailable outcome" do
+    schedule
+    run.reload.external_metadata["automatic_scope_recovery"]["status"] = "unavailable"
+    run.save!
+    expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+  end
+
+  it "does not revive an older unavailable producer after a completed same-head repair" do
+    run
+    create(:agent_run, :automatic, :completed, project:, issue:, goal: "create_pr", focus: "merge_conflict",
+      source_pull_request_number: 42, result_commit_sha: "result-sha")
+    expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+  end
+
+  it "respects a human review hold" do
+    issue.update!(labels: [ "paid-hold-review" ])
+    expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+  end
+
+  it "refuses a revoked requester" do
+    run
+    requester.membership_for(project.account).update!(role: :viewer)
+    expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+  end
+
+  it "does not bypass an active PR owner" do
+    create(:agent_run, :automatic, project:, issue:, source_pull_request_number: 42, status: "running")
+    expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+  end
+
+  it "respects the PR token ceiling" do
+    project.update!(max_pr_auto_continue_tokens: 1)
+    run.update!(tokens_input: 2)
+    expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+  end
+
+  it "atomically rolls back the reservation when enqueue fails" do
+    run
+    job = ReassessAutomaticConflictScopeJob.new(run.id)
+    allow(ReassessAutomaticConflictScopeJob).to receive(:new).and_return(job)
+    allow(job).to receive(:enqueue).and_raise(ActiveJob::EnqueueError)
+    expect { schedule }.to raise_error(ActiveJob::EnqueueError)
+    expect(issue.reload.pr_followup_count).to eq(0)
+    expect(run.reload.external_metadata).not_to have_key("automatic_scope_recovery")
+  end
+
+  it "schedules through the ordinary scanner after lifecycle admission" do
+    run
+    activity = Activities::ScanPaidPrsActivity.new
+    activity.send(:live_pr_states)[issue.id] = { head_sha: "result-sha", base_sha: "base-sha" }
+    expect {
+      activity.send(:collect_scan_result, issue, {}, [], [], lifecycle: {
+        operational_failure_breaker: false, failure_streak_limit_reached: false,
+        pr_auto_continue_token_limit_reached: false, active_run_exists: false
+      })
+    }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+  end
+
+  context "with the durable GoodJob adapter" do
+    around do |example|
+      original = ReassessAutomaticConflictScopeJob.queue_adapter
+      ReassessAutomaticConflictScopeJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+      example.run
+    ensure
+      ReassessAutomaticConflictScopeJob.queue_adapter = original
+    end
+
+    it "persists the reserved job identity in the same database transaction" do
+      schedule
+      request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+      expect(GoodJob::Job.where(active_job_id: request.fetch("job_id"), job_class: "ReassessAutomaticConflictScopeJob")).to exist
+    end
+
+    it "rolls back the job and allowance together" do
+      run
+      ActiveRecord::Base.transaction(requires_new: true) do
+        schedule
+        raise ActiveRecord::Rollback
+      end
+      expect(GoodJob::Job.where(job_class: "ReassessAutomaticConflictScopeJob")).not_to exist
+      expect(run.reload.external_metadata).not_to have_key("automatic_scope_recovery")
+      expect(issue.reload.pr_followup_count).to eq(0)
+    end
+  end
+
+  context "when the admitted job executes" do
+    let(:client) { instance_double(GithubClient) }
+    let(:pr) { OpenStruct.new(head: OpenStruct.new(sha: "result-sha"), base: OpenStruct.new(sha: "base-sha")) }
+    let(:decision) do
+      ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair",
+        base_imported_paths: [], repair_authored_paths: [])
+    end
+
+    before do
+      allow(GithubClient).to receive(:new).and_return(client)
+      allow(client).to receive_messages(pull_request: pr, compare_summary: { files: [] })
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_return(decision)
+      schedule
+    end
+
+    def execute
+      request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+      job = ReassessAutomaticConflictScopeJob.new(run.id)
+      job.job_id = request.fetch("job_id")
+      job.perform_now
+    end
+
+    it "publishes separate approved evidence and preserves the original producer" do
+      original = run.reload.external_metadata.fetch("conflict_repair_scope_assessment").deep_dup
+      execute
+      expect(ConflictRepairScopeEvidence.where(agent_run: run).last).to have_attributes(status: "approved",
+        provider_head_sha: "result-sha", integration_base_sha: "base-sha", requested_by: requester)
+      expect(run.reload).to have_attributes(status: "failed", result_commit_sha: "result-sha")
+      expect(run.external_metadata.fetch("conflict_repair_scope_assessment")).to eq(original)
+      expect(run.external_metadata.fetch("automatic_scope_recovery")["status"]).to eq("approved")
+    end
+
+    %w[approved rejected].each do |status|
+      it "preserves a #{status} decision published before job execution" do
+        ConflictRepairScopeEvidence.create!(agent_run: run, account: project.account, project:, issue:, requested_by: requester,
+          pre_run_sha: "pre-sha", integration_base_sha: "base-sha", result_sha: "result-sha", provider_head_sha: "result-sha",
+          status:, explanation: "existing decision", base_imported_paths: [], repair_authored_paths: [])
+        expect(ConflictRepairs::AssessScope).not_to receive(:call)
+        execute
+        expect(ConflictRepairScopeEvidence.where(agent_run: run).count).to eq(1)
+        expect(run.reload.external_metadata.fetch("automatic_scope_recovery")["status"]).to eq("refused")
+      end
+    end
+
+    it "does not retry a substantive rejection hidden by a later unavailable observation" do
+      %w[rejected unavailable].each do |status|
+        ConflictRepairScopeEvidence.create!(agent_run: run, account: project.account, project:, issue:, requested_by: requester,
+          pre_run_sha: "pre-sha", integration_base_sha: "base-sha", result_sha: "result-sha", provider_head_sha: "result-sha",
+          status:, explanation: "existing observation", base_imported_paths: [], repair_authored_paths: [])
+      end
+      expect(ConflictRepairs::AssessScope).not_to receive(:call)
+      execute
+      expect(ConflictRepairScopeEvidence.where(agent_run: run).count).to eq(2)
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")["status"]).to eq("refused")
+    end
+
+    it "refuses disabled continuation before provider work" do
+      project.update!(auto_scan_prs: false)
+      expect(client).not_to receive(:pull_request)
+      execute
+      expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")["status"]).to eq("refused")
+    end
+
+    it "refuses a moved integration base without semantic work" do
+      pr.base.sha = "moved-base"
+      expect(ConflictRepairs::AssessScope).not_to receive(:call)
+      execute
+      expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
+    end
+
+    it "refuses revocation during semantic work before publication" do
+      allow(ConflictRepairs::AssessScope).to receive(:call) do
+        requester.membership_for(project.account).update!(role: :viewer)
+        decision
+      end
+      execute
+      expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
+    end
+
+    it "refuses automation disabled during semantic work before publication" do
+      allow(ConflictRepairs::AssessScope).to receive(:call) do
+        project.update!(auto_fix_merge_conflicts: false)
+        decision
+      end
+      execute
+      expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
+    end
+
+    it "records a timeout without admitting another job" do
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_raise(ApplicationJob::PerformTimeoutError)
+      execute
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include("status" => "unavailable", "reason" => "perform_timeout")
+      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
+    end
+
+    it "propagates cancellation without publishing or renewing admission" do
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_raise(Interrupt)
+      expect { execute }.to raise_error(Interrupt)
+      expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
+      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(run.reload).to have_attributes(status: "failed", result_commit_sha: "result-sha")
+    end
+
+    it "does not execute a replayed terminal job" do
+      execute
+      expect(client).not_to receive(:pull_request)
+      execute
+    end
+  end
+end

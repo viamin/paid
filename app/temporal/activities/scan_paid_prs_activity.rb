@@ -285,6 +285,15 @@ module Activities
     end
 
     def collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle:)
+      # @spec AUTO-MERGE-015
+      observed = live_pr_states[issue.id]
+      if observed && lifecycle && !lifecycle.values_at(:operational_failure_breaker,
+          :failure_streak_limit_reached, :pr_auto_continue_token_limit_reached, :active_run_exists).any?
+        recovery = ConflictRepairs::AutomaticScopeRecovery.call(project: issue.project, issue:,
+          head_sha: observed[:head_sha], base_sha: observed[:base_sha])
+        return if recovery
+      end
+
       scan_outcome = Automation::StrategyCoordinator.new(project: issue.project)
         .evaluate_pull_request_scan(
           record: issue,
@@ -638,6 +647,7 @@ module Activities
       live_pr_states[issue.id] = {
         draft: pr_data.draft == true,
         head_sha: head_sha,
+        base_sha: pr_data.respond_to?(:base) ? pr_base_sha(pr_data) : nil,
         head_updated_at: head_updated_at
       }
       # @spec INTENT-CONFORMANCE-010
