@@ -437,13 +437,15 @@ module Knowledge
       raise CloneError, "Invalid project name: #{name.inspect}"
     end
 
+    # @spec KNOWLEDGE-018
     def run_host_git(*args, timeout: 30)
       stdout, stderr, status = nil
       Timeout.timeout(timeout) do
         stdout, stderr, status = Open3.capture3("git", *args)
       end
       unless status.success?
-        raise CloneError, "git #{args.first} failed: #{stderr.first(500)}"
+        output = stderr.presence || stdout.presence || "no output"
+        raise CloneError, "git #{args.join(" ")} failed (exit #{status.exitstatus}): #{output.first(500)}"
       end
       stdout
     end

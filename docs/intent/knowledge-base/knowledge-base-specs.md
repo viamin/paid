@@ -34,6 +34,13 @@
   *Code:* `app/services/knowledge/containerized_runner.rb`.
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
 
+- [x] **KNOWLEDGE-018** — When a host-side Git command for a containerized
+  knowledge collection exits unsuccessfully, the collector SHALL raise a
+  `CloneError` that identifies the complete Git invocation, exit status, and
+  available command output, or explicitly states that no output was produced.
+  *Code:* `app/services/knowledge/containerized_runner.rb`.
+  *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
+
 - [x] **KNOWLEDGE-017** — When Docker fails while provisioning an isolated
   knowledge collector container, the collector SHALL classify the failure as a
   provisioning failure and retry it through the bounded collector-job retry

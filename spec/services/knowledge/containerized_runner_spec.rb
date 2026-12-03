@@ -143,6 +143,22 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
     end
 
+    # @spec KNOWLEDGE-018
+    it "reports a failed host Git command with its invocation, exit status, and available output" do
+      failed_status = instance_double(Process::Status, success?: false, exitstatus: 128)
+      allow(Open3).to receive(:capture3)
+        .with("git", "-C", "/tmp/paid-collector-test", "fetch", "--depth", "1", "origin", commit_sha)
+        .and_return([ "", "", failed_status ])
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::CloneError,
+        "git -C /tmp/paid-collector-test fetch --depth 1 origin #{commit_sha} failed (exit 128): no output"
+      )
+      expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
+    end
+
     it "creates a named volume instead of bind-mounting host paths" do
       described_class.new(project: project, commit_sha: commit_sha).run
 
