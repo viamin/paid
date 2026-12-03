@@ -244,7 +244,10 @@ RSpec.describe RetryTimedOutIssueGoalJob do
       expect { described_class.perform_now(agent_run.id) }.not_to change(AgentRun, :count)
 
       expect(parked.reload).to have_attributes(status: "rate_limited", rate_limited_until: be_present, stale_requeue_count: 1)
-      expect(agent_run.reload.status).to eq("retried")
+      expect(agent_run.reload.status).to eq("timeout")
+      expect(OrchestrationDecision.last).to have_attributes(status: "noop")
+      expect(OrchestrationDecision.last.outputs["reason"]).to eq("existing_active_run")
+      expect(ProcessRunQueueJob).not_to have_been_enqueued
     end
 
     # @spec AGENT-RETRY-014 AGENT-RETRY-015

@@ -68,6 +68,7 @@ module AgentRuns
 
     def handle_ineligible!(agent_run, assessment, decision_point:)
       return unless assessment.reason == :existing_active_run
+      return unless assessment.existing_run.goal == agent_run.goal
 
       mark_existing_run_retry!(agent_run, assessment.existing_run, assessment.attempt, decision_point)
       RetryableAttempts::RetryAttempt::Result.new(:existing_active_run, assessment.reason, agent_run, assessment.existing_run)
@@ -77,8 +78,12 @@ module AgentRuns
       existing_run = existing_active_run_for(agent_run)
       raise error unless existing_run
 
-      mark_existing_run_retry!(agent_run, existing_run, retry_number, decision_point)
-      RetryableAttempts::RetryAttempt::Result.new(:existing_active_run, :existing_active_run, agent_run, existing_run)
+      assessment = Assessment.new(false, :existing_active_run, retry_number, existing_run)
+      handled = handle_ineligible!(agent_run, assessment, decision_point:)
+      return handled if handled
+
+      record_skip!(agent_run, reason: assessment.reason, decision_point:, retry_number:)
+      RetryableAttempts::RetryAttempt::Result.new(:skipped, assessment.reason, agent_run, nil)
     end
 
     private

@@ -242,4 +242,5 @@
   for any goal SHALL block admission through
   `AgentRun::DEDUP_BLOCKING_STATUSES`; the boundary SHALL preserve that
   owner's status, recovery deadline, authority, and budget. Terminal owners
-  SHALL release the identity for ordinary later admission.
+  SHALL release the identity for ordinary later admission. A different-goal
+  owner SHALL NOT consume or supersede the refused source's retry lineage.
