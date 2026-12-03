@@ -19,6 +19,57 @@ reading GitHub changes or launching `bin/dev-update`. This leaves explicit
 operator adoption and recovery available without making automatic updates
 responsible for choosing a new known-good revision (MAIN-CI-010).
 
+## Source Integration and Operating Adoption
+
+Source integration and operating adoption are separate outcomes. A repository
+merge records that source acceptance completed; it does not establish that a
+checkout changed, dependencies were prepared, migrations ran, or the workers
+serving work booted the merged revision. The current `GitHubPollWorkflow`
+calls `TriggerDevEnvironmentUpdateActivity` after `MergePullRequestActivity`
+reports `merged: true`, including when it only observes an already-merged pull
+request. The activity then fetches changed paths and can spawn `bin/dev-update`.
+That is the only automatic post-merge operating trigger.
+
+`bin/dev-update` may pull a checkout, install dependencies through setup, run
+migrations, stop and start supervised processes, and verify worker readiness.
+Those operations are one operating transaction and cannot be split or deferred
+independently: migrations cannot be represented as complete before their
+checkout and dependency target are pinned, and a worker restart cannot be
+represented as adoption before its readiness identity matches that target. The
+GitHub merge itself remains a source operation. Webhook closeout handling
+records observations only and does not perform a development update.
+
+RDR-084 proposes a default-off deferred-adoption policy. When, and only when,
+that RDR is Final and its bootstrap prerequisite has been verified, the
+post-merge path will durably record a request pinned to the merged revision,
+changed paths, source pull request, and source-acceptance evidence instead of
+starting `bin/dev-update`. The request will preserve every contributing source
+pull request while coalescing its eligible operating target to the newest
+compatible revision. It will expose source merged, checkout updated, draining,
+adoption deferred, restart failed, and worker adopted separately, including
+expected and running revisions, bounded active counts, elapsed time, and an
+actionable release condition. A successful pull is not adoption evidence.
+
+The policy is deliberately not activated by this implementation. Existing
+workers can still execute the legacy trigger, so enabling a new source-side
+gate after it merges cannot protect the first affected merge. The required
+bootstrap must be authorized and tested before any affected source merge; it
+must prevent legacy-trigger update start without disabling unrelated
+self-repository behavior. Until then, current technical merge blockers and
+the #5293, #5326, #5306, and #5358 release conditions remain independent and
+unchanged.
+
+After the supported task-safe quiescence capability exists, a separate
+operator-authorized reconciliation path will recheck the pinned target,
+source scope, checkout/dependency/schema compatibility, worker identity and
+drain readiness before starting an operating update. Unknown compatibility,
+an active or ambiguous owner, timeout, crash, retry exhaustion, or restart
+failure remains deferred and visible. Reconciliation is bounded and
+idempotent; it neither cancels active owners nor enlarges attempts, deadlines,
+shutdown budgets, or admission limits. It records an abandoned drain only
+after distinguishing it from a live updater, and never reopens admission
+during a live stop/adoption boundary.
+
 ## Auto-Stash Safety
 
 Before pulling, the updater may temporarily stash a dirty working tree. The
@@ -195,6 +246,7 @@ the caller's generation; pre-stop abort reopens only unchanged workers.
 | Temporal worker quiescence | Consume the verified two-stage public SDK protocol for the actual supervisor cohort, retaining controller ownership through target boot verification; defer unsupported legacy workers | Activity-body file locks; sequential idle snapshots; shutdown as an admission fence; blocking notification callbacks; treating missing metadata as absence | Outstanding poll/eager reservations must settle before stop. Unknown identities cannot authorize replacement, and fresh target markers cannot prove the old process exited. See `TEMPORAL-ORCHESTRATION-021`. |
 | Recorder source boundary | Fixed role-specific readiness observations with typed public fields | Cross-container file reads, generic file readers, or process inspection | Preserves the existing safe readiness contract without making host filesystem/process access operator-controlled, and works across the independent role containers. |
 | Startup identity boundary | Snapshot before application loading and verify after worker construction | Capture only when readiness starts; reload application code after drift | A final-only snapshot can describe source newer than constants already loaded during boot; refusing the raced startup is deterministic and avoids unsafe generic reload behavior. |
+| Post-merge policy | Keep source integration distinct from a default-off, durable deferred operating-adoption request | Continue coupling all source merges to `bin/dev-update`; silently suppress updates | A reviewed source change needs its normal source gates, but it cannot honestly claim an operating change without compatibility, quiescence, and boot evidence. Suppression loses work; coupling lets an unsafe legacy updater decide operating state. |
 
 ## References
 

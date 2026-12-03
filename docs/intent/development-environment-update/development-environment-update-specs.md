@@ -101,3 +101,32 @@
   *Required tests:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/worker_admission_cohort_spec.rb`, the protocol's supplier and
   controller tests, and real unchanged-budget SDK/server adoption evidence.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-007** — When the owner has accepted
+  and deliberately activated the deferred-adoption policy after its bootstrap
+  prerequisite, a self-repository source merge whose independent source,
+  security, review, CI, migration, scope, and acceptance gates passed SHALL
+  durably record its merged revision, changed paths, pull-request lineage and
+  source-acceptance evidence, and SHALL NOT start checkout update, dependency
+  preparation, migration, image switch, worker stop, or worker adoption.
+  Repeated merge observations SHALL preserve prior source evidence and failures
+  while coalescing only the newest compatible target. Before that prerequisite
+  is verified, the policy SHALL remain disabled and SHALL NOT claim source
+  integration is operating adoption.
+  *Planned code:* deferred-adoption request recorder and merge trigger.
+  *Planned test:* persistent activity/service specification.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-008** — When an operator resumes a
+  deferred adoption after the supported #5293/#5326 quiescence capability is
+  available, reconciliation SHALL recheck the exact target, source scope,
+  checkout/dependency/schema compatibility, worker identity and drain
+  readiness before any operating action. It SHALL expose source merged,
+  checkout updated, draining, adoption deferred, restart failed and worker
+  adopted with expected and running revisions, bounded active counts, elapsed
+  time and a release condition. Unknown or mixed compatibility, active or
+  ambiguous ownership, timeout, crash, retry exhaustion, or restart failure
+  SHALL remain visible and deferred; repeated reconciliation SHALL be
+  idempotent and SHALL NOT force-restart owners, reopen a live drain, or alter
+  existing attempts, deadlines, queues, concurrency, or shutdown budgets.
+  *Planned code:* reconciliation service and operator projection.
+  *Planned test:* service and devcontainer acceptance evidence.
