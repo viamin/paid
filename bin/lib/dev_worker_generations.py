@@ -469,8 +469,8 @@ end
             configured = self.command(['bundle', 'exec', 'ruby', '-rdotenv', '-e',
                                        'Dotenv.load(".env.development.local", ".env.local", ".env.development", ".env"); '
                                        'require "./config/application"; '
-                                       'key = ENV["SECRET_KEY_BASE"].presence || Rails.application.credentials.secret_key_base; '
-                                       'print((!ENV["SECRET_KEY_BASE_DUMMY"] && key.present?) ? "configured" : "fallback")'])
+                                       'key = ENV["SECRET_KEY_BASE"] || Rails.application.credentials.secret_key_base; '
+                                       'print((!ENV["SECRET_KEY_BASE_DUMMY"] && key.present?) ? "configured" : "fallback")'], timeout=60)
             if configured == 'configured':
                 return
             raise HandoffError('primary development signing configuration is unavailable; preserve existing workers')
