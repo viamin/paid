@@ -129,6 +129,8 @@ agent's output to the rest of the review loop:
   another coding or review round or advance the PR as ready. Independent CI
   failures, merge conflicts, actionable comments/findings, and labels retain
   coding follow-up admission through existing lifecycle and budget gates.
+  The draft scanner still checks CI and conversation comments when the only
+  blocking review signal is an environment limitation.
   An active review still excludes overlapping repair work. A ready signal or
   retry request alone cannot override the unavailable environment.
 - **`event: COMMENT` only.** The reviewer must use `"event": "COMMENT"`

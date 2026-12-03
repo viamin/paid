@@ -831,8 +831,8 @@ module Activities
 
       all_triggers = blocking_triggers + (human_triggers || [])
 
-      # Only fetch PR data and check runs if blocking review triggers aren't enough.
-      if all_triggers.empty?
+      # An environment limitation is not repair work and must not hide failing CI.
+      if all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
         pr_data ||= fetch_pr_data(client, project, issue)
         checks = fetch_check_runs(client, project, pr_data)
         ci_triggers = ci_failure_triggers_with_retry(checks || [], client: client, project: project, issue: issue)
@@ -848,8 +848,8 @@ module Activities
         all_triggers.concat(check_merge_conflicts(project, issue, pr_data))
       end
 
-      # Only fetch conversation comments if still no triggers.
-      if all_triggers.empty? && !skip_comment_signals
+      # Look for actionable comments even when the only signal is a limited review.
+      if !skip_comment_signals && all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
         all_triggers.concat(check_conversation_comments(client, project, issue, last_run))
 
         # Only check changes_requested if still no triggers.
