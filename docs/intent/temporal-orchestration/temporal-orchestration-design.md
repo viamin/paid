@@ -379,8 +379,15 @@ workers draining and the replacement serving; repeating the command resumes
 that handoff. Rollback drains the replacement before reopening old admission.
 The controller validates every victim gate before waiting on any gate or
 reopening replacement admission, and revalidates gate identities and the
-cohort before retirement. A replaced gate defers with both generations fenced;
-it does not rebind recorded identities or authorize termination.
+cohort before retirement. A replaced private regular victim gate blocks retirement. During forward drain,
+the replacement may continue serving only after revalidating original boot and
+process identities, both immutable sources, unchanged shared pool manifests and
+lease identities, owned old fences, replacement readiness and the complete
+cohort. The journal retains the gate blocker and pool ownership; old workers
+remain fenced and alive. Shared leases continue to bound both generations.
+An unsafe gate, changed source, pool or owner still fences both generations.
+This serving recovery does not rebind gate identities, infer quiescence or
+authorize termination, completion, rollback or another generation.
 It records termination intent before signalling and never blindly repeats TERM.
 Unknown process state, another controller's requests, changed source, changed
 budgets or unsupported workers fail closed. Web and GoodJob updates remain
