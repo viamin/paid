@@ -178,6 +178,18 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       expect(run.external_metadata.fetch("automatic_scope_recovery")["status"]).to eq("approved")
     end
 
+    it "uses the reserved unavailable range for a replacement fenced to the current base" do
+      pr.base.sha = "new-base"
+      request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+      replacement = request.merge("base_sha" => "new-base", "delivery_recovery" => {
+        "base_sha" => "base-sha", "head_sha" => "result-sha", "error_class" => "ActiveJob::UnknownJobClassError"
+      })
+      run.update!(external_metadata: run.external_metadata.merge("automatic_scope_recovery" => replacement))
+      execute
+      expect(ConflictRepairScopeEvidence.where(agent_run: run).last).to have_attributes(status: "approved", integration_base_sha: "new-base")
+      expect(run.reload.external_metadata.fetch("conflict_repair_scope_assessment")).to include("integration_base_sha" => "base-sha")
+    end
+
     %w[approved rejected].each do |status|
       it "preserves a #{status} decision published before job execution" do
         ConflictRepairScopeEvidence.create!(agent_run: run, account: project.account, project:, issue:, requested_by: requester,
