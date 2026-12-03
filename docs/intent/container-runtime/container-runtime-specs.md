@@ -307,6 +307,10 @@
   reuse a still-running environment or clean up a dead/missing one before
   provisioning fresh. Recovery SHALL work for all states: running (reuse), dead
   (cleanup + reprovision), and missing (no error, clean state, reprovision).
+  After a successful compare-and-set clears persisted environment references,
+  the in-memory record SHALL acknowledge only those persisted field changes so
+  subsequent authentication-provenance locking succeeds. Unrelated unsaved
+  changes and a concurrently replaced environment SHALL remain intact.
   A data migration SHALL populate `runner_handle` from existing `container_id` +
   `container_host` so legacy rows are recoverable immediately. The
   `runner_handle` column SHALL also be addable to `container_pool_entries` and
