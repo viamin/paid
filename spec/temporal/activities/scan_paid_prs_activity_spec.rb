@@ -13058,6 +13058,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       )
       expect(decision_types_for(result)).to include("queue_create_pr_run")
       expect(pull_request.reload.labels).to contain_exactly("paid-generated", "paid-automation", "paid-tests-approved")
+      expect(github_client).not_to have_received(:add_labels_to_issue)
+        .with(project.full_name, 42, [ "paid-test-changes-requested" ])
     end
 
     it "does not replay a test-only revision after no changes to phase-incompatible feedback" do # @spec TDD-PR-008
