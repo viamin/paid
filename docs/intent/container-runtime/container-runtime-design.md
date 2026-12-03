@@ -1239,8 +1239,12 @@ reviews enabled, recovery checks the uncached head and exact manifest, active
 registered image, and immutable local content within the existing 60-second
 selection bound. It requests a normal review only when that PR/head has not
 already attempted the image; the selected image/head metadata persists before
-provider execution and prevents repeating the same capability. Finished-attempt
-and failure budgets and active-run exclusion still apply. Neither the typed
+provider execution and prevents repeating an unavailable capability. When the
+latest automatic run verified the same checked-out head and image before a
+provider failure and posted no review, retain the normal bounded provider retry
+path. An older limited-review marker cannot mask successful preparation. A newer
+attempt or recorded unavailable outcome supersedes that verification. Finished-
+attempt and failure budgets and active-run exclusion still apply. Neither the typed
 stop nor a limited-review marker grants clean-review credit. A failed probe
 retains the stop. Recovery does not build images, change pilot flags, reset
 history or classify arbitrary review prose.
