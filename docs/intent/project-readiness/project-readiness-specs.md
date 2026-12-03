@@ -180,8 +180,10 @@ prefix: PROJECT-READINESS
 - [x] **PROJECT-READINESS-014** — When readiness evaluates a checkout, it
   SHALL detect and persist the repository profile from that same checkout
   before recording TDD gaps, and a profile whose repository-describing fields
-  changed SHALL queue a new evaluation while a scan-metadata-only refresh
-  SHALL NOT. A checkout/profile read failure SHALL remain unavailable
+  changed SHALL queue a new evaluation when an enabled capability can produce a
+  gap, while a scan-metadata-only refresh — or a profile change on a project
+  with no readiness-requiring capability — SHALL NOT. A checkout/profile read
+  failure SHALL remain unavailable
   evidence and SHALL NOT persist missing-test gaps. When readable checkout
   metadata supplies no supported test ecosystem, readiness SHALL record one
   actionable unavailable-detection gap rather than blank ecosystem or path

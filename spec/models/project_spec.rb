@@ -3885,6 +3885,13 @@ RSpec.describe Project do
         .not_to have_enqueued_job(EvaluateProjectReadinessJob)
     end
 
+    it "does not queue a readiness evaluation when a profile changes but no capability is enabled" do # @spec PROJECT-READINESS-014
+      project = create(:project, tdd_mode: "off", screenshot_settings: { "verification_enabled" => false }, repo_profile: {})
+
+      expect { project.update!(repo_profile: { "languages" => [ "elixir" ] }) }
+        .not_to have_enqueued_job(EvaluateProjectReadinessJob)
+    end
+
     # @spec PROJECT-READINESS-006
     it "queues an initial readiness evaluation when created with TDD enabled" do
       expect {
