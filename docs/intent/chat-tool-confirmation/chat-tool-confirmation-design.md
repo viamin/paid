@@ -21,6 +21,22 @@ tool's existing refusal or preview behavior; only boolean true can satisfy a
 tool's confirmation guard. This contract applies to chat and MCP dispatch, so
 advertised schemas are not the only protection against malformed clients.
 
+## Issue destinations
+
+Before proposing `create_issue`, the chat assistant identifies the concrete
+destination repository from the current and referenced project context. It uses
+the current project only when the request clearly concerns that project; when
+the request could concern more than one available project, it asks a concise
+destination question instead of guessing. This ownership judgment is performed
+by the chat model through `agent_harness`, not by keyword routing in a tool.
+
+Once the assistant proposes an explicit `project_id`, the pending confirmation
+snapshots that project's repository for the confirmation card. Approval
+dispatches the persisted `project_id` unchanged; normal tenant-scoped Pundit
+authorization and project policy are rechecked at dispatch. The issue-created
+audit record binds the selected project ID and repository to the resulting
+issue, so the confirmed destination is inspectable after the write.
+
 For a confirmed review run, `trigger_agent_run` derives the source PR number
 from the selected pull-request issue in the authorized project. An ordinary
 issue or missing PR is rejected before activation or run creation. Other goals

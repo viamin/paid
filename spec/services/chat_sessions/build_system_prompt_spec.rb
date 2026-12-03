@@ -60,6 +60,15 @@ RSpec.describe ChatSessions::BuildSystemPrompt do
         expect(prompt).to include("Be concise and technical")
       end
 
+      # @spec CHAT-TOOL-CONFIRMATION-006
+      it "requires an explicit repository destination before proposing an issue" do
+        expect(prompt).to include("concrete destination repository")
+        expect(prompt).to include("current and referenced project context")
+        expect(prompt).to include("clearly concerns the current project")
+        expect(prompt).to include("ask a concise destination question")
+        expect(prompt).to include("do not guess or silently substitute the current project")
+      end
+
       # @spec CHAT-API-025
       it "instructs the assistant how to link users to Paid pages" do
         expect(prompt).to include("root-relative Paid link")
