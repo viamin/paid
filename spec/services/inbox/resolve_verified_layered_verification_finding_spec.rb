@@ -39,6 +39,38 @@ RSpec.describe Inbox::ResolveVerifiedLayeredVerificationFinding do
     ])
   end
 
+  # @spec LAYERED-VERIFY-033 LAYERED-VERIFY-017
+  it "rejects acceptance evidence already used before the latest recurrence" do
+    finding, first_result, user = finding_with_current_evidence
+    resolve_verified_repair(finding:, user:, result_id: first_result.id, reason: "First verified repair.")
+    recurrence = current_result(finding, execution_state: "failed_assertion", obligation_coverage: "unresolved")
+    finding.add_observation!(obligation: finding.obligation, agent_run: finding.agent_run, check_result_ids: [ recurrence.id ],
+      evidence: { observed_behavior: { "check_results" => [ recurrence.id ] } })
+
+    expect {
+      resolve_verified_repair(finding:, user:, result_id: first_result.id, reason: "Reusing the first acceptance result.")
+    }.to raise_error(described_class::InvalidEvidenceError, /newer than the latest recurrence/)
+
+    expect(finding.reload.status).to eq("open")
+    expect(finding.decision.fetch("verified_repair_resolutions").size).to eq(1)
+  end
+
+  # @spec LAYERED-VERIFY-033 LAYERED-VERIFY-017
+  it "rejects unused acceptance evidence created before the latest recurrence" do
+    finding, first_result, user = finding_with_current_evidence
+    stale_result = current_result(finding, execution_state: "completed", obligation_coverage: "supported")
+    resolve_verified_repair(finding:, user:, result_id: first_result.id, reason: "First verified repair.")
+    recurrence = current_result(finding, execution_state: "failed_assertion", obligation_coverage: "unresolved")
+    finding.add_observation!(obligation: finding.obligation, agent_run: finding.agent_run, check_result_ids: [ recurrence.id ],
+      evidence: { observed_behavior: { "check_results" => [ recurrence.id ] } })
+
+    expect {
+      resolve_verified_repair(finding:, user:, result_id: stale_result.id, reason: "Using an old unused result.")
+    }.to raise_error(described_class::InvalidEvidenceError, /newer than the latest recurrence/)
+
+    expect(finding.reload.status).to eq("open")
+  end
+
   # @spec LAYERED-VERIFY-033
   it "rejects stale code scope and preserves the open finding" do
     finding, result, user = finding_with_current_evidence

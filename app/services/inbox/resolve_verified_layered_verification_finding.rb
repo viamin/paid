@@ -26,6 +26,7 @@ module Inbox
         validate_current_scope!
         results = targeted_results
         validate_results!(results)
+        validate_new_results!(results)
         finding.update!(status: "resolved", decision: decision_with_appended_resolution)
       end
       finding
@@ -69,6 +70,24 @@ module Inbox
         revisions["code"].to_s == code_revision && revisions["external_revision"].to_s == source_revision
     end
 
+    def validate_new_results!(results)
+      return if prior_resolutions.empty?
+      return if latest_recurrence_at && results.none? { |result| used_result_ids.include?(result.id) } &&
+        results.all? { |result| result.created_at > latest_recurrence_at }
+
+      raise InvalidEvidenceError, "Targeted acceptance evidence must be newer than the latest recurrence and unused by an earlier resolution."
+    end
+
+    def used_result_ids
+      @used_result_ids ||= prior_resolutions.flat_map { |resolution| Array(resolution["check_result_ids"]) }.map(&:to_i)
+    end
+
+    def latest_recurrence_at
+      latest_resolution_at = Time.zone.parse(prior_resolutions.last["resolved_at"])
+      finding.observations.filter_map { |observation| Time.zone.parse(observation["recorded_at"].to_s) }
+        .select { |recorded_at| recorded_at > latest_resolution_at }.max
+    end
+
     def canonical_source_unchanged?
       expected = obligation.external_revision.to_s
       return source_at(expected) == source_at(code_revision) if git_revision?(expected)
@@ -91,7 +110,7 @@ module Inbox
 
     def resolution_record
       {
-        "reason" => reason, "resolved_by_id" => user.id, "resolved_at" => Time.current.iso8601,
+        "reason" => reason, "resolved_by_id" => user.id, "resolved_at" => Time.current.iso8601(6),
         "code_revision" => code_revision, "source_revision" => source_revision,
         "check_result_ids" => check_result_ids.sort
       }
