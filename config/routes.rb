@@ -287,6 +287,7 @@ Rails.application.routes.draw do
     end
     post :toggle_auto_pick, on: :member
     post :refresh_code_scanning_availability, on: :member
+    post :enable_dependabot_alerts, on: :member
     post :toggle_auto_merge, on: :member
     post :toggle_pause, on: :member
     post :update_issue_control_state, on: :member

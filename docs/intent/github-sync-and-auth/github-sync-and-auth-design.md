@@ -66,6 +66,18 @@ owner ends the acceptance and returns the alert to the uncovered escalation
 path with a fresh grace window. Permission and
 ingestion failures are themselves blocking coverage failures.
 
+Dependabot repository configuration is distinct from credential access. When
+GitHub explicitly reports that Dependabot alerts are disabled, the coverage
+warning identifies that repository setting and offers a project-authorized
+operator an explicit enable action. Selecting Dependabot scanning never enables
+the GitHub feature. The action uses the project client, including its existing
+App-to-active-PAT fallback, to enable vulnerability alerts and thereby the
+dependency graph. Automatic security-update pull requests remain a separate
+GitHub choice. Paid records the authorized actor and repository, then verifies
+both the enabled setting and an alert-list discovery before resolving the
+coverage warning; a successful enable followed by unavailable read access
+remains a visible permission warning.
+
 ## Code-scanning coverage
 
 Code-scanning discovery has a default 24-hour cadence (configurable per

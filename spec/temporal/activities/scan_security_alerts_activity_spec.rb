@@ -350,6 +350,22 @@ RSpec.describe Activities::ScanSecurityAlertsActivity do
         expect(project.dependabot_permission_error_at).to be_present
         expect(project.dependabot_fetch_error_at).to be_nil
       end
+
+      # @spec DEPENDABOT-COVERAGE-002
+      it "identifies disabled repository alerts separately from credential access" do
+        allow(ProjectWorkflowManager).to receive(:start_polling)
+        allow(github_client).to receive(:dependabot_alerts)
+          .and_raise(GithubClient::ApiError.new("Dependabot alerts are disabled for this repository.", status: 403))
+
+        expect { activity.execute(project_id: project.id) }.not_to raise_error
+
+        expect(Notifications::Publish).to have_received(:call).with(
+          hash_including(
+            title: "Dependabot alerts are disabled for this repository",
+            metadata: hash_including(reason: "disabled_repository_configuration")
+          )
+        )
+      end
     end
 
     context "when the Dependabot transport layer raises Faraday::Error" do

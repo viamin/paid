@@ -18,6 +18,7 @@ RSpec.describe GithubClient::WithFallback do
   let(:wrapper) { described_class.new(primary:, fallback:, project:, logger:) }
 
   before do
+    allow(ProjectWorkflowManager).to receive(:start_polling)
     allow(fallback).to receive(:authenticated_login).and_return(nil)
   end
 
@@ -117,6 +118,15 @@ RSpec.describe GithubClient::WithFallback do
       expect(fallback).to receive(:update_issue).and_return(:retried_result)
 
       expect(wrapper.update_issue("owner/repo", 42, title: "X")).to eq(:retried_result)
+    end
+
+    # @spec DEPENDABOT-COVERAGE-002
+    it "uses the configured PAT fallback for a denied vulnerability-alert enablement" do
+      expect(primary).to receive(:enable_dependabot_alerts).with("owner/repo")
+        .and_raise(GithubClient::ApiError.new("Resource not accessible by integration", status: 403))
+      expect(fallback).to receive(:enable_dependabot_alerts).with("owner/repo").and_return(true)
+
+      expect(wrapper.enable_dependabot_alerts("owner/repo")).to be(true)
     end
 
     # @spec GITHUB-SYNC-021

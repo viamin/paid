@@ -309,6 +309,26 @@
   `spec/models/user_spec.rb`,
   `spec/temporal/activities/scan_security_alerts_activity_spec.rb`.
 
+- [x] **DEPENDABOT-COVERAGE-002** — When GitHub explicitly reports that
+  Dependabot alerts are disabled for a selected repository, Paid SHALL present
+  that repository configuration separately from credential permission failure.
+  It SHALL offer only a project-authorized user an explicit enable action;
+  selecting a Dependabot scan SHALL NOT enable repository alerts. The action
+  SHALL use the resolved project client and its configured App/PAT fallback to
+  request vulnerability-alert enablement, explain that this enables the
+  dependency graph but not automatic security-update pull requests, record the
+  actor and repository, and verify both the enabled setting and alert discovery
+  before resolving the ingestion notification. An already-enabled repository
+  SHALL skip the enable write; any write, verification, or discovery permission
+  failure SHALL retain a useful GitHub settings route and the visible warning.
+  *Code:* `app/services/github_client.rb`,
+  `app/services/security_alerts/enable_dependabot_alerts.rb`,
+  `app/temporal/activities/scan_security_alerts_activity.rb`,
+  `app/controllers/projects_controller.rb`.
+  *Test:* `spec/services/github_client_spec.rb`,
+  `spec/services/security_alerts/enable_dependabot_alerts_spec.rb`,
+  `spec/system/projects/dependabot_alert_enablement_spec.rb`.
+
 - [x] **GITHUB-SYNC-017** — When an App-backed project has an active PAT
   fallback and a GitHub API operation fails because the App cannot access the
   resource, the system SHALL retry that operation once with the PAT, including
