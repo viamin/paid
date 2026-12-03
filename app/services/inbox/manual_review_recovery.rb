@@ -58,8 +58,8 @@ module Inbox
       return recovery(kind: :reopen_review) if issue.reopen_review_pending?
       return recovery(kind: :dependency, dependency: blocking_dependency) if blocking_dependency
       return recovery(kind: :scanner, scanner_attempt:) if scanner_recurrence?
-      return create_pr_recovery if failed_create_pr_run && draft_pull_request
       return recovery(kind: :enhancement) if enhancement_hold?
+      return create_pr_recovery if failed_create_pr_run && draft_pull_request
 
       recovery(kind: :unknown)
     end
