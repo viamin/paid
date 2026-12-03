@@ -355,7 +355,7 @@ module Activities
 
       publish_conflict_repair_rejection(client, agent_run, pr)
       raise Temporalio::Error::ApplicationError.new(
-        "Automatic conflict repair requires human review: #{assessment.fetch("explanation")}",
+        "Automatic conflict repair #{assessment["status"] == "rejected" ? "requires human review" : "awaits scope evidence"}: #{assessment.fetch("explanation")}",
         type: "ConflictRepairScopeRejected",
         non_retryable: true
       )

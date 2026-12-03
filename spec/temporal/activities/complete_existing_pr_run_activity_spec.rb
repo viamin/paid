@@ -183,7 +183,7 @@ allow(GithubClient).to receive(:new).and_return(github_client)
       allow(github_client).to receive(:compare_summary).and_raise(GithubClient::ApiError.new("unavailable", status: 503))
 
       expect { activity.execute(agent_run_id: agent_run.id) }
-        .to raise_error(Temporalio::Error::ApplicationError, /requires human review/)
+        .to raise_error(Temporalio::Error::ApplicationError, /awaits scope evidence/)
 
       expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
     end

@@ -331,3 +331,21 @@
   `app/services/automation/signals/pull_request_collector.rb`.
   *Test:* `spec/jobs/auto_release_evaluation_job_spec.rb`,
   `spec/services/automation/signals/pull_request_collector_spec.rb`.
+
+- [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
+  artifact-only scope reassessment per failed automatic conflict-repair producer
+  when the current exact range has unavailable evidence. Admission SHALL reserve
+  one existing follow-up allowance and atomically persist its job identity and
+  range. Current actor authorization, conflict-repair and continuation policy,
+  trusted unpaused work, cost and PR token limits SHALL remain enforced at
+  admission and execution, with authorization checked again before evidence
+  publication. Reassessment SHALL use the existing harness scope assessor,
+  fence both provider revisions, and have a 45-second ceiling and no job retry.
+  Repeated scans, crashes and unavailable outcomes SHALL NOT replenish the
+  allowance. Approved or rejected current evidence SHALL NOT be reassessed
+  automatically. Recovery SHALL preserve the producer and original assessment;
+  only complete current approved evidence may release the scope gate, without
+  granting review, CI or merge credit.
+  *Code:* `app/services/conflict_repairs/automatic_scope_recovery.rb`,
+  `app/jobs/reassess_automatic_conflict_scope_job.rb`.
+  *Test:* `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`.
