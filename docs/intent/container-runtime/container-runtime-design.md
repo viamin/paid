@@ -172,6 +172,11 @@ with cleanup's in-memory assignments and observes any concurrent persisted
 state; normal cancellation remains idempotent, and callers that already made a
 terminal lifecycle decision may request cleanup without another status update.
 
+Successful conditional cleanup marks only the persisted reference fields clean
+on the current instance, so host-auth reprovisioning can acquire its normal row
+lock. Unrelated pending changes remain dirty, and a concurrent replacement's
+persisted references remain untouched.
+
 ### Remote setup probes
 
 Remote setup callback and dry-run probes retain their containers until Paid has
@@ -1086,6 +1091,39 @@ owned-container cleanup; killing the client alone is insufficient. Failed or
 incomplete builds publish no selectable image. Retained images contain reusable
 dependencies and provenance, never review credentials or another run's state.
 
+The storage monitor is part of this terminal lifecycle: a monitor or its
+forced-delete cleanup cannot prevent final receipt and status persistence. A
+cleanup delete that races with another deletion is idempotent only after an
+independent container lookup proves absence. The receipt retains sanitized
+primary monitor and secondary cleanup failures separately; it preserves the
+original execution receipt and consumed attempt without retrying or renewing
+the build budget.
+
+Scoped Docker calls, including image commit, use their remaining budget for both
+the read timeout and monotonic request deadline. A shorter inherited read timeout
+must not interrupt an otherwise valid operation; shared connection defaults remain
+unchanged (CONTAINER-RUNTIME-064).
+
+A Docker commit can finish after its client loses the response. An owner may
+explicitly reconcile that immutable artifact using its digest. This requires all
+native phases to have completed successfully, fresh proof that the owned container
+is absent, matching build/owner labels, base image and architecture, and an image
+created after the recorded response failure but within the original attempt budget.
+Retain the original failed status, receipt and completion time in the recovery
+record and audit the confirming actor. Reconciliation creates no container and
+does not renew the consumed attempt. Only this verified completed artifact may
+become successful; ordinary failed or incomplete attempts remain failed.
+Publication, registration and per-review selection still require their normal
+independent confirmations (CONTAINER-RUNTIME-076).
+
+An image whose digest was already recorded before cleanup failed may also be
+explicitly reconciled. Require the original successful phases and commit result,
+the same recorded immutable digest, no monitoring failure, matching image
+provenance, creation before the original terminal time and within its budget,
+and fresh independent container absence. Preserve the failed receipt and actor
+in the recovery record; no compilation or attempt renewal occurs
+(CONTAINER-RUNTIME-079).
+
 The first implementation supports only the measured local Docker backend at a
 configured infrastructure rate of zero. Billed backends refuse preparation until
 build usage participates in infrastructure spend accounting. Builds reserve
@@ -1215,3 +1253,22 @@ cleanup and reconciliation even when their active container ownership is cleared
 The [remote runner provider trial guide](../../guides/remote-runner-provider-trial.md)
 owns the operator walkthrough. The [trial acceptance record](../../experiments/remote-runner-trial-acceptance-2026-11-29.md)
 tracks exercised behavior and remaining live checks.
+
+Failure inspection captures container identity, observation time, lifecycle
+timestamps and memory limits before cleanup. Watchdog stop requests/outcomes
+identify the affected container. Missing inspection is unknown evidence;
+exit 137 alone does not prove OOM or identify who stopped the container.
+
+### Command input diagnostics
+
+The execution boundary records argv and exec-environment override counts, byte
+sizes including terminators, and largest entry sizes. These facts accompany
+failed results and runner attempts without retaining argument or environment
+values. Override sizes do not measure inherited container environment or prove a
+platform's aggregate kernel limit. Provider-owned prompt transport remains in
+agent-harness; Paid preserves content and does not truncate prompts to fit argv.
+
+Watchdog threads queue stop and polling events in memory. The execution thread
+persists them after watchdog teardown, preserving tenant context and keeping
+database logging outside the stop path. A stop completion interrupted by teardown
+remains unobserved.

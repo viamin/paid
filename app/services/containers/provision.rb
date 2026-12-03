@@ -7,6 +7,7 @@ require "json"
 require "open3"
 require "securerandom"
 require "shellwords"
+require "stringio"
 require "time"
 require "tmpdir"
 
@@ -79,12 +80,13 @@ module Containers
 
     # Raised when command execution fails
     class ExecutionError < Error
-      attr_reader :exit_code, :stdout, :stderr
+      attr_reader :exit_code, :stdout, :stderr, :diagnostics
 
-      def initialize(msg, exit_code: nil, stdout: nil, stderr: nil)
+      def initialize(msg, exit_code: nil, stdout: nil, stderr: nil, diagnostics: {})
         @exit_code = exit_code
         @stdout = stdout
         @stderr = stderr
+        @diagnostics = diagnostics
         super(msg)
       end
     end
@@ -149,7 +151,7 @@ module Containers
       :container, :mutex, :output_received_ref, :last_activity_ref,
       :exec_completed_ref, :timeout_reason_setter,
       :startup_timeout, :idle_timeout, :wall_clock_timeout, :started_at_ref,
-      :heartbeat_path,
+      :heartbeat_path, :log_events,
       keyword_init: true
     )
 
@@ -466,11 +468,24 @@ module Containers
     # @raise [StartupTimeoutError] when no output is received within +startup_timeout+ seconds
     # @raise [IdleTimeoutError] when output stops for more than +idle_timeout+ seconds
     # @raise [TimeoutError] when total wall-clock +timeout+ is exceeded
-    # @spec CONTAINER-RUNTIME-019
-    def execute(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, heartbeat_path: nil, abort_patterns: nil, &block)
+    # @spec CONTAINER-RUNTIME-019 CONTAINER-RUNTIME-078
+    # Docker's upgraded stdin stream stays open; frame input by length and
+    # close the child pipe so EOF-driven CLIs finish without hanging.
+    # @spec AGENT-HARNESS-006
+    STDIN_COMMAND = <<~'PYTHON'.freeze
+      import subprocess, sys
+      size = int(sys.argv[1])
+      data = sys.stdin.buffer.read(size)
+      if len(data) != size:
+          raise EOFError("command input ended before the declared length")
+      result = subprocess.run(sys.argv[2:], input=data, check=False)
+      sys.exit(result.returncode if result.returncode >= 0 else 128 - result.returncode)
+    PYTHON
+
+    def execute(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, &block)
       raise ProvisionError, "Container not provisioned" unless container
 
-      with_codex_auth_lock(command) { execute_unlocked(command, timeout:, startup_timeout:, idle_timeout:, stream:, env:, preparation:, heartbeat_path:, abort_patterns:, &block) }
+      with_codex_auth_lock(command) { execute_unlocked(command, timeout:, startup_timeout:, idle_timeout:, stream:, env:, preparation:, stdin_data:, heartbeat_path:, abort_patterns:, &block) }
     end
 
     # Seals a prepared checkout before a report-only runner starts. The agent
@@ -633,11 +648,20 @@ module Containers
       ].find(&:present?)
     end
 
-    private def execute_unlocked(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, heartbeat_path: nil, abort_patterns: nil, &block)
+    private def execute_unlocked(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, &block)
       timeout ||= options[:timeout_seconds]
-      cmd_array = close_stdin_for_codex_exec(command)
+      cmd_array = stdin_data.nil? ? close_stdin_for_codex_exec(command) : command
       cmd_array = cmd_array.is_a?(Array) ? cmd_array : [ "sh", "-c", cmd_array ]
       exec_options = { wait: timeout, Env: exec_environment(env) }
+      exec_method = :exec_in_container
+      unless stdin_data.nil?
+        cmd_array = [ "python3", "-c", STDIN_COMMAND, stdin_data.bytesize.to_s, *cmd_array ]
+        exec_options[:stdin] = StringIO.new(stdin_data.b)
+        exec_method = :exec_in_container_with_stdin
+      end
+      input_sizes = execution_input_sizes(cmd_array, env)
+      input_sizes[:stdin_bytes] = stdin_data.bytesize unless stdin_data.nil?
+      log_system("container.execute.input_sizes", **input_sizes)
       cleanup_steps = apply_execution_preparation(preparation, env: env)
 
       log_system("container.execute.start", command: command.to_s.encode("UTF-8", invalid: :replace).truncate(200))
@@ -691,13 +715,14 @@ module Containers
         idle_timeout: idle_timeout,
         wall_clock_timeout: timeout,
         started_at_ref: -> { started_at },
-        heartbeat_path: heartbeat_path
+        heartbeat_path: heartbeat_path,
+        log_events: Queue.new
       )
 
       begin
         watchdog = start_watchdog(watchdog_ctx)
 
-        exec_result = backend.exec_in_container(container, cmd_array, **exec_options) do |stream_type, chunk|
+        exec_result = backend.public_send(exec_method, container, cmd_array, **exec_options) do |stream_type, chunk|
           watchdog_mutex.synchronize do
             output_received = true
             last_activity_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -853,11 +878,13 @@ module Containers
               exit_code: exit_code, duration_ms: elapsed_ms,
               memory_limit_bytes: oom[:memory_limit_bytes], container_running: oom[:container_running])
           end
+          log_system("container.execute.failure_diagnostics", **oom) if exit_code == 137
           Result.failure(
             error: "Command exited with code #{exit_code}",
             stdout: stdout,
             stderr: stderr,
             exit_code: exit_code,
+            diagnostics: input_sizes.merge(oom),
             oom_killed: oom[:oom_killed] || false,
             memory_limit_bytes: oom[:memory_limit_bytes],
             container_running: oom[:container_running]
@@ -867,15 +894,17 @@ module Containers
         log_partial_output(stdout_buffer, stderr_buffer)
         raise
       rescue StartupTimeoutError, IdleTimeoutError => e
+        e.diagnostics.merge!(oom_exit_diagnostics)
         log_partial_output(stdout_buffer, stderr_buffer)
-        timeout_value = e.is_a?(StartupTimeoutError) ? startup_timeout : idle_timeout
+        timeout_value = timeout_value_for(e, timeout:, startup_timeout:, idle_timeout:)
         log_system("container.execute.timeout",
           timeout_type: e.class.name.demodulize,
           timeout: timeout_value,
           **timeout_diagnostics(started_at, output_received, last_activity_at, heartbeat_path),
           **output_summary_diagnostics(stdout_buffer, stderr_buffer))
         raise
-      rescue TimeoutError
+      rescue TimeoutError => e
+        e.diagnostics.merge!(oom_exit_diagnostics)
         log_partial_output(stdout_buffer, stderr_buffer)
         raise
       rescue Docker::Error::DockerError => e
@@ -905,8 +934,9 @@ module Containers
 
         begin
           raise_if_watchdog_timeout!(timeout_check)
-        rescue StartupTimeoutError, IdleTimeoutError => timeout_error
-          timeout_value = timeout_error.is_a?(StartupTimeoutError) ? startup_timeout : idle_timeout
+        rescue TimeoutError => timeout_error
+          timeout_error.diagnostics.merge!(oom_exit_diagnostics)
+          timeout_value = timeout_value_for(timeout_error, timeout:, startup_timeout:, idle_timeout:)
           log_system(
             "container.execute.timeout",
             timeout_type: timeout_error.class.name.demodulize,
@@ -922,8 +952,9 @@ module Containers
         # as a wall-clock timeout rather than a generic execution failure.
         begin
           check_deadline_exceeded!(timeout_check, output_received: output_received, last_activity_at: last_activity_at)
-        rescue StartupTimeoutError, IdleTimeoutError => timeout_error
-          timeout_value = timeout_error.is_a?(StartupTimeoutError) ? startup_timeout : idle_timeout
+        rescue TimeoutError => timeout_error
+          timeout_error.diagnostics.merge!(oom_exit_diagnostics)
+          timeout_value = timeout_value_for(timeout_error, timeout:, startup_timeout:, idle_timeout:)
           log_system(
             "container.execute.timeout",
             timeout_type: timeout_error.class.name.demodulize,
@@ -952,7 +983,10 @@ module Containers
               source: "docker_api_reclassified",
               **timeout_diagnostics(started_at, output_received, last_activity_at, heartbeat_path),
               **output_summary_diagnostics(stdout_buffer, stderr_buffer))
-            raise TimeoutError, "Command timed out after #{timeout} seconds"
+            raise TimeoutError.new(
+              "Command timed out after #{timeout} seconds",
+              diagnostics: oom_exit_diagnostics
+            )
           end
         end
 
@@ -970,10 +1004,14 @@ module Containers
         rescue Docker::Error::DockerError
         end
 
-        raise ExecutionError.new("Docker exec error: #{e.message}")
+        raise ExecutionError.new("Docker exec error: #{e.message}", diagnostics: input_sizes)
       ensure
         watchdog_mutex.synchronize { exec_completed = true }
         stop_watchdog(watchdog)
+        until watchdog_ctx.log_events.empty?
+          event, metadata = watchdog_ctx.log_events.pop
+          log_system(event, **metadata)
+        end
         # Persist turn metrics even on error paths so partial progress is recorded.
         safe_flush_streaming_metrics(streaming_event_processor)
         if cleanup_steps&.any?
@@ -987,6 +1025,16 @@ module Containers
           end
         end
       end
+    end
+
+    # @spec CONTAINER-RUNTIME-077
+    def execution_input_sizes(command, exec_env_overrides)
+      argument_sizes = command.map { |part| part.to_s.bytesize }
+      environment_sizes = exec_env_overrides.map { |key, value| "#{key}=#{value}".bytesize }
+      { argv_count: argument_sizes.size, argv_bytes: argument_sizes.sum + argument_sizes.size,
+        max_argument_bytes: argument_sizes.max || 0,
+        exec_env_count: environment_sizes.size, exec_env_bytes: environment_sizes.sum + environment_sizes.size,
+        max_exec_env_entry_bytes: environment_sizes.max || 0 }
     end
 
     # @spec CONTAINER-RUNTIME-051
@@ -1098,13 +1146,17 @@ module Containers
       info = container.info || {}
       state = info["State"] || {}
       {
-        oom_killed: state["OOMKilled"] == true,
+        container_id: container.id, observed_at: Time.current.utc.iso8601,
+        inspection_status: state.present? ? "available" : "unavailable", container_status: state["Status"],
+        container_started_at: state["StartedAt"], container_finished_at: state["FinishedAt"],
+        container_exit_code: state["ExitCode"],
+        oom_killed: state.key?("OOMKilled") ? state["OOMKilled"] : nil,
         container_running: state["Running"],
         memory_limit_bytes: info.dig("HostConfig", "Memory")
       }
     rescue Docker::Error::DockerError => e
       log_system("container.execute.exit_state_unavailable", error: e.message)
-      {}
+      { container_id: container&.id, observed_at: Time.current.utc.iso8601, inspection_status: "unavailable" }
     end
 
     # Inspects the container's current lifecycle state for status queries.
@@ -5882,7 +5934,14 @@ module Containers
         output_received,
         timeout_check.heartbeat_path,
         heartbeat_age
-      )
+      ).merge(container_stop_requested: timeout_check.mutex.synchronize { timeout_check.timeout_reason_ref.call.present? })
+    end
+
+    def timeout_value_for(error, timeout:, startup_timeout:, idle_timeout:)
+      return startup_timeout if error.is_a?(StartupTimeoutError)
+      return idle_timeout if error.is_a?(IdleTimeoutError)
+
+      timeout
     end
 
     # Starts a watchdog thread that monitors output activity and stops the
@@ -5901,6 +5960,8 @@ module Containers
     def start_watchdog(ctx)
       return nil unless ctx.startup_timeout || ctx.idle_timeout || ctx.wall_clock_timeout
 
+      ctx.log_events ||= Queue.new
+      log_event = ->(event, **metadata) { ctx.log_events << [ event, metadata.merge(observed_at: Time.now.utc.iso8601(6)) ] }
       Thread.new do
         loop do
           begin
@@ -5965,11 +6026,11 @@ module Containers
             # returned between releasing the mutex above and reaching here.
             break if ctx.mutex.synchronize { ctx.exec_completed_ref.call }
 
-            watchdog_stop_container!(ctx.container)
+            watchdog_stop_container!(ctx.container, &log_event)
 
             break
           rescue => e
-            log_system(
+            log_event.call(
               "container.watchdog.poll_failed",
               error: e.message,
               error_class: e.class.name
@@ -5989,19 +6050,22 @@ module Containers
     # abstraction (not container.kill) so Swarm service references are resolved
     # correctly. stop(timeout: 0) already sends SIGTERM then immediate SIGKILL.
     # Returns true if the container was stopped.
-    def watchdog_stop_container!(container)
+    def watchdog_stop_container!(container, &log_event)
+      emit = log_event || method(:log_system)
       WATCHDOG_STOP_ATTEMPTS.times do |attempt|
+        emit.call("container.watchdog.stop_requested", container_id: container.id, attempt: attempt + 1)
         backend.stop_container(container, timeout: 0)
+        emit.call("container.watchdog.stop_completed", container_id: container.id, attempt: attempt + 1)
         return true
       rescue Docker::Error::DockerError => e
-        log_system("container.watchdog.stop_failed",
+        emit.call("container.watchdog.stop_failed",
           error: e.message,
           attempt: attempt + 1,
           max_attempts: WATCHDOG_STOP_ATTEMPTS)
         sleep(1) if attempt < WATCHDOG_STOP_ATTEMPTS - 1
       end
 
-      log_system("container.watchdog.stop_exhausted",
+      emit.call("container.watchdog.stop_exhausted",
         message: "All #{WATCHDOG_STOP_ATTEMPTS} stop attempts failed")
       false
     end

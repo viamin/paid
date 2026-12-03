@@ -1954,12 +1954,13 @@ module ExecutionRunners
 
   # Raised when a workload command fails to execute.
   class ExecutionError < Error
-    attr_reader :exit_code, :stdout, :stderr
+    attr_reader :exit_code, :stdout, :stderr, :diagnostics
 
-    def initialize(msg, exit_code: nil, stdout: nil, stderr: nil)
+    def initialize(msg, exit_code: nil, stdout: nil, stderr: nil, diagnostics: {})
       @exit_code = exit_code
       @stdout = stdout
       @stderr = stderr
+      @diagnostics = diagnostics
       super(msg)
     end
   end
