@@ -260,3 +260,19 @@ and never generates a request.
   authority; the explicit hold label is the only agent-controlled review gate.
   Nor is prose a substitute for the required structured label when an explicit
   human-only decision remains unresolved.
+
+### Explicitly disabled optional screenshot workflows
+
+A repository administrator may temporarily disable the known screenshot capture
+and publisher workflows. After a fresh provider read proves the exact workflow
+ID, path and `disabled_manually` state, their historical pre-execution
+`startup_failure` is not an applicable CI requirement. The existing provider
+record remains intact; no success or skipped result is fabricated. The exception
+is limited to `.github/workflows/pr-screenshots.yml` and
+`.github/workflows/pr-screenshots-publish.yml`, which are optional screenshot
+infrastructure, not CI/system/security verification. Other conclusions, actual
+failed checks, active workflows and unknown identities remain blocking. An
+incomplete workflow inventory or unavailable current state cannot authorize an
+exclusion. Re-enabling a workflow restores ordinary failure handling on the next
+fresh read. This does not change GitHub event permissions or screenshot review
+obligations and does not restore screenshot automation.
