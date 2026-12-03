@@ -171,6 +171,33 @@ RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-A
     expect(credential.reload.token).to include("new-refresh")
   end
 
+  it "retains a native rotation when the operating drain interrupts the exchange", :interrupt_refresh_regression do
+    cancellation = Interrupt.new("operating cancellation")
+    expect(service).to receive(:exchange).once do |directory|
+      File.write(File.join(directory, ".credentials.json"), rotated)
+      Thread.current.raise(cancellation)
+    end
+
+    expect { service.call }.to raise_error(Interrupt) do |error|
+      expect(error).to equal(cancellation)
+    end
+    expect(credential.reload.token).to include("new-refresh")
+  end
+
+  it "finishes the canonical write before propagating an operating interrupt", :interrupt_refresh_regression do
+    cancellation = Interrupt.new("operating cancellation")
+    stub_exchange
+    expect(service).to receive(:persist).and_wrap_original do |original, *arguments, **options|
+      Thread.current.raise(cancellation)
+      original.call(*arguments, **options)
+    end
+
+    expect { service.call }.to raise_error(Interrupt) do |error|
+      expect(error).to equal(cancellation)
+    end
+    expect(credential.reload.token).to include("new-refresh")
+  end
+
   it "does not mistake unchanged usable material for a completed refresh" do
     payload = JSON.parse(native)
     payload.fetch("claudeAiOauth")["expiresAt"] = 5.minutes.from_now.iso8601

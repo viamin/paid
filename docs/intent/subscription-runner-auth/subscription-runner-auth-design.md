@@ -206,8 +206,10 @@ including after access-token expiry. Renewal invokes the public harness exchange
 in a private child process and config directory, with a finite deadline. Provider
 I/O holds no database row lock and never changes the Rails process environment.
 A validated native rotation committed before an exchange deadline is observed
-is persisted without replaying the provider call. Caller cancellation still
-propagates after that bounded write. Persistence rechecks the record generation
+is persisted without replaying the provider call. Caller cancellation, including
+the activity drain's `Interrupt`, propagates after that bounded write. The write
+defers asynchronous cancellation until persistence finishes. Persistence rechecks
+the record generation
 and revocation under a short lock;
 a reconnect or revoke wins over an older exchange. Failed exchanges retain the
 canonical state and never substitute host credentials or API keys.
