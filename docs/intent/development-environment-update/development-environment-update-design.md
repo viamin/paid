@@ -326,8 +326,24 @@ web application. Parallel first boots can also read Rails' fallback file while
 it is still empty. The updater neither generates a replacement primary key nor
 copies secret values into Git, launch arguments, metadata or logs.
 
+The primary web application boots under Overmind, so the running supervisor's
+environment decides which key the primary resolves. The replacement worker
+resolves the key with the same environment variables, and the updater compares a
+digest of the key both workspaces resolve before either role starts. A worker
+that resolves another source signs credentials the primary cannot verify, so a
+differing digest defers without changing running workers.
+
+Rails resolves the key from `SECRET_KEY_BASE`, then the encrypted credentials,
+then the local fallback file. The application never reads dotenv files, so the
+updater reads no dotenv file when it resolves the key either. A secret exported
+only in the shell that runs the updater is not the primary's secret and is not
+inherited by the replacement worker.
+
 When no fallback file exists, the updater accepts only verified explicit
 `SECRET_KEY_BASE` or encrypted-credential configuration. Empty primary files,
 conflicting snapshot files and unsafe temporary directories defer without
-changing running workers. A started generation's signing configuration is never
-rewritten. Signing-key rotation requires coordinated web/worker adoption.
+changing running workers. Rails writes a new fallback key when its file is
+missing, so the updater re-verifies the shared link immediately before it
+launches either role and refuses to start when the primary's file has gone.
+A started generation's signing configuration is never rewritten. Signing-key
+rotation requires coordinated web/worker adoption.
