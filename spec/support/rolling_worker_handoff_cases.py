@@ -275,8 +275,13 @@ class HandoffCases(unittest.TestCase):
         self.replace_old_poll_gate()
         before = json.loads(self.handoff.journal.read_text())
         recovery = self.make()
-        recovery.check_gate_quiescence = lambda snapshot, **_options: False
-        self.assertEqual(recovery.run(.02), 'draining')
+        clock = [time.monotonic()]
+        def busy(snapshot, **_options):
+            clock[0] += 3
+            return False
+        recovery.check_gate_quiescence = busy
+        with patch('rolling_worker_handoff.time.monotonic', side_effect=lambda: clock[0]):
+            self.assertEqual(recovery.run(2), 'draining')
         self.assertEqual(self.signals, [])
         recovery.check_gate_quiescence = lambda snapshot, **_options: True
         self.assertEqual(recovery.run(2), 'complete')
@@ -294,7 +299,7 @@ class HandoffCases(unittest.TestCase):
         def unavailable(snapshot, **_options):
             raise HandoffError('kernel lock visibility is unavailable')
         recovery.check_gate_quiescence = unavailable
-        self.assertEqual(recovery.run(.05), 'draining')
+        self.assertEqual(recovery.run(2), 'draining')
         self.assertEqual(self.signals, [])
         for path in self.new.values():
             self.assertFalse(Path(str(path) + '.admission.request').exists())
@@ -653,7 +658,7 @@ while True:
                         (root / 'old/release-agent').touch()
                         poll = after['old']['poll']
                         self.assertFalse(kernel_gate_quiescent(poll, deadline=time.monotonic() + 1))
-                        self.assertEqual(handoff.run(.1), 'draining')
+                        self.assertEqual(handoff.run(2), 'draining')
                         self.assertTrue(all(process.poll() is None for process in processes))
                         (root / 'old/release').touch()
                         self.assertEqual(handoff.run(3), 'complete')
