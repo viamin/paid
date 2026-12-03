@@ -353,8 +353,12 @@ and readiness paths; retired editing-checkout fences remain closed. Target
 admission stays closed until the complete intended target cohort is verified.
 The operation preserves service, queue, profile, database and shared-pool
 identities and never changes task attempts, deadlines or resource allowances.
-Normal finite producer pauses require independently warmed restoration and an
-unchanged absolute expiry.
+The coordinator does not pause project scheduling or provide a pause lease or
+restoration timer. Natural idle observations are sufficient; a busy cohort
+defers. An operator choosing to pause scheduling must separately provide a
+reviewed bounded restoration procedure, preserve pre-existing pauses and restore
+only the pauses it owns. Without that capability, wait for idle or defer; do not
+leave scheduling paused for this transition.
 
 Completion requires fresh target PID/start-time identities, clean target source,
 matching executor assertions, expected service and capacity identities, a durable
@@ -383,17 +387,18 @@ and explicitly retain `PAID_DEVELOPMENT_DATABASE` and
 JavaScript dependencies already available. Preparation does not install them.
 
 1. Preserve the editing checkout's HEAD, index, working changes and notes with a
-   manifest and backup. Select a clean accepted-main worktree. Retain a JSON
-   evidence file with `source_sha` and `verified_runs`, each containing `id`,
-   `path` and `run_attempt`. The coordinator independently checks the current
+   manifest and backup. Select a clean accepted-main worktree. Retain an
+   owner-only (`0600`) JSON evidence file with `source_sha` and `verified_runs`,
+   each containing `id`, `path` and `run_attempt`. The coordinator independently checks the current
    GitHub run attempts, required successful jobs and policy freshness bound.
 2. Invoke `--mode prepare --target-workspace TARGET --revision SHA --readiness
    TARGET/tmp/executor-ready --verification EVIDENCE`. This binds operating
    configuration and reserves all four target SDK launch paths. A failed
    preparation is not permission to start workers.
-3. Acquire the normal finite producer pauses with independent warmed restoration,
-   including other projects sharing these workers. Preserve existing active
-   work. Once AgentRuns and executing GoodJobs are idle, invoke `--mode drain`.
+3. Preserve existing active work and wait for AgentRuns and executing GoodJobs
+   to become idle, then invoke `--mode drain`. Project scheduling pauses are an
+   optional external operation, subject to the restoration prerequisite above;
+   this command neither acquires them nor supplies an expiry.
    This uses the existing 120-second protocol. A busy or failed attempt requires
    inspection of its recorded phase; never widen the timeout or force signals.
 4. After exact old SDK absence, stop the remaining old supervisor through its
@@ -407,8 +412,8 @@ JavaScript dependencies already available. Preparation does not install them.
    finish` only after the target is ready; this verifies actual boots and source,
    loaded job identity, kernel ownership of the supervisor control socket,
    target-owned web health and unchanged service and capacity identities before
-   releasing its target SDK requests. Restore owned producer pauses immediately
-   after verified completion, or through their independent expiry restoration.
+   releasing its target SDK requests. If scheduling was separately paused,
+   restore only owned pauses through the previously verified procedure.
 
 All commands after preparation use only `--workspace` and `--mode`; supplying a
 different target is rejected. `--mode recover` inspects the same recorded target

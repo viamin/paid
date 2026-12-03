@@ -31,7 +31,7 @@ class ExecutorCases(unittest.TestCase):
         self.revision = 'b' * 40
         self.readiness = self.target / 'tmp/executor'
         self.proof = self.root / 'proof.json'
-        self.proof.write_text(json.dumps({'source_sha': self.revision, 'verified_runs': []}))
+        write_json(self.proof, {'source_sha': self.revision, 'verified_runs': []})
         self.state = {'phase': 'active', 'local_snapshot': True, 'source': str(self.root / 'snapshot'),
                       'target': 'a' * 40, 'new_readiness': str(self.root / 'old-ready'),
                       'handoff': str(self.root / 'old-handoff')}
@@ -151,7 +151,14 @@ class ExecutorCases(unittest.TestCase):
             drain.return_value.abort.assert_called_once()
             drain.return_value.checkpoint.assert_not_called()
             stop.assert_not_called()
-        self.assertEqual(state['phase'], 'active')
+        self.assertEqual(state['phase'], 'maintenance')
+        self.assertEqual(state['maintenance_snapshots'], snapshot)
+        self.assertEqual(state['stop_requested'], [])
+        self.assertEqual(json.loads(self.manager.state_path.read_text())['phase'], 'maintenance')
+        with patch.object(self.manager, 'controller') as controller, patch('dev_worker_generations.cohort_check'):
+            controller.return_value.snapshot.return_value = {**snapshot, 'poll': {**snapshot['poll'], 'pid': 999}}
+            with self.assertRaisesRegex(HandoffError, 'instances changed'):
+                self.manager.drain(state)
 
     def test_real_launch_fences_survive_foreign_controller_and_release_only_their_owner(self):
         state = self.prepared()
@@ -385,7 +392,7 @@ class ExecutorCases(unittest.TestCase):
     def verification_fixture(self):
         workflows = {'.github/workflows/ci.yml': ['test'], '.github/workflows/system_tests.yml': ['system']}
         runs = [{'id': index + 10, 'path': path, 'run_attempt': 1} for index, path in enumerate(workflows)]
-        self.proof.write_text(json.dumps({'source_sha': self.revision, 'verified_runs': runs}))
+        write_json(self.proof, {'source_sha': self.revision, 'verified_runs': runs})
         actual = {str(row['id']): {**row, 'head_sha': self.revision, 'head_branch': 'main', 'event': 'push',
                                   'status': 'completed', 'conclusion': 'success',
                                   'updated_at': datetime.datetime.now(datetime.timezone.utc).isoformat()} for row in runs}
@@ -399,6 +406,18 @@ class ExecutorCases(unittest.TestCase):
                 return json.dumps({'total_count': 1, 'workflow_runs': [run]})
             return json.dumps(actual[endpoint.rsplit('/', 1)[-1]])
         return workflows, actual, command
+
+    def test_verification_requires_private_evidence_independent_of_umask(self):
+        workflows, _, command = self.verification_fixture()
+        with patch.object(self.executor, 'git', return_value=json.dumps({'required_workflows': workflows, 'max_age_seconds': 604800})), \
+                patch.object(self.manager, 'command', side_effect=command):
+            for mode in (0o644, 0o640, 0o606, 0o666):
+                with self.subTest(mode=mode):
+                    self.proof.chmod(mode)
+                    with self.assertRaises(HandoffError):
+                        self.executor.verify_evidence(self.prepared())
+            self.proof.chmod(0o600)
+            self.assertEqual(len(self.executor.verify_evidence(self.prepared())['verified_runs']), 2)
 
     def test_verification_revalidates_real_workflow_identity_instead_of_trusting_success_flags(self):
         workflows, actual, command = self.verification_fixture()

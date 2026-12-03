@@ -12,7 +12,6 @@ from pathlib import Path
 import re
 import shlex
 import socket
-import stat
 import struct
 import subprocess
 import sys
@@ -122,13 +121,7 @@ class ExecutorHandoff:
         return target
 
     def verify_evidence(self, state):
-        path = Path(state['verification'])
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(descriptor, 'rb') as stream:
-            info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022 or info.st_size > 65536:
-                raise HandoffError('unsafe main verification evidence')
-            proof = json.load(stream)
+        proof = read_json(Path(state['verification']))
         if not isinstance(proof, dict) or proof.get('source_sha') != state['revision']:
             raise HandoffError('main verification revision changed')
         policy = json.loads(self.git(state['target'], 'show', state['revision'] + ':.github/test-impact-policy.json'))
@@ -334,7 +327,7 @@ class ExecutorHandoff:
                  'generation': str(uuid.uuid4()), 'target': str(Path(target).resolve()),
                  'revision': revision, 'readiness': str(Path(readiness).absolute()),
                  'verification': str(Path(verification).absolute()), 'primary_signature': self.primary_signature()}
-        state['verification_result'] = self.verify_evidence(state)
+        self.verify_evidence(state)
         state['old'], state['primary_processes'] = self.operating_snapshot()
         current = read_json(self.manager.state_path)
         state['managed_generation'] = {key: current.get(key) for key in ('generation', 'target', 'source', 'new_readiness')}

@@ -5,7 +5,8 @@
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-015** — When an operator prepares an
   accepted-executor transition, Paid SHALL bind a separate clean worktree in
   the same repository, its exact accepted revision, fresh successful main-push
-  CI and system verification, private target readiness paths and existing
+  CI and system verification in a private owner-only evidence file, private
+  target readiness paths and existing
   operating configuration. It SHALL preserve the editing checkout, index,
   untracked work and private snapshots. Missing evidence, unsafe paths,
   configuration conflicts and source drift SHALL defer before worker signals.
@@ -18,7 +19,9 @@
   SHALL reuse the unchanged 120-second exclusive SDK drain, record exact stop
   intent, revalidate the bound source after acknowledgement, retain target
   launch fences and refuse a launch plan while original services remain live.
-  Recovery SHALL retain the target and SHALL NOT repeat uncertain signals.
+  A rejected pre-stop callback SHALL retain maintenance phase and its exact
+  worker snapshots without stop intent. Recovery SHALL retain the target and
+  SHALL NOT repeat uncertain signals.
   *Code:* `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
   *Tests:* `spec/support/dev_executor_handoff_cases.py`,
   `spec/support/dev_worker_generations_cases.py`.

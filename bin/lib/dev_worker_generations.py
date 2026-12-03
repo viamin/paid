@@ -628,8 +628,6 @@ end
                     before_stop()
                 except BaseException:
                     drain.abort()
-                    state['phase'] = 'active'
-                    self.save(state)
                     raise
             drain.checkpoint('stopping')
             for value in snapshots.values():
