@@ -34,3 +34,25 @@
   `HandleExceptionJob`.
   *Code:* `config/initializers/exception_notification.rb`.
   *Test:* `spec/integration/exception_notification/rack_spec.rb`.
+
+- [x] **EXCEPTION-NOTIFY-005** — When a control-plane job explicitly declares
+  a known platform-defect route while processing an external project, the
+  system SHALL retain that external project and occurrence trace as incident
+  evidence while filing only to the account's tenant-authorized configured
+  platform destination; it SHALL NOT derive a destination from exception text
+  or backtrace content.
+  *Code:* `app/jobs/run_collectors_job.rb`,
+  `app/services/exception_handler/platform_defect_router.rb`,
+  `app/services/exception_handler/handle.rb`.
+  *Test:* `spec/services/exception_handler/handle_spec.rb`.
+
+- [x] **EXCEPTION-NOTIFY-006** — When a declared platform-defect destination
+  is absent, unauthorized, or differs from an incident's reconciled filing
+  destination, the system SHALL record unresolved routing without filing or
+  commenting in another repository. An authorized transfer SHALL reconcile the
+  incident's filing-project and issue pointer before later occurrences comment
+  on that destination.
+  *Code:* `app/services/exception_handler/platform_defect_router.rb`,
+  `app/services/exception_handler/issue_filer.rb`.
+  *Test:* `spec/services/exception_handler/handle_spec.rb`,
+  `spec/services/exception_handler/issue_filer_spec.rb`.

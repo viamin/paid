@@ -40,9 +40,10 @@ module ExceptionHandler
       @context = context
       @subsystem = context.fetch(:subsystem, "general").to_s
       @project = resolve_project
+      @filing_project = resolve_filing_project
     end
 
-    def call
+    def call # @spec EXCEPTION-NOTIFY-005 EXCEPTION-NOTIFY-006
       classification = nil
       incident = nil
 
@@ -70,7 +71,7 @@ module ExceptionHandler
         create_incident(fingerprint, classification)
       end
 
-      file_or_update_issue(incident, classification) if @project
+      file_or_update_issue(incident, classification)
       notify_if_needed(incident, classification)
 
       Result.new(success: true, incident: incident, action: incident.action_taken)
@@ -167,6 +168,7 @@ module ExceptionHandler
       ExceptionIncident.create!(
         account: @account,
         project: @project,
+        filing_project: @filing_project,
         fingerprint: fingerprint,
         exception_class: @exception.class.name,
         message: @exception.message.to_s.truncate(10_000),
@@ -187,19 +189,27 @@ module ExceptionHandler
       }.merge(@context.except(:subsystem, :project_id))
     end
 
+    # @spec EXCEPTION-NOTIFY-005 EXCEPTION-NOTIFY-006
+    def resolve_filing_project
+      route = @context[:platform_defect_route]
+      return @project if route.blank?
+
+      PlatformDefectRouter.call(account: @account, route: route)
+    end
+
     def file_or_update_issue(incident, classification)
       return if classification.action == "logged"
 
-      target_project = @project
+      target_project = @filing_project
       return unless target_project
       return unless Classifier::ISSUE_FILING_ALLOWLIST.include?(@subsystem)
 
-      if incident.github_issue_url.present? && incident.project_id != target_project.id
+      if incident.github_issue_url.present? && incident.filing_project_id != target_project.id
         Rails.logger.info(
           message: "exception_handler.skipped_cross_project_issue",
           incident_id: incident.id,
-          original_project_id: incident.project_id,
-          current_project_id: target_project.id
+          filing_project_id: incident.filing_project_id,
+          target_project_id: target_project.id
         )
         return
       end

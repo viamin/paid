@@ -20,6 +20,7 @@ module ExceptionHandler
     def call
       client = @project&.client
       return unless client
+      return unless destination_matches?
 
       case action
       when :add_comment
@@ -127,7 +128,7 @@ module ExceptionHandler
       @incident.update!(
         github_issue_url: gh_issue.html_url,
         github_issue_number: gh_issue.number,
-        project: @project,
+        filing_project: @project,
         action_taken: "issue_filed"
       )
 
@@ -164,6 +165,22 @@ module ExceptionHandler
 
     def github_issue_recorded?
       @incident.github_issue_url.present? || existing_github_issue_number.present?
+    end
+
+    # A number has meaning only within its repository. Once a route changes,
+    # do not comment on a stale pointer; an authorized transfer must first
+    # reconcile the incident to its destination project and new pointer.
+    def destination_matches? # @spec EXCEPTION-NOTIFY-006
+      return true if @incident.filing_project_id.blank? && !github_issue_recorded?
+      return true if @incident.filing_project_id == @project.id
+
+      Rails.logger.warn(
+        message: "exception_handler.issue_destination_unreconciled",
+        incident_id: @incident.id,
+        recorded_filing_project_id: @incident.filing_project_id,
+        requested_filing_project_id: @project.id
+      )
+      false
     end
 
     def github_issue_number_from_url

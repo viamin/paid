@@ -43,6 +43,15 @@ class RunCollectorsJob < ApplicationJob
     arguments.first
   end
 
+  # The collector implementation is Paid control-plane code even though it
+  # runs against an external repository. Keep that repository as incident
+  # evidence while routing platform failures through the account's explicit
+  # platform destination.
+  # @spec EXCEPTION-NOTIFY-005
+  def exception_notification_context
+    { platform_defect_route: "knowledge_collection" }
+  end
+
   # retry_on intercepts transient failures before ApplicationJob's rescue_from
   # handler, so exhaustion must set the terminal status and report explicitly.
   # Best-effort by contract: the database may still be unreachable when retries

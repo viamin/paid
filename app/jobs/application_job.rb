@@ -53,6 +53,14 @@ class ApplicationJob < ActiveJob::Base
     nil
   end
 
+  # Subclasses declare a control-plane routing key here when their own
+  # subsystem, rather than the project being processed, owns a terminal fault.
+  # The key is an explicit contract; exception text and backtraces are evidence
+  # only and never participate in repository routing.
+  def exception_notification_context
+    {}
+  end
+
   # Report a terminal job failure to the exception notifier. Used by the base
   # rescue_from hook for non-retried errors, and by retry_on blocks when a retry
   # policy is exhausted — retry_on registers a more specific handler that
@@ -67,7 +75,8 @@ class ApplicationJob < ActiveJob::Base
       data: {
         account: notification_account,
         subsystem: self.class.notification_subsystem,
-        project_id: notification_project_id
+        project_id: notification_project_id,
+        context: exception_notification_context
       }
     )
   end

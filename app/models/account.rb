@@ -33,6 +33,10 @@ class Account < ApplicationRecord
   has_many :members, through: :account_memberships, source: :user
   has_many :provider_api_keys, through: :users
   has_many :projects, dependent: :destroy
+  # Explicit tenant-owned destination for defects in Paid control-plane
+  # subsystems. It is optional: unresolved routing must remain visible rather
+  # than falling back to a consuming project.
+  belongs_to :platform_defect_project, class_name: "Project", optional: true
   has_many :apple_worker_profiles, dependent: :destroy
   has_many :apple_verification_workflow_revisions, dependent: :destroy
   has_many :apple_verification_attempts, dependent: :destroy
@@ -89,6 +93,7 @@ class Account < ApplicationRecord
     format: { with: /\A[a-z0-9-]+\z/, message: "can only contain lowercase letters, numbers, and hyphens" }
   validates :default_max_tokens_per_run,
     numericality: { only_integer: true, greater_than_or_equal_to: 1, less_than_or_equal_to: 2_147_483_647 }
+  validate :platform_defect_project_belongs_to_account
 
   before_validation :generate_slug, on: :create
 
@@ -221,6 +226,13 @@ class Account < ApplicationRecord
   end
 
   private
+
+  def platform_defect_project_belongs_to_account
+    return unless platform_defect_project
+    return if platform_defect_project.account_id == id
+
+    errors.add(:platform_defect_project, "must belong to this account")
+  end
 
   # @spec PROJECT-DELEGATION-001
   def with_activity_event_teardown

@@ -122,6 +122,81 @@ RSpec.describe ExceptionHandler::Handle do
       end
     end
 
+    context "with a declared platform defect route" do
+      let(:affected_project) { create(:project, account: account) }
+      let(:platform_project) { create(:project, account: account) }
+      let(:error) do
+        e = Knowledge::ContainerizedRunner::ContainerError.new("collector container failed")
+        e.set_backtrace([ "/workspaces/paid/app/services/knowledge/containerized_runner.rb:95:in `collect'" ])
+        e
+      end
+
+      before do
+        account.update!(platform_defect_project: platform_project)
+      end
+
+      # @spec EXCEPTION-NOTIFY-005
+      it "keeps the external project as evidence and files the Paid-owned route" do
+        allow(ExceptionHandler::IssueFiler).to receive(:call) do |incident:, project:|
+          incident.update!(filing_project: project, action_taken: "issue_filed")
+        end
+
+        result = described_class.call(
+          exception: error,
+          account: account,
+          context: { subsystem: :knowledge, project_id: affected_project.id, platform_defect_route: "knowledge_collection" }
+        )
+
+        expect(result.incident).to have_attributes(project: affected_project, filing_project: platform_project)
+        expect(result.incident.context.fetch("project_id")).to eq(affected_project.id)
+        expect(ExceptionHandler::IssueFiler).to have_received(:call).with(incident: result.incident, project: platform_project)
+      end
+
+      # @spec EXCEPTION-NOTIFY-006
+      it "records the occurrence without filing when no platform destination is configured" do
+        account.update!(platform_defect_project: nil)
+        allow(ExceptionHandler::IssueFiler).to receive(:call)
+
+        result = described_class.call(
+          exception: error,
+          account: account,
+          context: { subsystem: :knowledge, project_id: affected_project.id, platform_defect_route: "knowledge_collection" }
+        )
+
+        expect(result.incident).to have_attributes(project: affected_project, filing_project: nil, action_taken: "notified")
+        expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
+      end
+
+      # @spec EXCEPTION-NOTIFY-006
+      it "does not use a destination owned by another tenant" do
+        unauthorized_project = create(:project)
+        account.reload.update_column(:platform_defect_project_id, unauthorized_project.id)
+        allow(ExceptionHandler::IssueFiler).to receive(:call)
+
+        result = described_class.call(
+          exception: error,
+          account: account,
+          context: { subsystem: :knowledge, project_id: affected_project.id, platform_defect_route: "knowledge_collection" }
+        )
+
+        expect(result.incident.filing_project).to be_nil
+        expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
+      end
+
+      # @spec EXCEPTION-NOTIFY-005
+      it "preserves the affected project while recording repeat occurrences" do
+        allow(ExceptionHandler::IssueFiler).to receive(:call)
+        context = { subsystem: :knowledge, project_id: affected_project.id, platform_defect_route: "knowledge_collection" }
+
+        described_class.call(exception: error, account: account, context: context)
+        described_class.call(exception: error, account: account, context: context)
+
+        incident = ExceptionIncident.last
+        expect(incident).to have_attributes(project: affected_project, filing_project: platform_project, occurrence_count: 2)
+        expect(incident.context.fetch("latest_occurrence").fetch("project_id")).to eq(affected_project.id)
+      end
+    end
+
     context "with a non-allowlisted actionable exception" do
       let(:error) do
         e = RuntimeError.new("sync failed unexpectedly")

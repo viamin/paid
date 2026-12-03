@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_023030) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -100,6 +100,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
     t.string "name", null: false
     t.datetime "onboarding_completed_at"
     t.string "plan", default: "trial", null: false
+    t.bigint "platform_defect_project_id", comment: "Tenant-authorized repository for Paid control-plane defect filing."
     t.jsonb "remediation_policy", default: {}, null: false, comment: "Per-action self-heal remediation modes and thresholds for this account."
     t.datetime "scheduler_paused_at"
     t.string "seed_owner", comment: "Seed tool that owns this account (paid-journey); NULL for accounts not created by a seed tool."
@@ -108,6 +109,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
     t.datetime "suspended_at"
     t.datetime "trial_ends_at"
     t.datetime "updated_at", null: false
+    t.index ["platform_defect_project_id"], name: "index_accounts_on_platform_defect_project_id"
     t.index ["slug"], name: "index_accounts_on_slug", unique: true
     t.index ["status"], name: "index_accounts_on_status"
   end
@@ -1636,6 +1638,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
     t.jsonb "context", default: {}, null: false
     t.datetime "created_at", null: false
     t.string "exception_class", null: false
+    t.bigint "filing_project_id", comment: "Repository owning remediation; affected project remains project_id."
     t.string "fingerprint", null: false
     t.integer "github_issue_number"
     t.string "github_issue_url"
@@ -1652,6 +1655,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
     t.index ["account_id", "fingerprint"], name: "index_exception_incidents_on_dedup", unique: true
     t.index ["account_id", "status"], name: "index_exception_incidents_on_status"
     t.index ["account_id", "subsystem"], name: "index_exception_incidents_on_subsystem"
+    t.index ["filing_project_id"], name: "index_exception_incidents_on_filing_project_id"
     t.index ["project_id"], name: "index_exception_incidents_on_project"
     t.index ["severity"], name: "index_exception_incidents_on_severity"
   end
@@ -5228,6 +5232,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
   add_foreign_key "account_activity_events", "users", column: "actor_id"
   add_foreign_key "account_memberships", "accounts", on_delete: :cascade
   add_foreign_key "account_memberships", "users"
+  add_foreign_key "accounts", "projects", column: "platform_defect_project_id", on_delete: :nullify
   add_foreign_key "agent_coordination_signals", "agent_runs", column: "source_agent_run_id"
   add_foreign_key "agent_coordination_signals", "agent_runs", column: "target_agent_run_id"
   add_foreign_key "agent_images", "accounts"
@@ -5409,6 +5414,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
   add_foreign_key "egress_security_events", "projects", on_delete: :cascade
   add_foreign_key "exception_incidents", "accounts"
   add_foreign_key "exception_incidents", "projects"
+  add_foreign_key "exception_incidents", "projects", column: "filing_project_id"
   add_foreign_key "execution_audit_events", "accounts"
   add_foreign_key "execution_audit_events", "agent_runs", on_delete: :nullify
   add_foreign_key "execution_audit_events", "apple_verification_attempts", on_delete: :nullify

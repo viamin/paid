@@ -58,3 +58,21 @@ avoid recursive notification loops.
 - **Not a replacement for the downstream incident pipeline.** This segment
   covers capture and enqueueing only; incident classification, issue filing,
   and notification fan-out live in their own implementation path.
+
+## Platform-defect routing
+
+The affected project that supplies job context is evidence, not automatically
+the repository that owns a repair. A control-plane job may declare a named
+platform-defect route in its notification context. `ExceptionHandler` resolves
+only known route names against the account's explicitly configured
+`platform_defect_project`; the destination must belong to that same account and
+have usable GitHub authority. Exception text, backtraces, and arbitrary context
+never select a destination.
+
+`ExceptionIncident.project` remains the affected project and preserves the
+occurrence trace. `filing_project` records the independently routed repository.
+If the configured destination is absent or unauthorized, the incident remains
+notified and routing is logged as unresolved; it is never filed into the
+affected project as a fallback. A recorded issue number is scoped to its
+`filing_project`; routing changes therefore refuse to comment until an
+authorized transfer reconciles both the destination and issue pointer.
