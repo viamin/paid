@@ -75,6 +75,49 @@ RSpec.describe Activities::CloneRepoActivity do
       activity.execute(agent_run_id: agent_run.id)
     end
 
+    context "when CodeGraph setup is still running" do
+      let(:context) { instance_double(Temporalio::Activity::Context, heartbeat: nil) }
+      let(:setup_started) { Queue.new }
+      let(:setup_release) { Queue.new }
+
+      before do
+        allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(context)
+        allow(activity).to receive(:with_periodic_heartbeat).and_wrap_original do |method, *args, **kwargs, &block|
+          method.call(*args, **kwargs, interval: 0.01, &block)
+        end
+        allow(Containers::TokenOptimization).to receive(:codegraph_setup) do
+          setup_started << true
+          raise "setup received no heartbeat" unless setup_release.pop(timeout: 1)
+        end
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-029
+      it "delivers a heartbeat before the blocking setup completes" do
+        allow(context).to receive(:heartbeat) do |stage, *_details|
+          setup_release << true if stage == "clone_repo.codegraph_setup" && !setup_started.empty?
+        end
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result[:agent_run_id]).to eq(agent_run.id)
+        expect(Worktree.find_by(agent_run: agent_run)).to be_present
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-029
+      it "propagates cancellation during setup without creating the worktree lease" do
+        allow(context).to receive(:heartbeat) do |stage, *_details|
+          next unless stage == "clone_repo.codegraph_setup" && !setup_started.empty?
+
+          setup_release << true
+          raise Temporalio::Error::CanceledError, "canceled during setup"
+        end
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(Temporalio::Error::CanceledError)
+        expect(Worktree.find_by(agent_run: agent_run)).to be_nil
+      end
+    end
+
     context "when the run is for a layered-verification audit" do
       let(:agent_run) do
         create(:agent_run, :running, project:, issue: nil, goal: "layered_verification_audit", container_id: "abc123")
