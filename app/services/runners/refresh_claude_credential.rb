@@ -10,9 +10,41 @@ module Runners
   class RefreshClaudeCredential
     TIMEOUT_SECONDS = 45
     MAX_NATIVE_BYTES = 1024 * 1024
-    EXCHANGE = 'require "agent_harness"; AgentHarness::Authentication.exchange_refresh_token(:claude)'.freeze
+    MAX_FAILURE_BYTES = 4096
+    ERROR_CATEGORIES = %w[authentication transport rate_limited service_unavailable credential_refresh unsupported malformed_response].freeze
+    ERROR_CODES = %w[timeout transport_failure throttled provider_unavailable provider_rejected invalid_refresh_token
+      refresh_token_reused refresh_token_revoked refresh_token_expired missing_refresh_token unsupported_capability
+      malformed_token_response].freeze
+    EXCHANGE = <<~'RUBY'.freeze
+      require "agent_harness"
+      require "json"
+      begin
+        AgentHarness::Authentication.exchange_refresh_token(:claude)
+      rescue AgentHarness::Error => error
+        if AgentHarness.const_defined?(:CredentialRefreshError, false)
+          metadata = %i[error_category error_code retryable retry_after].to_h do |field|
+            [ field, error.respond_to?(field) ? error.public_send(field) : nil ]
+          end
+          path = File.join(ENV.fetch("CLAUDE_CONFIG_DIR"), "refresh-result.json")
+          File.open(path, File::WRONLY | File::CREAT | File::EXCL, 0o600) do |file|
+            file.write(JSON.generate(metadata))
+          end
+        end
+        exit 1
+      end
+    RUBY
 
-    class Error < StandardError; end
+    class Error < StandardError
+      attr_reader :error_category, :error_code, :retryable, :retry_after
+
+      def initialize(error_code = "exchange_failed", error_category: nil, retryable: false, retry_after: nil)
+        @error_code = error_code
+        @error_category = error_category
+        @retryable = retryable
+        @retry_after = retry_after
+        super(error_code)
+      end
+    end
 
     def self.call(credential:, timeout: TIMEOUT_SECONDS)
       new(credential, timeout:).call
@@ -130,6 +162,23 @@ module Runners
       Process.clock_gettime(Process::CLOCK_MONOTONIC) >= @deadline
     end
 
+    def exchange_failure(directory)
+      raw = File.binread(File.join(directory, "refresh-result.json"), MAX_FAILURE_BYTES + 1)
+      return Error.new("exchange_failed") if raw.bytesize > MAX_FAILURE_BYTES
+
+      metadata = JSON.parse(raw)
+      valid = metadata.is_a?(Hash) && ERROR_CATEGORIES.include?(metadata["error_category"]) &&
+        ERROR_CODES.include?(metadata["error_code"]) && [ true, false ].include?(metadata["retryable"])
+      retry_after = metadata["retry_after"] if metadata.is_a?(Hash)
+      valid &&= retry_after.nil? || (retry_after.is_a?(Integer) && retry_after.between?(0, 3600))
+      return Error.new("exchange_failed") unless valid
+
+      Error.new(metadata.fetch("error_code"), error_category: metadata.fetch("error_category"),
+        retryable: metadata.fetch("retryable"), retry_after: retry_after)
+    rescue JSON::ParserError, SystemCallError
+      Error.new("exchange_failed")
+    end
+
     def exchange(directory)
       raise Error, "deadline_exceeded" if deadline_expired?
 
@@ -148,7 +197,7 @@ module Runners
                 result
               end
               if completed
-                raise Error, "exchange_failed" unless completed.last.success?
+                raise exchange_failure(directory) unless completed.last.success?
 
                 return
               end
