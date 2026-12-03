@@ -73,14 +73,16 @@ module Runners
         path = File.join(directory, ".credentials.json")
         File.open(path, File::WRONLY | File::CREAT | File::EXCL, 0o600) { |file| file.write(native_source(source)) }
         exchange_error = nil
-        begin
-          exchange(directory)
-        rescue StandardError, Timeout::ExitException => error
-          exchange_error = error
-        end
-        # A rotated native file can commit before the child reports completion.
-        # Preserve that grant without replaying its one-use provider exchange.
-        Thread.handle_interrupt(Timeout::Error => :never, Timeout::ExitException => :never) do
+        Thread.handle_interrupt(Timeout::Error => :never, Timeout::ExitException => :never, SignalException => :never) do
+          begin
+            Thread.handle_interrupt(Timeout::Error => :immediate, Timeout::ExitException => :immediate, SignalException => :immediate) do
+              exchange(directory)
+            end
+          rescue StandardError, Timeout::ExitException, SignalException => error
+            exchange_error = error
+          end
+          # A rotated native file can commit before the child reports completion.
+          # Preserve that grant without replaying its one-use provider exchange.
           begin
             raw = File.binread(path, MAX_NATIVE_BYTES + 1)
             raise Error, "invalid_response" if raw.bytesize > MAX_NATIVE_BYTES
