@@ -1,7 +1,7 @@
 GIT
   remote: https://github.com/viamin/agent-harness.git
-  revision: 9d79ae0950238000606b58fcd105ecbd363b3b8e
-  ref: 9d79ae0950238000606b58fcd105ecbd363b3b8e
+  revision: 7454d3cc4c6e6cf2bddc48b5556576335f05a293
+  ref: 7454d3cc4c6e6cf2bddc48b5556576335f05a293
   specs:
     agent-harness (0.46.3)
       json_schemer (~> 2.4)
