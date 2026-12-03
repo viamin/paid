@@ -51,3 +51,15 @@
   `spec/services/containers/harness_executor_spec.rb`,
   `spec/services/containers/provision_spec.rb`,
   `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [x] **AGENT-HARNESS-007** — When Paid builds a z.ai or z.ai coding-plan
+  OpenCode runtime, it SHALL supply the matching public harness provider
+  identity, catalog chat endpoint, configured model and selected credential so
+  the existing harness preflight performs the API check. Ambient credentials
+  SHALL NOT replace that selected credential. The harness SHALL retain model-prefix
+  normalization and provider error classification. Paid SHALL preserve the
+  CLI's built-in provider configuration, credential isolation and MiniMax
+  Messages behavior, and SHALL NOT introduce provider HTTP calls or persist
+  secrets in diagnostics.
+  *Code:* `Runner#opencode_runner_runtime`.
+  *Test:* `spec/models/runner_spec.rb`.

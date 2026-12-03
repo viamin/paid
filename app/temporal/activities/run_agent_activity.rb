@@ -629,7 +629,7 @@ module Activities
             )
             break if fallback_remaining.blank?
 
-            if container_unavailable_for_fallback?(agent_run)
+            if e.diagnostics[:container_stop_requested] == true || container_unavailable_for_fallback?(agent_run)
               break unless recover_container_for_fallback!(
                 agent_run: agent_run,
                 runner: runner,
@@ -1839,14 +1839,17 @@ module Activities
 
       pre_agent_sha = capture_head_sha(execution_environment, agent_run)
 
-      run_runner_preflight!(
-        agent_run: agent_run,
-        execution_environment: execution_environment,
-        command_context: command_context,
-        runner: runner,
-        execution_env: command_env,
-        provider_runtime: provider_runtime
-      )
+      # @spec RUNNER-FALLBACK-019
+      with_periodic_heartbeat("preflight", runner) do
+        run_runner_preflight!(
+          agent_run: agent_run,
+          execution_environment: execution_environment,
+          command_context: command_context,
+          runner: runner,
+          execution_env: command_env,
+          provider_runtime: provider_runtime
+        )
+      end
 
       agent_run.log!("system", "Starting #{runner} agent in container")
       agent_run.log!("system", "Prompt: #{prompt.truncate(500)}")
@@ -2060,10 +2063,13 @@ module Activities
       # this runner as "unavailable") and so the loop re-provisions a fresh
       # container for the next runner.
       if container_not_running_error?(e.message)
-        raise RunnerInfraExecutionError, "Container died during execution: #{e.message}"
+        raise RunnerInfraExecutionError.new(
+          "Container died during execution: #{e.message}",
+          diagnostics: e.diagnostics
+        )
       end
 
-      raise RunnerExecutionError, "Docker exec error: #{e.message}"
+      raise RunnerExecutionError.new("Docker exec error: #{e.message}", diagnostics: e.diagnostics)
     end
 
     # @spec RUNNER-FALLBACK-014, CONTAINER-RUNTIME-050
@@ -2111,7 +2117,7 @@ module Activities
           prompt: prompt
         )
       rescue Containers::Provision::TimeoutError => e
-        environment_available = smoke_attempt < 2 && smoke_retry_environment_available?(
+        environment_available = smoke_attempt < 2 && e.diagnostics[:container_stop_requested] != true && smoke_retry_environment_available?(
           agent_run,
           execution_environment,
           container_id: smoke_environment_id
@@ -2314,12 +2320,14 @@ module Activities
         metadata: diagnostics.merge(runner: runner, stage: "harness_preflight"))
       return result[:preflight]&.to_sym == :skipped ? :skipped : :performed if result[:healthy]
 
-      if result[:error_category]&.to_sym == :rate_limited
-        reset_at = result[:reset_at] || SUBSCRIPTION_USAGE_LIMIT_BACKOFF.from_now
+      if result[:error_category]&.to_sym == :rate_limited || diagnostics[:code] == "rate_limited"
+        subscription_limit = result[:error_category]&.to_sym == :rate_limited || diagnostics[:limit_type] == "subscription"
+        reset_at = result[:reset_at] || diagnostics[:retry_after_seconds]&.seconds&.from_now || SUBSCRIPTION_USAGE_LIMIT_BACKOFF.from_now
+        reason = subscription_limit ? "Subscription usage limit reached for #{runner}" : "Rate limited by #{runner}"
         raise ProviderRateLimitError.new(
-          "Subscription usage limit reached for #{runner}",
+          reason,
           reset_at: reset_at,
-          limit_kind: :subscription_usage,
+          limit_kind: (:subscription_usage if subscription_limit),
           diagnostics: diagnostics
         )
       end
@@ -2351,6 +2359,8 @@ module Activities
       safe[:retryable] = raw[:retryable] if [ true, false ].include?(raw[:retryable])
       delay = raw[:retry_after_seconds]
       safe[:retry_after_seconds] = delay if delay.is_a?(Numeric) && delay.finite? && delay.between?(0, 86_400)
+      limit_type = raw[:limit_type].to_s
+      safe[:limit_type] = limit_type if %w[subscription metered_credits].include?(limit_type)
       codes = %w[authentication_error unauthorized forbidden invalid_request model_not_found timeout connection_error
         rate_limited server_error unavailable billing_unavailable cancelled connection_failed empty_response
         invalid_configuration invalid_credential invalid_tool_arguments overloaded permission_denied refusal

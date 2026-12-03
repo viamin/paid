@@ -13,6 +13,12 @@ instead of continuing an update from an unknown working-tree state, and it must
 only claim a restart-worthy change was adopted once the long-lived worker
 processes provably run the updated code.
 
+Merge-triggered updates first respect the known-good recovery executor pin
+(`PAID_EXECUTOR_REVISION`). A pinned process reports a skipped update before
+reading GitHub changes or launching `bin/dev-update`. This leaves explicit
+operator adoption and recovery available without making automatic updates
+responsible for choosing a new known-good revision (MAIN-CI-010).
+
 ## Auto-Stash Safety
 
 Before pulling, the updater may temporarily stash a dirty working tree. The

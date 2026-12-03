@@ -39,18 +39,21 @@ RSpec.describe Tools::RetrySourceClosure do
   it "rejects a request without confirmation" do
     expect { tool.call(agent_run_id: run.id) }.to raise_error(ArgumentError, /Confirmation required/)
     expect(SourceClosureRecoveryJob).not_to have_been_enqueued
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 
   it "rejects completed runs" do
     run.update!(status: "completed")
     expect { tool.call(agent_run_id: run.id, confirmed: true) }.to raise_error(ArgumentError, /not waiting/)
     expect(SourceClosureRecoveryJob).not_to have_been_enqueued
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 
   it "rejects a run outside the user's tenant" do
     foreign_run = create(:agent_run, status: "waiting_recovery")
     expect { tool.call(agent_run_id: foreign_run.id, confirmed: true) }.to raise_error(ActiveRecord::RecordNotFound)
     expect(SourceClosureRecoveryJob).not_to have_been_enqueued
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 
   it "enforces the run policy before enqueueing" do
@@ -58,6 +61,7 @@ RSpec.describe Tools::RetrySourceClosure do
     tool = described_class.new(user: viewer, session:)
     expect { tool.call(agent_run_id: run.id, confirmed: true) }.to raise_error(Pundit::NotAuthorizedError)
     expect(SourceClosureRecoveryJob).not_to have_been_enqueued
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 
   it "reports enqueue refusal" do

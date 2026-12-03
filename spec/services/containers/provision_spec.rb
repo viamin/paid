@@ -397,6 +397,10 @@ RSpec.describe Containers::Provision do
     allow(Docker::Volume).to receive(:create).and_return(mock_volume)
     allow(Docker::Volume).to receive(:get).and_raise(Docker::Error::NotFoundError)
     allow(NetworkPolicy).to receive_messages(ensure_network!: mock_network, apply_firewall_rules: nil)
+    allow(ENV).to receive(:[]).and_call_original
+    %w[CLAUDE_CONFIG_DIR CODEX_CONFIG_DIR CODEX_HOME GEMINI_CONFIG_DIR COPILOT_HOME COPILOT_CONFIG_DIR].each do |key|
+      allow(ENV).to receive(:[]).with(key).and_return(nil)
+    end
     allow(ENV).to receive(:fetch).and_call_original
     allow(ENV).to receive(:fetch).with("HOME", "/home/vscode").and_return("/tmp/paid-spec-no-local-auth")
   end
@@ -1187,6 +1191,19 @@ RSpec.describe Containers::Provision do
           [ "/usr/bin/chown", "-R", "agent:agent", "/home/agent/.omp" ],
           hash_including(user: "root", Privileged: true)
         )
+      end
+
+      # @spec CONTAINER-RUNTIME-059
+      it "keeps Claude global config writes inside its private writable mount" do
+        expect(Docker::Container).to receive(:create) do |config|
+          config_directory = config.fetch("Env").find { |entry| entry.start_with?("CLAUDE_CONFIG_DIR=") }
+          expect(config_directory).to eq("CLAUDE_CONFIG_DIR=/home/agent/.claude")
+          expect(config.dig("HostConfig", "Tmpfs", "/home/agent/.claude")).to include("mode=0700")
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          mock_container
+        end
+
+        service.provision
       end
 
       # @spec CONTAINER-RUNTIME-059
@@ -3599,7 +3616,7 @@ RSpec.describe Containers::Provision do
         )
       end
 
-      # @spec CONTAINER-RUNTIME-076
+      # @spec CONTAINER-RUNTIME-078
       it "retains container identity and inspection state for a SIGKILL" do
         result = service.execute("opencode run 'Reply with exactly OK.'")
 
@@ -4008,6 +4025,25 @@ RSpec.describe Containers::Provision do
         )
       end
 
+      # @spec CONTAINER-RUNTIME-077
+      it "retains launch byte counts when Docker rejects exec startup" do
+        allow(mock_container).to receive(:exec)
+          .and_raise(Docker::Error::DockerError, "argument list too long")
+
+        expect {
+          service.execute([ "printf", "private-🌱" ], env: { "TOKEN" => "秘密" })
+        }.to raise_error(described_class::ExecutionError) { |error|
+          expect(error.diagnostics).to include(
+            argv_count: 2,
+            argv_bytes: 20,
+            max_argument_bytes: 12,
+            exec_env_count: 1,
+            exec_env_bytes: 13,
+            max_exec_env_entry_bytes: 12
+          )
+        }
+      end
+
       it "ignores streaming-looking JSON output from non-agent exec commands" do
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &block|
           block.call(:stdout, "{\"type\": \"error\", \"message\": \"helper output\"}\n") if block
@@ -4094,7 +4130,7 @@ RSpec.describe Containers::Provision do
         FileUtils.rm_rf(codex_config_dir)
       end
 
-      it "acquires a per-config file lock around Codex execution" do
+      it "acquires a per-config file lock for Codex credential writeback" do
         lockfile = service.send(:codex_auth_lockfile_path)
         FileUtils.rm_f(lockfile)
 
@@ -4103,7 +4139,7 @@ RSpec.describe Containers::Provision do
         expect(File.exist?(lockfile)).to be true
       end
 
-      it "logs lock acquisition for Codex execution" do
+      it "logs lock acquisition for Codex credential writeback" do
         allow(agent_run).to receive(:log!)
 
         service.execute([ "codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--", "prompt" ])
@@ -4993,15 +5029,16 @@ RSpec.describe Containers::Provision do
     end
 
     describe "ExecutionError" do
-      it "stores exit_code, stdout, and stderr" do
+      it "stores exit_code, stdout, stderr, and diagnostics" do
         error = Containers::Provision::ExecutionError.new(
-          "Command failed", exit_code: 1, stdout: "out", stderr: "err"
+          "Command failed", exit_code: 1, stdout: "out", stderr: "err", diagnostics: { argv_bytes: 10 }
         )
 
         expect(error.message).to eq("Command failed")
         expect(error.exit_code).to eq(1)
         expect(error.stdout).to eq("out")
         expect(error.stderr).to eq("err")
+        expect(error.diagnostics).to eq(argv_bytes: 10)
       end
     end
 
@@ -5102,7 +5139,7 @@ RSpec.describe Containers::Provision do
     end
 
     context "with wall-clock timeout" do
-      # @spec CONTAINER-RUNTIME-076
+      # @spec CONTAINER-RUNTIME-078
       it "fires when exec runs past the deadline without output" do
         allow(mock_container).to receive(:info).and_return(
           "State" => { "Status" => "exited", "Running" => false, "ExitCode" => 137, "OOMKilled" => false },
@@ -5352,7 +5389,7 @@ RSpec.describe Containers::Provision do
         expect(container_stopped.true?).to be false
       end
 
-      # @spec CONTAINER-RUNTIME-076
+      # @spec CONTAINER-RUNTIME-078
       it "persists watchdog events on the execution thread" do
         execution_thread = Thread.current
         stopped = Queue.new
@@ -5368,7 +5405,9 @@ RSpec.describe Containers::Provision do
 
         expect {
           service.execute("stalling_command", timeout: 10, idle_timeout: 0.01)
-        }.to raise_error(described_class::IdleTimeoutError)
+        }.to raise_error(described_class::IdleTimeoutError) { |error|
+          expect(error.diagnostics).to include(container_stop_requested: true)
+        }
         expect(agent_run).to have_received(:log!).with("system", "container.watchdog.stop_requested",
           metadata: hash_including(container_id: "abc123container", attempt: 1))
       end

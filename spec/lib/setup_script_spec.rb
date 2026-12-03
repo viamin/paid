@@ -10,6 +10,7 @@ RSpec.describe "bin/setup" do # rubocop:disable RSpec/DescribeClass
   include ExecTmpdir
 
   let(:script_source) { File.expand_path("../../bin/setup", __dir__) }
+  let(:temporal_build_tools_source) { File.expand_path("../../bin/install-temporal-build-tools", __dir__) }
   let(:log_truncator_source) { File.expand_path("../../lib/paid/log_truncator.rb", __dir__) }
 
   it "starts bin/dev detached with restart-if-running when server startup is enabled" do
@@ -263,6 +264,14 @@ RSpec.describe "bin/setup" do # rubocop:disable RSpec/DescribeClass
         "tools", "#{dir}/native-tools/cargo|#{dir}/native-tools/rustup|#{dir}/native-tools/protoc/bin/protoc"
       ])
     end
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-024
+  it "retries transient native-tool download failures before checksum verification" do
+    source = File.read(temporal_build_tools_source)
+
+    expect(source.scan("curl --fail --location --retry 3 --retry-all-errors").size).to eq(2)
+    expect(source.scan("verify_checksum").size).to eq(3)
   end
 
   def prepare_script_fixture(dir, installed_bundler_versions: [ "4.0.12" ])
