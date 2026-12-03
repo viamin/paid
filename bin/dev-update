@@ -14,6 +14,7 @@
 #   bin/dev-update --drained       # require exclusive worker maintenance
 #   bin/dev-update --rollback      # reverse a pending rolling handoff
 #   bin/dev-update --recover       # continue the recorded admission generation
+#   bin/dev-update --snapshot-revision SHA # adopt a compatible committed descendant
 #
 # Safety:
 #   - Must be run from the repository root.
@@ -33,6 +34,12 @@ source "${APP_ROOT}/bin/lib/dev_worker_admission.sh"
 trap worker_admission_cleanup EXIT
 
 MODE="${1:---lightweight}"
+SNAPSHOT_REVISION=""
+if [ "$MODE" = --snapshot-revision ]; then
+  [ "$#" -eq 2 ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]] || { echo "Usage: bin/dev-update --snapshot-revision COMMIT_SHA" >&2; exit 1; }
+  SNAPSHOT_REVISION="$2"
+  MODE=--snapshot
+fi
 LOG_PREFIX="[dev-update]"
 DEFAULT_OVERMIND_SOCKET="${APP_ROOT}/.overmind.sock"
 OVERMIND_SOCKET="${PAID_DEV_UPDATE_OVERMIND_SOCKET:-${OVERMIND_SOCKET:-$DEFAULT_OVERMIND_SOCKET}}"
@@ -884,6 +891,8 @@ setup_and_start_dev() {
 # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
 try_worker_generation_update() {
   local generation_mode=auto result=0
+  local -a revision_args=()
+  [ -z "$SNAPSHOT_REVISION" ] || revision_args=(--revision "$SNAPSHOT_REVISION")
   case "$MODE" in
     --drained) generation_mode=drained ;;
     --rollback) generation_mode=rollback ;;
@@ -891,7 +900,7 @@ try_worker_generation_update() {
     --recover) generation_mode=recover ;;
   esac
   python3 "$APP_ROOT/bin/lib/dev_worker_generations.py" --workspace "$APP_ROOT" \
-    --mode "$generation_mode" || result=$?
+    --mode "$generation_mode" "${revision_args[@]}" || result=$?
   case "$result" in
     0)
       log "Worker generation update complete."
@@ -1048,7 +1057,7 @@ case "$MODE" in
     run_full_restart
     ;;
   *)
-    echo "Usage: bin/dev-update [--lightweight|--full|--drained|--recover|--rollback|--snapshot]" >&2
+    echo "Usage: bin/dev-update [--lightweight|--full|--drained|--recover|--rollback|--snapshot|--snapshot-revision COMMIT_SHA]" >&2
     exit 1
     ;;
 esac

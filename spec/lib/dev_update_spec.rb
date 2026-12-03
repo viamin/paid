@@ -98,6 +98,32 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "routes a pinned snapshot revision through normal generation admission" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"),
+        "import sys, json\nopen('generation-args', 'w').write(json.dumps(sys.argv[1:]))\nraise SystemExit(2)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
+      _, _, status = Open3.capture3(env, script_path, "--snapshot-revision", "c" * 40, chdir: dir)
+      expect(status.exitstatus).to eq(2)
+      expect(File.read(File.join(dir, "generation-args"))).to include('"--mode", "snapshot", "--revision", "' + "c" * 40 + '"')
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "rejects an unpinned snapshot ref before generation operations" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "open('generation-ran', 'w').write('unexpected')\n")
+      _, _, status = Open3.capture3(poll_env, script_path, "--snapshot-revision", "HEAD", chdir: dir)
+      expect(status.exitstatus).to eq(1)
+      expect(File.exist?(File.join(dir, "generation-ran"))).to be(false)
+    end
+  end
+
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
   it "targets the primary supervisor when invoked from a snapshot worker" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|

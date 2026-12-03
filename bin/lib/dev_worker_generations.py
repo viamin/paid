@@ -78,7 +78,9 @@ class Generations:
         snapshotter.discard(generation / 'source')
         generation.rmdir()
 
-    def run(self, mode='auto'):
+    def run(self, mode='auto', *, revision=None):
+        if revision is not None and mode != 'snapshot':
+            raise HandoffError('a pinned source revision requires explicit snapshot mode')
         if self.state_path.exists() or self.state_path.is_symlink():
             state = read_json(self.state_path)
             if state.get('phase', '').startswith('bootstrap_'):
@@ -110,13 +112,13 @@ class Generations:
                     source_check(value)
                 return 0
             if mode == 'snapshot' or state.get('local_snapshot'):
-                return self.prepare_snapshot(state, local_only=mode == 'snapshot')
+                return self.prepare_snapshot(state, local_only=mode == 'snapshot', revision=revision)
         else:
             state = None
             if mode in ('verify-stopped', 'finish-drained', 'rollback', 'recover'):
                 raise HandoffError('no managed generation owns this operation')
             if mode == 'snapshot':
-                return self.prepare_snapshot(None, local_only=True)
+                return self.prepare_snapshot(None, local_only=True, revision=revision)
             if mode == 'drained':
                 return 3
             paths = readiness_paths(self.initial_readiness)
@@ -136,13 +138,15 @@ class Generations:
         return self.prepare(state)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-012
-    def prepare_snapshot(self, previous, *, local_only=False):
+    def prepare_snapshot(self, previous, *, local_only=False, revision=None):
         if self.environment.get('RAILS_ENV', 'development') != 'development' or self.git('rev-parse', '--abbrev-ref', 'HEAD') != 'main':
             raise HandoffError('local snapshots require the development primary checkout on main')
         if not local_only:
             self.git('fetch', 'origin', 'main')
             if self.git('rev-parse', 'FETCH_HEAD') != self.git('rev-parse', 'HEAD'):
                 raise HandoffError('integrate upstream before an automatic snapshot update; --snapshot freezes only the local tree')
+        if revision is not None and (not previous or not previous.get('local_snapshot')):
+            raise HandoffError('pinned snapshots require an active immutable local generation')
         old_directory = Path(previous['new_readiness']) if previous else self.initial_readiness
         probe = Handoff(self.directory / 'probe', readiness_paths(old_directory), readiness_paths(old_directory), compatible_workflows=True)
         old = probe.snapshot(readiness_paths(old_directory))
@@ -155,12 +159,17 @@ class Generations:
         pool = old['agent']['slot_pool']['directory']
         if any(value['slot_pool']['directory'] != pool for value in old.values()):
             raise HandoffError('old roles do not share one slot pool')
+        if revision is not None:
+            if not re.fullmatch(r'[0-9a-f]{40}', revision):
+                raise HandoffError('snapshot revision must be a full commit SHA')
+            for source in {value['revision'] for value in old.values()}:
+                self.git('merge-base', '--is-ancestor', source, revision)
         self.check_headroom()
         self.check_database_headroom(old)
         generation = self.directory / uuid.uuid4().hex
         private_directory(generation)
         snapshotter = SourceSnapshot(self.root)
-        snapshot = snapshotter.capture(generation / 'source')
+        snapshot = snapshotter.capture_commit(generation / 'source', revision) if revision is not None else snapshotter.capture(generation / 'source')
         changes = set()
         for value in old.values():
             changes.update(self.git('diff', '--name-only', '-z', value['revision'], snapshot['revision']).split('\0'))
@@ -695,6 +704,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', type=Path, required=True)
     parser.add_argument('--mode', choices=('auto', 'snapshot', 'recover', 'drained', 'rollback', 'verify-stopped', 'finish-drained'), default='auto')
+    parser.add_argument('--revision', help='Explicit immutable local source commit for snapshot mode')
     parser.add_argument('--timeout', type=float, default=120)
     arguments = parser.parse_args()
     try:
@@ -704,7 +714,7 @@ def main():
         private_directory(manager.directory)
         # Reuse the handoff's non-inheritable controller lock implementation.
         with Handoff.lock(manager.directory / 'update.lock'):
-            result = manager.run(arguments.mode)
+            result = manager.run(arguments.mode, revision=arguments.revision)
         print(json.dumps({'status': {0: 'complete', 2: 'pending', 3: 'unmanaged', 4: 'stopped'}[result]}))
         return result
     except (HandoffError, AdmissionError, OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.SubprocessError) as error:
