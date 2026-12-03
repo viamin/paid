@@ -188,7 +188,8 @@
   system SHALL retry that smoke only after confirming that the run's persisted
   reference still identifies its execution environment and it remains
   available without watchdog stop intent. Watchdog timeouts SHALL publish stop
-  intent in their diagnostics before escaping, and a pending stop SHALL reject
+  intent in their diagnostics after watchdog teardown and before escaping,
+  including post-exec deadline and Docker API reclassification paths, and a pending stop SHALL reject
   reuse even while Docker reports the container running. If preparation cleanup
   invalidated or replaced the environment,
   the system SHALL retain the original timeout and diagnostics as
@@ -198,9 +199,13 @@
   watchdog stop SHALL require fresh infrastructure for that eligible fallback. Eligibility
   SHALL include the attempt-time tier-model resolution gate, except that
   direct-outbound runners remain eligible when their tier resolution fails.
+  An explicit new provisioning cycle SHALL replace a still-running recorded
+  container or runner handle and record its prior lifetime before provisioning;
+  ordinary provisioning retries SHALL retain healthy-environment reuse.
   *Code:* `Activities::RunAgentActivity#run_runner_preflight!`,
-  `#eligible_fallback_candidates`.
-  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+  `#eligible_fallback_candidates`, `AgentRun#reuse_or_reconcile_container`,
+  `AgentRun#reuse_or_reconcile_via_runner`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`, `spec/models/agent_run_spec.rb`.
 
 - [x] **RUNNER-FALLBACK-015** — When a Codex execution transcript contains
   MCP arguments, results, content, or structured content that mention a

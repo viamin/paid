@@ -192,8 +192,11 @@ range's blob SHA for the same path is a verified base import (byte-identical
 content, no repair-authored delta) and needs no diff text in the prompt, which
 is what keeps the normal large-base-import/small-repair case inside the
 existing bounded context, time, and spend. Every unverified path receives
-bounded diff evidence: a complete or truthfully marked patch excerpt, or an
-explicit no-patch note for binary and API-omitted diffs. When the complete
+bounded diff evidence from both applicable comparisons: a complete or truthfully
+marked excerpt for each textual side, or an explicit no-patch note for binary
+and API-omitted diffs. An overlapping path reserves at least 200 characters
+per available side (or its complete shorter patch) before allocating spare
+space. The result range cannot consume the base-import comparison budget. When the complete
 inventory or the per-path evidence cannot be held within the established
 bounds, or when path metadata contains control characters that could forge
 inventory lines, the assessment fails closed before the harness call with an
@@ -260,3 +263,12 @@ and never generates a request.
   authority; the explicit hold label is the only agent-controlled review gate.
   Nor is prose a substitute for the required structured label when an explicit
   human-only decision remains unresolved.
+
+## Conflict completion ref freshness
+
+Conflict completion reads current base and head OIDs through the uncached GitHub
+ref interface within its metadata budget. Cached PR metadata supplies publication
+fields only. Scope evidence uses the current base and requires the current head
+to match the producer artifact. Missing refs, a moved head or failed ref reads
+produce an unavailable assessment without an LLM request or additional budget.
+Exact-range assessment reuse requires a fresh match of those identities.

@@ -38,6 +38,7 @@ module Activities
         begin
           ReviewDependencyImages::Verify.call(run: agent_run, container_service: container_service)
         rescue ArgumentError, ActiveRecord::RecordNotFound, KeyError => error
+          ReviewDependencyImages::AutomaticSelection.record_unavailable!(agent_run, reason: "checkout_verification_failed")
           raise Temporalio::Error::ApplicationError.new(error.message, type: "PreparedReviewEnvironmentUnavailable", non_retryable: true)
         end
 

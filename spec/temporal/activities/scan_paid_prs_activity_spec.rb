@@ -3137,6 +3137,71 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "when no-change feedback is awaiting reconciliation" do
+      let!(:review_pr) do
+        create(:issue, :pull_request, project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ], pr_review_phase: "draft", draft_review_count: 0)
+      end
+      let(:review_thread) do
+        { id: "thread_1", is_resolved: false,
+          comments: [ { body: "Fix this", path: "app/model.rb", line: 10, author: "copilot" } ] }
+      end
+      let!(:no_change_run) do
+        create(:agent_run, project: project, issue: review_pr, source_pull_request_number: 42,
+          status: "no_output", error_message: "no_changes", goal: "create_pr", focus: "review_feedback",
+          completed_at: 10.minutes.ago)
+      end
+
+      before do
+        enable_copilot_review!
+        stub_github_for_pr(draft: true, review_threads: [ review_thread ],
+          reviews: [ { id: 1, user_login: "copilot", state: "COMMENTED", body: "I found issues.", submitted_at: 1.hour.ago } ])
+        ReviewThreads::FollowupAssessment.record!(no_change_run, status: "inconclusive", reason: "no_supported_resolution",
+          head_sha: "abc123", thread_versions: ReviewThreads::FollowupAssessment.versions_for([ review_thread ], project: project))
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "does not dispatch repeated coding or spend draft rounds on unchanged feedback" do
+        2.times do
+          result = activity.execute(project_id: project.id)
+          expect(automation_scan_results(result)).to be_empty
+          expect(decision_types(result)).not_to include("queue_create_pr_run")
+        end
+        expect(review_pr.reload.draft_review_count).to eq(0)
+        expect(no_change_run.reload.status).to eq("no_output")
+        expect(github_client).not_to have_received(:add_labels_to_issue)
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "admits genuinely changed trusted feedback" do
+        review_thread[:comments].first[:body] = "Different required repair"
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to include(hash_including(pr_number: 42))
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "admits a new head without clearing old assessment history" do
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY).merge("head_sha" => "older")
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY => state })
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to include(hash_including(pr_number: 42))
+        expect(no_change_run.reload.external_metadata.dig(ReviewThreads::FollowupAssessment::KEY, "head_sha")).to eq("older")
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "keeps independent CI failures actionable" do
+        allow(github_client).to receive(:check_runs_for_ref).and_return([ { name: "ci", conclusion: "failure" } ])
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to include(hash_including(focus: "ci_fix"))
+        expect(review_pr.reload.pr_review_phase).to eq("draft")
+      end
+    end
+
     context "when review bot review had comments but all threads are resolved" do
       before do
         create(:issue, :pull_request,
@@ -3939,6 +4004,75 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "with a recorded prepared-review environment failure", :recorded_environment do
+      let(:failed_head) { "abc123" }
+
+      before do
+        enable_paid_agent_review!
+        create(:issue, :pull_request, project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ], pr_review_phase: "ready")
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42,
+          external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "unavailable", "head_sha" => failed_head,
+            "reason" => "compatible_image_unavailable"
+          } })
+        stub_github_for_pr(reviews: [
+          { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+            body: "Preparation could not finish; no review marker was submitted.", submitted_at: 1.hour.ago }
+        ], review_threads: [])
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "stops without scheduling coding or another review retry" do
+        result = activity.execute(project_id: project.id)
+        types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+        expect(types).to include("review_environment_unavailable")
+        expect(types).not_to include("review_goal_retry", "review_bot_comments", "review_bot_review_pending", "paid_agent_review_pending")
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "retains counters and phase even when earlier operational failures reached the streak limit" do
+        pr = project.issues.find_by!(github_number: 42)
+        2.times do |index|
+          at = (index + 2).hours.ago
+          create(:agent_run, :failed, project: project, issue: pr, goal: "create_pr", trigger_type: "automatic",
+            source_pull_request_number: 42, error_message: "All runners exhausted",
+            created_at: at, started_at: at, completed_at: at + 1.minute)
+        end
+        before_counts = pr.attributes.slice("pr_followup_count", "draft_review_count", "review_goal_retry_count")
+        result = activity.execute(project_id: project.id)
+        types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+        expect(types).to eq([ "review_environment_unavailable" ])
+        expect(pr.reload.pr_review_phase).to eq("ready")
+        expect(pr.labels).not_to include("paid-escalated")
+        expect(pr.attributes.slice(*before_counts.keys)).to eq(before_counts)
+      end
+
+      context "when the known head changes" do
+        let(:failed_head) { "previous-head" }
+
+        # @spec CONTAINER-RUNTIME-081
+        it "retains normal review admission" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).not_to include("review_environment_unavailable")
+        end
+      end
+
+      context "when the failed head could not be read" do
+        let(:failed_head) { nil }
+
+        # @spec CONTAINER-RUNTIME-081
+        it "keeps the failure unavailable until new review evidence exists" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).to include("review_environment_unavailable")
+          expect(types).not_to include("review_goal_retry")
+        end
+      end
+    end
+
     context "when paid_agent posted a limited review because its environment was unavailable" do
       before do
         enable_paid_agent_review!
@@ -3973,6 +4107,73 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         trigger_types = automation_scan_results(result).flat_map { |trigger| trigger[:triggers].map { |entry| entry[:type] } }
         expect(trigger_types).to include("review_environment_unavailable")
         expect(trigger_types).not_to include("owner_approved", "review_bot_comments", "review_bot_review_pending", "paid_agent_review_pending")
+      end
+    end
+
+    context "when paid_agent posted a legacy limited review", :legacy_limited_review do
+      let(:legacy_clean_comment_body) { "Didn't find any major issues." }
+      let(:legacy_review_author) { "paid-code-reviewer[bot]" }
+      let(:legacy_review_body) do
+        "<!-- paid:code-review -->\n## Code Review\n\nLimited static review: bounded dependency preparation timed out. No local tests were run. This is not a clean review or merge authorization.\n\nNo unnecessary complexity found in the reviewed diff."
+      end
+
+      before do
+        enable_paid_agent_review!
+        project.update!(owner_reviewer_login: "viamin", auto_merge_mode: "all")
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ],
+          pr_review_phase: "ready",
+          pr_followup_count: 0)
+        clean_comment = OpenStruct.new(
+          user: OpenStruct.new(login: "paid-code-reviewer[bot]"),
+          body: legacy_clean_comment_body,
+          created_at: 30.minutes.ago
+        )
+        stub_github_for_pr(
+          checks: [ { name: "ci", conclusion: "success", status: "completed" } ],
+          reviews: [
+            { id: 1, user_login: legacy_review_author, state: "COMMENTED",
+              body: legacy_review_body,
+              submitted_at: 1.hour.ago },
+            { id: 2, user_login: "viamin", state: "APPROVED", body: "", submitted_at: Time.current }
+          ],
+          review_threads: [],
+          recent_issue_comments: [ clean_comment ]
+        )
+      end
+
+      # @spec REVIEW-PR-009
+      it "blocks auto-merge with a terminal environment stop instead of requeueing review feedback" do
+        result = activity.execute(project_id: project.id)
+
+        trigger_types = automation_scan_results(result).flat_map { |trigger| trigger[:triggers].map { |entry| entry[:type] } }
+        expect(trigger_types).to include("review_environment_unavailable")
+        expect(trigger_types).not_to include("owner_approved", "review_bot_comments", "review_bot_review_pending", "paid_agent_review_pending")
+      end
+
+      context "when the notice is from another author" do
+        let(:legacy_review_author) { "copilot-pull-request-reviewer[bot]" }
+
+        # @spec REVIEW-PR-009
+        it "does not assign Paid's terminal environment contract" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).not_to include("review_environment_unavailable")
+        end
+      end
+
+      context "when the body only mentions preparation problems" do
+        let(:legacy_clean_comment_body) { "" }
+        let(:legacy_review_body) { "Preparation timed out, but please fix the missing timeout guard." }
+
+        # @spec REVIEW-PR-009
+        it "retains ordinary feedback handling" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).to include("review_bot_comments")
+          expect(types).not_to include("review_environment_unavailable")
+        end
       end
     end
 

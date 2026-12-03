@@ -116,7 +116,10 @@ limited-environment marker that `ScanPaidPrsActivity` recognizes without
 emitting review-feedback triggers or ready advancement; it SHALL emit the
 terminal environment stop without scheduling a coding or review run. If the
 diff is unavailable, it SHALL instead expose an actionable unavailable stop.
-External CI and source acceptance remain distinct evidence.
+External CI and source acceptance remain distinct evidence. For Paid review-bot
+authors only, the complete canonical historical bounded-preparation-timeout
+paragraph SHALL identify the same terminal stop without requiring the newer
+marker; keyword matches or the same text from other authors SHALL NOT.
   *Code:* `app/services/prompts/goal_review_pull_request.rb` (`TEMPLATE`),
   `app/temporal/activities/scan_paid_prs_activity.rb`
   (`#check_review_bot_status`), and

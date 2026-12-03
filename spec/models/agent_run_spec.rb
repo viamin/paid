@@ -2603,6 +2603,25 @@ RSpec.describe AgentRun do
           expect(agent_run.reload.container_id).to eq("existing-container")
         end
 
+        # @spec RUNNER-FALLBACK-014
+        it "replaces a running container when fallback starts a new provisioning cycle" do
+          agent_run = create(:agent_run, worktree_path: worktree_path, container_id: "stopping-container",
+                             container_host: "local", provisioning_started_at: 30.minutes.ago)
+          stopping = dead_container_double("stopping-container")
+          allow(stopping).to receive(:info).and_return("State" => { "Running" => true })
+          allow(Docker::Container).to receive(:get).with("stopping-container").and_return(stopping)
+          prior_cycle = agent_run.provisioning_started_at
+
+          result = agent_run.provision_container(restart_provisioning_cycle: true)
+
+          expect(result).to be_success
+          expect(stopping).to have_received(:delete)
+          expect(agent_run.reload.container_id).to eq("abc123container")
+          expect(agent_run.provisioning_started_at).to be > prior_cycle
+          usage = ExecutionUsage.find_by!(agent_run_id: agent_run.id, provider_resource_id: "stopping-container")
+          expect(usage.provisioned_at).to be_within(1.second).of(prior_cycle)
+        end
+
         it "reconciles a dead recorded container on Temporal retry and provisions a fresh one" do
           agent_run = create(:agent_run, worktree_path: worktree_path, container_id: "dead-container")
           dead = dead_container_double("dead-container")
@@ -3291,6 +3310,32 @@ RSpec.describe AgentRun do
           expect(result[:container_id]).to eq("runner-container-123")
           expect(mock_runner).to have_received(:running?)
           expect(mock_runner).not_to have_received(:cleanup)
+        end
+
+        # @spec RUNNER-FALLBACK-014
+        it "replaces a running runner handle when fallback starts a new provisioning cycle" do
+          agent_run = create(:agent_run, worktree_path: worktree_path,
+                             container_id: "runner-container-123", container_host: "local",
+                             provisioning_started_at: 30.minutes.ago)
+          agent_run.update!(runner_handle: build_handle(agent_run).to_storage)
+          FeatureFlags.enable!(:execution_runner_enabled, project: agent_run.project)
+          fresh_handle = build_handle(agent_run, identifier: "fresh-container")
+          allow(mock_runner).to receive_messages(running?: true, cleanup: nil, provision: fresh_handle)
+          allow(Containers::PoolManager).to receive(:new)
+            .with(project: agent_run.project)
+            .and_return(instance_double(Containers::PoolManager, acquire: nil))
+          allow(PoolReplenishmentJob).to receive(:perform_later)
+          prior_cycle = agent_run.provisioning_started_at
+
+          result = agent_run.provision_container(restart_provisioning_cycle: true)
+
+          expect(result).to be_success
+          expect(mock_runner).to have_received(:cleanup).with(handle: anything, force: true)
+          expect(result[:container_id]).to eq("fresh-container")
+          expect(ExecutionRunners::RunnerHandle.from_record(agent_run.reload).identifier).to eq("fresh-container")
+          expect(agent_run.provisioning_started_at).to be > prior_cycle
+          usage = ExecutionUsage.find_by!(agent_run_id: agent_run.id, provider_resource_id: "runner-container-123")
+          expect(usage.provisioned_at).to be_within(1.second).of(prior_cycle)
         end
 
         it "cleans up a dead environment and provisions fresh from the runner handle" do

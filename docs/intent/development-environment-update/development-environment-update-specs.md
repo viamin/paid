@@ -101,3 +101,90 @@
   *Required tests:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/worker_admission_cohort_spec.rb`, the protocol's supplier and
   controller tests, and real unchanged-budget SDK/server adoption evidence.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-007** — When a successful pull brings
+  migration files into the live checkout, the updater SHALL apply migrations
+  before post-pull worker admission can defer either a full update or a
+  lightweight update promoted to full. It SHALL run migrations once per
+  invocation with automatic schema dumping disabled, preserve worker stop
+  authorization, and report migration failure before attempting restart.
+  Successful migration with deferred worker admission SHALL NOT be reported
+  as successful worker adoption or update completion. Orphan database pruning
+  SHALL remain in the stopped setup path.
+  *Code:* `bin/dev-update`.
+  *Test:* `spec/lib/dev_update_spec.rb`.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-008** — When an update has compatible
+  cumulative source changes and supported workers, `bin/dev-update` SHALL
+  prepare and verify a separately supervised immutable standby generation,
+  reuse the shared-budget rolling admission protocol, admit new tasks before
+  old admitted work finishes, and retire only verified quiescent instances.
+  Pending handoffs SHALL preserve both generations and resume the pinned target
+  before another update. The primary checkout SHALL remain unchanged until
+  retirement. Web and GoodJob SHALL update separately without stopping the
+  Temporal generation supervisor. Automatic updates SHALL use this same path.
+  Startup failure, malformed state, incompatible changes and unknown process
+  identities SHALL NOT authorize a whole-supervisor fallback after managed
+  generation ownership exists. Explicit drained maintenance SHALL verify SDK
+  quiescence and original-process exit before ordinary setup, and SHALL
+  preserve migration ordering, recovery and instance-bound stop intent.
+  Rollback SHALL retain the existing handoff's admission and retirement checks.
+  *Code:* `bin/dev-update`, `bin/lib/dev_worker_generations.py`, `bin/dev`,
+  `app/temporal/activities/trigger_dev_environment_update_activity.rb`.
+  *Test:* `spec/lib/dev_update_spec.rb`,
+  `spec/lib/paid/dev_worker_generations_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-009** — When Overmind status includes its
+  Ruby wrapper's single absolute tmux-path preamble, supervisor validation and
+  worker discovery SHALL accept the following strict status table. Unknown or
+  repeated preambles, malformed rows and unverified worker identities SHALL
+  remain unavailable. Discovery failure SHALL retain its diagnostic without
+  asserting that the worker lacks admission capability.
+  *Code:* `bin/lib/worker_admission_cohort.py`, `bin/lib/dev_supervisor.sh`,
+  `bin/lib/dev_worker_admission.sh`, `bin/dev-update`.
+  *Tests:* `spec/support/worker_admission_cohort_cases.py`,
+  `spec/lib/paid/dev_supervisor_status_spec.rb`, `spec/lib/dev_update_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-010** — When a local worker snapshot is
+  requested, Paid SHALL commit the effective source only in a private local
+  branch/worktree using normal hooks, preserving primary HEAD, index and edits.
+  Unsafe paths, unresolved conflicts, excessive inputs, hook failures or source
+  races SHALL defer before admission. Recovery SHALL retain the exact commit.
+  *Tests:* `spec/support/dev_worker_snapshot_cases.py`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-011** — When converting a mutable primary
+  cohort to an immutable local snapshot, Paid SHALL verify standby identity,
+  services and shared budgets before draining, retire originals only after SDK
+  acknowledgement, and open replacement admission only after exact original
+  process absence. Verified orphan conversion SHALL require a stale socket, no
+  live primary supervisor, unchanged wrapper source and both exact pane chains
+  under one owned tmux server. Launch/stop/release recovery SHALL preserve ownership and
+  SHALL NOT repeat uncertain signals or restart other services.
+  *Tests:* `spec/support/dev_worker_generations_cases.py`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-012** — When immutable local snapshots
+  already own workers, compatible local snapshots SHALL reuse rolling handoff
+  and rollback without changing the primary checkout or other services.
+  Incompatible changes and uncaptured upstream updates SHALL defer explicitly;
+  local snapshot operations SHALL NOT invoke setup or database pruning.
+  *Tests:* `spec/support/dev_worker_generations_cases.py`,
+  `spec/lib/dev_update_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-013** — When development updates run setup,
+  migrations, restart or recovery, the updater SHALL preserve orphaned worktree
+  databases and SHALL NOT invoke destructive database pruning. The standalone
+  pruning tool SHALL remain available for an operator dry run and separately
+  authorized cleanup.
+  *Code:* `bin/dev-update`.
+  *Test:* `spec/lib/dev_update_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-014** — Before starting either role in a
+  worker snapshot, Paid SHALL link the existing nonempty primary development
+  fallback signing file into the ignored snapshot configuration. Explicit
+  environment or encrypted-credential signing configuration SHALL remain
+  supported without generating a fallback. Empty/unavailable fallback files,
+  conflicting snapshot files and external temporary-directory links SHALL defer
+  before launch. Recovery SHALL NOT rewrite signing configuration in a started
+  generation. Secret values SHALL NOT enter Git, launch arguments or diagnostics.
+  *Code:* `bin/lib/dev_worker_generations.py`.
+  *Test:* `spec/support/dev_worker_generations_cases.py`.

@@ -109,6 +109,10 @@ environment while handling the first
 timeout; that path records the original preflight timeout and diagnostics and
 does not issue a second smoke against an invalidated container. Normal fallback
 recovery may provision fresh infrastructure only for a later eligible runner.
+An explicit `restart_provisioning_cycle: true` replaces the prior owned container
+or persisted runner handle even if its liveness probe still reports running.
+The prior lifetime is accounted before the new cycle starts. Ordinary Temporal
+provision retries continue reusing a healthy environment.
 That eligibility mirrors the loop's deleted/disabled/availability and
 tier-model-resolution gates, while retaining the direct-outbound exception for
 tier-resolution failures, so recovery never creates an environment that no
@@ -252,3 +256,10 @@ code under a transient category. Paid maps that code to its existing cooldown
 handling, preserving retry-after evidence. Subscription usage is recorded only
 when the public result identifies it or uses the legacy subscription-limit
 category; generic rate limits do not become subscription-limit claims.
+
+## Timeout exit stop intent
+
+Every execution timeout publishes its final watchdog stop intent after watchdog
+teardown, including post-exec deadline and Docker API reclassification exits.
+Smoke retries and provider fallback consume that final state before reusing
+a container; unchanged live-container retry and execution budgets still apply.

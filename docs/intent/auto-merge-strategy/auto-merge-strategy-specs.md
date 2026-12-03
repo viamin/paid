@@ -245,14 +245,18 @@
 - [x] **AUTO-MERGE-011** — When an automatic merge-conflict repair run
   reaches existing-PR completion, the completion activity SHALL bound the
   semantic scope assessment and its required durable bookkeeping within one
-  finite enclosing activity deadline. The execute-entry PR metadata read and
-  comparison reads that gather assessment evidence SHALL be bounded by that
+  finite enclosing activity deadline. The execute-entry PR metadata, uncached
+  base/head ref reads and comparison reads that gather assessment evidence SHALL be bounded by that
   same enclosing budget, and their elapsed time SHALL be deducted before the
   assessment request is admitted; the assessment request SHALL receive
   only the enclosing budget remaining after a deliberate publication
   reserve, and a retry of that activity SHALL reuse the persisted assessment
   bound to the exact recorded pre-run, integration-base, and pushed head
-  SHAs instead of re-assessing, so retries add no LLM spend. When no
+  SHAs instead of re-assessing, so retries add no LLM spend. The current
+  provider head SHALL match the
+  producer result before reuse or assessment, and the current base ref SHALL
+  supply the integration comparison. Missing refs, a moved head or failed ref
+  reads SHALL produce an unavailable assessment without an LLM request. When no
   assessment budget remains after the reserve — or a bounded PR metadata or
   comparison read exhausts it — the activity SHALL record an
   unavailable assessment without issuing a request. A malformed, unavailable,
@@ -284,7 +288,9 @@
   large-base-import/small-repair case stays within the established bounded
   context. Every unverified path SHALL receive bounded diff evidence as a
   complete or truthfully excerpt-marked patch or an explicit no-patch note
-  (binary or API-omitted). When the complete inventory or per-path evidence
+  (binary or API-omitted) for each applicable comparison side. Overlapping
+  paths SHALL reserve at least 200 characters per available textual side,
+  or that side's complete shorter patch, within the existing total budget. When the complete inventory or per-path evidence
   cannot be held within the established bounds, or path metadata contains
   control characters, Paid SHALL fail closed before the harness call with an
   explicit input-coverage reason rather than omit paths the response must
@@ -299,6 +305,7 @@
   `app/services/conflict_repairs/scope_evidence.rb`,
   `app/services/github_client.rb` (`#compare_files_payload`).
   *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`,
+  `spec/services/conflict_repairs/scope_evidence_spec.rb`,
   `spec/services/github_client_spec.rb`.
 - [x] **AUTO-MERGE-012** — Technical acceptance, integration, and verification
   stops SHALL be bounded internal PR state, independent of GitHub labels.

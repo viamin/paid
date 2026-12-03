@@ -74,6 +74,14 @@ Set `CLAUDE_CONFIG_DIR=/home/agent/.claude` so Claude's global configuration,
 including atomic replacement files, shares its private writable tmpfs. Keep the
 rest of the home directory and root filesystem read-only.
 
+Set `CLAUDE_CONFIG_DIR=/home/agent/.claude` so Claude's global configuration,
+including atomic replacement files, shares its private writable tmpfs. Keep the
+rest of the home directory and root filesystem read-only.
+
+OMP home state (`~/.omp`) uses a bounded 256 MiB tmpfs, alongside its existing
+XDG config and data mounts. Batched and fallback setup establish agent ownership
+before CLI execution.
+
 Ownership initialization, credential-directory preparation, report-only sealing,
 and firewall installation are trusted control-plane setup operations. They use
 bounded root execs with temporary privileges, absolute trusted executables, and
@@ -1202,6 +1210,35 @@ ABI/platform, silent setup, terminal failure, timeout, cleanup failure and
 concurrent/exhausted preparation. A cleanup failure leaves the attempt failed
 and prevents selection even if an image was partially produced. Historical
 reviews and canonical acceptance attempt histories remain intact.
+
+## Automatic prepared review admission
+
+The default-off `automatic_prepared_review_dependencies` project flag authorizes
+normal automatic PR reviews to select registered prepared images. It is separate
+from explicit pilot selection and build authorization. The initial scope remains
+the public viamin/paid repository in the development local Docker environment.
+Enabling it does not build,
+publish or register an image or change either pilot flag. Existing explicit
+selections, manual reviews and already-provisioned environments retain their paths.
+
+Before provisioning, read the current PR head through uncached refs and collect its
+bounded dependency hashes without executing repository code. Cache only immutable,
+project-scoped input hashes. Match the complete manifest key against a successful,
+cleaned-up registered build on the admitted local host, including the base image,
+recipe, project/account, Ruby version/ABI, platform and architecture. Snapshot the
+exact selected identity once; existing revocation, host, image-content and fresh
+nonroot checkout checks remain mandatory. A head race that changes dependencies
+fails the existing checkout verifier. Selection I/O has a finite 60-second bound.
+
+No compatible image or failed verification produces a typed unavailable outcome
+before provider execution, with a sanitized reason and known head identity on the
+run. No installation, new build, retry allowance or source acceptance is implied.
+The scanner honors the latest review run's recorded unavailable state for that
+head even without a posted review or marker. A newer review supersedes the state;
+a changed known head permits normal admission. Unknown-head failures remain held
+until an explicit normal review retry supplies new evidence. Existing budgets,
+review gates and tenant authority still apply. This does not classify arbitrary
+legacy review prose or activate the TIA pilot.
 
 ## References
 

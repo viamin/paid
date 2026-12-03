@@ -3258,6 +3258,7 @@ class AgentRun < ApplicationRecord
   # @return [Containers::Provision::Result] Result with container_id on success
   # @raise [Containers::Provision::ProvisionError] When container creation fails
   def provision_execution_environment(restart_provisioning_cycle: false, **options)
+    ReviewDependencyImages::AutomaticSelection.call(run: self, container_host: options[:container_host])
     options = ReviewDependencyImages::Selection.provision_options(self, options)
     networking_policy = nil
     if authority_grants.blank? || authority_grants["grants"].blank?
@@ -3757,11 +3758,12 @@ class AgentRun < ApplicationRecord
   # either reuses a still-running environment or cleans up a dead/missing one
   # before provisioning fresh (RDR-054).
   # @spec CONTAINER-RUNTIME-016
-  def reuse_or_reconcile_via_runner(**options)
+  # @spec RUNNER-FALLBACK-014
+  def reuse_or_reconcile_via_runner(restart_provisioning_cycle: false, **options)
     handle = ExecutionRunners::RunnerHandle.from_record(self)
     runner = ExecutionRunners.resolve_for(self)
 
-    if handle && runner.running?(handle: handle)
+    if handle && !restart_provisioning_cycle && runner.running?(handle: handle)
       @current_handle = handle
       ExecutionResource.track_environment!(agent_run: self, handle: handle)
       Rails.logger.info(
@@ -3782,7 +3784,7 @@ class AgentRun < ApplicationRecord
       record_execution_usage_after_cleanup!(container_id: handle.identifier, container_host: handle.host)
     end
     clear_runner_reference!
-    provision_via_runner(**options)
+    provision_via_runner(restart_provisioning_cycle: restart_provisioning_cycle, **options)
   end
 
   # Claims a warm container from the pool for this run, if one is
@@ -4279,14 +4281,15 @@ class AgentRun < ApplicationRecord
     )
   end
 
-  # Reuses an already-recorded container when it is still alive, making
+  # Reuses a healthy recorded container unless fallback requests a new cycle, making
   # provision_container safe to invoke again on a Temporal retry. A recorded
   # container that has died or been removed is reconciled away before a fresh
   # one is provisioned, so a retry never leaks a duplicate container.
+  # @spec RUNNER-FALLBACK-014
   def reuse_or_reconcile_container(restart_provisioning_cycle: false, **options)
     service = reconnect_recorded_container_for_reuse
 
-    if service&.container_running?
+    if !restart_provisioning_cycle && service&.container_running?
       @container_service = service
       ExecutionResource.track_environment!(agent_run: self)
       Rails.logger.info(
