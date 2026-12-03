@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from dev_worker_generations import Generations, compatible_changes, readiness_paths
 from rolling_worker_handoff import HandoffError
@@ -32,6 +32,15 @@ class GenerationCases(unittest.TestCase):
                 return '["operating_primary", "operating_cable"]'
             return 'paid_signing:' + 'a' * 64
         return ''
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_primary_supervisor_inspection_skips_an_inaccessible_process(self):
+        process = MagicMock()
+        process.name = '1234'
+        process.stat.return_value.st_uid = os.getuid()
+        process.joinpath.return_value.resolve.side_effect = PermissionError
+        with patch('dev_worker_generations.Path.iterdir', return_value=[process]):
+            self.assertEqual(list(self.manager.primary_supervisors()), [])
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
     def test_snapshot_links_the_primary_signing_file_before_parallel_worker_boot(self):

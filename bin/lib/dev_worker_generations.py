@@ -373,7 +373,7 @@ class Generations:
                 if socket != expected:
                     continue
                 yield arguments, environment
-            except (FileNotFoundError, ProcessLookupError):
+            except (FileNotFoundError, PermissionError, ProcessLookupError):
                 continue
 
     def primary_can_retire(self):
