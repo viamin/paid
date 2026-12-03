@@ -350,3 +350,28 @@ primary paths, retaining the observed primary fingerprint for audit only. Their
 `primary_deployment_revision` is null: an explicit subset cannot certify adoption
 of the entire dirty workspace. Automatic updates continue to use ordinary capture;
 they do not choose a partial revision on the operator's behalf.
+
+## GoodJob Source Adoption
+
+The dedicated development GoodJob worker consumes the same committed generation
+as the Temporal workers. An adopted Temporal handoff alone does not establish
+GoodJob adoption. Before updating mutable primary source, the updater requires
+a fresh process-bound GoodJob readiness receipt for the target source.
+
+The worker observes the owned generation journal at `adopted` or `active`,
+validates its exact clean committed source, and boots a non-fetching preflight
+against the current database and unchanged queue/thread configuration. It then
+uses GoodJob's public `Capsule#shutdown(timeout: nil)` to stop fetching and cron
+without interrupting admitted work. It replaces its own process image only
+after `Capsule#shutdown?` acknowledges completion and source is revalidated.
+The existing supervisor retains ownership; there is no second fetching worker,
+job rewrite, retry reset, additional concurrency, or timed signal escalation.
+A pending drain remains pending across updater observation timeouts.
+
+The pinned worker captures source identity before Rails boot and verifies it
+before polling, including after replacement. Database identity and queue/thread
+configuration must match the preflight receipt. Unknown or changed source,
+failed preflight, stale readiness, and workers lacking this protocol defer
+adoption. Legacy workers require a separately safe bootstrap; the updater does
+not signal an active legacy worker to install the protocol. Web adoption remains
+separate, and no receipt attests the dirty primary checkout as deployed.

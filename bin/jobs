@@ -14,6 +14,11 @@
 ENV["GOOD_JOB_EXECUTION_MODE"] = "external"
 ENV["PAID_GOOD_JOB_WORKER"] = "1"
 
+require_relative "../lib/paid/good_job_worker/source_adoption"
+source_root = File.expand_path("..", __dir__)
+source_environment = [ENV["RAILS_ENV"], ENV["RACK_ENV"], "development"].find { |value| value && !value.empty? }
+startup_identity = Paid::GoodJobWorker::SourceAdoption.identity(source_root) if source_environment == "development"
+
 require_relative "../config/environment"
 require "good_job"
 require "monitor"
@@ -74,6 +79,31 @@ forced_exit_timeout = Paid::GoodJobWorker.forced_exit_timeout(
   force_exit_buffer: force_exit_buffer
 )
 
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-016
+source_adoption = nil
+source_adoption_metadata = nil
+if Rails.env.development?
+  adoption = Paid::GoodJobWorker::SourceAdoption
+  raise "GoodJob source changed during startup" unless startup_identity && adoption.identity(source_root) == startup_identity
+
+  expected_revision = ENV["PAID_GOOD_JOB_ADOPTION_REVISION"]
+  if expected_revision && startup_identity != "development:#{expected_revision}:#{adoption::CLEAN_DIGEST}"
+    raise "GoodJob target source differs from its pinned revision"
+  end
+  receipt = adoption.execution_receipt(max_threads: GoodJob.configuration.max_threads,
+    queues: GoodJob.configuration.queue_string)
+  expected = ENV["PAID_GOOD_JOB_ADOPTION_EXPECTED"]
+  raise "GoodJob database or limits changed during adoption" if expected && JSON.parse(expected) != receipt
+  raise "GoodJob adoption requires external execution" unless receipt.fetch("execution_mode") == "external"
+
+  exit 0 if ARGV == ["--adoption-preflight"] && expected
+  workspace = ENV.fetch("PAID_DEV_UPDATE_WORKSPACE", source_root)
+  source_adoption = adoption.new(workspace:, source: source_root, capsule: GoodJob.capsule, current: receipt)
+  source_adoption_metadata = adoption.readiness(source: source_root, identity: startup_identity, receipt:)
+end
+
+raise "Unsupported GoodJob arguments" unless ARGV.empty?
+
 puts "Starting GoodJob worker..."
 puts "Execution mode: external"
 puts "Max threads: #{max_threads}"
@@ -107,11 +137,23 @@ end
 
 shutdown.install_signal_handlers(&handle_shutdown)
 
+# A recovered supervisor child adopts before it can fetch stale-source jobs.
+if source_adoption
+  initial_adoption = source_adoption.poll
+  source_adoption.poll if source_adoption.draining?
+  raise "GoodJob source adoption unavailable: #{source_adoption.error}" if initial_adoption == :unavailable || source_adoption.draining?
+end
+
+if source_adoption && Paid::GoodJobWorker::SourceAdoption.identity(source_root) != startup_identity
+  raise "GoodJob source changed before polling"
+end
+
 GoodJob.capsule.start
 at_exit { Paid::WorkerReadiness.mark_not_ready! }
 shutdown_transition.synchronize do
   unless shutdown.shutdown_started?
     Paid::WorkerReadiness.mark_ready!
+    Paid::WorkerReadiness.heartbeat!(good_job_source: source_adoption_metadata) if source_adoption_metadata
     puts "GoodJob worker started (readiness file: #{Paid::WorkerReadiness.file_path}). Send INT/TERM to shut down."
   end
 end
@@ -128,12 +170,26 @@ health_recovery = Paid::GoodJobWorker::RecoveryCoordinator.new(
 )
 last_health_check_at = Time.at(0)
 last_health_reason = nil
+last_adoption_error = nil
+last_adoption_check_at = Time.at(0)
 
 # Block until the capsule has drained. An unstarted capsule also reports
 # shutdown?, so this loop must run only after `capsule.start` returns; a
 # graceful shutdown flips GoodJob.shutdown? back to true and breaks the loop.
 loop do
   sleep 1
+  if !shutdown.shutdown_started? && (source_adoption&.draining? || Time.current - last_adoption_check_at >= 5)
+    last_adoption_check_at = Time.current
+    adoption_status = source_adoption&.poll
+    if adoption_status == :unavailable && source_adoption.error != last_adoption_error
+      Rails.logger.warn(message: "good_job_worker.source_adoption_unavailable", reason: source_adoption.error)
+    end
+    last_adoption_error = source_adoption&.error
+  end
+  if source_adoption&.draining? && !shutdown.shutdown_started?
+    Paid::WorkerReadiness.mark_not_ready!
+    next
+  end
   break if GoodJob.shutdown?
   next if shutdown.shutdown_started?
 
@@ -150,7 +206,8 @@ loop do
       Paid::WorkerReadiness.heartbeat!(
         health: health.status.to_s,
         health_reason: health.reason.to_s,
-        runnable_jobs: health.runnable_jobs
+        runnable_jobs: health.runnable_jobs,
+        good_job_source: source_adoption_metadata
       )
       started
     end

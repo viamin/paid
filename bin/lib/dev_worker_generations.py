@@ -5,6 +5,8 @@ ordinary drained updater. Managed failures never authorize that fallback.
 @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
 """
 import argparse
+import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -26,7 +28,8 @@ ROLES = ('poll', 'agent')
 COMPATIBLE_PREFIXES = ('app/services/', 'app/models/', 'app/jobs/', 'app/controllers/',
                        'app/views/', 'app/helpers/', 'app/assets/', 'app/javascript/',
                        'app/temporal/activities/', 'spec/', 'docs/')
-CONTROLLER_FILES = ('bin/dev-update', 'bin/lib/dev_worker_generations.py', 'bin/lib/dev_worker_snapshot.py')
+CONTROLLER_FILES = ('bin/dev-update', 'bin/lib/dev_worker_generations.py', 'bin/lib/dev_worker_snapshot.py',
+                    'bin/jobs', 'lib/paid/good_job_worker/source_adoption.rb')
 
 
 def compatible_changes(paths):
@@ -110,7 +113,7 @@ class Generations:
             if mode == 'recover':
                 for value in self.controller(state).snapshot(readiness_paths(state['new_readiness'])).values():
                     source_check(value)
-                return 0
+                return 0 if self.adopt_jobs(state) else 2
             if mode == 'snapshot' or state.get('local_snapshot'):
                 return self.prepare_snapshot(state, local_only=mode == 'snapshot', revision=revision)
         else:
@@ -283,7 +286,7 @@ class Generations:
             controller.new_requests({'new': new, 'generation': state['generation']}, release=True)
         state['phase'] = 'active'
         self.save(state)
-        return 0
+        return 0 if self.adopt_jobs(state) else 2
 
     def prepare(self, previous):
         if self.environment.get('RAILS_ENV', 'development') != 'development':
@@ -582,6 +585,8 @@ end
                 return 2
             state['phase'] = 'adopted'
             self.save(state)
+        if not self.adopt_jobs(state):
+            return 2
         if not state.get('local_snapshot'):
             self.update_primary(state)
         state['phase'] = 'active'
@@ -595,7 +600,61 @@ end
         if state.get('previous_source'):
             state.update(state['previous_source'])
         self.save(state)
-        return 0
+        return 0 if self.adopt_jobs(state) else 2
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-016
+    def adopt_jobs(self, state):
+        deadline = time.monotonic() + self.timeout
+        while True:
+            status, receipt = self.jobs_observation(state)
+            previous = state.get('good_job_adoption', {})
+            expected = previous.get('receipt_digest')
+            if receipt and expected and receipt['receipt_digest'] != expected:
+                status = 'database_or_limits_changed'
+            state['good_job_adoption'] = {'target': state['target'], 'status': status,
+                                         'receipt_digest': expected or (receipt or {}).get('receipt_digest')}
+            self.save(state)
+            if status == 'adopted':
+                return True
+            if status in ('legacy_worker', 'database_or_limits_changed') or time.monotonic() >= deadline:
+                return False
+            time.sleep(0.2)
+
+    def jobs_observation(self, state):
+        try:
+            marker = read_json(self.initial_readiness / 'paid-worker-ready-jobs')
+            metadata = marker.get('good_job_source')
+            if not isinstance(metadata, dict) or type(metadata.get('protocol')) is not int or metadata['protocol'] != 1:
+                return 'legacy_worker', None
+            pid = marker['pid']
+            if type(pid) is not int or pid <= 0:
+                raise ValueError('invalid pid')
+            directory = Path('/proc') / str(pid)
+            stat_text = (directory / 'stat').read_text()
+            fields = stat_text[stat_text.rindex(')') + 2:].split()
+            if fields[0] == 'Z' or fields[19] != metadata['process_start']:
+                raise ValueError('process changed')
+            if directory.stat().st_uid != os.getuid() or metadata['boot_id'] != Path('/proc/sys/kernel/random/boot_id').read_text().strip():
+                raise ValueError('process owner or boot changed')
+            source = (directory / 'cwd').resolve(strict=True)
+            if str(source) != metadata['source']:
+                raise ValueError('process source changed')
+            arguments = (directory / 'cmdline').read_bytes().split(b'\0')
+            if not any(value in (b'bin/jobs', os.fsencode(source / 'bin/jobs')) for value in arguments):
+                raise ValueError('not a jobs worker')
+            observed = datetime.datetime.fromisoformat(marker['heartbeat_at'].replace('Z', '+00:00'))
+            age = (datetime.datetime.now(datetime.timezone.utc) - observed).total_seconds()
+            if not 0 <= age <= 90 or not re.fullmatch('[0-9a-f]{64}', metadata['receipt_digest']):
+                raise ValueError('readiness is stale or malformed')
+            if (directory / 'stat').read_text().split(') ', 1)[1].split()[19] != fields[19]:
+                raise ValueError('process changed during observation')
+            if str(source) != state['source'] or marker.get('revision') != state['target']:
+                return 'awaiting_source', metadata
+            source_check({'workspace': str(source), 'revision': state['target'],
+                          'deployment_revision': metadata['deployment_revision']})
+            return 'adopted', metadata
+        except (OSError, ValueError, KeyError, TypeError, HandoffError, subprocess.SubprocessError):
+            return 'awaiting_readiness', None
 
     def update_primary(self, state):
         current = self.controller(state).snapshot(readiness_paths(state['new_readiness']))
@@ -609,13 +668,13 @@ end
         self.git('merge', '--ff-only', state['target'])
         self.command(['bin/rails', 'prompts:sync_defaults'], timeout=60)
         socket = self.environment.get('OVERMIND_SOCKET', str(self.root / '.overmind.sock'))
-        self.command(['overmind', 'restart', '--socket', socket, 'web', 'jobs'])
+        self.command(['overmind', 'restart', '--socket', socket, 'web'])
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
             output = self.command(['overmind', 'status', '--socket', socket], timeout=5)
             rows = [line.split() for line in output.splitlines()]
             running = {row[0] for row in rows if len(row) == 3 and row[1].isdigit() and row[2] == 'running'}
-            if {'web', 'jobs'} <= running:
+            if 'web' in running:
                 return
             time.sleep(0.2)
         raise HandoffError('control-plane services did not become running after restart')
