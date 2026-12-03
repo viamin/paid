@@ -10,9 +10,10 @@ import time
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
-from rolling_worker_handoff import Handoff, HandoffError
+from rolling_worker_handoff import Handoff, HandoffError, descriptor_locks, kernel_gate_quiescent
 
 
 def fixture_pool(directory, role):
@@ -268,6 +269,83 @@ class HandoffCases(unittest.TestCase):
             self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
             self.assertEqual(self.signals, [])
 
+    def test_replaced_gate_retires_only_after_kernel_lock_quiescence(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+        self.replace_old_poll_gate()
+        before = json.loads(self.handoff.journal.read_text())
+        recovery = self.make()
+        recovery.check_gate_quiescence = lambda snapshot, **_options: False
+        self.assertEqual(recovery.run(.02), 'draining')
+        self.assertEqual(self.signals, [])
+        recovery.check_gate_quiescence = lambda snapshot, **_options: True
+        self.assertEqual(recovery.run(2), 'complete')
+        after = json.loads(self.handoff.journal.read_text())
+        self.assertEqual(after['old'], before['old'])
+        self.assertEqual(after['gate_recovery']['method'], 'linux_fdinfo_flocks')
+        self.assertEqual(set(self.signals), {100, 101})
+        self.assertFalse((self.root / 'rolling-handoff.json').exists())
+
+    def test_unavailable_kernel_visibility_preserves_serving_without_retirement(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+        self.replace_old_poll_gate()
+        recovery = self.make()
+        def unavailable(snapshot, **_options):
+            raise HandoffError('kernel lock visibility is unavailable')
+        recovery.check_gate_quiescence = unavailable
+        self.assertEqual(recovery.run(.05), 'draining')
+        self.assertEqual(self.signals, [])
+        for path in self.new.values():
+            self.assertFalse(Path(str(path) + '.admission.request').exists())
+        self.assertEqual(json.loads(recovery.journal.read_text())['retirement_blocker']['quiescence'], 'unavailable')
+
+    def test_kernel_proved_retirement_resumes_without_repeating_stop(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+        self.replace_old_poll_gate()
+        recovery = self.make()
+        recovery.check_gate_quiescence = lambda snapshot, **_options: True
+        def interrupted(snapshot):
+            self.stop(snapshot)
+            raise HandoffError('controller interrupted')
+        recovery.stop_process = interrupted
+        with self.assertRaisesRegex(HandoffError, 'controller interrupted'):
+            recovery.run(2)
+        self.assertEqual(self.signals, [101])
+        recovery = self.make()
+        recovery.check_gate_quiescence = lambda snapshot, **_options: True
+        self.assertEqual(recovery.run(2), 'complete')
+        self.assertEqual(self.signals, [101, 100])
+
+    def test_recovery_rejects_gate_replacement_during_kernel_observation(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+        self.replace_old_poll_gate()
+        recovery = self.make()
+        def replaced(snapshot, **_options):
+            path = Path(str(self.old['poll']) + '.admission.lock')
+            path.rename(str(path) + '.again')
+            path.touch(mode=0o600)
+            return True
+        recovery.check_gate_quiescence = replaced
+        with self.assertRaises(HandoffError):
+            recovery.run(2)
+        self.assertEqual(self.signals, [])
+
+    def test_recovery_rechecks_boot_after_kernel_observation(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+        self.replace_old_poll_gate()
+        recovery = self.make()
+        def replaced(snapshot, **_options):
+            self.mutate(self.old['poll'], lambda value: value.update(boot_id=str(uuid.uuid4())))
+            return True
+        recovery.check_gate_quiescence = replaced
+        with self.assertRaisesRegex(HandoffError, 'boot metadata'):
+            recovery.run(2)
+        self.assertEqual(self.signals, [])
+
     def test_resume_revalidates_complete_process_cohort(self):
         with self.active(self.old):
             self.handoff.run(.02)
@@ -410,6 +488,61 @@ class HandoffCases(unittest.TestCase):
         self.assertFalse(Path(str(self.new['agent']) + '.admission.request').exists())
 
 
+class KernelLockObservation(unittest.TestCase):
+    def test_positive_control_reports_a_shared_lock_even_after_unlink(self):
+        with tempfile.TemporaryFile() as stream:
+            fcntl.flock(stream, fcntl.LOCK_SH)
+            info = os.fstat(stream.fileno())
+            self.assertEqual(descriptor_locks(Path('/proc/self/fdinfo') / str(stream.fileno())),
+                             [{'kind': 'FLOCK', 'mode': 'READ', 'pid': os.getpid(), 'device': info.st_dev, 'inode': info.st_ino}])
+
+    def test_absent_control_cannot_authorize_quiescence(self):
+        with patch('rolling_worker_handoff.descriptor_locks', return_value=[]):
+            with self.assertRaisesRegex(HandoffError, 'control'):
+                kernel_gate_quiescent({'pid': os.getpid()}, deadline=time.monotonic() + 1)
+
+    def test_native_thread_lock_blocks_until_its_file_is_released(self):
+        program = """
+import sys,tempfile,threading,fcntl
+ready=threading.Event()
+release=threading.Event()
+def hold():
+ with tempfile.TemporaryFile() as stream:
+  fcntl.flock(stream,fcntl.LOCK_SH)
+  ready.set()
+  release.wait()
+thread=threading.Thread(target=hold)
+thread.start()
+ready.wait()
+print('ready',flush=True)
+sys.stdin.readline()
+release.set()
+thread.join()
+print('released',flush=True)
+sys.stdin.readline()
+"""
+        with subprocess.Popen([sys.executable, '-c', program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+            try:
+                self.assertEqual(process.stdout.readline().strip(), 'ready')
+                self.assertFalse(kernel_gate_quiescent({'pid': process.pid}, deadline=time.monotonic() + 1))
+                process.stdin.write('release\n')
+                process.stdin.flush()
+                self.assertEqual(process.stdout.readline().strip(), 'released')
+                self.assertTrue(kernel_gate_quiescent({'pid': process.pid}, deadline=time.monotonic() + 1))
+            finally:
+                process.stdin.close()
+                process.wait(timeout=5)
+
+    def test_malformed_and_incomplete_records_cannot_authorize_quiescence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'fdinfo'
+            for text in ('', 'pos: 0\n', 'pos: 0\nflags: 2\nmnt_id: 1\nino: 42\nlock: 1: FLOCK invalid\n'):
+                with self.subTest(text=text):
+                    path.write_text(text)
+                    with self.assertRaises(HandoffError):
+                        descriptor_locks(path)
+
+
 class SourceBinding(unittest.TestCase):
     def test_clean_tree_cannot_attest_code_loaded_from_a_dirty_boot(self):
         from rolling_worker_handoff import source_check
@@ -438,7 +571,10 @@ class RealProcessHandoff(unittest.TestCase):
     def test_real_changed_gate_keeps_old_process_and_lease_while_replacement_serves(self):
         self.real_handoff(True)
 
-    def real_handoff(self, replace_gate):
+    def test_real_deleted_gate_retirement_waits_for_kernel_shared_lock_release(self):
+        self.real_handoff(True, recover_gate=True)
+
+    def real_handoff(self, replace_gate, recover_gate=False):
         from rolling_worker_handoff import inspect_process, stop_process
         from worker_admission import read_json
         program = r"""
@@ -451,7 +587,7 @@ root=Path.cwd()
 marker=Path(os.environ['MARKER'])
 lock=open(str(marker)+'.admission.lock','a+')
 os.chmod(str(marker)+'.admission.lock',0o600)
-if os.environ['GENERATION']=='old' and role=='agent':
+if os.environ['GENERATION']=='old' and (role=='agent' or os.environ.get('RECOVER_GATE')=='1'):
  fcntl.flock(lock,fcntl.LOCK_SH)
 profile={'workflow_slots':2,'activity_slots':2,'local_activity_slots':2,'workflow_task_polls':2,'activity_task_polls':2}
 a={'protocol':1,'scope':'paid-workflow-and-remote-activity','workspace':str(root),'revision':'a'*40,
@@ -466,7 +602,7 @@ if os.environ['GENERATION']=='new':
  write_json(Path(str(marker)+'.admission.request'),{'kind':'standby','boot_id':a['boot_id']})
 write_json(marker,{'pid':os.getpid(),'revision':'a'*40,'admission':a})
 while True:
- if (root/'release').exists():
+ if (root/'release').exists() or (role=='agent' and (root/'release-agent').exists()):
   fcntl.flock(lock,fcntl.LOCK_UN)
  time.sleep(.01)
 """
@@ -485,7 +621,7 @@ while True:
                         marker = root / (generation + '-' + role)
                         paths[generation][role] = marker
                         env = dict(os.environ, PYTHONPATH=os.environ['PYTHONPATH'] + os.pathsep + str(Path(__file__).parent), MARKER=str(marker), POOL=str(root), GENERATION=generation,
-                                   TEMPORAL_WORKER_MODE=role)
+                                   TEMPORAL_WORKER_MODE=role, RECOVER_GATE='1' if recover_gate else '0')
                         processes.append(subprocess.Popen([sys.executable, 'bin/temporal_worker'], cwd=workspace, env=env))
                 deadline = time.monotonic() + 5
                 while not all(path.exists() for cohort in paths.values() for path in cohort.values()):
@@ -512,6 +648,17 @@ while True:
                     after = read_json(root / 'state/handoff.json')
                     self.assertEqual(after['old'], before['old'])
                     self.assertEqual(after['phase'], 'draining')
+                    if recover_gate:
+                        Path(str(gate) + '.held').unlink()
+                        (root / 'old/release-agent').touch()
+                        poll = after['old']['poll']
+                        self.assertFalse(kernel_gate_quiescent(poll, deadline=time.monotonic() + 1))
+                        self.assertEqual(handoff.run(.1), 'draining')
+                        self.assertTrue(all(process.poll() is None for process in processes))
+                        (root / 'old/release').touch()
+                        self.assertEqual(handoff.run(3), 'complete')
+                        self.assertTrue(all(process.poll() is not None for process in processes[:2]))
+                        self.assertTrue(all(process.poll() is None for process in processes[2:]))
                     return
                 (root / 'old/release').touch()
                 self.assertEqual(handoff.run(3), 'complete')

@@ -421,7 +421,16 @@
   and owned old fences. The journal SHALL retain the blocker and pool ownership;
   original workers SHALL remain fenced and alive. Other validation failures
   SHALL fence both generations. Serving recovery SHALL NOT authorize gate
-  rebinding, retirement, completion or another generation. Gate
+  rebinding, retirement, completion or another generation. Linux retirement
+  recovery MAY retire an original process only while all current victim gates
+  are exclusive, original boot/source/pool/process identities and fences remain
+  verified, and complete per-descriptor kernel lock observations establish no
+  shared FLOCK with a visible positive control in the same PID/mount namespace.
+  Renamed or deleted gate locks SHALL block retirement. Incomplete visibility
+  SHALL leave retirement unavailable without stopping a verified replacement.
+  Empty descriptor lists and global lock scans SHALL NOT authorize retirement.
+  Recorded original gate identities and once-only signal intent SHALL persist
+  across interruption. Gate
   identities SHALL be revalidated before retirement. It SHALL retire only quiescent
   original process instances. Drain timeout and controller interruption SHALL
   preserve admitted work and a resumable journal, with durable per-pool ownership
