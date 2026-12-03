@@ -153,14 +153,21 @@ or preventing the requester's final account-membership revocation. Revocation
 during a provider comparison or semantic assessment refuses further work and
 publication. Repeated unavailable
 or stale observations are idempotently retained; a recovered provider may add a
-later approved result without mutating that history. For a failed automatic producer whose current range is unavailable, ordinary PR
+later approved result without mutating that history. For a failed automatic
+producer whose unchanged head has only unavailable scope evidence, ordinary PR
 scanning may admit one artifact-only reassessment per producer. Admission requires
 current automatic conflict repair and continuation authority, an authorized actor,
 trusted unpaused work, and remaining cost, token and follow-up budgets. It reserves
 one existing PR follow-up allowance and atomically records its job and exact range.
 Repeated scans or failed jobs do not renew this allowance. Execution rechecks
 current authority before external work and immutable publication, fences the
-admitted provider range, and has a 45-second ceiling with no job retry. Approved
+admitted provider range, and has a 45-second ceiling with no assessment retry. A
+delivery that ended with `ActiveJob::UnknownJobClassError` before the request
+started may receive one replacement delivery through the existing transactional
+enqueue path. Recovery retains the failed job record, charged allowance and
+failed delivery range, rechecks current authority and budgets, and binds execution to the current base of the
+unchanged producer head. The replacement job identity fences replay of the old
+delivery. A started or terminal assessment cannot use this path. Approved
 or substantive rejected evidence is never retried through this route. The producer
 and its original assessment remain immutable; an exhausted or unavailable recovery
 remains a technical stop with its recorded outcome. This is a separate authorized

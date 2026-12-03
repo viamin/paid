@@ -334,13 +334,21 @@
 
 - [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
   artifact-only scope reassessment per failed automatic conflict-repair producer
-  when the current exact range has unavailable evidence. Admission SHALL reserve
+  when its unchanged head has only unavailable scope evidence. Admission SHALL reserve
   one existing follow-up allowance and atomically persist its job identity and
   range. Current actor authorization, conflict-repair and continuation policy,
   trusted unpaused work, cost and PR token limits SHALL remain enforced at
   admission and execution, with authorization checked again before evidence
   publication. Reassessment SHALL use the existing harness scope assessor,
-  fence both provider revisions, and have a 45-second ceiling and no job retry.
+  fence both provider revisions, and have a 45-second ceiling and no assessment retry.
+  A queued request whose delivery failed before class instantiation with
+  `ActiveJob::UnknownJobClassError` MAY be redelivered once through the existing
+  job framework. Recovery SHALL retain its failed job record, consumed allowance and
+  failed delivery range, recheck current authority and budgets, and bind the
+  unchanged producer head to the current base. Replacement delivery identity SHALL
+  prevent replay of the failed job from executing the reserved assessment.
+  Started assessments and other
+  delivery failures SHALL NOT be retried through this exception.
   Repeated scans, crashes and unavailable outcomes SHALL NOT replenish the
   allowance. Approved or rejected current evidence SHALL NOT be reassessed
   automatically. Recovery SHALL preserve the producer and original assessment;
