@@ -23,7 +23,7 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
       image = backend.commit_container(actual_container, deadline: 500)
 
       expect(image.id).to eq(image_id)
-      expect(http_requests.last).to include(
+      expect(scoped_connection_options).to include(
         timeout: 500, connect_timeout: 500, read_timeout: 500,
         write_timeout: 500, retry_limit: 0
       )

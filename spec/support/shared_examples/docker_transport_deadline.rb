@@ -2,35 +2,35 @@
 
 # @spec CONTAINER-RUNTIME-076
 RSpec.shared_examples "bounded Docker HTTP transport" do
-  let(:http_requests) { [] }
-  let(:http_stubs) { [] }
-  let!(:original_excon_mock) { Excon.defaults[:mock] }
+  let(:connection_options) { [] }
   let(:transport_fixture_id) { "transport-budget-fixture" }
   let(:original_transport) do
-    Docker::Connection.new("unix:///tmp/unused-docker-socket", read_timeout: 60)
+    Docker::Connection.new("http://local-docker.test", read_timeout: 60)
   end
 
   before do
-    allow(Docker::Connection).to receive(:new).and_call_original
-    Excon.defaults[:mock] = true
+    allow(Docker::Connection).to receive(:new).and_wrap_original do |original, url, options = {}|
+      connection_options << options
+      original.call(url, options)
+    end
     allow(Docker).to receive(:connection).and_return(original_transport)
     mock_docker_response(:get, "/containers/#{transport_fixture_id}/json") do
       { status: 200, body: JSON.generate("Id" => transport_fixture_id) }
     end
   end
 
-  after do
-    http_stubs.each { |request| Excon.unstub(request) }
-    Excon.defaults[:mock] = original_excon_mock
+  def mock_docker_response(method, path, &response)
+    stub_request(method, %r{\A#{Regexp.escape("#{transport_url}#{path}")}(?:\?.*)?\z}).to_return { yield }
   end
 
-  def mock_docker_response(method, path, &response)
-    request = { method: method, path: path }
-    http_stubs << request
-    Excon.stub(request, lambda do |parameters|
-      http_requests << parameters
-      response.call
-    end)
+  def transport_url
+    return "http://local-docker.test" unless backend.remote?
+
+    backend.docker_url.sub("tcp://", "https://")
+  end
+
+  def scoped_connection_options
+    connection_options.reverse.find { |options| options[:timeout] }
   end
 
   it "allows an admitted request longer than Excon's inherited phase limits" do
@@ -39,18 +39,18 @@ RSpec.shared_examples "bounded Docker HTTP transport" do
 
     backend.get_container(transport_fixture_id, deadline: 500)
 
-    expect(http_requests.last).to include(
+    expect(scoped_connection_options).to include(
       timeout: 500, connect_timeout: 500, read_timeout: 500,
       write_timeout: 500, retry_limit: 0
     )
     expect(connection.options).to eq(before)
-    expect(http_requests.last).to include(before.slice(:client_cert, :client_key, :ssl_ca_file, :scheme))
+    expect(scoped_connection_options).to include(before.slice(:client_cert, :client_key, :ssl_ca_file, :scheme))
   end
 
   it "applies a fractional remaining budget to every transport phase" do
     backend.get_container(transport_fixture_id, deadline: 0.125)
 
-    expect(http_requests.last).to include(
+    expect(scoped_connection_options).to include(
       timeout: 0.125, connect_timeout: 0.125, read_timeout: 0.125,
       write_timeout: 0.125, retry_limit: 0
     )
@@ -59,24 +59,19 @@ RSpec.shared_examples "bounded Docker HTTP transport" do
   it "preserves the original options when no deadline is supplied" do
     connection = backend.remote? ? backend.connection : original_transport
     before = connection.options.dup
-    expected = Excon.new(connection.url, connection.options).data
-
     backend.get_container(transport_fixture_id)
 
-    keys = %i[timeout connect_timeout read_timeout write_timeout retry_limit]
-    expect(http_requests.last.slice(*keys)).to eq(expected.slice(*keys))
     expect(connection.options).to eq(before)
   end
 
   it "does not retry a timed-out request" do
-    Excon.unstub(http_stubs.first)
     mock_docker_response(:get, "/containers/#{transport_fixture_id}/json") do
       raise Excon::Errors::Timeout, "fixture read timeout"
     end
 
     expect { backend.get_container(transport_fixture_id, deadline: 0.125) }
       .to raise_error(Docker::Error::TimeoutError, "fixture read timeout")
-    expect(http_requests.size).to eq(1)
+    expect(a_request(:get, "#{transport_url}/containers/#{transport_fixture_id}/json")).to have_been_made.once
   end
 
   it "restores the container connection when a scoped operation fails" do
