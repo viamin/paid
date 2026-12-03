@@ -334,7 +334,7 @@
 
 - [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
   artifact-only scope reassessment per failed automatic conflict-repair producer
-  when its unchanged head has only unavailable scope evidence. Admission SHALL reserve
+  when the current exact range has unavailable evidence. Admission SHALL reserve
   one existing follow-up allowance and atomically persist its job identity and
   range. Current actor authorization, conflict-repair and continuation policy,
   trusted unpaused work, cost and PR token limits SHALL remain enforced at

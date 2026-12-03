@@ -15,7 +15,8 @@ module ConflictRepairs
           request = run.external_metadata[METADATA_KEY]
           actor = request.is_a?(Hash) ? User.find_by(id: request["requested_by_id"]) : run.settings_user
           return unless allowed?(run, actor)
-          return unless unavailable?(run, head_sha, base_sha)
+          evidence_base = request.is_a?(Hash) ? request["base_sha"] : base_sha
+          return unless unavailable?(run, head_sha, evidence_base)
           return recover_delivery(run, request, head_sha, base_sha) unless request.nil?
           return unless followup_available?(project, issue)
 
@@ -63,7 +64,8 @@ module ConflictRepairs
       evidence = ConflictRepairScopeEvidence.current_for(agent_run: run, head_sha:, integration_base_sha: base_sha)
       return evidence.status == "unavailable" if evidence
 
-      original.is_a?(Hash) && original["status"] == "unavailable" && original["head_sha"] == head_sha
+      original.is_a?(Hash) && original["status"] == "unavailable" &&
+        original["head_sha"] == head_sha && original["integration_base_sha"] == base_sha
     end
 
     def self.recover_delivery(run, request, head_sha, base_sha)

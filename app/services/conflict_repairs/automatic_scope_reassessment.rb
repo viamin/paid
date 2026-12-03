@@ -15,7 +15,9 @@ module ConflictRepairs
       return false unless request.is_a?(Hash) && request["status"] == "running" && request["requested_by_id"] == requested_by.id
       return false unless request["head_sha"] == agent_run.result_commit_sha
 
-      AutomaticScopeRecovery.unavailable?(agent_run, request["head_sha"], request["base_sha"])
+      # The reserved failure range may precede the base fenced by assess.
+      evidence_base = request.dig("delivery_recovery", "base_sha") || request["base_sha"]
+      AutomaticScopeRecovery.unavailable?(agent_run, request["head_sha"], evidence_base)
     end
 
     def assess(pr)
