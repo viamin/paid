@@ -7,6 +7,7 @@ require "json"
 require "open3"
 require "securerandom"
 require "shellwords"
+require "stringio"
 require "time"
 require "tmpdir"
 
@@ -466,11 +467,24 @@ module Containers
     # @raise [StartupTimeoutError] when no output is received within +startup_timeout+ seconds
     # @raise [IdleTimeoutError] when output stops for more than +idle_timeout+ seconds
     # @raise [TimeoutError] when total wall-clock +timeout+ is exceeded
-    # @spec CONTAINER-RUNTIME-019 CONTAINER-RUNTIME-076
-    def execute(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, heartbeat_path: nil, abort_patterns: nil, &block)
+    # @spec CONTAINER-RUNTIME-019 CONTAINER-RUNTIME-078
+    # Docker's upgraded stdin stream stays open; frame input by length and
+    # close the child pipe so EOF-driven CLIs finish without hanging.
+    # @spec AGENT-HARNESS-006
+    STDIN_COMMAND = <<~'PYTHON'.freeze
+      import subprocess, sys
+      size = int(sys.argv[1])
+      data = sys.stdin.buffer.read(size)
+      if len(data) != size:
+          raise EOFError("command input ended before the declared length")
+      result = subprocess.run(sys.argv[2:], input=data, check=False)
+      sys.exit(result.returncode if result.returncode >= 0 else 128 - result.returncode)
+    PYTHON
+
+    def execute(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, &block)
       raise ProvisionError, "Container not provisioned" unless container
 
-      with_codex_auth_lock(command) { execute_unlocked(command, timeout:, startup_timeout:, idle_timeout:, stream:, env:, preparation:, heartbeat_path:, abort_patterns:, &block) }
+      with_codex_auth_lock(command) { execute_unlocked(command, timeout:, startup_timeout:, idle_timeout:, stream:, env:, preparation:, stdin_data:, heartbeat_path:, abort_patterns:, &block) }
     end
 
     # Seals a prepared checkout before a report-only runner starts. The agent
@@ -633,12 +647,19 @@ module Containers
       ].find(&:present?)
     end
 
-    private def execute_unlocked(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, heartbeat_path: nil, abort_patterns: nil, &block)
+    private def execute_unlocked(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, &block)
       timeout ||= options[:timeout_seconds]
-      cmd_array = close_stdin_for_codex_exec(command)
+      cmd_array = stdin_data.nil? ? close_stdin_for_codex_exec(command) : command
       cmd_array = cmd_array.is_a?(Array) ? cmd_array : [ "sh", "-c", cmd_array ]
       exec_options = { wait: timeout, Env: exec_environment(env) }
+      exec_method = :exec_in_container
+      unless stdin_data.nil?
+        cmd_array = [ "python3", "-c", STDIN_COMMAND, stdin_data.bytesize.to_s, *cmd_array ]
+        exec_options[:stdin] = StringIO.new(stdin_data.b)
+        exec_method = :exec_in_container_with_stdin
+      end
       input_sizes = execution_input_sizes(cmd_array, env)
+      input_sizes[:stdin_bytes] = stdin_data.bytesize unless stdin_data.nil?
       log_system("container.execute.input_sizes", **input_sizes)
       cleanup_steps = apply_execution_preparation(preparation, env: env)
 
@@ -700,7 +721,7 @@ module Containers
       begin
         watchdog = start_watchdog(watchdog_ctx)
 
-        exec_result = backend.exec_in_container(container, cmd_array, **exec_options) do |stream_type, chunk|
+        exec_result = backend.public_send(exec_method, container, cmd_array, **exec_options) do |stream_type, chunk|
           watchdog_mutex.synchronize do
             output_received = true
             last_activity_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -5749,7 +5770,7 @@ module Containers
         output_received,
         timeout_check.heartbeat_path,
         heartbeat_age
-      )
+      ).merge(container_stop_requested: timeout_check.mutex.synchronize { timeout_check.timeout_reason_ref.call.present? })
     end
 
     def timeout_value_for(error, timeout:, startup_timeout:, idle_timeout:)

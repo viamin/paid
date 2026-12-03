@@ -507,6 +507,76 @@ RSpec.describe Activities::RunAgentActivity do
     end
   end
 
+  # @spec RUNNER-FALLBACK-018
+  describe "normalized harness rate limits", :normalized_preflight_limits do
+    let(:harness_provider) { AgentHarness::Providers::Opencode.new }
+    let(:limit_type) { :subscription }
+    let(:preflight_diagnostics) do
+      { category: :transient, code: :rate_limited, status: :failed,
+        retry_after_seconds: 120, limit_type: limit_type }
+    end
+
+    before do
+      allow(harness_provider).to receive(:preflight_check).and_return(
+        healthy: false, preflight: :performed, error_category: :transient,
+        diagnostics: preflight_diagnostics)
+    end
+
+    # @spec RUNNER-FALLBACK-013
+    it "retains subscription cooldowns from normalized public diagnostic codes" do
+      expect {
+        activity.send(:run_harness_preflight!, agent_run: agent_run, harness_provider: harness_provider,
+          runner: "opencode", execution_env: {}, provider_runtime: nil)
+      }.to raise_error(described_class::ProviderRateLimitError) { |error|
+        expect(error.limit_kind).to eq(:subscription_usage)
+        expect(error.reset_at).to be_within(5.seconds).of(120.seconds.from_now)
+        expect(error.diagnostics).to include(code: "rate_limited", limit_type: "subscription")
+      }
+    end
+
+    context "with unrecognized limit metadata" do
+      let(:limit_type) { "untrusted-limit-payload" }
+
+      # @spec RUNNER-FALLBACK-013 RUNNER-FALLBACK-018
+      it "omits arbitrary metadata without asserting a subscription usage limit" do
+        expect {
+          activity.send(:run_harness_preflight!, agent_run: agent_run, harness_provider: harness_provider,
+            runner: "opencode", execution_env: {}, provider_runtime: nil)
+        }.to raise_error(described_class::ProviderRateLimitError) { |error|
+          expect(error.limit_kind).to be_nil
+          expect(error.diagnostics.to_s).not_to include("untrusted-limit-payload")
+        }
+      end
+    end
+
+    context "without subscription evidence" do
+      let(:limit_type) { nil }
+
+      # @spec RUNNER-FALLBACK-013
+      it "retains a generic cooldown without asserting a subscription usage limit" do
+        expect {
+          activity.send(:run_harness_preflight!, agent_run: agent_run, harness_provider: harness_provider,
+            runner: "opencode", execution_env: {}, provider_runtime: nil)
+        }.to raise_error(described_class::ProviderRateLimitError) { |error|
+          expect(error.limit_kind).to be_nil
+          expect(error.reset_at).to be_within(5.seconds).of(120.seconds.from_now)
+        }
+      end
+    end
+  end
+
+  it "retains the GLM preflight stage without inventing a successful provider check" do
+    diagnostics = activity.send(:safe_preflight_diagnostics,
+      healthy: true, preflight: :skipped, diagnostics: {
+        status: :skipped, code: :unsupported_runtime, operation: :chat,
+        stage: :provider_selection, provider_message: "secret"
+      })
+
+    expect(diagnostics).to include(preflight: "skipped", provider_status: "skipped",
+      provider_operation: "chat", provider_stage: "provider_selection", code: "unsupported_runtime")
+    expect(diagnostics.to_s).not_to include("secret")
+  end
+
   describe "#build_command" do
     it "builds a sh -c wrapper for Codex subscription auth" do
       context = described_class::CommandContext.new(
@@ -522,7 +592,23 @@ RSpec.describe Activities::RunAgentActivity do
       expect(script).to include("-u OPENAI_API_KEY")
       expect(script).to include("codex")
       expect(command[3]).to eq("--")
-      expect(command[4]).to eq("say 'hi'")
+      expect(command[4]).to eq("-")
+      expect(activity.send(:command_stdin_options, context, "say 'hi'")).to eq(stdin_data: "say 'hi'")
+    end
+
+    # @spec AGENT-HARNESS-006
+    it "keeps large Codex review input out of every shell argument" do
+      run = create(:agent_run, :running, project: project, goal: "review", source_pull_request_number: 42)
+      context = described_class::CommandContext.new(runner_candidate: "codex", runner: "codex", user: nil)
+      prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
+
+      command = activity.send(:build_command, context, prompt, agent_run: run)
+      options = activity.send(:command_stdin_options, context, prompt, agent_run: run)
+
+      expect(command.last).to eq("-")
+      expect(command.sum(&:bytesize)).to be < 4_096
+      expect(options).to eq(stdin_data: prompt)
+      expect(command[2]).to include("--disable apps", "--add-dir")
     end
 
     it "disables Codex app connectors for review-goal runs" do
@@ -540,7 +626,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(script).to include("apps")
       expect(script).to include("--add-dir")
       expect(script).to include("/tmp/bundle")
-      expect(command.last).to eq("review prompt")
+      expect(command.last).to eq("-")
     end
 
     it "keeps Codex app connectors enabled for non-review runs" do
@@ -572,7 +658,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(script).to include("codex")
       expect(script).to include("--add-dir")
       expect(script).to include("/tmp/bundle")
-      expect(command.last).to eq("say 'hi'")
+      expect(command.last).to eq("-")
     end
 
     it "preserves trailing Codex harness args when adding bundle access and review disables" do
@@ -625,7 +711,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(command[4]).to eq("say 'hi'")
     end
 
-    it "preserves multi-line prompts as a positional parameter" do
+    it "preserves multi-line Codex prompts through explicit stdin" do
       multiline_prompt = "First line\nSecond line\n  indented third"
       context = described_class::CommandContext.new(
         runner_candidate: "codex",
@@ -634,7 +720,8 @@ RSpec.describe Activities::RunAgentActivity do
       )
       command = activity.send(:build_command, context, multiline_prompt)
 
-      expect(command.last).to eq(multiline_prompt)
+      expect(command.last).to eq("-")
+      expect(activity.send(:command_stdin_options, context, multiline_prompt)).to eq(stdin_data: multiline_prompt)
       expect(command[2]).not_to include("\n")
     end
 
@@ -1305,7 +1392,8 @@ RSpec.describe Activities::RunAgentActivity do
         command = activity.send(:build_command, context, prompt, agent_run: agent_run)
 
         expect(command[2]).to include("--model gpt-6-astra", "PAID_CODEX_SUBSCRIPTION_AUTH", "env -u OPENAI_API_KEY")
-        expect(command.last).to eq(prompt)
+        expect(command.last).to eq("-")
+        expect(activity.send(:command_stdin_options, context, prompt, agent_run: agent_run)).to eq(stdin_data: prompt)
       end
     end
   end
@@ -3060,6 +3148,56 @@ expect(container_service).to receive(:execute).with(
         activity.execute(agent_run_id: agent_run.id)
       end
 
+      context "when runner preflight waits", :preflight_heartbeat do
+        let(:preflight_context) { instance_double(Temporalio::Activity::Context) }
+
+        before do
+          allow(git_ops).to receive(:has_changes_since?).and_return(false)
+          allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(preflight_context)
+          allow(preflight_context).to receive(:heartbeat)
+          allow(activity).to receive(:with_periodic_heartbeat).and_wrap_original do |original, *details, **options, &block|
+            if details.first == "preflight"
+              original.call(*details, **options, interval: 0.01, &block)
+            else
+              block.call
+            end
+          end
+        end
+
+        # @spec RUNNER-FALLBACK-019
+        it "heartbeats before a blocked preflight finishes" do
+          heartbeats = Queue.new
+          received_heartbeat = false
+          allow(preflight_context).to receive(:heartbeat) do |*details|
+            heartbeats << details if details.first == "preflight"
+          end
+          allow(activity).to receive(:run_runner_preflight!) do
+            received_heartbeat = Timeout.timeout(1) { heartbeats.pop.first == "preflight" }
+          rescue Timeout::Error
+            received_heartbeat = false
+          end
+
+          expect(activity).not_to receive(:check_infinite_loop!)
+          result = activity.execute(agent_run_id: agent_run.id)
+
+          expect(result[:success]).to be(true)
+          expect(received_heartbeat).to be(true)
+          expect(preflight_context).to have_received(:heartbeat).with("preflight", anything).at_least(:once)
+        end
+
+        # @spec RUNNER-FALLBACK-019
+        it "propagates cancellation during preflight without executing the agent" do
+          allow(preflight_context).to receive(:heartbeat) do |*details|
+            raise Temporalio::Error::CanceledError, "cancelled preflight" if details.first == "preflight"
+          end
+          allow(activity).to receive(:run_runner_preflight!) { sleep 0.05 }
+          expect(container_service).not_to receive(:execute)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError, "cancelled preflight")
+        end
+      end
+
       it "marks the run running before runner setup and preflight" do # @spec TEMPORAL-ORCHESTRATION-005
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
         allow(Containers::TokenOptimization).to receive(:rtk_init_for_runner) do
@@ -4255,8 +4393,9 @@ expect(container_service).to receive(:execute).with(
         activity.execute(agent_run_id: agent_run.id)
 
         expect(container_service).to have_received(:execute).with(
-          array_including("Reply with exactly OK."),
+          array_including("-"),
           hash_including(
+            stdin_data: "Reply with exactly OK.",
             timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS,
             idle_timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS
           )
@@ -4323,6 +4462,23 @@ expect(container_service).to receive(:execute).with(
             user: user
           )
         }.to raise_error(described_class::RunnerExecutionError, /streaming event/)
+      end
+
+      # @spec RUNNER-FALLBACK-014
+      it "does not retry a container with watchdog stop intent while Docker still reports running" do
+        timeout_error = Containers::Provision::TimeoutError.new(
+          "Command timed out after 60 seconds", diagnostics: { container_stop_requested: true })
+        allow(container_service).to receive(:execute).and_raise(timeout_error)
+
+        expect {
+          run_direct_outbound_preflight(activity: activity, agent_run: agent_run,
+            container_service: container_service, provider: create_opencode_provider_for(user), user: user)
+        }.to raise_error(described_class::PreflightTimeoutError, /after 1 attempt/) { |error|
+          expect(error.diagnostics).to include(container_stop_requested: true)
+        }
+
+        expect(container_service).to have_received(:execute).once
+        expect(container_service).not_to have_received(:container_running?)
       end
 
       it "succeeds if the smoke execution passes on the retry after a first timeout" do
@@ -5276,6 +5432,27 @@ expect(container_service).to receive(:execute).with(
 
           container_service
         end
+      end
+
+      # @spec RUNNER-FALLBACK-014
+      it "reprovisions before fallback when a watchdog stop is pending but Docker reports running" do
+        calls = 0
+        allow(container_service).to receive(:execute) do
+          calls += 1
+          if calls == 1
+            raise Containers::Provision::TimeoutError.new("smoke timed out",
+              diagnostics: { container_stop_requested: true })
+          end
+          exec_success
+        end
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result).to include(success: true, final_runner: "cursor")
+        expect(agent_run.reload.container_id).to eq("reprovisioned-123")
+        expect(agent_run.runners_attempted.first).to include("error_type" => "preflight_timeout",
+          "diagnostics" => hash_including("container_stop_requested" => true))
+        expect(agent_run).to have_received(:provision_execution_environment).once
       end
 
       it "records the preflight timeout and recovers only for the fallback runner" do # @spec RUNNER-FALLBACK-014, CONTAINER-RUNTIME-050

@@ -397,6 +397,10 @@ RSpec.describe Containers::Provision do
     allow(Docker::Volume).to receive(:create).and_return(mock_volume)
     allow(Docker::Volume).to receive(:get).and_raise(Docker::Error::NotFoundError)
     allow(NetworkPolicy).to receive_messages(ensure_network!: mock_network, apply_firewall_rules: nil)
+    allow(ENV).to receive(:[]).and_call_original
+    %w[CLAUDE_CONFIG_DIR CODEX_CONFIG_DIR CODEX_HOME GEMINI_CONFIG_DIR COPILOT_HOME COPILOT_CONFIG_DIR].each do |key|
+      allow(ENV).to receive(:[]).with(key).and_return(nil)
+    end
     allow(ENV).to receive(:fetch).and_call_original
     allow(ENV).to receive(:fetch).with("HOME", "/home/vscode").and_return("/tmp/paid-spec-no-local-auth")
   end
@@ -3378,6 +3382,25 @@ RSpec.describe Containers::Provision do
         allow(mock_container).to receive(:info).and_return({ "State" => { "Running" => true, "ExitCode" => 0 } })
       end
 
+      # @spec AGENT-HARNESS-006
+      it "streams a large exact input through an EOF-driven child command" do
+        prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
+        backend = service.send(:backend)
+        allow(backend).to receive(:exec_in_container_with_stdin) do |_container, command, stdin:, **_options, &stream|
+          stdout, stderr, status = Open3.capture3(*command, stdin_data: stdin.read, binmode: true)
+          stream.call(:stdout, stdout)
+          [ [ stdout ], [ stderr ], status.exitstatus ]
+        end
+        sink = [ "python3", "-c", "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())" ]
+
+        result = Timeout.timeout(10) { service.execute(sink, stdin_data: prompt, timeout: 5) }
+
+        expect(result).to be_success
+        expect(result[:stdout].strip).to eq(Digest::SHA256.hexdigest(prompt))
+        expect(backend).to have_received(:exec_in_container_with_stdin).with(mock_container,
+          satisfy { |command| command.none? { |part| part.bytesize > 4_096 } }, hash_including(:stdin, wait: 5))
+      end
+
       it "returns success result with stdout" do
         result = service.execute("echo 'hello'")
 
@@ -3593,7 +3616,7 @@ RSpec.describe Containers::Provision do
         )
       end
 
-      # @spec CONTAINER-RUNTIME-076
+      # @spec CONTAINER-RUNTIME-078
       it "retains container identity and inspection state for a SIGKILL" do
         result = service.execute("opencode run 'Reply with exactly OK.'")
 
@@ -5116,7 +5139,7 @@ RSpec.describe Containers::Provision do
     end
 
     context "with wall-clock timeout" do
-      # @spec CONTAINER-RUNTIME-076
+      # @spec CONTAINER-RUNTIME-078
       it "fires when exec runs past the deadline without output" do
         allow(mock_container).to receive(:info).and_return(
           "State" => { "Status" => "exited", "Running" => false, "ExitCode" => 137, "OOMKilled" => false },
@@ -5366,7 +5389,7 @@ RSpec.describe Containers::Provision do
         expect(container_stopped.true?).to be false
       end
 
-      # @spec CONTAINER-RUNTIME-076
+      # @spec CONTAINER-RUNTIME-078
       it "persists watchdog events on the execution thread" do
         execution_thread = Thread.current
         stopped = Queue.new
@@ -5382,7 +5405,9 @@ RSpec.describe Containers::Provision do
 
         expect {
           service.execute("stalling_command", timeout: 10, idle_timeout: 0.01)
-        }.to raise_error(described_class::IdleTimeoutError)
+        }.to raise_error(described_class::IdleTimeoutError) { |error|
+          expect(error.diagnostics).to include(container_stop_requested: true)
+        }
         expect(agent_run).to have_received(:log!).with("system", "container.watchdog.stop_requested",
           metadata: hash_including(container_id: "abc123container", attempt: 1))
       end

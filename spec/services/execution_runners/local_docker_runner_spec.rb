@@ -1163,6 +1163,17 @@ RSpec.describe ExecutionRunners::LocalDockerRunner do
         .and_return(provision_service)
     end
 
+    # @spec AGENT-HARNESS-006
+    it "forwards explicit stdin through the Docker runner" do
+      allow(provision_service).to receive(:execute).and_return(
+        Containers::Provision::Result.success(stdout: "ok", stderr: "", exit_code: 0))
+
+      runner.start(handle: handle, command: %w[codex exec -], stdin_data: "exact input")
+
+      expect(provision_service).to have_received(:execute).with(%w[codex exec -],
+        hash_including(stdin_data: "exact input", env: { "FOO" => "bar" }))
+    end
+
     it "delegates to Containers::Provision#execute and returns a successful ExecutionResult" do
       allow(provision_service).to receive(:execute).with(
         "echo ok", timeout: 60, startup_timeout: 30, idle_timeout: 30, env: { "FOO" => "bar" },
