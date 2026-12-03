@@ -162,7 +162,7 @@ or budget. A terminal owner releases the identity for a later admission.
 | `Activities::QueueAgentRunActivity` | Issue row lock | `DEDUP_BLOCKING_STATUSES`, goal-agnostic | Returns the existing owner; only same-goal duplicate bookkeeping can coalesce. |
 | `Issues::EnqueueEligible` | Issue row lock | `DEDUP_BLOCKING_STATUSES`, goal-agnostic | Returns the existing owner and does not mint an Auto-Pick successor. |
 | `AgentRuns::ManualIssueCreatePrRetryPolicy` | Issue row lock | `DEDUP_BLOCKING_STATUSES`, goal-agnostic | Refuses the retry without retiring the failed manual source. |
-| `AgentRuns::TimeoutIssueGoalRetryPolicy` | Shared locked retry claim | `DEDUP_BLOCKING_STATUSES`, goal-agnostic | Resolves to the existing owner instead of creating a replacement. |
+| `AgentRuns::TimeoutIssueGoalRetryPolicy` | Issue row lock through the shared retry claim | `DEDUP_BLOCKING_STATUSES`, goal-agnostic | Resolves to the existing owner instead of creating a replacement. |
 | `IssueEnhancements::TechnicalStopRecovery` | Agent-run then issue row lock | `DEDUP_BLOCKING_STATUSES`, goal-agnostic | Skips recovery, preserving manual-review state and the parked owner. |
 
 ## Cross-cutting safety requirements

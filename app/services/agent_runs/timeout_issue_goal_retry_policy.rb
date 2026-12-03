@@ -36,6 +36,14 @@ module AgentRuns
     def duplicate_claim_conflict?(error) = active_run_conflict?(error)
     def conflict_reason(_error) = :existing_active_run
 
+    # Share EnqueueEligible's issue lock so its cross-goal owner check and
+    # this retry's successor admission cannot both observe an unowned issue.
+    def with_claim_lock(agent_run)
+      return yield unless agent_run.issue
+
+      agent_run.issue.with_lock { yield }
+    end
+
     def build_successor!(original, retry_number)
       operation_key = original.create_issue_operation_key || "agent-run:#{original.id}"
       original.update!(external_metadata: original.external_metadata.merge(
