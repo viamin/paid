@@ -75,6 +75,24 @@ RSpec.describe "Inbox" do
     expect(response.body).to include(issue.title)
   end
 
+  # @spec OPERATOR-INBOX-028
+  it "paginates clarifying-question rows before building their entry payloads" do
+    issues = create_list(:issue, 26, :needs_input, project:, needs_input_questions: [ "What should happen?" ])
+
+    get inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND)
+
+    expect(response).to have_http_status(:ok)
+    expect(Nokogiri::HTML(response.body).css("#inbox-list li").size).to eq(25)
+    next_page = Nokogiri::HTML(response.body).at_css('a[href*="page=2"]')
+    expect(next_page).to be_present
+
+    get next_page["href"]
+
+    expect(response).to have_http_status(:ok)
+    expect(response.body).to include(issues.last.title)
+    expect(Nokogiri::HTML(response.body).css("#inbox-list li").size).to eq(1)
+  end
+
   def cycle_analysis_run(status: "completed", recommendation: nil, repair: nil, coverage: nil)
     issues = Array.new(3) { create(:issue, project:, github_state: "open") }
     create_legacy_issue_dependency(issue: issues[0], depends_on_issue: issues[1],
