@@ -225,6 +225,11 @@ Long-lived tokens have no OAuth renewal operation.
 Refresh extends unattended access only while the provider accepts the grant;
 revocation, reconsent and usage limits still require their normal handling.
 
+The private exchange child returns only bounded, allowlisted error category,
+code, retryability and retry-after fields from the public harness contract.
+Provider response text and native exception messages remain discarded. Unknown
+metadata and legacy untyped failures remain unavailable, without a re-login claim.
+
 Unclassified renewal errors retain the grant and report renewal as unavailable;
 they do not establish revocation or require a new login. Provider-owned typed
 transport/throttling versus invalid-grant recovery remains tracked by
