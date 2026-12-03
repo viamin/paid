@@ -248,7 +248,10 @@
   SHALL attempt bounded renewal through agent-harness, without provider I/O
   under a database lock or changes to the parent process environment. Failed,
   malformed, revoked or superseded exchanges SHALL NOT overwrite canonical
-  credentials. A validated native commit observed after the exchange deadline
+  credentials. Provider-owned typed failure metadata SHALL survive the private
+  child boundary without exposing raw messages; unknown or legacy untyped
+  metadata SHALL NOT establish an invalid grant or require browser login.
+  A validated native commit observed after the exchange deadline
   SHALL be persisted without another provider call; caller cancellation SHALL
   still propagate after the bounded canonical write. Warm containers SHALL defer native credential seeding until run
   claim. Maintenance and execution SHALL serialize refresh and harvest

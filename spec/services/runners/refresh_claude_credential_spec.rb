@@ -35,6 +35,25 @@ RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-A
     end
   end
 
+  def stub_child_error(attributes, typed_contract: true)
+    exchange = refresh_service::EXCHANGE
+    setup = <<~CHILD
+      require "agent_harness"
+      require "json"
+      if #{typed_contract}
+        AgentHarness.const_set(:CredentialRefreshError, Class.new(AgentHarness::Error)) unless AgentHarness.const_defined?(:CredentialRefreshError)
+      elsif AgentHarness.const_defined?(:CredentialRefreshError)
+        AgentHarness.send(:remove_const, :CredentialRefreshError)
+      end
+      error = AgentHarness::AuthenticationError.new("old-access old-refresh provider-body")
+      JSON.parse(#{JSON.generate(attributes).dump}).each do |key, value|
+        error.define_singleton_method(key) { value }
+      end
+      AgentHarness::Authentication.define_singleton_method(:exchange_refresh_token) { |*| raise error }
+    CHILD
+    stub_const("Runners::RefreshClaudeCredential::EXCHANGE", setup + exchange)
+  end
+
   def stub_paused_spawn(started, release_spawn)
     allow(Process).to receive(:spawn).and_wrap_original do |original, *arguments, **options|
       pid = original.call(*arguments, **options)
@@ -170,6 +189,47 @@ RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-A
     original = credential.token
     expect { service.call }.to raise_error(refresh_service::Error, "exchange_failed")
     expect(credential.reload.token).to eq(original)
+  end
+
+  it "preserves provider-owned retry metadata across its actual child boundary", :typed_refresh_error_regression do
+    stub_child_error({ error_category: "rate_limited", error_code: "throttled", retryable: true, retry_after: 30 })
+
+    expect { service.call }.to raise_error(refresh_service::Error) do |error|
+      expect(error).to have_attributes(error_category: "rate_limited", error_code: "throttled",
+        retryable: true, retry_after: 30)
+      expect(error.full_message).not_to include("old-access", "old-refresh", "provider-body")
+    end
+    expect(credential.reload.token).to eq(native)
+  end
+
+  it "preserves provider-owned invalid-grant metadata without discarding the canonical grant", :typed_refresh_error_regression do
+    stub_child_error({ error_category: "authentication", error_code: "invalid_refresh_token", retryable: false })
+
+    expect { service.call }.to raise_error(refresh_service::Error) do |error|
+      expect(error).to have_attributes(error_category: "authentication", error_code: "invalid_refresh_token",
+        retryable: false, retry_after: nil)
+      expect(error.full_message).not_to include("old-access", "old-refresh", "provider-body")
+    end
+    expect(credential.reload.token).to eq(native)
+  end
+
+  it "does not classify legacy untyped failures as invalid grants", :typed_refresh_error_regression do
+    stub_child_error({ error_category: "authentication", error_code: "invalid_credential", retryable: false }, typed_contract: false)
+
+    expect { service.call }.to raise_error(refresh_service::Error, "exchange_failed") do |error|
+      expect(error).to have_attributes(error_category: nil, error_code: "exchange_failed", retryable: false)
+    end
+    expect(credential.reload.token).to eq(native)
+  end
+
+  it "rejects unsafe structured error fields without exposing credential material", :typed_refresh_error_regression do
+    stub_child_error({ error_category: "authentication", error_code: "old-refresh", retryable: false })
+
+    expect { service.call }.to raise_error(refresh_service::Error, "exchange_failed") do |error|
+      expect(error).to have_attributes(error_category: nil, error_code: "exchange_failed", retryable: false)
+      expect(error.full_message).not_to include("old-access", "old-refresh", "provider-body")
+    end
+    expect(credential.reload.token).to eq(native)
   end
 
   it "leaves opaque long-lived credentials untouched" do
