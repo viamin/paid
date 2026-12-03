@@ -37,7 +37,10 @@ settle it, and the pull-request, run, and issue evidence in a durable
 operator-visible update; the label remains the merge blocker. Held PRs appear
 in the Inbox's merge-approval lane with a human-review summary, even if
 ordinary approval/check signals have not yet been evaluated. A human releases
-the hold by removing the label.
+the hold by removing the label. A terminal execution stop on a draft PR remains
+technical-recovery work and does not itself create a merge decision, but it
+does not absorb or suppress an explicit `paid-hold-review`: the recovery action
+and the concrete human-only decision remain independently visible.
 
 Technical merge blockers are Paid state on the pull request, independent of
 GitHub labels and label integration mode. Each bounded entry identifies a stable
