@@ -26,6 +26,7 @@ RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002 CONTAINE
         ProcessRunQueueJob
         ProjectHealthCheckJob
         QdrantCollectionCleanupJob
+        ReassessAutomaticConflictScopeJob
         ReassessConflictRepairScopeJob
         RecomputePartialCloseoutProjectionJob
         RecoverTechnicalEnhancementStopJob
