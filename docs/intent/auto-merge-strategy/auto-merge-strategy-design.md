@@ -154,7 +154,7 @@ during a provider comparison or semantic assessment refuses further work and
 publication. Repeated unavailable
 or stale observations are idempotently retained; a recovered provider may add a
 later approved result without mutating that history. For a failed automatic
-producer whose unchanged head has only unavailable scope evidence, ordinary PR
+producer whose current range has unavailable scope evidence, ordinary PR
 scanning may admit one artifact-only reassessment per producer. Admission requires
 current automatic conflict repair and continuation authority, an authorized actor,
 trusted unpaused work, and remaining cost, token and follow-up budgets. It reserves
@@ -172,6 +172,8 @@ or substantive rejected evidence is never retried through this route. The produc
 and its original assessment remain immutable; an exhausted or unavailable recovery
 remains a technical stop with its recorded outcome. This is a separate authorized
 follow-up, not an extension of the completion activity's deadline.
+Rolling adoption loads replacement-range support in the job consumer before
+scanners may issue replacement deliveries.
 This gate does not change the
 separate review-freshness classifier or its policy exceptions.
 It persists separate base-import and repair-authored paths so the normal update
