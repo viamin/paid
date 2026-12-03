@@ -3877,6 +3877,14 @@ RSpec.describe Project do
         .to have_enqueued_job(EvaluateProjectReadinessJob).with(project.id)
     end
 
+    it "does not queue a readiness evaluation when only profile scan metadata refreshes" do # @spec PROJECT-READINESS-014
+      profile = { "languages" => %w[elixir], "detected_at" => "2026-11-01T00:00:00Z" }
+      project = create(:project, tdd_mode: "strict", repo_profile: profile)
+
+      expect { project.update!(repo_profile: profile.merge("detected_at" => "2026-11-02T00:00:00Z")) }
+        .not_to have_enqueued_job(EvaluateProjectReadinessJob)
+    end
+
     # @spec PROJECT-READINESS-006
     it "queues an initial readiness evaluation when created with TDD enabled" do
       expect {

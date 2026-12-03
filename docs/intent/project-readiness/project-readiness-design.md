@@ -81,12 +81,14 @@ service needs no cleanup action.
 Evaluation obtains and persists a repository profile from the same temporary
 checkout before it records structural gaps. A profile change also queues a
 fresh evaluation, so independent import/profile detection cannot leave an old
-readiness snapshot behind. If checkout acquisition or profile detection is
-unavailable, no missing-test conclusion is persisted from that failure. If a
-readable checkout has no supported language evidence, readiness records one
-explicit unavailable-detection gap with an operator action to review checkout
-access and refresh detection; it does not present blank ecosystem or candidate
-path evidence as proof that tests are absent.
+readiness snapshot behind. Scan metadata (`detected_at`) refreshes on every
+detection run and does not count as a profile change, so an evaluation-owned
+profile refresh cannot requeue itself indefinitely. If checkout acquisition or
+profile detection is unavailable, no missing-test conclusion is persisted from
+that failure. If a readable checkout has no supported language evidence,
+readiness records one explicit unavailable-detection gap with an operator
+action to review checkout access and refresh detection; it does not present
+blank ecosystem or candidate path evidence as proof that tests are absent.
 
 Evaluation is queued when a project is created with a readiness-relevant
 setting enabled, when readiness-relevant settings change (TDD mode,

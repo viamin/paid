@@ -529,7 +529,17 @@ class Project < ApplicationRecord
   end
 
   def readiness_settings_changed?
-    saved_change_to_tdd_mode? || saved_change_to_screenshot_settings? || saved_change_to_repo_profile?
+    saved_change_to_tdd_mode? || saved_change_to_screenshot_settings? || repo_profile_relevant_change?
+  end
+
+  # Detection refreshes scan metadata (`detected_at`) on every run, so only a
+  # semantic profile change requeues evaluation; an evaluation-owned refresh
+  # that updates only scan metadata must not re-enqueue itself.
+  # @spec PROJECT-READINESS-014
+  def repo_profile_relevant_change?
+    return false unless saved_change_to_repo_profile?
+
+    Projects::RepoProfile.relevant_change?(*saved_change_to_repo_profile)
   end
 
   # @spec PROJECT-READINESS-006
