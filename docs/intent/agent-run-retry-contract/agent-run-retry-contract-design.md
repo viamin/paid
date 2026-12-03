@@ -148,6 +148,23 @@ answers.
 | Apple verification attempts | `AppleVerificationAttempts::RetryMonitor` + `AppleVerificationRetryJob` (`docs/intent/apple-verification-attempts/`, APPLE-ATTEMPT-010) and the rerun flow (APPLE-VERIFY-006) | `retry_of_attempt_id` lineage to the terminal source attempt, scoped by `agent_run_id` | An idempotent queued retry bound to its terminal source attempt; retries only infra-classified failures (`capacity_or_quota`, `worker_infrastructure`, `cancellation_or_timeout`), bounded by a configurable retry limit and queue depth; `idx_apple_attempts_one_active_per_run` enforces one active attempt per run | Non-infra failure classification (deterministic project failure); retry limit reached; queue depth cap | **Second slice** — `RetryableAttempts::RetryAttempt` locks and re-assesses the terminal attempt before `AppleVerificationAttempts::RetryPolicy` admits and creates its linked successor. |
 | `bootstrap_readiness` (explicit operator policy) | `AgentRun#bootstrap_readiness_goal?` exclusion inside `AgentRuns::ManualRunRetryPolicy#assess`; PROJECT-READINESS-007 | `(project, bootstrap_readiness goal)` | **No automatic retry of any kind.** A failed bootstrap run stays terminal until an operator explicitly starts a replacement from the project-setup Inbox entry | N/A — only an explicit operator action unblocks it | **Must not be migrated.** No adoption of the shared shape may silently add automatic retry to this path; its absence of retry is the policy, not a gap. |
 
+### Issue ownership admission audit
+
+An issue-attached successor or replacement is admitted only after inspecting
+`AgentRun::DEDUP_BLOCKING_STATUSES` for the project and issue. The set includes
+queued, running, paused, waiting-recovery, and parked `rate_limited` work; it
+is deliberately not a terminal-history or observation filter. The boundary
+returns the retained owner without changing its recovery deadline, authority,
+or budget. A terminal owner releases the identity for a later admission.
+
+| Admission boundary | Claim serialization | Ownership lookup | Result when another goal owns the issue |
+| --- | --- | --- | --- |
+| `Activities::QueueAgentRunActivity` | Issue row lock | `DEDUP_BLOCKING_STATUSES`, goal-agnostic | Returns the existing owner; only same-goal duplicate bookkeeping can coalesce. |
+| `Issues::EnqueueEligible` | Issue row lock | `DEDUP_BLOCKING_STATUSES`, goal-agnostic | Returns the existing owner and does not mint an Auto-Pick successor. |
+| `AgentRuns::ManualIssueCreatePrRetryPolicy` | Issue row lock | `DEDUP_BLOCKING_STATUSES`, goal-agnostic | Refuses the retry without retiring the failed manual source. |
+| `AgentRuns::TimeoutIssueGoalRetryPolicy` | Shared locked retry claim | `DEDUP_BLOCKING_STATUSES`, goal-agnostic | Resolves to the existing owner instead of creating a replacement. |
+| `IssueEnhancements::TechnicalStopRecovery` | Agent-run then issue row lock | `DEDUP_BLOCKING_STATUSES`, goal-agnostic | Skips recovery, preserving manual-review state and the parked owner. |
+
 ## Cross-cutting safety requirements
 
 Any path that adopts the shared interface shape — and every path in the

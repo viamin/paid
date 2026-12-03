@@ -237,3 +237,9 @@
   execution decision.
   *Code:* `AgentRuns::ManualIssueCreatePrRetryPolicy`,
   `RetryFailedManualIssueCreatePrJob`.
+  At every issue-attached successor or replacement admission boundary, a
+  queued, running, paused, waiting-recovery, or parked `rate_limited` owner
+  for any goal SHALL block admission through
+  `AgentRun::DEDUP_BLOCKING_STATUSES`; the boundary SHALL preserve that
+  owner's status, recovery deadline, authority, and budget. Terminal owners
+  SHALL release the identity for ordinary later admission.
