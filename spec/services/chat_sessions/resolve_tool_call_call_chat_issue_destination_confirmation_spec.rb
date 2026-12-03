@@ -1,0 +1,87 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe ChatSessions::ResolveToolCall, "#call" do
+  let(:account) { create(:account) }
+  let(:user) { create(:user, :member, account:) }
+  let(:current_project) { create(:project, account:, owner: "paid", repo: "paid") }
+  let(:destination_project) { create(:project, account:, owner: "viamin", repo: "crystalball") }
+  let(:later_current_project) { create(:project, account:, owner: "other", repo: "application") }
+  let(:chat_session) { create(:chat_session, account:, created_by: user, project: current_project) }
+  let(:github_client) { instance_double(GithubClient) }
+  let(:created_issue) { Struct.new(:number, :html_url).new(42, "https://github.com/viamin/crystalball/issues/42") }
+  let(:final_response) { { content: "Filed.", tool_calls: [], tokens_input: 4, tokens_output: 2, model: "gpt-4o" } }
+  let(:llm_client) do
+    Class.new do
+      def initialize(responses)
+        @responses = responses
+        @index = 0
+      end
+
+      def call(_conversation, tools: nil)
+        response = @responses.fetch(@index)
+        @index += 1
+        response
+      end
+    end.new([
+      {
+        content: "I will file this for Crystalball.",
+        tool_calls: [
+          { id: "create-crystalball-issue", name: "create_issue", arguments: { "project_id" => destination_project.id, "title" => "Clarify settings" } }
+        ],
+        tokens_input: 40,
+        tokens_output: 15,
+        model: "gpt-4o"
+      },
+      final_response
+    ])
+  end
+
+  before do
+    create(:chat_session_project, chat_session:, project: destination_project, context_type: "reference")
+    allow(Tools::Registry).to receive(:chat_definitions_for).with(user:, session: anything).and_return([])
+    allow(GithubClient).to receive(:new).and_return(github_client)
+    allow(github_client).to receive(:create_issue).and_return(created_issue)
+    allow(Issues::UpsertFromGithub).to receive(:call).and_return(create(:issue, project: destination_project))
+    allow(Issues::ParseDependencies).to receive(:call)
+  end
+
+  # @spec CHAT-TOOL-CONFIRMATION-006
+  it "keeps the confirmed cross-project destination through dispatch and audit" do
+    expect(ChatSessions::AgentLoop.new(chat_session:, llm_client:).run).to be_nil
+
+    pending = chat_session.messages.find_by!(tool_status: "pending")
+    expect_pending_destination(pending)
+    chat_session.update!(project: later_current_project)
+    approve(pending)
+    expect_confirmed_destination(pending)
+  end
+
+  private
+
+  def expect_pending_destination(pending)
+    expect(pending).to have_attributes(
+      tool_name: "create_issue",
+      tool_arguments: hash_including("project_id" => destination_project.id),
+      metadata: hash_including("destination_project_id" => destination_project.id, "destination_repository" => "viamin/crystalball")
+    )
+  end
+
+  def approve(pending)
+    expect {
+      described_class.call(chat_session:, tool_call_message: pending, decision: :approve, llm_client:)
+    }.to change(AccountActivityEvent, :count).by(1)
+  end
+
+  def expect_confirmed_destination(pending)
+    expect(github_client).to have_received(:create_issue).with(
+      "viamin/crystalball", title: "Clarify settings", body: "", labels: [], assignees: []
+    )
+    expect(pending.reload.tool_status).to eq("approved")
+    expect(AccountActivityEvent.last).to have_attributes(action: "issue.created", subject: destination_project)
+    expect(AccountActivityEvent.last.metadata).to include(
+      "project_id" => destination_project.id, "repo" => "viamin/crystalball", "issue_number" => 42
+    )
+  end
+end

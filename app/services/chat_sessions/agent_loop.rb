@@ -503,15 +503,16 @@ module ChatSessions
     end
 
     def persist_tool_call_message(tool_call, status: nil, tool_result: nil, provider_state: nil, tool_call_batch_id: nil)
+      arguments = parse_tool_arguments(tool_call)
       tool_call_message = chat_session.messages.create!(
         role: "assistant",
         content: nil,
         tool_name: tool_call[:name],
-        tool_arguments: parse_tool_arguments(tool_call),
+        tool_arguments: arguments,
         tool_call_id: tool_call[:id],
         tool_status: status,
         tool_result: tool_result,
-        metadata: provider_state ? { "provider_state" => provider_state, "tool_call_batch_id" => tool_call_batch_id } : {}
+        metadata: tool_call_metadata(tool_call[:name], arguments, provider_state:, tool_call_batch_id:)
       )
 
       track_created_message(tool_call_message)
@@ -525,6 +526,17 @@ module ChatSessions
 
     def persist_pending_tool_call_message(tool_call, tool_result: nil, provider_state: nil, tool_call_batch_id: nil)
       persist_tool_call_message(tool_call, status: "pending", tool_result:, provider_state:, tool_call_batch_id:)
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-006
+    def tool_call_metadata(name, arguments, provider_state:, tool_call_batch_id:)
+      metadata = provider_state ? { "provider_state" => provider_state, "tool_call_batch_id" => tool_call_batch_id } : {}
+      return metadata unless name == "create_issue"
+
+      project = Project.where(account: chat_session.account).find_by(id: arguments["project_id"] || arguments[:project_id])
+      return metadata unless project
+
+      metadata.merge("destination_project_id" => project.id, "destination_repository" => project.full_name)
     end
 
     def persist_tool_result_message(tool_call, tool_result)

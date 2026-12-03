@@ -57,7 +57,7 @@ module Tools
         action: "issue.created",
         actor: user,
         subject: project,
-        metadata: { issue_number: issue.number, title:, repo:, labels: }
+        metadata: { issue_number: issue.number, title:, project_id: project.id, repo:, labels: }
       )
 
       { number: issue.number, url: issue.html_url }
