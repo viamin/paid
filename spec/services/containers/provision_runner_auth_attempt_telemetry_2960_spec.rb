@@ -39,6 +39,10 @@ RSpec.describe Containers::Provision do
       created_by: create(:user, account: account))
   end
 
+  before do
+    allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis).and_return(instance_double(Redis, set: true, eval: 1))
+  end
+
   after do
     FileUtils.rm_rf(claude_config_dir) if claude_config_dir && Dir.exist?(claude_config_dir)
     config_dirs.each_value do |dir|

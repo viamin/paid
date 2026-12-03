@@ -218,7 +218,10 @@ stored state and do not prevent renewal of healthy records. Deleted accounts are
 skipped. Native credentials are seeded into warm containers only after run claim.
 Execution and native-file harvest share a per-credential lease;
 only the selected record and generation may receive a runtime rotation. A lease
-timeout fails closed. Long-lived tokens have no OAuth renewal operation.
+timeout fails closed. Provisioning unit tests isolate the external lease store;
+Redis integration tests verify contention, renewal and token-checked release
+against a dedicated Redis service in normal, recovery and profiling jobs.
+Long-lived tokens have no OAuth renewal operation.
 Refresh extends unattended access only while the provider accepts the grant;
 revocation, reconsent and usage limits still require their normal handling.
 

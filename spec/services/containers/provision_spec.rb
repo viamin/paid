@@ -389,6 +389,7 @@ RSpec.describe Containers::Provision do
   let(:mock_volume) { instance_double(Docker::Volume, remove: true) }
 
   before do
+    allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis).and_return(instance_double(Redis, set: true, eval: 1))
     allow(mock_container).to receive(:connection).and_return(Docker.connection)
     allow(mock_container).to receive(:connection=)
     allow(Docker::Container).to receive(:create).and_return(mock_container)
@@ -2257,8 +2258,6 @@ RSpec.describe Containers::Provision do
     end
 
     context "with managed Claude credentials json" do
-      let(:managed_auth_redis) { instance_double(Redis, set: true, eval: 1) }
-
       let!(:managed_credential) do
         create(
           :runner_credential,
@@ -2291,7 +2290,6 @@ RSpec.describe Containers::Provision do
           gemini_local_config_path: nil,
           copilot_local_config_path: nil
         )
-        allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis).and_return(managed_auth_redis)
       end
 
       # @spec SUBSCRIPTION-RUNNER-AUTH-017

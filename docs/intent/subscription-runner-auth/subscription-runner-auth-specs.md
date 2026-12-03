@@ -268,7 +268,9 @@
   `spec/services/containers/standalone_text_executor_spec.rb`,
   `spec/requests/api/standalone_text_credentials_spec.rb`,
   `spec/jobs/claude_credential_keep_warm_job_spec.rb`,
-  `spec/services/containers/provision_runner_auth_attempt_telemetry_2960_spec.rb`.
+  `spec/services/containers/provision_runner_auth_attempt_telemetry_2960_spec.rb`,
+  `spec/integration/runners/managed_credential_lifecycle_redis_spec.rb`,
+  `spec/config/claude_lease_workflow_file_spec.rb`.
   *Code:* `Runners::RefreshClaudeCredential`, `Runners::ManagedCredentialLifecycle`,
   `Containers::Provision`, `Containers::ResolveHostForRun`,
   `Containers::StandaloneTextExecutor`, `Api::StandaloneTextCredentialsController`,
