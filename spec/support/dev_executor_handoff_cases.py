@@ -437,6 +437,31 @@ class ExecutorCases(unittest.TestCase):
             with self.assertRaisesRegex(HandoffError, 'another process'):
                 self.executor.verify_supervisor_socket(path, os.getpid() + 100000)
 
+    def test_web_health_requires_ownership_of_the_exact_ipv4_loopback_listener(self):
+        def listener(address, inode):
+            return f'0: {address}:0BB8 00000000:0000 0A 0:0 0:0 0 1001 0 {inode}\n'
+        cases = [
+            ('ipv6 cannot borrow ipv4 health', listener('0100007F', 111), listener('0' * 32, 222), 222, True),
+            ('another interface cannot borrow loopback health', listener('0100000A', 111), '', 111, True),
+            ('a shared port with another owner is ambiguous', listener('0100007F', 111) + listener('0100007F', 333), '', 111, True),
+            ('owned loopback listener', listener('0100007F', 111), '', 111, False)
+        ]
+        for name, ipv4, ipv6, owned, rejected in cases:
+            with self.subTest(name=name):
+                tables = {'tcp': 'header\n' + ipv4, 'tcp6': 'header\n' + ipv6}
+                with patch.object(Path, 'read_text', autospec=True, side_effect=lambda path: tables[path.name]), \
+                        patch.object(Path, 'iterdir', return_value=iter([Path('/proc/123/fd/7')])), \
+                        patch('dev_executor_handoff.os.readlink', return_value=f'socket:[{owned}]'), \
+                        patch('dev_executor_handoff.http.client.HTTPConnection') as client:
+                    client.return_value.getresponse.return_value.status = 200
+                    if rejected:
+                        with self.assertRaisesRegex(HandoffError, 'listener'):
+                            self.executor.verify_web_health(123)
+                        client.assert_not_called()
+                    else:
+                        self.executor.verify_web_health(123)
+                        client.return_value.request.assert_called_once_with('GET', '/up')
+
     def test_completion_records_target_before_releasing_only_owned_fences(self):
         state = self.prepared()
         state['phase'] = 'launching'

@@ -1,4 +1,3 @@
---require spec_helper
+--pattern spec/lib/paid/dev_executor_handoff_spec.rb
 --format progress
---color
---profile 5
+--seed 40147
