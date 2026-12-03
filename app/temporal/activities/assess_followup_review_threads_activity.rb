@@ -122,9 +122,10 @@ module Activities
     def assessment_error_reason(error)
       case error
       when AgentHarness::TimeoutError then "verification_timeout"
+      when AgentHarness::AuthMismatchError, AgentHarness::ConfigurationError then "configuration_error"
       when AgentHarness::AuthenticationError then "authentication_unavailable"
-      when AgentHarness::ConfigurationError, AgentHarness::AuthMismatchError then "configuration_error"
-      when AgentHarness::RateLimitError then "rate_limited"
+      when AgentHarness::RateLimitError
+        error.error_category.to_s == "quota_exceeded" ? "quota_exhausted" : "rate_limited"
       else "verification_error"
       end
     end

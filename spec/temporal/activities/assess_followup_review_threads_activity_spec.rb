@@ -98,6 +98,25 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
   end
 
   # @spec FOCUSED-RUN-015
+  it "records an auth mismatch as a configuration error without retrying" do
+    allow(Llm::Request).to receive(:call).and_raise(AgentHarness::AuthMismatchError, "secret mismatch")
+
+    expect(described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(false)
+    expect(Llm::Request).to have_received(:call).once
+    expect(agent_run.reload.external_metadata.fetch("review_thread_assessment")).to include("reason" => "configuration_error")
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "records quota exhaustion separately from a retryable rate limit" do
+    error = AgentHarness::RateLimitError.new("secret quota", error_category: :quota_exceeded)
+    allow(Llm::Request).to receive(:call).and_raise(error)
+
+    expect(described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(false)
+    expect(Llm::Request).to have_received(:call).once
+    expect(agent_run.reload.external_metadata.fetch("review_thread_assessment")).to include("reason" => "quota_exhausted")
+  end
+
+  # @spec FOCUSED-RUN-015
   it "does not retry a response explicitly marked nonretryable" do
     allow(response).to receive_messages(success?: false, exit_code: 1, metadata: { retryable: false })
 
