@@ -51,7 +51,15 @@ RSpec.describe AstGrepInstaller, :no_db do # @spec TEST-SUITE-024
     _output, _error, status = run_installer("CURL_MODE" => "failed")
 
     expect(status.exitstatus).to eq(22)
+    expect(curl_arguments).not_to include(a_string_starting_with("Authorization: Bearer "))
     expect(directory.join("installed/ast-grep")).not_to exist
+  end
+
+  it "authenticates a release download with the scoped CI token when available" do
+    _output, _error, status = run_installer("CURL_MODE" => "failed", "GH_TOKEN" => "test-token")
+
+    expect(status.exitstatus).to eq(22)
+    expect(curl_arguments).to include("--header", "Authorization: Bearer test-token")
   end
 
   it "rejects a corrupt archive with the real pinned checksum verifier" do

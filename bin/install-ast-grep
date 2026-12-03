@@ -41,7 +41,11 @@ TMPDIR="$(mktemp -d)"
 trap 'rm -rf "${TMPDIR}"' EXIT
 
 echo "Installing ast-grep ${AST_GREP_VERSION} from ${URL}..."
-curl -fsSL --retry 2 --retry-delay 2 --retry-connrefused --retry-all-errors \
+curl_args=(--fail --silent --show-error --location --retry 2 --retry-delay 2 --retry-connrefused --retry-all-errors)
+if [ -n "${GH_TOKEN:-}" ]; then
+  curl_args+=(--header "Authorization: Bearer ${GH_TOKEN}")
+fi
+curl "${curl_args[@]}" \
   --connect-timeout "${AST_GREP_DOWNLOAD_CONNECT_TIMEOUT:-15}" \
   --max-time "${AST_GREP_DOWNLOAD_MAX_TIME:-300}" \
   -o "${TMPDIR}/${ZIPFILE}" "${URL}"

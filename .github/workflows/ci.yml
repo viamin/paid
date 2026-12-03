@@ -573,6 +573,8 @@ jobs:
 
       - name: Install ast-grep
         # @spec TEST-SUITE-024
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -989,6 +991,8 @@ jobs:
 
       - name: Install ast-grep
         # @spec TEST-SUITE-024
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"

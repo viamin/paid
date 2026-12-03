@@ -101,7 +101,8 @@ intentionally skipped for an untrusted pull request. Tool authors update the rev
 add, remove, rename, or change the write classification of an MCP tool.
 
 The same shard paths install the pinned ast-grep binary before running specs.
-Each release-asset transfer has explicit connection and total-transfer bounds.
+Each release-asset transfer authenticates with the job's scoped GitHub token and
+has explicit connection and total-transfer bounds.
 The existing finite, process-group supervisor retries the complete install and
 reaps a timed-out curl descendant before the next fresh connection. The
 downloaded archive remains checksum-verified before installation; exhausted

@@ -348,6 +348,7 @@ RSpec.describe CiWorkflowFile, :no_db do
       expect(run).to include('echo "$HOME/.local/bin" >> "$GITHUB_PATH"')
       expect(run).to include("DEPENDENCY_SETUP_TIMEOUT=90s")
       expect(run).to include("DEPENDENCY_SETUP_BACKOFF_SECONDS=10")
+      expect(install_step.fetch("env")).to include("GH_TOKEN" => "${{ github.token }}")
       expect(run).to include("bin/retry-with-process-group bash -c")
       expect(run).to include('INSTALL_DIR="$HOME/.local/bin" bin/install-ast-grep')
     end
