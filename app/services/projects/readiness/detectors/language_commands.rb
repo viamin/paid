@@ -39,6 +39,10 @@ module Projects
           test_directory_candidates.any? { |dir| Dir.exist?(File.join(repo_path, dir)) }
         end
 
+        def test_evidence_available?
+          ecosystem.present? && test_directory_candidates.present?
+        end
+
         def test_command_configured?
           Prompts::LanguageCommands.test_commands_for(project) != [ Prompts::LanguageCommands::NO_TEST_COMMAND ]
         end

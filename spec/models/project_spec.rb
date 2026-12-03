@@ -3870,6 +3870,13 @@ RSpec.describe Project do
         .to have_enqueued_job(EvaluateProjectReadinessJob).with(project.id)
     end
 
+    it "queues a readiness evaluation when the repository profile changes" do # @spec PROJECT-READINESS-014
+      project = create(:project, tdd_mode: "strict", repo_profile: {})
+
+      expect { project.update!(repo_profile: { "languages" => [ "elixir" ] }) }
+        .to have_enqueued_job(EvaluateProjectReadinessJob).with(project.id)
+    end
+
     # @spec PROJECT-READINESS-006
     it "queues an initial readiness evaluation when created with TDD enabled" do
       expect {

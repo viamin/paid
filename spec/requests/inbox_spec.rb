@@ -869,6 +869,24 @@ RSpec.describe "Inbox" do
     expect(response.body).not_to include("TDD mode is enabled")
   end
 
+  it "directs unknown repository-profile coverage to project settings instead of bootstrap" do # @spec PROJECT-READINESS-014
+    project.update!(tdd_mode: "strict", readiness_gaps: [
+      {
+        "kind" => "repository_profile_unavailable",
+        "description" => "Repository profile detection is unavailable.",
+        "evidence" => { "detection" => "unavailable", "action" => "refresh_repository_profile" }
+      }
+    ])
+
+    get inbox_entry_path(
+      entry_id(Inbox::Queue::PROJECT_SETUP_PENDING_KIND, project),
+      kind: Inbox::Queue::PROJECT_SETUP_PENDING_KIND
+    )
+
+    expect(response.body).to include("Verify repository access in project settings")
+    expect(response.body).not_to include("Start bootstrap run")
+  end
+
   # @spec PROJECT-READINESS-005 @spec PROJECT-READINESS-011
   it "describes a verification gap correctly when TDD is also enabled" do
     project.update!(tdd_mode: "strict", screenshot_settings: { "verification_enabled" => true }, readiness_gaps: [

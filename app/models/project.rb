@@ -529,7 +529,7 @@ class Project < ApplicationRecord
   end
 
   def readiness_settings_changed?
-    saved_change_to_tdd_mode? || saved_change_to_screenshot_settings?
+    saved_change_to_tdd_mode? || saved_change_to_screenshot_settings? || saved_change_to_repo_profile?
   end
 
   # @spec PROJECT-READINESS-006
