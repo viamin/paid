@@ -128,6 +128,118 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       ReassessAutomaticConflictScopeJob.queue_adapter = original
     end
 
+    def failed_delivery(error: "ActiveJob::UnknownJobClassError: missing recovery class")
+      schedule
+      request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+      GoodJob::Job.find(request.fetch("job_id")).tap do |job|
+        job.update!(performed_at: Time.current, finished_at: Time.current, error:, executions_count: 1)
+      end
+    end
+
+    it "redelivers a class-loading failure once without replenishing its allowance" do
+      project.update!(max_pr_followup_runs: 1)
+      delivery = failed_delivery
+      2.times { schedule }
+      replacement = GoodJob::Job.find(run.reload.external_metadata.fetch("automatic_scope_recovery").fetch("job_id"))
+      expect(replacement.finished_at).to be_nil
+      expect(delivery.reload).to have_attributes(executions_count: 1, error: "ActiveJob::UnknownJobClassError: missing recovery class")
+      expect(delivery.finished_at).to be_present
+      expect(issue.reload.pr_followup_count).to eq(1)
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "job_id" => replacement.active_job_id, "status" => "queued", "delivery_recovery" => a_hash_including(
+          "job_id" => delivery.active_job_id,
+          "error_class" => "ActiveJob::UnknownJobClassError", "base_sha" => "base-sha"))
+
+      replacement.update!(finished_at: Time.current, error: "ActiveJob::UnknownJobClassError: still missing")
+      expect { schedule }.not_to change(GoodJob::Job, :count)
+      expect(replacement.reload.finished_at).to be_present
+    end
+
+    it "binds an unstarted delivery to the current base while preserving its failed range" do
+      delivery = failed_delivery
+      described_class.call(project:, issue:, head_sha: "result-sha", base_sha: "new-base")
+      request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+      expect(request).to include("base_sha" => "new-base")
+      expect(request.fetch("job_id")).not_to eq(delivery.active_job_id)
+      expect(request.fetch("delivery_recovery")).to include("job_id" => delivery.active_job_id, "base_sha" => "base-sha")
+      expect(run.external_metadata.fetch("conflict_repair_scope_assessment")).to include("integration_base_sha" => "base-sha")
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
+
+    it "executes the original reserved assessment at most once after redelivery" do
+      delivery = failed_delivery
+      schedule
+      result = ConflictRepairs::ReassessScope::Result.new(:refused, nil, "test refusal")
+      expect(ConflictRepairs::AutomaticScopeReassessment).to receive(:call).once.and_return(result)
+      replacement = GoodJob::Job.find(run.reload.external_metadata.fetch("automatic_scope_recovery").fetch("job_id"))
+      delivery.reload.active_job.perform_now
+      2.times { replacement.reload.active_job.perform_now }
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")["status"]).to eq("refused")
+    end
+
+    it "does not redeliver a started request" do
+      delivery = failed_delivery
+      run.update!(external_metadata: run.external_metadata.deep_merge("automatic_scope_recovery" => { "status" => "running" }))
+      expect { schedule }.not_to change(GoodJob::Job, :count)
+      expect(delivery.reload.finished_at).to be_present
+    end
+
+    it "does not redeliver another failure class" do
+      delivery = failed_delivery(error: "RuntimeError: assessment failed")
+      expect { schedule }.not_to change(GoodJob::Job, :count)
+      expect(delivery.reload.finished_at).to be_present
+    end
+
+    it "does not redeliver a paused project" do
+      delivery = failed_delivery
+      project.update!(paused: true)
+      expect { schedule }.not_to change(GoodJob::Job, :count)
+      expect(delivery.reload.finished_at).to be_present
+    end
+
+    %w[approved rejected].each do |status|
+      it "does not redeliver after a #{status} scope decision" do
+        delivery = failed_delivery
+        ConflictRepairScopeEvidence.create!(agent_run: run, account: project.account, project:, issue:, requested_by: requester,
+          pre_run_sha: "pre-sha", integration_base_sha: "base-sha", result_sha: "result-sha", provider_head_sha: "result-sha",
+          status:, explanation: "existing decision", base_imported_paths: [], repair_authored_paths: [])
+        expect { schedule }.not_to change(GoodJob::Job, :count)
+        expect(delivery.reload.finished_at).to be_present
+      end
+    end
+
+    it "rechecks the stored requester before redelivery" do
+      delivery = failed_delivery
+      requester.membership_for(project.account).update!(role: :viewer)
+      expect { schedule }.not_to change(GoodJob::Job, :count)
+      expect(delivery.reload.finished_at).to be_present
+    end
+
+    it "does not redeliver after the cost budget is exhausted" do
+      delivery = failed_delivery
+      allow(CostBudgets::Check).to receive(:call).and_return(allowed: false)
+      expect { schedule }.not_to change(GoodJob::Job, :count)
+      expect(delivery.reload.finished_at).to be_present
+    end
+
+    it "does not reuse a delivery belonging to another producer" do
+      delivery = failed_delivery
+      delivery.update!(serialized_params: delivery.serialized_params.merge("arguments" => [ run.id + 1 ]))
+      expect { schedule }.not_to change(GoodJob::Job, :count)
+      expect(delivery.reload.finished_at).to be_present
+    end
+
+    it "rolls back delivery recovery when GoodJob cannot enqueue" do
+      delivery = failed_delivery
+      replacement = ReassessAutomaticConflictScopeJob.new(run.id)
+      allow(ReassessAutomaticConflictScopeJob).to receive(:new).and_return(replacement)
+      allow(replacement).to receive(:enqueue).and_raise(ActiveJob::EnqueueError)
+      expect { schedule }.to raise_error(ActiveJob::EnqueueError)
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).not_to have_key("delivery_recovery")
+      expect(delivery.reload.finished_at).to be_present
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
+
     it "persists the reserved job identity in the same database transaction" do
       schedule
       request = run.reload.external_metadata.fetch("automatic_scope_recovery")

@@ -12,9 +12,11 @@ module ConflictRepairs
 
       issue.with_lock do
         run.with_lock do
-          actor = run.settings_user
-          return unless run.external_metadata[METADATA_KEY].nil? && allowed?(run, actor)
+          request = run.external_metadata[METADATA_KEY]
+          actor = request.is_a?(Hash) ? User.find_by(id: request["requested_by_id"]) : run.settings_user
+          return unless allowed?(run, actor)
           return unless unavailable?(run, head_sha, base_sha)
+          return recover_delivery(run, request, head_sha, base_sha) unless request.nil?
           return unless followup_available?(project, issue)
 
           job = ReassessAutomaticConflictScopeJob.new(run.id)
@@ -61,8 +63,27 @@ module ConflictRepairs
       evidence = ConflictRepairScopeEvidence.current_for(agent_run: run, head_sha:, integration_base_sha: base_sha)
       return evidence.status == "unavailable" if evidence
 
-      original.is_a?(Hash) && original["status"] == "unavailable" &&
-        original["head_sha"] == head_sha && original["integration_base_sha"] == base_sha
+      original.is_a?(Hash) && original["status"] == "unavailable" && original["head_sha"] == head_sha
+    end
+
+    def self.recover_delivery(run, request, head_sha, base_sha)
+      return unless request.is_a?(Hash) && request["status"] == "queued" && request["head_sha"] == head_sha
+      return if request["delivery_recovery"].present?
+
+      delivery = GoodJob::Job.find_by(id: request["job_id"], active_job_id: request["job_id"], job_class: "ReassessAutomaticConflictScopeJob")
+      return unless delivery
+
+      delivery.lock!
+      return unless delivery.finished_at && !delivery.running?
+      return unless delivery.error.to_s.start_with?("ActiveJob::UnknownJobClassError:") && delivery.serialized_params["arguments"] == [ run.id ]
+
+      job = ReassessAutomaticConflictScopeJob.new(run.id)
+      recovered = request.merge("job_id" => job.job_id, "base_sha" => base_sha, "delivery_recovery" => {
+        "job_id" => delivery.active_job_id, "error_class" => "ActiveJob::UnknownJobClassError", "failed_at" => delivery.finished_at.iso8601,
+        "head_sha" => request["head_sha"], "base_sha" => request["base_sha"], "recovered_at" => Time.current.iso8601
+      })
+      run.update!(external_metadata: run.external_metadata.merge(METADATA_KEY => recovered))
+      raise ActiveJob::EnqueueError, "Scope recovery redelivery aborted" unless job.enqueue
     end
 
     def self.followup_available?(project, issue)
