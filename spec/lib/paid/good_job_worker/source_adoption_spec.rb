@@ -4,6 +4,7 @@ require "rails_helper"
 require "json"
 require "tmpdir"
 require "timeout"
+require "open3"
 require "fileutils"
 require_relative "../../../../lib/paid/good_job_worker/source_adoption"
 require_relative "../../../fixtures/good_job_source_adoption"
@@ -114,6 +115,22 @@ RSpec.describe Paid::GoodJobWorker::SourceAdoption do
     expect(capsule).not_to have_received(:shutdown)
   end
 
+
+  it "loads the installed bundle before activating adoption helper dependencies in a fresh Ruby process" do
+    root = File.expand_path("../../../..", __dir__)
+    FileUtils.mkdir_p([ File.join(source, "bin"), File.join(source, "config"), File.join(source, "app") ])
+    File.write(File.join(source, "config/boot.rb"), "require #{File.join(root, 'config/boot').inspect}\n")
+    File.symlink(File.join(root, "app/services"), File.join(source, "app/services"))
+    helper = File.join(source, "lib/paid/good_job_worker/source_adoption.rb")
+    File.unlink(helper)
+    File.symlink(File.join(root, "lib/paid/good_job_worker/source_adoption.rb"), helper)
+    prefix = File.read(File.join(root, "bin/jobs")).split('require_relative "../config/environment"').first
+    File.write(File.join(source, "bin/jobs"), prefix + "\nrequire_relative '../config/boot'\nputs 'boot_ok'\n")
+    environment = described_class::BUNDLE_KEYS.to_h { |key| [ key, nil ] }
+    output, error, status = Open3.capture3(environment, RbConfig.ruby, "bin/jobs", chdir: source)
+    expect(status.success?).to be(true), error
+    expect(output).to include("boot_ok")
+  end
 
   context "with native GoodJob capsules" do
     let(:native) { GoodJobSourceAdoptionFixture.new(workspace:, receipt:) }

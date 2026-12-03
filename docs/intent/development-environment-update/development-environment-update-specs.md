@@ -225,3 +225,5 @@
   `bin/lib/dev_worker_generations.py`.
   *Tests:* `spec/lib/paid/good_job_worker/source_adoption_spec.rb`,
   `spec/support/dev_worker_generations_cases.py`.
+
+Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-016: [#6101](https://github.com/viamin/paid/issues/6101).
