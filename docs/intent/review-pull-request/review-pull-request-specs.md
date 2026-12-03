@@ -120,7 +120,10 @@ comments, findings, and actionable labels SHALL retain normal coding follow-up
 admission, phase counters, budgets, and active-run exclusion. Ready or retry
 signals alone SHALL NOT override the environment stop. If the
 diff is unavailable, it SHALL instead expose an actionable unavailable stop.
-External CI and source acceptance remain distinct evidence. For Paid review-bot
+External CI and source acceptance remain distinct evidence. Verified current-head
+prepared-image recovery under CONTAINER-RUNTIME-081 MAY request a normal review
+within existing budgets, without clean-review credit or repeated attempts against
+the same image and head. For Paid review-bot
 authors only, the complete canonical historical bounded-preparation-timeout
 paragraph SHALL identify the same terminal stop without requiring the newer
 marker; keyword matches or the same text from other authors SHALL NOT.

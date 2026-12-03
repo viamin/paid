@@ -133,6 +133,9 @@ agent's output to the rest of the review loop:
   blocking review signal is an environment limitation.
   An active review still excludes overlapping repair work. A ready signal or
   retry request alone cannot override the unavailable environment.
+  Under CONTAINER-RUNTIME-081, a verified compatible prepared image that this
+  PR/head has not attempted can request a fresh review within existing budgets.
+  Failed probes and unchanged capability retain the environment stop.
 - **`event: COMMENT` only.** The reviewer must use `"event": "COMMENT"`
   and never `"event": "REQUEST_CHANGES"` or `"event": "APPROVE"`.
   Change requests are expressed through inline comments in the

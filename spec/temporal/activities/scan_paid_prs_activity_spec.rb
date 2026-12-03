@@ -4004,6 +4004,92 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "when a compatible prepared review environment becomes available", :environment_recovery do
+      let(:review_head) { "c" * 40 }
+      let(:review_inputs) { { "Gemfile" => Digest::SHA256.hexdigest("gemfile"), "Gemfile.lock" => Digest::SHA256.hexdigest("lockfile") } }
+      let(:review_manifest) do
+        { "version" => 1, "project_id" => project.id, "repository" => project.full_name,
+          "inputs" => review_inputs, "base_image" => "sha256:#{'b' * 64}", "ruby_version" => RUBY_VERSION,
+          "ruby_abi" => RbConfig::CONFIG.fetch("ruby_version"), "platform" => "aarch64-linux",
+          "architecture" => "arm64", "recipe" => ReviewDependencyImages::Build.recipe_digest }
+      end
+      let(:review_image) do
+        create(:agent_image, account: project.account, architecture: "arm64", provenance: { "review_dependencies" => review_manifest })
+      end
+
+      before do
+        project.update!(owner: "viamin", repo: "paid")
+        enable_paid_agent_review!
+        FeatureFlags.enable!(:automatic_prepared_review_dependencies, project: project)
+        create(:issue, :pull_request, project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ], pr_review_phase: "ready")
+        create(:review_dependency_build, project: project, manifest: review_manifest,
+          dependency_key: ReviewDependencyImages::Manifest.new(review_manifest).key, status: "succeeded", agent_image: review_image,
+          receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'d' * 64}" })
+        allow(Docker::Image).to receive(:get).with(Containers::ImageResolver::BASE_IMAGE).and_return(
+          instance_double(Docker::Image, id: review_manifest.fetch("base_image"), info: { "Architecture" => "arm64" }))
+        allow(Docker::Image).to receive(:get).with(review_image.digest_reference).and_return(
+          instance_double(Docker::Image, id: "sha256:#{'d' * 64}", info: { "Architecture" => "arm64" }))
+        allow(github_client).to receive(:pull_request_ref_oids).with(project.full_name, 42).and_return(head: review_head)
+        allow(github_client).to receive(:file_content).with(project.full_name, path: "Gemfile", ref: review_head).and_return("gemfile")
+        allow(github_client).to receive(:file_content).with(project.full_name, path: "Gemfile.lock", ref: review_head).and_return("lockfile")
+        allow(github_client).to receive(:file_content).with(project.full_name, path: "bin/install-temporal-build-tools", ref: review_head).and_raise(GithubClient::NotFoundError)
+        allow(github_client).to receive(:contents).with(project.full_name, path: "vendor", ref: review_head).and_return([])
+        stub_github_for_pr(head_sha: review_head, reviews: [
+          { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+            body: "<!-- paid-review-environment-unavailable -->", submitted_at: 1.hour.ago }
+        ])
+      end
+
+      def recovery_types
+        result = activity.execute(project_id: project.id)
+        automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "requests a new review without clean-review credit or a coding run" do
+        expect(recovery_types).to include("paid_agent_review_pending")
+        expect(recovery_types).not_to include("review_environment_unavailable", "owner_approved", "ready_for_owner", "review_bot_comments")
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "recovers a typed environment stop without requiring posted review prose" do
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "unavailable", "head_sha" => review_head
+          } })
+        expect(recovery_types).to include("paid_agent_review_pending")
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "keeps an attempted image stopped at the same head" do
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "unavailable", "head_sha" => review_head, "agent_image_id" => review_image.id
+          } })
+        expect(recovery_types).to eq([ "review_environment_unavailable" ])
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "does not resume an escalated PR through environment recovery" do
+        project.issues.find_by!(github_number: 42).update!(pr_review_phase: "escalated")
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "unavailable", "head_sha" => review_head
+          } })
+        expect(recovery_types).to eq([ "review_environment_unavailable" ])
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "does not renew exhausted review budgets" do
+        enable_paid_agent_review!(project, max_review_rounds: 1)
+        create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42)
+        expect(recovery_types).to include("review_environment_unavailable")
+        expect(recovery_types).not_to include("paid_agent_review_pending")
+      end
+    end
+
     context "with a recorded prepared-review environment failure", :recorded_environment do
       let(:failed_head) { "abc123" }
 
