@@ -218,8 +218,7 @@ RSpec.describe Paid::WorkerReadiness do
     it "does not raise when the file cannot be written" do
       env = { "WORKER_READINESS_FILE" => file_path }
       allow(File).to receive(:rename).and_call_original
-      allow(File).to receive(:rename).with(/#{Regexp.escape(file_path)}\.#{Process.pid}\.tmp/, file_path)
-        .and_raise(Errno::EACCES, file_path)
+      allow(File).to receive(:rename).and_raise(Errno::EACCES, file_path)
 
       expect { described_class.mark_ready!(env) }
         .to output(/Failed to write worker readiness file: Errno::EACCES/).to_stderr
