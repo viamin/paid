@@ -30,6 +30,16 @@ if [ ! -f "${INNER_SCRIPT}" ]; then
     exit 1
 fi
 
+# Docker applies tmpfs ownership before resolving --user by name. Resolve the
+# image-owned numeric identity so the mounts stay writable if the base image's
+# pre-existing users shift the agent UID/GID.
+AGENT_UID=$(docker run --rm --entrypoint id "${FULL_IMAGE}" -u agent)
+AGENT_GID=$(docker run --rm --entrypoint id "${FULL_IMAGE}" -g agent)
+if [[ ! "${AGENT_UID}" =~ ^[0-9]+$ || ! "${AGENT_GID}" =~ ^[0-9]+$ ]]; then
+    echo "Error: image returned an invalid agent UID/GID" >&2
+    exit 1
+fi
+
 # Run the smoke suite under the production isolation contract. The inner script
 # is mounted read-only so it can be linted independently by shellcheck.
 # @spec CONTAINER-RUNTIME-062
@@ -41,21 +51,23 @@ docker run --rm \
     --user agent \
     --env CLAUDE_CONFIG_DIR=/home/agent/.claude \
     --tmpfs /tmp:exec,size=1g,mode=1777 \
-    --tmpfs /workspace:size=1g,mode=0755,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.cache:exec,size=512m,mode=0755,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.claude:size=256m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.codex:size=256m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.gemini:size=64m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.cursor-agent:size=64m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.kilocode:size=64m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.config/kilocode:size=64m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.local/share/kilo:size=256m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.config/opencode:size=64m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.local/share/opencode:size=256m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.omp:size=256m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.config/omp:size=64m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.local/share/omp:size=256m,mode=0700,uid=1000,gid=1000 \
-    --tmpfs /home/agent/.copilot:size=64m,mode=0700,uid=1000,gid=1000 \
+    --tmpfs "/workspace:size=1g,mode=0755,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.cache:exec,size=512m,mode=0755,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.claude:size=256m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.codex:size=256m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.gemini:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.cursor-agent:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.kilocode:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.config/kilocode:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.local/share/kilo:size=256m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.local/state/kilo:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.config/opencode:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.local/share/opencode:size=256m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.omp:size=256m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.config/omp:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.local/share/omp:size=256m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.pi:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
+    --tmpfs "/home/agent/.copilot:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
     -v "${INNER_SCRIPT}:/tmp/test.sh:ro" \
     "${FULL_IMAGE}" bash /tmp/test.sh
 
