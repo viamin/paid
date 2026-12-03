@@ -585,10 +585,13 @@ end
                 return 2
             state['phase'] = 'adopted'
             self.save(state)
+        if state.get('local_snapshot'):
+            state['phase'] = 'active'
+            self.save(state)
+            return 0 if self.adopt_jobs(state) else 2
         if not self.adopt_jobs(state):
             return 2
-        if not state.get('local_snapshot'):
-            self.update_primary(state)
+        self.update_primary(state)
         state['phase'] = 'active'
         self.save(state)
         return 0
