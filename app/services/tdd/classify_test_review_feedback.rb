@@ -116,8 +116,12 @@ module Tdd
         thread.merge("comments" => comments) if comments.present?
       end
       classified = { "reviews" => filtered_reviews, "threads" => filtered_threads }
-      classified["fingerprint"] = Digest::SHA256.hexdigest(classified.to_json)
+      classified["fingerprint"] = Digest::SHA256.hexdigest(fingerprint_payload(classified).to_json)
       classified
+    end
+
+    def fingerprint_payload(payload)
+      payload.merge("reviews" => payload.fetch("reviews").map { |review| review.except("submitted_at") })
     end
   end
 end

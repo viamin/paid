@@ -14,6 +14,7 @@ RSpec.describe Tdd::ClassifyTestReviewFeedback do
   end
 
   it "retains only contract-defect feedback with its source identity" do # @spec TDD-PR-008
+    feedback.fetch("reviews").first["submitted_at"] = "2026-12-03T01:00:00Z"
     response = instance_double(AgentHarness::Response, success?: true, output: JSON.generate(
       outcome: "mixed", defects: [ { source_key: "review:7", body: "Fix the assertion." } ]
     ))
@@ -26,6 +27,9 @@ RSpec.describe Tdd::ClassifyTestReviewFeedback do
       "review_id" => 7, "author" => "paid-code-reviewer[bot]", "body" => "Fix the assertion."
     )
     expect(result.feedback.fetch("threads")).to be_empty
+    fingerprint_payload = result.feedback.slice("reviews", "threads")
+    fingerprint_payload["reviews"] = fingerprint_payload.fetch("reviews").map { |review| review.except("submitted_at") }
+    expect(result.feedback.fetch("fingerprint")).to eq(Digest::SHA256.hexdigest(fingerprint_payload.to_json))
   end
 
   it "rejects a contradictory missing-implementation classification with defects" do # @spec TDD-PR-008

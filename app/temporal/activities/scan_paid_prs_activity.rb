@@ -659,7 +659,7 @@ module Activities
           type: "review_goal_retry",
           details: "Retrying failed review-goal run (attempt #{failed_count + 1}/#{max_retries})"
         }
-        retry_purpose = review_goal_retry_purpose(project, issue, progress_state:)
+        retry_purpose = review_goal_retry_purpose(project, issue, progress_state:) if tdd_test_review_pr?(issue)
         retry_trigger[:tdd_review_purpose] = retry_purpose if retry_purpose.present?
       end
 
