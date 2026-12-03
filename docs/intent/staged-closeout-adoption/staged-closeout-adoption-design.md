@@ -25,7 +25,15 @@ adoption graph. Deleting a measurement first nullifies optional run links, retai
 A reviewed mapping is an append-only revision for one source issue and stable
 criterion string. It pins its stage, target shape, existing execution-path
 key, version and digest, optional environment class, freshness, retry policy,
-reviewer, and review time. Replacing or revoking a mapping retires the old
+reviewer, review time, and bounded evidence policy. A policy may make an
+immutable merged-revision technical claim version-bound: the source revision,
+reviewed criterion, recipe version and digest, environment identity, and
+retained receipt integrity must all still match, but elapsed wall time alone
+does not invalidate it. Live observations remain time-bound. A policy may also
+separately bound successful-observation renewals and failed-check attempts;
+failed renewals consume only the failed-check allowance. Existing mappings
+retain their original combined attempt allowance until explicitly replaced.
+Replacing or revoking a mapping retires the old
 revision; future admission must select only the latest approved, current
 revision. Review never creates a run. After an authoritative source-PR merge
 observation, closeout verification admission selects each current
@@ -153,6 +161,7 @@ enrollment change as skipped and applies every other profile target.
 | Registry references only | Prevents this feature from becoming a command or deployment executor. | Accepting arbitrary commands or targets would bypass existing authorization. |
 | Merge identity stored on the source PR and run | Lets a bounded sweep recover missed delivery without treating merge as deployment, while preserving exact evidence provenance. | Re-fetching GitHub for every sweep would make recovery depend on a live provider read and obscure the observed target. |
 | Explicit profile target for Fully Automatic | Enrollment flows through the reviewed planner/applier with the same per-level authorization and rollback as every other posture lever. | Deriving enrollment silently from merge/release settings would hide the adoption decision. |
+| Separate renewal and failure budgets | A successful observation awaiting report-only assessment is not a failed check, while both paths remain finite and reviewed. | Reusing one generation count would exhaust renewal after success or hide failed reruns. |
 
 ### Required-stage closure boundary
 

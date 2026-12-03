@@ -36,7 +36,7 @@ class CloseoutVerificationRetrySweepJob < ApplicationJob
       .where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true, status: %w[queued completed failed])
       .where(projects: { active: true }, issues: { github_state: "open" })
       .where("retry_mappings.status = 'approved' AND retry_mappings.invalidated_at IS NULL")
-      .where("agent_runs.status = 'queued' OR retry_mappings.retry_policy->>'max_attempts' IN ('2', '3')")
+      .where("agent_runs.status = 'queued' OR retry_mappings.retry_policy ? 'max_renewals' OR retry_mappings.retry_policy->>'max_attempts' IN ('2', '3')")
   end
 
   def reconcile(run)

@@ -110,7 +110,7 @@ module CloseoutVerifications
       native = technical["native"].to_h
       reasons = stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:)
       reasons << "superseded_result" if superseded
-      expires_at = row.completed_at + mapping.freshness_seconds if row.completed_at && mapping
+      expires_at = row.completed_at + mapping.freshness_seconds if row.completed_at && mapping && !RetryPolicy.version_bound?(mapping)
       if reasons.empty?
         if row.completed_at.nil?
           reasons << "verification_time_unavailable"

@@ -69,8 +69,10 @@ module Inbox
       end
       if states.any? { |state| state.reason == "cleanup_required" }
         "Resolve the incomplete environment cleanup before another verification attempt."
-      elsif states.any? { |state| state.reason == "retry_exhausted" }
+      elsif states.any? { |state| state.reason.in?(%w[retry_exhausted failure_retry_exhausted]) }
         "Inspect the verification history and review the mapping; its approved attempt allowance is exhausted."
+      elsif states.any? { |state| state.reason == "renewal_exhausted" }
+        "Inspect the expired evidence and review the mapping; its approved renewal allowance is exhausted."
       elsif states.any? { |state| state.reason == "retry_cancelled" }
         "Review the cancelled verification and its mapping before authorizing further work."
       elsif states.any? { |state| state.reason == "retry_backoff" }
