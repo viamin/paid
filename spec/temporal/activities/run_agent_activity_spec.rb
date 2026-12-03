@@ -348,20 +348,19 @@ RSpec.describe Activities::RunAgentActivity do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
       provider = Queue.new
       allow(mock_context).to receive(:heartbeat) { provider << :complete }
-      heartbeat_run = instance_double(AgentRun, id: 42)
 
       expect(
-        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01, agent_run: heartbeat_run) { provider.pop }
+        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01, agent_run: agent_run) { provider.pop }
       ).to eq(:complete)
 
       expect(logger).to have_received(:info).once.with(
         message: "agent_execution.heartbeat_submission_started",
-        agent_run_id: 42,
+        agent_run_id: agent_run.id,
         stage: "executing"
       )
       expect(logger).to have_received(:info).once.with(
         message: "agent_execution.heartbeat_submitted",
-        agent_run_id: 42,
+        agent_run_id: agent_run.id,
         stage: "executing"
       )
     end
