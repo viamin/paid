@@ -58,6 +58,15 @@ class GenerationCases(unittest.TestCase):
         self.assertFalse((source / 'tmp/local_secret.txt').exists())
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_empty_environment_secret_allows_credential_signing_configuration(self):
+        source = self.root / 'replacement/source'
+        with patch.object(self.manager, 'command', return_value='configured') as command:
+            self.manager.share_development_secret(source)
+        self.assertIn('ENV["SECRET_KEY_BASE"].presence || Rails.application.credentials.secret_key_base',
+                      command.call_args.args[0][-1])
+        self.assertFalse((source / 'tmp/local_secret.txt').exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
     def test_an_existing_snapshot_signing_file_is_preserved_and_rejected(self):
         primary = self.root / 'tmp/local_secret.txt'
         primary.parent.mkdir(parents=True, exist_ok=True)
