@@ -30,15 +30,27 @@ host refresh scheduling, and auth health. Malformed expiry remains unknown.
 
 Claude remains remote-safe through managed env/native-file materialization with
 server-side refresh semantics. Codex materializes a managed `auth.json`, uses a
-lease-through-run refresh/harvest lifecycle, and intentionally remains
+login-scoped refresh/materialization lease with concurrent command execution, and intentionally remains
 `remote_safe: false` until the broader hardening bar is met. Gemini and
 Copilot regenerate minimal native config files from managed credentials and are
 remote-safe for the shipped acceptance scope, while their provider-owned login
 flows and harvest behavior remain deferred follow-on work.
 
-Managed execution fails closed when its credential lease cannot be acquired.
-After execution starts, harvest is attempted before lease release even when
-execution raises. A failed execution can still produce a credential rotation.
+Codex acquires its credential lease only for login preparation: canonical refresh
+and native credential materialization. The lease is released before CLI preflight
+or command execution, allowing concurrent sessions sharing one credential.
+Canonical writeback uses a short row lock and rejects stale or revoked provenance.
+Standalone Codex request identities bind the selected credential and its captured
+generation. The endpoint signs a separate materialization receipt with that
+record's post-refresh generation and the execution nonce. The transport commits
+the receipt after writing the credential files. Harvest verifies that receipt
+for the captured record and execution, then retains the generation guard against
+later canonical updates. The receipt cannot authenticate a credential request.
+Post-command harvest runs even when execution raises and preserves that failure.
+Host-forwarded Codex likewise limits its file lease to credential setup and
+writeback. A source digest bound to the container lifecycle survives activity
+reconnection and prevents an older host-backed session overwriting a newer login.
+Other rotating runners retain their execution lease.
 
 Provisioning initializes the private Claude config tmpfs for the non-root agent.
 Native credential writes use private file permissions and must succeed before
@@ -144,9 +156,9 @@ Each rotating managed materialization persists non-secret, trusted provenance
 for the specific agent run and container lifecycle: runner key, source,
 canonical credential identity, and its generation timestamp. Harvest resolves
 that provenance first rather than re-selecting the account's current credential.
-Execution resolves its lease and writeback source from the same provenance, so
-a later account selection cannot move an older container onto another managed
-credential's lease or the host-forwarded synchronization path.
+Login preparation and writeback resolve their source from the same provenance,
+so a later account selection cannot move an older container onto another
+managed credential or the host-forwarded synchronization path.
 It writes only when the recorded managed credential remains unrevoked and at
 the same generation. Missing provenance, host-forwarded provenance, a
 replacement container, and changed generation are explicit skipped harvests;

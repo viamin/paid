@@ -31,6 +31,7 @@ class AccountActivityEvent < ApplicationRecord
     "project.settings_changed" => "project",
     "review_dependencies.registered" => "project",
     "review_dependencies.prepared" => "project",
+    "review_dependencies.artifact_recovered" => "project",
     "main_ci.transition" => "project",
     "issue.created" => "project",
     "issue.updated" => "project",
