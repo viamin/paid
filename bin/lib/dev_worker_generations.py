@@ -74,6 +74,10 @@ class Generations:
         return Handoff(state['handoff'], readiness_paths(state['old_readiness']),
                        readiness_paths(state['new_readiness']), compatible_workflows=True)
 
+    def discard_snapshot(self, snapshotter, generation):
+        snapshotter.discard(generation / 'source')
+        generation.rmdir()
+
     def run(self, mode='auto'):
         if self.state_path.exists() or self.state_path.is_symlink():
             state = read_json(self.state_path)
@@ -155,14 +159,17 @@ class Generations:
         self.check_database_headroom(old)
         generation = self.directory / uuid.uuid4().hex
         private_directory(generation)
-        snapshot = SourceSnapshot(self.root).capture(generation / 'source')
+        snapshotter = SourceSnapshot(self.root)
+        snapshot = snapshotter.capture(generation / 'source')
         changes = set()
         for value in old.values():
             changes.update(self.git('diff', '--name-only', '-z', value['revision'], snapshot['revision']).split('\0'))
         changes.discard('')
         if previous and not compatible_changes(changes):
+            self.discard_snapshot(snapshotter, generation)
             raise HandoffError('local snapshot changes require drained maintenance')
         if previous and not changes:
+            self.discard_snapshot(snapshotter, generation)
             return 0
         state = {'phase': 'starting' if previous else 'bootstrap_starting',
                  'target': snapshot['revision'], 'old_revision': old['agent']['revision'],
@@ -174,6 +181,7 @@ class Generations:
             # Workflow commands, dependencies and schemas must already match the operating cohort.
             restricted = ('app/temporal/workflows/', 'config/', 'db/', 'Gemfile', 'package.json', 'yarn.lock')
             if any(path.startswith(restricted) for path in changes):
+                self.discard_snapshot(snapshotter, generation)
                 raise HandoffError('initial snapshot requires an already-adopted workflow, schema and dependency baseline')
             state['bootstrap_originals'] = old
         else:
