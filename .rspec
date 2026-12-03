@@ -3,6 +3,6 @@
 --color
 --profile 5
 --pattern spec/services/runners/refresh_claude_credential_spec.rb
---tag typed_refresh_error_regression
 --format json
 --out tmp/test_prof/typed-refresh.json
+--seed 58870
