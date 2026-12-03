@@ -1207,6 +1207,34 @@ RSpec.describe GithubClient do
       expect(runs.last).to include(name: "truncated_results_sentinel", conclusion: "failure")
     end
 
+    # @spec AUTO-MERGE-016
+    it "excludes only an optional startup failure confirmed disabled by an uncached provider read" do
+      path = ".github/workflows/pr-screenshots-publish.yml"
+      stub_workflow_runs([
+        { id: 22, workflow_id: 2, name: "PR Screenshots Publish", path: path,
+          status: "completed", conclusion: "startup_failure", head_sha: sha }
+      ])
+      metadata = stub_request(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+        .with(headers: { "Cache-Control" => "no-cache" })
+        .to_return(status: 200, body: { id: 2, path: path, state: "disabled_manually" }.to_json,
+          headers: { "Content-Type" => "application/json" })
+
+      expect(client.workflow_runs_for_sha(repo, sha)).to eq([])
+      expect(metadata).to have_been_requested.once
+    end
+
+    # @spec AUTO-MERGE-016
+    it "does not turn unavailable workflow state into an empty successful inventory" do
+      stub_workflow_runs([
+        { id: 22, workflow_id: 2, name: "PR Screenshots Publish", path: ".github/workflows/pr-screenshots-publish.yml",
+          status: "completed", conclusion: "startup_failure", head_sha: sha }
+      ])
+      stub_request(:get, "#{api_base}/repos/#{repo}/actions/workflows/2").to_return(status: 403,
+        body: { message: "Resource not accessible" }.to_json, headers: { "Content-Type" => "application/json" })
+
+      expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::ApiError)
+    end
+
     context "when no workflow runs exist for the commit" do
       before { stub_workflow_runs([]) }
 

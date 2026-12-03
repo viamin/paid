@@ -25,6 +25,11 @@ class GithubClient
   DEFAULT_CHECK_RUNS_MAX_PAGES = 10
   PULL_REQUEST_REVIEWS_MAX_PAGES = 10
   WORKFLOW_RUNS_PER_PAGE = 100
+  OPTIONAL_SCREENSHOT_WORKFLOW_PATHS = %w[
+    .github/workflows/pr-screenshots.yml
+    .github/workflows/pr-screenshots-publish.yml
+  ].freeze
+  private_constant :OPTIONAL_SCREENSHOT_WORKFLOW_PATHS
   RETRY_MAX = 3
   RETRY_INTERVAL = 0.5
   RETRY_INTERVAL_RANDOMNESS = 0.5
@@ -886,7 +891,10 @@ class GithubClient
       latest_per_workflow = response.workflow_runs.group_by(&:workflow_id)
         .transform_values { |workflow| workflow.max_by { |run| run.id.to_i } }
 
-      runs = latest_per_workflow.values.map do |wr|
+      applicable = latest_per_workflow.values.reject do |run|
+        !truncated && disabled_optional_startup?(repo, sha, run)
+      end
+      runs = applicable.map do |wr|
         superseded = unless truncated || wr.head_sha != sha || !wr.workflow_id.is_a?(Integer) || !wr.id.is_a?(Integer)
           response.workflow_runs.filter_map do |older|
             older.id if older.workflow_id == wr.workflow_id && older.head_sha == sha && older.id.is_a?(Integer) && older.id.positive? && older.id < wr.id
@@ -2671,6 +2679,23 @@ class GithubClient
       error: e.message
     )
     false
+  end
+
+  # @spec AUTO-MERGE-016
+  def disabled_optional_startup?(repo, sha, run)
+    return false unless sha.is_a?(String) && !sha.empty? && run.head_sha == sha &&
+      run.id.is_a?(Integer) && run.id.positive? && run.workflow_id.is_a?(Integer) && run.workflow_id.positive? &&
+      run.status == "completed" && run.conclusion == "startup_failure" &&
+      OPTIONAL_SCREENSHOT_WORKFLOW_PATHS.include?(run[:path])
+
+    workflow = client.get("repos/#{repo}/actions/workflows/#{run.workflow_id}", headers: { "Cache-Control" => "no-cache" })
+    return false unless workflow.is_a?(Hash) || workflow.is_a?(Sawyer::Resource)
+    return false unless workflow[:id].is_a?(Integer) && workflow[:id] == run.workflow_id &&
+      workflow[:path] == run[:path] && workflow[:state] == "disabled_manually"
+
+    Rails.logger.info(message: "github_client.optional_workflow_disabled", repo: repo, sha: sha,
+      workflow_id: run.workflow_id, run_id: run.id, path: run[:path], conclusion: run.conclusion)
+    true
   end
 
   def build_client(token)
