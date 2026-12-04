@@ -22,10 +22,12 @@
 - [x] **CONTAINER-RUNTIME-059** — Agent containers SHALL receive read-only
   rootfs, dropped capabilities except `NET_RAW`, and no-new-privileges through
   Docker's `HostConfig`. Writable workspace and tmpfs paths SHALL remain usable
-  by the configured non-root agent. OMP home state at `/home/agent/.omp` SHALL
-  use a 256 MiB, mode-0700 tmpfs with agent ownership established through both
-  batched and fallback setup. Docker inspection SHALL report the effective
-  restrictions, and ordinary agent execs SHALL NOT gain setup privileges.
+  by the configured non-root agent. Claude global configuration and its atomic
+  replacement files SHALL use the private writable Claude directory through
+  `CLAUDE_CONFIG_DIR`. OMP home state at `/home/agent/.omp` SHALL use a 256 MiB,
+  mode-0700 tmpfs with agent ownership established through both batched and
+  fallback setup. Docker inspection SHALL report the effective restrictions,
+  and ordinary agent execs SHALL NOT gain setup privileges.
   *Tests:* `spec/services/containers/provision_spec.rb`,
   `spec/services/containers/provision_for_chat_spec.rb`,
   `spec/services/containers/mcp_provisioner_tool_install_arm_spec.rb`.
@@ -305,6 +307,10 @@
   reuse a still-running environment or clean up a dead/missing one before
   provisioning fresh. Recovery SHALL work for all states: running (reuse), dead
   (cleanup + reprovision), and missing (no error, clean state, reprovision).
+  After a successful compare-and-set clears persisted environment references,
+  the in-memory record SHALL acknowledge only those persisted field changes so
+  subsequent authentication-provenance locking succeeds. Unrelated unsaved
+  changes and a concurrently replaced environment SHALL remain intact.
   A data migration SHALL populate `runner_handle` from existing `container_id` +
   `container_host` so legacy rows are recoverable immediately. The
   `runner_handle` column SHALL also be addable to `container_pool_entries` and
@@ -1080,8 +1086,11 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
 - [x] **CONTAINER-RUNTIME-064** — When a project owner confirms dependency
   preparation for the Paid pilot, Paid SHALL admit at most one isolated build
   per project/dependency identity, record its finite limits and terminal receipt,
-  and retain failed/exhausted attempts without automatic renewal. Preparation
-  SHALL use the `low_priority` queue. A pre-execution capacity deferral or enqueue
+  and retain failed/exhausted attempts without automatic renewal. Scoped calls
+  SHALL apply each remaining Docker request budget to their read timeout
+  and monotonic request deadline without changing shared connection defaults.
+  A shorter inherited read timeout SHALL NOT cut off a valid image commit.
+  Preparation SHALL use the `low_priority` queue. A pre-execution capacity deferral or enqueue
   failure SHALL remain unspent and require a new confirmed request
   to requeue. Reconciliation SHALL preserve an unspent deferral's requeue
   eligibility and original failure reason. Queue expiry SHALL use the latest confirmed enqueue time, and
@@ -1107,7 +1116,13 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   terminate owned work and record cleanup; phase output SHALL be bounded before
   accumulation in the control plane, with partial diagnostics retained on transport
   failure. Unresolved cleanup SHALL retain capacity and block deletion until
-  reconciled. No incomplete image SHALL be selectable.
+  reconciled. A storage-monitor failure or its forced-delete cleanup failure
+  SHALL NOT escape terminal finalization: Paid SHALL persist the failed terminal
+  status and original execution receipt, retain the consumed attempt without
+  automatic retry or budget renewal, and retain sanitized primary-monitor and
+  secondary-cleanup errors separately. A concurrent delete or NotFound SHALL
+  be idempotent only when an independent lookup proves owned-container absence.
+  No incomplete image SHALL be selectable.
 - [x] **CONTAINER-RUNTIME-066** — When registering a prepared review image,
   Paid SHALL require a successful cleaned-up build and the exact published OCI
   artifact, retain its project/input/runtime/recipe identity in AgentImage
@@ -1171,7 +1186,19 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
   *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`.
 
-- [x] **CONTAINER-RUNTIME-076** — Exit-137 and timeout diagnostics SHALL capture
+- [x] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
+  image digest after a commit-response timeout, reconciliation MAY recognize the
+  artifact from that same consumed attempt only after verifying complete zero-exit
+  native phases, independent container absence, immutable image ownership,
+  admitted base/architecture, creation after the recorded failed response, and
+  creation within the original execution budget.
+  It SHALL retain the original failed status, terminal receipt and completion time
+  in the recovery record, record the actor, and never execute or renew the attempt.
+  Missing, mismatched, incomplete or late evidence SHALL leave the failure intact.
+  Publication, registration and review selection SHALL retain their separate gates.
+  *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-078** — Exit-137 and timeout diagnostics SHALL capture
   container identity, observation time, available lifecycle timestamps, state and
   memory limit before cleanup. Paid watchdog stop requests and their outcomes
   SHALL retain the container identity. Inspection failure SHALL be explicit;
@@ -1191,3 +1218,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Code:* `Containers::Provision`, `Activities::RunAgentActivity`.
   *Tests:* `spec/services/containers/provision_spec.rb`,
   `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-079** — When an owner explicitly confirms an image
+  already recorded by a failed build, reconciliation MAY recognize its completed
+  artifact only after verifying successful complete native phases and commit,
+  the original immutable digest, no monitoring failure, matching artifact
+  ownership/base/architecture/runtime, creation before the original completion
+  time and within its admitted budget, and independent container absence.
+  Recovery SHALL preserve the original failed receipt, status, completion time
+  and confirming actor without executing or renewing the attempt. Publication,
+  registration and review selection SHALL retain their separate gates.
+  *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.

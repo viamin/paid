@@ -103,3 +103,18 @@ still apply. Standalone text execution retains its existing framed launcher.
 GLM preflight results distinguish performed checks from skipped unsupported
 runtimes. Paid records only allowlisted stage/status/operation diagnostics;
 a skipped check does not establish successful provider connectivity.
+
+## GLM provider diagnostics
+
+OpenCode runtimes for z.ai pass their provider identity, catalog API endpoint
+and configured model through the public harness runtime. The diagnostic
+credential is pinned to the selected runtime key; unrelated ambient GLM keys
+cannot override it. The coding-plan
+provider uses `zai-coding-plan`; the standard API uses `zai`. The harness owns
+model-prefix normalization, requests and error classification. These diagnostic
+fields do not replace the CLI's built-in provider configuration or add proxy
+credentials. MiniMax retains its distinct Messages endpoint.
+
+Enabling API probes also preserves application cooldown behavior: normalized
+public rate-limit codes enter Paid's existing rate-limit path with their
+retry-after and subscription evidence, rather than becoming CLI failures.

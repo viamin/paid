@@ -20,6 +20,8 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
     ]
   end
 
+  let(:native_tool_workflow_paths) { workflow_paths + [ ".github/workflows/mutation.yml" ] }
+
   def workflow_config(path)
     Psych.safe_load_file(repository_root.join(path), aliases: true)
   end
@@ -252,6 +254,20 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
       .fetch("jobs").fetch("test-shards").fetch("services").fetch("postgres")
 
     expect(postgres.fetch("options")).to include("--shm-size=512m")
+  end
+
+  # @spec TEST-SUITE-023
+  it "bounds native-tool setup in every workflow that installs it" do
+    native_tool_workflow_paths.each do |path|
+      native_tool_steps = workflow_config(path).fetch("jobs").values.flat_map do |job|
+        Array(job["steps"]).select { |step| step["name"] == "Install Temporal native build tools" }
+      end
+
+      expect(native_tool_steps).not_to be_empty, "expected #{path} to install the native tools"
+      native_tool_steps.each do |step|
+        expect(step.fetch("run")).to eq("bin/retry-with-process-group bin/install-temporal-build-tools")
+      end
+    end
   end
 
   # @spec TEST-SUITE-026

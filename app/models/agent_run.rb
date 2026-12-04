@@ -3504,8 +3504,11 @@ class AgentRun < ApplicationRecord
   # environment's id out from under the run that is now using it.
   def clear_execution_environment_reference_if_unchanged!(expected_container_id, also_clear: {})
     updates = also_clear.merge(container_id: nil, container_host: nil)
-    self.class.where(id: id, container_id: expected_container_id).update_all(updates)
-    assign_attributes(updates) if container_id == expected_container_id
+    cleared = self.class.where(id: id, container_id: expected_container_id).update_all(updates)
+    if container_id == expected_container_id
+      assign_attributes(updates)
+      clear_attribute_changes(updates.keys) if cleared == 1
+    end
   end
 
   # Persists the id of an execution environment that provisioning created but
