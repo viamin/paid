@@ -629,7 +629,7 @@ module Activities
             )
             break if fallback_remaining.blank?
 
-            if container_unavailable_for_fallback?(agent_run)
+            if e.diagnostics[:container_stop_requested] == true || container_unavailable_for_fallback?(agent_run)
               break unless recover_container_for_fallback!(
                 agent_run: agent_run,
                 runner: runner,
@@ -1839,14 +1839,17 @@ module Activities
 
       pre_agent_sha = capture_head_sha(execution_environment, agent_run)
 
-      run_runner_preflight!(
-        agent_run: agent_run,
-        execution_environment: execution_environment,
-        command_context: command_context,
-        runner: runner,
-        execution_env: command_env,
-        provider_runtime: provider_runtime
-      )
+      # @spec RUNNER-FALLBACK-019
+      with_periodic_heartbeat("preflight", runner) do
+        run_runner_preflight!(
+          agent_run: agent_run,
+          execution_environment: execution_environment,
+          command_context: command_context,
+          runner: runner,
+          execution_env: command_env,
+          provider_runtime: provider_runtime
+        )
+      end
 
       agent_run.log!("system", "Starting #{runner} agent in container")
       agent_run.log!("system", "Prompt: #{prompt.truncate(500)}")
@@ -2060,10 +2063,13 @@ module Activities
       # this runner as "unavailable") and so the loop re-provisions a fresh
       # container for the next runner.
       if container_not_running_error?(e.message)
-        raise RunnerInfraExecutionError, "Container died during execution: #{e.message}"
+        raise RunnerInfraExecutionError.new(
+          "Container died during execution: #{e.message}",
+          diagnostics: e.diagnostics
+        )
       end
 
-      raise RunnerExecutionError, "Docker exec error: #{e.message}"
+      raise RunnerExecutionError.new("Docker exec error: #{e.message}", diagnostics: e.diagnostics)
     end
 
     # @spec RUNNER-FALLBACK-014, CONTAINER-RUNTIME-050
@@ -2111,7 +2117,7 @@ module Activities
           prompt: prompt
         )
       rescue Containers::Provision::TimeoutError => e
-        environment_available = smoke_attempt < 2 && smoke_retry_environment_available?(
+        environment_available = smoke_attempt < 2 && e.diagnostics[:container_stop_requested] != true && smoke_retry_environment_available?(
           agent_run,
           execution_environment,
           container_id: smoke_environment_id

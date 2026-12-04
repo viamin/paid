@@ -108,6 +108,17 @@ reaps a timed-out curl descendant before the next fresh connection. The
 downloaded archive remains checksum-verified before installation; exhausted
 retries fail the shard rather than skipping structural-search coverage.
 
+Every CI, system, screenshot, mutation, ephemeral, and profiling workflow that
+installs the Temporal native build tools uses that same finite process-group
+supervisor. A transient release download failure starts a fresh complete
+installer attempt, while the installer keeps its pinned Rust, rustup, and
+protoc versions, TLS defaults, checksums, and verification-before-execution or
+extraction. Exhaustion remains a failed setup step, returning the final
+installer attempt's nonzero status; it never represents a passing test or
+profiling run. The installer remains a prepared-image manifest input, so
+changing its bytes follows ordinary manifest invalidation rather than reusing
+an incompatible prepared image.
+
 ## Platform-dropped shard recovery
 
 GitHub Actions occasionally drops a matrix leg (or another job) entirely during
@@ -355,6 +366,11 @@ spec files. Normalized file arguments preserve spaces and pass through an argv
 array. No example or file cap may truncate a selection. Valid empty selections
 remain distinguishable from unavailable evidence. Shadow mode still runs the
 complete normal scope for either outcome.
+
+Failure comparisons attribute examples to the originating spec in their canonical
+RSpec IDs. Shared-example definition locations may point into support files and
+do not identify the selected spec. Missing, malformed or out-of-scope example
+identities leave missed-failure evidence unknown.
 
 ### Conservative input policy
 

@@ -38,6 +38,19 @@ RSpec.describe "Source-closure recovery" do
   end
 
   # @spec PARTIAL-CLOSEOUT-065
+  it "does not audit a request for a run that is no longer waiting" do
+    sign_in user
+    run.update!(status: "completed")
+
+    post retry_source_closure_project_agent_run_path(project, run)
+
+    expect(response).to redirect_to(project_agent_run_path(project, run))
+    expect(flash[:alert]).to include("not waiting")
+    expect(SourceClosureRecoveryJob).not_to have_been_enqueued
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
+  end
+
+  # @spec PARTIAL-CLOSEOUT-065
   it "reports a queued but unaudited request without a duplicate enqueue" do
     sign_in user
     allow(Audit::RecordEvent).to receive(:call).and_raise(ActiveRecord::RecordInvalid.new(AccountActivityEvent.new))

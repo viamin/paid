@@ -225,6 +225,26 @@ merged Claude usage-limit classification and MiniMax diagnostics; unrelated CLI
 pins remain unchanged. A healthy preflight result alone does not prove a provider
 request occurred: current GLM preflight may return a no-op result.
 
+## Smoke retry after watchdog timeout
+
+A watchdog timeout carries `container_stop_requested: true` once the watchdog
+has selected a stop reason. Smoke retry rejects that environment immediately;
+Docker can still report it running while its stop request is pending. Preserve
+the first timeout and diagnostics, then recover fresh infrastructure through
+the normal eligible-runner policy before executing a fallback.
+Physical container inspection remains unchanged, and retry/deadline budgets
+are not renewed.
+
+## Preflight heartbeats
+
+The complete runner preflight runs inside the existing periodic-heartbeat
+boundary, including harness provider checks, CLI smoke retries and state repair.
+The activity thread keeps the server lease alive while the worker thread
+preserves Rails execution and tenant context. Cancellation propagates through
+the same boundary. Preflight does not run main-output infinite-loop detection.
+Smoke deadlines, retry counts, overall execution budgets and workflow commands
+remain unchanged.
+
 ## Normalized preflight rate limits
 
 Public harness preflight diagnostics may report a normalized `rate_limited`

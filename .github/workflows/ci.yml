@@ -351,7 +351,7 @@ jobs:
           fi
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
@@ -526,7 +526,7 @@ jobs:
           mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
@@ -948,7 +948,7 @@ jobs:
           mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
@@ -1465,7 +1465,7 @@ jobs:
           fi
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
@@ -1630,7 +1630,7 @@ jobs:
           fi
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
@@ -1835,7 +1835,7 @@ jobs:
           fi
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
@@ -1986,7 +1986,7 @@ jobs:
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby

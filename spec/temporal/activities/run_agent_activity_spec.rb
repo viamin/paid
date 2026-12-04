@@ -2917,6 +2917,25 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#execute", :container_execution do
+    # @spec CONTAINER-RUNTIME-077
+    it "records launch sizes when Docker rejects runner startup" do
+      diagnostics = { argv_count: 3, argv_bytes: 150_440, max_argument_bytes: 150_000,
+                      exec_env_count: 2, exec_env_bytes: 80, max_exec_env_entry_bytes: 50 }
+      allow(git_ops).to receive(:head_sha).and_return("pre_agent_sha_abc123")
+      allow(container_service).to receive(:execute).and_raise(
+        Containers::Provision::ExecutionError.new(
+          "Docker exec error: argument list too long",
+          diagnostics: diagnostics
+        )
+      )
+
+      expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+      expect(agent_run.reload.runners_attempted).to contain_exactly(
+        include("success" => false, "error_type" => "error", "diagnostics" => diagnostics.stringify_keys)
+      )
+    end
+
     # @spec RUNNER-FALLBACK-017
     context "when a managed credential is busy" do
       let(:codex_runner) { create(:runner, user: user, runner_key: "codex") }
@@ -3127,6 +3146,56 @@ expect(container_service).to receive(:execute).with(
           .with(container_service: container_service, runner_key: anything)
 
         activity.execute(agent_run_id: agent_run.id)
+      end
+
+      context "when runner preflight waits", :preflight_heartbeat do
+        let(:preflight_context) { instance_double(Temporalio::Activity::Context) }
+
+        before do
+          allow(git_ops).to receive(:has_changes_since?).and_return(false)
+          allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(preflight_context)
+          allow(preflight_context).to receive(:heartbeat)
+          allow(activity).to receive(:with_periodic_heartbeat).and_wrap_original do |original, *details, **options, &block|
+            if details.first == "preflight"
+              original.call(*details, **options, interval: 0.01, &block)
+            else
+              block.call
+            end
+          end
+        end
+
+        # @spec RUNNER-FALLBACK-019
+        it "heartbeats before a blocked preflight finishes" do
+          heartbeats = Queue.new
+          received_heartbeat = false
+          allow(preflight_context).to receive(:heartbeat) do |*details|
+            heartbeats << details if details.first == "preflight"
+          end
+          allow(activity).to receive(:run_runner_preflight!) do
+            received_heartbeat = Timeout.timeout(1) { heartbeats.pop.first == "preflight" }
+          rescue Timeout::Error
+            received_heartbeat = false
+          end
+
+          expect(activity).not_to receive(:check_infinite_loop!)
+          result = activity.execute(agent_run_id: agent_run.id)
+
+          expect(result[:success]).to be(true)
+          expect(received_heartbeat).to be(true)
+          expect(preflight_context).to have_received(:heartbeat).with("preflight", anything).at_least(:once)
+        end
+
+        # @spec RUNNER-FALLBACK-019
+        it "propagates cancellation during preflight without executing the agent" do
+          allow(preflight_context).to receive(:heartbeat) do |*details|
+            raise Temporalio::Error::CanceledError, "cancelled preflight" if details.first == "preflight"
+          end
+          allow(activity).to receive(:run_runner_preflight!) { sleep 0.05 }
+          expect(container_service).not_to receive(:execute)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError, "cancelled preflight")
+        end
       end
 
       it "marks the run running before runner setup and preflight" do # @spec TEMPORAL-ORCHESTRATION-005
@@ -4395,6 +4464,23 @@ expect(container_service).to receive(:execute).with(
         }.to raise_error(described_class::RunnerExecutionError, /streaming event/)
       end
 
+      # @spec RUNNER-FALLBACK-014
+      it "does not retry a container with watchdog stop intent while Docker still reports running" do
+        timeout_error = Containers::Provision::TimeoutError.new(
+          "Command timed out after 60 seconds", diagnostics: { container_stop_requested: true })
+        allow(container_service).to receive(:execute).and_raise(timeout_error)
+
+        expect {
+          run_direct_outbound_preflight(activity: activity, agent_run: agent_run,
+            container_service: container_service, provider: create_opencode_provider_for(user), user: user)
+        }.to raise_error(described_class::PreflightTimeoutError, /after 1 attempt/) { |error|
+          expect(error.diagnostics).to include(container_stop_requested: true)
+        }
+
+        expect(container_service).to have_received(:execute).once
+        expect(container_service).not_to have_received(:container_running?)
+      end
+
       it "succeeds if the smoke execution passes on the retry after a first timeout" do
         opencode_provider = create_opencode_provider_for(user)
         timeout_error = Containers::Provision::TimeoutError.new("Command timed out after 60 seconds")
@@ -5346,6 +5432,27 @@ expect(container_service).to receive(:execute).with(
 
           container_service
         end
+      end
+
+      # @spec RUNNER-FALLBACK-014
+      it "reprovisions before fallback when a watchdog stop is pending but Docker reports running" do
+        calls = 0
+        allow(container_service).to receive(:execute) do
+          calls += 1
+          if calls == 1
+            raise Containers::Provision::TimeoutError.new("smoke timed out",
+              diagnostics: { container_stop_requested: true })
+          end
+          exec_success
+        end
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result).to include(success: true, final_runner: "cursor")
+        expect(agent_run.reload.container_id).to eq("reprovisioned-123")
+        expect(agent_run.runners_attempted.first).to include("error_type" => "preflight_timeout",
+          "diagnostics" => hash_including("container_stop_requested" => true))
+        expect(agent_run).to have_received(:provision_execution_environment).once
       end
 
       it "records the preflight timeout and recovers only for the fallback runner" do # @spec RUNNER-FALLBACK-014, CONTAINER-RUNTIME-050

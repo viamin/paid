@@ -70,6 +70,9 @@ than the presence of keys in a create request, establishes these settings.
 OMP home state (`~/.omp`) uses a bounded 256 MiB tmpfs, alongside its existing
 XDG config and data mounts. Batched and fallback setup establish agent ownership
 before CLI execution.
+Set `CLAUDE_CONFIG_DIR=/home/agent/.claude` so Claude's global configuration,
+including atomic replacement files, shares its private writable tmpfs. Keep the
+rest of the home directory and root filesystem read-only.
 
 Ownership initialization, credential-directory preparation, report-only sealing,
 and firewall installation are trusted control-plane setup operations. They use
@@ -168,6 +171,11 @@ run before it records cancellation. This keeps the terminal write compatible
 with cleanup's in-memory assignments and observes any concurrent persisted
 state; normal cancellation remains idempotent, and callers that already made a
 terminal lifecycle decision may request cleanup without another status update.
+
+Successful conditional cleanup marks only the persisted reference fields clean
+on the current instance, so host-auth reprovisioning can acquire its normal row
+lock. Unrelated pending changes remain dirty, and a concurrent replacement's
+persisted references remain untouched.
 
 ### Remote setup probes
 
@@ -1082,6 +1090,39 @@ terminate the owned build workload, retain its real terminal state, and verify
 owned-container cleanup; killing the client alone is insufficient. Failed or
 incomplete builds publish no selectable image. Retained images contain reusable
 dependencies and provenance, never review credentials or another run's state.
+
+The storage monitor is part of this terminal lifecycle: a monitor or its
+forced-delete cleanup cannot prevent final receipt and status persistence. A
+cleanup delete that races with another deletion is idempotent only after an
+independent container lookup proves absence. The receipt retains sanitized
+primary monitor and secondary cleanup failures separately; it preserves the
+original execution receipt and consumed attempt without retrying or renewing
+the build budget.
+
+Scoped Docker calls, including image commit, use their remaining budget for both
+the read timeout and monotonic request deadline. A shorter inherited read timeout
+must not interrupt an otherwise valid operation; shared connection defaults remain
+unchanged (CONTAINER-RUNTIME-064).
+
+A Docker commit can finish after its client loses the response. An owner may
+explicitly reconcile that immutable artifact using its digest. This requires all
+native phases to have completed successfully, fresh proof that the owned container
+is absent, matching build/owner labels, base image and architecture, and an image
+created after the recorded response failure but within the original attempt budget.
+Retain the original failed status, receipt and completion time in the recovery
+record and audit the confirming actor. Reconciliation creates no container and
+does not renew the consumed attempt. Only this verified completed artifact may
+become successful; ordinary failed or incomplete attempts remain failed.
+Publication, registration and per-review selection still require their normal
+independent confirmations (CONTAINER-RUNTIME-076).
+
+An image whose digest was already recorded before cleanup failed may also be
+explicitly reconciled. Require the original successful phases and commit result,
+the same recorded immutable digest, no monitoring failure, matching image
+provenance, creation before the original terminal time and within its budget,
+and fresh independent container absence. Preserve the failed receipt and actor
+in the recovery record; no compilation or attempt renewal occurs
+(CONTAINER-RUNTIME-079).
 
 The first implementation supports only the measured local Docker backend at a
 configured infrastructure rate of zero. Billed backends refuse preparation until

@@ -356,6 +356,14 @@ class GithubClient
     handle_errors { client.get("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}") }
   end
 
+  # @spec MAIN-CI-003 MAIN-CI-006
+  def rerun_workflow_run(repo, run_id)
+    handle_errors do
+      client.post("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}/rerun")
+      true
+    end
+  end
+
   # Re-runs only the failed jobs in a GitHub Actions workflow run.
   #
   # @param repo [String] Repository in "owner/name" format
