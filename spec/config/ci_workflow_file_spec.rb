@@ -470,6 +470,7 @@ RSpec.describe CiWorkflowFile, :no_db do
     expect(fuzz_command).to include(
       "for attempt in 1 2 3", "Schemathesis contract fuzzing failed",
       "schemathesis==4.6.0", "--constraint .github/schemathesis-constraints.txt",
+      "--retries 5", "--timeout 60",
       "--include-path /inbox/entries/{entry_id}",
       "--include-path /inbox/entries/{entry_id}/chat",
       "--phases examples,fuzzing", "--mode positive",

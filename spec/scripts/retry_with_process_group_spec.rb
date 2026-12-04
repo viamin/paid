@@ -133,6 +133,35 @@ RSpec.describe RetryWithProcessGroup, :no_db do
   end
 
   # @spec TEST-SUITE-023
+  it "creates a missing configured temporary directory before supervising setup" do
+    Dir.mktmpdir("retry-missing-tempdir") do |directory|
+      environment = fast_supervision.merge("TMPDIR" => File.join(directory, "build"), "DEPENDENCY_SETUP_TIMEOUT" => "3s")
+      stdout, stderr, status = Open3.capture3(
+        environment, script_path, "bash", "-c", 'mkdir -p "$TMPDIR"; printf setup-ready'
+      )
+
+      expect(status).to be_success, stderr
+      expect(stdout).to eq("setup-ready")
+      expect(stderr).not_to include("mktemp:")
+    end
+  end
+
+  # @spec TEST-SUITE-023
+  it "does not start setup when temporary metadata allocation fails" do
+    Dir.mktmpdir("retry-unavailable-metadata") do |directory|
+      mktemp_path = File.join(directory, "mktemp")
+      File.write(mktemp_path, "#!/bin/sh\nexit 71\n")
+      FileUtils.chmod("u+x", mktemp_path)
+      marker = File.join(directory, "command-started")
+      environment = fast_supervision.merge("PATH" => "#{directory}:#{ENV.fetch("PATH")}", "RETRY_COMMAND_MARKER" => marker)
+      _stdout, _stderr, status = Open3.capture3(environment, script_path, "bash", "-c", 'printf started > "$RETRY_COMMAND_MARKER"')
+
+      expect(status).not_to be_success
+      expect(File.exist?(marker)).to be(false)
+    end
+  end
+
+  # @spec TEST-SUITE-023
   it "returns the successful command status without leaving its child running" do
     child_pid_file = Rails.root.join("tmp/retry-with-process-group-child.pid")
     FileUtils.rm_f(child_pid_file)
@@ -168,7 +197,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
         fast_supervision.merge(environment, "DEPENDENCY_SETUP_MAX_ATTEMPTS" => "3"), script_path, installer_path
       )
 
-      expect(status.exitstatus).to eq(1)
+      expect(status.exitstatus).to eq(22)
       expect(File.readlines(attempts_path, chomp: true)).to eq(%w[1 2 3])
       expect(File.exist?(ready_path)).to be(false)
     end
@@ -285,7 +314,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
       fast_supervision, script_path, "bash", "-c", "echo $$ > '#{child_pid_file}'; exec sleep 60"
     )
 
-    expect(status.exitstatus).to eq(1)
+    expect(status.exitstatus).to eq(124)
     child_pid = Integer(child_pid_file.read)
     expect { Process.kill(0, child_pid) }.to raise_error(Errno::ESRCH)
   ensure
@@ -297,7 +326,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
     fixture = RetryExhaustionFixture.new
     status = fixture.run(script_path, fast_supervision.merge("DEPENDENCY_SETUP_TERMINATION_GRACE" => "0.5s"))
 
-    expect(status.exitstatus).to eq(1)
+    expect(status.exitstatus).to eq(124)
     expect(fixture.attempts).to eq(%w[1 2 3])
     expect(fixture.events).to match([
       /attempt:1:leader:\d+/,
@@ -393,7 +422,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
       "trap '' TERM; echo $$ > '#{child_pid_file}'; exec tail -f /dev/null"
     )
 
-    expect(status.exitstatus).to eq(1)
+    expect(status.exitstatus).to eq(124)
     child_pid = Integer(child_pid_file.read)
     expect { Process.kill(0, child_pid) }.to raise_error(Errno::ESRCH)
   ensure
