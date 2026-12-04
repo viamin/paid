@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern .ephemeral-tests/persisted_dispatcher_6088_spec.rb
+--seed 6088
+--format json
+--out tmp/test_prof/persisted-dispatcher-6088.json
