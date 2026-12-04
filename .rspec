@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/temporal/activities/run_agent_activity_spec.rb
+--seed 6117
+--format json
+--out tmp/test_prof/review-post-run.json
