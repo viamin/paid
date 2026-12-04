@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/temporal/activities/scan_paid_prs_activity_spec.rb
+--seed 35341
+--format json
+--out tmp/test_prof/inline-review-5983.json
