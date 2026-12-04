@@ -1,6 +1,6 @@
 # EARS Specs: Quality Feedback Loops
 
-- [ ] **QUALITY-LOOPS-011** — After a review-goal agent returns, Paid SHALL
+- [x] **QUALITY-LOOPS-011** — After a review-goal agent returns, Paid SHALL
   retain change detection and normal review completion without running coding
   pre-commit requirements or automatically committing workspace changes.
   Reviewer-directed validation and review publication SHALL retain their
