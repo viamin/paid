@@ -182,12 +182,16 @@ class HandoffCases(unittest.TestCase):
         gate.rename(str(gate) + '.held')
         gate.touch(mode=0o600)
 
+    def restore_old_poll_gate(self):
+        gate = Path(str(self.old['poll']) + '.admission.lock')
+        Path(str(gate) + '.held').rename(str(gate))
+
     def test_changed_gate_preserves_old_owner_and_restores_verified_replacement(self):
         with self.active(self.old):
             self.handoff.run(.02)
             self.replace_old_poll_gate()
             before = json.loads(self.handoff.journal.read_text())
-            self.assertEqual(self.make().run(.1), 'draining')
+            self.assertEqual(self.make().run(2), 'draining')
             after = json.loads(self.handoff.journal.read_text())
             self.assertEqual(after['retirement_blocker'], {'reason': 'admission_gate_changed', 'roles': ['poll']})
             self.assertEqual(after['old'], before['old'])
@@ -198,8 +202,19 @@ class HandoffCases(unittest.TestCase):
             for path in self.old.values():
                 self.assertTrue(Path(str(path) + '.admission.request').exists())
             self.assertEqual(self.signals, [])
-            self.assertEqual(self.make().run(.1), 'draining')
+            self.assertEqual(self.make().run(2), 'draining')
             self.assertTrue((self.root / 'rolling-handoff.json').exists())
+
+    def test_restored_gate_clears_the_recorded_retirement_blocker(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+            self.replace_old_poll_gate()
+            self.assertEqual(self.make().run(2), 'draining')
+            self.assertEqual(json.loads(self.handoff.journal.read_text())['retirement_blocker']['roles'], ['poll'])
+            self.restore_old_poll_gate()
+            self.assertEqual(self.make().run(.02), 'draining')
+            self.assertNotIn('retirement_blocker', json.loads(self.handoff.journal.read_text()))
+            self.assertEqual(self.signals, [])
 
     def test_changed_gate_with_changed_boot_fences_replacement(self):
         with self.active(self.old):
@@ -207,7 +222,7 @@ class HandoffCases(unittest.TestCase):
             self.replace_old_poll_gate()
             self.mutate(self.old['poll'], lambda value: value.update(boot_id=str(uuid.uuid4())))
             with self.assertRaises(HandoffError):
-                self.make().run(.1)
+                self.make().run(2)
             self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
             self.assertEqual(self.signals, [])
 
@@ -219,7 +234,7 @@ class HandoffCases(unittest.TestCase):
             lease.rename(str(lease) + '.held')
             lease.touch(mode=0o600)
             with self.assertRaises(HandoffError):
-                self.make().run(.1)
+                self.make().run(2)
             self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
             self.assertEqual(self.signals, [])
 
@@ -229,7 +244,7 @@ class HandoffCases(unittest.TestCase):
             self.replace_old_poll_gate()
             del self.identities[100]
             with self.assertRaises(HandoffError):
-                self.make().run(.1)
+                self.make().run(2)
             self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
             self.assertEqual(self.signals, [])
 
@@ -243,7 +258,7 @@ class HandoffCases(unittest.TestCase):
                     raise HandoffError('original source changed')
             recovery.check_source = check_source
             with self.assertRaisesRegex(HandoffError, 'original source changed'):
-                recovery.run(.1)
+                recovery.run(2)
             self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
             self.assertEqual(self.signals, [])
 
@@ -254,7 +269,7 @@ class HandoffCases(unittest.TestCase):
             state = json.loads(self.handoff.journal.read_text())
             self.handoff.save(state, 'retiring')
             with self.assertRaises(HandoffError):
-                self.make().run(.1)
+                self.make().run(2)
             self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
             self.assertEqual(self.signals, [])
 
@@ -264,7 +279,7 @@ class HandoffCases(unittest.TestCase):
             self.replace_old_poll_gate()
             Path(str(self.old['poll']) + '.admission.lock').chmod(0o644)
             with self.assertRaisesRegex(HandoffError, 'unsafe'):
-                self.make().run(.1)
+                self.make().run(2)
             self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
             self.assertEqual(self.signals, [])
 

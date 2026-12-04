@@ -418,8 +418,9 @@
   signal. During forward drain, replacement admission MAY resume only after
   revalidating original boot/process identities, both sources, the complete
   cohort, replacement readiness, unchanged shared pool manifests and leases,
-  and owned old fences. The journal SHALL retain the blocker and pool ownership;
-  original workers SHALL remain fenced and alive. Other validation failures
+  and owned old fences. The journal SHALL retain the blocker and pool ownership
+  while the gate stays replaced; original workers SHALL remain fenced and alive.
+  A restored original gate SHALL clear the recorded blocker. Other validation failures
   SHALL fence both generations. Serving recovery SHALL NOT authorize gate
   rebinding, retirement, completion or another generation. Gate
   identities SHALL be revalidated before retirement. It SHALL retire only quiescent

@@ -404,7 +404,9 @@ class Handoff:
                 if rollback or state['phase'] != 'draining':
                     raise HandoffError('worker admission lock was replaced')
                 return self.serve_during_blocked_retirement(state, changed, deadline)
-            state.pop('retirement_blocker', None)
+            if state.pop('retirement_blocker', None) is not None:
+                # The journal must not keep a blocker the controller no longer observes.
+                self.save(state, state['phase'])
             if not rollback:
                 self.new_requests(state, release=True)
             for stream in locks:
