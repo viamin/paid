@@ -4045,6 +4045,64 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(trigger_types).to include("review_environment_unavailable")
         expect(trigger_types).not_to include("owner_approved", "review_bot_comments", "review_bot_review_pending", "paid_agent_review_pending")
       end
+
+      context "when the PR is draft and CI is failing", :limited_review_repairs do
+        before do
+          project.issues.find_by!(github_number: 42).update!(pr_review_phase: "draft")
+          stub_github_for_pr(draft: true, checks: [ { name: "ci", conclusion: "failure", status: "completed" } ],
+            reviews: [ { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+              body: "<!-- paid-review-environment-unavailable -->", submitted_at: 1.hour.ago } ])
+        end
+
+        # @spec REVIEW-PR-009
+        it "keeps the environment stop and discovers independent CI repair work" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).to include("review_environment_unavailable", "ci_failure")
+          expect(types).not_to include("ready_for_owner", "owner_approved", "paid_agent_review_pending", "review_bot_comments")
+        end
+
+        # @spec REVIEW-PR-009
+        it "discovers CI and trusted conversation repair work together" do
+          comment = OpenStruct.new(
+            user: OpenStruct.new(login: "viamin"),
+            body: "Please correct the parser error handling.",
+            created_at: 30.minutes.ago
+          )
+          allow(github_client).to receive(:recent_issue_comments).with(project.full_name, 42).and_return([ comment ])
+
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable", "ci_failure", "conversation_comments")
+        end
+      end
+
+      %w[COMMENTED CHANGES_REQUESTED].each do |state|
+        context "when a draft receives a #{state} finding", :limited_review_feedback do
+          before do
+            project.issues.find_by!(github_number: 42).update!(pr_review_phase: "draft")
+            stub_github_for_pr(draft: true,
+              checks: [ { name: "ci", conclusion: "success", status: "completed" } ],
+              reviews: [
+                { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+                  body: "<!-- paid-review-environment-unavailable -->", submitted_at: 1.hour.ago },
+                { id: 2, user_login: "viamin", state: state,
+                  body: "Correct the parser error handling.", submitted_at: Time.current }
+              ], recent_issue_comments: [])
+          end
+
+          # @spec REVIEW-PR-009
+          it "routes the finding while retaining the environment stop" do
+            result = activity.execute(project_id: project.id)
+            types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+            expected = state == "COMMENTED" ? "standalone_review_feedback" : "changes_requested"
+            expect(types).to include("review_environment_unavailable", expected)
+            expect(types).not_to include("ready_for_owner", "owner_approved", "paid_agent_review_pending")
+          end
+        end
+      end
     end
 
     context "when paid_agent posted a body-only review before the last agent run completed" do

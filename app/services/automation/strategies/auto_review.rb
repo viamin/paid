@@ -134,7 +134,12 @@ module Automation
         end
 
         # @spec REVIEW-PR-009
-        return decisions if trigger_types.include?("review_environment_unavailable")
+        if trigger_types.include?("review_environment_unavailable")
+          return decisions if review_actively_running?(signals)
+
+          repair_types = FOLLOWUP_TRIGGER_TYPES - %w[tdd_tests_approved]
+          return trigger_types.intersect?(repair_types) ? followup_decisions(signals) : decisions
+        end
 
         if trigger_types.include?("review_goal_retry")
           return review_goal_retry_decisions(signals, plugins, outcomes, trigger_types)

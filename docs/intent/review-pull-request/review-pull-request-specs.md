@@ -114,7 +114,11 @@
 `COMMENT` review without the clean marker and with the exact terminal
 limited-environment marker that `ScanPaidPrsActivity` recognizes without
 emitting review-feedback triggers or ready advancement; it SHALL emit the
-terminal environment stop without scheduling a coding or review run. If the
+environment stop without scheduling a review retry or treating the limitation
+itself as coding feedback. Independently actionable CI failures, merge conflicts,
+comments, findings, and actionable labels SHALL retain normal coding follow-up
+admission, phase counters, budgets, and active-run exclusion. Ready or retry
+signals alone SHALL NOT override the environment stop. If the
 diff is unavailable, it SHALL instead expose an actionable unavailable stop.
 External CI and source acceptance remain distinct evidence.
   *Code:* `app/services/prompts/goal_review_pull_request.rb` (`TEMPLATE`),
