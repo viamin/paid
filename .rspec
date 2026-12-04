@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern '{spec/mcp/tools/get_agent_run_spec.rb,spec/mcp/tools/manage_review_dependency_image_spec.rb,spec/models/agent_run_spec.rb,spec/services/automation/strategies/auto_review/outcome_spec.rb,spec/services/automation/strategies/auto_review/signals_spec.rb,spec/services/automation/strategies/auto_review_mixed_provider_behavior_spec.rb,spec/services/automation/strategies/auto_review_retry_semantics_spec.rb,spec/services/automation/strategies/auto_review_spec.rb,spec/services/feature_flags_spec.rb,spec/services/github_client_spec.rb,spec/services/review_dependency_images/automatic_selection_spec.rb,spec/services/review_dependency_images/build_spec.rb,spec/services/review_dependency_images/manifest_spec.rb,spec/services/review_dependency_images/prepare_spec.rb,spec/services/review_dependency_images/reconcile_artifact_spec.rb,spec/services/review_dependency_images/reconcile_spec.rb,spec/services/review_dependency_images/register_spec.rb,spec/services/review_dependency_images/selection_spec.rb,spec/services/review_dependency_images/verify_spec.rb,spec/temporal/activities/clone_repo_activity_spec.rb,spec/temporal/activities/provision_container_activity_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb}'
+--seed 60421
+--format json
+--out tmp/test_prof/automatic-runtime.json
