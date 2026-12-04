@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/services/conflict_repairs/assess_scope_spec.rb,spec/services/conflict_repairs/automatic_scope_recovery_spec.rb,spec/services/conflict_repairs/reassess_scope_concurrency_spec.rb,spec/services/conflict_repairs/reassess_scope_spec.rb,spec/services/pull_requests/conflict_repair_scope_gate_spec.rb,spec/jobs/reassess_conflict_repair_scope_job_spec.rb,spec/mcp/tools/reassess_conflict_repair_scope_spec.rb,spec/temporal/activities/complete_existing_pr_run_activity_spec.rb
+--seed 6086
+--format json
+--out tmp/test_prof/artifact-recovery-green.json
