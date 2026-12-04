@@ -354,6 +354,8 @@
   prevent replay of the failed job from executing the reserved assessment.
   Started assessments and other
   delivery failures SHALL NOT be retried through this exception.
+  Rolling adoption SHALL verify compatible timeout-artifact and replacement-range
+  consumer support before enabling producer admission.
   Repeated scans, crashes and unavailable outcomes SHALL NOT replenish the
   allowance. Approved or rejected current evidence SHALL NOT be reassessed
   automatically. Recovery SHALL preserve the producer and original assessment;

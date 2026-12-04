@@ -314,6 +314,34 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       job.perform_now
     end
 
+    context "with an admitted post-push timeout artifact" do
+      before do
+        origin = 5.minutes.ago
+        run.update!(status: "timeout", completed_at: origin + 120,
+          external_metadata: run.external_metadata.deep_merge("conflict_repair_scope_assessment" => { "base_sha" => "pre-sha" }))
+        AgentRunPhase.record!(agent_run: run, phase_key: "run_agent", phase_group: "agent",
+          started_at: origin, finished_at: origin + 60)
+        AgentRunPhase.record!(agent_run: run, phase_key: "push_branch", phase_group: "post",
+          started_at: origin + 65, finished_at: origin + 70)
+        AgentRunPhase.record!(agent_run: run, phase_key: "complete_existing_pr_run", phase_group: "post",
+          started_at: origin + 75, finished_at: origin + 100, status: "failed",
+          metadata: { "scope_assessment_status" => "unavailable" })
+      end
+
+      it "consumes the reserved assessment once without rewriting the timeout or allowance" do
+        original = run.external_metadata.fetch("conflict_repair_scope_assessment").deep_dup
+        expect(ConflictRepairs::AssessScope).to receive(:call).once.and_return(decision)
+
+        2.times { execute }
+
+        expect(ConflictRepairScopeEvidence.where(agent_run: run).sole).to have_attributes(status: "approved", result_sha: "result-sha")
+        expect(run.reload).to have_attributes(status: "timeout", result_commit_sha: "result-sha")
+        expect(run.external_metadata).to include("conflict_repair_scope_assessment" => original,
+          "automatic_scope_recovery" => a_hash_including("status" => "approved"))
+        expect(issue.reload.pr_followup_count).to eq(1)
+      end
+    end
+
     it "publishes separate approved evidence and preserves the original producer" do
       original = run.reload.external_metadata.fetch("conflict_repair_scope_assessment").deep_dup
       execute

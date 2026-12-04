@@ -178,8 +178,9 @@ or substantive rejected evidence is never retried through this route. The produc
 and its original assessment remain immutable; an exhausted or unavailable recovery
 remains a technical stop with its recorded outcome. This is a separate authorized
 follow-up, not an extension of the completion activity's deadline.
-Rolling adoption loads replacement-range support in the job consumer before
-scanners may issue replacement deliveries.
+Rolling adoption loads timeout-artifact eligibility and replacement-range support
+in the job consumer before scanners may reserve those requests. Producer admission
+remains paused until the compatible consumer source is verified.
 This gate does not change the
 separate review-freshness classifier or its policy exceptions.
 It persists separate base-import and repair-authored paths so the normal update
