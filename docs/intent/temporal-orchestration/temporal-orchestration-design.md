@@ -388,8 +388,26 @@ stays replaced; old workers remain fenced and alive. Restoring the original
 gate file clears the recorded blocker and resumes the ordinary drain. Shared
 leases continue to bound both generations.
 An unsafe gate, changed source, pool or owner still fences both generations.
-This serving recovery does not rebind gate identities, infer quiescence or
-authorize termination, completion, rollback or another generation.
+Serving recovery alone does not authorize termination. Linux retirement recovery
+additionally holds every current victim gate exclusively, verifies unchanged
+boot/source/pool/process identities and owned fences, and reads every live
+victim descriptor's kernel lock records with a visible shared-lock control in
+the same PID and mount namespace. It repeats complete observations until the
+numeric descriptor inventory is stable, so a permit that opens an unlinked
+original gate after an initial inventory cannot authorize retirement. Any shared
+FLOCK blocks retirement, including
+locks on renamed or deleted gates. An unreadable, malformed or oversized record
+or incomplete process visibility leaves retirement unavailable while a verified
+replacement keeps serving. Descriptor enumeration follows Linux's numeric FD
+cursor; an active permit retains its File until SDK release. Persistent fences
+and exclusive current gates prevent newly assigned permits during observation.
+The proof never substitutes an empty descriptor list or global /proc/locks scan
+for lock visibility, changes a recorded gate identity, or authorizes a new
+cohort. Retirement repeats all source/cohort checks and retains the existing
+pidfd-bound, once-only termination intent across controller interruption.
+Kernel contracts: [descriptor enumeration and fdinfo](https://github.com/torvalds/linux/blob/master/fs/proc/fd.c),
+[per-file lock reporting](https://github.com/torvalds/linux/blob/master/fs/locks.c).
+
 It records termination intent before signalling and never blindly repeats TERM.
 Unknown process state, another controller's requests, changed source, changed
 budgets or unsupported workers fail closed. Web and GoodJob updates remain
