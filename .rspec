@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/services/automation/strategies/auto_review_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb,spec/mcp/tools/edit_issue_spec.rb
+--seed 6077
+--format json
+--out tmp/test_prof/review-feedback-6077.json
