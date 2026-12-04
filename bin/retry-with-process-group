@@ -65,7 +65,8 @@ terminate_group() {
     fi
     sleep 0.01
   done
-  killer_group_leader="$(<"$killer_ready")"
+  # Builtin reads avoid re-entering Bash command-substitution parsing from a signal trap.
+  IFS= read -r killer_group_leader < "$killer_ready" || true
   active_timer_group_leader="$killer_group_leader"
   wait "$group_leader" 2>/dev/null || true
   # A session leader can exit before its descendants. Do not let the caller
@@ -204,7 +205,7 @@ run_attempt() {
     fi
     sleep 0.01
   done
-  watchdog_group_leader="$(<"$watchdog_ready")"
+  IFS= read -r watchdog_group_leader < "$watchdog_ready" || true
   active_watchdog_group_leader="$watchdog_group_leader"
 
   # `wait` defers our TERM trap while the setup process is still live. Poll

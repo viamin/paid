@@ -125,8 +125,14 @@ agent's output to the rest of the review loop:
 - **Limited-environment signal.** A Case C review must include the exact
   HTML marker `<!-- paid-review-environment-unavailable -->`. It is distinct
   from the clean-review marker and tells `ScanPaidPrsActivity` that the review
-  is a terminal `review_environment_unavailable` stop, not body-only feedback
-  that can start another coding or review round or advance the PR as ready.
+  is a `review_environment_unavailable` stop. The limitation alone cannot start
+  another coding or review round or advance the PR as ready. Independent CI
+  failures, merge conflicts, actionable comments/findings, and labels retain
+  coding follow-up admission through existing lifecycle and budget gates.
+  The draft scanner still checks CI and conversation comments when the only
+  blocking review signal is an environment limitation.
+  An active review still excludes overlapping repair work. A ready signal or
+  retry request alone cannot override the unavailable environment.
 - **`event: COMMENT` only.** The reviewer must use `"event": "COMMENT"`
   and never `"event": "REQUEST_CHANGES"` or `"event": "APPROVE"`.
   Change requests are expressed through inline comments in the
@@ -179,3 +185,11 @@ run supplies the existing terminal environment stop before ordinary body-only
 feedback can schedule coding. Newer review evidence supersedes the stop; changed
 known heads follow normal admission. No clean review or executed test is inferred
 from image selection or an available bundle.
+
+## Historical limited review compatibility
+
+For Paid review-bot authors only, the exact historical bounded-preparation-timeout
+notice also identifies an unavailable review environment. Match the complete
+canonical paragraph, not keywords or inferred meaning. The same terminal stop
+applies as for the current marker: no coding retry or clean-review credit.
+Other authors and ordinary review findings retain their existing handling.
