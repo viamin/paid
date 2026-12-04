@@ -34,6 +34,40 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     expect(run).to have_attributes(status: "failed", result_commit_sha: "result-sha")
   end
 
+  context "when a pushed artifact times out during completion bookkeeping" do
+    before do
+      origin = 5.minutes.ago
+      run.update!(status: "timeout", completed_at: origin + 120,
+        external_metadata: run.external_metadata.merge("conflict_repair_scope_assessment" =>
+          run.external_metadata.fetch("conflict_repair_scope_assessment").merge("base_sha" => "pre-sha")))
+      AgentRunPhase.record!(agent_run: run, phase_key: "run_agent", phase_group: "agent",
+        started_at: origin, finished_at: origin + 60)
+      AgentRunPhase.record!(agent_run: run, phase_key: "push_branch", phase_group: "post",
+        started_at: origin + 65, finished_at: origin + 70)
+      AgentRunPhase.record!(agent_run: run, phase_key: "complete_existing_pr_run", phase_group: "post",
+        started_at: origin + 75, finished_at: origin + 100, status: "failed",
+        metadata: { "scope_assessment_status" => "unavailable" })
+    end
+
+    it "reserves only one existing allowance without restarting the timed-out producer" do
+      expect { 2.times { schedule } }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).exactly(:once)
+
+      expect(issue.reload.pr_followup_count).to eq(1)
+      expect(run.reload).to have_attributes(status: "timeout", result_commit_sha: "result-sha")
+    end
+
+    it "does not automatically reassess a substantive timeout rejection" do
+      run.external_metadata.fetch("conflict_repair_scope_assessment")["status"] = "rejected"
+      run.save!
+      run.agent_run_phases.find_by!(phase_key: "complete_existing_pr_run").update!(
+        metadata: { "scope_assessment_status" => "rejected" })
+
+      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(issue.reload.pr_followup_count).to eq(0)
+      expect(run.reload.status).to eq("timeout")
+    end
+  end
+
   it "does not admit a substantive rejection" do
     run.external_metadata["conflict_repair_scope_assessment"]["status"] = "rejected"
     run.save!

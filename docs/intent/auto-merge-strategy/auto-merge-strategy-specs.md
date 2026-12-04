@@ -226,7 +226,11 @@
   tenant authorization, cost admission, or concurrent duplicate request SHALL
   fail closed. The normal conflict-repair scope gate SHALL consume only a
   complete current-head decision record and preserve original evidence when no
-  reassessment exists.
+  reassessment exists. A terminal timeout SHALL qualify only when the latest
+  coding and push phases completed in order and a subsequent failed completion
+  retains scope evidence bound to the same pre-run, base and result SHAs. Missing,
+  superseded, failed or reordered phases and mismatched evidence SHALL refuse
+  before provider or harness work. Reassessment SHALL preserve the timeout.
   *Code:* `app/services/conflict_repairs/reassess_scope.rb`,
   `app/models/conflict_repair_scope_evidence.rb`,
   `app/services/pull_requests/conflict_repair_scope_gate.rb`.
@@ -333,8 +337,9 @@
   `spec/services/automation/signals/pull_request_collector_spec.rb`.
 
 - [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
-  artifact-only scope reassessment per failed automatic conflict-repair producer
-  when the current exact range has unavailable evidence. Admission SHALL reserve
+  artifact-only scope reassessment per failed automatic conflict-repair producer,
+  or timed-out producer satisfying AUTO-MERGE-011, when the current exact range
+  has unavailable evidence. Admission SHALL reserve
   one existing follow-up allowance and atomically persist its job identity and
   range. Current actor authorization, conflict-repair and continuation policy,
   trusted unpaused work, cost and PR token limits SHALL remain enforced at

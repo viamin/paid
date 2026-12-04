@@ -151,10 +151,16 @@ its immutable result. Requester attribution is optional historical context:
 deleting the requester nullifies that attribution without deleting the evidence
 or preventing the requester's final account-membership revocation. Revocation
 during a provider comparison or semantic assessment refuses further work and
-publication. Repeated unavailable
+publication. A timed-out producer remains eligible only when its latest coding
+and push phases completed in order, its later failed completion retains matching
+bound scope evidence, and the result SHA is unchanged. Reassessment preserves
+the timeout and original attempts; it never resumes coding. A current-range
+immutable reassessment rejection is reused without another semantic request.
+Repeated unavailable
 or stale observations are idempotently retained; a recovered provider may add a
 later approved result without mutating that history. For a failed automatic
-producer whose current range has unavailable scope evidence, ordinary PR
+producer, or a proven post-push timeout as above, whose current range has
+unavailable scope evidence, ordinary PR
 scanning may admit one artifact-only reassessment per producer. Admission requires
 current automatic conflict repair and continuation authority, an authorized actor,
 trusted unpaused work, and remaining cost, token and follow-up budgets. It reserves
