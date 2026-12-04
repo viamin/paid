@@ -178,9 +178,14 @@ or substantive rejected evidence is never retried through this route. The produc
 and its original assessment remain immutable; an exhausted or unavailable recovery
 remains a technical stop with its recorded outcome. This is a separate authorized
 follow-up, not an extension of the completion activity's deadline.
-Rolling adoption loads timeout-artifact eligibility and replacement-range support
-in the job consumer before scanners may reserve those requests. Producer admission
-remains paused until the compatible consumer source is verified.
+Before initial reservation or replacement delivery, scanners verify compatible
+consumer support through GoodJob's existing process heartbeat. Each consumer
+advertises loaded timeout-artifact and replacement-range protocol support only
+for its own process identity. Admission requires fresh compatible advertisements
+from the live cohort and an available scheduler for the recovery queue. Missing,
+mixed, stale or partial evidence leaves both the request and allowance unchanged.
+Rolling adoption therefore loads compatible consumers before producers can admit
+new work; source presence on disk or a Temporal worker heartbeat is insufficient.
 This gate does not change the
 separate review-freshness classifier or its policy exceptions.
 It persists separate base-import and repair-authored paths so the normal update

@@ -336,7 +336,7 @@
   *Test:* `spec/jobs/auto_release_evaluation_job_spec.rb`,
   `spec/services/automation/signals/pull_request_collector_spec.rb`.
 
-- [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
+- [ ] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
   artifact-only scope reassessment per failed automatic conflict-repair producer,
   or timed-out producer satisfying AUTO-MERGE-011, when the current exact range
   has unavailable evidence. Admission SHALL reserve
@@ -354,8 +354,12 @@
   prevent replay of the failed job from executing the reserved assessment.
   Started assessments and other
   delivery failures SHALL NOT be retried through this exception.
-  Rolling adoption SHALL verify compatible timeout-artifact and replacement-range
-  consumer support before enabling producer admission.
+  Before initial reservation or replacement delivery, admission SHALL verify
+  fresh compatible GoodJob consumer advertisements and an available scheduler
+  for the recovery queue. Missing, mixed-version, stale or partial capability
+  evidence SHALL enqueue no job and consume no new allowance. Advertisements
+  SHALL originate from the consumer process and prove loaded timeout-artifact
+  and replacement-range support; another process SHALL NOT stamp that identity.
   Repeated scans, crashes and unavailable outcomes SHALL NOT replenish the
   allowance. Approved or rejected current evidence SHALL NOT be reassessed
   automatically. Recovery SHALL preserve the producer and original assessment;

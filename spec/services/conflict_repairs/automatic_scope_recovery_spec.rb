@@ -10,6 +10,13 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
   let(:project) { create(:project, auto_scan_prs: true, auto_fix_merge_conflicts: true) }
   let(:requester) { create(:user, :member, account: project.account) }
   let(:issue) { create(:issue, :pull_request, project:, github_number: 42) }
+  let!(:consumer) do
+    GoodJob::Process.create!(state: {
+      "hostname" => "scope-consumer", "pid" => Process.pid + 10_000,
+      "schedulers" => [ { "queues" => "default", "max_threads" => 2 } ],
+      "paid_scope_recovery_consumer" => { "protocol" => 1, "timeout_artifacts" => true, "replacement_ranges" => true }
+    })
+  end
   let(:run) do
     create(:agent_run, :automatic, :failed, project:, issue:, initiating_user: requester, goal: "create_pr", focus: "merge_conflict",
       source_pull_request_number: 42, result_commit_sha: "result-sha",
@@ -26,12 +33,56 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     described_class.call(project:, issue:, head_sha: "result-sha", base_sha: "base-sha")
   end
 
-  it "admits one durable job and charges one follow-up across repeated scans" do
+  it "admits one durable job and charges one follow-up across repeated scans", :scope_consumer_readiness do
     expect { 2.times { schedule } }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).exactly(:once)
     expect(issue.reload.pr_followup_count).to eq(1)
     expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
       "head_sha" => "result-sha", "base_sha" => "base-sha", "status" => "queued")
     expect(run).to have_attributes(status: "failed", result_commit_sha: "result-sha")
+  end
+
+  context "with consumer readiness evidence", :scope_consumer_readiness do
+    [ [ "capability is missing", nil ],
+      [ "the protocol is older", { "protocol" => 0, "timeout_artifacts" => true, "replacement_ranges" => true } ],
+      [ "timeout artifacts are unsupported", { "protocol" => 1, "timeout_artifacts" => false, "replacement_ranges" => true } ],
+      [ "replacement ranges are unsupported", { "protocol" => 1, "timeout_artifacts" => true, "replacement_ranges" => false } ]
+    ].each do |reason, capability|
+      it "does not reserve an allowance when #{reason}" do
+        consumer.update!(state: consumer.state.merge("paid_scope_recovery_consumer" => capability))
+
+        expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+        expect(issue.reload.pr_followup_count).to eq(0)
+        expect(run.reload.external_metadata).not_to have_key("automatic_scope_recovery")
+      end
+    end
+
+    it "does not reserve work without a live consumer" do
+      consumer.destroy!
+
+      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(issue.reload.pr_followup_count).to eq(0)
+    end
+
+    it "does not reserve work while a legacy consumer remains in the cohort" do
+      GoodJob::Process.create!(state: consumer.state.except("paid_scope_recovery_consumer"))
+
+      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(issue.reload.pr_followup_count).to eq(0)
+    end
+
+    it "does not reserve work from a stale capability heartbeat" do
+      consumer.update!(updated_at: 2.minutes.ago)
+
+      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(issue.reload.pr_followup_count).to eq(0)
+    end
+
+    it "requires a scheduler for the recovery queue" do
+      consumer.update!(state: consumer.state.merge("schedulers" => [ { "queues" => "maintenance", "max_threads" => 1 } ]))
+
+      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(issue.reload.pr_followup_count).to eq(0)
+    end
   end
 
   context "when a pushed artifact times out during completion bookkeeping" do
@@ -168,6 +219,17 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       GoodJob::Job.find(request.fetch("job_id")).tap do |job|
         job.update!(performed_at: Time.current, finished_at: Time.current, error:, executions_count: 1)
       end
+    end
+
+    it "keeps the existing reservation while replacement consumers are incompatible", :scope_consumer_readiness do
+      delivery = failed_delivery
+      original = run.reload.external_metadata.deep_dup
+      consumer.update!(state: consumer.state.except("paid_scope_recovery_consumer"))
+
+      expect { schedule }.not_to change(GoodJob::Job, :count)
+      expect(run.reload.external_metadata).to eq(original)
+      expect(issue.reload.pr_followup_count).to eq(1)
+      expect(delivery.reload.finished_at).to be_present
     end
 
     it "redelivers a class-loading failure once without replenishing its allowance" do
