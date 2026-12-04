@@ -253,8 +253,10 @@ module ExecutionRunners
 
     def cleanup(handle:, force: false)
       reconnect(handle: handle).cleanup(force: force)
-    rescue Containers::Provision::ProvisionError
-      nil
+    rescue Containers::Provision::ProvisionError => e
+      return true if e.message.match?(/\AContainer .* not found\z/)
+
+      raise ProvisionError, e.message
     ensure
       teardown_gateway!(handle: handle)
     end

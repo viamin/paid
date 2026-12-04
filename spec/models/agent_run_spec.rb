@@ -2662,6 +2662,25 @@ RSpec.describe AgentRun do
           expect(usage.provisioned_at).to be_within(1.second).of(prior_cycle)
         end
 
+        # @spec RUNNER-FALLBACK-014
+        it "retains a running container when fallback cleanup cannot confirm its removal" do
+          agent_run = create(:agent_run, worktree_path: worktree_path, container_id: "stopping-container",
+                             container_host: "local")
+          stopping = dead_container_double("stopping-container")
+          allow(stopping).to receive(:info).and_return("State" => { "Running" => true })
+          allow(stopping).to receive(:delete).and_raise(Docker::Error::DockerError, "daemon unavailable")
+          allow(Docker::Container).to receive(:get).with("stopping-container").and_return(stopping)
+          expect(Docker::Container).not_to receive(:create)
+
+          result = agent_run.provision_container(restart_provisioning_cycle: true)
+
+          expect(result).to be_nil
+          expect(agent_run.reload.container_id).to eq("stopping-container")
+          resource = ExecutionResource.find_by(agent_run: agent_run)
+          expect(resource.state).to eq("cleanup_pending")
+          expect(resource.last_cleanup_error).to include("Could not confirm cleanup")
+        end
+
         def with_synthetic_codex_auth
           Dir.mktmpdir("synthetic-codex-auth") do |directory|
             create(:llm_model, :openai, model_id: "gpt-5.1", tier: "mid", capability_score: 9.0)
@@ -3403,6 +3422,27 @@ RSpec.describe AgentRun do
           expect(agent_run.provisioning_started_at).to be > prior_cycle
           usage = ExecutionUsage.find_by!(agent_run_id: agent_run.id, provider_resource_id: "runner-container-123")
           expect(usage.provisioned_at).to be_within(1.second).of(prior_cycle)
+        end
+
+        # @spec RUNNER-FALLBACK-014
+        it "retains a runner handle when fallback cleanup cannot confirm its removal" do
+          agent_run = create(:agent_run, worktree_path: worktree_path,
+                             container_id: "runner-container-123", container_host: "local")
+          original_handle = build_handle(agent_run)
+          agent_run.update!(runner_handle: original_handle.to_storage)
+          FeatureFlags.enable!(:execution_runner_enabled, project: agent_run.project)
+          allow(mock_runner).to receive(:cleanup).with(handle: original_handle, force: true).and_return(false)
+          expect(mock_runner).not_to receive(:provision)
+
+          result = agent_run.provision_container(restart_provisioning_cycle: true)
+
+          expect(result).to be_nil
+          reloaded = agent_run.reload
+          expect(reloaded.container_id).to eq("runner-container-123")
+          expect(reloaded.runner_handle).to eq(original_handle.to_storage)
+          resource = ExecutionResource.find_by(agent_run: agent_run)
+          expect(resource.state).to eq("cleanup_pending")
+          expect(resource.last_cleanup_error).to include("Could not confirm cleanup")
         end
 
         it "cleans up a dead environment and provisions fresh from the runner handle" do

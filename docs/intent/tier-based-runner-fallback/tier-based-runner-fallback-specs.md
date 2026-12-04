@@ -199,7 +199,9 @@
   SHALL include the attempt-time tier-model resolution gate, except that
   direct-outbound runners remain eligible when their tier resolution fails.
   An explicit new provisioning cycle SHALL replace a still-running recorded
-  container or runner handle and record its prior lifetime before provisioning;
+  container or runner handle and record its prior lifetime before provisioning.
+  The replacement SHALL proceed only after cleanup confirms the prior environment
+  is gone; an unconfirmed cleanup SHALL retain its persisted recovery reference.
   ordinary provisioning retries SHALL retain healthy-environment reuse.
   *Code:* `Activities::RunAgentActivity#run_runner_preflight!`,
   `#eligible_fallback_candidates`, `AgentRun#reuse_or_reconcile_container`,

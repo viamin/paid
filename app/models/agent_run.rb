@@ -3369,7 +3369,7 @@ class AgentRun < ApplicationRecord
       return
     end
 
-    if @current_handle
+    cleanup_succeeded = if @current_handle
       cleanup_via_runner(
         force: force,
         expected_container_id: target_container_id,
@@ -3378,24 +3378,20 @@ class AgentRun < ApplicationRecord
       )
     else
       ensure_container_service!
-      @container_service.cleanup(force: force, preserve_workspace_volume: preserve_workspace_volume)
+      cleaned = @container_service.cleanup(force: force, preserve_workspace_volume: preserve_workspace_volume)
+      return cleanup_failed!(target_container_id, target_container_host) unless cleaned
+
       @container_service = nil
       clear_execution_environment_reference_if_unchanged!(target_container_id) if persist
+      true
     end
+    return cleanup_failed!(target_container_id, target_container_host) unless cleanup_succeeded
+
     ExecutionResource.mark_cleaned_for!(agent_run: self) if persist
     record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host) if persist
+    true
   rescue Containers::Provision::Error, ExecutionRunners::Error => e
-    ExecutionResource.record_cleanup_failure_for!(agent_run: self, error: e) if persist
-    # Container may already be gone; clear the reference anyway
-    @container_service = nil
-    @current_handle = nil
-    clear_execution_environment_reference_if_unchanged!(target_container_id, also_clear: { runner_handle: nil }) if persist
-    # The container is gone but the workspace volume may still exist.
-    # Provision#cleanup would normally handle this in its ensure block,
-    # but we never reached it, so clean up the volume directly. Skip it
-    # when preserve_workspace_volume is set (redispatch race): the volume
-    # may already be in use by a container that redispatch just claimed.
-    cleanup_orphaned_workspace_volume unless preserve_workspace_volume
+    cleanup_failed!(target_container_id, target_container_host, error: e)
   end
 
   # Compatibility shim for legacy container-named callers.
@@ -3777,16 +3773,8 @@ class AgentRun < ApplicationRecord
       return Containers::Provision::Result.success(container_id: handle.identifier, container_host: handle.host)
     end
 
-    if handle
-      runner.cleanup(handle: handle, force: true)
-      # The stale machine's lifetime must be closed out here, before
-      # clear_runner_reference!/provision_via_runner's restamp moves
-      # provisioning_started_at forward — cleanup_container never runs for
-      # this handle, so this is the only place its usage gets recorded
-      # (EXEC-USAGE-011).
-      record_execution_usage_after_cleanup!(container_id: handle.identifier, container_host: handle.host)
-    end
-    clear_runner_reference!
+    return if handle && !reconcile_runner_handle_for_replacement!(runner, handle)
+
     provision_via_runner(restart_provisioning_cycle: restart_provisioning_cycle, **options)
   end
 
@@ -3863,12 +3851,13 @@ class AgentRun < ApplicationRecord
   # different environment out from under it.
   def cleanup_via_runner(force: false, expected_container_id: nil, expected_runner_handle: nil, persist: true)
     runner = ExecutionRunners.resolve_for(self)
-    runner.cleanup(handle: @current_handle, force: force)
-  rescue ExecutionRunners::ProvisionError
-    nil
-  ensure
+    return false if runner.cleanup(handle: @current_handle, force: force) == false
+
     @current_handle = nil
     clear_execution_environment_reference_for_runner_if_unchanged!(expected_container_id, expected_runner_handle) if persist
+    true
+  rescue ExecutionRunners::ProvisionError
+    false
   end
 
   # Clears persisted container reference columns after a stale runner handle is
@@ -3882,6 +3871,43 @@ class AgentRun < ApplicationRecord
     @current_handle = nil
     update_columns(container_id: nil, container_host: nil, runner_handle: nil)
     clear_runtime_image_selection!
+  end
+
+  def reconcile_runner_handle_for_replacement!(runner, handle)
+    ExecutionResource.schedule_cleanup_for!(agent_run: self)
+    return cleanup_failed!(handle.identifier, handle.host) if runner.cleanup(handle: handle, force: true) == false
+
+    # The stale machine's lifetime must be closed out here, before
+    # clear_runner_reference!/provision_via_runner's restamp moves
+    # provisioning_started_at forward — cleanup_container never runs for
+    # this handle, so this is the only place its usage gets recorded
+    # (EXEC-USAGE-011).
+    record_execution_usage_after_cleanup!(container_id: handle.identifier, container_host: handle.host)
+    clear_runner_reference!
+    true
+  rescue ExecutionRunners::ProvisionError => e
+    ExecutionResource.record_cleanup_failure_for!(agent_run: self, error: e)
+    false
+  end
+
+  def reconcile_missing_container!
+    target_container_id = container_id
+    clear_execution_environment_reference_if_unchanged!(target_container_id)
+    clear_runtime_image_selection!
+    true
+  end
+
+  def cleanup_failed!(container_id, container_host, error: nil)
+    error ||= Containers::Provision::ProvisionError.new("Could not confirm cleanup of container #{container_id}")
+    ExecutionResource.record_cleanup_failure_for!(agent_run: self, error: error)
+    Rails.logger.warn(
+      message: "container_manager.cleanup_unconfirmed",
+      agent_run_id: id,
+      container_id: container_id,
+      container_host: container_host,
+      error: error.message.to_s.truncate(500)
+    )
+    false
   end
 
   def rehydrate_runner_handle_for_cleanup(target_runner_handle)
@@ -4303,7 +4329,8 @@ class AgentRun < ApplicationRecord
       return Containers::Provision::Result.success(container_id: container_id, container_host: container_host)
     end
 
-    reconcile_stale_container!(service)
+    return unless reconcile_stale_container!(service)
+
     provision_new_container(restart_provisioning_cycle: restart_provisioning_cycle, **options)
   end
 
@@ -4383,6 +4410,8 @@ class AgentRun < ApplicationRecord
   # IMMUTABLE-IMAGE-002).
   def reconcile_stale_container!(service)
     @container_service = service
+    return reconcile_missing_container! unless service
+
     cleanup_container(force: true)
   rescue StandardError => e
     Rails.logger.warn(
@@ -4391,10 +4420,9 @@ class AgentRun < ApplicationRecord
       container_id: container_id,
       error: e.message.to_s.truncate(500)
     )
+    false
   ensure
     @container_service = nil
-    update_columns(container_id: nil) if container_id.present?
-    clear_runtime_image_selection!
   end
 
   def self.host_scope_for(container_host)
