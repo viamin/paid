@@ -867,6 +867,12 @@ class GithubClient
   #
   # Keep the highest run ID for each workflow, independent of response order.
   # Only a complete inventory can prove which exact-head runs it supersedes.
+  # In viamin/paid, .github/workflows/pr-screenshots.yml and
+  # .github/workflows/pr-screenshots-publish.yml are optional. Completed startup
+  # failures are omitted only after an additional uncached read proves matching
+  # workflow identity, canonical path and disabled_manually state. GitHub @ref
+  # suffixes are normalized; optional lookup outages retain every run. Global
+  # credential-refresh and rate-limit handling remain unchanged.
   #
   # @param repo [String] Repository in "owner/name" format
   # @param sha [String] Commit SHA
@@ -876,7 +882,7 @@ class GithubClient
     handle_errors do
       response = client.repository_workflow_runs(repo, head_sha: sha, per_page: WORKFLOW_RUNS_PER_PAGE)
 
-      truncated = response.total_count != response.workflow_runs.size || response.total_count > WORKFLOW_RUNS_PER_PAGE
+      truncated = !response.total_count.is_a?(Integer) || response.total_count != response.workflow_runs.size || response.total_count > WORKFLOW_RUNS_PER_PAGE
 
       if truncated
         Rails.logger.warn(
@@ -2683,19 +2689,32 @@ class GithubClient
 
   # @spec AUTO-MERGE-016
   def disabled_optional_startup?(repo, sha, run)
+    return false unless repo == "viamin/paid"
     return false unless sha.is_a?(String) && !sha.empty? && run.head_sha == sha &&
       run.id.is_a?(Integer) && run.id.positive? && run.workflow_id.is_a?(Integer) && run.workflow_id.positive? &&
-      run.status == "completed" && run.conclusion == "startup_failure" &&
-      OPTIONAL_SCREENSHOT_WORKFLOW_PATHS.include?(run[:path])
+      run.status == "completed" && run.conclusion == "startup_failure"
+
+    path = run[:path]
+    return false unless path.is_a?(String)
+
+    path = path.split("@", 2).first
+    return false unless OPTIONAL_SCREENSHOT_WORKFLOW_PATHS.include?(path)
 
     workflow = client.get("repos/#{repo}/actions/workflows/#{run.workflow_id}", headers: { "Cache-Control" => "no-cache" })
     return false unless workflow.is_a?(Hash) || workflow.is_a?(Sawyer::Resource)
     return false unless workflow[:id].is_a?(Integer) && workflow[:id] == run.workflow_id &&
-      workflow[:path] == run[:path] && workflow[:state] == "disabled_manually"
+      workflow[:path] == path && workflow[:state] == "disabled_manually"
 
     Rails.logger.info(message: "github_client.optional_workflow_disabled", repo: repo, sha: sha,
-      workflow_id: run.workflow_id, run_id: run.id, path: run[:path], conclusion: run.conclusion)
+      workflow_id: run.workflow_id, run_id: run.id, path: path, conclusion: run.conclusion)
     true
+  rescue Octokit::Error, Faraday::Error => error
+    raise if error.is_a?(Octokit::Unauthorized) || error.is_a?(Octokit::TooManyRequests) ||
+      (error.is_a?(Octokit::Forbidden) && error.message.include?("rate limit"))
+
+    Rails.logger.warn(message: "github_client.optional_workflow_state_unavailable", repo: repo, sha: sha,
+      workflow_id: run.workflow_id, run_id: run.id, path: path, error_class: error.class.name)
+    false
   end
 
   def build_client(token)

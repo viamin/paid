@@ -262,7 +262,8 @@ failed checks, active workflows and unknown identities remain blocking. An
 incomplete or malformed workflow inventory cannot authorize an exclusion. Run
 paths may carry a GitHub `@ref` suffix; only the canonical path is compared with
 the provider metadata. Unavailable optional metadata retains the blocking run
-and the rest of the inventory without contributing a shared-health failure. Re-enabling a workflow restores ordinary failure handling on the next
+and the rest of the inventory without contributing a shared-health failure.
+Global credential refresh and rate-limit handling remain unchanged. Re-enabling a workflow restores ordinary failure handling on the next
 fresh read. This does not change GitHub event permissions or screenshot review
 obligations and does not restore screenshot automation.
 
