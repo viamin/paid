@@ -2,3 +2,9 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/scripts/retry_with_process_group_spec.rb
+--example temporary
+--seed 6110
+--format json
+--out tmp/test_prof/supervision-6110-red.json
