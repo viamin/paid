@@ -265,3 +265,10 @@
   that repository.
   *Tests:* `spec/config/agent_image_build_script_spec.rb`.
   *Code:* `docker/agent/Dockerfile`.
+
+- [x] **TOOLCHAIN-PIN-055** — When CI provisions checksum-verified Temporal
+  source-build tools, each download SHALL have finite connection, transfer,
+  retry, and retry-delay bounds and SHALL retry transient HTTP failures before
+  failing the job, so a release CDN response cannot prevent migration replay.
+  *Tests:* `spec/config/temporal_build_tools_installer_spec.rb`.
+  *Code:* `bin/install-temporal-build-tools`.
