@@ -709,8 +709,11 @@ module Activities
       triggers = Array(result[:triggers])
       thread_types = %w[review_threads review_bot_threads]
       paired_types = thread_types + %w[review_bot_comments review_bot_review_pending]
+      retry_type = "review_goal_retry"
       return result unless triggers.any? { |trigger| thread_types.include?(trigger[:type]) }
-      return result if triggers.any? { |trigger| trigger[:active_run] || !paired_types.include?(trigger[:type]) }
+      return result if triggers.any? do |trigger|
+        trigger[:active_run] || !(paired_types + [ retry_type ]).include?(trigger[:type])
+      end
 
       run = pr_run_history_scope(project, issue).where(goal: "create_pr", status: "no_output", error_message: "no_changes", focus: %w[review_feedback general label_action])
         .where("external_metadata -> ? IS NOT NULL", ReviewThreads::FollowupAssessment::KEY)
@@ -730,6 +733,9 @@ module Activities
       independent.concat(check_conversation_comments(client, project, issue, last_completed_run(project, issue)))
       independent.concat(check_actionable_labels(project, issue))
       return result.merge(triggers: independent, focus: focus_for(project, independent)) if independent.any?
+
+      retry_triggers = triggers.select { |trigger| trigger[:type] == retry_type }
+      return result.merge(triggers: retry_triggers) if retry_triggers.any?
 
       logger.info(message: "pr_scanner.review_reconciliation_blocked", agent_run_id: run.id,
         issue_id: issue.id, head_sha: head_sha, reason: state["reason"],

@@ -10,7 +10,9 @@
 #
 # Usage:
 #   bin/dev-update --lightweight   # git pull only
-#   bin/dev-update --full          # git pull + overmind stop + bin/setup
+#   bin/dev-update --full          # rolling workers when compatible; otherwise drained
+#   bin/dev-update --drained       # require exclusive worker maintenance
+#   bin/dev-update --rollback      # reverse a pending rolling handoff
 #   bin/dev-update --recover       # continue the recorded admission generation
 #
 # Safety:
@@ -51,6 +53,7 @@ WORKER_DRAIN_POLL_COUNT="${DEV_UPDATE_WORKER_DRAIN_POLL_COUNT:-120}"
 STARTUP_CLEANUP_KILL_ALL="${DEV_UPDATE_STARTUP_CLEANUP_KILL_ALL:-}"
 STASHED_CHANGES=0
 MIGRATIONS_APPLIED=0
+MANAGED_WORKERS_STOPPED=0
 FAILURE_LOCK_FILE="${APP_ROOT}/tmp/dev-update-failure.lock"
 FAILURE_REASON_FILE="${FAILURE_LOCK_FILE}.reason"
 MAX_CONSECUTIVE_FAILURES="${DEV_UPDATE_MAX_CONSECUTIVE_FAILURES:-3}"
@@ -652,7 +655,7 @@ worker_reports_revision() {
 # owns or has reserved work under a running supervisor.
 # @spec TEMPORAL-ORCHESTRATION-019
 overmind_control_socket_has_no_listener() {
-  ruby -rsocket -e '
+  dev_supervisor_run_clean ruby -rsocket -e '
     begin
       UNIXSocket.new(ARGV.fetch(0)).close
     rescue Errno::ECONNREFUSED, Errno::ENOENT
@@ -720,6 +723,10 @@ verified_no_temporal_worker() {
 
 # @spec TEMPORAL-ORCHESTRATION-021, DEVELOPMENT-ENVIRONMENT-UPDATE-006
 wait_for_workers_to_drain() {
+  if [ "$MANAGED_WORKERS_STOPPED" -eq 1 ]; then
+    python3 "$APP_ROOT/bin/lib/dev_worker_generations.py" --workspace "$APP_ROOT" --mode verify-stopped
+    return
+  fi
   local target
   [ "$WORKER_ADMISSION_ACTIVE" -eq 0 ] || return 0
   if [ ! -f "$(worker_readiness_file poll)" ] && [ ! -f "$(worker_readiness_file agent)" ] && [ ! -f "$(worker_readiness_file both)" ] && [ ! -f "$(worker_readiness_file legacy_both)" ]; then
@@ -826,6 +833,9 @@ start_dev() {
   # Unset PORT so bin/dev applies its own default (3000) instead of
   # inheriting a per-process port assigned by the previous Overmind session.
   dev_supervisor_run_clean env -u PORT -u TMUX \
+    -u WORKER_READINESS_FILE -u PAID_WORKER_STANDBY \
+    -u TEMPORAL_WORKER_MODE -u TEMPORAL_PROMETHEUS_BIND_ADDRESS \
+    PAID_MANAGED_WORKERS_STOPPED="$MANAGED_WORKERS_STOPPED" \
     STARTUP_CLEANUP_KILL_ALL="$STARTUP_CLEANUP_KILL_ALL" \
     nohup bin/dev >>"$START_DEV_LOG" 2>&1 &
   # `disown` is best-effort here: the detached start has already been launched,
@@ -871,6 +881,45 @@ setup_and_start_dev() {
 
 }
 
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+try_worker_generation_update() {
+  local generation_mode=auto result=0
+  case "$MODE" in
+    --drained) generation_mode=drained ;;
+    --rollback) generation_mode=rollback ;;
+  esac
+  python3 "$APP_ROOT/bin/lib/dev_worker_generations.py" --workspace "$APP_ROOT" \
+    --mode "$generation_mode" || result=$?
+  case "$result" in
+    0)
+      log "Worker generation update complete."
+      exit 0
+      ;;
+    2)
+      log "Worker generation handoff is pending. Rerun bin/dev-update to resume; admitted tasks were not cancelled."
+      exit 2
+      ;;
+    3)
+      [ "$MODE" != --drained ] || MODE=--full
+      return
+      ;;
+    4)
+      MANAGED_WORKERS_STOPPED=1
+      MODE=--full
+      ;;
+    *) fail "Worker generation update deferred; no supervisor restart is authorized. See the generation journal." ;;
+  esac
+  if [ "$MODE" = --drained ]; then
+    MODE=--full
+  fi
+}
+
+finish_managed_maintenance() {
+  if [ "$MANAGED_WORKERS_STOPPED" -eq 1 ]; then
+    python3 "$APP_ROOT/bin/lib/dev_worker_generations.py" --workspace "$APP_ROOT" --mode finish-drained || return 1
+  fi
+}
+
 run_full_restart() {
   log "Starting full restart update..."
   if migrations_changed_in_trigger_context; then
@@ -894,6 +943,7 @@ run_full_restart() {
 
   setup_and_start_dev
 
+  finish_managed_maintenance
   log "Full restart update complete."
 }
 
@@ -950,6 +1000,7 @@ case "$MODE" in
     log_trigger_context
     check_failure_lock
     enforce_safe_mode
+    try_worker_generation_update
     if [ "$MODE" = "--full" ]; then
       run_full_restart
       exit 0
@@ -979,16 +1030,22 @@ case "$MODE" in
   --recover)
     configure_logging
     log_trigger_context
-    run_admission_recovery
+    if [ -e "$APP_ROOT/tmp/dev-worker-generations/current.json" ]; then
+      try_worker_generation_update
+      run_full_restart
+    else
+      run_admission_recovery
+    fi
     ;;
-  --full)
+  --full|--drained|--rollback)
     configure_logging
     log_trigger_context
     check_failure_lock
+    try_worker_generation_update
     run_full_restart
     ;;
   *)
-    echo "Usage: bin/dev-update [--lightweight|--full|--recover]" >&2
+    echo "Usage: bin/dev-update [--lightweight|--full|--drained|--recover|--rollback]" >&2
     exit 1
     ;;
 esac

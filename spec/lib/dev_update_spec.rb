@@ -56,6 +56,48 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     ENV["DEV_SUPERVISOR_FAST_DIAGNOSTICS"] = previous
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "leaves a pending rolling handoff serving work without pulling or stopping services" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(2)\n")
+
+      _stdout, _stderr, status = Open3.capture3(trigger_context_env(dir), script_path, "--full", chdir: dir)
+
+      expect(status.exitstatus).to eq(2)
+      expect(File.exist?(File.join(dir, "calls.log"))).to be(false)
+      expect(read_updater_log(dir)).to include("handoff is pending")
+      expect(read_updater_log(dir)).not_to include("update complete")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "does not fall through to a supervisor restart after a managed generation failure" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(1)\n")
+
+      _stdout, _stderr, status = Open3.capture3(trigger_context_env(dir), script_path, "--lightweight", chdir: dir)
+
+      expect(status.exitstatus).to eq(1)
+      expect(File.exist?(File.join(dir, "calls.log"))).to be(false)
+      expect(read_updater_log(dir)).to include("no supervisor restart is authorized")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "uses ordinary drained maintenance for an unmanaged explicit drained request" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+
+      _stdout, stderr, status = Open3.capture3(trigger_context_env(dir), script_path, "--drained", chdir: dir)
+
+      expect(status.success?).to be(true), stderr
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(true)
+      expect(read_updater_log(dir)).to include("Full restart update complete")
+    end
+  end
+
   # @spec POSTGRESQL-PERSISTENCE-011
   it "disables automatic schema dumps for setup and migration subprocesses" do
     [ false, true ].each do |migration_trigger|
@@ -149,7 +191,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       stdout, stderr, status = Open3.capture3(env, script_path, "--full", chdir: dir)
       updater_log = read_updater_log(dir)
 
-      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
+      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}\n#{updater_log}" }
       expect(File.exist?(socket_path)).to be(false)
       expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
       expect(File.exist?(File.join(dir, "setup-ran"))).to be(true)
@@ -1509,7 +1551,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     FileUtils.cp(script_source, script_path)
     FileUtils.chmod("+x", script_path)
     FileUtils.cp(File.expand_path("../../bin/lib/dev_supervisor.sh", __dir__), File.join(dir, "bin", "lib", "dev_supervisor.sh"))
-    %w[dev_worker_admission.sh worker_admission.py worker_admission_cohort.py].each do |name|
+    %w[dev_worker_admission.sh worker_admission.py worker_admission_cohort.py rolling_worker_handoff.py dev_worker_generations.py].each do |name|
       FileUtils.cp(File.expand_path("../../bin/lib/#{name}", __dir__), File.join(dir, "bin", "lib", name))
     end
 

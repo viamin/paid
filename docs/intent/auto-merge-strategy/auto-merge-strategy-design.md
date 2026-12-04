@@ -247,6 +247,26 @@ next poll can retry. A PR blocked by anything else (red CI, unresolved
 threads, incomplete blocking reviews) is waiting on the agent, not the owner,
 and never generates a request.
 
+## Explicitly disabled optional screenshot workflows
+
+The repository administrator may temporarily disable the known screenshot capture
+and publisher workflows in `viamin/paid`; this exception does not apply to other
+repositories. After a fresh provider read proves the exact workflow
+ID, canonical path and `disabled_manually` state, their historical pre-execution
+`startup_failure` is not an applicable CI requirement. The existing provider
+record remains intact; no success or skipped result is fabricated. The exception
+is limited to `.github/workflows/pr-screenshots.yml` and
+`.github/workflows/pr-screenshots-publish.yml`, which are optional screenshot
+infrastructure, not CI/system/security verification. Other conclusions, actual
+failed checks, active workflows and unknown identities remain blocking. An
+incomplete or malformed workflow inventory cannot authorize an exclusion. Run
+paths may carry a GitHub `@ref` suffix; only the canonical path is compared with
+the provider metadata. Unavailable optional metadata retains the blocking run
+and the rest of the inventory without contributing a shared-health failure.
+Global credential refresh and rate-limit handling remain unchanged. Re-enabling a workflow restores ordinary failure handling on the next
+fresh read. This does not change GitHub event permissions or screenshot review
+obligations and does not restore screenshot automation.
+
 ## What this is not
 
 - **Not a blanket bypass of human control.** Projects must opt in through
