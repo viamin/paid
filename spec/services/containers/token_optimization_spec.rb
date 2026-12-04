@@ -20,7 +20,6 @@ RSpec.describe Containers::TokenOptimization do
         "copilot" => %w[],
         "codex" => %w[--codex],
         "gemini" => %w[--gemini],
-        "opencode" => %w[--opencode],
         "cursor" => %w[--agent cursor]
       }.each do |runner, extra_flags|
         it "runs rtk init with correct flags for #{runner}" do
@@ -49,8 +48,9 @@ RSpec.describe Containers::TokenOptimization do
       end
     end
 
+    # @spec AGENT-HARNESS-008
     context "with unsupported runners" do
-      %w[kilocode pi unknown_runner].each do |runner|
+      %w[opencode kilocode pi unknown_runner].each do |runner|
         it "does not call execute for #{runner}" do
           expect(container_service).not_to receive(:execute)
 
