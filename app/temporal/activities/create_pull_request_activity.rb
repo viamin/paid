@@ -545,7 +545,9 @@ module Activities
       if project.upstream_pr_target?
         sync_upstream_pull_request_record(agent_run_id, client, project, pr.number)
       else
-        best_effort(agent_run_id, context: "sync_created_pull_request") { sync_pull_request_record(client, project, pr.number) }
+        best_effort(agent_run_id, context: "sync_created_pull_request") do
+          sync_pull_request_record(client, project, pr.number, sync_implementation_priority: false)
+        end
       end
       best_effort(agent_run_id, context: "publish_tdd_test_revision") do
         publish_tdd_test_revision(agent_run, pr.number) if agent_run.tdd_test_writing_phase? && pr_action != "reused"
@@ -1338,12 +1340,13 @@ module Activities
     end
 
     # @spec UPSTREAM-PR-004
-    def sync_pull_request_record(client, project, pr_number)
+    def sync_pull_request_record(client, project, pr_number, sync_implementation_priority: true)
       github_issue = client.issue(pull_request_repository(project), pr_number)
       Issues::UpsertFromGithub.call(
         project: project,
         github_issue: github_issue,
-        source: project.upstream_pr_target? ? Issue::UPSTREAM_PULL_REQUEST_SOURCE : Issue::GITHUB_SOURCE
+        source: project.upstream_pr_target? ? Issue::UPSTREAM_PULL_REQUEST_SOURCE : Issue::GITHUB_SOURCE,
+        sync_implementation_priority: sync_implementation_priority
       )
     rescue GithubClient::ApiError, GithubClient::AuthenticationError, GithubClient::NotFoundError => e
       raise_upstream_permission_error!(project, e)
@@ -1358,7 +1361,7 @@ module Activities
     # to retry the sync. Treat it as best-effort instead: the local Issue row
     # is healed on a later run via reconcile_missing_source_pull_requests!.
     def sync_upstream_pull_request_record(agent_run_id, client, project, pr_number)
-      sync_pull_request_record(client, project, pr_number)
+      sync_pull_request_record(client, project, pr_number, sync_implementation_priority: false)
     rescue Temporalio::Error::ApplicationError
       raise
     rescue StandardError => e
