@@ -104,6 +104,8 @@ class Generations:
         if self.state_path.exists() or self.state_path.is_symlink():
             state = read_json(self.state_path)
             if state.get('phase', '').startswith('bootstrap_'):
+                if revision is not None:
+                    raise HandoffError('a pinned source revision requires an active immutable local generation')
                 if mode not in ('auto', 'snapshot', 'recover'):
                     raise HandoffError('initial snapshot conversion must finish its recorded drain and activation')
                 return self.resume_snapshot(state)
@@ -117,6 +119,11 @@ class Generations:
                 self.verify_stopped(state)
                 return 0
             if state['phase'] in ('maintenance', 'stopped') or mode == 'drained':
+                if revision is not None:
+                    # A pinned adoption needs a live cohort; finishing the drained
+                    # maintenance instead would report success for an adoption
+                    # that never ran.
+                    raise HandoffError('a pinned source revision requires an active immutable local generation; the drained maintenance must finish first')
                 return self.drain(state)
             if mode == 'rollback':
                 if state['phase'] != 'handoff':
@@ -157,7 +164,7 @@ class Generations:
                 raise HandoffError('dirty primary source requires bin/dev-update --snapshot')
         return self.prepare(state)
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-012 DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def prepare_snapshot(self, previous, *, local_only=False, revision=None):
         if self.environment.get('RAILS_ENV', 'development') != 'development' or self.git('rev-parse', '--abbrev-ref', 'HEAD') != 'main':
             raise HandoffError('local snapshots require the development primary checkout on main')
@@ -179,17 +186,16 @@ class Generations:
         pool = old['agent']['slot_pool']['directory']
         if any(value['slot_pool']['directory'] != pool for value in old.values()):
             raise HandoffError('old roles do not share one slot pool')
-        if revision is not None:
-            if not re.fullmatch(r'[0-9a-f]{40}', revision):
-                raise HandoffError('snapshot revision must be a full commit SHA')
-            for source in {value['revision'] for value in old.values()}:
-                self.git('merge-base', '--is-ancestor', source, revision)
+        primary_head = self.require_descendant(revision, old) if revision is not None else None
         self.check_headroom()
         self.check_database_headroom(old)
         generation = self.directory / uuid.uuid4().hex
         private_directory(generation)
         snapshotter = SourceSnapshot(self.root)
         snapshot = snapshotter.capture_commit(generation / 'source', revision) if revision is not None else snapshotter.capture(generation / 'source')
+        if primary_head is not None and self.git('rev-parse', 'HEAD') != primary_head:
+            self.discard_snapshot(snapshotter, generation)
+            raise HandoffError('primary checkout moved during the pinned snapshot capture')
         changes = set()
         for value in old.values():
             changes.update(self.git('diff', '--name-only', '-z', value['revision'], snapshot['revision']).split('\0'))
@@ -217,6 +223,34 @@ class Generations:
             state['previous_source'] = {key: previous.get(key) for key in ('source', 'generation', 'snapshot', 'local_snapshot')}
         self.save(state)
         return self.resume(state) if previous else self.resume_snapshot(state)
+
+    def require_descendant(self, revision, old):
+        """Refuse a pinned revision that does not descend from every current source.
+
+        The primary checkout runs web and GoodJob, so the replacement worker
+        source must contain the primary HEAD as well as every active local
+        worker revision. A worker source behind the checkout would run older
+        code than the services that hand it work.
+        """
+        if not re.fullmatch(r'[0-9a-f]{40}', revision):
+            raise HandoffError('snapshot revision must be a full commit SHA')
+        primary_head = self.git('rev-parse', 'HEAD')
+        self.require_existing_commit(revision)
+        for source in {primary_head, *(value['revision'] for value in old.values())}:
+            try:
+                self.git('merge-base', '--is-ancestor', source, revision)
+            except HandoffError as error:
+                raise HandoffError('pinned snapshot revision must descend from every active local worker revision and the primary HEAD') from error
+        return primary_head
+
+    def require_existing_commit(self, revision):
+        """Refuse a revision that does not identify a commit in this repository."""
+        try:
+            resolved = self.git('rev-parse', '--verify', revision + '^{commit}')
+        except HandoffError as error:
+            raise HandoffError('pinned snapshot revision must identify an existing commit') from error
+        if resolved != revision:
+            raise HandoffError('pinned snapshot revision must identify an existing commit')
 
     def validate_snapshot_replacement(self, state):
         controller = self.controller(state)

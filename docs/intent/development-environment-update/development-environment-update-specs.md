@@ -180,15 +180,16 @@
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-015** — When an explicit committed local
   worker revision is requested, Paid SHALL require a full commit SHA descending
-  from every active immutable local worker revision, then retain cumulative
-  compatibility, readiness, shared-budget, admission, retirement and rollback
-  checks. Bootstrap and unpinned inputs SHALL defer. The primary HEAD, index,
-  pending edits and web service SHALL remain unchanged; GoodJob adoption SHALL
-  follow DEVELOPMENT-ENVIRONMENT-UPDATE-016. Checkout mutation or
-  source races SHALL defer before admission. Pending handoffs SHALL retain their
-  existing pinned target. Receipts SHALL identify excluded primary changes and
-  SHALL NOT authorize an adoption claim for the whole dirty primary source.
-  Ordinary full-workspace snapshots SHALL retain their existing contract.
+  from every active immutable local worker revision and from the current primary
+  HEAD, then retain cumulative compatibility, readiness, shared-budget,
+  admission, retirement and rollback checks. Bootstrap, unpinned inputs and
+  drained maintenance SHALL defer. The primary HEAD, index, pending edits and
+  other services SHALL remain unchanged; GoodJob adoption SHALL follow
+  DEVELOPMENT-ENVIRONMENT-UPDATE-016. Checkout mutation or source races SHALL
+  defer before admission. Pending handoffs SHALL retain their existing pinned
+  target. Receipts SHALL identify excluded primary changes and SHALL NOT
+  authorize an adoption claim for the whole dirty primary source. Ordinary
+  full-workspace snapshots SHALL retain their existing contract.
   *Code:* `bin/dev-update`, `bin/lib/dev_worker_snapshot.py`,
   `bin/lib/dev_worker_generations.py`.
   *Tests:* `spec/support/dev_worker_snapshot_cases.py`,

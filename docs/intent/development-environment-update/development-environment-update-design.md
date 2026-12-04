@@ -353,11 +353,17 @@ rotation requires coordinated web/worker adoption.
 An unrelated incompatible edit in the primary workspace must not require
 reverting that edit or weakening compatibility checks to adopt a reviewed worker
 repair. `bin/dev-update --snapshot-revision COMMIT_SHA` selects a committed full
-SHA descending from every current immutable local worker source. It is available
-only after immutable local generation ownership exists. The existing cumulative
-change classifier still rejects workflow, schema, dependency and configuration
-changes that require coordinated maintenance. Standby readiness, shared budgets,
-SDK draining, instance-bound retirement, rollback and pinned recovery are unchanged.
+SHA descending from every current immutable local worker source and from the
+current primary HEAD. It is available only after immutable local generation
+ownership exists, and a request against a recorded bootstrap or a drained
+maintenance defers instead of resuming or consuming that recorded work. The
+primary checkout runs web and GoodJob, so a worker source behind the primary
+HEAD would run older code than the services that hand it work; requiring that
+ancestry keeps the replacement source aligned with the checkout those services
+run. The existing cumulative change classifier still rejects workflow, schema,
+dependency and configuration changes that require coordinated maintenance.
+Standby readiness, shared budgets, SDK draining, instance-bound retirement,
+rollback and pinned recovery are unchanged.
 
 The selected worktree must remain clean after checkout hooks, and the primary
 source fingerprint must remain unchanged during capture. No pending primary
