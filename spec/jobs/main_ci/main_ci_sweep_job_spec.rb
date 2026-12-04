@@ -14,12 +14,9 @@ RSpec.describe MainCiSweepJob do
   end
 
   describe "pending sweep deliveries", :good_job do
-    around do |example|
-      original_adapter = described_class.queue_adapter
-      described_class.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
-      example.run
-    ensure
-      described_class.queue_adapter = original_adapter
+    before do
+      allow(described_class).to receive(:queue_adapter)
+        .and_return(GoodJob::Adapter.new(execution_mode: :external))
     end
 
     def pending_sweeps
@@ -93,14 +90,15 @@ RSpec.describe MainCiSweepJob do
     let(:release) { Queue.new }
     let(:workers) { [] }
 
+    before do
+      allow(described_class).to receive(:queue_adapter).and_return(adapter)
+    end
+
     around do |example|
-      original_adapter = described_class.queue_adapter
-      described_class.queue_adapter = adapter
       example.run
     ensure
       3.times { release << true }
       workers.each { |worker| worker.kill.join if worker.alive? }
-      described_class.queue_adapter = original_adapter
       GoodJob::Job.where(job_class: described_class.name, queue_name: queue).delete_all
     end
 
