@@ -3,7 +3,7 @@
 --color
 --profile 5
 
-spec/temporal/activities/clone_repo_activity_spec.rb
-spec/temporal/activities/base_activity_spec.rb
-spec/services/containers/token_optimization_spec.rb
+--pattern spec/{temporal/activities/clone_repo_activity_spec.rb,temporal/activities/base_activity_spec.rb,services/containers/token_optimization_spec.rb}
 --seed 46205
+--format json
+--out tmp/test_prof/clone-6097.json
