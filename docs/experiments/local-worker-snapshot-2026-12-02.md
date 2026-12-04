@@ -29,3 +29,38 @@ The replacement agent/poll PIDs were 1781916 and
 1781915. The primary web and job services remained
 running, and the maintenance scheduler pauses were restored. Detailed receipts
 retain the failed pre-launch attempts and their operator reconciliation.
+
+## Rolling handoff and rollback verified
+
+A second clean generation admitted real agent and poll activities while the prior
+workers remained alive. A declared, bounded shared admission-lock fixture held
+the prior agent gate for deterministic pre-retirement rollback; it did not
+represent an agent CLI task. The fixture was released when rollback began.
+
+Rollback fenced both cohorts until replacement RunAgent33597 finished under its
+original execution allowance, then retired the replacement and restored the
+prior source identity. Interrupted recovery completed through `--recover`.
+This protocol pauses new admission during rollback; forward handoff keeps new
+admission open while the old generation drains.
+
+The subsequent forward handoff adopted clean source
+`fe973f280249e573d79913153c34e122230c0aa1` in generation
+`f7bf3c7dbfb049ad977f1b538a09ff0c`. Source/pool/service checks passed, primary
+source and staging matched the capture, and all prior exact worker instances
+and the fixture holder were absent. Web health returned 200 and its original
+service processes remained alive. No owner was cancelled and no deadline,
+concurrency allowance or retry budget was increased. Fresh retired readiness
+observations can keep the trusted adoption check unknown for five minutes.
+
+A subsequent forward handoff verified real agent CLI overlap at
+2026-12-02T23:54:48Z: old worker1841783 retained RunAgent33580 while replacement
+worker1854368 admitted RunAgent33572. Both had fresh SDK heartbeats and recent
+CLI output. Recorded source/cohort/shared-capacity checks matched; old admission
+was fenced, replacement admission was open, and no stop intent was recorded.
+The old owner remained running under its original allowance. Detailed evidence
+is in `real-agent-overlap.json` beside the other private receipts.
+
+These are devcontainer operating checks. Native workflow-history replay was
+not exercised. The missing primary
+supervisor remains separately tracked in #6054. Later local source edits require
+another snapshot before claiming current adoption.

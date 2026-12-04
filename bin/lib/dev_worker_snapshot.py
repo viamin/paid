@@ -107,6 +107,14 @@ class SourceSnapshot:
                 'primary_revision': revision, 'primary_signature': before,
                 'primary_deployment_revision': primary_identity, 'files': list(files), 'excluded_operational_notes': excluded}
 
+    def discard(self, destination):
+        destination = Path(destination)
+        branch = self.git('branch', '--show-current', cwd=destination).decode().strip()
+        if not branch.startswith('paid/local-snapshot/'):
+            raise HandoffError('refusing to discard a non-snapshot worktree')
+        self.git('worktree', 'remove', str(destination))
+        self.git('branch', '-D', branch)
+
     def deployment_identity(self):
         signal = self.root / 'app/services/trusted_measurements/deployment_signal.rb'
         if not signal.is_file():

@@ -53,6 +53,18 @@ class SnapshotCases(unittest.TestCase):
         SourceSnapshot(self.root).capture(self.destination)
         self.assertFalse((self.destination / 'app/code.rb').exists())
 
+    def test_discard_removes_the_registered_worktree_and_private_branch(self):
+        snapshot = SourceSnapshot(self.root)
+        snapshot.capture(self.destination)
+        branch = subprocess.check_output(
+            ['git', '-C', str(self.destination), 'branch', '--show-current']).decode().strip()
+
+        snapshot.discard(self.destination)
+
+        self.assertFalse(self.destination.exists())
+        self.assertNotIn(str(self.destination), self.git('worktree', 'list', '--porcelain'))
+        self.assertNotIn(branch, self.git('branch', '--list', 'paid/local-snapshot/*'))
+
     def test_normal_commit_hook_failure_prevents_capture(self):
         hook = self.root / '.git/hooks/pre-commit'
         hook.write_text('#!/bin/sh\nexit 1\n')

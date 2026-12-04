@@ -639,6 +639,12 @@ module Activities
         head_sha: head_sha,
         head_updated_at: head_updated_at
       }
+      # @spec CONTAINER-RUNTIME-081
+      if ReviewDependencyImages::AutomaticSelection.blocked?(project: project, pr_number: issue.github_number, head_sha: head_sha)
+        return { issue_id: issue.id, pr_number: issue.github_number, phase: issue.pr_review_phase,
+                 focus: "review_feedback", triggers: [ { type: "review_environment_unavailable", details: "Recorded review environment unavailable" } ] }
+      end
+
       # @spec INTENT-CONFORMANCE-010
       IntentConformance::ScheduleReview.call(project: project, issue: issue, pr_head_sha: head_sha)
 
@@ -830,9 +836,10 @@ module Activities
       end
 
       all_triggers = blocking_triggers + (human_triggers || [])
+      environment_only_stop = all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
 
-      # Only fetch PR data and check runs if blocking review triggers aren't enough.
-      if all_triggers.empty?
+      # An environment limitation is not repair work and must not hide failing CI.
+      if environment_only_stop
         pr_data ||= fetch_pr_data(client, project, issue)
         checks = fetch_check_runs(client, project, pr_data)
         ci_triggers = ci_failure_triggers_with_retry(checks || [], client: client, project: project, issue: issue)
@@ -848,20 +855,17 @@ module Activities
         all_triggers.concat(check_merge_conflicts(project, issue, pr_data))
       end
 
-      # Only fetch conversation comments if still no triggers.
-      if all_triggers.empty? && !skip_comment_signals
+      # Look for actionable comments even when the only signal is a limited review.
+      if !skip_comment_signals && environment_only_stop
         all_triggers.concat(check_conversation_comments(client, project, issue, last_run))
 
-        # Only check changes_requested if still no triggers.
-        if all_triggers.empty?
+        # Fall back to review bodies when no actionable signal was found.
+        if all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
           reviews ||= fetch_reviews(client, project, issue)
           all_triggers.concat(standalone_review_feedback_from_reviews(project, reviews, last_run, issue: issue, client: client))
         end
 
-        # A COMMENTED review body can carry a finding where GitHub could not
-        # create an inline thread (for example, an unchanged line). It routes
-        # through the same review_feedback focus as ordinary review signals.
-        if all_triggers.empty?
+        if all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
           reviews ||= fetch_reviews(client, project, issue)
           all_triggers.concat(changes_requested_from_reviews(project, reviews, last_run))
         end
@@ -2798,6 +2802,10 @@ module Activities
 
     BODY_ONLY_REVIEW_PROVIDER_KEYS = %w[codex paid_agent].freeze
     PAID_REVIEW_ENVIRONMENT_UNAVAILABLE_MARKER = "<!-- paid-review-environment-unavailable -->".freeze
+    LEGACY_PAID_REVIEW_ENVIRONMENT_NOTICE = (
+      "Limited static review: bounded dependency preparation timed out. " \
+      "No local tests were run. This is not a clean review or merge authorization."
+    ).freeze
 
     # @spec FOCUSED-RUN-012, REVIEW-PR-009
     def check_review_bot_status(reviews, unresolved_threads, project: nil, last_run: nil, client: nil, issue: nil,
@@ -3801,7 +3809,9 @@ module Activities
       return false unless review.is_a?(Hash)
       return false unless RunnerSupport.runner_bot_username_for?("paid_agent", review[:user_login])
 
-      review[:body].to_s.include?(PAID_REVIEW_ENVIRONMENT_UNAVAILABLE_MARKER)
+      body = review[:body].to_s
+      body.include?(PAID_REVIEW_ENVIRONMENT_UNAVAILABLE_MARKER) ||
+        body.lines.any? { |line| line.strip == LEGACY_PAID_REVIEW_ENVIRONMENT_NOTICE }
     end
 
     def paid_agent_review_clean?(body)

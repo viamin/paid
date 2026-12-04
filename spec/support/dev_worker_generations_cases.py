@@ -199,6 +199,32 @@ class GenerationCases(unittest.TestCase):
             capture.return_value.capture.return_value = {'revision': 'a' * 40}
             self.assertEqual(self.manager.prepare_snapshot(None, local_only=True), 2)
 
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    def test_unchanged_snapshot_discards_the_unrecorded_generation(self):
+        previous = {'new_readiness': str(self.root / 'old')}
+        fixture = self.fixture()
+        old = fixture.handoff.snapshot(fixture.old)
+        snapshot = {'revision': old['agent']['revision']}
+        def git(*arguments):
+            if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
+                return 'main'
+            if arguments[0] == 'diff':
+                return ''
+            raise AssertionError(arguments)
+        with patch.object(self.manager, 'git', side_effect=git), \
+                patch('dev_worker_generations.Handoff') as handoff, \
+                patch('dev_worker_generations.cohort_check'), patch('dev_worker_generations.source_check'), \
+                patch('dev_worker_generations.SourceSnapshot') as capture, \
+                patch.object(self.manager, 'check_headroom'), patch.object(self.manager, 'check_database_headroom'):
+            handoff.return_value.snapshot.return_value = old
+            capture.return_value.capture.return_value = snapshot
+
+            self.assertEqual(self.manager.prepare_snapshot(previous, local_only=True), 0)
+
+            destination = capture.return_value.capture.call_args.args[0]
+            capture.return_value.discard.assert_called_once_with(destination)
+            self.assertFalse(destination.parent.exists())
+
     def orphan_fixture(self):
         proc = self.root / 'proc'
         proc.mkdir()

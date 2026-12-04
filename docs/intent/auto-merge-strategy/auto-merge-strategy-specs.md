@@ -245,14 +245,18 @@
 - [x] **AUTO-MERGE-011** — When an automatic merge-conflict repair run
   reaches existing-PR completion, the completion activity SHALL bound the
   semantic scope assessment and its required durable bookkeeping within one
-  finite enclosing activity deadline. The execute-entry PR metadata read and
-  comparison reads that gather assessment evidence SHALL be bounded by that
+  finite enclosing activity deadline. The execute-entry PR metadata, uncached
+  base/head ref reads and comparison reads that gather assessment evidence SHALL be bounded by that
   same enclosing budget, and their elapsed time SHALL be deducted before the
   assessment request is admitted; the assessment request SHALL receive
   only the enclosing budget remaining after a deliberate publication
   reserve, and a retry of that activity SHALL reuse the persisted assessment
   bound to the exact recorded pre-run, integration-base, and pushed head
-  SHAs instead of re-assessing, so retries add no LLM spend. When no
+  SHAs instead of re-assessing, so retries add no LLM spend. The current
+  provider head SHALL match the
+  producer result before reuse or assessment, and the current base ref SHALL
+  supply the integration comparison. Missing refs, a moved head or failed ref
+  reads SHALL produce an unavailable assessment without an LLM request. When no
   assessment budget remains after the reserve — or a bounded PR metadata or
   comparison read exhausts it — the activity SHALL record an
   unavailable assessment without issuing a request. A malformed, unavailable,
@@ -331,3 +335,20 @@
   `app/services/automation/signals/pull_request_collector.rb`.
   *Test:* `spec/jobs/auto_release_evaluation_job_spec.rb`,
   `spec/services/automation/signals/pull_request_collector_spec.rb`.
+
+- [x] **AUTO-MERGE-016** — When the repository administrator has explicitly
+  disabled a known optional screenshot workflow in `viamin/paid`, Paid MAY exclude
+  only its
+  pre-execution `startup_failure` from applicable workflow inventory after a
+  fresh provider read proves matching positive workflow identity, exact path
+  and `disabled_manually` state for the observed HEAD. Active, unknown,
+  unavailable, mismatched and incomplete observations SHALL remain blocking.
+  Canonical run paths SHALL ignore GitHub ref suffixes. Metadata lookup
+  permission and transport errors SHALL retain the run and other workflow
+  evidence without recording a shared GitHub health failure. Global credential
+  refresh and rate-limit handling SHALL remain unchanged.
+  Actual check failures and all CI, system and security workflow failures SHALL
+  remain unchanged. Historical provider records SHALL NOT be deleted or
+  rewritten, and Actions event policy SHALL NOT be broadened.
+  *Code:* `app/services/github_client.rb`.
+  *Tests:* `spec/services/github_client_spec.rb`.

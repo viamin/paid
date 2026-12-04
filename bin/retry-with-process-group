@@ -3,6 +3,9 @@
 
 set -euo pipefail
 
+# @spec TEST-SUITE-023
+mkdir -p -- "${TMPDIR:-/tmp}"
+
 attempt_limit="${DEPENDENCY_SETUP_MAX_ATTEMPTS:-5}"
 attempt_timeout="${DEPENDENCY_SETUP_TIMEOUT:-20m}"
 termination_grace="${DEPENDENCY_SETUP_TERMINATION_GRACE:-30s}"
@@ -157,10 +160,10 @@ trap 'on_signal INT' INT
 
 run_attempt() {
   local timeout_marker watchdog_ready group_leader watchdog watchdog_group_leader status
-  timeout_marker="$(mktemp)"
+  timeout_marker="$(mktemp)" || return "$?"
   rm -f "$timeout_marker"
   active_timeout_marker="$timeout_marker"
-  watchdog_ready="$(mktemp)"
+  watchdog_ready="$(mktemp)" || return "$?"
   rm -f "$watchdog_ready"
   active_watchdog_ready="$watchdog_ready"
   setsid "$@" &
@@ -250,9 +253,12 @@ run_attempt() {
   return "$status"
 }
 
+last_status=1
 for attempt in $(seq 1 "$attempt_limit"); do
   if run_attempt "$@"; then
     exit 0
+  else
+    last_status=$?
   fi
 
   if [[ "$attempt" -lt "$attempt_limit" ]]; then
@@ -261,4 +267,4 @@ for attempt in $(seq 1 "$attempt_limit"); do
   fi
 done
 
-exit 1
+exit "$last_status"

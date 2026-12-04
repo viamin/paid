@@ -5,6 +5,12 @@ set -u
 APP_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APP_ROOT" || exit
 
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-017
+if [ -e "$APP_ROOT/tmp/dev-worker-generations/executor-transition.json" ] || [ -L "$APP_ROOT/tmp/dev-worker-generations/executor-transition.json" ]; then
+  echo "An executor transition owns this checkout. Use its recorded operating workspace." >&2
+  exit 1
+fi
+
 # shellcheck source=bin/lib/dev_supervisor.sh
 source "${APP_ROOT}/bin/lib/dev_supervisor.sh"
 
