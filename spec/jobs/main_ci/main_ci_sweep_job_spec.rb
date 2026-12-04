@@ -87,6 +87,7 @@ RSpec.describe MainCiSweepJob do
   context "with concurrent producers", :good_job do
     self.use_transactional_tests = false
 
+    let(:adapter) { GoodJob::Adapter.new(execution_mode: :external) }
     let(:queue) { "main-ci-sweep-spec-#{SecureRandom.hex(8)}" }
     let(:ready) { Queue.new }
     let(:release) { Queue.new }
@@ -94,13 +95,42 @@ RSpec.describe MainCiSweepJob do
 
     around do |example|
       original_adapter = described_class.queue_adapter
-      described_class.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+      described_class.queue_adapter = adapter
       example.run
     ensure
       3.times { release << true }
       workers.each { |worker| worker.kill.join if worker.alive? }
       described_class.queue_adapter = original_adapter
       GoodJob::Job.where(job_class: described_class.name, queue_name: queue).delete_all
+    end
+
+    def enqueue_producer(job)
+      worker = Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection { job.enqueue(queue:) }
+      end
+      workers << worker
+      worker
+    end
+
+    # @spec MAIN-CI-011
+    it "coalesces a second producer before the first delivery is persisted" do
+      first = described_class.new
+      allow(adapter).to receive(:enqueue).and_wrap_original do |enqueue, job|
+        if job.job_id == first.job_id
+          ready << true
+          release.pop
+        end
+        enqueue.call(job)
+      end
+      first_worker = enqueue_producer(first)
+      raise "First producer did not reach persistence" unless ready.pop(timeout: 5)
+      second_worker = enqueue_producer(described_class.new)
+      raise "Second producer did not finish" unless second_worker.join(10)
+      release << true
+      raise "First producer did not finish" unless first_worker.join(10)
+      workers.each(&:value)
+
+      expect(GoodJob::Job.where(job_class: described_class.name, queue_name: queue).count).to eq(1)
     end
 
     # @spec MAIN-CI-011
