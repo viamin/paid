@@ -2710,6 +2710,7 @@ class GithubClient
     true
   rescue Octokit::Error, Faraday::Error => error
     raise if error.is_a?(Octokit::Unauthorized) || error.is_a?(Octokit::TooManyRequests) ||
+      (error.is_a?(Octokit::Error) && error.response_status == 429) ||
       (error.is_a?(Octokit::Forbidden) && error.message.include?("rate limit"))
 
     Rails.logger.warn(message: "github_client.optional_workflow_state_unavailable", repo: repo, sha: sha,

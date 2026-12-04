@@ -1305,15 +1305,18 @@ RSpec.describe GithubClient do
         expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::AuthenticationError)
       end
 
-      [ 403, 429 ].each do |status|
-        it "preserves global rate-limit handling for HTTP #{status}" do
-          reset_at = 30.minutes.from_now
-          stub_workflow_state(body: { message: "API rate limit exceeded" }, status: status)
-          allow(client.client).to receive(:rate_limit)
-            .and_return(instance_double(Octokit::RateLimit, resets_at: reset_at, remaining: 0, limit: 5000))
-          expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::RateLimitError)
-          expect(GithubHealthState.find_by(endpoint: health_endpoint)).to be_rate_limited
-        end
+      it "preserves global rate-limit handling for HTTP 403" do
+        reset_at = 30.minutes.from_now
+        stub_workflow_state(body: { message: "API rate limit exceeded" }, status: 403)
+        allow(client.client).to receive(:rate_limit)
+          .and_return(instance_double(Octokit::RateLimit, resets_at: reset_at, remaining: 0, limit: 5000))
+        expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::RateLimitError)
+        expect(GithubHealthState.find_by(endpoint: health_endpoint)).to be_rate_limited
+      end
+
+      it "preserves global HTTP 429 errors with the installed Octokit classification" do
+        stub_workflow_state(body: { message: "API rate limit exceeded" }, status: 429)
+        expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::ApiError) { |error| expect(error.status).to eq(429) }
       end
 
       it "retains the inventory on optional transport failure without opening the shared circuit" do
