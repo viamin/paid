@@ -36,6 +36,7 @@ module Tools
         error_message: run.error_message,
         prepared_review_image: run.external_metadata[ReviewDependencyImages::Selection::KEY],
         prepared_review_capability: run.external_metadata["review_dependency_capability"],
+        prepared_review_admission: run.external_metadata[ReviewDependencyImages::AutomaticSelection::KEY],
         assessment_diagnostics: PartialCloseouts::AcceptanceAuditFailure.diagnostic_for(run),
         iterations: run.iterations,
         duration_seconds: run.duration_seconds,

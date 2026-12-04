@@ -112,3 +112,15 @@
   `bin/lib/dev_worker_admission.sh`, `bin/dev-update`.
   *Tests:* `spec/support/worker_admission_cohort_cases.py`,
   `spec/lib/paid/dev_supervisor_status_spec.rb`, `spec/lib/dev_update_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-007** — When a successful pull brings
+  migration files into the live checkout, the updater SHALL apply migrations
+  before post-pull worker admission can defer either a full update or a
+  lightweight update promoted to full. It SHALL run migrations once per
+  invocation with automatic schema dumping disabled, preserve worker stop
+  authorization, and report migration failure before attempting restart.
+  Successful migration with deferred worker admission SHALL NOT be reported
+  as successful worker adoption or update completion. Orphan database pruning
+  SHALL remain in the stopped setup path.
+  *Code:* `bin/dev-update`.
+  *Test:* `spec/lib/dev_update_spec.rb`.

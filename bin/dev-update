@@ -50,6 +50,7 @@ WORKER_ADOPTION_POLL_COUNT="${DEV_UPDATE_WORKER_ADOPTION_POLL_COUNT:-120}"
 WORKER_DRAIN_POLL_COUNT="${DEV_UPDATE_WORKER_DRAIN_POLL_COUNT:-120}"
 STARTUP_CLEANUP_KILL_ALL="${DEV_UPDATE_STARTUP_CLEANUP_KILL_ALL:-}"
 STASHED_CHANGES=0
+MIGRATIONS_APPLIED=0
 FAILURE_LOCK_FILE="${APP_ROOT}/tmp/dev-update-failure.lock"
 FAILURE_REASON_FILE="${FAILURE_LOCK_FILE}.reason"
 MAX_CONSECUTIVE_FAILURES="${DEV_UPDATE_MAX_CONSECUTIVE_FAILURES:-3}"
@@ -542,6 +543,7 @@ run_setup() {
 
 run_migrations_if_needed() {
   migrations_changed || return 0
+  [ "$MIGRATIONS_APPLIED" -eq 0 ] || return 0
 
   log "Migration files changed; running bin/rails db:migrate before restart..."
   local output
@@ -561,7 +563,7 @@ run_migrations_if_needed() {
     fail "bin/rails db:migrate failed. Fix the migration and rerun bin/dev-update --full."
   fi
 
-  prune_worktree_databases
+  MIGRATIONS_APPLIED=1
 }
 
 run_prompt_default_sync() {
@@ -859,6 +861,7 @@ setup_and_start_dev() {
     fail "Full restart aborted because bin/setup --skip-server failed."
   fi
   run_migrations_if_needed
+  migrations_changed && prune_worktree_databases
   # @spec PROMPT-DEFAULT-SYNC-007
   run_prompt_default_sync_or_fail
 
@@ -884,6 +887,8 @@ run_full_restart() {
     recover_dev_if_needed
     fail "git pull --ff-only failed. Check for diverged history or upstream issues."
   fi
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-007
+  run_migrations_if_needed
   wait_for_workers_to_drain || fail "Temporal worker state was not safe to stop; the update was deferred before stopping Overmind. Resolve the reported worker state and rerun bin/dev-update --full."
   stop_overmind
 
@@ -958,6 +963,8 @@ case "$MODE" in
     fi
     if restart_required_from_pull; then
       log "Pull included restart-worthy files outside the trigger context; upgrading to full restart."
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-007
+      run_migrations_if_needed
       wait_for_workers_to_drain || fail "Temporal worker state was not safe to stop; the update was deferred before stopping Overmind. Resolve the reported worker state and rerun bin/dev-update --full."
       stop_overmind
       setup_and_start_dev

@@ -215,3 +215,18 @@ identity checks. Unknown output remains unavailable. Report discovery failures
 separately from unsupported admission capability so a failed status read does
 not misclassify capable workers as legacy. Dirty or changed worker source still
 requires task-safe drained bootstrap before immutable rolling generations.
+
+## Migrations After Pull
+
+Once a successful pull publishes migration files, `bin/dev-update` applies them
+before checking worker admission, on both the full and promoted lightweight
+paths. Worker admission can defer a restart, but cannot leave the live checkout
+with an unapplied migration and Rails returning `PendingMigrationError`.
+Known migration triggers still require safe admission before stopping and
+pulling; a deferred pre-pull update does not change the checkout.
+
+Migration execution is explicit, disables automatic schema dumping, and runs
+once per invocation. A migration failure stops the update before restart and
+is reported as a migration failure. Setup and orphan database pruning remain
+part of the stopped restart path. Successful migration does not imply worker
+adoption: failed admission still reports the update as deferred.
