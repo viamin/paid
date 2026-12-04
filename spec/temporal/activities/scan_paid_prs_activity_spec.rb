@@ -3200,6 +3200,26 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(automation_scan_results(result)).to include(hash_including(focus: "ci_fix"))
         expect(review_pr.reload.pr_review_phase).to eq("draft")
       end
+
+      # @spec FOCUSED-RUN-014
+      it "keeps a paid-agent review retry while suppressing unchanged review-bot coding feedback" do
+        project.update!(review_settings: {
+          "enabled" => true,
+          "methods" => {
+            "copilot" => { "enabled" => true },
+            "paid_agent" => { "enabled" => true, "termination" => { "max_review_rounds" => 3 } }
+          }
+        })
+        create(:agent_run, :failed, project: project, issue: review_pr, source_pull_request_number: 42,
+          goal: "review", completed_at: 1.minute.ago)
+
+        result = activity.execute(project_id: project.id)
+
+        trigger_types = automation_scan_results(result).flat_map { |scan| scan[:triggers].map { |trigger| trigger[:type] } }
+        expect(trigger_types).to eq([ "review_goal_retry" ])
+        expect(decision_types(result)).to include("record_review_goal_retry", "queue_review_run")
+        expect(decision_types(result)).not_to include("queue_create_pr_run", "record_pr_followup")
+      end
     end
 
     context "when review bot review had comments but all threads are resolved" do
