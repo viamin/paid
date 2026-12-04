@@ -96,7 +96,7 @@ module WorkerAdmissionRecovery
         File.write(File.join(directory, "release-remote"), "release")
         handles.first.result
         wait_for do
-          handles.last.fetch_history_events.count { |event| event.workflow_task_started_event_attributes } >= 2
+          handles.last.fetch_history_events.count(&:workflow_task_started_event_attributes) >= 2
         end
         wait_for do
           File.open(File.join(directory, "old/paid-worker-ready-temporal_worker-agent.admission.lock"), File::RDWR) do |lock|
