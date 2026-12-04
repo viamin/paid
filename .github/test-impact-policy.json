@@ -28,5 +28,5 @@
     "spec/services/staged_closeout_adoption/mappings*_spec.rb",
     "spec/services/trusted_measurements/**/*_spec.rb"
   ],
-  "source_inspection_audit_complete": false
+  "source_inspection_audit_complete": true
 }

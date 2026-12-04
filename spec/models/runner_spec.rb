@@ -1986,7 +1986,7 @@ RSpec.describe Runner do
     def expect_minimax_runtime(runtime, model:, api_key:)
       expect(runtime.model).to eq("minimax/#{model}")
       expect(runtime.api_provider).to eq("minimax")
-      expect(runtime.chat_base_url).to eq("https://api.minimax.io/anthropic/v1")
+      expect(runtime.chat_base_url).to eq("https://api.minimax.io/anthropic")
       expect(runtime.chat_model).to eq(model)
       expect(runtime.env).to include(
         "ANTHROPIC_API_KEY" => api_key,
@@ -1994,6 +1994,71 @@ RSpec.describe Runner do
       )
       expect(runtime.env).not_to have_key("OPENAI_BASE_URL")
       expect(runtime.metadata[:config]["provider"]).to eq(expected_minimax_provider(model))
+    end
+
+    # @spec AGENT-HARNESS-005
+    it "composes the MiniMax Messages preflight endpoint without a duplicate version path" do
+      minimax_runner = create_opencode_runner(api_provider: "minimax", api_service_type: "minimax",
+        api_key: "test-minimax-key", model: "MiniMax-M3")
+      request = stub_request(:post, "https://api.minimax.io/anthropic/v1/messages")
+        .to_return(status: 401, headers: { "Content-Type" => "application/json" },
+          body: { type: "error", error: { type: "authentication_error", message: "invalid key" } }.to_json)
+      runtime = minimax_runner.agent_harness_runner_runtime
+
+      result = AgentHarness::Providers::Opencode.new.preflight_check(
+        env: runtime.env, provider_runtime: runtime, timeout: 1)
+
+      expect(request).to have_been_requested.once
+      expect(result).to include(healthy: false, error_category: :authentication)
+      expect(result[:diagnostics]).to include(http_status: 401, code: :invalid_credential)
+      expect(runtime.env["ANTHROPIC_BASE_URL"]).to eq("https://api.minimax.io/anthropic/v1")
+    end
+
+    describe "GLM public preflight wiring", :glm_preflight_runtime do
+      [
+        [ "zai", "zai", "glm-5.3", "https://api.z.ai/api/paas/v4" ],
+        [ "zai_coding", "zai-coding-plan", "zai-coding-plan/glm-5.3", "https://api.z.ai/api/coding/paas/v4" ]
+      ].each do |provider_key, harness_provider, configured_model, endpoint|
+        # @spec AGENT-HARNESS-007
+        it "performs the #{provider_key} API probe with its configured endpoint and bare model" do
+          glm_runner = create_opencode_runner(api_provider: provider_key, api_service_type: provider_key,
+            api_key: "test-glm-preflight-key", model: configured_model)
+          request = stub_request(:post, "#{endpoint}/chat/completions")
+            .with(headers: { "Authorization" => "Bearer test-glm-preflight-key" }) { |req| JSON.parse(req.body).fetch("model") == "glm-5.3" }
+            .to_return(status: 401, headers: { "Content-Type" => "application/json" },
+              body: { error: { code: "invalid_api_key", message: "invalid key" } }.to_json)
+          runtime = glm_runner.agent_harness_runner_runtime
+
+          result = AgentHarness::Providers::Opencode.new.preflight_check(
+            env: runtime.env.merge("ZAI_API_KEY" => "unrelated-key", "ZHIPU_API_KEY" => "unrelated-key"),
+            provider_runtime: runtime, timeout: 1)
+
+          expect(runtime.api_provider).to eq(harness_provider)
+          expect(runtime.chat_base_url).to eq(endpoint)
+          expect(runtime.chat_model).to eq(configured_model)
+          expect(request).to have_been_requested.once
+          expect(result).to include(healthy: false, preflight: :performed, error_category: :authentication)
+          expect(result.fetch(:diagnostics)).to include(http_status: 401, code: :invalid_credential)
+          expect(result.fetch(:diagnostics).to_s).not_to include("test-glm-preflight-key", endpoint)
+        end
+      end
+    end
+
+    # @spec AGENT-HARNESS-007
+    it "retains public subscription-limit diagnostics from a GLM coding-plan API probe", :glm_preflight_runtime do
+      glm_runner = create_opencode_runner(api_provider: "zai_coding", api_service_type: "zai_coding",
+        api_key: "test-glm-preflight-key", model: "glm-5.3")
+      request = stub_request(:post, "https://api.z.ai/api/coding/paas/v4/chat/completions")
+        .to_return(status: 429, headers: { "Content-Type" => "application/json", "Retry-After" => "120" },
+          body: { error: { code: "rate_limit_exceeded", message: "rate limited" } }.to_json)
+      runtime = glm_runner.agent_harness_runner_runtime
+
+      result = AgentHarness::Providers::Opencode.new.preflight_check(
+        env: runtime.env, provider_runtime: runtime, timeout: 1)
+
+      expect(request).to have_been_requested.once
+      expect(result).to include(healthy: false, preflight: :performed)
+      expect(result.fetch(:diagnostics)).to include(code: :rate_limited, limit_type: :subscription, retry_after_seconds: 120)
     end
 
     it "builds runner runtime inputs instead of a local bootstrap wrapper" do # @spec AGENT-HARNESS-004

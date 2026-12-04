@@ -112,10 +112,11 @@ installs the Temporal native build tools uses that same finite process-group
 supervisor. A transient release download failure starts a fresh complete
 installer attempt, while the installer keeps its pinned Rust, rustup, and
 protoc versions, TLS defaults, checksums, and verification-before-execution or
-extraction. Exhaustion remains a failed setup step; it never represents a
-passing test or profiling run. The installer remains a prepared-image manifest
-input, so changing its bytes follows ordinary manifest invalidation rather than
-reusing an incompatible prepared image.
+extraction. Exhaustion remains a failed setup step, returning the final
+installer attempt's nonzero status; it never represents a passing test or
+profiling run. The installer remains a prepared-image manifest input, so
+changing its bytes follows ordinary manifest invalidation rather than reusing
+an incompatible prepared image.
 
 ## Platform-dropped shard recovery
 
