@@ -333,14 +333,17 @@
   `spec/services/automation/signals/pull_request_collector_spec.rb`.
 
 - [ ] **AUTO-MERGE-016** — When the repository administrator has explicitly
-  disabled a known optional screenshot workflow, Paid MAY exclude only its
+  disabled a known optional screenshot workflow in `viamin/paid`, Paid MAY exclude
+  only its
   pre-execution `startup_failure` from applicable workflow inventory after a
   fresh provider read proves matching positive workflow identity, exact path
   and `disabled_manually` state for the observed HEAD. Active, unknown,
   unavailable, mismatched and incomplete observations SHALL remain blocking.
+  Canonical run paths SHALL ignore GitHub ref suffixes. Metadata lookup errors
+  SHALL retain the run and other workflow evidence without recording a shared
+  GitHub health failure.
   Actual check failures and all CI, system and security workflow failures SHALL
   remain unchanged. Historical provider records SHALL NOT be deleted or
   rewritten, and Actions event policy SHALL NOT be broadened.
   *Code:* `app/services/github_client.rb`.
-  *Tests:* `spec/lib/paid/github_client_workflow_runs_for_sha_spec.rb`,
-  `spec/services/github_client_spec.rb`.
+  *Tests:* `spec/services/github_client_spec.rb`.
