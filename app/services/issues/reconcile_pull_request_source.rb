@@ -21,17 +21,18 @@ module Issues
       new(pull_request: pull_request).sources.map(&:issue)
     end
 
-    def initialize(pull_request:, development_issue_numbers: nil)
+    def initialize(pull_request:, development_issue_numbers: nil, sync_priority_labels: true)
       @pull_request = pull_request
       @development_issue_numbers = development_issue_numbers
+      @sync_priority_labels = sync_priority_labels
     end
 
     def call # @spec EAGER-QUEUE-009 EAGER-QUEUE-010 PRIORITY-LABEL-SYNC-006
       return pull_request unless pull_request.is_pull_request?
 
       matches = sources
-      reconcile_links(matches)
-      SyncPriorityLabelsToPullRequest.call_for_pull_request(pull_request)
+      links_changed = reconcile_links(matches)
+      SyncPriorityLabelsToPullRequest.call_for_pull_request(pull_request) if links_changed && @sync_priority_labels
       source = matches.first&.issue
       return pull_request unless source && matches.one?
       return conflict if pull_request.parent_issue_id.present? && pull_request.parent_issue_id != source.id
@@ -82,12 +83,16 @@ module Issues
       # Producing-run evidence is stronger than text or GitHub relationship
       # evidence for the same issue, so preserve it when both are present.
       desired = matches.reverse.index_by { |match| match.issue.id }
-      pull_request.implementation_links.where.not(issue_id: desired.keys).where.not(evidence: "agent_run").destroy_all
+      changed = pull_request.implementation_links.where.not(issue_id: desired.keys).where.not(evidence: "agent_run").destroy_all.any?
       desired.each_value do |match|
         link = pull_request.implementation_links.find_or_initialize_by(issue: match.issue)
         link.evidence = match.evidence if link.new_record? || link.evidence != "agent_run"
-        link.save! if link.changed?
+        next unless link.changed?
+
+        link.save!
+        changed = true
       end
+      changed
     end
 
     def conflict

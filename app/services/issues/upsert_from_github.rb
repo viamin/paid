@@ -11,7 +11,7 @@ module Issues
   UNRESOLVED_DESIGN_PULL_REQUEST = Object.new.freeze
 
   class UpsertFromGithub
-    def self.call(project:, github_issue:, github_pull_request: nil, design_pull_request: UNRESOLVED_DESIGN_PULL_REQUEST, body: github_issue.body, source: Issue::GITHUB_SOURCE)
+    def self.call(project:, github_issue:, github_pull_request: nil, design_pull_request: UNRESOLVED_DESIGN_PULL_REQUEST, body: github_issue.body, source: Issue::GITHUB_SOURCE, sync_implementation_priority: true)
       issue = project.issues.find_or_initialize_by(github_issue_id: github_issue.id)
       was_open = issue.github_state == "open"
       was_closed = issue.persisted? && issue.github_state == "closed"
@@ -32,7 +32,9 @@ module Issues
         source: source
       )
 
-      ReconcilePullRequestSource.call(pull_request: issue) if issue.is_pull_request?
+      if issue.is_pull_request?
+        ReconcilePullRequestSource.call(pull_request: issue, sync_priority_labels: sync_implementation_priority)
+      end
       establish_local_tdd_gate(issue, project: project)
       reconcile_design_pull_request(project, github_issue, github_pull_request, design_pull_request) if issue.is_pull_request? && github_pull_request
       enqueue_design_artifact_reconciliation(project) if issue.is_pull_request?
