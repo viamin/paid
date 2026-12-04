@@ -170,11 +170,12 @@ module ExecutionRunners
 
     # @spec CONTAINER-RUNTIME-019
     def start(handle:, command:, timeout: nil, startup_timeout: nil, idle_timeout: nil,
-              abort_patterns: nil, preparation: nil, heartbeat_path: nil, &block)
+              abort_patterns: nil, preparation: nil, heartbeat_path: nil, stdin_data: nil, &block)
       result = reconnect(handle: handle).execute(
         command, timeout: timeout, startup_timeout: startup_timeout, idle_timeout: idle_timeout,
         env: handle.metadata["environment"] || {}, preparation: preparation,
-        heartbeat_path: heartbeat_path, abort_patterns: abort_patterns, &block
+        heartbeat_path: heartbeat_path, abort_patterns: abort_patterns,
+        **(stdin_data.nil? ? {} : { stdin_data: stdin_data }), &block
       )
       translate_result(result)
     rescue Containers::Provision::StartupTimeoutError => e
@@ -186,7 +187,13 @@ module ExecutionRunners
     rescue Containers::Provision::OutputAbortError => e
       raise OutputAbortError.new(e.message, matched_output: e.matched_output, source: e.source, detail: e.detail)
     rescue Containers::Provision::ExecutionError => e
-      raise ExecutionError.new(e.message, exit_code: e.exit_code, stdout: e.stdout, stderr: e.stderr)
+      raise ExecutionError.new(
+        e.message,
+        exit_code: e.exit_code,
+        stdout: e.stdout,
+        stderr: e.stderr,
+        diagnostics: e.diagnostics
+      )
     rescue Containers::Provision::ProvisionError => e
       raise ProvisionError, e.message
     end

@@ -172,6 +172,11 @@ with cleanup's in-memory assignments and observes any concurrent persisted
 state; normal cancellation remains idempotent, and callers that already made a
 terminal lifecycle decision may request cleanup without another status update.
 
+Successful conditional cleanup marks only the persisted reference fields clean
+on the current instance, so host-auth reprovisioning can acquire its normal row
+lock. Unrelated pending changes remain dirty, and a concurrent replacement's
+persisted references remain untouched.
+
 ### Remote setup probes
 
 Remote setup callback and dry-run probes retain their containers until Paid has
@@ -1086,6 +1091,14 @@ owned-container cleanup; killing the client alone is insufficient. Failed or
 incomplete builds publish no selectable image. Retained images contain reusable
 dependencies and provenance, never review credentials or another run's state.
 
+The storage monitor is part of this terminal lifecycle: a monitor or its
+forced-delete cleanup cannot prevent final receipt and status persistence. A
+cleanup delete that races with another deletion is idempotent only after an
+independent container lookup proves absence. The receipt retains sanitized
+primary monitor and secondary cleanup failures separately; it preserves the
+original execution receipt and consumed attempt without retrying or renewing
+the build budget.
+
 Scoped Docker calls, including image commit, use their remaining budget for both
 the read timeout and monotonic request deadline. A shorter inherited read timeout
 must not interrupt an otherwise valid operation; shared connection defaults remain
@@ -1102,6 +1115,14 @@ does not renew the consumed attempt. Only this verified completed artifact may
 become successful; ordinary failed or incomplete attempts remain failed.
 Publication, registration and per-review selection still require their normal
 independent confirmations (CONTAINER-RUNTIME-076).
+
+An image whose digest was already recorded before cleanup failed may also be
+explicitly reconciled. Require the original successful phases and commit result,
+the same recorded immutable digest, no monitoring failure, matching image
+provenance, creation before the original terminal time and within its budget,
+and fresh independent container absence. Preserve the failed receipt and actor
+in the recovery record; no compilation or attempt renewal occurs
+(CONTAINER-RUNTIME-079).
 
 The first implementation supports only the measured local Docker backend at a
 configured infrastructure rate of zero. Billed backends refuse preparation until
@@ -1187,6 +1208,35 @@ concurrent/exhausted preparation. A cleanup failure leaves the attempt failed
 and prevents selection even if an image was partially produced. Historical
 reviews and canonical acceptance attempt histories remain intact.
 
+## Automatic prepared review admission
+
+The default-off `automatic_prepared_review_dependencies` project flag authorizes
+normal automatic PR reviews to select registered prepared images. It is separate
+from explicit pilot selection and build authorization. The initial scope remains
+the public viamin/paid repository in the development local Docker environment.
+Enabling it does not build,
+publish or register an image or change either pilot flag. Existing explicit
+selections, manual reviews and already-provisioned environments retain their paths.
+
+Before provisioning, read the current PR head through uncached refs and collect its
+bounded dependency hashes without executing repository code. Cache only immutable,
+project-scoped input hashes. Match the complete manifest key against a successful,
+cleaned-up registered build on the admitted local host, including the base image,
+recipe, project/account, Ruby version/ABI, platform and architecture. Snapshot the
+exact selected identity once; existing revocation, host, image-content and fresh
+nonroot checkout checks remain mandatory. A head race that changes dependencies
+fails the existing checkout verifier. Selection I/O has a finite 60-second bound.
+
+No compatible image or failed verification produces a typed unavailable outcome
+before provider execution, with a sanitized reason and known head identity on the
+run. No installation, new build, retry allowance or source acceptance is implied.
+The scanner honors the latest review run's recorded unavailable state for that
+head even without a posted review or marker. A newer review supersedes the state;
+a changed known head permits normal admission. Unknown-head failures remain held
+until an explicit normal review retry supplies new evidence. Existing budgets,
+review gates and tenant authority still apply. This does not classify arbitrary
+legacy review prose or activate the TIA pilot.
+
 ## References
 
 - `app/services/containers/provision.rb`
@@ -1232,3 +1282,22 @@ cleanup and reconciliation even when their active container ownership is cleared
 The [remote runner provider trial guide](../../guides/remote-runner-provider-trial.md)
 owns the operator walkthrough. The [trial acceptance record](../../experiments/remote-runner-trial-acceptance-2026-11-29.md)
 tracks exercised behavior and remaining live checks.
+
+Failure inspection captures container identity, observation time, lifecycle
+timestamps and memory limits before cleanup. Watchdog stop requests/outcomes
+identify the affected container. Missing inspection is unknown evidence;
+exit 137 alone does not prove OOM or identify who stopped the container.
+
+### Command input diagnostics
+
+The execution boundary records argv and exec-environment override counts, byte
+sizes including terminators, and largest entry sizes. These facts accompany
+failed results and runner attempts without retaining argument or environment
+values. Override sizes do not measure inherited container environment or prove a
+platform's aggregate kernel limit. Provider-owned prompt transport remains in
+agent-harness; Paid preserves content and does not truncate prompts to fit argv.
+
+Watchdog threads queue stop and polling events in memory. The execution thread
+persists them after watchdog teardown, preserving tenant context and keeping
+database logging outside the stop path. A stop completion interrupted by teardown
+remains unobserved.

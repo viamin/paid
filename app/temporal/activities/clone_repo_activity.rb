@@ -38,6 +38,7 @@ module Activities
         begin
           ReviewDependencyImages::Verify.call(run: agent_run, container_service: container_service)
         rescue ArgumentError, ActiveRecord::RecordNotFound, KeyError => error
+          ReviewDependencyImages::AutomaticSelection.record_unavailable!(agent_run, reason: "checkout_verification_failed")
           raise Temporalio::Error::ApplicationError.new(error.message, type: "PreparedReviewEnvironmentUnavailable", non_retryable: true)
         end
 
@@ -46,8 +47,11 @@ module Activities
         install_quality_hooks(git_ops, agent_run)
         git_ops.install_co_author_hook
 
+        # @spec TEMPORAL-ORCHESTRATION-029
         heartbeat("clone_repo.codegraph_setup", agent_run_id: agent_run_id)
-        Containers::TokenOptimization.codegraph_setup(container_service: container_service)
+        with_periodic_heartbeat("clone_repo.codegraph_setup", agent_run_id: agent_run_id) do
+          Containers::TokenOptimization.codegraph_setup(container_service: container_service)
+        end
 
         # The checkout has to be writable while Paid clones it and installs its
         # own hooks. Seal it only after that setup so the report-only runner
