@@ -19,3 +19,5 @@ prefix: MAIN-CI
 - [x] **MAIN-CI-010** — When the running executor declares `PAID_EXECUTOR_REVISION`, merge-triggered automatic development updates SHALL preserve its checkout without fetching changed files or spawning an updater. Unpinned executors SHALL retain normal update behavior; deliberate operator adoption remains a separate operation.
   *Tests:* `spec/temporal/activities/trigger_dev_environment_update_activity_spec.rb`.
   *Code:* `Activities::TriggerDevEnvironmentUpdateActivity`.
+
+- [ ] **MAIN-CI-011** — Repeated periodic sweep requests SHALL retain at most one pending unclaimed delivery while allowing one trailing refresh during an active sweep. Completion, failure or transaction rollback SHALL permit a later refresh without deleting delivery history or bypassing current project eligibility.
