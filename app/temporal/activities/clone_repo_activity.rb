@@ -46,8 +46,11 @@ module Activities
         install_quality_hooks(git_ops, agent_run)
         git_ops.install_co_author_hook
 
+        # @spec TEMPORAL-ORCHESTRATION-029
         heartbeat("clone_repo.codegraph_setup", agent_run_id: agent_run_id)
-        Containers::TokenOptimization.codegraph_setup(container_service: container_service)
+        with_periodic_heartbeat("clone_repo.codegraph_setup", agent_run_id: agent_run_id) do
+          Containers::TokenOptimization.codegraph_setup(container_service: container_service)
+        end
 
         # The checkout has to be writable while Paid clones it and installs its
         # own hooks. Seal it only after that setup so the report-only runner
