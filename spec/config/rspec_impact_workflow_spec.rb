@@ -67,7 +67,7 @@ RSpec.describe RspecImpactWorkflow do
 
     expect(environment).to include("BUNDLE_FROZEN" => "true", "BUNDLE_WITHOUT" => "temporal")
     %w[test-shards shard-recovery].each do |name|
-      expect(ci.dig("jobs", name, "env", "BUNDLE_WITHOUT").to_s.split).not_to include("temporal")
+      expect(ci.dig("jobs", name, "env", "BUNDLE_WITHOUT")).to eq("")
     end
   end
 
