@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/scripts/retry_with_process_group_spec.rb
+--seed 44373
+--format json
+--out tmp/test_prof/supervisor-cancellation-6118.json
