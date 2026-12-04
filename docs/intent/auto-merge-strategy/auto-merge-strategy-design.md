@@ -280,3 +280,12 @@ obligations and does not restore screenshot automation.
   authority; the explicit hold label is the only agent-controlled review gate.
   Nor is prose a substitute for the required structured label when an explicit
   human-only decision remains unresolved.
+
+## Conflict completion ref freshness
+
+Conflict completion reads current base and head OIDs through the uncached GitHub
+ref interface within its metadata budget. Cached PR metadata supplies publication
+fields only. Scope evidence uses the current base and requires the current head
+to match the producer artifact. Missing refs, a moved head or failed ref reads
+produce an unavailable assessment without an LLM request or additional budget.
+Exact-range assessment reuse requires a fresh match of those identities.

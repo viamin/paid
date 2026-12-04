@@ -2,6 +2,41 @@
 
 > Testable claims for safe automatic development-checkout updates.
 
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-015** — When an operator prepares an
+  accepted-executor transition, Paid SHALL bind a separate clean worktree in
+  the same repository, its exact accepted revision, fresh successful main-push
+  CI and system verification in a private owner-only evidence file, private
+  target readiness paths and existing
+  operating configuration. It SHALL preserve the editing checkout, index,
+  untracked work and private snapshots. Missing evidence, unsafe paths,
+  configuration conflicts and source drift SHALL defer before worker signals.
+  *Code:* `bin/lib/dev_executor_handoff.py`.
+  *Tests:* `spec/lib/paid/dev_executor_handoff_spec.rb`,
+  `spec/support/dev_executor_handoff_cases.py`.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-016** — While an accepted-executor
+  transition owns maintenance, ordinary generation updates SHALL defer. Paid
+  SHALL reuse the unchanged 120-second exclusive SDK drain, record exact stop
+  intent, revalidate the bound source after acknowledgement, retain target
+  launch fences and refuse a launch plan while original services remain live.
+  A rejected pre-stop callback SHALL retain maintenance phase and its exact
+  worker snapshots without stop intent. Recovery SHALL retain the target and
+  SHALL NOT repeat uncertain signals.
+  *Code:* `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
+  *Tests:* `spec/support/dev_executor_handoff_cases.py`,
+  `spec/support/dev_worker_generations_cases.py`.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-017** — Paid SHALL complete an executor
+  transition only after verifying exact new worker boots, clean target source,
+  matching executor assertions, unchanged services/profiles/shared capacity,
+  loaded GoodJob identity, target-owned web health and a detached healthy
+  supervisor. It SHALL release only its target fences and retain old retirement
+  evidence. Failed or changed boots SHALL remain incomplete. Recovery from a
+  partial release SHALL accept only the recorded target instances. Ordinary
+  updates from the retired editing workspace SHALL remain deferred.
+  *Code:* `bin/dev`, `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
+  *Tests:* `spec/support/dev_executor_handoff_cases.py`.
+
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-001** — When `git stash push
   --include-untracked` fails while `bin/dev-update` handles a dirty working
   tree, the updater SHALL record exactly one `git-stash` failure and stop
@@ -133,3 +168,28 @@
   `app/temporal/activities/trigger_dev_environment_update_activity.rb`.
   *Test:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/dev_worker_generations_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-010** — When a local worker snapshot is
+  requested, Paid SHALL commit the effective source only in a private local
+  branch/worktree using normal hooks, preserving primary HEAD, index and edits.
+  Unsafe paths, unresolved conflicts, excessive inputs, hook failures or source
+  races SHALL defer before admission. Recovery SHALL retain the exact commit.
+  *Tests:* `spec/support/dev_worker_snapshot_cases.py`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-011** — When converting a mutable primary
+  cohort to an immutable local snapshot, Paid SHALL verify standby identity,
+  services and shared budgets before draining, retire originals only after SDK
+  acknowledgement, and open replacement admission only after exact original
+  process absence. Verified orphan conversion SHALL require a stale socket, no
+  live primary supervisor, unchanged wrapper source and both exact pane chains
+  under one owned tmux server. Launch/stop/release recovery SHALL preserve ownership and
+  SHALL NOT repeat uncertain signals or restart other services.
+  *Tests:* `spec/support/dev_worker_generations_cases.py`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-012** — When immutable local snapshots
+  already own workers, compatible local snapshots SHALL reuse rolling handoff
+  and rollback without changing the primary checkout or other services.
+  Incompatible changes and uncaptured upstream updates SHALL defer explicitly;
+  local snapshot operations SHALL NOT invoke setup or database pruning.
+  *Tests:* `spec/support/dev_worker_generations_cases.py`,
+  `spec/lib/dev_update_spec.rb`.
