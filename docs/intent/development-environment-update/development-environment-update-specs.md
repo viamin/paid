@@ -133,3 +133,28 @@
   `app/temporal/activities/trigger_dev_environment_update_activity.rb`.
   *Test:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/dev_worker_generations_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-010** — When a local worker snapshot is
+  requested, Paid SHALL commit the effective source only in a private local
+  branch/worktree using normal hooks, preserving primary HEAD, index and edits.
+  Unsafe paths, unresolved conflicts, excessive inputs, hook failures or source
+  races SHALL defer before admission. Recovery SHALL retain the exact commit.
+  *Tests:* `spec/support/dev_worker_snapshot_cases.py`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-011** — When converting a mutable primary
+  cohort to an immutable local snapshot, Paid SHALL verify standby identity,
+  services and shared budgets before draining, retire originals only after SDK
+  acknowledgement, and open replacement admission only after exact original
+  process absence. Verified orphan conversion SHALL require a stale socket, no
+  live primary supervisor, unchanged wrapper source and both exact pane chains
+  under one owned tmux server. Launch/stop/release recovery SHALL preserve ownership and
+  SHALL NOT repeat uncertain signals or restart other services.
+  *Tests:* `spec/support/dev_worker_generations_cases.py`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-012** — When immutable local snapshots
+  already own workers, compatible local snapshots SHALL reuse rolling handoff
+  and rollback without changing the primary checkout or other services.
+  Incompatible changes and uncaptured upstream updates SHALL defer explicitly;
+  local snapshot operations SHALL NOT invoke setup or database pruning.
+  *Tests:* `spec/support/dev_worker_generations_cases.py`,
+  `spec/lib/dev_update_spec.rb`.

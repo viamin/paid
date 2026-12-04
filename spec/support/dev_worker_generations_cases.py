@@ -1,5 +1,6 @@
 """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-008"""
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -20,9 +21,10 @@ class GenerationCases(unittest.TestCase):
 
     def test_only_known_compatible_paths_roll(self):
         self.assertTrue(compatible_changes(['app/services/containers/provision.rb',
-                                           'app/temporal/activities/run_agent_activity.rb', 'docs/guide.md']))
+                                           'app/temporal/activities/run_agent_activity.rb', 'docs/guide.md',
+                                           'bin/dev-update', 'bin/lib/dev_worker_generations.py', 'bin/lib/dev_worker_snapshot.py']))
         for path in ['app/temporal/workflows/agent.rb', 'config/database.yml', 'db/migrate/new.rb',
-                     'Gemfile.lock', 'bin/dev-update', 'lib/paid/worker_admission.rb', 'unknown',
+                     'Gemfile.lock', 'bin/dev-temporal-worker', 'bin/temporal_worker', 'lib/paid/worker_admission.rb', 'unknown',
                      'Procfile.dev', 'app/services/new\nconfig/database.yml']:
             self.assertFalse(compatible_changes([path]), path)
 
@@ -36,6 +38,330 @@ class GenerationCases(unittest.TestCase):
 
     def test_legacy_bootstrap_can_use_original_drained_path(self):
         self.assertEqual(self.manager.run(), 3)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    def test_local_snapshot_completion_never_updates_primary_or_other_services(self):
+        state = {'phase': 'handoff', 'target': 'a' * 40, 'local_snapshot': True}
+        with patch.object(self.manager, 'handoff', return_value='complete'), \
+                patch.object(self.manager, 'update_primary') as update:
+            self.assertEqual(self.manager.resume(state), 0)
+            update.assert_not_called()
+        self.assertEqual(json.loads(self.manager.state_path.read_text())['phase'], 'active')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    def test_snapshot_ownership_never_reopens_primary_fences_via_ordinary_maintenance(self):
+        self.manager.save({'phase': 'active', 'target': 'a' * 40, 'local_snapshot': True})
+        with patch.object(self.manager, 'drain') as drain:
+            with self.assertRaisesRegex(HandoffError, 'coordinated source integration'):
+                self.manager.run('drained')
+            drain.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    def test_rollback_restores_the_prior_source_fingerprint_binding(self):
+        previous = {'source': 'old/source', 'generation': 'old', 'snapshot': {'primary_deployment_revision': 'old-primary'}, 'local_snapshot': True}
+        self.manager.save({'phase': 'handoff', 'target': 'b' * 40, 'old_revision': 'a' * 40,
+                           'old_readiness': 'old', 'local_snapshot': True, 'previous_source': previous})
+        with patch.object(self.manager, 'handoff', return_value='rolled_back'):
+            self.assertEqual(self.manager.run('rollback'), 0)
+        state = json.loads(self.manager.state_path.read_text())
+        self.assertEqual(state['snapshot']['primary_deployment_revision'], 'old-primary')
+        self.assertEqual(state['source'], 'old/source')
+        self.assertEqual(state['generation'], 'old')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    def test_recover_finishes_a_recorded_rollback_without_forward_adoption(self):
+        state = {'phase': 'handoff', 'target': 'b' * 40, 'old_revision': 'a' * 40,
+                 'old_readiness': 'old', 'local_snapshot': True,
+                 'previous_source': {'source': 'old/source', 'generation': 'old', 'snapshot': {'primary_deployment_revision': 'old-primary'}}}
+        with patch.object(self.manager, 'handoff', return_value='rolled_back'), \
+                patch.object(self.manager, 'update_primary') as update:
+            self.assertEqual(self.manager.resume(state), 0)
+            update.assert_not_called()
+        self.assertEqual(state['target'], 'a' * 40)
+        self.assertEqual(state['snapshot']['primary_deployment_revision'], 'old-primary')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_bootstrap_cannot_activate_until_both_original_instances_are_absent(self):
+        state = {'phase': 'bootstrap_activating', 'bootstrap_originals': {'agent': {'pid': 100}}}
+        with patch.object(self.manager, 'controller') as controller:
+            controller.return_value.live.return_value = True
+            with self.assertRaisesRegex(HandoffError, 'original'):
+                self.manager.activate_snapshot(state)
+            controller.return_value.new_requests.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_uncertain_bootstrap_stop_is_not_repeated(self):
+        state = {'bootstrap_originals': {'agent': {'pid': 100}, 'poll': {'pid': 101}},
+                 'bootstrap_stop_requested': ['100:200']}
+        with patch.object(self.manager, 'controller') as controller, \
+                patch('dev_worker_generations.stop_process') as stop:
+            controller.return_value.live.return_value = True
+            with self.assertRaisesRegex(HandoffError, 'uncertain'):
+                self.manager.stop_bootstrap_originals(state)
+            stop.assert_not_called()
+
+    def activation_fixture(self):
+        from worker_admission import write_json
+        fixture = self.fixture()
+        controller = fixture.make()
+        old = controller.snapshot(fixture.old)
+        new = controller.snapshot(fixture.new)
+        for value in old.values():
+            del fixture.identities[value['pid']]
+        state = {'phase': 'bootstrap_activating', 'target': 'a' * 40, 'generation': 'snapshot-fixture',
+                 'bootstrap_originals': old, 'bootstrap_replacement': new,
+                 'bootstrap_admission_generation': 'ack-fixture', 'pool': str(fixture.root),
+                 'new_readiness': str(fixture.root)}
+        write_json(self.root / 'tmp/worker-admission.json', {
+            'phase': 'acknowledged', 'update_phase': 'stopped', 'generation': 'ack-fixture',
+            'target_revision': state['target'], 'snapshots': old})
+        return fixture, controller, state
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_verified_activation_releases_only_recorded_standby_boots(self):
+        fixture, controller, state = self.activation_fixture()
+        with patch.object(self.manager, 'controller', return_value=controller), \
+                patch.object(self.manager, 'validate_snapshot_replacement', return_value=state['bootstrap_replacement']):
+            self.assertEqual(self.manager.activate_snapshot(state), 0)
+        self.assertTrue(all(not Path(str(path) + '.admission.request').exists() for path in fixture.new.values()))
+        self.assertEqual(json.loads(self.manager.state_path.read_text())['phase'], 'active')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_absent_originals_without_acknowledgement_do_not_authorize_activation(self):
+        fixture, controller, state = self.activation_fixture()
+        state['bootstrap_admission_generation'] = 'different'
+        with patch.object(self.manager, 'controller', return_value=controller):
+            with self.assertRaisesRegex(HandoffError, 'acknowledgement'):
+                self.manager.activate_snapshot(state)
+        self.assertTrue(all(Path(str(path) + '.admission.request').exists() for path in fixture.new.values()))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_partial_release_can_resume_for_same_boots(self):
+        fixture, controller, state = self.activation_fixture()
+        Path(str(fixture.new['poll']) + '.admission.request').unlink()
+        with patch.object(self.manager, 'controller', return_value=controller), \
+                patch.object(self.manager, 'validate_snapshot_replacement', return_value=state['bootstrap_replacement']):
+            self.assertEqual(self.manager.activate_snapshot(state), 0)
+        self.assertFalse(Path(str(fixture.new['agent']) + '.admission.request').exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_changed_replacement_cannot_finish_partial_release(self):
+        fixture, controller, state = self.activation_fixture()
+        new = {role: dict(value, boot_id='changed') for role, value in state['bootstrap_replacement'].items()}
+        with patch.object(self.manager, 'controller', return_value=controller), \
+                patch.object(self.manager, 'validate_snapshot_replacement', return_value=new):
+            with self.assertRaisesRegex(HandoffError, 'boot changed'):
+                self.manager.activate_snapshot(state)
+        self.assertTrue(all(Path(str(path) + '.admission.request').exists() for path in fixture.new.values()))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_other_pool_owner_keeps_snapshot_fenced(self):
+        fixture, controller, state = self.activation_fixture()
+        (fixture.root / 'rolling-handoff.json').write_text('another owner')
+        with patch.object(self.manager, 'controller', return_value=controller), \
+                patch.object(self.manager, 'validate_snapshot_replacement', return_value=state['bootstrap_replacement']):
+            with self.assertRaisesRegex(HandoffError, 'shared pool'):
+                self.manager.activate_snapshot(state)
+        self.assertTrue(all(Path(str(path) + '.admission.request').exists() for path in fixture.new.values()))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    def test_uncaptured_upstream_revision_defers_before_snapshot_or_launch(self):
+        def git(*arguments):
+            if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
+                return 'main'
+            return 'a' * 40 if arguments == ('rev-parse', 'HEAD') else 'b' * 40
+        with patch.object(self.manager, 'git', side_effect=git), \
+                patch('dev_worker_generations.SourceSnapshot') as capture, \
+                patch.object(self.manager, 'start') as start:
+            with self.assertRaisesRegex(HandoffError, 'integrate upstream'):
+                self.manager.prepare_snapshot(None)
+            capture.assert_not_called()
+            start.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    def test_explicit_snapshot_captures_only_local_source_without_fetching_upstream(self):
+        fixture = self.fixture()
+        old = fixture.handoff.snapshot(fixture.old)
+        def git(*arguments):
+            if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
+                return 'main'
+            if arguments[0] == 'diff':
+                return ''
+            raise AssertionError(arguments)
+        with patch.object(self.manager, 'git', side_effect=git), \
+                patch('dev_worker_generations.Handoff') as handoff, \
+                patch('dev_worker_generations.cohort_check'), \
+                patch('dev_worker_generations.SourceSnapshot') as capture, \
+                patch.object(self.manager, 'primary_can_retire', return_value=True), \
+                patch.object(self.manager, 'check_headroom'), patch.object(self.manager, 'check_database_headroom'), \
+                patch.object(self.manager, 'resume_snapshot', return_value=2):
+            handoff.return_value.snapshot.return_value = old
+            capture.return_value.capture.return_value = {'revision': 'a' * 40}
+            self.assertEqual(self.manager.prepare_snapshot(None, local_only=True), 2)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    def test_unchanged_snapshot_discards_the_unrecorded_generation(self):
+        previous = {'new_readiness': str(self.root / 'old')}
+        fixture = self.fixture()
+        old = fixture.handoff.snapshot(fixture.old)
+        snapshot = {'revision': old['agent']['revision']}
+        def git(*arguments):
+            if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
+                return 'main'
+            if arguments[0] == 'diff':
+                return ''
+            raise AssertionError(arguments)
+        with patch.object(self.manager, 'git', side_effect=git), \
+                patch('dev_worker_generations.Handoff') as handoff, \
+                patch('dev_worker_generations.cohort_check'), patch('dev_worker_generations.source_check'), \
+                patch('dev_worker_generations.SourceSnapshot') as capture, \
+                patch.object(self.manager, 'check_headroom'), patch.object(self.manager, 'check_database_headroom'):
+            handoff.return_value.snapshot.return_value = old
+            capture.return_value.capture.return_value = snapshot
+
+            self.assertEqual(self.manager.prepare_snapshot(previous, local_only=True), 0)
+
+            destination = capture.return_value.capture.call_args.args[0]
+            capture.return_value.discard.assert_called_once_with(destination)
+            self.assertFalse(destination.parent.exists())
+
+    def orphan_fixture(self):
+        proc = self.root / 'proc'
+        proc.mkdir()
+        executable = self.root / 'tmux'
+        executable.touch()
+        def process(pid, parent, arguments, command):
+            p = proc / str(pid)
+            p.mkdir()
+            (p / 'stat').write_text(f'{pid} (process) S {parent}')
+            (p / 'comm').write_text(command)
+            (p / 'cmdline').write_bytes(b'\0'.join(os.fsencode(arg) for arg in arguments) + b'\0')
+            (p / 'cwd').symlink_to(self.root)
+            (p / 'exe').symlink_to(executable)
+        process(130, 1, ['tmux'], 'tmux: server')
+        old = {}
+        for index, role in enumerate(('poll', 'agent')):
+            pid, wrapper, pane = 100 + index, 110 + index, 120 + index
+            process(pid, wrapper, ['ruby'], 'ruby')
+            process(wrapper, pane, ['bash', 'bin/dev-temporal-worker', '--mode=' + role], 'bash')
+            process(pane, 130, ['sh', '/tmp/overmind-paid-fixture/worker_' + role], 'sh')
+            old[role] = {'pid': pid, 'workspace': str(self.root), 'revision': 'a' * 40}
+        return proc, old, process
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_verified_orphan_tmux_can_retire_workers_without_stopping_other_panes(self):
+        proc, old, _process = self.orphan_fixture()
+        with patch.object(self.manager, 'primary_socket_absent', return_value=True), patch.object(self.manager, 'git', return_value=''):
+            self.assertTrue(self.manager.orphan_can_retire(old, proc_root=proc))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_a_live_supervisor_or_unknown_wrapper_cannot_use_orphan_retirement(self):
+        proc, old, process = self.orphan_fixture()
+        with patch.object(self.manager, 'primary_socket_absent', return_value=True), patch.object(self.manager, 'git', return_value=''):
+            process(200, 1, ['overmind', 'start'], 'overmind')
+            self.assertFalse(self.manager.orphan_can_retire(old, proc_root=proc))
+            for path in (proc / '200').iterdir():
+                path.unlink()
+            (proc / '200').rmdir()
+            (proc / '110/cmdline').write_bytes(b'unknown-wrapper\0')
+            self.assertFalse(self.manager.orphan_can_retire(old, proc_root=proc))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_orphan_retirement_requires_stale_socket_and_unchanged_wrapper_source(self):
+        proc, old, _process = self.orphan_fixture()
+        with patch.object(self.manager, 'primary_socket_absent', return_value=False), patch.object(self.manager, 'git', return_value=''):
+            self.assertFalse(self.manager.orphan_can_retire(old, proc_root=proc))
+        with patch.object(self.manager, 'primary_socket_absent', return_value=True), patch.object(self.manager, 'git', return_value='changed'):
+            self.assertFalse(self.manager.orphan_can_retire(old, proc_root=proc))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_drain_failure_retains_same_frozen_standby_for_recovery(self):
+        new = {'agent': {'pid': 1}}
+        state = {'phase': 'bootstrap_starting'}
+        with patch.object(self.manager, 'start') as start, \
+                patch.object(self.manager, 'controller') as controller, \
+                patch.object(self.manager, 'validate_snapshot_replacement', return_value=new), \
+                patch.object(self.manager, 'stop_bootstrap_originals', side_effect=HandoffError('still active')):
+            with self.assertRaises(HandoffError):
+                self.manager.resume_snapshot(state)
+            self.assertEqual(json.loads(self.manager.state_path.read_text())['phase'], 'bootstrap_draining')
+            with self.assertRaises(HandoffError):
+                self.manager.resume_snapshot(state)
+            start.assert_called_once()
+            controller.return_value.standby.assert_called_once_with(new)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+    def test_recorded_local_handoff_recovery_ignores_new_primary_edits(self):
+        self.manager.save({'phase': 'handoff', 'target': 'a' * 40, 'local_snapshot': True})
+        with patch.object(self.manager, 'resume', return_value=2) as resume, \
+                patch.object(self.manager, 'prepare_snapshot') as prepare, \
+                patch.object(self.manager, 'git') as git:
+            self.assertEqual(self.manager.run('recover'), 2)
+            resume.assert_called_once()
+            prepare.assert_not_called()
+            git.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_replacement_service_mismatch_is_rejected_before_drain(self):
+        fixture = self.fixture()
+        controller = fixture.make()
+        state = {'new_readiness': 'fixture-new', 'target': 'a' * 40,
+                 'bootstrap_originals': controller.snapshot(fixture.old)}
+        fixture.mutate(fixture.new['agent'], lambda value: value.update(service_identity='c' * 64))
+        with patch.object(self.manager, 'controller', return_value=controller), \
+                patch('dev_worker_generations.readiness_paths', return_value=fixture.new):
+            with self.assertRaisesRegex(HandoffError, 'databases'):
+                self.manager.validate_snapshot_replacement(state)
+        self.assertEqual(fixture.signals, [])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_snapshot_source_validation_cannot_be_bypassed_by_valid_readiness(self):
+        fixture = self.fixture()
+        controller = fixture.make()
+        state = {'new_readiness': 'fixture-new', 'target': 'a' * 40,
+                 'bootstrap_originals': controller.snapshot(fixture.old)}
+        with patch.object(self.manager, 'controller', return_value=controller), \
+                patch('dev_worker_generations.readiness_paths', return_value=fixture.new), \
+                patch('dev_worker_generations.cohort_check'), \
+                patch('dev_worker_generations.source_check', side_effect=HandoffError('source changed')):
+            with self.assertRaisesRegex(HandoffError, 'source changed'):
+                self.manager.validate_snapshot_replacement(state)
+        self.assertEqual(fixture.signals, [])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_bootstrap_sdk_acknowledgement_precedes_bound_retirement(self):
+        fixture = self.fixture()
+        controller = fixture.make()
+        state = {'target': 'a' * 40, 'old_readiness': 'fixture-old',
+                 'bootstrap_originals': controller.snapshot(fixture.old),
+                 'bootstrap_replacement': controller.snapshot(fixture.new)}
+        events = []
+        with patch.object(self.manager, 'controller', return_value=controller), \
+                patch('dev_worker_generations.readiness_paths', return_value=fixture.old), \
+                patch('dev_worker_generations.cohort_check'), \
+                patch('dev_worker_generations.Drain') as drain, \
+                patch('dev_worker_generations.stop_process', side_effect=lambda value: (events.append('stop'), fixture.stop(value))):
+            drain.return_value.generation = 'ack-fixture'
+            drain.return_value.acquire.side_effect = lambda *_: events.append('acknowledged')
+            self.assertEqual(self.manager.stop_bootstrap_originals(state), 0)
+            self.assertEqual(events, ['acknowledged', 'stop', 'stop'])
+            drain.return_value.checkpoint.assert_any_call('stopped')
+            self.assertEqual(len(drain.call_args.kwargs['gate_paths']), 4)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_bootstrap_timeout_never_sends_a_stop_signal(self):
+        fixture = self.fixture()
+        controller = fixture.make()
+        state = {'target': 'a' * 40, 'old_readiness': 'fixture-old',
+                 'bootstrap_originals': controller.snapshot(fixture.old)}
+        with patch.object(self.manager, 'controller', return_value=controller), \
+                patch('dev_worker_generations.readiness_paths', return_value=fixture.old), \
+                patch('dev_worker_generations.Drain') as drain, \
+                patch('dev_worker_generations.stop_process') as stop:
+            drain.return_value.acquire.side_effect = HandoffError('drain timed out')
+            with self.assertRaisesRegex(HandoffError, 'timed out'):
+                self.manager.stop_bootstrap_originals(state)
+            stop.assert_not_called()
 
     def test_corrupt_owned_state_never_falls_back(self):
         self.manager.state_path.write_text('{')
@@ -225,6 +551,27 @@ class GenerationCases(unittest.TestCase):
             with self.assertRaisesRegex(HandoffError, 'launch is uncertain'):
                 self.manager.start(state)
             self.assertFalse(any(call.args[0][0:2] == ['overmind', 'start'] for call in commands.call_args_list))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    def test_launcher_disables_restart_through_environment_without_empty_cli_arguments(self):
+        generation = self.root / 'replacement'
+        source = generation / 'source'
+        source.mkdir(parents=True)
+        state = {'source': str(source), 'target': 'a' * 40, 'new_readiness': str(generation), 'pool': str(self.root / 'pool')}
+        def command(arguments, **options):
+            if arguments[0] == 'git':
+                return 'a' * 40
+            if arguments[0:3] == ['bundle', 'exec', 'ruby']:
+                return '["operating_primary", "operating_cable"]'
+            if arguments[0:2] == ['overmind', 'start']:
+                self.assertNotIn('', arguments)
+                self.assertEqual(options['environment']['OVERMIND_AUTO_RESTART'], '')
+                raise HandoffError('fixture launch observed')
+            return ''
+        with patch.object(self.manager, 'command', side_effect=command), patch('dev_worker_generations.subprocess.run') as run:
+            run.return_value.returncode = 1
+            with self.assertRaisesRegex(HandoffError, 'launch observed'):
+                self.manager.start(state)
 
     def test_unchanged_managed_update_still_synchronizes_prompt_defaults(self):
         state = {'phase': 'active', 'new_readiness': str(self.root / 'old')}
