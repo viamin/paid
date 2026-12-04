@@ -100,7 +100,7 @@ RSpec.describe "Mobile inbox API" do
   end
 
   it "projects a no-output technical prerequisite as remediation, not a clarifying question" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-028
-    blocked_issue = create(:issue, :manual_review, project:)
+    blocked_issue = create(:issue, project:, paid_state: "manual_review")
     notification = Notifications::Publish.call(
       account:, source: "no_output_technical_block", subject: blocked_issue, severity: :error, blocking: true,
       nav_section: "projects", title: "No-output work is technically blocked",

@@ -430,7 +430,7 @@ module Activities
     def handle_recommend_close(client, agent_run, agent_summary, delivered: false)
       project = agent_run.project
       issue = agent_run.issue
-      unless issue.paused? || issue.manual_review?
+      unless issue.paused? || issue.paid_state == "manual_review"
         issue.update!(paid_state: "recommend_close")
         remove_trigger_labels(client, project, issue, agent_run.id)
         remove_needs_input_label(client, project, issue, agent_run.id)
