@@ -413,9 +413,17 @@
   compatibility before fencing old admission. Readiness SHALL bind to the
   actual gate path and inode; recovery and retirement SHALL revalidate the
   complete cohort. Before reopening replacement admission, the controller SHALL
-validate every victim gate without waiting for another gate to drain. A changed
-gate SHALL defer with both generations fenced and no termination signal. Gate
-identities SHALL be revalidated before retirement. It SHALL retire only quiescent
+  validate every victim gate without waiting for another gate to drain. A changed
+  private regular victim gate SHALL block retirement without a termination
+  signal. During forward drain, replacement admission MAY resume only after
+  revalidating original boot/process identities, both sources, the complete
+  cohort, replacement readiness, unchanged shared pool manifests and leases,
+  and owned old fences. The journal SHALL retain the blocker and pool ownership
+  while the gate stays replaced; original workers SHALL remain fenced and alive.
+  A restored original gate SHALL clear the recorded blocker. Other validation failures
+  SHALL fence both generations. Serving recovery SHALL NOT authorize gate
+  rebinding, retirement, completion or another generation. Gate
+  identities SHALL be revalidated before retirement. It SHALL retire only quiescent
   original process instances. Drain timeout and controller interruption SHALL
   preserve admitted work and a resumable journal, with durable per-pool ownership
   until the handoff ends. Termination intent SHALL prevent repeated signals
@@ -423,7 +431,8 @@ identities SHALL be revalidated before retirement. It SHALL retire only quiescen
   replacement before reopening old admission. Unknown identities, legacy
   capabilities, source changes or foreign requests SHALL defer without
   cancellation, forced exit, queue changes or increased concurrency.
-  *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`.
+  *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`,
+  `spec/lib/paid/worker_admission_native_spec.rb`.
   *Code:* `bin/dev-roll-workers`, `bin/lib/rolling_worker_handoff.py`.
 
 - [x] **TEMPORAL-ORCHESTRATION-029** — While CloneRepo performs bounded
