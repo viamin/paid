@@ -29,6 +29,13 @@ RSpec.describe Tools::GetAgentRun do
       )
     end
 
+    # @spec CONTAINER-RUNTIME-081
+    it "exposes the recorded automatic review admission outcome" do
+      state = { "version" => 1, "status" => "unavailable", "reason" => "compatible_image_unavailable" }
+      run = create(:agent_run, project: create(:project, account: account), external_metadata: { "automatic_review_dependencies" => state })
+      expect(tool.call(agent_run_id: run.id)[:prepared_review_admission]).to eq(state)
+    end
+
     it "raises for runs outside the user's account" do
       other_run = create(:agent_run)
 

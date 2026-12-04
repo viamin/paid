@@ -5895,6 +5895,7 @@ module Containers
         return true
       rescue Docker::Error::DockerError => e
         emit.call("container.watchdog.stop_failed",
+          container_id: container.id,
           error: e.message,
           attempt: attempt + 1,
           max_attempts: WATCHDOG_STOP_ATTEMPTS)
@@ -5902,6 +5903,7 @@ module Containers
       end
 
       emit.call("container.watchdog.stop_exhausted",
+        container_id: container.id,
         message: "All #{WATCHDOG_STOP_ATTEMPTS} stop attempts failed")
       false
     end
