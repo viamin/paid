@@ -42,6 +42,22 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
   end
 
   context "with consumer readiness evidence", :scope_consumer_readiness do
+    %w[* +maintenance,default -maintenance].each do |queues|
+      it "accepts compatible recovery consumers for #{queues}" do
+        consumer.update!(state: consumer.state.merge("schedulers" => [ { "queues" => queues, "max_threads" => 1 } ]))
+
+        expect { schedule }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+        expect(issue.reload.pr_followup_count).to eq(1)
+      end
+    end
+
+    it "does not admit work to a scheduler that excludes its queue" do
+      consumer.update!(state: consumer.state.merge("schedulers" => [ { "queues" => "-default", "max_threads" => 1 } ]))
+
+      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(issue.reload.pr_followup_count).to eq(0)
+    end
+
     [ [ "capability is missing", nil ],
       [ "the protocol is older", { "protocol" => 0, "timeout_artifacts" => true, "replacement_ranges" => true } ],
       [ "timeout artifacts are unsupported", { "protocol" => 1, "timeout_artifacts" => false, "replacement_ranges" => true } ],

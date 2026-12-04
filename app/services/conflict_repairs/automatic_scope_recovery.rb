@@ -15,6 +15,7 @@ module ConflictRepairs
           request = run.external_metadata[METADATA_KEY]
           actor = request.is_a?(Hash) ? User.find_by(id: request["requested_by_id"]) : run.settings_user
           return unless allowed?(run, actor)
+          return unless ScopeRecoveryConsumers.ready?
           evidence_base = request.is_a?(Hash) ? request["base_sha"] : base_sha
           return unless unavailable?(run, head_sha, evidence_base)
           return recover_delivery(run, request, head_sha, base_sha) unless request.nil?

@@ -3,6 +3,7 @@
 # Inheritance retains the existing run tenant resolution and concurrency key.
 # @spec AUTO-MERGE-015
 class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
+  SCOPE_RECOVERY_PROTOCOL = 1
   self.enqueue_after_transaction_commit = false
   self.perform_timeout = 45
   self.max_attempts = 1
