@@ -151,7 +151,12 @@ its immutable result. Requester attribution is optional historical context:
 deleting the requester nullifies that attribution without deleting the evidence
 or preventing the requester's final account-membership revocation. Revocation
 during a provider comparison or semantic assessment refuses further work and
-publication. Repeated unavailable
+publication. A timed-out producer remains eligible only when its latest coding
+and push phases completed in order, its later failed completion retains matching
+bound scope evidence, and the result SHA is unchanged. Reassessment preserves
+the timeout and original attempts; it never resumes coding. A current-range
+immutable reassessment rejection is reused without another semantic request.
+Repeated unavailable
 or stale observations are idempotently retained; a recovered provider may add a
 later approved result without mutating that history. This gate does not change the
 separate review-freshness classifier or its policy exceptions.

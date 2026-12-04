@@ -226,7 +226,11 @@
   tenant authorization, cost admission, or concurrent duplicate request SHALL
   fail closed. The normal conflict-repair scope gate SHALL consume only a
   complete current-head decision record and preserve original evidence when no
-  reassessment exists.
+  reassessment exists. A terminal timeout SHALL qualify only when the latest
+  coding and push phases completed in order and a subsequent failed completion
+  retains scope evidence bound to the same pre-run, base and result SHAs. Missing,
+  superseded, failed or reordered phases and mismatched evidence SHALL refuse
+  before provider or harness work. Reassessment SHALL preserve the timeout.
   *Code:* `app/services/conflict_repairs/reassess_scope.rb`,
   `app/models/conflict_repair_scope_evidence.rb`,
   `app/services/pull_requests/conflict_repair_scope_gate.rb`.
