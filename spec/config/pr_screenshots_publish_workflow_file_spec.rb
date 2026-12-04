@@ -39,6 +39,10 @@ RSpec.describe PrScreenshotsPublishWorkflowFile, :no_db do
     step("Checkout trusted base-branch code")
   end
 
+  def temporal_build_tools_step
+    step("Install Temporal native build tools")
+  end
+
   def resolve_step
     step("Resolve PR capture run")
   end
@@ -105,6 +109,14 @@ RSpec.describe PrScreenshotsPublishWorkflowFile, :no_db do
       "RAILS_MASTER_KEY_FALLBACK" => "${{ secrets.RAILS_MASTER_KEY }}"
     )
     expect(multiline_fallback_key_export?(step("Normalize test master key").fetch("run"))).to be(true)
+  end
+
+  it "installs Temporal build tools only when the trusted base revision provides the installer" do
+    # @spec TEMPORAL-ORCHESTRATION-024
+    expect(temporal_build_tools_step.fetch("run")).to include(
+      "if [ -x bin/install-temporal-build-tools ]; then"
+    )
+    expect(temporal_build_tools_step.fetch("run")).to include("bin/install-temporal-build-tools")
   end
 
   it "installs JavaScript dependencies and prepares the schema-only test database before publishing" do
