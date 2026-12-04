@@ -102,7 +102,7 @@ module Paid
         source = target.fetch("source")
         pid = Process.spawn(environment(target, expected: current, workspace:).merge("GOOD_JOB_BOOTSTRAP_ON_START" => "false"), RbConfig.ruby,
           File.join(source, "bin/jobs"), "--adoption-preflight", chdir: source,
-          pgroup: true, close_others: true, out: File::NULL, err: File::NULL)
+          pgroup: true, close_others: true, out: File::NULL, err: $stderr)
         completed = nil
         deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + PREFLIGHT_TIMEOUT
         loop do

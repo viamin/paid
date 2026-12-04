@@ -695,6 +695,10 @@ end
         self.save(state)
         return 0 if self.adopt_jobs(state) else 2
 
+    @staticmethod
+    def worker_process(receipt):
+        return '{pid}:{process_start}:{boot_id}'.format(**receipt)
+
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-016
     def adopt_jobs(self, state):
         deadline = time.monotonic() + self.timeout
@@ -702,10 +706,18 @@ end
             status, receipt = self.jobs_observation(state)
             previous = state.get('good_job_adoption', {})
             expected = previous.get('receipt_digest')
-            if receipt and expected and receipt['receipt_digest'] != expected:
-                status = 'database_or_limits_changed'
+            process = self.worker_process(receipt) if receipt else previous.get('process')
+            if receipt and expected and process == previous.get('process'):
+                # The same worker process must not change its database or limits
+                # while adoption is pending (the within-adoption TOCTOU guard).
+                if receipt['receipt_digest'] != expected:
+                    status = 'database_or_limits_changed'
+            elif receipt:
+                # A first observation, or a fresh worker process (for example after
+                # a Postgres or limits restart), re-baselines the pinned receipt.
+                expected = receipt['receipt_digest']
             state['good_job_adoption'] = {'target': state['target'], 'status': status,
-                                         'receipt_digest': expected or (receipt or {}).get('receipt_digest')}
+                                         'receipt_digest': expected, 'process': process}
             self.save(state)
             if status == 'adopted':
                 return True
@@ -722,6 +734,7 @@ end
             pid = marker['pid']
             if type(pid) is not int or pid <= 0:
                 raise ValueError('invalid pid')
+            metadata = {**metadata, 'pid': pid}
             directory = Path('/proc') / str(pid)
             stat_text = (directory / 'stat').read_text()
             fields = stat_text[stat_text.rindex(')') + 2:].split()

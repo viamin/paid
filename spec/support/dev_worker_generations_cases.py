@@ -909,6 +909,18 @@ class GoodJobAdoptionCases(unittest.TestCase):
         self.assertEqual(self.state['good_job_adoption']['status'], 'database_or_limits_changed')
         self.assertIsNone(self.worker.poll())
 
+    def test_restarted_worker_rebaselines_a_pinned_receipt_and_adopts(self):
+        # A pending adoption pinned the receipt of an earlier worker process.
+        self.state['good_job_adoption'] = {'target': self.revision, 'status': 'awaiting_source',
+                                           'receipt_digest': 'd' * 64, 'process': '1:0:stale-boot'}
+        # The current, fully valid worker reports a different receipt after a restart.
+        self.payload['good_job_source']['receipt_digest'] = 'e' * 64
+        self.write_marker()
+        self.assertTrue(self.manager.adopt_jobs(self.state))
+        self.assertEqual(self.state['good_job_adoption']['status'], 'adopted')
+        self.assertEqual(self.state['good_job_adoption']['receipt_digest'], 'e' * 64)
+        self.assertIsNone(self.worker.poll())
+
     def test_changed_source_and_missing_process_cannot_use_an_old_ready_marker(self):
         (self.source / 'bin/jobs').write_text('changed\n')
         self.assertEqual(self.manager.jobs_observation(self.state), ('awaiting_readiness', None))
