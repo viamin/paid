@@ -168,6 +168,13 @@ def descriptor_locks(path):
         raise HandoffError('kernel descriptor record is malformed') from error
 
 
+def descriptor_inventory(process):
+    entries = tuple((process / 'fdinfo').iterdir())
+    if not entries or any(not path.name.isascii() or not path.name.isdecimal() for path in entries):
+        raise HandoffError('kernel descriptor inventory is unavailable')
+    return tuple(sorted(entries, key=lambda path: int(path.name)))
+
+
 def kernel_gate_quiescent(snapshot, *, deadline):
     """Fenced permits retain their File and shared flock until SDK release."""
     try:
@@ -183,20 +190,30 @@ def kernel_gate_quiescent(snapshot, *, deadline):
             expected = {'kind': 'FLOCK', 'mode': 'READ', 'pid': os.getpid(), 'device': identity.st_dev, 'inode': identity.st_ino}
             if descriptor_locks(Path('/proc/self/fdinfo') / str(control.fileno())) != [expected]:
                 raise HandoffError('kernel shared-lock control is not visible')
-            entries = list((process / 'fdinfo').iterdir())
-            if not entries or any(not path.name.isascii() or not path.name.isdecimal() for path in entries):
-                raise HandoffError('kernel descriptor inventory is unavailable')
-            for path in sorted(entries, key=lambda path: int(path.name)):
+            stable_entries = None
+            while True:
                 if time.monotonic() >= deadline:
                     raise HandoffError('kernel lock observation budget expired')
-                try:
-                    locks = descriptor_locks(path)
-                except FileNotFoundError:
-                    # A closed permit is released; fences prohibit new owners.
-                    continue
-                if any(lock['kind'] == 'FLOCK' and lock['mode'] == 'READ' for lock in locks):
-                    return False
-        return True
+                entries = descriptor_inventory(process)
+                complete = True
+                for path in entries:
+                    if time.monotonic() >= deadline:
+                        raise HandoffError('kernel lock observation budget expired')
+                    try:
+                        locks = descriptor_locks(path)
+                    except FileNotFoundError:
+                        # A closed permit is released; observe the changed set again.
+                        complete = False
+                        break
+                    if any(lock['kind'] == 'FLOCK' and lock['mode'] == 'READ' for lock in locks):
+                        return False
+                if complete and descriptor_inventory(process) == entries:
+                    if stable_entries == entries:
+                        return True
+                    stable_entries = entries
+                else:
+                    stable_entries = None
+                    time.sleep(.02)
     except OSError as error:
         raise HandoffError('kernel lock visibility is unavailable') from error
 

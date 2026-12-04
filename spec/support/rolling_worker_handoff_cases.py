@@ -556,6 +556,24 @@ class HandoffCases(unittest.TestCase):
 
 
 class KernelLockObservation(unittest.TestCase):
+    # @spec TEMPORAL-ORCHESTRATION-028
+    def test_descriptor_inventory_must_stabilize_before_quiescence(self):
+        descriptor = Path('/proc') / str(os.getpid()) / 'fdinfo' / '42'
+        observations = [(), (descriptor,), (descriptor,)]
+
+        def locks(path):
+            if str(path).startswith('/proc/self/fdinfo/'):
+                info = os.fstat(int(path.name))
+                return [{'kind': 'FLOCK', 'mode': 'READ', 'pid': os.getpid(),
+                         'device': info.st_dev, 'inode': info.st_ino}]
+            if path.name == '42':
+                return [{'kind': 'FLOCK', 'mode': 'READ'}]
+            return []
+
+        with patch('rolling_worker_handoff.descriptor_inventory', side_effect=observations), \
+                patch('rolling_worker_handoff.descriptor_locks', side_effect=locks):
+            self.assertFalse(kernel_gate_quiescent({'pid': os.getpid()}, deadline=time.monotonic() + 1))
+
     def test_positive_control_reports_a_shared_lock_even_after_unlink(self):
         with tempfile.TemporaryFile() as stream:
             fcntl.flock(stream, fcntl.LOCK_SH)

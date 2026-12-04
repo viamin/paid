@@ -427,6 +427,9 @@
   are exclusive, original boot/source/pool/process identities and fences remain
   verified, and complete per-descriptor kernel lock observations establish no
   shared FLOCK with a visible positive control in the same PID/mount namespace.
+  The controller SHALL repeat observations until the descriptor inventory is
+  stable; a descriptor that appears during an observation SHALL prevent that
+  observation from authorizing retirement.
   Renamed or deleted gate locks SHALL block retirement. Incomplete visibility
   SHALL leave retirement unavailable without stopping a verified replacement.
   Empty descriptor lists and global lock scans SHALL NOT authorize retirement.

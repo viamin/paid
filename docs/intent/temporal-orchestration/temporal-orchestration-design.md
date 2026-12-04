@@ -392,7 +392,10 @@ Serving recovery alone does not authorize termination. Linux retirement recovery
 additionally holds every current victim gate exclusively, verifies unchanged
 boot/source/pool/process identities and owned fences, and reads every live
 victim descriptor's kernel lock records with a visible shared-lock control in
-the same PID and mount namespace. Any shared FLOCK blocks retirement, including
+the same PID and mount namespace. It repeats complete observations until the
+numeric descriptor inventory is stable, so a permit that opens an unlinked
+original gate after an initial inventory cannot authorize retirement. Any shared
+FLOCK blocks retirement, including
 locks on renamed or deleted gates. An unreadable, malformed or oversized record
 or incomplete process visibility leaves retirement unavailable while a verified
 replacement keeps serving. Descriptor enumeration follows Linux's numeric FD
