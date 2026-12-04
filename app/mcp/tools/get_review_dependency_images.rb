@@ -11,6 +11,7 @@ module Tools
     def perform(project_id:)
       project = project_for(project_id)
       { project_id: project.id, enabled: FeatureFlags.enabled?(:prepared_review_dependencies, project: project),
+       automatic_selection_enabled: FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project),
        preparation_enabled: FeatureFlags.enabled?(:prepared_review_dependency_builds, project: project),
        builds: ReviewDependencyBuild.where(project: project).includes(:agent_image).order(id: :desc).limit(20).map { |build|
          { id: build.id, agent_image_id: build.agent_image_id, status: build.status, source_revision: build.source_revision, manifest: build.manifest, receipt: build.receipt, image: build.agent_image&.digest_reference, image_status: build.agent_image&.status }

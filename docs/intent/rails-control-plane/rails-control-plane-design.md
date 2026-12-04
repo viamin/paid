@@ -51,6 +51,14 @@ Devise/Warden middleware state that normal controller requests have.
 GoodJob remains the mechanism for lightweight asynchronous work such as cron
 sweeps, notifications, cleanup, and health checks. Durable multi-step agent
 execution does not run in GoodJob; it is delegated to Temporal.
+Agent dispatch stays in `default` with priority -10, ahead of ordinary priority-0
+work. Deferred human-feedback collection uses the existing `low_priority` pool,
+including jobs produced by its delayed sweep. This preserves the configured
+thread budget and dispatcher admission controls while preventing feedback
+bursts from occupying the only available default thread ahead of dispatch.
+Changing class defaults does not rewrite persisted jobs: adoption must separately
+verify loaded definitions and any queued-only correction, preserving job identity,
+arguments, attempts, schedules and active ownership.
 
 The dedicated GoodJob worker has a separate liveness contract from its boot
 readiness marker.  Its marker remains ready only while the worker can observe a
