@@ -66,9 +66,16 @@ RSpec.describe CiWorkflowFile, :no_db do
   # @spec TEST-SUITE-035
   it "runs the exhaustive job queue inventory before expensive shards" do
     preflight = workflow.fetch("jobs").fetch("job-queue-assignment-inventory")
+    database_step = preflight.fetch("steps").find { |step| step["name"] == "Set up database" }
     inventory_step = preflight.fetch("steps").find { |step| step["name"] == "Check ApplicationJob queue assignments" }
 
     expect(preflight.fetch("timeout-minutes")).to be_between(1, 60)
+    expect(preflight.fetch("services").fetch("postgres").fetch("image")).to eq("postgres:16.15")
+    expect(preflight.fetch("env")).to include(
+      "DATABASE_URL" => "postgres://postgres:postgres@localhost:5432/paid_test",
+      "CABLE_DATABASE_URL" => "postgres://postgres:postgres@localhost:5432/paid_test"
+    )
+    expect(database_step.fetch("run")).to eq("bin/rails db:create db:schema:load")
     expect(inventory_step.fetch("run")).to include("bin/rspec spec/config/application_job_queue_priority_spec.rb")
     expect(inventory_step.fetch("run")).to include("elapsed_seconds")
     shards = workflow.fetch("jobs").fetch("test-shards")
