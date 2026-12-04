@@ -224,9 +224,9 @@ pulling; a deferred pre-pull update does not change the checkout.
 
 Migration execution is explicit, disables automatic schema dumping, and runs
 once per invocation. A migration failure stops the update before restart and
-is reported as a migration failure. Setup and orphan database pruning remain
-part of the stopped restart path. Successful migration does not imply worker
-adoption: failed admission still reports the update as deferred.
+is reported as a migration failure. Setup remains part of the stopped restart
+path without orphan database pruning. Successful migration does not imply
+worker adoption: failed admission still reports the update as deferred.
 
 ## Rolling Worker Updates
 
