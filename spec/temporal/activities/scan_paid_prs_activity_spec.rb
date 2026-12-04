@@ -4046,6 +4046,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       # @spec CONTAINER-RUNTIME-081
       it "stops without scheduling coding or another review retry" do
+        expect(IntentConformance::ScheduleReview).not_to receive(:call)
+
         result = activity.execute(project_id: project.id)
         types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
         expect(types).to include("review_environment_unavailable")

@@ -640,9 +640,6 @@ module Activities
         head_sha: head_sha,
         head_updated_at: head_updated_at
       }
-      # @spec INTENT-CONFORMANCE-010
-      IntentConformance::ScheduleReview.call(project: project, issue: issue, pr_head_sha: head_sha)
-
       # @spec CONTAINER-RUNTIME-081
       if ReviewDependencyImages::AutomaticSelection.blocked?(project: project, pr_number: issue.github_number, head_sha: head_sha)
         recovered = restored_review_environment_triggers(project, issue, client)
@@ -654,6 +651,9 @@ module Activities
         return { issue_id: issue.id, pr_number: issue.github_number, phase: issue.pr_review_phase,
                  focus: "review_feedback", triggers: [ { type: "review_environment_unavailable", details: "Recorded review environment unavailable" } ] }
       end
+
+      # @spec INTENT-CONFORMANCE-010
+      IntentConformance::ScheduleReview.call(project: project, issue: issue, pr_head_sha: head_sha)
 
       progress_state = pr_progress_state(
         project,
