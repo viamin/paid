@@ -127,7 +127,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
     it "records artifact-only evidence without changing the timed-out producer" do
       allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
         ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair", base_imported_paths: [], repair_authored_paths: []))
-      original = run.reload.attributes.slice("status", "error_message", "result_commit_sha", "runners_attempted", "external_metadata")
+      original = run.attributes.slice("status", "error_message", "result_commit_sha", "runners_attempted", "external_metadata")
 
       result = nil
       expect { result = described_class.call(agent_run: run, requested_by: requester) }.not_to change(AgentRun, :count)
@@ -150,7 +150,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
     it "preserves an earlier timeout when the failed completion was recorded later" do
       timed_out_at = phase_origin + 90
       run.update!(completed_at: timed_out_at)
-      timed_out_at = run.reload.completed_at
+      timed_out_at = AgentRun.where(id: run.id).pick(:completed_at)
       allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
         ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair", base_imported_paths: [], repair_authored_paths: []))
 
