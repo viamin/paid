@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/services/review_threads/followup_assessment_spec.rb,spec/temporal/activities/assess_followup_review_threads_activity_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb,spec/temporal/activities/mark_agent_run_complete_activity_spec.rb,spec/temporal/activities/prepare_pr_prompt_activity_spec.rb,spec/temporal/activities/resolve_review_threads_activity_spec.rb
+--seed 6062
+--format json
+--out tmp/test_prof/review-recovery-6062.json
