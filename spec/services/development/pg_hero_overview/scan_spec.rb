@@ -13,6 +13,8 @@ RSpec.describe Development::PgHeroOverview::Scan do
   end
   let(:now) { Time.utc(2026, 11, 21, 12) }
 
+  around { |example| travel_to(now) { example.run } }
+
   def scanner(findings: [], coverage: nil, collector: nil, target_project: project, target_client: client, scan_time: -> { now })
     resolved_collector = collector || -> do
       Development::PgHeroOverview::Collect::Result.new(findings: findings, coverage: coverage || complete_coverage)
