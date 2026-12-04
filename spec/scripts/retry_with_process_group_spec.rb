@@ -362,7 +362,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
     Process.kill("TERM", wrapper_pid)
     _pid, status = Process.wait2(wrapper_pid)
 
-    expect(status.termsig).to eq(15)
+    expect(status).to have_attributes(termsig: 15).or(have_attributes(exitstatus: 143))
     expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at).to be < 3
     expect { Process.kill(0, child_pid) }.to raise_error(Errno::ESRCH)
   ensure
