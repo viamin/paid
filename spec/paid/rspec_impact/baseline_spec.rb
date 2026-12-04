@@ -14,7 +14,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
   let(:fixture_state) { {} }
   let(:sha) { fixture_state.fetch(:sha) }
   let(:recipe) { Paid::RspecImpact.recipe(root, sha) }
-  let(:scope) { %w[spec/a_spec.rb spec/b_spec.rb spec/c_spec.rb spec/d_spec.rb spec/config/structure_spec.rb] }
+  let(:scope) { %w[spec/a_spec.rb spec/b_spec.rb spec/c_spec.rb spec/d_spec.rb spec/e_spec.rb spec/config/structure_spec.rb] }
   let(:policy) do
     Paid::RspecImpact::Policy.new("mode" => "shadow", "max_age_seconds" => 604_800,
       "required_workflows" => { ".github/workflows/ci.yml" => [ "test" ], ".github/workflows/system_tests.yml" => [ "system" ] },
@@ -28,7 +28,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
       end
       artifacts = scope.each_with_index.map do |file, index|
         map = Crystalball::ExecutionMap.new(metadata: { commit: source_sha }, example_groups: { "#{file}[1:1]" => [ "app/#{index.zero? ? 'a' : 'b'}.rb" ] })
-        collection = { source_sha: source_sha, recipe: recipe, collection_id: "41:1", shard_index: index, shard_count: 5, expected_spec_files: scope.sort, passed_example_ids: [ "#{file}[1:1]" ] }
+        collection = { source_sha: source_sha, recipe: recipe, collection_id: "41:1", shard_index: index, shard_count: 6, expected_spec_files: scope.sort, passed_example_ids: [ "#{file}[1:1]" ] }
         json_path = File.join(directory, "source-#{index}.json")
         Crystalball::CI::MapArtifact.write(path: json_path, map: map, collection: collection, executed_spec_files: [ file ])
         archive = File.join(directory, "source-#{index}.zip")
@@ -149,7 +149,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     manifest, paths = described_class.new(root: root, client: api, policy: policy, policy_sha: sha)
       .fetch(directory: File.join(directory, "consumer"))
     expect(manifest).to include("source_sha" => sha, "collection_id" => "41:1", "baseline_artifact_id" => 99)
-    expect(paths.size).to eq(5)
+    expect(paths.size).to eq(6)
     expect(Dir[File.join(directory, "published", "*.zip")]).to be_empty
   end
 

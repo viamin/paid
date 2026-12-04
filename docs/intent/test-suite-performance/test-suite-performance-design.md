@@ -44,7 +44,7 @@ verifies its persisted state before selecting the other variant. This guarantees
 the existing-row update path is exercised regardless of randomized selection,
 while retaining the same record and all existing assertions (TEST-SUITE-030).
 
-Partition all non-system, non-performance spec files into five deterministic,
+Partition all non-system, non-performance spec files into six deterministic,
 disjoint groups. Assign largest source files first to the least-loaded group,
 using file bytes as a cheap structural estimate, not a correctness judgment or
 promise of equal runtime. Each CI job has its own PostgreSQL/Qdrant services,
@@ -227,7 +227,7 @@ acceptance or a claim of executed CI savings.
 Each shard records the exact scheduled spec-file inventory and exports only
 after normal RSpec JSON results exist. Export compares map rows with reporter
 IDs, including examples within a file, and retains zero-example scheduled files.
-The five inventories must form the complete disjoint non-system/non-performance
+The six inventories must form the complete disjoint non-system/non-performance
 scope. A dropped-leg recovery uses the same collection/export recipe and shard
 identity. Results from different producing runs or attempts cannot be combined.
 Only primitive JSON maps accompany the existing shard artifacts; raw YAML maps
@@ -303,7 +303,7 @@ probes do not establish full-shard or whole-CI savings (TEST-SUITE-041).
 ### Verified baseline publication
 
 A small post-completion workflow verifies main push evidence and publishes a
-complete baseline manifest with the five JSON maps. It runs only for this
+complete baseline manifest with the six JSON maps. It runs only for this
 repository's default-branch push runs and checks out trusted default-branch
 code. It treats downloaded producer artifacts as bounded data and never executes
 their code, scripts or dependency definitions. Its GitHub token needs only
@@ -395,7 +395,7 @@ fall back. This
 per-file rule may retain full scope for an unrelated method edit in the same
 file; the raw proposal remains visible for measurement. The policy retains
 script/CLI tests plus known cross-file guards for MCP tenant access, LLM routing,
-Temporal patches, source contracts and dashboard dispatch. A real five-shard
+Temporal patches, source contracts and dashboard dispatch. A real six-shard
 fixture demonstrates a source-only regression missed by raw coverage prediction
 and detected by the effective always-run selection. This closes known gaps without
 claiming the repository-wide inventory audit is complete. Mapped Ruby source
@@ -453,7 +453,7 @@ restores full verification. Main pushes always run the full suite and coverage
 gate; selected PR evidence cannot publish a baseline.
 
 Compute one immutable plan in the existing MCP inventory preflight and share it
-with all five normal shards and dropped-shard recovery. Bind it to the workflow
+with all six normal shards and dropped-shard recovery. Bind it to the workflow
 run and attempt, tested merge commit, PR head and base, policy and baseline.
 Read the tested base from the checked-out merge commit's first parent. PR event
 and API base SHAs can be historical; they do not establish the current branch
@@ -479,7 +479,7 @@ execution, or fail the final gate if already selected.
 The shard runner intersects the authorized file selection with its normal
 partition without truncation. A valid empty partition records an explicit
 zero-work receipt instead of invoking RSpec with no file arguments. The stable
-`test` check requires all five current receipts and reporter results; skipped,
+`test` check requires all six current receipts and reporter results; skipped,
 missing, duplicate, cancelled or stale legs cannot satisfy it. Selected PR
 coverage is reported as selected scope and cannot satisfy the full-main 80%
 coverage gate. System and query contracts remain mandatory.
@@ -542,7 +542,7 @@ JSON timings make each shard's examples and durations inspectable. The existing
 opt-in test-prof workflow must allow a full suite to finish within its timeout;
 profiling does not relax normal CI requirements. Compare before/after focused
 examples and actual CI wall time. Five jobs reduce latency at the cost of extra
-setup runner minutes; they do not claim a fivefold reduction in total CPU work.
+setup runner minutes; they do not claim a sixfold reduction in total CPU work.
 
 ### Manual collector comparison
 

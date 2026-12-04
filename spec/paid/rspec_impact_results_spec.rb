@@ -9,7 +9,7 @@ require_relative "../../scripts/lib/rspec_impact/results"
 
 RSpec.describe Paid::RspecImpact, :no_db do
   let(:root) { Dir.mktmpdir("impact-results") }
-  let(:scope) { %w[a b c d e].map { |name| "spec/#{name}_spec.rb" } }
+  let(:scope) { %w[a b c d e f].map { |name| "spec/#{name}_spec.rb" } }
   let(:context) do
     { "event_name" => "pull_request", "candidate_sha" => "a" * 40, "pr_head_sha" => "b" * 40,
       "base_sha" => "c" * 40, "policy_sha" => "c" * 40, "base_ref" => "main", "run_id" => "51", "attempt" => "1", "pr_number" => "2" }
@@ -46,9 +46,9 @@ RSpec.describe Paid::RspecImpact, :no_db do
   def evidence(kind)
     records = []
     results = {}
-    Paid::RspecShards.partition(root:, count: 5).each_with_index do |files, index|
+    Paid::RspecShards.partition(root:, count: 6).each_with_index do |files, index|
       files &= plan.fetch("spec_files") if kind == "selected"
-      records << { "format_version" => 1, "index" => index, "count" => 5, "context" => context,
+      records << { "format_version" => 1, "index" => index, "count" => 6, "context" => context,
         "scope" => kind, "spec_files" => files, "plan_sha256" => digest, "pid" => 100 + index,
         "status" => files.empty? ? "empty" : "reported", "exit_status" => files.empty? ? 0 : nil,
         "executed_spec_files" => files }
@@ -72,11 +72,11 @@ RSpec.describe Paid::RspecImpact, :no_db do
   end
 
   # @spec TEST-SUITE-048
-  it "requires all five full reports for full RSpec evidence" do
+  it "requires all six full reports for full RSpec evidence" do
     records, results = evidence("full")
 
     expect(verify(plan: nil, receipts: records, reports: results, expected_scope: "full"))
-      .to include("scope" => "full", "example_count" => 5, "coverage_indices" => [ 0, 1, 2, 3, 4 ], "full_rspec_execution_complete" => true)
+      .to include("scope" => "full", "example_count" => 6, "coverage_indices" => [ 0, 1, 2, 3, 4, 5 ], "full_rspec_execution_complete" => true)
   end
 
   # @spec TEST-SUITE-048
