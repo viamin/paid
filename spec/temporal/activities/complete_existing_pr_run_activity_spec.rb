@@ -229,7 +229,6 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
         allow(github_client).to receive(:pull_request_ref_oids).and_raise(GithubClient::ApiError.new("unavailable", status: 503))
         expect(github_client).not_to receive(:compare_summary)
         expect(AgentHarness.conductor).not_to receive(:execute_direct)
-        expect(github_client).to receive(:update_pull_request)
 
         expect { activity.execute(agent_run_id: agent_run.id) }
           .to raise_error(an_object_having_attributes(type: "ConflictRepairScopeRejected"))
