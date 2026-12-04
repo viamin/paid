@@ -1177,7 +1177,8 @@ RSpec.describe Containers::Provision do
         service.provision
 
         expect(mock_container).to have_received(:exec).with(
-          [ "chown", "-R", "agent:agent", "/home/agent/.claude" ], user: "root"
+          [ "/usr/bin/chown", "-R", "agent:agent", "/home/agent/.claude" ],
+          hash_including(user: "root", Privileged: true)
         )
       end
 
