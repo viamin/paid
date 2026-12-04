@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/services/containers/provision_spec.rb
+--seed 5960
+--format json
+--out tmp/test_prof/watchdog-5960.json
