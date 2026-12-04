@@ -5764,6 +5764,7 @@ RSpec.describe Containers::Provision do
     end
 
     it "retries and succeeds on the second attempt" do
+      # @spec CONTAINER-RUNTIME-078
       call_count = 0
       allow(mock_container).to receive(:stop) do
         call_count += 1
@@ -5777,6 +5778,7 @@ RSpec.describe Containers::Provision do
       expect(mock_container).to have_received(:stop).twice
       expect(service).to have_received(:log_system).with(
         "container.watchdog.stop_failed",
+        container_id: "abc123container",
         error: "busy",
         attempt: 1,
         max_attempts: described_class::WATCHDOG_STOP_ATTEMPTS
@@ -5798,6 +5800,7 @@ RSpec.describe Containers::Provision do
     end
 
     it "logs stop_exhausted when all attempts fail" do
+      # @spec CONTAINER-RUNTIME-078
       allow(mock_container).to receive(:stop).and_raise(Docker::Error::DockerError, "busy")
       allow(service).to receive(:log_system)
 
@@ -5806,6 +5809,7 @@ RSpec.describe Containers::Provision do
       expect(result).to be false
       expect(service).to have_received(:log_system).with(
         "container.watchdog.stop_exhausted",
+        container_id: "abc123container",
         message: "All #{described_class::WATCHDOG_STOP_ATTEMPTS} stop attempts failed"
       )
     end

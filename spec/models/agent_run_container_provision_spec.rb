@@ -26,6 +26,7 @@ RSpec.describe AgentRun, :no_db do
     end
 
     before do
+      allow(ReviewDependencyImages::AutomaticSelection).to receive(:call)
       allow(Containers::Provision).to receive(:networking_policy_for)
         .with(agent_run: agent_run, project: project)
         .and_return(ExecutionRunners::NetworkingPolicy.proxy_restricted)
