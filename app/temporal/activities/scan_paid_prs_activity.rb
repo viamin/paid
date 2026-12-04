@@ -859,16 +859,13 @@ module Activities
       if !skip_comment_signals && environment_only_stop
         all_triggers.concat(check_conversation_comments(client, project, issue, last_run))
 
-        # Only check changes_requested if still no triggers.
-        if all_triggers.empty?
+        # Fall back to review bodies when no actionable signal was found.
+        if all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
           reviews ||= fetch_reviews(client, project, issue)
           all_triggers.concat(standalone_review_feedback_from_reviews(project, reviews, last_run, issue: issue, client: client))
         end
 
-        # A COMMENTED review body can carry a finding where GitHub could not
-        # create an inline thread (for example, an unchanged line). It routes
-        # through the same review_feedback focus as ordinary review signals.
-        if all_triggers.empty?
+        if all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
           reviews ||= fetch_reviews(client, project, issue)
           all_triggers.concat(changes_requested_from_reviews(project, reviews, last_run))
         end
