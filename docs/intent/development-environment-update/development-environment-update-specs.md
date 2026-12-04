@@ -113,3 +113,23 @@
   SHALL remain in the stopped setup path.
   *Code:* `bin/dev-update`.
   *Test:* `spec/lib/dev_update_spec.rb`.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-008** — When an update has compatible
+  cumulative source changes and supported workers, `bin/dev-update` SHALL
+  prepare and verify a separately supervised immutable standby generation,
+  reuse the shared-budget rolling admission protocol, admit new tasks before
+  old admitted work finishes, and retire only verified quiescent instances.
+  Pending handoffs SHALL preserve both generations and resume the pinned target
+  before another update. The primary checkout SHALL remain unchanged until
+  retirement. Web and GoodJob SHALL update separately without stopping the
+  Temporal generation supervisor. Automatic updates SHALL use this same path.
+  Startup failure, malformed state, incompatible changes and unknown process
+  identities SHALL NOT authorize a whole-supervisor fallback after managed
+  generation ownership exists. Explicit drained maintenance SHALL verify SDK
+  quiescence and original-process exit before ordinary setup, and SHALL
+  preserve migration ordering, recovery and instance-bound stop intent.
+  Rollback SHALL retain the existing handoff's admission and retirement checks.
+  *Code:* `bin/dev-update`, `bin/lib/dev_worker_generations.py`, `bin/dev`,
+  `app/temporal/activities/trigger_dev_environment_update_activity.rb`.
+  *Test:* `spec/lib/dev_update_spec.rb`,
+  `spec/lib/paid/dev_worker_generations_spec.rb`.

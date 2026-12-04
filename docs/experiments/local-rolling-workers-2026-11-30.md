@@ -99,6 +99,34 @@ package dependency, alternate queue, workflow reset or CLI-cancellation path was
 introduced. The issue remains excluded from auto-pick with `tracking` and open
 until the later implementation PR merges with `Closes #5920`.
 
+## Updater integration acceptance — 2026-12-02
+
+Tracking: [#6000](https://github.com/viamin/paid/issues/6000). Generation ownership
+is integrated with `bin/dev-update`, automatic update routing and primary
+supervisor startup. The review branch starts at migration-ordering revision
+`9cf9bd78d0d18969a025bd7b6993d3ae676c524a` and preserves the merged recovery
+executor guard from `504764416cca65900f41b251e953f63fcb27f5e6`.
+
+The local devcontainer is the operating acceptance environment. The combined
+main-workspace updater, supervisor, handoff and automatic-update suite passed
+121 examples with no failures (seed 64515) on main revision `504764416` plus
+the named working patch. The final launch-intent and prompt-sync follow-up passed 18 Python
+cases and its focused RSpec wrapper. Cases cover pending admission, rollback,
+retirement, native drain acknowledgement, startup configuration, connection
+headroom and uncertain launch recovery. Ruby lint and explicit ShellCheck
+passed. Coherence retains the five baseline reverse-orphan IDs listed above.
+
+Read-only operating memory and PostgreSQL connection headroom checks passed.
+No replacement was booted, and operating poll/agent PIDs 3601309/3601308 were
+preserved; `/up` returned HTTP 200. Source hashes and the tested main revision
+are recorded in the private local acceptance receipt under `tmp/`.
+
+Live operating rollout and rollback with active agent CLIs remain unrun.
+Initial legacy, dirty-source or non-isolated supervisors require one drained
+bootstrap. Replacement checkouts, launch/stop intent and journals remain
+available for recovery; uncertain launches are not blindly repeated. No
+activity was cancelled, deadline extended, or worker concurrency increased.
+
 ## Operating acceptance reconciliation — 2026-12-04
 
 The earlier “unrun” statements above describe the November 30 and December 2
