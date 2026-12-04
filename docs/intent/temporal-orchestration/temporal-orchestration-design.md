@@ -383,8 +383,10 @@ cohort before retirement. A replaced private regular victim gate blocks retireme
 the replacement may continue serving only after revalidating original boot and
 process identities, both immutable sources, unchanged shared pool manifests and
 lease identities, owned old fences, replacement readiness and the complete
-cohort. The journal retains the gate blocker and pool ownership; old workers
-remain fenced and alive. Shared leases continue to bound both generations.
+cohort. The journal retains the gate blocker and pool ownership while the gate
+stays replaced; old workers remain fenced and alive. Restoring the original
+gate file clears the recorded blocker and resumes the ordinary drain. Shared
+leases continue to bound both generations.
 An unsafe gate, changed source, pool or owner still fences both generations.
 Serving recovery alone does not authorize termination. Linux retirement recovery
 additionally holds every current victim gate exclusively, verifies unchanged

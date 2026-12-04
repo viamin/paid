@@ -483,7 +483,9 @@ class Handoff:
                     self.verify_blocked_generation(state, deadline)
                 else:
                     raise HandoffError('worker admission lock was replaced')
-
+            elif state.pop('retirement_blocker', None) is not None:
+                # The journal must not keep a blocker the controller no longer observes.
+                self.save(state, state['phase'])
             if not rollback:
                 self.new_requests(state, release=True)
             for stream in locks:
@@ -582,7 +584,6 @@ class Handoff:
         self.verify_blocked_generation(state, deadline)
         state['retirement_blocker'] = {'reason': 'admission_gate_changed', 'roles': changed}
         self.save(state, 'draining')
-        self.new_requests(state, release=True)
         return state['phase']
 
 
