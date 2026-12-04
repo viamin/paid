@@ -83,7 +83,6 @@ module ReviewDependencyImages
 
     def recovery_available?(head_sha)
       snapshot = compatible_snapshot(expected_head: head_sha)
-      return false unless @state["head_sha"] == head_sha
 
       attempted = @project.agent_runs.where(goal: "review", source_pull_request_number: @run.source_pull_request_number)
         .where("external_metadata @> :admission::jsonb OR (base_commit_sha = :head AND external_metadata @> :selection::jsonb)",

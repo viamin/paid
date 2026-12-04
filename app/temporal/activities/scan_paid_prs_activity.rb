@@ -2942,12 +2942,11 @@ module Activities
 
     # @spec CONTAINER-RUNTIME-081
     def restored_review_environment_triggers(project, issue, client)
-      return [] unless project && issue && project.review_enabled? && project.review_method(:paid_agent).enabled?
+      return [] unless project && issue && project.review_enabled? && project.review_method_enabled?("paid_agent")
       return [] if issue.escalated_phase?
 
       head_sha = live_pr_states.dig(issue.id, :head_sha)
       key = [ issue.id, head_sha ]
-      @review_environment_recoveries ||= {}
       unless @review_environment_recoveries.key?(key)
         @review_environment_recoveries[key] = ReviewDependencyImages::AutomaticSelection.recovery_available?(
           project: project, pr_number: issue.github_number, head_sha: head_sha, input_client: client
