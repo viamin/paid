@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+--pattern spec/services/conflict_repairs/automatic_scope_recovery_spec.rb,spec/models/good_job/process_scope_consumer_spec.rb
+--tag scope_consumer_readiness
+--seed 6086
+--format json
+--out tmp/test_prof/consumer-readiness.json
