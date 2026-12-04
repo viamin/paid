@@ -75,6 +75,16 @@ RSpec.describe Activities::CloneRepoActivity do
       activity.execute(agent_run_id: agent_run.id)
     end
 
+    # @spec TEMPORAL-ORCHESTRATION-029
+    it "creates the worktree when optional CodeGraph commands fail" do
+      allow(container_service).to receive(:execute).and_raise(StandardError, "optional setup failed")
+
+      result = activity.execute(agent_run_id: agent_run.id)
+
+      expect(result[:agent_run_id]).to eq(agent_run.id)
+      expect(Worktree.find_by(agent_run: agent_run)).to be_present
+    end
+
     context "when CodeGraph setup is still running" do
       let(:context) { instance_double(Temporalio::Activity::Context, heartbeat: nil) }
       let(:setup_started) { Queue.new }

@@ -383,7 +383,7 @@ Unknown process state, another controller's requests, changed source, changed
 budgets or unsupported workers fail closed. Web and GoodJob updates remain
 separate; Temporal handoff alone does not attest their adoption.
 
-### Repository setup heartbeat coverage
+## Repository setup heartbeat coverage
 
 CloneRepo keeps its periodic activity heartbeat active during bounded CodeGraph
 initialization and installation. These optional commands can outlast the
