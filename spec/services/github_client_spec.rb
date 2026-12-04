@@ -1288,6 +1288,7 @@ RSpec.describe GithubClient do
 
       it "retains mismatched provider paths" do
         workflow_metadata[:path] = ".github/workflows/security.yml"
+        stub_workflow_state(body: workflow_metadata)
         expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
       end
 
@@ -1296,6 +1297,22 @@ RSpec.describe GithubClient do
           stub_workflow_state(body: { message: "Unavailable" }, status: status)
           expect(GithubHealthState).not_to receive(:current)
           expect(client.workflow_runs_for_sha(repo, sha)).to contain_exactly(hash_including(id: 11), hash_including(id: 22))
+        end
+      end
+
+      it "preserves global authentication handling for expired credentials" do
+        stub_workflow_state(body: { message: "Bad credentials" }, status: 401)
+        expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::AuthenticationError)
+      end
+
+      [ 403, 429 ].each do |status|
+        it "preserves global rate-limit handling for HTTP #{status}" do
+          reset_at = 30.minutes.from_now
+          stub_workflow_state(body: { message: "API rate limit exceeded" }, status: status)
+          allow(client.client).to receive(:rate_limit)
+            .and_return(instance_double(Octokit::RateLimit, resets_at: reset_at, remaining: 0, limit: 5000))
+          expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::RateLimitError)
+          expect(GithubHealthState.find_by(endpoint: health_endpoint)).to be_rate_limited
         end
       end
 
