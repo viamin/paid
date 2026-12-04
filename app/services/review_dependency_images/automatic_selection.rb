@@ -88,13 +88,29 @@ module ReviewDependencyImages
         .where("external_metadata @> :admission::jsonb OR (base_commit_sha = :head AND external_metadata @> :selection::jsonb)",
           admission: { KEY => { "head_sha" => head_sha, "agent_image_id" => snapshot.fetch("agent_image_id") } }.to_json,
           head: head_sha, selection: { Selection::KEY => { "agent_image_id" => snapshot.fetch("agent_image_id") } }.to_json).exists?
-      return false if attempted
+      return false if attempted && !verified_review_retry?(head_sha, snapshot)
 
       image = @backend.get_image(snapshot.fetch("image"))
       image.id == snapshot.fetch("local_image_id") && image.info["Architecture"] == snapshot.dig("manifest", "architecture")
     end
 
     private
+
+    def verified_review_retry?(head_sha, snapshot)
+      latest = @project.agent_runs.where(goal: "review", source_pull_request_number: @run.source_pull_request_number)
+        .order(created_at: :desc, id: :desc).first
+      return false unless latest&.trigger_type == "automatic" && latest.base_commit_sha == head_sha && latest.review_posted_at.blank?
+      return false unless Reviews::AutomaticRunHistory::RETRYABLE_FAILURE_STATUSES.include?(latest.status)
+
+      metadata = latest.external_metadata.to_h
+      state = metadata[KEY]
+      selected = metadata[Selection::KEY]
+      capability = metadata["review_dependency_capability"]
+      state.is_a?(Hash) && state["version"] == 1 && state["status"] == "selected" && state["head_sha"] == head_sha &&
+        state["agent_image_id"] == snapshot.fetch("agent_image_id") && selected.is_a?(Hash) &&
+        selected["selection_mode"] == "automatic" && selected["agent_image_id"] == snapshot.fetch("agent_image_id") &&
+        capability.is_a?(Hash) && capability["status"] == "available"
+    end
 
     def compatible_snapshot(expected_head: nil)
       Timeout.timeout(INPUT_TIMEOUT_SECONDS, InputDeadlineExceeded) do

@@ -71,6 +71,46 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     end
 
     # @spec CONTAINER-RUNTIME-081
+    %w[failed timeout no_output].each do |status|
+      it "retains normal #{status} retries after the prepared environment was verified" do
+        admit
+        run.update!(status: status, base_commit_sha: "c" * 40, external_metadata: run.external_metadata.merge(
+          "review_dependency_capability" => { "status" => "available" }
+        ))
+        expect(recoverable).to be(true)
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "retains the environment stop after a verified run already posted its review" do
+      admit
+      run.update!(status: "failed", base_commit_sha: "c" * 40, review_posted_at: Time.current, external_metadata: run.external_metadata.merge(
+        "review_dependency_capability" => { "status" => "available" }
+      ))
+      expect(recoverable).to be(false)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "retains a later unavailable outcome even when earlier verification succeeded" do
+      admit
+      run.update!(status: "failed", base_commit_sha: "c" * 40, external_metadata: run.external_metadata.merge(
+        described_class::KEY => admission.merge("status" => "unavailable"),
+        "review_dependency_capability" => { "status" => "available" }
+      ))
+      expect(recoverable).to be(false)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "does not use an older verified failure to override a newer review attempt" do
+      admit
+      run.update!(status: "failed", base_commit_sha: "c" * 40, external_metadata: run.external_metadata.merge(
+        "review_dependency_capability" => { "status" => "available" }
+      ))
+      create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic", source_pull_request_number: 42)
+      expect(recoverable).to be(false)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
     it "does not repeat an explicit review image already attempted at the checked-out head" do
       run.update!(base_commit_sha: "c" * 40, external_metadata: {
         ReviewDependencyImages::Selection::KEY => { "agent_image_id" => image.id }
