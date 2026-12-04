@@ -112,6 +112,33 @@ RSpec.describe MainCiSweepJob do
       worker
     end
 
+    def enqueue_uncommitted(job)
+      worker = Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          GoodJob::Job.transaction do
+            job.enqueue(queue:)
+            ready << true
+            release.pop
+          end
+        end
+      end
+      workers << worker
+      worker
+    end
+
+    # @spec MAIN-CI-011
+    it "coalesces another producer until the first enqueue transaction commits" do
+      first_worker = enqueue_uncommitted(described_class.new)
+      raise "First enqueue transaction did not start" unless ready.pop(timeout: 5)
+      second_worker = enqueue_producer(described_class.new)
+      raise "Second producer did not finish" unless second_worker.join(10)
+      release << true
+      raise "First producer did not commit" unless first_worker.join(10)
+      workers.each(&:value)
+
+      expect(GoodJob::Job.where(job_class: described_class.name, queue_name: queue).count).to eq(1)
+    end
+
     # @spec MAIN-CI-011
     it "coalesces a second producer before the first delivery is persisted" do
       first = described_class.new

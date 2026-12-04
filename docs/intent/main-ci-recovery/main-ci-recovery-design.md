@@ -16,7 +16,10 @@ exact SHA, workflow identity, and result. A periodic sweep reconciles missed
 signals. Missing or truncated evidence never establishes full green coverage.
 
 Periodic sweep enqueueing retains at most one unclaimed pending delivery through
-GoodJob concurrency controls. A running sweep permits one trailing refresh; later
+GoodJob concurrency controls. A transaction-scoped GoodJob advisory lock covers
+the pending check through insertion and any enclosing transaction, so concurrent
+producers cannot both admit an unseen delivery. Contending requests coalesce
+without waiting for the producer. A running sweep permits one trailing refresh; later
 periodic deliveries remain eligible after completion or failure. Each sweep reads
 current active opt-in state. Coalescing does not discard existing delivery history
 or change queue priority, worker concurrency or reconciliation authorization.
