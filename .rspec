@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/jobs/main_ci/main_ci_sweep_job_spec.rb,spec/jobs/main_ci/main_ci_reconciliation_job_spec.rb
+--seed 6115
+--format json
+--out tmp/test_prof/sweep-deliveries.json
