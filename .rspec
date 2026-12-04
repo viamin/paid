@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/services/containers/provision_spec.rb,spec/temporal/activities/run_agent_activity_spec.rb,spec/temporal/activities/run_agent_activity_routing_spec.rb,spec/temporal/activities/run_agent_activity_no_db_spec.rb,spec/models/agent_run_container_provision_spec.rb
+--seed 12814
+--format json
+--out tmp/test_prof/final-stop-intent-6037.json
