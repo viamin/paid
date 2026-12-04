@@ -3990,6 +3990,21 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           expect(types).to include("review_environment_unavailable", "ci_failure")
           expect(types).not_to include("ready_for_owner", "owner_approved", "paid_agent_review_pending", "review_bot_comments")
         end
+
+        # @spec REVIEW-PR-009
+        it "discovers CI and trusted conversation repair work together" do
+          comment = OpenStruct.new(
+            user: OpenStruct.new(login: "viamin"),
+            body: "Please correct the parser error handling.",
+            created_at: 30.minutes.ago
+          )
+          allow(github_client).to receive(:recent_issue_comments).with(project.full_name, 42).and_return([ comment ])
+
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable", "ci_failure", "conversation_comments")
+        end
       end
     end
 

@@ -830,9 +830,10 @@ module Activities
       end
 
       all_triggers = blocking_triggers + (human_triggers || [])
+      environment_only_stop = all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
 
       # An environment limitation is not repair work and must not hide failing CI.
-      if all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
+      if environment_only_stop
         pr_data ||= fetch_pr_data(client, project, issue)
         checks = fetch_check_runs(client, project, pr_data)
         ci_triggers = ci_failure_triggers_with_retry(checks || [], client: client, project: project, issue: issue)
@@ -849,7 +850,7 @@ module Activities
       end
 
       # Look for actionable comments even when the only signal is a limited review.
-      if !skip_comment_signals && all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
+      if !skip_comment_signals && environment_only_stop
         all_triggers.concat(check_conversation_comments(client, project, issue, last_run))
 
         # Only check changes_requested if still no triggers.
