@@ -40,7 +40,10 @@ RSpec.describe Tools::ManageReviewDependencyImage do # @spec CONTAINER-RUNTIME-0
     record = create(:review_dependency_build, project: project, user: owner)
     create(:review_dependency_build)
     tool = Tools::GetReviewDependencyImages.new(user: owner, session: nil)
-    expect(tool.call(project_id: project.id)[:builds].map { |item| item[:id] }).to eq([ record.id ])
+    FeatureFlags.enable!(:automatic_prepared_review_dependencies, project: project)
+    result = tool.call(project_id: project.id)
+    expect(result).to include(automatic_selection_enabled: true, enabled: false, preparation_enabled: false)
+    expect(result[:builds].map { |item| item[:id] }).to eq([ record.id ])
     expect { tool.call(project_id: create(:project).id) }.to raise_error(ActiveRecord::RecordNotFound)
   end
 

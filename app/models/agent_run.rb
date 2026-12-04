@@ -3258,6 +3258,7 @@ class AgentRun < ApplicationRecord
   # @return [Containers::Provision::Result] Result with container_id on success
   # @raise [Containers::Provision::ProvisionError] When container creation fails
   def provision_execution_environment(restart_provisioning_cycle: false, **options)
+    ReviewDependencyImages::AutomaticSelection.call(run: self, container_host: options[:container_host])
     options = ReviewDependencyImages::Selection.provision_options(self, options)
     networking_policy = nil
     if authority_grants.blank? || authority_grants["grants"].blank?

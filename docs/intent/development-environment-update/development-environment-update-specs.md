@@ -101,3 +101,15 @@
   *Required tests:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/worker_admission_cohort_spec.rb`, the protocol's supplier and
   controller tests, and real unchanged-budget SDK/server adoption evidence.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-007** — When a successful pull brings
+  migration files into the live checkout, the updater SHALL apply migrations
+  before post-pull worker admission can defer either a full update or a
+  lightweight update promoted to full. It SHALL run migrations once per
+  invocation with automatic schema dumping disabled, preserve worker stop
+  authorization, and report migration failure before attempting restart.
+  Successful migration with deferred worker admission SHALL NOT be reported
+  as successful worker adoption or update completion. Orphan database pruning
+  SHALL remain in the stopped setup path.
+  *Code:* `bin/dev-update`.
+  *Test:* `spec/lib/dev_update_spec.rb`.
