@@ -776,6 +776,44 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-007
+  [ "--full", "--lightweight" ].each do |mode|
+    it "applies migrations pulled by #{mode} even when worker admission defers" do
+      Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+        script_path = prepare_script_fixture(dir,
+          pull_diff_files: %w[db/migrate/20260722000000_add_widgets.rb],
+          start_overmind_running: true, worker_ready: true, worker_active_activities: 1)
+        create_stale_socket(dir)
+
+        stdout, stderr, status = Open3.capture3(trigger_context_env(dir,
+          "DEV_UPDATE_CHANGED_FILES" => "docs/example.md"), script_path, mode, chdir: dir)
+
+        expect(status.success?).to be(false), "stdout: #{stdout}\nstderr: #{stderr}"
+        expect_calls(dir, [ "git pull", "ensure-worktree-databases", "rails db:migrate" ])
+        expect(read_updater_log(dir)).to include("Database migrations are current.", "does not support task-safe worker quiescence")
+        expect(File.read(File.join(dir, "migrate-schema-env.log")).strip).to eq("1")
+      end
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-007
+  it "reports a pulled migration failure before attempting worker admission or restart" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir,
+        pull_diff_files: %w[db/migrate/20260722000000_add_widgets.rb],
+        rails_migrate_exit_status: 1, start_overmind_running: true, worker_ready: true)
+      create_stale_socket(dir)
+
+      stdout, stderr, status = Open3.capture3(trigger_context_env(dir,
+        "DEV_UPDATE_CHANGED_FILES" => "docs/example.md"), script_path, "--lightweight", chdir: dir)
+
+      expect(status.success?).to be(false), "stdout: #{stdout}\nstderr: #{stderr}"
+      expect_calls(dir, [ "git pull", "ensure-worktree-databases", "rails db:migrate" ])
+      expect(read_updater_log(dir)).to include("bin/rails db:migrate failed")
+      expect(read_updater_log(dir)).not_to include("does not support task-safe worker quiescence", "update complete")
+    end
+  end
+
   it "runs migrations before restarting when trigger context includes migration files" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir, start_overmind_running: true)
@@ -811,7 +849,8 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       stdout, stderr, status = result
 
       expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
-      expect_calls(dir, migration_restart_calls)
+      expect_calls(dir, [ "git pull", "ensure-worktree-databases", "rails db:migrate",
+        "setup --skip-server --skip-database", "rails prompts:sync_defaults", "dev" ])
     end
   end
 
@@ -822,7 +861,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       stdout, stderr, status = run_with_migration_trigger(dir, script_path, "--full")
 
       expect(status.success?).to be(false), -> { "expected failure but got success\nstdout: #{stdout}\nstderr: #{stderr}" }
-      expect_calls(dir, migration_restart_calls[0...-2])
+      expect_calls(dir, [ "git pull", "ensure-worktree-databases", "rails db:migrate" ])
 
       updater_log = read_updater_log(dir)
       expect(updater_log).to include("db:migrate: migration failed")
@@ -1369,9 +1408,9 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     [
       *prefix,
       "git pull",
-      "setup --skip-server --skip-database",
       "ensure-worktree-databases",
       "rails db:migrate",
+      "setup --skip-server --skip-database",
       "rails prompts:sync_defaults",
       "dev"
     ]
