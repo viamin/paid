@@ -169,7 +169,7 @@ RSpec.describe Activities::RunAgentActivity do
     reset_at
   end
 
-  # @spec TEMPORAL-ORCHESTRATION-019
+  # @spec TEMPORAL-ORCHESTRATION-019 TEMPORAL-ORCHESTRATION-029
   it "rejects a terminal run before starting agent execution" do
     agent_run.update!(status: "failed", error_message: "newer terminal failure")
 
@@ -317,9 +317,11 @@ RSpec.describe Activities::RunAgentActivity do
 
   describe "#with_periodic_heartbeat" do
     let(:mock_context) { instance_double(Temporalio::Activity::Context) }
+    let(:logger) { instance_double(ActiveSupport::Logger, info: nil, warn: nil) }
 
     before do
       allow(mock_context).to receive(:heartbeat)
+      allow(activity).to receive(:logger).and_return(logger)
     end
 
     it "yields the block and returns its result" do
@@ -339,6 +341,64 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       expect(mock_context).to have_received(:heartbeat).with("test").at_least(:once)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-029
+    it "records one secret-free stage observation after heartbeat submission" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      provider = Queue.new
+      allow(mock_context).to receive(:heartbeat) { provider << :complete }
+
+      expect(
+        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01, agent_run: agent_run) { provider.pop }
+      ).to eq(:complete)
+
+      expect(logger).to have_received(:info).once.with(
+        message: "agent_execution.heartbeat_submission_started",
+        agent_run_id: agent_run.id,
+        stage: "executing"
+      )
+      expect(logger).to have_received(:info).once.with(
+        message: "agent_execution.heartbeat_submitted",
+        agent_run_id: agent_run.id,
+        stage: "executing"
+      )
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-029
+    it "stops the running execution and surfaces a heartbeat delivery failure" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      allow(mock_context).to receive(:heartbeat).and_raise(IOError, "bridge unavailable")
+      blocked_provider = Queue.new
+
+      expect {
+        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01) { blocked_provider.pop }
+      }.to raise_error(IOError, "bridge unavailable")
+
+      expect(logger).to have_received(:warn).with(
+        hash_including(
+          message: "agent_execution.heartbeat_delivery_failed",
+          stage: "executing",
+          error_class: "IOError"
+        )
+      )
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-029
+    it "does not classify an infinite-loop check error as heartbeat delivery failure" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      provider = Queue.new
+      allow(mock_context).to receive(:heartbeat) { provider << :complete }
+      allow(activity).to receive(:check_infinite_loop!).and_raise(ActiveRecord::ConnectionNotEstablished)
+      heartbeat_run = instance_double(AgentRun, id: 42)
+
+      expect {
+        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01, agent_run: heartbeat_run) { provider.pop }
+      }.to raise_error(ActiveRecord::ConnectionNotEstablished)
+
+      expect(logger).not_to have_received(:warn).with(
+        hash_including(message: "agent_execution.heartbeat_delivery_failed")
+      )
     end
 
     it "propagates exceptions from the block with original backtrace" do
