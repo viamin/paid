@@ -61,6 +61,17 @@ RSpec.describe MainCiSweepJob do
     end
 
     # @spec MAIN-CI-011
+    it "retains a failed delivery while permitting a later refresh" do
+      first = described_class.perform_later
+      failed = GoodJob::Job.find(first.job_id)
+      failed.update!(finished_at: Time.current, error: "StandardError: failed sweep")
+      second = described_class.perform_later
+
+      expect(failed.reload.error).to eq("StandardError: failed sweep")
+      expect(pending_sweeps.pluck(:id)).to eq([ second.job_id ])
+    end
+
+    # @spec MAIN-CI-011
     it "allows a fresh request after an enqueue transaction rolls back" do
       GoodJob::Job.transaction(requires_new: true) do
         described_class.perform_later
@@ -70,6 +81,45 @@ RSpec.describe MainCiSweepJob do
       described_class.perform_later
 
       expect(pending_sweeps.pluck(:id)).to eq([ first.job_id ])
+    end
+  end
+
+  context "with concurrent producers", :good_job do
+    self.use_transactional_tests = false
+
+    let(:queue) { "main-ci-sweep-spec-#{SecureRandom.hex(8)}" }
+    let(:ready) { Queue.new }
+    let(:release) { Queue.new }
+    let(:workers) { [] }
+
+    around do |example|
+      original_adapter = described_class.queue_adapter
+      described_class.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+      example.run
+    ensure
+      3.times { release << true }
+      workers.each { |worker| worker.kill.join if worker.alive? }
+      described_class.queue_adapter = original_adapter
+      GoodJob::Job.where(job_class: described_class.name, queue_name: queue).delete_all
+    end
+
+    # @spec MAIN-CI-011
+    it "persists only one pending delivery across simultaneous enqueue requests" do
+      workers.concat(3.times.map do
+        Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            ready << true
+            release.pop
+            described_class.set(queue:).perform_later
+          end
+        end
+      end)
+      3.times { raise "Enqueue producer did not start" unless ready.pop(timeout: 5) }
+      3.times { release << true }
+      workers.each { |worker| raise "Enqueue producer did not finish" unless worker.join(10) }
+      workers.each(&:value)
+
+      expect(GoodJob::Job.where(job_class: described_class.name, queue_name: queue).count).to eq(1)
     end
   end
 end

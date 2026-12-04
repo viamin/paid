@@ -20,4 +20,4 @@ prefix: MAIN-CI
   *Tests:* `spec/temporal/activities/trigger_dev_environment_update_activity_spec.rb`.
   *Code:* `Activities::TriggerDevEnvironmentUpdateActivity`.
 
-- [ ] **MAIN-CI-011** — Repeated periodic sweep requests SHALL retain at most one pending unclaimed delivery while allowing one trailing refresh during an active sweep. Completion, failure or transaction rollback SHALL permit a later refresh without deleting delivery history or bypassing current project eligibility.
+- [x] **MAIN-CI-011** — Repeated periodic sweep requests SHALL retain at most one pending unclaimed delivery while allowing one trailing refresh during an active sweep. Completion, failure or transaction rollback SHALL permit a later refresh without deleting delivery history or bypassing current project eligibility.

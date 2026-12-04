@@ -1,9 +1,13 @@
 # frozen_string_literal: true
 
-# @spec MAIN-CI-001 MAIN-CI-007
+# @spec MAIN-CI-001 MAIN-CI-007 MAIN-CI-011
 class MainCiSweepJob < ApplicationJob
+  include GoodJob::ActiveJobExtensions::Concurrency
+
   queue_as :default
   self.perform_timeout = 60
+
+  good_job_control_concurrency_with(enqueue_limit: 1, key: "main_ci_sweep")
 
   def perform
     projects = TenantContext.with_system_access do
