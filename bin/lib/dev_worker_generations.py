@@ -23,6 +23,8 @@ from dev_worker_snapshot import SourceSnapshot
 
 
 ROLES = ('poll', 'agent')
+BOOTSTRAP_ENVIRONMENT_OVERRIDES = ('BUNDLE_BIN_PATH', 'BUNDLE_GEMFILE', 'BUNDLER_SETUP', 'BUNDLER_VERSION',
+                                   'RUBYLIB', 'RUBYOPT', 'RUBYGEMS_GEMDEPS', 'PORT', 'TMUX')
 COMPATIBLE_PREFIXES = ('app/services/', 'app/models/', 'app/jobs/', 'app/controllers/',
                        'app/views/', 'app/helpers/', 'app/assets/', 'app/javascript/',
                        'app/temporal/activities/', 'spec/', 'docs/')
@@ -52,9 +54,7 @@ class Generations:
         self.initial_readiness = Path(readiness or os.environ.get('TMPDIR', '/tmp')).absolute()
         self.timeout = timeout
         self.environment = {key: value for key, value in os.environ.items()
-                            if not key.startswith('GIT_') and key not in (
-                                'BUNDLE_BIN_PATH', 'BUNDLE_GEMFILE', 'BUNDLER_SETUP', 'BUNDLER_VERSION',
-                                'RUBYLIB', 'RUBYOPT', 'RUBYGEMS_GEMDEPS', 'PORT', 'TMUX')}
+                            if not key.startswith('GIT_') and key not in BOOTSTRAP_ENVIRONMENT_OVERRIDES}
 
     def save(self, state):
         write_json(self.state_path, state)
@@ -74,7 +74,13 @@ class Generations:
         return Handoff(state['handoff'], readiness_paths(state['old_readiness']),
                        readiness_paths(state['new_readiness']), compatible_workflows=True)
 
+    def discard_snapshot(self, snapshotter, generation):
+        snapshotter.discard(generation / 'source')
+        generation.rmdir()
+
     def run(self, mode='auto'):
+        if (self.directory / 'executor-transition.json').exists() or (self.directory / 'executor-transition.json').is_symlink():
+            raise HandoffError('an executor transition owns this workspace; use its recorded operating target')
         if self.state_path.exists() or self.state_path.is_symlink():
             state = read_json(self.state_path)
             if state.get('phase', '').startswith('bootstrap_'):
@@ -155,14 +161,17 @@ class Generations:
         self.check_database_headroom(old)
         generation = self.directory / uuid.uuid4().hex
         private_directory(generation)
-        snapshot = SourceSnapshot(self.root).capture(generation / 'source')
+        snapshotter = SourceSnapshot(self.root)
+        snapshot = snapshotter.capture(generation / 'source')
         changes = set()
         for value in old.values():
             changes.update(self.git('diff', '--name-only', '-z', value['revision'], snapshot['revision']).split('\0'))
         changes.discard('')
         if previous and not compatible_changes(changes):
+            self.discard_snapshot(snapshotter, generation)
             raise HandoffError('local snapshot changes require drained maintenance')
         if previous and not changes:
+            self.discard_snapshot(snapshotter, generation)
             return 0
         state = {'phase': 'starting' if previous else 'bootstrap_starting',
                  'target': snapshot['revision'], 'old_revision': old['agent']['revision'],
@@ -174,6 +183,7 @@ class Generations:
             # Workflow commands, dependencies and schemas must already match the operating cohort.
             restricted = ('app/temporal/workflows/', 'config/', 'db/', 'Gemfile', 'package.json', 'yarn.lock')
             if any(path.startswith(restricted) for path in changes):
+                self.discard_snapshot(snapshotter, generation)
                 raise HandoffError('initial snapshot requires an already-adopted workflow, schema and dependency baseline')
             state['bootstrap_originals'] = old
         else:
@@ -579,7 +589,7 @@ end
             time.sleep(0.2)
         raise HandoffError('control-plane services did not become running after restart')
 
-    def drain(self, state):
+    def drain(self, state, *, before_stop=None):
         if state['phase'] == 'stopped':
             self.verify_stopped(state)
             return 4
@@ -613,6 +623,12 @@ end
                 drain.recover(self.timeout)
             else:
                 drain.acquire(self.timeout)
+            if before_stop:
+                try:
+                    before_stop()
+                except BaseException:
+                    drain.abort()
+                    raise
             drain.checkpoint('stopping')
             for value in snapshots.values():
                 token = str(value['pid']) + ':' + str(value['process_start_ticks'])
@@ -640,7 +656,7 @@ end
         if any(controller.live(value) for value in state['maintenance_snapshots'].values()):
             raise HandoffError('maintenance original remains alive')
         # Reuse the complete process discovery boundary; no activity-count shortcut.
-        self.command(['python3', str(self.root / 'bin/lib/worker_admission_cohort.py'),
+        self.command(['python3', str(Path(__file__).with_name('worker_admission_cohort.py')),
                       '--workspace', str(self.root), '--absent'])
 
     def finish_drained(self, state):

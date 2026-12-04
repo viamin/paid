@@ -27,7 +27,13 @@ cannot clear recovery.
 
 A confirmed main failure records bounded redacted logs, job identifiers and
 failing RSpec locations before repair dispatch or infrastructure retry. Known
-infrastructure failures receive at most one failed-jobs rerun per failed run.
+infrastructure failures receive at most one complete-workflow rerun per failed run.
+All shard receipts must belong to that retry attempt; reusing successful jobs
+from an earlier attempt cannot establish complete verification.
+After the initial retry-request grace period, observe the claimed run before
+dispatching coding against its failure evidence. Active, successful or unavailable
+retry observations wait for reconciliation; only a confirmed terminal failure
+permits coding repair. Observation never renews the infrastructure retry claim.
 When complete current-main verification resolves an episode, retain its redacted
 evidence in a ten-episode history and clear active failure examples and retry
 claims. A later episode must not inherit those claims, including when GitHub
@@ -87,6 +93,12 @@ The running control plane must have matching `PAID_EXECUTOR_REVISION`. That
 operator assertion must describe the actual running revision and its full-green
 acceptance evidence; it does not verify or deploy an executor automatically.
 Existing projects remain disabled and need no configuration migration.
+
+A configured `PAID_EXECUTOR_REVISION` also suppresses merge-triggered automatic
+development updates before fetching changed files or spawning the updater. A
+known-good recovery checkout must not follow unverified main after a merge.
+Deliberate operator adoption and recovery remain explicit operations; operators
+must validate the new source and update the revision assertion together.
 
 Required paths must execute complete verification for main pushes and recovery
 PRs. A workflow that also supports selected ordinary PRs remains eligible only
