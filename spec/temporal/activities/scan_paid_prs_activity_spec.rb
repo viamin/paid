@@ -4105,6 +4105,73 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "when paid_agent posted a legacy limited review", :legacy_limited_review do
+      let(:legacy_clean_comment_body) { "Didn't find any major issues." }
+      let(:legacy_review_author) { "paid-code-reviewer[bot]" }
+      let(:legacy_review_body) do
+        "<!-- paid:code-review -->\n## Code Review\n\nLimited static review: bounded dependency preparation timed out. No local tests were run. This is not a clean review or merge authorization.\n\nNo unnecessary complexity found in the reviewed diff."
+      end
+
+      before do
+        enable_paid_agent_review!
+        project.update!(owner_reviewer_login: "viamin", auto_merge_mode: "all")
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ],
+          pr_review_phase: "ready",
+          pr_followup_count: 0)
+        clean_comment = OpenStruct.new(
+          user: OpenStruct.new(login: "paid-code-reviewer[bot]"),
+          body: legacy_clean_comment_body,
+          created_at: 30.minutes.ago
+        )
+        stub_github_for_pr(
+          checks: [ { name: "ci", conclusion: "success", status: "completed" } ],
+          reviews: [
+            { id: 1, user_login: legacy_review_author, state: "COMMENTED",
+              body: legacy_review_body,
+              submitted_at: 1.hour.ago },
+            { id: 2, user_login: "viamin", state: "APPROVED", body: "", submitted_at: Time.current }
+          ],
+          review_threads: [],
+          recent_issue_comments: [ clean_comment ]
+        )
+      end
+
+      # @spec REVIEW-PR-009
+      it "blocks auto-merge with a terminal environment stop instead of requeueing review feedback" do
+        result = activity.execute(project_id: project.id)
+
+        trigger_types = automation_scan_results(result).flat_map { |trigger| trigger[:triggers].map { |entry| entry[:type] } }
+        expect(trigger_types).to include("review_environment_unavailable")
+        expect(trigger_types).not_to include("owner_approved", "review_bot_comments", "review_bot_review_pending", "paid_agent_review_pending")
+      end
+
+      context "when the notice is from another author" do
+        let(:legacy_review_author) { "copilot-pull-request-reviewer[bot]" }
+
+        # @spec REVIEW-PR-009
+        it "does not assign Paid's terminal environment contract" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).not_to include("review_environment_unavailable")
+        end
+      end
+
+      context "when the body only mentions preparation problems" do
+        let(:legacy_clean_comment_body) { "" }
+        let(:legacy_review_body) { "Preparation timed out, but please fix the missing timeout guard." }
+
+        # @spec REVIEW-PR-009
+        it "retains ordinary feedback handling" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).to include("review_bot_comments")
+          expect(types).not_to include("review_environment_unavailable")
+        end
+      end
+    end
+
     context "when paid_agent posted a body-only review before the last agent run completed" do
       before do
         enable_paid_agent_review!

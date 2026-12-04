@@ -185,3 +185,11 @@ run supplies the existing terminal environment stop before ordinary body-only
 feedback can schedule coding. Newer review evidence supersedes the stop; changed
 known heads follow normal admission. No clean review or executed test is inferred
 from image selection or an available bundle.
+
+## Historical limited review compatibility
+
+For Paid review-bot authors only, the exact historical bounded-preparation-timeout
+notice also identifies an unavailable review environment. Match the complete
+canonical paragraph, not keywords or inferred meaning. The same terminal stop
+applies as for the current marker: no coding retry or clean-review credit.
+Other authors and ordinary review findings retain their existing handling.

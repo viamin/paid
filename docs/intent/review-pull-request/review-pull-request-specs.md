@@ -120,7 +120,10 @@ comments, findings, and actionable labels SHALL retain normal coding follow-up
 admission, phase counters, budgets, and active-run exclusion. Ready or retry
 signals alone SHALL NOT override the environment stop. If the
 diff is unavailable, it SHALL instead expose an actionable unavailable stop.
-External CI and source acceptance remain distinct evidence.
+External CI and source acceptance remain distinct evidence. For Paid review-bot
+authors only, the complete canonical historical bounded-preparation-timeout
+paragraph SHALL identify the same terminal stop without requiring the newer
+marker; keyword matches or the same text from other authors SHALL NOT.
   *Code:* `app/services/prompts/goal_review_pull_request.rb` (`TEMPLATE`),
   `app/temporal/activities/scan_paid_prs_activity.rb`
   (`#check_review_bot_status`), and
