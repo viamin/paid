@@ -385,3 +385,12 @@ It records termination intent before signalling and never blindly repeats TERM.
 Unknown process state, another controller's requests, changed source, changed
 budgets or unsupported workers fail closed. Web and GoodJob updates remain
 separate; Temporal handoff alone does not attest their adoption.
+
+## Repository setup heartbeat coverage
+
+CloneRepo keeps its periodic activity heartbeat active during bounded CodeGraph
+initialization and installation. These optional commands can outlast the
+60-second heartbeat deadline even while the container is working. The existing
+180-second activity deadline, command deadlines, finite retries and cancellation
+remain authoritative; a heartbeat reports activity liveness, not indexing
+completion. Optimization failure remains nonfatal.

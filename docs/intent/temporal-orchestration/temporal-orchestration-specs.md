@@ -425,3 +425,11 @@ identities SHALL be revalidated before retirement. It SHALL retire only quiescen
   cancellation, forced exit, queue changes or increased concurrency.
   *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`.
   *Code:* `bin/dev-roll-workers`, `bin/lib/rolling_worker_handoff.py`.
+
+- [x] **TEMPORAL-ORCHESTRATION-029** — While CloneRepo performs bounded
+  CodeGraph initialization and installation, it SHALL send periodic activity
+  heartbeats and propagate activity cancellation. Optional setup failure SHALL
+  remain nonfatal. The existing activity, heartbeat and command deadlines and
+  finite retry policy SHALL remain unchanged.
+  *Tests:* `spec/temporal/activities/clone_repo_activity_spec.rb`.
+  *Code:* `Activities::CloneRepoActivity`.
