@@ -54,13 +54,13 @@ Dir.mktmpdir("paid-impact-events-", ENV.fetch("RUNNER_TEMP", "/tmp")) do |tempor
     impact.check(role_status.success? && role.strip == "false,false", "unsafe_database_role")
     databases, status = Open3.capture2("psql", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-Atc", "SELECT datname FROM pg_database")
     impact.check(status.success? && !databases.lines.map(&:strip).include?(database), "database_not_fresh")
-    environment = { "DATABASE_URL" => nil, "CABLE_DATABASE_URL" => nil,
+    environment = impact::Profile.database_environment(database).merge(
       "PAID_TEST_DATABASE" => database, "PAID_DEVELOPMENT_DATABASE" => database,
       "PAID_DEVELOPMENT_CABLE_DATABASE" => database, "COVERAGE" => "true",
       "RSPEC_SHARD_COUNT" => impact::SHARDS.to_s, "RSPEC_SHARD_INDEX" => index.to_s,
       "RSPEC_IMPACT_COLLECT" => (leg == "collected").to_s,
       "QDRANT_URL" => "http://localhost:#{position.zero? ? 6333 : 6335}",
-      "TIA_PROFILE_EVENTS" => File.join(destination, "events.jsonl"), "FPROF" => nil, "FDOC" => nil }
+      "TIA_PROFILE_EVENTS" => File.join(destination, "events.jsonl"), "FPROF" => nil, "FDOC" => nil)
     impact.check(system("curl", "--fail", "--silent", "--show-error", "--retry", "10", "--retry-delay", "2",
       "--retry-connrefused", "--max-time", "10", "#{environment.fetch("QDRANT_URL")}/healthz"), "qdrant_unavailable")
     collections, collections_status = Open3.capture2("curl", "--fail", "--silent", "--show-error", "--max-time", "10",

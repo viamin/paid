@@ -69,7 +69,10 @@ The shard matrix and dropped-shard recovery retry JavaScript dependency setup
 at most five times, bounding each attempt to twenty minutes with increasing
 delays. Each attempt runs in an isolated process group so timeout termination
 also stops its package-manager descendants and reaps its owned session leader
-before the next retry. Its watchdog runs in a separate owned session containing
+before the next retry. Before launching setup or its watchdog, the wrapper
+creates the configured temporary directory and requires both initial supervision
+files to allocate successfully. Failed initial metadata allocation starts no
+setup or watchdog process. Its watchdog runs in a separate owned session containing
 both the timer and grace delay, acknowledges that session before cleanup can
 target its process group, and retains its exact child PID from fork through
 that acknowledgement so cancellation can terminate and reap startup ownership
@@ -106,6 +109,17 @@ The existing finite, process-group supervisor retries the complete install and
 reaps a timed-out curl descendant before the next fresh connection. The
 downloaded archive remains checksum-verified before installation; exhausted
 retries fail the shard rather than skipping structural-search coverage.
+
+Every CI, system, screenshot, mutation, ephemeral, and profiling workflow that
+installs the Temporal native build tools uses that same finite process-group
+supervisor. A transient release download failure starts a fresh complete
+installer attempt, while the installer keeps its pinned Rust, rustup, and
+protoc versions, TLS defaults, checksums, and verification-before-execution or
+extraction. Exhaustion remains a failed setup step, returning the final
+installer attempt's nonzero status; it never represents a passing test or
+profiling run. The installer remains a prepared-image manifest input, so
+changing its bytes follows ordinary manifest invalidation rather than reusing
+an incompatible prepared image.
 
 ## Platform-dropped shard recovery
 
@@ -355,6 +369,11 @@ array. No example or file cap may truncate a selection. Valid empty selections
 remain distinguishable from unavailable evidence. Shadow mode still runs the
 complete normal scope for either outcome.
 
+Failure comparisons attribute examples to the originating spec in their canonical
+RSpec IDs. Shared-example definition locations may point into support files and
+do not identify the selected spec. Missing, malformed or out-of-scope example
+identities leave missed-failure evidence unknown.
+
 ### Conservative input policy
 
 Use full fallback for schema/migrations, dependencies and lockfiles,
@@ -535,12 +554,15 @@ Run one complete existing shard twice at the same source revision and seed,
 first without collection and then with CallStrategy. Retain the existing RSpec
 entry point, SimpleCov session and fixture behavior. Use separate fresh databases
 with identical schemas and restricted runtime roles, and fresh equivalent Qdrant
-state. Refuse schema loading into an existing non-empty database or clearing a
+state. Set both Rails connection URLs from that leg's fresh database and verified
+PostgreSQL credentials, preserving the normal database-configuration examples.
+Refuse schema loading into an existing non-empty database or clearing a
 reused service to make a leg look fresh. Record actual tool versions, resource limits and
 cache preparation separately from execution. Install ast-grep through the same bounded
 installer as normal shards and require its version before creating a database;
 missing collector tools must not turn a paired leg into skipped integration tests.
-Respect the impact kill switch.
+Pass the repository's `PAID_TIA_DISABLED` variable into the profiler environment
+so its existing kill-switch check can reject paired collection before database setup.
 
 Preserve JSON results, per-example progress, raw coverage, raw maps and export
 timings even on failure. Compare source/recipe identities, selected shard files,

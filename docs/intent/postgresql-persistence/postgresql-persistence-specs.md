@@ -155,7 +155,14 @@
   *Tests:* Per-target `spec/migrations/` paths in the rollup manifest.
   *Code:* Versioned `db/migrate/` paths in the rollup manifest.
 
-- [x] **POSTGRESQL-PERSISTENCE-030** — When a valid nonunique PostgreSQL
+- [x] **POSTGRESQL-PERSISTENCE-030** — Removing the redundant
+  `review_dependency_builds.project_id` index SHALL retain the valid unique
+  `project_id, dependency_key` btree index, preserve rows and project lookup
+  access, and restore the original single-column index definition on rollback.
+  *Tests:* `spec/migrations/remove_redundant_review_dependency_build_project_index_spec.rb`.
+  *Code:* `RemoveRedundantReviewDependencyBuildProjectIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-031** — When a valid nonunique PostgreSQL
   btree index has a redundant single-column prefix index, the persistence layer
   SHALL remove the redundant index with a reversible concurrent migration while
   retaining the covering index. Migration coverage SHALL verify removal,

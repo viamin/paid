@@ -105,7 +105,8 @@
   *Protocol and rollout:*
   `decisions/task-safe-worker-quiescence.md`.
   *Required tests:* `spec/lib/paid/worker_admission_spec.rb`,
-  `spec/lib/paid/worker_admission_controller_spec.rb`, `spec/lib/dev_update_spec.rb`.
+  `spec/lib/paid/worker_admission_controller_spec.rb`,
+  `spec/lib/paid/worker_admission_native_spec.rb`, `spec/lib/dev_update_spec.rb`.
 
 ## Durable Workflow Boundary
 
@@ -350,8 +351,11 @@
   worker threads SHALL retain Ruby GC roots until a Ruby thread can safely
   unregister them. Activity heartbeats SHALL release the Ruby GVL while Core
   may wait for a Ruby slot notification. Source dependency builds SHALL provision
-  checksum-verified tools before Bundler. Worker boot SHALL activate locked
-  dependencies before readiness helpers load JSON. Explicit fixed poller
+  checksum-verified tools before Bundler and retry bounded transient download
+  failures. Worker boot SHALL activate locked
+  dependencies before readiness helpers load JSON. Pre-Rails deployment identity
+  capture SHALL load the trusted-measurement registry before its namespace
+  consumers. Explicit fixed poller
   behavior SHALL preserve admission's configured budgets even when an SDK
   default would auto-enroll in autoscaling. SDK adoption SHALL preserve saved workflow replay,
   activity heartbeat delivery, and admission-lock release across completion
@@ -396,7 +400,9 @@
   including unused reservations, until SDK release. Budget mismatches SHALL
   fail before readiness; missing or replaced pool files SHALL NOT mint another
   budget; process exit SHALL release leases. Local activities
-  SHALL remain able to finish an admitted workflow during drain.
+  SHALL remain able to finish an admitted workflow during drain. Their shared
+  execution leases SHALL NOT own the workflow/remote-activity admission gate;
+  the parent workflow task retains that gate until SDK release.
   *Tests:* `spec/lib/paid/worker_admission/slot_pool_spec.rb`,
   `spec/lib/paid/worker_admission_spec.rb`.
   *Code:* `Paid::WorkerAdmission::SlotPool`, `Paid::WorkerAdmission.tuner`.
@@ -416,3 +422,11 @@
   cancellation, forced exit, queue changes or increased concurrency.
   *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`.
   *Code:* `bin/dev-roll-workers`, `bin/lib/rolling_worker_handoff.py`.
+
+- [x] **TEMPORAL-ORCHESTRATION-029** — While CloneRepo performs bounded
+  CodeGraph initialization and installation, it SHALL send periodic activity
+  heartbeats and propagate activity cancellation. Optional setup failure SHALL
+  remain nonfatal. The existing activity, heartbeat and command deadlines and
+  finite retry policy SHALL remain unchanged.
+  *Tests:* `spec/temporal/activities/clone_repo_activity_spec.rb`.
+  *Code:* `Activities::CloneRepoActivity`.

@@ -128,3 +128,14 @@ and resolves on recovery.
 | Reuse partial-closeout assessment | Only the existing criterion-level authority can release a prerequisite; a counter cannot make a whole-issue completion decision. |
 | Fixed readiness reader instead of host tooling | Reuses #5293's safe role-specific metadata while preventing operator-selected host files, commands, SQL, process arguments, environment inspection, or credential reads. |
 | Role-published durable heartbeats instead of cross-container file reads or PID probes | The job container cannot read worker containers' `/tmp` or see their PID namespace; the shared application database is the only authenticated channel every role already reaches, and a self-refreshed heartbeat distinguishes a live worker from a static boot receipt. |
+
+## Local snapshot worker identity
+
+Development worker adoption may resolve its expected worker identity through
+the active local-generation journal. The journal must be a bounded private file
+owned by the current user, bind the current unchanged primary deployment signal,
+and identify a clean commit in the managed generation directory. The collector
+keeps the primary identity as its evidence context and exposes the resolved
+worker expectation with each database observation. Invalid metadata or changed
+source remains unknown. Production uses the supplied deployment identity and
+requires no host files or process inspection.

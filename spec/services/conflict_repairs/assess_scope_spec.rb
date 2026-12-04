@@ -99,7 +99,7 @@ RSpec.describe ConflictRepairs::AssessScope do
 
     result = described_class.call(agent_run:, base_comparison:, result_comparison:)
 
-    expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment was unavailable")
+    expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment was unavailable (AgentHarness::Error)")
   end
 
   it "bounds the harness request by the supplied enclosing deadline" do # @spec AUTO-MERGE-011
