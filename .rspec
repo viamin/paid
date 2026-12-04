@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/{lib/dev_update_spec.rb,lib/paid/dev_worker_generations_spec.rb,lib/paid/dev_worker_snapshot_spec.rb,services/trusted_measurements/checks/worker_adoption_spec.rb,services/trusted_measurements/deployment_signal_snapshot_spec.rb,temporal/activities/trigger_dev_environment_update_activity_spec.rb}
+--seed 6053
+--format json
+--out tmp/test_prof/snapshot-6053.json
