@@ -3,6 +3,7 @@
 require "rails_helper"
 require "open3"
 require "rbconfig"
+require "tmpdir"
 
 class SpecHelperCoverage < Pathname
 end
@@ -16,15 +17,24 @@ RSpec.describe SpecHelperCoverage, :no_db do
       if Object.const_defined?(:SimpleCov)
         SimpleCov.command_name("spec_helper_coverage_probe-\#{Process.pid}")
         SimpleCov.minimum_coverage 0
+        SimpleCov.coverage_dir(ENV.fetch("SPEC_HELPER_PROBE_COVERAGE_DIR"))
       end
       puts Object.const_defined?(:SimpleCov)
       puts SimpleCov.merge_timeout if Object.const_defined?(:SimpleCov)
       #{body}
     RUBY
 
-    probe_env = { "FPROF" => nil, "FDOC" => nil, "EVENT_PROF" => nil,
-      "RSPEC_IMPACT_COLLECT" => nil, "RSPEC_IMPACT_DISABLED" => nil, "PAID_TIA_DISABLED" => nil }.merge(env)
-    Open3.capture3(probe_env, RbConfig.ruby, "-e", probe_script, chdir: Rails.root.to_s)
+    Dir.mktmpdir("spec-helper-coverage-probe-") do |coverage_directory|
+      probe_env = { "FPROF" => nil, "FDOC" => nil, "EVENT_PROF" => nil,
+        "RSPEC_IMPACT_COLLECT" => nil, "RSPEC_IMPACT_DISABLED" => nil, "PAID_TIA_DISABLED" => nil }.merge(env)
+        .merge("SPEC_HELPER_PROBE_COVERAGE_DIR" => coverage_directory)
+      Open3.capture3(probe_env, RbConfig.ruby, "-e", probe_script, chdir: Rails.root.to_s)
+    end
+  end
+
+  def parent_coverage_resultset
+    path = Rails.root.join("coverage/.resultset.json")
+    File.binread(path) if File.file?(path)
   end
 
   def run_framework_preload_probe
@@ -110,6 +120,20 @@ RSpec.describe SpecHelperCoverage, :no_db do
     expect(stdout.lines.first.to_s.strip).to eq("true")
     expect(stdout.lines.second.to_s.strip).to eq((2 * 60 * 60).to_s)
     expect(stdout.lines.third.to_s.strip).to eq("false")
+  end
+
+  # @spec TEST-SUITE-040 TEST-SUITE-044
+  it "isolates and cleans child coverage output instead of contaminating the parent session" do
+    parent_before = parent_coverage_resultset
+    stdout, stderr, status = run_spec_helper_probe(
+      { "ALLOW_DBLESS_SPECS" => "true", "COVERAGE" => "true" },
+      body: 'puts "probe_coverage_path=#{SimpleCov.coverage_path}"'
+    )
+    expect(status.success?).to be(true), stderr
+    path = stdout.lines.find { |line| line.start_with?("probe_coverage_path=") }.delete_prefix("probe_coverage_path=").strip
+    expect(path).to start_with(File.join(Dir.tmpdir, "spec-helper-coverage-probe-"))
+    expect(File.exist?(path)).to be(false)
+    expect(parent_coverage_resultset).to eq(parent_before)
   end
 
   # @spec TEST-SUITE-040

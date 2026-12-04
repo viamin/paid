@@ -39,6 +39,13 @@ class ClaudeLoginSessionsController < ApplicationController
     @flow_definition = flow_definition_for_session(@claude_login_session)
     @return_to_path = normalized_return_to(@claude_login_session.metadata["return_to"])
     authorize @claude_login_session
+
+    if @claude_login_session.completed?
+      redirect_to(@return_to_path.presence ||
+        integration_credentials_path(category: "llm_provider", service_key: @flow_definition.manage_service_key),
+        notice: "#{Runner.display_name_for(@claude_login_session.target_runner_key)} connected successfully.",
+        status: :see_other)
+    end
   end
 
   def update
@@ -51,7 +58,7 @@ class ClaudeLoginSessionsController < ApplicationController
     )
 
     if result.success?
-      redirect_to claude_login_session_path(@claude_login_session.external_id), notice: "Browser code submitted to the live Claude login session."
+      redirect_to claude_login_session_path(@claude_login_session.external_id), status: :see_other
     else
       flash.now[:alert] = result.error_message
       render :show, status: :unprocessable_content

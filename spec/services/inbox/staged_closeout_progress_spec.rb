@@ -44,9 +44,21 @@ RSpec.describe Inbox::StagedCloseoutProgress do
     expect(verification.state).to eq("waiting")
     expect(verification.evidence.sole).to include(criterion:, run_state: "queued",
       revision: "fixture-live-progress-target", environment: "test")
+    expect(verification.evidence.sole).not_to have_key(:capacity_reason)
     expect(verification.next_action).to include("Wait")
     expect(run.reload.status).to eq("queued")
     expect { verification }.not_to change(Notification, :count)
+    expect(Inbox::Queue.call(user: owner, kind: Inbox::Queue::ACTION_REQUIRED_KIND)).to be_empty
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-019
+  it "shows a queued capacity deferral without asking for human intervention" do
+    run = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+    run.update!(external_metadata: run.external_metadata.merge("closeout_capacity" => { "reason" => "project_hard_ceiling" }))
+
+    expect(verification.state).to eq("waiting")
+    expect(verification.evidence.sole).to include(capacity_reason: "project_hard_ceiling")
+    expect(verification.next_action).to include("capacity", "scheduled sweep")
     expect(Inbox::Queue.call(user: owner, kind: Inbox::Queue::ACTION_REQUIRED_KIND)).to be_empty
   end
 

@@ -2446,6 +2446,40 @@ RSpec.describe AgentRun do
       end
     end
 
+    describe "#clear_execution_environment_reference_if_unchanged!" do
+      let(:run) { create(:agent_run, container_id: "stale-container", container_host: "local") }
+
+      # @spec CONTAINER-RUNTIME-016
+      it "leaves persisted cleanup fields clean for subsequent row locking" do
+        run.clear_execution_environment_reference_if_unchanged!("stale-container")
+
+        expect(run.container_id).to be_nil
+        expect(run.container_host).to be_nil
+        expect { run.with_lock { run.update!(external_metadata: { "verified" => true }) } }.not_to raise_error
+        expect(run.reload.external_metadata).to include("verified" => true)
+      end
+
+      # @spec CONTAINER-RUNTIME-016
+      it "preserves unrelated unsaved fields while acknowledging persisted cleanup" do
+        run.custom_prompt = "unsaved fixture prompt"
+
+        run.clear_execution_environment_reference_if_unchanged!("stale-container")
+
+        expect(run.changes.keys).to contain_exactly("custom_prompt")
+        expect(run.custom_prompt).to eq("unsaved fixture prompt")
+        expect(described_class.find(run.id).custom_prompt).not_to eq("unsaved fixture prompt")
+      end
+
+      # @spec CONTAINER-RUNTIME-016
+      it "does not clear a concurrently replaced persisted environment" do
+        described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote")
+
+        run.clear_execution_environment_reference_if_unchanged!("stale-container")
+
+        expect(run.reload).to have_attributes(container_id: "replacement", container_host: "remote")
+      end
+    end
+
     describe "container integration methods" do
       let(:worktree_path) { Dir.mktmpdir("worktree") }
       let(:mock_container) do
@@ -2457,13 +2491,19 @@ RSpec.describe AgentRun do
           delete: true,
           refresh!: true,
           info: { "State" => { "Running" => true, "ExitCode" => 0 } },
-          exec: nil
+          exec: [ [], [], 0 ]
         )
       end
 
       let(:mock_volume) { instance_double(Docker::Volume, remove: true) }
 
       before do
+        allow(ENV).to receive(:fetch).and_call_original
+        allow(ENV).to receive(:fetch).with("HOME", "/home/vscode").and_return("/tmp/paid-spec-no-local-auth")
+        allow(ENV).to receive(:[]).and_call_original
+        %w[CLAUDE_CONFIG_DIR CODEX_CONFIG_DIR CODEX_HOME GEMINI_CONFIG_DIR COPILOT_HOME COPILOT_CONFIG_DIR].each do |key|
+          allow(ENV).to receive(:[]).with(key).and_return(nil)
+        end
         allow(Docker::Container).to receive(:create).and_return(mock_container)
         allow(Docker::Container).to receive(:get).and_raise(Docker::Error::NotFoundError)
         allow(Docker::Volume).to receive_messages(create: mock_volume, get: mock_volume)
@@ -2601,6 +2641,33 @@ RSpec.describe AgentRun do
           expect(result[:container_id]).to eq("existing-container")
           # container_id is unchanged — no new container recorded.
           expect(agent_run.reload.container_id).to eq("existing-container")
+        end
+
+        def with_synthetic_codex_auth
+          Dir.mktmpdir("synthetic-codex-auth") do |directory|
+            create(:llm_model, :openai, model_id: "gpt-5.1", tier: "mid", capability_score: 9.0)
+            File.write(File.join(directory, "auth.json"), '{"refresh_token":"synthetic-fixture-only"}')
+            allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(directory)
+            yield
+          end
+        end
+
+        %w[dead missing].each do |state|
+          # @spec CONTAINER-RUNTIME-016
+          it "reprovisions a #{state} environment with host Codex authentication and records provenance" do
+            with_synthetic_codex_auth do
+              run = create(:agent_run, worktree_path: worktree_path, container_id: "stale-container")
+              if state == "dead"
+                allow(Docker::Container).to receive(:get).with("stale-container").and_return(dead_container_double("stale-container"))
+              end
+
+              result = run.provision_container
+
+              expect(result).to be_success
+              expect(run.reload.container_id).to eq("abc123container")
+              expect(run.external_metadata.dig("codex_host_auth_snapshot", "container_id")).to eq("abc123container")
+            end
+          end
         end
 
         it "reconciles a dead recorded container on Temporal retry and provisions a fresh one" do
@@ -3487,6 +3554,18 @@ RSpec.describe AgentRun do
           expect(result[:stdout]).to eq("runner-output\n")
         end
 
+        # @spec AGENT-HARNESS-006
+        it "passes stdin through the legacy container shim into the selected runner" do
+          agent_run = create(:agent_run, worktree_path: worktree_path)
+          agent_run.instance_variable_set(:@current_handle, mock_handle)
+          mock_handle.metadata["agent_run_id"] = agent_run.id
+
+          agent_run.execute_in_container(%w[codex exec -], stdin_data: "exact input")
+
+          expect(mock_runner).to have_received(:start).with(hash_including(
+            command: %w[codex exec -], stdin_data: "exact input"))
+        end
+
         it "merges per-call env into the handle metadata passed to the runner" do
           agent_run = create(:agent_run, worktree_path: worktree_path)
           FeatureFlags.enable!(:execution_runner_enabled, project: agent_run.project)
@@ -3716,6 +3795,11 @@ RSpec.describe AgentRun do
   end
 
   describe ".has_run_capacity?" do
+    before do
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
+    end
+
     it "returns false without a user (fail closed)" do
       expect(described_class.has_run_capacity?).to be false
     end
@@ -3723,6 +3807,15 @@ RSpec.describe AgentRun do
     context "with user context" do
       let(:user) { create(:user) }
       let(:project) { create(:project, created_by: user, account: user.account) }
+
+      # @spec CONTAINER-RUNTIME-073
+      it "uses the selected host for the public capacity query" do
+        user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 1)
+        create(:agent_run, :running, project: project, container_host: "local")
+
+        expect(described_class.has_run_capacity?(user: user, container_host: "local")).to be(false)
+        expect(described_class.has_run_capacity?(user: user, container_host: "elguapo")).to be(true)
+      end
 
       it "returns false when user's active count reaches their max" do
         user.settings.update!(max_concurrent_runs: 1)

@@ -28,6 +28,13 @@
   *Tests:* `spec/config/toolchain_pins_spec.rb`.
   *Code:* `scripts/lib/toolchain_pins.rb`.
 
+- [x] **TOOLCHAIN-PIN-004** — When PR verification checks Ruby lockfile
+  metadata, it SHALL require `BUNDLED WITH`, reject a differing Bundler checksum
+  version when present, and accept an absent optional checksum entry without
+  failing before that case is evaluated.
+  *Tests:* `spec/config/pr_artifact_workflow_spec.rb`.
+  *Code:* `.github/workflows/pr-artifact-check.yml`.
+
 ## Paid-Owned Binary Pins
 
 - [x] **TOOLCHAIN-PIN-010** — When `bin/update` runs, it SHALL resolve the

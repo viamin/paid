@@ -31,6 +31,16 @@ RSpec.describe ScheduledMutationSweepJob do
       expect(MutationSweeps::Run).not_to have_received(:call).with(hash_including(project: non_ruby_project))
     end
 
+    # @spec QUALITY-LOOPS-010
+    it "does not schedule automatic mutation work for an acceptance-only recipe" do
+      project = create(:project, account:, primary_language: "Ruby")
+      create(:pre_commit_requirement, :mutation_test, project:, account:, run_before_commit: false)
+
+      job.perform(project_id: project.id, sweep_date: "2026-05-27")
+
+      expect(MutationSweeps::Run).not_to have_received(:call)
+    end
+
     it "skips projects already swept on the same date" do
       project = create(:project, account: account, primary_language: "Ruby")
       create(:pre_commit_requirement, :mutation_test, project: project, account: account, name: "mutant")

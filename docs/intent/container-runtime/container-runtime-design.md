@@ -30,12 +30,49 @@ matches the implementation rather than the older worktree-first design text.
 
 ## Runtime Contract
 
+### Hardware concurrency and policy quotas
+
+[RDR-083](../../rdrs/RDR-083-host-scoped-hardware-concurrency.md) separates
+hardware admission from cross-host quotas. User manual concurrency and project
+parallelism count only capacity-inflight work attributed to the selected backend.
+A backend's declared host identifiers share one capacity bucket. Recorded host
+wins over planned host; legacy rows without either remain in the local bucket.
+Owner and project counts retain tenant and orphaned-owner rules. Dependency
+preparation reservations consume the host where they execute, including queued
+builds and failed builds whose physical resources remain unreconciled.
+
+Tenant-imposed owner concurrency, account create-PR limits, deployment limits,
+requested-resource budgets, rate limits, and spend checks retain their current
+policy scopes. Compare host counts to hardware limits and cross-host counts to
+policy limits independently. Admission evidence names both scopes and their
+counts. Fairness ordering continues using cross-host workload counts.
+
+Resolve a target host before evaluating hardware admission. Queue dispatch uses
+its selected candidate; existing advisory and Temporal checks use explicit or
+preferred selection when supplied and the configured default otherwise. Absence
+of placement never disables hardware checks. Remote physical observations must
+come from the selected backend; local capacity is not evidence of remote space.
+
+Host-local user/project/memory denials exclude only work constrained to that
+saturated host. Other hosts remain eligible in the same bounded scheduler pass.
+Global policy denials may still exclude their full owner, account, or deployment
+scope. Preserve atomic admission/reservation under the existing scheduler lock.
+Settings and queue explanations identify per-host hardware limits separately
+from policy quotas. CONTAINER-RUNTIME-059 through CONTAINER-RUNTIME-061 own
+these claims; they remain implementation gaps until regression verification.
+
 ### Isolation and workspace provisioning
 
 Docker isolation settings belong in `HostConfig`: a read-only root filesystem,
 all capabilities dropped except `NET_RAW`, and `no-new-privileges`. The agent
 continues to run as its configured non-root user. Runtime inspection, rather
 than the presence of keys in a create request, establishes these settings.
+OMP home state (`~/.omp`) uses a bounded 256 MiB tmpfs, alongside its existing
+XDG config and data mounts. Batched and fallback setup establish agent ownership
+before CLI execution.
+Set `CLAUDE_CONFIG_DIR=/home/agent/.claude` so Claude's global configuration,
+including atomic replacement files, shares its private writable tmpfs. Keep the
+rest of the home directory and root filesystem read-only.
 
 Ownership initialization, credential-directory preparation, report-only sealing,
 and firewall installation are trusted control-plane setup operations. They use
@@ -134,6 +171,11 @@ run before it records cancellation. This keeps the terminal write compatible
 with cleanup's in-memory assignments and observes any concurrent persisted
 state; normal cancellation remains idempotent, and callers that already made a
 terminal lifecycle decision may request cleanup without another status update.
+
+Successful conditional cleanup marks only the persisted reference fields clean
+on the current instance, so host-auth reprovisioning can acquire its normal row
+lock. Unrelated pending changes remain dirty, and a concurrent replacement's
+persisted references remain untouched.
 
 ### Remote setup probes
 
@@ -1049,6 +1091,39 @@ owned-container cleanup; killing the client alone is insufficient. Failed or
 incomplete builds publish no selectable image. Retained images contain reusable
 dependencies and provenance, never review credentials or another run's state.
 
+The storage monitor is part of this terminal lifecycle: a monitor or its
+forced-delete cleanup cannot prevent final receipt and status persistence. A
+cleanup delete that races with another deletion is idempotent only after an
+independent container lookup proves absence. The receipt retains sanitized
+primary monitor and secondary cleanup failures separately; it preserves the
+original execution receipt and consumed attempt without retrying or renewing
+the build budget.
+
+Scoped Docker calls, including image commit, use their remaining budget for both
+the read timeout and monotonic request deadline. A shorter inherited read timeout
+must not interrupt an otherwise valid operation; shared connection defaults remain
+unchanged (CONTAINER-RUNTIME-064).
+
+A Docker commit can finish after its client loses the response. An owner may
+explicitly reconcile that immutable artifact using its digest. This requires all
+native phases to have completed successfully, fresh proof that the owned container
+is absent, matching build/owner labels, base image and architecture, and an image
+created after the recorded response failure but within the original attempt budget.
+Retain the original failed status, receipt and completion time in the recovery
+record and audit the confirming actor. Reconciliation creates no container and
+does not renew the consumed attempt. Only this verified completed artifact may
+become successful; ordinary failed or incomplete attempts remain failed.
+Publication, registration and per-review selection still require their normal
+independent confirmations (CONTAINER-RUNTIME-076).
+
+An image whose digest was already recorded before cleanup failed may also be
+explicitly reconciled. Require the original successful phases and commit result,
+the same recorded immutable digest, no monitoring failure, matching image
+provenance, creation before the original terminal time and within its budget,
+and fresh independent container absence. Preserve the failed receipt and actor
+in the recovery record; no compilation or attempt renewal occurs
+(CONTAINER-RUNTIME-079).
+
 The first implementation supports only the measured local Docker backend at a
 configured infrastructure rate of zero. Billed backends refuse preparation until
 build usage participates in infrastructure spend accounting. Builds reserve
@@ -1133,6 +1208,35 @@ concurrent/exhausted preparation. A cleanup failure leaves the attempt failed
 and prevents selection even if an image was partially produced. Historical
 reviews and canonical acceptance attempt histories remain intact.
 
+## Automatic prepared review admission
+
+The default-off `automatic_prepared_review_dependencies` project flag authorizes
+normal automatic PR reviews to select registered prepared images. It is separate
+from explicit pilot selection and build authorization. The initial scope remains
+the public viamin/paid repository in the development local Docker environment.
+Enabling it does not build,
+publish or register an image or change either pilot flag. Existing explicit
+selections, manual reviews and already-provisioned environments retain their paths.
+
+Before provisioning, read the current PR head through uncached refs and collect its
+bounded dependency hashes without executing repository code. Cache only immutable,
+project-scoped input hashes. Match the complete manifest key against a successful,
+cleaned-up registered build on the admitted local host, including the base image,
+recipe, project/account, Ruby version/ABI, platform and architecture. Snapshot the
+exact selected identity once; existing revocation, host, image-content and fresh
+nonroot checkout checks remain mandatory. A head race that changes dependencies
+fails the existing checkout verifier. Selection I/O has a finite 60-second bound.
+
+No compatible image or failed verification produces a typed unavailable outcome
+before provider execution, with a sanitized reason and known head identity on the
+run. No installation, new build, retry allowance or source acceptance is implied.
+The scanner honors the latest review run's recorded unavailable state for that
+head even without a posted review or marker. A newer review supersedes the state;
+a changed known head permits normal admission. Unknown-head failures remain held
+until an explicit normal review retry supplies new evidence. Existing budgets,
+review gates and tenant authority still apply. This does not classify arbitrary
+legacy review prose or activate the TIA pilot.
+
 ## References
 
 - `app/services/containers/provision.rb`
@@ -1178,3 +1282,22 @@ cleanup and reconciliation even when their active container ownership is cleared
 The [remote runner provider trial guide](../../guides/remote-runner-provider-trial.md)
 owns the operator walkthrough. The [trial acceptance record](../../experiments/remote-runner-trial-acceptance-2026-11-29.md)
 tracks exercised behavior and remaining live checks.
+
+Failure inspection captures container identity, observation time, lifecycle
+timestamps and memory limits before cleanup. Watchdog stop requests/outcomes
+identify the affected container. Missing inspection is unknown evidence;
+exit 137 alone does not prove OOM or identify who stopped the container.
+
+### Command input diagnostics
+
+The execution boundary records argv and exec-environment override counts, byte
+sizes including terminators, and largest entry sizes. These facts accompany
+failed results and runner attempts without retaining argument or environment
+values. Override sizes do not measure inherited container environment or prove a
+platform's aggregate kernel limit. Provider-owned prompt transport remains in
+agent-harness; Paid preserves content and does not truncate prompts to fit argv.
+
+Watchdog threads queue stop and polling events in memory. The execution thread
+persists them after watchdog teardown, preserving tenant context and keeping
+database logging outside the stop path. A stop completion interrupted by teardown
+remains unobserved.

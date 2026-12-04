@@ -18,6 +18,10 @@ RSpec.describe CloseoutVerifications::Execute do
   let(:project) { create(:project) }
 
   before do
+    allow(Capacity::RunAdmission).to receive(:call).and_return(allowed: true)
+    allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(
+      TechnicalPrerequisites::CapabilityInspection::Result.new(host: "local", compatible_hosts: [ "local" ],
+        failures: {}, requirements_error: nil, tool_sidecars_enabled: false, setup_action: nil))
     FeatureFlags.enable!(:automation_phases, project:)
     project.update!(automation_phase_settings: { "phases" => { "release_deployment" => true } })
     StagedCloseoutAdoption::Enroll.call(project:, actor: maintainer, enabled: true)
@@ -37,7 +41,89 @@ RSpec.describe CloseoutVerifications::Execute do
     described_class.call(agent_run:)
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-019
+  context "with native capacity admission" do
+    before do
+      allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(
+        TechnicalPrerequisites::CapabilityInspection::Result.new(host: "local", compatible_hosts: [ "local" ],
+          failures: {}, requirements_error: nil, tool_sidecars_enabled: false, setup_action: nil))
+      allow(Capacity::RunAdmission).to receive(:call).and_return(allowed: false, reason: "project_hard_ceiling")
+      allow(TechnicalPrerequisites::ValidateExecution).to receive(:call).and_return(validation_result("completed"))
+    end
 
+    it "reserves the remote host only after shared admission permits the queued candidate" do
+      allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(
+        TechnicalPrerequisites::CapabilityInspection::Result.new(host: "remote", compatible_hosts: [ "remote" ],
+          failures: {}, requirements_error: nil, tool_sidecars_enabled: false, setup_action: nil))
+      allow(Capacity::RunAdmission).to receive(:call) do |**arguments|
+        expect(arguments).to include(agent_run:, project:, selected_host: "remote")
+        expect(agent_run.reload.status).to eq("queued")
+        { allowed: true }
+      end
+      allow(TechnicalPrerequisites::ValidateExecution).to receive(:call) do
+        expect(AgentRun.capacity_inflight_for_host("remote").where(id: agent_run.id)).to exist
+        expect(AgentRun.capacity_inflight_for_host("local").where(id: agent_run.id)).not_to exist
+        validation_result("completed")
+      end
+      expect(agent_run.container_host).to eq("local")
+
+      described_class.call(agent_run:)
+
+      expect(Capacity::RunAdmission).to have_received(:call)
+      expect(agent_run.reload.workspace_volume_host).to eq("remote")
+      expect(agent_run.external_metadata.dig("closeout_capacity", "host")).to eq("remote")
+      expect(agent_run.provisioning_started_at).to be_present
+      expect(TechnicalPrerequisites::ValidateExecution).to have_received(:call).once
+    end
+
+    it "defers without provisioning while the ordinary scheduler holds its admission lock" do
+      with_foreign_scheduler_lock do |backend|
+        expect(backend).not_to eq(ActiveRecord::Base.connection.raw_connection.backend_pid)
+        described_class.call(agent_run:)
+
+        expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
+        expect(agent_run.reload.status).to eq("queued")
+        expect(agent_run.external_metadata.dig("closeout_capacity", "reason")).to eq("scheduler_busy")
+      end
+    end
+
+    it "retains the same queued attempt without executing the reviewed command" do
+      run = agent_run
+      described_class.call(agent_run: run)
+
+      expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
+      expect(run.reload.status).to eq("queued")
+      expect(run.started_at).to be_nil
+      expect(run.external_metadata.dig("closeout_capacity", "reason")).to eq("project_hard_ceiling")
+      expect(AgentRun.where(issue:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).pluck(:id)).to eq([ run.id ])
+    end
+  end
+
+  def with_foreign_scheduler_lock
+    locked = Queue.new
+    release = Queue.new
+    parameters = ActiveRecord::Base.connection.raw_connection.conninfo_hash.symbolize_keys
+      .slice(:host, :port, :dbname, :user, :password).merge(connect_timeout: 5)
+    raise "Test connection endpoint is missing" if parameters[:host].blank? || parameters[:dbname].blank?
+    holder = Thread.new do
+      connection = PG.connect(parameters)
+      acquired = connection.exec("SELECT pg_try_advisory_lock(#{ProcessRunQueueJob::ADVISORY_LOCK_KEY})").getvalue(0, 0)
+      raise "Test scheduler lock was already held" unless acquired == "t"
+      locked << connection.backend_pid
+      release.pop
+    rescue StandardError => error
+      locked << error
+    ensure
+      connection&.exec("SELECT pg_advisory_unlock(#{ProcessRunQueueJob::ADVISORY_LOCK_KEY})")
+      connection&.finish
+    end
+    backend = locked.pop
+    raise backend if backend.is_a?(Exception)
+    yield backend
+  ensure
+    release << true
+    holder&.join
+  end
 
   def approve_mapping
     StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue:, attributes: {

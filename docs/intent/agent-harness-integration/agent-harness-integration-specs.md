@@ -10,9 +10,9 @@
   *Code:* `Runners::HarnessExecutionPlan`.
 
 - [x] **AGENT-HARNESS-002** — When Paid executes a planned harness command, the
-  system SHALL run it through `AgentRun#execute_in_container` and translate the
+  system SHALL run it through `AgentRun#execute_in_execution_environment` and translate the
   result back into `AgentHarness::CommandExecutor::Result`, preserving command,
-  env, and preparation data.
+  env, preparation, and optional stdin data.
   *Code:* `Containers::HarnessExecutor`.
 
 - [x] **AGENT-HARNESS-003** — When Paid performs an application-level LLM model
@@ -28,3 +28,38 @@
   *Tests:* `spec/models/runner_spec.rb`,
   `spec/services/runners/harness_execution_plan_spec.rb`.
   *Code:* `Runner#opencode_direct_outbound_unset_env`.
+
+- [x] **AGENT-HARNESS-005** — When Paid provides a MiniMax OpenCode runtime,
+  its harness Messages preflight base SHALL be the Anthropic API root so the
+  transport composes `/anthropic/v1/messages` exactly once. The OpenCode SDK
+  environment SHALL retain its `/anthropic/v1` base. Authentication, model,
+  proxy isolation and provider-owned response classification SHALL remain
+  unchanged.
+  *Code:* `Runner#opencode_runner_runtime`, `RunnerProviderCatalog`.
+  *Test:* `spec/models/runner_spec.rb`.
+
+- [x] **AGENT-HARNESS-006** — When a public harness execution plan supplies
+  `stdin_data`, Paid SHALL preserve its exact bytes through coding, smoke,
+  legacy executor and standalone text execution without reconstructing it in
+  argv or environment. EOF-driven children SHALL receive EOF after the input,
+  even when the Docker attachment stays open. Plans without stdin SHALL
+  retain their existing behavior. Provider planning, authentication isolation,
+  preparation, streaming and deadline policies SHALL remain authoritative.
+  *Code:* `Runners::HarnessExecutionPlan`, `Containers::HarnessExecutor`,
+  `Containers::Provision`, `Activities::RunAgentActivity`.
+  *Tests:* `spec/services/runners/harness_execution_plan_spec.rb`,
+  `spec/services/containers/harness_executor_spec.rb`,
+  `spec/services/containers/provision_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [x] **AGENT-HARNESS-007** — When Paid builds a z.ai or z.ai coding-plan
+  OpenCode runtime, it SHALL supply the matching public harness provider
+  identity, catalog chat endpoint, configured model and selected credential so
+  the existing harness preflight performs the API check. Ambient credentials
+  SHALL NOT replace that selected credential. The harness SHALL retain model-prefix
+  normalization and provider error classification. Paid SHALL preserve the
+  CLI's built-in provider configuration, credential isolation and MiniMax
+  Messages behavior, and SHALL NOT introduce provider HTTP calls or persist
+  secrets in diagnostics.
+  *Code:* `Runner#opencode_runner_runtime`.
+  *Test:* `spec/models/runner_spec.rb`.

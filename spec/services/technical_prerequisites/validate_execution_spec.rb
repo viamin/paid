@@ -30,6 +30,34 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
     allow(agent_run).to receive(:tool_sidecar_endpoints).and_return(sidecar_endpoints)
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-019
+  it "provisions the admitted closeout host even when another compatible host is first" do
+    agent_run.update!(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true,
+      external_metadata: agent_run.external_metadata.merge("closeout_capacity" => { "host" => "admitted" }))
+    stub_compatible_host([ "other", "admitted" ])
+    stub_provisioning
+    stub_command_execution
+
+    result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+    expect(result).to be_success
+    expect(agent_run).to have_received(:provision_execution_environment).with(container_host: "admitted")
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-019
+  it "refuses to move an admitted closeout to a different compatible host" do
+    agent_run.update!(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true,
+      external_metadata: agent_run.external_metadata.merge("closeout_capacity" => { "host" => "missing" }))
+    stub_compatible_host([ "other" ])
+    stub_provisioning
+    stub_command_execution
+
+    result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+    expect(result).not_to be_success
+    expect(agent_run).not_to have_received(:provision_execution_environment)
+  end
+
   context "with a reviewed execution limit" do
     before do
       stub_compatible_host

@@ -9,6 +9,14 @@ on:
 permissions:
   contents: read
 
+env:
+  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+  PR_NUMBER: ${{ github.event.pull_request.number }}
+  PAID_TIA_SELECTIVE_ENABLED: ${{ vars.PAID_TIA_SELECTIVE_ENABLED == 'true' && 'true' || 'false' }}
+  PAID_TIA_DISABLED: ${{ vars.PAID_TIA_DISABLED == 'true' && 'true' || 'false' }}
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -110,14 +118,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -266,6 +274,15 @@ jobs:
   # to be skipped, preserving their truthful GitHub Actions state.
   # @spec TEST-SUITE-026
   mcp-write-tool-inventory:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      impact_scope: ${{ steps.impact_plan.outputs.impact_scope }}
+      plan_sha256: ${{ steps.impact_plan.outputs.plan_sha256 }}
+      collection_enabled: ${{ steps.impact_plan.outputs.collection_enabled }}
+      impact_disabled: ${{ steps.impact_plan.outputs.impact_disabled }}
     name: MCP write-tool inventory
     if: >-
       (
@@ -317,6 +334,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Normalize test master key
         if: env.RAILS_TEST_KEY == ''
@@ -333,19 +351,19 @@ jobs:
           fi
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -363,6 +381,31 @@ jobs:
           bin/rspec spec/mcp/tools/registry_spec.rb
           elapsed_seconds=$(( $(date +%s) - started_at ))
           printf 'MCP write-tool inventory elapsed: %ss\n' "$elapsed_seconds" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Plan test impact
+        id: impact_plan
+        env:
+          RSPEC_IMPACT_FORCE_FULL: ${{ startsWith(github.event.pull_request.head.ref, 'paid/main-ci-recovery-') && 'true' || 'false' }}
+          GH_TOKEN: ${{ github.token }}
+          PAID_TIA_SHADOW_ENABLED: ${{ vars.PAID_TIA_SHADOW_ENABLED }}
+          PAID_TIA_BOOTSTRAP_SHA: ${{ vars.PAID_TIA_BOOTSTRAP_SHA }}
+          PAID_TIA_DISABLED: ${{ vars.PAID_TIA_DISABLED }}
+          RSPEC_IMPACT_DISABLED: ${{ (vars.PAID_TIA_DISABLED == 'true' || (vars.PAID_TIA_SHADOW_ENABLED != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PAID_TIA_BOOTSTRAP_SHA == github.sha))) && '1' || '0' }}
+          DEPENDENCY_SETUP_MAX_ATTEMPTS: "1"
+          DEPENDENCY_SETUP_TIMEOUT: "90s"
+        run: |
+          if ! bin/retry-with-process-group bin/rspec-impact plan tmp/impact-plan/rspec-impact-plan.json; then
+            RSPEC_IMPACT_DISABLED=1 bin/rspec-impact plan tmp/impact-plan/rspec-impact-plan.json
+          fi
+
+      - name: Upload shared test impact plan
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rspec-impact-plan
+          path: tmp/impact-plan/rspec-impact-plan.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
 
   # @spec TEST-SUITE-003
   test-shards:
@@ -414,8 +457,11 @@ jobs:
       BUNDLE_FROZEN: "true"
       RSPEC_SHARD_INDEX: ${{ matrix.shard }}
       RSPEC_SHARD_COUNT: "5"
-      RSPEC_IMPACT_COLLECT: ${{ vars.PAID_TIA_SHADOW_ENABLED == 'true' && vars.PAID_TIA_DISABLED != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || 'false' }}
-      RSPEC_IMPACT_DISABLED: ${{ (vars.PAID_TIA_SHADOW_ENABLED != 'true' || vars.PAID_TIA_DISABLED == 'true') && '1' || '0' }}
+      RSPEC_IMPACT_RECORD_EXECUTION: "true"
+      RSPEC_IMPACT_PLAN: tmp/impact-plan/rspec-impact-plan.json
+      RSPEC_IMPACT_PLAN_SHA256: ${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}
+      RSPEC_IMPACT_COLLECT: ${{ needs.mcp-write-tool-inventory.outputs.collection_enabled }}
+      RSPEC_IMPACT_DISABLED: ${{ needs.mcp-write-tool-inventory.outputs.impact_disabled }}
       RAILS_ENV: test
       SECRET_KEY_BASE: test-secret-key-base
       RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
@@ -442,7 +488,6 @@ jobs:
       # tenant-isolation examples explicitly set this false through TenantContext.
       # @spec POSTGRESQL-PERSISTENCE-002
       PGOPTIONS: -c paid.bypass_tenant_rls=true
-      TMPDIR: ${{ github.workspace }}/.tmp-build
       YARN_CACHE_FOLDER: ${{ github.workspace }}/.cache-yarn
       XDG_CACHE_HOME: ${{ github.workspace }}/.cache
       npm_config_cache: ${{ github.workspace }}/.cache/npm
@@ -475,22 +520,25 @@ jobs:
           fi
 
       - name: Prepare workspace cache directories
-        run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
+        run: |
+          export TMPDIR="$RUNNER_TEMP/paid-build-tmp"
+          echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
+          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -498,6 +546,9 @@ jobs:
       - name: Install Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
         run: bundle install --jobs 4 --retry 3
+
+      - name: Prepare test bundle
+        run: bin/prepare-test-bundle
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
@@ -680,16 +731,12 @@ jobs:
         run: |
           curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-connrefused "$QDRANT_URL/healthz"
 
-      - name: Plan test impact shadow
-        if: matrix.shard == 0
+      - name: Download shared test impact plan
         continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          DEPENDENCY_SETUP_MAX_ATTEMPTS: "1"
-          DEPENDENCY_SETUP_TIMEOUT: "90s"
-        run: bin/retry-with-process-group bin/rspec-impact plan tmp/rspec-impact-plan.json
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: rspec-impact-plan
+          path: tmp/impact-plan
 
       - name: Run tests
         # System specs run in a separate workflow (.github/workflows/system_tests.yml)
@@ -723,7 +770,7 @@ jobs:
             tmp/rspec-shard-${{ matrix.shard }}.json
             tmp/rspec-impact-map-${{ matrix.shard }}.json
             tmp/rspec-impact-collection-${{ matrix.shard }}.json
-            tmp/rspec-impact-plan.json
+            tmp/rspec-impact-execution-${{ matrix.shard }}.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -799,7 +846,7 @@ jobs:
       contents: read
       actions: read
     name: Recover dropped test shards
-    needs: shard-status
+    needs: [ shard-status, mcp-write-tool-inventory ]
     if: >-
       always() && !cancelled() && needs.shard-status.result == 'success' && needs.shard-status.outputs.recoverable != ''
     runs-on: ubuntu-24.04
@@ -831,8 +878,11 @@ jobs:
       BUNDLE_FROZEN: "true"
       RECOVERABLE: ${{ needs.shard-status.outputs.recoverable }}
       RSPEC_SHARD_COUNT: "5"
-      RSPEC_IMPACT_COLLECT: ${{ vars.PAID_TIA_SHADOW_ENABLED == 'true' && vars.PAID_TIA_DISABLED != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || 'false' }}
-      RSPEC_IMPACT_DISABLED: ${{ (vars.PAID_TIA_SHADOW_ENABLED != 'true' || vars.PAID_TIA_DISABLED == 'true') && '1' || '0' }}
+      RSPEC_IMPACT_RECORD_EXECUTION: "true"
+      RSPEC_IMPACT_PLAN: tmp/impact-plan/rspec-impact-plan.json
+      RSPEC_IMPACT_PLAN_SHA256: ${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}
+      RSPEC_IMPACT_COLLECT: ${{ needs.mcp-write-tool-inventory.outputs.collection_enabled }}
+      RSPEC_IMPACT_DISABLED: ${{ needs.mcp-write-tool-inventory.outputs.impact_disabled }}
       RAILS_ENV: test
       SECRET_KEY_BASE: test-secret-key-base
       RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
@@ -858,7 +908,6 @@ jobs:
       # tenant-isolation examples explicitly set this false through TenantContext.
       # @spec POSTGRESQL-PERSISTENCE-002
       PGOPTIONS: -c paid.bypass_tenant_rls=true
-      TMPDIR: ${{ github.workspace }}/.tmp-build
       YARN_CACHE_FOLDER: ${{ github.workspace }}/.cache-yarn
       XDG_CACHE_HOME: ${{ github.workspace }}/.cache
       npm_config_cache: ${{ github.workspace }}/.cache/npm
@@ -891,22 +940,25 @@ jobs:
           fi
 
       - name: Prepare workspace cache directories
-        run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
+        run: |
+          export TMPDIR="$RUNNER_TEMP/paid-build-tmp"
+          echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
+          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -914,6 +966,9 @@ jobs:
       - name: Install Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
         run: bundle install --jobs 4 --retry 3
+
+      - name: Prepare test bundle
+        run: bin/prepare-test-bundle
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
@@ -1091,6 +1146,13 @@ jobs:
         run: |
           curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-connrefused "$QDRANT_URL/healthz"
 
+      - name: Download shared test impact plan
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: rspec-impact-plan
+          path: tmp/impact-plan
+
       - name: Run recovered shards
         # Clear the coverage resultset before each leg so every recovered leg
         # keeps exactly one shard identity in its own report, then stage the
@@ -1104,22 +1166,16 @@ jobs:
           for index in $RECOVERABLE; do
             export RSPEC_SHARD_INDEX="$index"
             rm -f coverage/.resultset.json
-            if [ "$index" = "0" ]; then
-              DEPENDENCY_SETUP_MAX_ATTEMPTS=1 DEPENDENCY_SETUP_TIMEOUT=90s bin/retry-with-process-group bin/rspec-impact plan tmp/rspec-impact-plan.json || true
-            fi
             env -u GH_TOKEN bin/rspec-shard --format progress --format json --out "tmp/rspec-shard-$index.json"
             if [ "${RSPEC_IMPACT_COLLECT:-false}" = "true" ]; then
               DEPENDENCY_SETUP_MAX_ATTEMPTS=1 DEPENDENCY_SETUP_TIMEOUT=90s bin/retry-with-process-group bin/rspec-impact export "tmp/rspec-impact-map-$index.json" || true
             fi
             mkdir -p "tmp/recovered/rspec-shard-$index/coverage" "tmp/recovered/rspec-shard-$index/tmp"
-            mv coverage/.resultset.json "tmp/recovered/rspec-shard-$index/coverage/.resultset.json"
-            mv "tmp/rspec-shard-$index.json" "tmp/recovered/rspec-shard-$index/tmp/rspec-shard-$index.json"
-            for diagnostic in "tmp/rspec-impact-map-$index.json" "tmp/rspec-impact-collection-$index.json"; do
+            if [ -f coverage/.resultset.json ]; then mv coverage/.resultset.json "tmp/recovered/rspec-shard-$index/coverage/.resultset.json"; fi
+            if [ -f "tmp/rspec-shard-$index.json" ]; then mv "tmp/rspec-shard-$index.json" "tmp/recovered/rspec-shard-$index/tmp/rspec-shard-$index.json"; fi
+            for diagnostic in "tmp/rspec-impact-map-$index.json" "tmp/rspec-impact-collection-$index.json" "tmp/rspec-impact-execution-$index.json"; do
               if [ -f "$diagnostic" ]; then mv "$diagnostic" "tmp/recovered/rspec-shard-$index/tmp/"; fi
             done
-            if [ "$index" = "0" ] && [ -f tmp/rspec-impact-plan.json ]; then
-              mv tmp/rspec-impact-plan.json "tmp/recovered/rspec-shard-$index/tmp/"
-            fi
             # Shard 0 also owns the query-performance slice.
             if [ "$index" = "0" ]; then
               env -u GH_TOKEN COVERAGE=false bin/rspec spec/performance
@@ -1193,6 +1249,9 @@ jobs:
 
   # @spec TEST-SUITE-004 @spec TEST-SUITE-005 @spec TEST-SUITE-006 @spec TEST-SUITE-018 @spec TEST-SUITE-025 @spec TEST-SUITE-026
   test:
+    permissions:
+      contents: read
+      pull-requests: read
     needs: [ mcp-write-tool-inventory, test-shards, shard-status, shard-recovery ]
     if: ${{ always() && !cancelled() && needs.mcp-write-tool-inventory.result != 'skipped' }}
     runs-on: ubuntu-24.04
@@ -1202,6 +1261,7 @@ jobs:
       BUNDLE_WITHOUT: temporal
     steps:
       - name: Require every test shard to succeed
+        id: shard_success
         # A shard that ran and failed (or was cancelled) always fails this
         # check. Legs the platform never created are re-run by shard-recovery;
         # only a completed green recovery satisfies those legs, and the
@@ -1240,19 +1300,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Set up Ruby
         if: always() && !cancelled()
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: always() && !cancelled() && steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1268,9 +1329,34 @@ jobs:
           pattern: rspec-shard-*
           path: tmp/rspec-shards
 
-      - name: Compare test impact shadow with full results
+      - name: Download shared test impact plan
         if: always() && !cancelled()
         continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: rspec-impact-plan
+          path: tmp/impact-plan
+
+      - name: Verify test execution
+        id: execution
+        if: always() && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RSPEC_IMPACT_EXPECTED_SCOPE: ${{ needs.mcp-write-tool-inventory.outputs.impact_scope }}
+          RSPEC_IMPACT_PLAN: tmp/impact-plan/rspec-impact-plan.json
+          RSPEC_IMPACT_PLAN_SHA256: ${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}
+          RSPEC_IMPACT_PROCESS_SUCCESS: ${{ steps.shard_success.outcome == 'success' && 'true' || 'false' }}
+        run: bin/rspec-impact verify-execution tmp/rspec-impact-execution.json
+
+      - name: Verified test scope ${{ steps.execution.outputs.execution_scope }} base ${{ steps.execution.outputs.base_sha }} integration ${{ steps.execution.outputs.integration_sha }}
+        if: success()
+        run: echo 'Verified all five execution receipts and finalized reports.'
+
+      - name: Compare test impact shadow with full results
+        if: always() && !cancelled() && needs.mcp-write-tool-inventory.outputs.impact_scope == 'full'
+        continue-on-error: true
+        env:
+          RSPEC_IMPACT_PLAN: tmp/impact-plan/rspec-impact-plan.json
         run: bin/rspec-impact report tmp/rspec-impact-report.json
 
       - name: Upload test impact shadow report
@@ -1278,12 +1364,23 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rspec-impact-shadow-report
-          path: tmp/rspec-impact-report.json
+          path: |
+            tmp/rspec-impact-report.json
+            tmp/rspec-impact-execution.json
           if-no-files-found: warn
           retention-days: 7
 
       - name: Check combined coverage
+        if: success() && steps.execution.outputs.execution_scope == 'full'
         run: bin/rspec-coverage tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json
+
+      - name: Report selected coverage
+        if: success() && steps.execution.outputs.execution_scope == 'selected'
+        env:
+          RSPEC_COVERAGE_INDICES: ${{ steps.execution.outputs.coverage_indices }}
+        run: |
+          shopt -s nullglob
+          bin/rspec-coverage tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json
 
       - name: Upload combined coverage
         if: always()
@@ -1364,19 +1461,19 @@ jobs:
           fi
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1529,19 +1626,19 @@ jobs:
           fi
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1734,19 +1831,19 @@ jobs:
           fi
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1783,14 +1880,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1885,19 +1982,19 @@ jobs:
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: .tool-versions
           bundler-cache: false

@@ -13,8 +13,11 @@ activity slot suppliers. It does not call private bridge methods or invent a
 worker lifecycle API. A request to drain is distinct from acknowledgement.
 
 The supported worker registers Paid's workflow classes, whose activity calls
-use the remote `BaseWorkflow#run_activity` boundary. The fixed local-activity
-supplier and all existing slot counts remain unchanged. This protocol does
+use the remote `BaseWorkflow#run_activity` boundary. Local-activity suppliers
+retain their shared execution budget without owning the workflow/remote-activity
+admission gate. The admitted parent workflow task retains that gate until SDK
+release, allowing local completion during drain. All existing slot counts remain
+unchanged. This protocol does
 not claim to fence arbitrary applications using local activities, Nexus, or
 additional worker registrations. Such a configuration requires its own
 ownership protocol before it can advertise this capability. This constraint

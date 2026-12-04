@@ -77,8 +77,52 @@ RSpec.describe Paid::WorkerAdmission do # @spec TEMPORAL-ORCHESTRATION-021
     request_drain
     permit = local.try_reserve_slot(nil)
     expect(permit).not_to be_nil
-    expect(exclusive_available?).to be(false)
+    expect(exclusive_available?).to be(true)
     local.release_slot(Struct.new(:permit).new(permit))
+    expect(exclusive_available?).to be(true)
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-027
+  it "retains shared local capacity without retaining the remote admission gate" do
+    pool = described_class::SlotPool.new(directory:, name: "agent-local", capacity: 1)
+    local = described_class::SlotSupplier.new(slots: 1, readiness_file:, pool:, gate: false)
+    other = described_class::SlotSupplier.new(slots: 1, readiness_file:, pool:, gate: false)
+    permit = local.try_reserve_slot(nil)
+    expect(permit).not_to be_nil
+    expect(exclusive_available?).to be(true)
+    expect(other.try_reserve_slot(nil)).to be_nil
+    local.mark_slot_used(Struct.new(:permit).new(permit))
+    expect(other.try_reserve_slot(nil)).to be_nil
+    local.release_slot(Struct.new(:permit).new(permit))
+    permit = nil
+    replacement = other.try_reserve_slot(nil)
+    expect(replacement).not_to be_nil
+  ensure
+    local&.release_slot(Struct.new(:permit).new(permit)) if permit
+    other&.release_slot(Struct.new(:permit).new(replacement)) if replacement
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-027
+  it "does not acquire a remote admission lock for local completion" do
+    local = described_class::SlotSupplier.new(slots: 1, readiness_file:, gate: false)
+    File.open(lock_path, File::RDWR) do |lock|
+      expect(lock.flock(File::LOCK_EX | File::LOCK_NB)).to be_truthy
+      permit = local.try_reserve_slot(nil)
+      expect(permit).not_to be_nil
+      local.release_slot(Struct.new(:permit).new(permit)) if permit
+    end
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-027
+  it "retains the parent workflow gate until its SDK release after local completion" do
+    parent = reserve
+    local = described_class::SlotSupplier.new(slots: 1, readiness_file:, gate: false)
+    request_drain
+    permit = local.try_reserve_slot(nil)
+    expect(permit).not_to be_nil
+    local.release_slot(Struct.new(:permit).new(permit))
+    expect(exclusive_available?).to be(false)
+    release(parent)
     expect(exclusive_available?).to be(true)
   end
 

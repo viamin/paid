@@ -153,3 +153,9 @@ schema-creation tests replay through Rails inside rollback-only fixture DDL
 transactions. Target tests restore their initial catalog state even on failure.
 Source finding issues remain open until the operating dev database verifies
 adoption. Consolidation does not constitute live catalog acceptance.
+
+The review-dependency build identity index is a valid unique btree on
+`project_id, dependency_key`, so it supplies the project-id prefix lookup after
+the redundant nonunique project-id index is removed. The migration refuses to
+remove a changed or invalid index definition and uses concurrent operations in
+both directions.

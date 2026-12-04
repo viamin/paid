@@ -78,6 +78,23 @@ RSpec.describe Development::PgHeroOverview::Scan do
   end
 
   # @spec RAILS-CONTROL-PLANE-025
+  # @spec RAILS-CONTROL-PLANE-042
+  it "resumes publication without collecting or recording another observation" do
+    scanner(findings: [ structural_finding ]).call
+    row = PgHeroOverviewFinding.find_by!(project: project, finding_key: structural_finding.key)
+    original = row.attributes.slice("consecutive_observations", "last_seen_at")
+    remote.first.state = "closed"
+    expect(Llm::Request).not_to receive(:call)
+
+    result = scanner(collector: -> { raise "unexpected collection" }).call(publication_only: true)
+
+    expect(result.reopened).to eq(1)
+    expect(result.publication_only).to be(true)
+    expect(result).not_to be_complete
+    expect(row.reload.attributes.slice("consecutive_observations", "last_seen_at")).to eq(original)
+  end
+
+  # @spec RAILS-CONTROL-PLANE-025
   it "does not scan outside development" do
     collector_spy = instance_double(Development::PgHeroOverview::Collect)
     allow(collector_spy).to receive(:call)
@@ -88,6 +105,20 @@ RSpec.describe Development::PgHeroOverview::Scan do
 
     expect(result.skipped?).to be(true)
     expect(collector_spy).not_to have_received(:call)
+  end
+
+  # @spec RAILS-CONTROL-PLANE-042
+  it "can close saved resolutions after a later assessment times out" do
+    scanner(findings: [ structural_finding ]).call
+    row = PgHeroOverviewFinding.find_by!(project: project, finding_key: structural_finding.key)
+    allow(Llm::Request).to receive(:call).and_raise(ApplicationJob::PerformTimeoutError, "assessment interrupted")
+
+    expect { scanner(findings: [ structural_finding(key: "invalid_index/public/new") ]).call }
+      .to raise_error(ApplicationJob::PerformTimeoutError)
+    expect(row.reload.resolved_at).to be_present
+
+    expect(scanner(collector: -> { raise "unexpected collection" }).call(publication_only: true).closed).to eq(1)
+    expect(remote.first.state).to eq("closed")
   end
 
   # @spec RAILS-CONTROL-PLANE-027
@@ -288,7 +319,7 @@ RSpec.describe Development::PgHeroOverview::Scan do
   end
 
   # @spec RAILS-CONTROL-PLANE-027
-  it "recovers a remote issue when publication succeeded before the local transaction failed" do
+  it "recovers a remote issue when its creation response is lost after a checkpoint" do
     allow(client).to receive(:create_issue) do |_, body:, **|
       remote << github_issue(77, body, "open")
       raise GithubClient::Error, "Response lost after remote publication"
@@ -296,14 +327,15 @@ RSpec.describe Development::PgHeroOverview::Scan do
     scan = scanner(findings: [ structural_finding ])
 
     expect { scan.call }.to raise_error(GithubClient::Error)
-    expect(PgHeroOverviewFinding.count).to eq(0)
-    expect(PgHeroOverviewRepair.count).to eq(0)
+    expect(PgHeroOverviewFinding.sole.consecutive_observations).to eq(1)
+    expect(PgHeroOverviewRepair.sole.github_issue_number).to be_nil
 
-    result = scan.call
+    result = scan.call(publication_only: true)
 
     expect(result.created).to eq(0)
     expect(client).to have_received(:create_issue).once
     expect(PgHeroOverviewRepair.sole.github_issue_number).to eq(77)
     expect(PgHeroOverviewFinding.sole.github_issue_number).to eq(77)
+    expect(PgHeroOverviewFinding.sole.consecutive_observations).to eq(1)
   end
 end

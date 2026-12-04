@@ -45,7 +45,7 @@ RSpec.describe Paid::RspecImpact do
     policy = JSON.parse(File.read(File.expand_path("../../.github/test-impact-policy.json", __dir__)))
     write(Paid::RspecImpact::POLICY_PATH, JSON.generate(policy))
     %w[Gemfile.lock .tool-versions .github/workflows/ci.yml .github/workflows/test-impact-baseline.yml scripts/lib/rspec_shards.rb scripts/lib/rspec_impact.rb
-      spec/rails_helper.rb spec/support/spec_coverage_decision.rb bin/rspec-shard bin/rspec-impact].each { |path| write(path, "# recipe fixture\n") }
+      spec/rails_helper.rb spec/support/spec_coverage_decision.rb bin/rspec-shard bin/rspec-impact bin/prepare-test-bundle].each { |path| write(path, "# recipe fixture\n") }
     write(".rspec", "--require spec_helper\n")
     write("spec/spec_helper.rb", "require 'simplecov'; SimpleCov.coverage_dir(ENV.fetch('PROBE_COVERAGE')); SimpleCov.start\n")
     write("app/shared.rb", "module SharedProbe; def self.value; 'original'; end; end\n")

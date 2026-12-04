@@ -148,6 +148,9 @@
   subject to remaining checks and policy, not promise a merge. The web
   detail, API, chat context, and displayed blocker next actions SHALL use
   the same guidance.
+  Queue, badge and filter availability SHALL batch recovery policy and state
+  reads independently of candidate count, while final merge authorization
+  continues to use fresh uncached persisted evidence.
   *Code:* `app/services/inbox/merge_approval.rb`, `app/services/inbox/queue.rb`,
   `app/services/inbox/count.rb`, `app/services/inbox/availability.rb`,
   `app/views/dashboard/_inbox_detail_merge_approval.html.erb`,

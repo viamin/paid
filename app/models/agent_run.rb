@@ -954,16 +954,12 @@ class AgentRun < ApplicationRecord
     queue_entered_at || created_at
   end
 
-  # Checks whether the given user has capacity for another agent run.
-  #
-  # Capacity is determined by the user's max_concurrent_runs setting capped by
-  # the account tenant guardrail when one is configured.
-  # Returns false (fail closed) when no user is provided, so orphaned
-  # projects or unresolvable owners cannot bypass concurrency limits.
-  def self.has_run_capacity?(user: nil)
+  # Read-only admission query for a selected host, including cross-host policy.
+  # @spec CONTAINER-RUNTIME-073
+  def self.has_run_capacity?(user: nil, container_host: nil)
     return false unless user
 
-    active_count_for_user(user) < user.account.tenant_max_concurrent_runs(user.settings.max_concurrent_runs)
+    Capacity::RunAdmission.preview(user: user, selected_host: container_host)[:allowed]
   end
 
   # Returns the count of active runs attributable to the given user.
@@ -971,12 +967,13 @@ class AgentRun < ApplicationRecord
   # orphaned projects (created_by_id IS NULL) in the user's account,
   # but only when the user is the account's effective fallback owner
   # (matching Project#effective_owner's resolution chain).
-  def self.active_count_for_user(user)
-    scope = capacity_inflight.joins(:project).where(projects: { created_by_id: user.id })
+  def self.active_count_for_user(user, container_host: nil)
+    runs = container_host.nil? ? capacity_inflight : capacity_inflight_for_host(container_host)
+    scope = runs.joins(:project).where(projects: { created_by_id: user.id })
 
     if orphaned_project_owner?(user)
       scope = scope.or(
-        capacity_inflight.joins(:project).where(
+        runs.joins(:project).where(
           projects: { created_by_id: nil, account_id: user.account_id }
         )
       )
@@ -986,8 +983,9 @@ class AgentRun < ApplicationRecord
   end
 
   # Returns the count of active runs for a given project.
-  def self.active_count_for_project(project)
-    capacity_inflight.where(project_id: project.id).count
+  def self.active_count_for_project(project, container_host: nil)
+    runs = container_host.nil? ? capacity_inflight : capacity_inflight_for_host(container_host)
+    runs.where(project_id: project.id).count
   end
 
   # RDR-048 (#2947): count inflight runs against a per-host ceiling. A run's
@@ -3260,6 +3258,7 @@ class AgentRun < ApplicationRecord
   # @return [Containers::Provision::Result] Result with container_id on success
   # @raise [Containers::Provision::ProvisionError] When container creation fails
   def provision_execution_environment(restart_provisioning_cycle: false, **options)
+    ReviewDependencyImages::AutomaticSelection.call(run: self, container_host: options[:container_host])
     options = ReviewDependencyImages::Selection.provision_options(self, options)
     networking_policy = nil
     if authority_grants.blank? || authority_grants["grants"].blank?
@@ -3302,23 +3301,25 @@ class AgentRun < ApplicationRecord
   # @return [Containers::Provision::Result] Result with stdout, stderr, exit_code
   # @raise [Containers::Provision::ProvisionError] When container not provisioned
   # @raise [Containers::Provision::TimeoutError] When command times out
-  def execute_in_execution_environment(command, timeout: nil, stream: true, env: {}, preparation: nil)
+  def execute_in_execution_environment(command, timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil)
     if @current_handle
-      return execute_via_runner(command, timeout: timeout, env: env, preparation: preparation)
+      return execute_via_runner(command, timeout: timeout, env: env, preparation: preparation, stdin_data: stdin_data)
     end
 
     ensure_container_service!
-    @container_service.execute(command, timeout: timeout, stream: stream, env: env, preparation: preparation)
+    @container_service.execute(command, timeout: timeout, stream: stream, env: env, preparation: preparation,
+      **(stdin_data.nil? ? {} : { stdin_data: stdin_data }))
   end
 
   # Compatibility shim for legacy container-named callers.
-  def execute_in_container(command, timeout: nil, stream: true, env: {}, preparation: nil)
+  def execute_in_container(command, timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil)
     execute_in_execution_environment(
       command,
       timeout: timeout,
       stream: stream,
       env: env,
-      preparation: preparation
+      preparation: preparation,
+      **(stdin_data.nil? ? {} : { stdin_data: stdin_data })
     )
   end
 
@@ -3504,8 +3505,11 @@ class AgentRun < ApplicationRecord
   # environment's id out from under the run that is now using it.
   def clear_execution_environment_reference_if_unchanged!(expected_container_id, also_clear: {})
     updates = also_clear.merge(container_id: nil, container_host: nil)
-    self.class.where(id: id, container_id: expected_container_id).update_all(updates)
-    assign_attributes(updates) if container_id == expected_container_id
+    cleared = self.class.where(id: id, container_id: expected_container_id).update_all(updates)
+    if container_id == expected_container_id
+      assign_attributes(updates)
+      clear_attribute_changes(updates.keys) if cleared == 1
+    end
   end
 
   # Persists the id of an execution environment that provisioning created but
@@ -3806,12 +3810,13 @@ class AgentRun < ApplicationRecord
 
   # Executes a command via the runner interface. Translates
   # ExecutionResult back to Provision::Result for caller compatibility.
-  def execute_via_runner(command, timeout: nil, env: {}, preparation: nil)
+  def execute_via_runner(command, timeout: nil, env: {}, preparation: nil, stdin_data: nil)
     runner = ExecutionRunners.resolve_for(self)
     result = runner.start(
       handle: handle_with_env(env), command: command, timeout: timeout,
       startup_timeout: nil, idle_timeout: nil, abort_patterns: nil,
-      preparation: preparation, heartbeat_path: nil
+      preparation: preparation, heartbeat_path: nil,
+      **(stdin_data.nil? ? {} : { stdin_data: stdin_data })
     )
     Containers::Provision::Result.success(
       stdout: result.stdout, stderr: result.stderr, exit_code: result.exit_code,

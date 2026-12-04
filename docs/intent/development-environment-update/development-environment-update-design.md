@@ -13,6 +13,12 @@ instead of continuing an update from an unknown working-tree state, and it must
 only claim a restart-worthy change was adopted once the long-lived worker
 processes provably run the updated code.
 
+Merge-triggered updates first respect the known-good recovery executor pin
+(`PAID_EXECUTOR_REVISION`). A pinned process reports a skipped update before
+reading GitHub changes or launching `bin/dev-update`. This leaves explicit
+operator adoption and recovery available without making automatic updates
+responsible for choosing a new known-good revision (MAIN-CI-010).
+
 ## Auto-Stash Safety
 
 Before pulling, the updater may temporarily stash a dirty working tree. The
@@ -199,3 +205,18 @@ the caller's generation; pre-stop abort reopens only unchanged workers.
 - `spec/lib/dev_update_spec.rb`
 - `spec/temporal/activities/trigger_dev_environment_update_activity_spec.rb`
 - `spec/lib/paid/worker_readiness_spec.rb`
+
+## Migrations After Pull
+
+Once a successful pull publishes migration files, `bin/dev-update` applies them
+before checking worker admission, on both the full and promoted lightweight
+paths. Worker admission can defer a restart, but cannot leave the live checkout
+with an unapplied migration and Rails returning `PendingMigrationError`.
+Known migration triggers still require safe admission before stopping and
+pulling; a deferred pre-pull update does not change the checkout.
+
+Migration execution is explicit, disables automatic schema dumping, and runs
+once per invocation. A migration failure stops the update before restart and
+is reported as a migration failure. Setup and orphan database pruning remain
+part of the stopped restart path. Successful migration does not imply worker
+adoption: failed admission still reports the update as deferred.
