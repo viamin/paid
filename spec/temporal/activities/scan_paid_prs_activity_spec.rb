@@ -3780,7 +3780,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         expect(automation_scan_results(result).size).to eq(1)
         trigger_types = automation_scan_results(result).first[:triggers].map { |t| t[:type] }
-        expect(trigger_types).to include("review_bot_comments", "review_bot_review_pending")
+        expect(trigger_types).to include("review_bot_threads", "review_bot_review_pending")
+        expect(trigger_types).not_to include("review_bot_comments")
       end
     end
 
@@ -3827,7 +3828,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         expect(automation_scan_results(result).size).to eq(1)
         trigger_types = automation_scan_results(result).first[:triggers].map { |t| t[:type] }
-        expect(trigger_types).to include("review_bot_comments", "review_bot_review_pending")
+        expect(trigger_types).to include("review_bot_threads", "review_bot_review_pending")
+        expect(trigger_types).not_to include("review_bot_comments")
       end
     end
 
