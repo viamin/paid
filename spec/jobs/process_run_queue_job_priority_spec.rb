@@ -12,13 +12,11 @@ RSpec.describe ProcessRunQueueJob do
   end
 
   context "with the native GoodJob adapter" do
-    around do |example|
-      classes = [ described_class, HumanFeedbackCollectionJob ]
-      adapters = classes.to_h { |klass| [ klass, klass.queue_adapter ] }
-      classes.each { |klass| klass.queue_adapter = GoodJob::Adapter.new(execution_mode: :external) }
-      example.run
-    ensure
-      adapters.each { |klass, adapter| klass.queue_adapter = adapter }
+    before do
+      [ described_class, HumanFeedbackCollectionJob ].each do |klass|
+        allow(klass).to receive(:queue_adapter)
+          .and_return(GoodJob::Adapter.new(execution_mode: :external))
+      end
     end
 
     it "orders dispatch ahead of an older persisted default-queue feedback job" do
