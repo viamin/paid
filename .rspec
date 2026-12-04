@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/{lib/dev_update_spec.rb,lib/dev_script_spec.rb,lib/paid/dev_worker_generations_spec.rb,temporal/activities/trigger_dev_environment_update_activity_spec.rb,config/ci_workflow_file_spec.rb}
+--seed 6002
+--format json
+--out tmp/test_prof/rolling-6002.json
