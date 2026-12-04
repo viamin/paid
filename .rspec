@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/services/conflict_repairs/reassess_scope_spec.rb
+--seed 5310
+--format json
+--out tmp/test_prof/completion-timeout-red.json
