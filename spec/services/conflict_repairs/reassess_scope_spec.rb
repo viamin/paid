@@ -147,6 +147,17 @@ RSpec.describe ConflictRepairs::ReassessScope do
       expect(run.reload.status).to eq("timeout")
     end
 
+    it "preserves an earlier timeout when the failed completion was recorded later" do
+      timed_out_at = phase_origin + 90
+      run.update!(completed_at: timed_out_at)
+      timed_out_at = run.reload.completed_at
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
+        ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair", base_imported_paths: [], repair_authored_paths: []))
+
+      expect(described_class.call(agent_run: run, requested_by: requester)).to be_accepted
+      expect(run.reload).to have_attributes(status: "timeout", completed_at: timed_out_at)
+    end
+
     it "refuses a timeout without a completed push before external work" do
       run.agent_run_phases.find_by!(phase_key: "push_branch").destroy!
       expect(client).not_to receive(:pull_request)

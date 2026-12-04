@@ -14,8 +14,29 @@ module ConflictRepairs
     def self.call(...) = new(...).call
 
     def self.reassessable_producer?(agent_run)
-      agent_run.automatic? && agent_run.status == "failed" && agent_run.focus == "merge_conflict" && agent_run.result_commit_sha.present?
+      return false unless agent_run.automatic? && agent_run.focus == "merge_conflict" && agent_run.result_commit_sha.present?
+
+      agent_run.status == "failed" || (agent_run.status == "timeout" && completed_timeout_artifact?(agent_run))
     end
+
+    def self.completed_timeout_artifact?(agent_run)
+      assessment = agent_run.external_metadata["conflict_repair_scope_assessment"]
+      return false unless assessment.is_a?(Hash) && assessment["base_sha"].present? &&
+        assessment["base_sha"] == agent_run.external_metadata["pre_run_head_sha"] &&
+        assessment["head_sha"] == agent_run.result_commit_sha && assessment["integration_base_sha"].present? &&
+        assessment["status"].in?(%w[approved rejected unavailable])
+
+      coding, push, completion = %w[run_agent push_branch complete_existing_pr_run].map do |key|
+        agent_run.agent_run_phases.where(phase_key: key).reorder(started_at: :desc, id: :desc).first
+      end
+      return false unless coding && push && completion
+
+      coding.status == "completed" && push.status == "completed" &&
+        completion.status == "failed" && completion.metadata.is_a?(Hash) &&
+        completion.metadata["scope_assessment_status"] == assessment["status"] &&
+        push.started_at >= coding.finished_at && completion.started_at >= push.finished_at
+    end
+    private_class_method :completed_timeout_artifact?
 
     def initialize(agent_run:, requested_by: nil)
       @agent_run = agent_run
