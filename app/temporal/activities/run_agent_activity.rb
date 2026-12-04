@@ -629,7 +629,7 @@ module Activities
             )
             break if fallback_remaining.blank?
 
-            if container_unavailable_for_fallback?(agent_run)
+            if e.diagnostics[:container_stop_requested] == true || container_unavailable_for_fallback?(agent_run)
               break unless recover_container_for_fallback!(
                 agent_run: agent_run,
                 runner: runner,
@@ -1839,14 +1839,17 @@ module Activities
 
       pre_agent_sha = capture_head_sha(execution_environment, agent_run)
 
-      run_runner_preflight!(
-        agent_run: agent_run,
-        execution_environment: execution_environment,
-        command_context: command_context,
-        runner: runner,
-        execution_env: command_env,
-        provider_runtime: provider_runtime
-      )
+      # @spec RUNNER-FALLBACK-019
+      with_periodic_heartbeat("preflight", runner) do
+        run_runner_preflight!(
+          agent_run: agent_run,
+          execution_environment: execution_environment,
+          command_context: command_context,
+          runner: runner,
+          execution_env: command_env,
+          provider_runtime: provider_runtime
+        )
+      end
 
       agent_run.log!("system", "Starting #{runner} agent in container")
       agent_run.log!("system", "Prompt: #{prompt.truncate(500)}")
@@ -1906,6 +1909,7 @@ module Activities
           idle_timeout: heartbeat.idle_timeout_for(effective_idle_timeout),
           env: command_env,
           preparation: command_preparation,
+          **command_stdin_options(command_context, prompt, agent_run: agent_run),
           heartbeat_path: heartbeat.available? ? heartbeat.heartbeat_path : nil,
           abort_patterns: aggregated_abort_patterns
         )
@@ -1981,7 +1985,9 @@ module Activities
       end
 
       # Other execution error
-      raise RunnerExecutionError, "Agent exited with code #{result[:exit_code]}#{exit_annotation(result)}: #{output.truncate(500)}"
+      raise RunnerExecutionError.new(
+        "Agent exited with code #{result[:exit_code]}#{exit_annotation(result)}: #{output.truncate(500)}",
+        diagnostics: result[:diagnostics] || {})
     rescue Containers::Provision::TimeoutError => e
       # execution_started_at is nil if the timeout fires before execution
       # begins (e.g. during start!/callbacks); recent_timeout_output
@@ -2057,10 +2063,13 @@ module Activities
       # this runner as "unavailable") and so the loop re-provisions a fresh
       # container for the next runner.
       if container_not_running_error?(e.message)
-        raise RunnerInfraExecutionError, "Container died during execution: #{e.message}"
+        raise RunnerInfraExecutionError.new(
+          "Container died during execution: #{e.message}",
+          diagnostics: e.diagnostics
+        )
       end
 
-      raise RunnerExecutionError, "Docker exec error: #{e.message}"
+      raise RunnerExecutionError.new("Docker exec error: #{e.message}", diagnostics: e.diagnostics)
     end
 
     # @spec RUNNER-FALLBACK-014, CONTAINER-RUNTIME-050
@@ -2082,14 +2091,14 @@ module Activities
       harness_provider = preflight_provider_instance(command_context)
       harness_preflight_passed = false
       if harness_provider && !subscription_auth
-        run_harness_preflight!(
+        harness_preflight = run_harness_preflight!(
           agent_run: agent_run,
           harness_provider: harness_provider,
           runner: runner,
           execution_env: execution_env,
           provider_runtime: provider_runtime
         )
-        harness_preflight_passed = true
+        harness_preflight_passed = harness_preflight == :performed
       end
 
       prompt = runner_preflight_prompt_for(runner)
@@ -2108,7 +2117,7 @@ module Activities
           prompt: prompt
         )
       rescue Containers::Provision::TimeoutError => e
-        environment_available = smoke_attempt < 2 && smoke_retry_environment_available?(
+        environment_available = smoke_attempt < 2 && e.diagnostics[:container_stop_requested] != true && smoke_retry_environment_available?(
           agent_run,
           execution_environment,
           container_id: smoke_environment_id
@@ -2130,7 +2139,7 @@ module Activities
         )
         reason += " after harness preflight passed" if harness_preflight_passed
         reason += ". This points to the runner CLI path (container egress, proxy, auth wiring, or upstream API responsiveness). Original error: #{e.message}"
-        diagnostics = preflight_environment_diagnostics(agent_run, execution_environment).merge(e.diagnostics).merge(
+        diagnostics = e.diagnostics.merge(preflight_environment_diagnostics(agent_run, execution_environment)).merge(
           stage: "smoke_preflight", smoke_attempts: smoke_attempt, harness_preflight_passed: harness_preflight_passed)
         agent_run.log!("system", "agent_execution.preflight_diagnostics", metadata: diagnostics.merge(runner: runner))
         raise_preflight_timeout!(agent_run: agent_run, runner: runner, reason: reason, diagnostics: diagnostics)
@@ -2243,6 +2252,7 @@ module Activities
           idle_timeout: preflight_timeout,
           env: env,
           preparation: preparation,
+          **command_stdin_options(command_context, prompt, agent_run: agent_run),
           abort_patterns: aggregated_abort_patterns
         )
         return result if result.success? || attempt >= 2 || !runner_storage_failure?(runner, smoke_output(result, prompt))
@@ -2305,18 +2315,19 @@ module Activities
     def run_harness_preflight!(agent_run:, harness_provider:, runner:, execution_env:, provider_runtime:)
       result = harness_provider.preflight_check(**harness_preflight_options(harness_provider, execution_env, provider_runtime))
 
-      return if result[:healthy]
-
       diagnostics = safe_preflight_diagnostics(result)
       agent_run.log!("system", "agent_execution.preflight_diagnostics",
         metadata: diagnostics.merge(runner: runner, stage: "harness_preflight"))
+      return result[:preflight]&.to_sym == :skipped ? :skipped : :performed if result[:healthy]
 
-      if result[:error_category]&.to_sym == :rate_limited
-        reset_at = result[:reset_at] || SUBSCRIPTION_USAGE_LIMIT_BACKOFF.from_now
+      if result[:error_category]&.to_sym == :rate_limited || diagnostics[:code] == "rate_limited"
+        subscription_limit = result[:error_category]&.to_sym == :rate_limited || diagnostics[:limit_type] == "subscription"
+        reset_at = result[:reset_at] || diagnostics[:retry_after_seconds]&.seconds&.from_now || SUBSCRIPTION_USAGE_LIMIT_BACKOFF.from_now
+        reason = subscription_limit ? "Subscription usage limit reached for #{runner}" : "Rate limited by #{runner}"
         raise ProviderRateLimitError.new(
-          "Subscription usage limit reached for #{runner}",
+          reason,
           reset_at: reset_at,
-          limit_kind: :subscription_usage,
+          limit_kind: (:subscription_usage if subscription_limit),
           diagnostics: diagnostics
         )
       end
@@ -2333,7 +2344,14 @@ module Activities
     def safe_preflight_diagnostics(result)
       raw = result[:diagnostics].is_a?(Hash) ? result[:diagnostics].symbolize_keys : {}
       safe = {}
-      categories = %w[authentication auth_expired configuration installation transient permanent timeout unavailable rate_limited unknown]
+      preflight = result[:preflight].to_s
+      safe[:preflight] = preflight if %w[performed skipped].include?(preflight)
+      status = raw[:status].to_s
+      safe[:provider_status] = status if %w[succeeded failed skipped].include?(status)
+      operation = raw[:operation].to_s
+      safe[:provider_operation] = operation if %w[chat cli_smoke].include?(operation)
+      categories = %w[authentication authorization auth_expired billing cancelled configuration context_length
+        invalid_request invalid_response transient permanent timeout unavailable rate_limited unknown unsupported]
       category = result[:error_category].to_s
       safe[:error_category] = category if categories.include?(category)
       status = raw[:http_status]
@@ -2341,12 +2359,17 @@ module Activities
       safe[:retryable] = raw[:retryable] if [ true, false ].include?(raw[:retryable])
       delay = raw[:retry_after_seconds]
       safe[:retry_after_seconds] = delay if delay.is_a?(Numeric) && delay.finite? && delay.between?(0, 86_400)
-      codes = %w[authentication_error unauthorized forbidden invalid_request model_not_found timeout connection_error rate_limited server_error unavailable]
+      limit_type = raw[:limit_type].to_s
+      safe[:limit_type] = limit_type if %w[subscription metered_credits].include?(limit_type)
+      codes = %w[authentication_error unauthorized forbidden invalid_request model_not_found timeout connection_error
+        rate_limited server_error unavailable billing_unavailable cancelled connection_failed empty_response
+        invalid_configuration invalid_credential invalid_tool_arguments overloaded permission_denied refusal
+        context_length_exceeded service_unavailable unclassified_provider_error unsupported_capability unsupported_runtime provider_check_succeeded]
       code = raw[:code].to_s
       safe[:code] = code if codes.include?(code)
       safe[:code] = raw[:code] if raw[:code].is_a?(Integer) && raw[:code].between?(0, 999_999)
       stage = raw[:stage].to_s
-      safe[:provider_stage] = stage if %w[preflight auth transport request response cli smoke].include?(stage)
+      safe[:provider_stage] = stage if %w[preflight auth transport request response cli smoke provider_request request_validation provider_selection cli_execution].include?(stage)
       safe[:diagnostics_status] = safe.empty? ? "unavailable" : "available"
       safe
     end
@@ -3341,13 +3364,13 @@ module Activities
         harness_runtime_command(runner_entry, prompt, agent_run: agent_run)
       elsif runner_entry&.requires_direct_outbound?
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
-        runner_entry.direct_outbound_exec_command(command_prefix: plan.command[0..-2], prompt: prompt)
+        runner_entry.direct_outbound_exec_command(command_prefix: plan.command[0..-2], prompt: plan.command.last)
       elsif runner_entry&.api_key?
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
-        api_key_auth_command(runner_entry, plan.command[0..-2], prompt)
+        api_key_auth_command(runner_entry, plan.command[0..-2], plan.command.last)
       elsif RunnerSupport.subscription_auth_unset_vars_for(command_context.runner).any?
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
-        subscription_auth_command(command_context.runner, plan.command[0..-2], prompt)
+        subscription_auth_command(command_context.runner, plan.command[0..-2], plan.command.last)
       else
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
         plan.command[0..-2] + [ plan.command.last ]
@@ -3423,7 +3446,8 @@ module Activities
       Runners::HarnessExecutionPlan::Result.new(
         command: command,
         env: plan.env,
-        preparation: plan.preparation
+        preparation: plan.preparation,
+        stdin_data: plan.stdin_data
       )
     rescue ArgumentError
       plan
@@ -3439,7 +3463,8 @@ module Activities
       Runners::HarnessExecutionPlan::Result.new(
         command: command,
         env: plan.env,
-        preparation: plan.preparation
+        preparation: plan.preparation,
+        stdin_data: plan.stdin_data
       )
     end
 
@@ -3477,6 +3502,20 @@ module Activities
         user: command_context.user,
         agent_run: agent_run
       ).preparation
+    end
+
+    # @spec AGENT-HARNESS-006
+    def command_stdin_options(command_context, prompt, agent_run: nil)
+      runner_entry = runner_entry_for(command_context.runner_candidate, command_context.user)
+      return {} unless runner_entry || harness_execution_plan_supported?(command_context.runner)
+
+      plan = if runner_entry&.agent_harness_runtime?
+        direct_outbound_execution_plan(runner_entry, prompt, agent_run: agent_run)
+      else
+        harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry,
+          user: command_context.user, agent_run: agent_run)
+      end
+      plan.stdin_data.nil? ? {} : { stdin_data: plan.stdin_data }
     end
 
     def harness_execution_plan_supported?(runner_key)

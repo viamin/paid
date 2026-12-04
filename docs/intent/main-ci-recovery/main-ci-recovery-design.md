@@ -94,6 +94,12 @@ operator assertion must describe the actual running revision and its full-green
 acceptance evidence; it does not verify or deploy an executor automatically.
 Existing projects remain disabled and need no configuration migration.
 
+A configured `PAID_EXECUTOR_REVISION` also suppresses merge-triggered automatic
+development updates before fetching changed files or spawning the updater. A
+known-good recovery checkout must not follow unverified main after a merge.
+Deliberate operator adoption and recovery remain explicit operations; operators
+must validate the new source and update the revision assertion together.
+
 Required paths must execute complete verification for main pushes and recovery
 PRs. A workflow that also supports selected ordinary PRs remains eligible only
 with the forced-full recovery route and verified full-scope receipts described
