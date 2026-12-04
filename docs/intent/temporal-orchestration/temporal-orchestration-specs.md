@@ -422,3 +422,13 @@
   cancellation, forced exit, queue changes or increased concurrency.
   *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`.
   *Code:* `bin/dev-roll-workers`, `bin/lib/rolling_worker_handoff.py`.
+
+- [x] **TEMPORAL-ORCHESTRATION-029** — Default slot-pool storage SHALL share
+  one identity across worker generations in the same workspace and container
+  boot, and use a different directory after a host or container restart.
+  Individual worker PIDs SHALL NOT partition that budget. Unknown boot identity
+  SHALL fail closed; explicit shared-directory overrides SHALL remain unchanged.
+  Existing pool replacement and capacity checks SHALL remain authoritative.
+  *Tests:* `spec/lib/paid/worker_admission_pool_directory_spec.rb`,
+  `spec/lib/paid/worker_admission/slot_pool_spec.rb`.
+  *Code:* `Paid::WorkerAdmission.slot_pool_directory`, `bin/temporal_worker`.
