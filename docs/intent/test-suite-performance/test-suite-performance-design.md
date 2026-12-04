@@ -69,7 +69,10 @@ The shard matrix and dropped-shard recovery retry JavaScript dependency setup
 at most five times, bounding each attempt to twenty minutes with increasing
 delays. Each attempt runs in an isolated process group so timeout termination
 also stops its package-manager descendants and reaps its owned session leader
-before the next retry. Its watchdog runs in a separate owned session containing
+before the next retry. Before launching setup or its watchdog, the wrapper
+creates the configured temporary directory and requires both initial supervision
+files to allocate successfully. Failed initial metadata allocation starts no
+setup or watchdog process. Its watchdog runs in a separate owned session containing
 both the timer and grace delay, acknowledges that session before cleanup can
 target its process group, and retains its exact child PID from fork through
 that acknowledgement so cancellation can terminate and reap startup ownership
