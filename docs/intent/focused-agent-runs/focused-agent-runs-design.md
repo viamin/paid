@@ -227,3 +227,28 @@ cap. Both scanner and execution admission consult the same deadline.
 Expiry restores enforcement against retained usage; per-run execution limits,
 draft review limits, review retry limits and operational failure breakers
 remain authoritative throughout.
+
+## No-change review reconciliation
+
+Comparison evidence first includes complete patches when they fit the existing
+aggregate budget. Otherwise every file retains metadata and a marked minimum
+excerpt; remaining bytes go first to files named by captured review findings.
+Unused budget is available to the remaining files rather than imposing a fixed
+4 KB prefix on every patch. Omitted code cannot authorize a resolution.
+
+Prompt preparation records captured thread versions. No-change completion marks
+that scope pending before publishing its terminal status. Assessment persists a
+bounded outcome, reason, observed head and exact thread versions on the run;
+provider messages and response bodies are excluded. Pending, inconclusive,
+invalid and unavailable assessments leave review threads open.
+
+The scanner defers identical thread-only coding feedback after such a no-change
+run while the head and captured thread versions are unchanged. This is technical
+reconciliation work, visible in run logs and metadata, with release by an
+explicit normal retry, a new head, or changed feedback. It consumes no additional
+coding rounds and does not create a human-only hold or merge authorization.
+Independent CI, conflict, conversation, review-request and top-level review-body
+work remains eligible. A review body without associated inline comments is not
+part of the captured thread scope, even when older unresolved bot threads remain.
+Resolution still checks current head and thread versions before GitHub writes.
+Activity and scanner behavior changes without changing workflow command order.

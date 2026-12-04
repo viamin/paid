@@ -3137,6 +3137,110 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "when no-change feedback is awaiting reconciliation" do
+      let!(:review_pr) do
+        create(:issue, :pull_request, project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ], pr_review_phase: "draft", draft_review_count: 0)
+      end
+      let(:review_thread) do
+        { id: "thread_1", is_resolved: false,
+          comments: [ { body: "Fix this", path: "app/model.rb", line: 10, author: "copilot" } ] }
+      end
+      let!(:no_change_run) do
+        create(:agent_run, project: project, issue: review_pr, source_pull_request_number: 42,
+          status: "no_output", error_message: "no_changes", goal: "create_pr", focus: "review_feedback",
+          completed_at: 10.minutes.ago)
+      end
+
+      before do
+        enable_copilot_review!
+        stub_github_for_pr(draft: true, review_threads: [ review_thread ],
+          reviews: [ { id: 1, user_login: "copilot", state: "COMMENTED", body: "I found issues.", submitted_at: 1.hour.ago } ])
+        allow(github_client).to receive(:pull_request_review_comments)
+          .with(project.full_name, 42)
+          .and_return([ { pull_request_review_id: 1 } ])
+        ReviewThreads::FollowupAssessment.record!(no_change_run, status: "inconclusive", reason: "no_supported_resolution",
+          head_sha: "abc123", thread_versions: ReviewThreads::FollowupAssessment.versions_for([ review_thread ], project: project))
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "does not dispatch repeated coding or spend draft rounds on unchanged feedback" do
+        2.times do
+          result = activity.execute(project_id: project.id)
+          expect(automation_scan_results(result)).to be_empty
+          expect(decision_types(result)).not_to include("queue_create_pr_run")
+        end
+        expect(review_pr.reload.draft_review_count).to eq(0)
+        expect(no_change_run.reload.status).to eq("no_output")
+        expect(github_client).not_to have_received(:add_labels_to_issue)
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "admits genuinely changed trusted feedback" do
+        review_thread[:comments].first[:body] = "Different required repair"
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to include(hash_including(pr_number: 42))
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "keeps a new body-only bot finding actionable beside unchanged threads" do
+        allow(github_client).to receive(:pull_request_reviews)
+          .with(project.full_name, 42)
+          .and_return([ { id: 2, user_login: "copilot", state: "COMMENTED", body: "Fix the authorization check.", submitted_at: Time.current } ])
+        allow(github_client).to receive(:pull_request_review_comments)
+          .with(project.full_name, 42)
+          .and_return([])
+
+        result = activity.execute(project_id: project.id)
+
+        trigger_types = automation_scan_results(result).flat_map { |scan| scan[:triggers].map { |trigger| trigger[:type] } }
+        expect(trigger_types).to include("review_bot_comments", "review_bot_threads")
+        expect(decision_types(result)).to include("queue_create_pr_run")
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "admits a new head without clearing old assessment history" do
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY).merge("head_sha" => "older")
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY => state })
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to include(hash_including(pr_number: 42))
+        expect(no_change_run.reload.external_metadata.dig(ReviewThreads::FollowupAssessment::KEY, "head_sha")).to eq("older")
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "keeps independent CI failures actionable" do
+        allow(github_client).to receive(:check_runs_for_ref).and_return([ { name: "ci", conclusion: "failure" } ])
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to include(hash_including(focus: "ci_fix"))
+        expect(review_pr.reload.pr_review_phase).to eq("draft")
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "keeps a paid-agent review retry while suppressing unchanged review-bot coding feedback" do
+        project.update!(review_settings: {
+          "enabled" => true,
+          "methods" => {
+            "copilot" => { "enabled" => true },
+            "paid_agent" => { "enabled" => true, "termination" => { "max_review_rounds" => 3 } }
+          }
+        })
+        create(:agent_run, :failed, project: project, issue: review_pr, source_pull_request_number: 42,
+          goal: "review", completed_at: 1.minute.ago)
+
+        result = activity.execute(project_id: project.id)
+
+        trigger_types = automation_scan_results(result).flat_map { |scan| scan[:triggers].map { |trigger| trigger[:type] } }
+        expect(trigger_types).to eq([ "review_goal_retry" ])
+        expect(decision_types(result)).to include("record_review_goal_retry", "queue_review_run")
+        expect(decision_types(result)).not_to include("queue_create_pr_run", "record_pr_followup")
+      end
+    end
+
     context "when review bot review had comments but all threads are resolved" do
       before do
         create(:issue, :pull_request,
@@ -3676,7 +3780,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         expect(automation_scan_results(result).size).to eq(1)
         trigger_types = automation_scan_results(result).first[:triggers].map { |t| t[:type] }
-        expect(trigger_types).to include("review_bot_comments", "review_bot_review_pending")
+        expect(trigger_types).to include("review_bot_threads", "review_bot_review_pending")
+        expect(trigger_types).not_to include("review_bot_comments")
       end
     end
 
@@ -3723,7 +3828,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         expect(automation_scan_results(result).size).to eq(1)
         trigger_types = automation_scan_results(result).first[:triggers].map { |t| t[:type] }
-        expect(trigger_types).to include("review_bot_comments", "review_bot_review_pending")
+        expect(trigger_types).to include("review_bot_threads", "review_bot_review_pending")
+        expect(trigger_types).not_to include("review_bot_comments")
       end
     end
 

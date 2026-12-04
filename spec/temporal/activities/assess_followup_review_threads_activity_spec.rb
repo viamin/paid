@@ -24,6 +24,52 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
     allow(Llm::Request).to receive(:call).and_return(response)
   end
 
+  # @spec FOCUSED-RUN-013
+  it "retains the repair after a 4 KB prefix when complete evidence fits" do
+    repair = "+check_cancellation!(cancellation)"
+    allow(github_client).to receive(:detailed_compare_files).and_return([
+      { filename: "executor.rb", patch: ("+earlier changes\n" * 400) + repair }
+    ])
+
+    described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+    expect(Llm::Request).to have_received(:call) do |prompt:, **|
+      expect(prompt).to include(repair)
+      expect(prompt.bytesize).to be <= described_class::MAX_PROMPT_BYTES
+    end
+  end
+
+  # @spec FOCUSED-RUN-013
+  it "prioritizes the reviewed path when complete patches exceed the budget" do
+    repair = "+late_repair"
+    files = 8.times.map { |i| { filename: "noise_#{i}.rb", patch: "+noise\n" * 5_000 } }
+    files << { filename: "reviewed.rb", patch: ("+earlier\n" * 1_000) + repair }
+    allow(github_client).to receive_messages(detailed_compare_files: files,
+      review_threads: [ thread.merge(comments: [ trusted_comment.merge(path: "reviewed.rb") ]) ])
+
+    described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+    expect(Llm::Request).to have_received(:call) do |prompt:, **|
+      evidence = JSON.parse(prompt.split("Current-head PR diff evidence:\n", 2).last)
+      expect(evidence.fetch("items").size).to eq(9)
+      expect(JSON.generate(evidence).bytesize).to be <= described_class::DIFF_EVIDENCE_BYTES
+      expect(prompt).to include(repair)
+    end
+  end
+
+  # @spec FOCUSED-RUN-014
+  it "records inconclusive verification without authorizing or resolving a thread" do
+    allow(response).to receive(:output).and_return(
+      { authorized: true, head_sha: "current-head", resolutions: [] }.to_json)
+
+    result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+    expect(result[:authorized]).to be(false)
+    expect(agent_run.reload.external_metadata.fetch("review_thread_assessment")).to include(
+      "status" => "inconclusive", "reason" => "no_supported_resolution", "head_sha" => "current-head",
+      "thread_versions" => ReviewThreads::FollowupAssessment.versions_for([ thread ], project: project))
+  end
+
   # @spec FOCUSED-RUN-011
   it "authorizes only captured threads with current-head rationale" do
     result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
@@ -239,6 +285,7 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
     allow(Llm::Request).to receive(:call).and_raise(AgentHarness::TimeoutError, "timed out")
 
     expect(described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])).to include(authorized: false)
+    expect(agent_run.reload.external_metadata.dig("review_thread_assessment", "reason")).to eq("verification_timeout")
   end
 
   it "fails closed when the response is valid JSON but not an object" do
