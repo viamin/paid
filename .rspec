@@ -2,3 +2,5 @@
 --format progress
 --color
 --profile 5
+spec/services/github_client_spec.rb
+--example "#workflow_runs_for_sha"
