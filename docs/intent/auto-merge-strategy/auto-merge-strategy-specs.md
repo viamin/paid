@@ -226,7 +226,11 @@
   tenant authorization, cost admission, or concurrent duplicate request SHALL
   fail closed. The normal conflict-repair scope gate SHALL consume only a
   complete current-head decision record and preserve original evidence when no
-  reassessment exists.
+  reassessment exists. A terminal timeout SHALL qualify only when the latest
+  coding and push phases completed in order and a subsequent failed completion
+  retains scope evidence bound to the same pre-run, base and result SHAs. Missing,
+  superseded, failed or reordered phases and mismatched evidence SHALL refuse
+  before provider or harness work. Reassessment SHALL preserve the timeout.
   *Code:* `app/services/conflict_repairs/reassess_scope.rb`,
   `app/models/conflict_repair_scope_evidence.rb`,
   `app/services/pull_requests/conflict_repair_scope_gate.rb`.
@@ -335,6 +339,42 @@
   `app/services/automation/signals/pull_request_collector.rb`.
   *Test:* `spec/jobs/auto_release_evaluation_job_spec.rb`,
   `spec/services/automation/signals/pull_request_collector_spec.rb`.
+
+- [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
+  artifact-only scope reassessment per failed automatic conflict-repair producer,
+  or timed-out producer satisfying AUTO-MERGE-011, when the current exact range
+  has unavailable evidence. Admission SHALL reserve
+  one existing follow-up allowance and atomically persist its job identity and
+  range. Current actor authorization, conflict-repair and continuation policy,
+  trusted unpaused work, cost and PR token limits SHALL remain enforced at
+  admission and execution, with authorization checked again before evidence
+  publication. Reassessment SHALL use the existing harness scope assessor,
+  fence both provider revisions, and have a 45-second ceiling and no assessment retry.
+  A queued request whose delivery failed before class instantiation with
+  `ActiveJob::UnknownJobClassError` MAY be redelivered once through the existing
+  job framework. Recovery SHALL retain its failed job record, consumed allowance and
+  failed delivery range, recheck current authority and budgets, and bind the
+  unchanged producer head to the current base. Replacement delivery identity SHALL
+  prevent replay of the failed job from executing the reserved assessment.
+  Started assessments and other
+  delivery failures SHALL NOT be retried through this exception.
+  Before initial reservation or replacement delivery, admission SHALL verify
+  fresh compatible GoodJob consumer advertisements and an available scheduler
+  for the recovery queue. Missing, mixed-version, stale or partial capability
+  evidence SHALL enqueue no job and consume no new allowance. Advertisements
+  SHALL originate from the consumer process and prove loaded timeout-artifact
+  and replacement-range support; another process SHALL NOT stamp that identity.
+  Repeated scans, crashes and unavailable outcomes SHALL NOT replenish the
+  allowance. Approved or rejected current evidence SHALL NOT be reassessed
+  automatically. Recovery SHALL preserve the producer and original assessment;
+  only complete current approved evidence may release the scope gate, without
+  granting review, CI or merge credit.
+  *Code:* `app/services/conflict_repairs/automatic_scope_recovery.rb`,
+  `app/jobs/reassess_automatic_conflict_scope_job.rb`,
+  `app/services/conflict_repairs/scope_recovery_consumers.rb`,
+  `config/initializers/scope_recovery_consumer.rb`.
+  *Tests:* `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
+  `spec/models/good_job/process_scope_consumer_spec.rb`.
 
 - [x] **AUTO-MERGE-016** — When the repository administrator has explicitly
   disabled a known optional screenshot workflow in `viamin/paid`, Paid MAY exclude
