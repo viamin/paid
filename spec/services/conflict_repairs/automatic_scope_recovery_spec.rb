@@ -316,6 +316,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
     context "with an admitted post-push timeout artifact" do
       before do
+        run.reload
         origin = 5.minutes.ago
         run.update!(status: "timeout", completed_at: origin + 120,
           external_metadata: run.external_metadata.deep_merge("conflict_repair_scope_assessment" => { "base_sha" => "pre-sha" }))
