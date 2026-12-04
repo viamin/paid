@@ -1163,6 +1163,17 @@ RSpec.describe ExecutionRunners::LocalDockerRunner do
         .and_return(provision_service)
     end
 
+    # @spec AGENT-HARNESS-006
+    it "forwards explicit stdin through the Docker runner" do
+      allow(provision_service).to receive(:execute).and_return(
+        Containers::Provision::Result.success(stdout: "ok", stderr: "", exit_code: 0))
+
+      runner.start(handle: handle, command: %w[codex exec -], stdin_data: "exact input")
+
+      expect(provision_service).to have_received(:execute).with(%w[codex exec -],
+        hash_including(stdin_data: "exact input", env: { "FOO" => "bar" }))
+    end
+
     it "delegates to Containers::Provision#execute and returns a successful ExecutionResult" do
       allow(provision_service).to receive(:execute).with(
         "echo ok", timeout: 60, startup_timeout: 30, idle_timeout: 30, env: { "FOO" => "bar" },
@@ -1213,6 +1224,18 @@ RSpec.describe ExecutionRunners::LocalDockerRunner do
       expect { runner.start(handle: handle, command: "echo ok", timeout: 60, startup_timeout: 30,
         idle_timeout: 30, abort_patterns: nil, preparation: nil, heartbeat_path: nil) }
         .to raise_error(ExecutionRunners::OutputAbortError) { |e| expect(e.matched_output).to eq("quota exceeded") }
+    end
+
+    it "preserves diagnostics when translating an execution error" do
+      allow(provision_service).to receive(:execute).and_raise(
+        Containers::Provision::ExecutionError.new("exec failed", diagnostics: { argv_bytes: 150_440 })
+      )
+
+      expect { runner.start(handle: handle, command: "echo ok", timeout: 60, startup_timeout: 30,
+        idle_timeout: 30, abort_patterns: nil, preparation: nil, heartbeat_path: nil) }
+        .to raise_error(ExecutionRunners::ExecutionError) { |error|
+          expect(error.diagnostics).to eq(argv_bytes: 150_440)
+        }
     end
 
     it "raises ProvisionError when the agent run record is missing" do
