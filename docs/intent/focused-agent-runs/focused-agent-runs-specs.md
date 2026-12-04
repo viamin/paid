@@ -219,7 +219,8 @@
   thread-only feedback at that head SHALL NOT admit another automatic coding
   run while reconciliation remains pending, inconclusive or unavailable, or
   an authorized resolution has not completed. Changed heads, changed feedback
-  and independent work SHALL retain normal admission. Explicit normal retries
+  and independent work, including a top-level review body without associated
+  inline comments, SHALL retain normal admission. Explicit normal retries
   SHALL remain available without changing round, spend or allowance history.
   No assessment failure SHALL resolve a thread or waive a review gate.
   *Code:* `ReviewThreads::FollowupAssessment`, `PreparePrPromptActivity`,

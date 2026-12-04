@@ -708,7 +708,7 @@ module Activities
 
       triggers = Array(result[:triggers])
       thread_types = %w[review_threads review_bot_threads]
-      paired_types = thread_types + %w[review_bot_comments review_bot_review_pending]
+      paired_types = thread_types + %w[review_bot_review_pending]
       retry_type = "review_goal_retry"
       return result unless triggers.any? { |trigger| thread_types.include?(trigger[:type]) }
       return result if triggers.any? do |trigger|
@@ -2935,12 +2935,7 @@ module Activities
             { type: "review_bot_comments", details: "Latest review bot review generated comments (body-only)" }
           ]
           if bot_thread_triggers.any?
-            # Thread-based bots (e.g. Copilot) with at least one unresolved
-            # bot thread: emit review_bot_comments + the thread triggers.
-            triggers = [ { type: "review_bot_review_pending", details: "Latest review bot review was not clean" } ]
-            triggers << { type: "review_bot_comments", details: "Latest review bot review generated comments" }
-            triggers.concat(bot_thread_triggers)
-            triggers
+            threaded_review_bot_triggers(project, client, issue, latest, bot_thread_triggers)
           elsif body_only_review_bot?(latest&.dig(:user_login))
             state = pull_request_collector(project, client:)
               .review_inline_comment_state(issue:, review: latest)
@@ -3372,6 +3367,25 @@ module Activities
       return [] if review_bot_threads.empty?
 
       [ { type: "review_bot_threads", details: "#{review_bot_threads.size} unresolved review bot thread(s)" } ]
+    end
+
+    # @spec FOCUSED-RUN-014
+    def threaded_review_bot_triggers(project, client, issue, latest, thread_triggers)
+      pending = { type: "review_bot_review_pending", details: "Latest review bot review was not clean" }
+      inline_state = if client && issue
+        pull_request_collector(project, client:).review_inline_comment_state(issue:, review: latest)
+      else
+        :unavailable
+      end
+      if inline_state == :unavailable
+        pending[:data_incomplete] = true
+      elsif inline_state == :absent
+        # This body was not part of the inline-thread scope captured by a
+        # no-change assessment, so it remains independently actionable.
+        return [ pending, { type: "review_bot_comments", details: "Latest review bot review generated comments (body-only)" }, *thread_triggers ]
+      end
+
+      [ pending, *thread_triggers ]
     end
 
     def check_conversation_comments(client, project, issue, last_run) # @spec FOCUSED-RUN-010

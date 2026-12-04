@@ -247,6 +247,8 @@ run while the head and captured thread versions are unchanged. This is technical
 reconciliation work, visible in run logs and metadata, with release by an
 explicit normal retry, a new head, or changed feedback. It consumes no additional
 coding rounds and does not create a human-only hold or merge authorization.
-Independent CI, conflict, conversation and review-request work remains eligible.
+Independent CI, conflict, conversation, review-request and top-level review-body
+work remains eligible. A review body without associated inline comments is not
+part of the captured thread scope, even when older unresolved bot threads remain.
 Resolution still checks current head and thread versions before GitHub writes.
 Activity and scanner behavior changes without changing workflow command order.

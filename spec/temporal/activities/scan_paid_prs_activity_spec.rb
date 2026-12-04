@@ -3156,6 +3156,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         enable_copilot_review!
         stub_github_for_pr(draft: true, review_threads: [ review_thread ],
           reviews: [ { id: 1, user_login: "copilot", state: "COMMENTED", body: "I found issues.", submitted_at: 1.hour.ago } ])
+        allow(github_client).to receive(:pull_request_review_comments)
+          .with(project.full_name, 42)
+          .and_return([ { pull_request_review_id: 1 } ])
         ReviewThreads::FollowupAssessment.record!(no_change_run, status: "inconclusive", reason: "no_supported_resolution",
           head_sha: "abc123", thread_versions: ReviewThreads::FollowupAssessment.versions_for([ review_thread ], project: project))
       end
@@ -3179,6 +3182,22 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to include(hash_including(pr_number: 42))
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "keeps a new body-only bot finding actionable beside unchanged threads" do
+        allow(github_client).to receive(:pull_request_reviews)
+          .with(project.full_name, 42)
+          .and_return([ { id: 2, user_login: "copilot", state: "COMMENTED", body: "Fix the authorization check.", submitted_at: Time.current } ])
+        allow(github_client).to receive(:pull_request_review_comments)
+          .with(project.full_name, 42)
+          .and_return([])
+
+        result = activity.execute(project_id: project.id)
+
+        trigger_types = automation_scan_results(result).flat_map { |scan| scan[:triggers].map { |trigger| trigger[:type] } }
+        expect(trigger_types).to include("review_bot_comments", "review_bot_threads")
+        expect(decision_types(result)).to include("queue_create_pr_run")
       end
 
       # @spec FOCUSED-RUN-014
