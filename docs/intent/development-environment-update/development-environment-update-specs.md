@@ -163,12 +163,18 @@
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-014** — Before starting either role in a
   worker snapshot, Paid SHALL link the existing nonempty primary development
-  fallback signing file into the ignored snapshot configuration. Explicit
-  environment or encrypted-credential signing configuration SHALL remain
-  supported without generating a fallback. Empty/unavailable fallback files,
-  conflicting snapshot files and external temporary-directory links SHALL defer
-  before launch. Recovery SHALL NOT rewrite signing configuration in a started
-  generation. Secret values SHALL NOT enter Git, launch arguments or diagnostics.
+  fallback signing file into the ignored snapshot configuration. The replacement
+  worker SHALL resolve the same signing key as the primary application: the
+  worker environment SHALL mirror the running primary supervisor's signing
+  variables, no dotenv file SHALL contribute a key, and a differing resolved key
+  digest SHALL defer. Explicit environment or encrypted-credential signing
+  configuration SHALL remain supported without generating a fallback.
+  Empty/unavailable fallback files, conflicting snapshot files and external
+  temporary-directory links SHALL defer before launch, and the shared link
+  SHALL be re-verified immediately before the launch so a worker boot cannot
+  regenerate the primary's key. Recovery SHALL NOT rewrite signing configuration
+  in a started generation. Secret values SHALL NOT enter Git, launch arguments
+  or diagnostics.
   *Code:* `bin/lib/dev_worker_generations.py`.
   *Test:* `spec/support/dev_worker_generations_cases.py`.
 

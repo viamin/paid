@@ -148,7 +148,9 @@ on_signal() {
 
   trap - EXIT TERM INT
   cleanup_active_attempt
-  kill -s "$signal" "$$"
+  # Bash turns a signal sent from its own trap into a normal 128+signal exit.
+  # Replace it with a fresh shell so callers observe the original signal.
+  exec bash -c 'kill -s "$1" "$$"' -- "$signal"
 }
 
 trap 'on_exit' EXIT

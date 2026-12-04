@@ -36,7 +36,10 @@ trap worker_admission_cleanup EXIT
 MODE="${1:---lightweight}"
 SNAPSHOT_REVISION=""
 if [ "$MODE" = --snapshot-revision ]; then
-  [ "$#" -eq 2 ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]] || { echo "Usage: bin/dev-update --snapshot-revision COMMIT_SHA" >&2; exit 1; }
+  if [ "$#" -ne 2 ] || ! [[ "$2" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Usage: bin/dev-update --snapshot-revision COMMIT_SHA" >&2
+    exit 1
+  fi
   SNAPSHOT_REVISION="$2"
   MODE=--snapshot
 fi
