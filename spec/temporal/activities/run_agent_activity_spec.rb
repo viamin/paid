@@ -508,6 +508,63 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   # @spec RUNNER-FALLBACK-018
+  describe "normalized harness rate limits", :normalized_preflight_limits do
+    let(:harness_provider) { AgentHarness::Providers::Opencode.new }
+    let(:limit_type) { :subscription }
+    let(:preflight_diagnostics) do
+      { category: :transient, code: :rate_limited, status: :failed,
+        retry_after_seconds: 120, limit_type: limit_type }
+    end
+
+    before do
+      allow(harness_provider).to receive(:preflight_check).and_return(
+        healthy: false, preflight: :performed, error_category: :transient,
+        diagnostics: preflight_diagnostics)
+    end
+
+    # @spec RUNNER-FALLBACK-013
+    it "retains subscription cooldowns from normalized public diagnostic codes" do
+      expect {
+        activity.send(:run_harness_preflight!, agent_run: agent_run, harness_provider: harness_provider,
+          runner: "opencode", execution_env: {}, provider_runtime: nil)
+      }.to raise_error(described_class::ProviderRateLimitError) { |error|
+        expect(error.limit_kind).to eq(:subscription_usage)
+        expect(error.reset_at).to be_within(5.seconds).of(120.seconds.from_now)
+        expect(error.diagnostics).to include(code: "rate_limited", limit_type: "subscription")
+      }
+    end
+
+    context "with unrecognized limit metadata" do
+      let(:limit_type) { "untrusted-limit-payload" }
+
+      # @spec RUNNER-FALLBACK-013 RUNNER-FALLBACK-018
+      it "omits arbitrary metadata without asserting a subscription usage limit" do
+        expect {
+          activity.send(:run_harness_preflight!, agent_run: agent_run, harness_provider: harness_provider,
+            runner: "opencode", execution_env: {}, provider_runtime: nil)
+        }.to raise_error(described_class::ProviderRateLimitError) { |error|
+          expect(error.limit_kind).to be_nil
+          expect(error.diagnostics.to_s).not_to include("untrusted-limit-payload")
+        }
+      end
+    end
+
+    context "without subscription evidence" do
+      let(:limit_type) { nil }
+
+      # @spec RUNNER-FALLBACK-013
+      it "retains a generic cooldown without asserting a subscription usage limit" do
+        expect {
+          activity.send(:run_harness_preflight!, agent_run: agent_run, harness_provider: harness_provider,
+            runner: "opencode", execution_env: {}, provider_runtime: nil)
+        }.to raise_error(described_class::ProviderRateLimitError) { |error|
+          expect(error.limit_kind).to be_nil
+          expect(error.reset_at).to be_within(5.seconds).of(120.seconds.from_now)
+        }
+      end
+    end
+  end
+
   it "retains the GLM preflight stage without inventing a successful provider check" do
     diagnostics = activity.send(:safe_preflight_diagnostics,
       healthy: true, preflight: :skipped, diagnostics: {
@@ -2860,6 +2917,25 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#execute", :container_execution do
+    # @spec CONTAINER-RUNTIME-077
+    it "records launch sizes when Docker rejects runner startup" do
+      diagnostics = { argv_count: 3, argv_bytes: 150_440, max_argument_bytes: 150_000,
+                      exec_env_count: 2, exec_env_bytes: 80, max_exec_env_entry_bytes: 50 }
+      allow(git_ops).to receive(:head_sha).and_return("pre_agent_sha_abc123")
+      allow(container_service).to receive(:execute).and_raise(
+        Containers::Provision::ExecutionError.new(
+          "Docker exec error: argument list too long",
+          diagnostics: diagnostics
+        )
+      )
+
+      expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+      expect(agent_run.reload.runners_attempted).to contain_exactly(
+        include("success" => false, "error_type" => "error", "diagnostics" => diagnostics.stringify_keys)
+      )
+    end
+
     # @spec RUNNER-FALLBACK-017
     context "when a managed credential is busy" do
       let(:codex_runner) { create(:runner, user: user, runner_key: "codex") }
@@ -3070,6 +3146,56 @@ expect(container_service).to receive(:execute).with(
           .with(container_service: container_service, runner_key: anything)
 
         activity.execute(agent_run_id: agent_run.id)
+      end
+
+      context "when runner preflight waits", :preflight_heartbeat do
+        let(:preflight_context) { instance_double(Temporalio::Activity::Context) }
+
+        before do
+          allow(git_ops).to receive(:has_changes_since?).and_return(false)
+          allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(preflight_context)
+          allow(preflight_context).to receive(:heartbeat)
+          allow(activity).to receive(:with_periodic_heartbeat).and_wrap_original do |original, *details, **options, &block|
+            if details.first == "preflight"
+              original.call(*details, **options, interval: 0.01, &block)
+            else
+              block.call
+            end
+          end
+        end
+
+        # @spec RUNNER-FALLBACK-019
+        it "heartbeats before a blocked preflight finishes" do
+          heartbeats = Queue.new
+          received_heartbeat = false
+          allow(preflight_context).to receive(:heartbeat) do |*details|
+            heartbeats << details if details.first == "preflight"
+          end
+          allow(activity).to receive(:run_runner_preflight!) do
+            received_heartbeat = Timeout.timeout(1) { heartbeats.pop.first == "preflight" }
+          rescue Timeout::Error
+            received_heartbeat = false
+          end
+
+          expect(activity).not_to receive(:check_infinite_loop!)
+          result = activity.execute(agent_run_id: agent_run.id)
+
+          expect(result[:success]).to be(true)
+          expect(received_heartbeat).to be(true)
+          expect(preflight_context).to have_received(:heartbeat).with("preflight", anything).at_least(:once)
+        end
+
+        # @spec RUNNER-FALLBACK-019
+        it "propagates cancellation during preflight without executing the agent" do
+          allow(preflight_context).to receive(:heartbeat) do |*details|
+            raise Temporalio::Error::CanceledError, "cancelled preflight" if details.first == "preflight"
+          end
+          allow(activity).to receive(:run_runner_preflight!) { sleep 0.05 }
+          expect(container_service).not_to receive(:execute)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError, "cancelled preflight")
+        end
       end
 
       it "marks the run running before runner setup and preflight" do # @spec TEMPORAL-ORCHESTRATION-005

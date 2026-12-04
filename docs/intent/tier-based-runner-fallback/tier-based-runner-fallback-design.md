@@ -241,3 +241,21 @@ Every execution timeout publishes its final watchdog stop intent after watchdog
 teardown, including post-exec deadline and Docker API reclassification exits.
 Smoke retries and provider fallback consume that final state before reusing
 a container; unchanged live-container retry and execution budgets still apply.
+
+## Preflight heartbeats
+
+The complete runner preflight runs inside the existing periodic-heartbeat
+boundary, including harness provider checks, CLI smoke retries and state repair.
+The activity thread keeps the server lease alive while the worker thread
+preserves Rails execution and tenant context. Cancellation propagates through
+the same boundary. Preflight does not run main-output infinite-loop detection.
+Smoke deadlines, retry counts, overall execution budgets and workflow commands
+remain unchanged.
+
+## Normalized preflight rate limits
+
+Public harness preflight diagnostics may report a normalized `rate_limited`
+code under a transient category. Paid maps that code to its existing cooldown
+handling, preserving retry-after evidence. Subscription usage is recorded only
+when the public result identifies it or uses the legacy subscription-limit
+category; generic rate limits do not become subscription-limit claims.

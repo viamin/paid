@@ -79,12 +79,13 @@ module Containers
 
     # Raised when command execution fails
     class ExecutionError < Error
-      attr_reader :exit_code, :stdout, :stderr
+      attr_reader :exit_code, :stdout, :stderr, :diagnostics
 
-      def initialize(msg, exit_code: nil, stdout: nil, stderr: nil)
+      def initialize(msg, exit_code: nil, stdout: nil, stderr: nil, diagnostics: {})
         @exit_code = exit_code
         @stdout = stdout
         @stderr = stderr
+        @diagnostics = diagnostics
         super(msg)
       end
     end
@@ -1002,7 +1003,7 @@ module Containers
         rescue Docker::Error::DockerError
         end
 
-        raise ExecutionError.new("Docker exec error: #{e.message}")
+        raise ExecutionError.new("Docker exec error: #{e.message}", diagnostics: input_sizes)
       ensure
         watchdog_mutex.synchronize { exec_completed = true }
         stop_watchdog(watchdog)

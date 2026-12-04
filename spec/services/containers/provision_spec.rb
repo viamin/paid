@@ -397,6 +397,10 @@ RSpec.describe Containers::Provision do
     allow(Docker::Volume).to receive(:create).and_return(mock_volume)
     allow(Docker::Volume).to receive(:get).and_raise(Docker::Error::NotFoundError)
     allow(NetworkPolicy).to receive_messages(ensure_network!: mock_network, apply_firewall_rules: nil)
+    allow(ENV).to receive(:[]).and_call_original
+    %w[CLAUDE_CONFIG_DIR CODEX_CONFIG_DIR CODEX_HOME GEMINI_CONFIG_DIR COPILOT_HOME COPILOT_CONFIG_DIR].each do |key|
+      allow(ENV).to receive(:[]).with(key).and_return(nil)
+    end
     allow(ENV).to receive(:fetch).and_call_original
     allow(ENV).to receive(:fetch).with("HOME", "/home/vscode").and_return("/tmp/paid-spec-no-local-auth")
   end
@@ -4021,6 +4025,25 @@ RSpec.describe Containers::Provision do
         )
       end
 
+      # @spec CONTAINER-RUNTIME-077
+      it "retains launch byte counts when Docker rejects exec startup" do
+        allow(mock_container).to receive(:exec)
+          .and_raise(Docker::Error::DockerError, "argument list too long")
+
+        expect {
+          service.execute([ "printf", "private-🌱" ], env: { "TOKEN" => "秘密" })
+        }.to raise_error(described_class::ExecutionError) { |error|
+          expect(error.diagnostics).to include(
+            argv_count: 2,
+            argv_bytes: 20,
+            max_argument_bytes: 12,
+            exec_env_count: 1,
+            exec_env_bytes: 13,
+            max_exec_env_entry_bytes: 12
+          )
+        }
+      end
+
       it "ignores streaming-looking JSON output from non-agent exec commands" do
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &block|
           block.call(:stdout, "{\"type\": \"error\", \"message\": \"helper output\"}\n") if block
@@ -5006,15 +5029,16 @@ RSpec.describe Containers::Provision do
     end
 
     describe "ExecutionError" do
-      it "stores exit_code, stdout, and stderr" do
+      it "stores exit_code, stdout, stderr, and diagnostics" do
         error = Containers::Provision::ExecutionError.new(
-          "Command failed", exit_code: 1, stdout: "out", stderr: "err"
+          "Command failed", exit_code: 1, stdout: "out", stderr: "err", diagnostics: { argv_bytes: 10 }
         )
 
         expect(error.message).to eq("Command failed")
         expect(error.exit_code).to eq(1)
         expect(error.stdout).to eq("out")
         expect(error.stderr).to eq("err")
+        expect(error.diagnostics).to eq(argv_bytes: 10)
       end
     end
 

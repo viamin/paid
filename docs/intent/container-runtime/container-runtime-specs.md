@@ -307,6 +307,10 @@
   reuse a still-running environment or clean up a dead/missing one before
   provisioning fresh. Recovery SHALL work for all states: running (reuse), dead
   (cleanup + reprovision), and missing (no error, clean state, reprovision).
+  After a successful compare-and-set clears persisted environment references,
+  the in-memory record SHALL acknowledge only those persisted field changes so
+  subsequent authentication-provenance locking succeeds. Unrelated unsaved
+  changes and a concurrently replaced environment SHALL remain intact.
   A data migration SHALL populate `runner_handle` from existing `container_id` +
   `container_host` so legacy rows are recoverable immediately. The
   `runner_handle` column SHALL also be addable to `container_pool_entries` and
@@ -1214,3 +1218,13 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   cannot block container termination or change another thread's tenant context.
   *Code:* `Containers::Provision`.
   *Test:* `spec/services/containers/provision_spec.rb`.
+- [x] **CONTAINER-RUNTIME-079** — When an owner explicitly confirms an image
+  already recorded by a failed build, reconciliation MAY recognize its completed
+  artifact only after verifying successful complete native phases and commit,
+  the original immutable digest, no monitoring failure, matching artifact
+  ownership/base/architecture/runtime, creation before the original completion
+  time and within its admitted budget, and independent container absence.
+  Recovery SHALL preserve the original failed receipt, status, completion time
+  and confirming actor without executing or renewing the attempt. Publication,
+  registration and review selection SHALL retain their separate gates.
+  *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.

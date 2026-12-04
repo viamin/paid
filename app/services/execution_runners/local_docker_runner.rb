@@ -187,7 +187,13 @@ module ExecutionRunners
     rescue Containers::Provision::OutputAbortError => e
       raise OutputAbortError.new(e.message, matched_output: e.matched_output, source: e.source, detail: e.detail)
     rescue Containers::Provision::ExecutionError => e
-      raise ExecutionError.new(e.message, exit_code: e.exit_code, stdout: e.stdout, stderr: e.stderr)
+      raise ExecutionError.new(
+        e.message,
+        exit_code: e.exit_code,
+        stdout: e.stdout,
+        stderr: e.stderr,
+        diagnostics: e.diagnostics
+      )
     rescue Containers::Provision::ProvisionError => e
       raise ProvisionError, e.message
     end

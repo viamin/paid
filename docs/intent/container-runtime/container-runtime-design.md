@@ -172,6 +172,11 @@ with cleanup's in-memory assignments and observes any concurrent persisted
 state; normal cancellation remains idempotent, and callers that already made a
 terminal lifecycle decision may request cleanup without another status update.
 
+Successful conditional cleanup marks only the persisted reference fields clean
+on the current instance, so host-auth reprovisioning can acquire its normal row
+lock. Unrelated pending changes remain dirty, and a concurrent replacement's
+persisted references remain untouched.
+
 ### Remote setup probes
 
 Remote setup callback and dry-run probes retain their containers until Paid has
@@ -1110,6 +1115,14 @@ does not renew the consumed attempt. Only this verified completed artifact may
 become successful; ordinary failed or incomplete attempts remain failed.
 Publication, registration and per-review selection still require their normal
 independent confirmations (CONTAINER-RUNTIME-076).
+
+An image whose digest was already recorded before cleanup failed may also be
+explicitly reconciled. Require the original successful phases and commit result,
+the same recorded immutable digest, no monitoring failure, matching image
+provenance, creation before the original terminal time and within its budget,
+and fresh independent container absence. Preserve the failed receipt and actor
+in the recovery record; no compilation or attempt renewal occurs
+(CONTAINER-RUNTIME-079).
 
 The first implementation supports only the measured local Docker backend at a
 configured infrastructure rate of zero. Billed backends refuse preparation until
