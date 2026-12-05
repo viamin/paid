@@ -97,6 +97,8 @@ RSpec.describe Llm::AnalyzePartialCloseout do
       } })
 
     expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to be_empty
+    presented_ids = PartialCloseouts::Assessment.call(issue).criteria.filter_map { |entry| entry["criterion_id"] }
+    expect(presented_ids).to be_empty
 
     refreshed = response(native + [ release ])
     expect(service.send(:valid_assessment?, refreshed)).to be(true)

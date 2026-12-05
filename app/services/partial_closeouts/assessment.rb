@@ -48,7 +48,7 @@ module PartialCloseouts
         "intent_revision" => input_revisions["intent"].presence || intent_revision_for(agent_run.issue),
         "verification_revision" => verification_revision_for(evidence_run),
         "pr_head_sha" => evidence_run.result_commit_sha,
-        "criterion_inventory" => inventory_from(payload, issue: agent_run.issue,
+        "criterion_inventory" => snapshot_inventory_from(payload, issue: agent_run.issue,
           intent_revision: input_revisions["intent"].presence || intent_revision_for(agent_run.issue)),
         "assessed_at" => Time.current.iso8601
       )
@@ -57,9 +57,14 @@ module PartialCloseouts
     # The assessor owns semantic scope. This structural boundary preserves the
     # resulting identities so a later audit cannot make one disappear.
     # @spec PARTIAL-CLOSEOUT-066
-    def self.inventory_from(assessment, issue:, intent_revision: intent_revision_for(issue))
+    def self.inventory_from(assessment)
       supplied = assessment["criterion_inventory"]
-      return supplied if valid_inventory?(supplied)
+      valid_inventory?(supplied) ? supplied : []
+    end
+
+    def self.snapshot_inventory_from(assessment, issue:, intent_revision:)
+      supplied = inventory_from(assessment)
+      return supplied if supplied.present?
 
       Array(assessment["criteria"]).filter_map do |criterion|
         next unless criterion.is_a?(Hash) && criterion["criterion"].to_s.strip.present?
@@ -242,7 +247,7 @@ module PartialCloseouts
     end
 
     def criterion_inventory_by_name
-      @criterion_inventory_by_name ||= self.class.inventory_from(assessment, issue:).to_h do |entry|
+      @criterion_inventory_by_name ||= self.class.inventory_from(assessment).to_h do |entry|
         [ entry["criterion"], entry["id"] ]
       end
     end

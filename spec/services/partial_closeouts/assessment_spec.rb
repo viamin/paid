@@ -155,6 +155,7 @@ RSpec.describe PartialCloseouts::Assessment do
     result = described_class.call(issue)
 
     expect(result.closeout_state).to eq("unmet_criteria")
+    expect(result.criteria.first).not_to have_key("criterion_id")
     expect(PartialCloseouts::SourceClosureDisposition.call(issue:, assessment: result.assessment).fetch("disposition")).to eq("track")
   end
 
