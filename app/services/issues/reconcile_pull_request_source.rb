@@ -12,32 +12,27 @@ module Issues
       new(...).call
     end
 
-    # Read-only preview of what +call+ would link, for repair/reporting
-    # tools (the `issues:repair_pull_request_source_links` rake task) that
-    # need to distinguish an unambiguous match from a conflicting history
-    # without writing. Mirrors +call+'s early-out: an already-linked PR has
-    # nothing left to reconcile.
+    # Read-only preview of source candidates for repair/reporting tools (the
+    # `issues:repair_pull_request_source_links` rake task).
     def self.candidate_source_issues(pull_request) # @spec EAGER-QUEUE-012
-      new(pull_request: pull_request).sources.map(&:issue)
+      new(pull_request: pull_request).sources.map(&:issue).uniq
     end
 
-    def initialize(pull_request:, development_issue_numbers: nil, sync_priority_labels: true)
+    def initialize(pull_request:, development_issue_references: nil, sync_priority_labels: true)
       @pull_request = pull_request
-      @development_issue_numbers = development_issue_numbers
+      @development_issue_references = development_issue_references
       @sync_priority_labels = sync_priority_labels
     end
 
     def call # @spec EAGER-QUEUE-009 EAGER-QUEUE-010 PRIORITY-LABEL-SYNC-006
       return pull_request unless pull_request.is_pull_request?
 
-      matches = sources
+      matches = sources.uniq { |source| source.issue.id }
       links_changed = reconcile_links(matches)
+      conflict if pull_request.parent_issue_id.blank? && run_sources.map(&:issue).uniq.many?
+      reconcile_parent(matches)
+      pull_request.association(:implementation_issues).reset if links_changed
       SyncPriorityLabelsToPullRequest.call_for_pull_request(pull_request) if links_changed && @sync_priority_labels
-      source = matches.first&.issue
-      return pull_request unless source && matches.one?
-      return conflict if pull_request.parent_issue_id.present? && pull_request.parent_issue_id != source.id
-
-      pull_request.update!(parent_issue: source) unless pull_request.parent_issue_id.present?
       pull_request
     end
 
@@ -52,7 +47,7 @@ module Issues
     end
 
     def run_sources
-      pull_request.project.agent_runs
+      @run_sources ||= pull_request.project.agent_runs
         .where(goal: "create_pr", pull_request_number: pull_request.github_number, pull_request_url: pull_request.github_url)
         .includes(issue: :parent_issue)
         .filter_map { |run| source_issue(run.issue) }
@@ -73,17 +68,14 @@ module Issues
     end
 
     def explicit_sources
-      numbers = pull_request.closing_referenced_issue_numbers | Array(@development_issue_numbers).map(&:to_i)
-      pull_request.project.issues.where(is_pull_request: false, github_number: numbers).map do |issue|
-        Source.new(issue, Array(@development_issue_numbers).map(&:to_i).include?(issue.github_number) ? "github_development" : "closing_reference")
-      end
+      development_sources + closing_sources
     end
 
     def reconcile_links(matches)
       # Producing-run evidence is stronger than text or GitHub relationship
       # evidence for the same issue, so preserve it when both are present.
       desired = matches.reverse.index_by { |match| match.issue.id }
-      changed = pull_request.implementation_links.where.not(issue_id: desired.keys).where.not(evidence: "agent_run").destroy_all.any?
+      changed = remove_obsolete_links(desired.keys)
       desired.each_value do |match|
         link = pull_request.implementation_links.find_or_initialize_by(issue: match.issue)
         link.evidence = match.evidence if link.new_record? || link.evidence != "agent_run"
@@ -93,6 +85,55 @@ module Issues
         changed = true
       end
       changed
+    end
+
+    def closing_sources
+      issues_for(pull_request.closing_referenced_issue_numbers, "closing_reference")
+    end
+
+    def development_sources
+      return [] if @development_issue_references.nil?
+
+      references = @development_issue_references.select do |reference|
+        reference.fetch(:repository).casecmp?(pull_request.project.issue_target_repository)
+      end
+      issues_for(references.pluck(:number), "github_development")
+    end
+
+    def issues_for(numbers, evidence)
+      pull_request.project.issues.where(is_pull_request: false, github_number: numbers).map do |issue|
+        Source.new(issue, evidence)
+      end
+    end
+
+    def remove_obsolete_links(desired_issue_ids)
+      removable = pull_request.implementation_links.where(evidence: "closing_reference")
+      removable = removable.or(pull_request.implementation_links.where(evidence: "github_development")) unless @development_issue_references.nil?
+      removable.where.not(issue_id: desired_issue_ids).destroy_all.any?
+    end
+
+    def reconcile_parent(matches)
+      run_issues = run_sources.map(&:issue).uniq
+      return preserve_run_parent(run_issues.first) if run_issues.one?
+      return pull_request if run_issues.many?
+      return pull_request if development_parent_evidence_unavailable?
+
+      source = matches.one? ? matches.first.issue : nil
+      pull_request.update!(parent_issue: source) if pull_request.parent_issue_id != source&.id
+    end
+
+    def development_parent_evidence_unavailable?
+      @development_issue_references.nil? && pull_request.implementation_links.exists?(
+        issue_id: pull_request.parent_issue_id,
+        evidence: "github_development"
+      )
+    end
+
+    def preserve_run_parent(source)
+      return pull_request.update!(parent_issue: source) if pull_request.parent_issue_id.blank?
+      return conflict if pull_request.parent_issue_id != source.id
+
+      pull_request
     end
 
     def conflict

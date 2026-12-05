@@ -40,6 +40,34 @@ RSpec.describe Issues::UpsertFromGithub do
       )
     end
 
+    it "persists repository-qualified Development links from the production sync path" do # @spec PRIORITY-LABEL-SYNC-006
+      source = create(:issue, project:, github_number: 12)
+      client = instance_double(GithubClient,
+        pull_request_closing_issue_references: [ { repository: project.issue_target_repository, number: 12 } ])
+      allow(project).to receive(:client).and_return(client)
+
+      pull_request = described_class.call(project:, github_issue:, sync_implementation_priority: false)
+
+      expect(pull_request.implementation_issues).to contain_exactly(source)
+      expect(pull_request.implementation_links.find_by!(issue: source).evidence).to eq("github_development")
+      expect(client).to have_received(:pull_request_closing_issue_references)
+        .with(project.issue_target_repository, github_issue.number)
+    end
+
+    it "preserves Development links when GitHub cannot retrieve current link evidence" do # @spec PRIORITY-LABEL-SYNC-006
+      pull_request = create(:issue, :pull_request, project:, github_issue_id: github_issue.id,
+        github_number: github_issue.number)
+      source = create(:issue, project:, github_number: 12)
+      create(:pull_request_implementation_link, pull_request:, issue: source, evidence: "github_development")
+      client = instance_double(GithubClient)
+      allow(client).to receive(:pull_request_closing_issue_references).and_raise(GithubClient::ApiError, "unavailable")
+      allow(project).to receive(:client).and_return(client)
+
+      described_class.call(project:, github_issue:)
+
+      expect(pull_request.reload.implementation_issues).to contain_exactly(source)
+    end
+
     # @spec DESIGN-RECONCILIATION-002
     it "delays repository reconciliation so a burst of PR syncs can share a sweep" do
       freeze_time do

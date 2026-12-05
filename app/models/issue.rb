@@ -417,7 +417,7 @@ class Issue < ApplicationRecord
   end
 
   def closing_referenced_issue_numbers
-    @closing_referenced_issue_numbers ||= parse_closing_references
+    parse_closing_references
   end
 
   def closed_issue(referenced_issues_by_number = {})

@@ -1865,6 +1865,29 @@ class GithubClient
     end
   end
 
+  # Includes both closing-keyword and manually linked Development issues.
+  # Repository identity is retained because issue numbers are only unique
+  # within a repository.
+  def pull_request_closing_issue_references(repo, number)
+    owner, name = repo.split("/", 2)
+    query = <<~GRAPHQL
+      query($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          pullRequest(number: $number) {
+            closingIssuesReferences(first: 100) {
+              nodes { number repository { nameWithOwner } }
+            }
+          }
+        }
+      }
+    GRAPHQL
+    data = graphql_request(query, owner:, name:, number:)
+    raise_graphql_errors(data, context: "fetching closing issue references for #{repo}##{number}")
+
+    nodes = data.dig("data", "repository", "pullRequest", "closingIssuesReferences", "nodes") || []
+    nodes.map { |node| { repository: node.dig("repository", "nameWithOwner"), number: node["number"] } }
+  end
+
   # Fetches reactions on an issue (same API as PR reactions).
   #
   # @param repo [String] Repository in "owner/name" format
