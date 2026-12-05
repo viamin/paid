@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/lib/paid/dev_worker_generations_spec.rb
+--seed 6064
+--format json
+--out tmp/test_prof/primary-observation-red-6064.json
