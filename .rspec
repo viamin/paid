@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/services/llm/request_spec.rb,spec/services/llm/analyze_partial_closeout_spec.rb
+--seed 20801
+--format json
+--out tmp/test_prof/frozen-trace-6133.json
