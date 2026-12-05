@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/services/agent_runs/refresh_dependency_bottleneck_priority_spec.rb,spec/jobs/process_run_queue_job_spec.rb,spec/models/agent_run_spec.rb,spec/helpers/application_helper_agent_run_priority_spec.rb,spec/requests/agent_runs_spec.rb,spec/requests/dashboard_spec.rb,spec/services/capacity/policy_spec.rb,spec/services/capacity/run_admission_spec.rb
+--seed 5787
+--format json
+--out tmp/test_prof/queue-bottleneck-5787.json
