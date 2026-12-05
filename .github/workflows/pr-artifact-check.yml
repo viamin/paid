@@ -26,13 +26,23 @@ jobs:
 
       - name: Check for artifact files in PR diff
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MAX_DIFF_FILES: 500
         run: |
           #!/usr/bin/env bash
           set -euo pipefail
+
+          # @spec STAGED-CI-011
+          if ! BASE_SHA=$(git rev-parse --verify --end-of-options "refs/remotes/origin/${BASE_REF}^{commit}"); then
+            echo "::error::Cannot resolve fetched PR base reference; refusing to skip artifact validation."
+            exit 1
+          fi
+          if [[ ! "${HEAD_SHA}" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "${HEAD_SHA}^{commit}"; then
+            echo "::error::Cannot resolve exact PR head; refusing to skip artifact validation."
+            exit 1
+          fi
 
           echo "=== PR #${PR_NUMBER} artifact check ==="
           echo "Base: ${BASE_SHA}"
