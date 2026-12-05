@@ -1049,6 +1049,7 @@ RSpec.describe "Inbox" do
     def record_closeout_assessment(issue, criteria:)
       run = create(:agent_run, :completed, project:, issue:)
       assessment = PartialCloseouts::Assessment.snapshot(run, {
+        "criterion_inventory" => criteria.map { |entry| entry.slice("criterion").merge("id" => entry.fetch("criterion")) },
         "classification" => "complete",
         "criteria" => criteria,
         "gaps" => [],

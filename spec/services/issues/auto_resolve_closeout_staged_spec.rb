@@ -53,6 +53,7 @@ RSpec.describe Issues::AutoResolveCloseout do
     audit = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue", continuation_request: request,
       pull_request_number: nil, pull_request_url: nil, result_commit_sha: nil)
     audit.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(audit, {
+      "criterion_inventory" => [ { "id" => criterion_key, "criterion" => criterion_key } ],
       "criteria" => [ { "criterion" => criterion_key, "state" => state,
         "evidence" => [ { "label" => "Simulated unit audit", "url" => source_pr.github_html_url } ] } ],
       "gaps" => [], "input_coverage" => { "complete" => true, "reasons" => [] }

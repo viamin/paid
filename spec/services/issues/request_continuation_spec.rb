@@ -32,6 +32,7 @@ RSpec.describe Issues::RequestContinuation do # @spec PARTIAL-CLOSEOUT-003 @spec
     run = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue",
       pull_request_url: nil, pull_request_number: nil)
     run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, {
+      "criterion_inventory" => criteria.map { |entry| entry.slice("criterion").merge("id" => entry.fetch("criterion")) },
       "criteria" => criteria, "gaps" => gaps
     }) })
   end
