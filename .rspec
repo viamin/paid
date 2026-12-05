@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/scripts/retry_with_process_group_spec.rb
+--seed 6026
+--format json
+--out tmp/test_prof/native-download-6026.json
