@@ -13,6 +13,7 @@ RSpec.describe Paid::RspecImpact::Policy, :no_db do
   # @spec TEST-SUITE-046
   it "retains contracts whose source inputs run outside the parent trace" do
     contracts = %w[
+      spec/services/llm/request_trace_lifetime_spec.rb
       spec/services/screenshots/detect_ui_changes_spec.rb
       spec/services/apple_verification/live_validation/suite_plan_spec.rb
       spec/services/review_dependency_images/prepare_spec.rb
