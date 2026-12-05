@@ -210,6 +210,7 @@
   variables, no dotenv file SHALL contribute a key, and a differing resolved key
   digest SHALL defer. Explicit environment or encrypted-credential signing
   configuration SHALL remain supported without generating a fallback.
+  Symlinked primary fallback files or primary temporary directories SHALL defer.
   Empty/unavailable fallback files, conflicting snapshot files and external
   temporary-directory links SHALL defer before launch, and the shared link
   SHALL be re-verified immediately before the launch so a worker boot cannot

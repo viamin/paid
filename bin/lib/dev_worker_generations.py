@@ -531,6 +531,8 @@ end
 
     def share_fallback_file(self, source, original):
         """Link the primary's fallback signing file into the replacement snapshot."""
+        if original.is_symlink() or original.parent.is_symlink():
+            raise HandoffError('primary development signing file is unsafe; preserve existing workers')
         if not original.is_file() or original.stat().st_size == 0:
             raise HandoffError('primary development signing file is unavailable or empty')
         destination = Path(source) / 'tmp/local_secret.txt'
@@ -570,6 +572,8 @@ end
         destination = Path(source) / 'tmp/local_secret.txt'
         if destination.is_symlink():
             original = self.root / 'tmp/local_secret.txt'
+            if original.is_symlink() or original.parent.is_symlink():
+                raise HandoffError('primary development signing file is unsafe; preserve existing workers')
             if destination.resolve() != original.resolve() or not original.is_file() or original.stat().st_size == 0:
                 raise HandoffError('primary development signing file is unavailable; preserve existing workers')
         primary_environment = dict(environment)

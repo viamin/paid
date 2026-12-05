@@ -164,6 +164,67 @@ class GenerationCases(unittest.TestCase):
         self.assertEqual(destination.read_text(), 'standby-fixture')
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_symlinked_primary_fallback_file_defers_before_sharing(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory() as directory:
+            external = Path(directory) / 'key'
+            external.write_text('fixture-key')
+            primary.symlink_to(external)
+            source = self.root / 'replacement/source'
+            with self.resolved_key(), self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+            self.assertFalse((source / 'tmp/local_secret.txt').is_symlink())
+            self.assertEqual(external.read_text(), 'fixture-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_symlinked_primary_temporary_directory_defers_before_sharing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            external = Path(directory) / 'local_secret.txt'
+            external.write_text('fixture-key')
+            (self.root / 'tmp').rename(self.root / 'original-tmp')
+            (self.root / 'tmp').symlink_to(directory, target_is_directory=True)
+            source = self.root / 'replacement/source'
+            with self.resolved_key(), self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+            self.assertFalse((source / 'tmp/local_secret.txt').is_symlink())
+            self.assertEqual(external.read_text(), 'fixture-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_primary_file_replaced_by_a_symlink_defers_at_launch_verification(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(exist_ok=True)
+        primary.write_text('fixture-key')
+        source = self.root / 'replacement/source'
+        with self.resolved_key():
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        with tempfile.TemporaryDirectory() as directory:
+            external = Path(directory) / 'key'
+            external.write_text('fixture-key')
+            primary.unlink()
+            primary.symlink_to(external)
+            with self.resolved_key(), self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.verify_signing_configuration(source, dict(self.manager.environment), 'a' * 64)
+            self.assertEqual(external.read_text(), 'fixture-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_primary_directory_replaced_by_a_symlink_defers_at_launch_verification(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(exist_ok=True)
+        primary.write_text('fixture-key')
+        source = self.root / 'replacement/source'
+        with self.resolved_key():
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        with tempfile.TemporaryDirectory() as directory:
+            external = Path(directory) / 'local_secret.txt'
+            external.write_text('fixture-key')
+            primary.parent.rename(self.root / 'original-tmp')
+            (self.root / 'tmp').symlink_to(directory, target_is_directory=True)
+            with self.resolved_key(), self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.verify_signing_configuration(source, dict(self.manager.environment), 'a' * 64)
+            self.assertEqual(external.read_text(), 'fixture-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
     def test_signing_link_cannot_follow_an_external_temporary_directory(self):
         primary = self.root / 'tmp/local_secret.txt'
         primary.parent.mkdir(parents=True, exist_ok=True)
