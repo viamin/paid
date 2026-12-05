@@ -1026,6 +1026,6 @@
   complete queue. Crafted page input SHALL not widen project visibility, and a
   page past the end SHALL retain navigation to actionable work.
   *Code:* `app/services/inbox/clarifying_question_page.rb`,
-  `app/controllers/inbox_controller.rb`.
+  `app/services/inbox/scope.rb`, `app/controllers/inbox_controller.rb`.
   *Test:* `spec/services/inbox/clarifying_question_page_spec.rb`,
   `spec/requests/inbox_spec.rb`.

@@ -132,7 +132,8 @@ class InboxController < ApplicationController
     end
 
     load_inbox_entries
-    load_inbox_presentations(entries: @inbox_page ? nil : @inbox_entries)
+    load_inbox_presentations(entries: @inbox_page ? nil : @inbox_entries,
+      kind_project_counts: @inbox_page ? { Inbox::Queue::CLARIFYING_QUESTIONS_KIND => @inbox_page.project_counts } : {})
     redirect_for_empty_filtered_combination
   end
 
@@ -152,12 +153,13 @@ class InboxController < ApplicationController
   # index passes its already-built entries so counts match the list exactly; a
   # single-entry render derives the matrix so the filter dialog still offers
   # every project with items.
-  def load_inbox_presentations(entries: nil)
+  def load_inbox_presentations(entries: nil, kind_project_counts: {})
     if entries && @scoped_projects.empty? && @selected_kinds.empty? && @inbox_query.empty? && @selected_scope == Inbox::Queue::ACTIONABLE_SCOPE
       @inbox_availability = Inbox::Availability.call(user: current_user, entries:)
     else
       @inbox_availability = Inbox::Availability.call(
-        user: current_user, projects: @scoped_projects, kinds: @selected_kinds, scope: @selected_scope
+        user: current_user, projects: @scoped_projects, kinds: @selected_kinds, scope: @selected_scope,
+        kind_project_counts:
       )
     end
     @inbox_projects = @inbox_availability.available_projects

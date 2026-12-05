@@ -94,6 +94,34 @@ RSpec.describe "Inbox" do
   end
 
   # @spec OPERATOR-INBOX-028
+  it "does not rebuild the clarifying-question lane for governed availability" do
+    issues = create_list(:issue, 40, :needs_input, project:, needs_input_questions: [ "What should happen?" ])
+    removed_entry = Inbox::Queue.call(user:, project:).find { |entry| entry.issue == issues.last }
+    Inbox::Removals::Remove.call(entry: removed_entry, user:)
+    queries = []
+    subscriber = ->(*args) { queries << ActiveSupport::Notifications::Event.new(*args).payload[:sql] }
+
+    ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+      get inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND)
+    end
+
+    lane_queries = queries.grep(/ORDER BY issues\.needs_input_since/)
+    expect(response).to have_http_status(:ok)
+    expect(lane_queries).not_to be_empty
+    expect(lane_queries).to all(include("LIMIT"))
+  end
+
+  # @spec OPERATOR-INBOX-028
+  it "omits page navigation when every clarifying question fits on one page" do
+    create(:issue, :needs_input, project:, needs_input_questions: [ "What should happen?" ])
+
+    get inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND)
+
+    expect(response).to have_http_status(:ok)
+    expect(Nokogiri::HTML(response.body).at_css('nav[aria-label="Inbox pages"]')).to be_nil
+  end
+
+  # @spec OPERATOR-INBOX-028
   it "does not expose another owner's clarifying questions through a crafted project filter" do
     hidden_project = create(:project, :inactive, account:, created_by: create(:user, account:))
     hidden_project.update_column(:active, true)

@@ -107,13 +107,14 @@ than constructing the heterogeneous queue and slicing it in the controller.
 It reads ordered issue candidates in fixed-size batches, retains entry payloads
 for at most one candidate batch at a time, and discards entries from preceding
 candidates while advancing to the requested page.
-Personal removals, phase relevance, and the allowlisted queue search run on
-each candidate before it advances the page, so an item skipped by a removal or
-phase remains absent without creating a gap. This leaves a deliberately
-lightweight linear candidate scan for deep numbered pages; it bounds retained
-entry payloads, not database work. Page links preserve the existing filters
-and sort order, and a page beyond the end returns to the preceding reachable
-page rather than making earlier actionable work unreachable.
+The page and heterogeneous queue share one scope filter for personal removals
+and phase relevance, then apply the allowlisted search to the scoped entries.
+The scan also tallies matching projects for filter availability, so governed
+availability excludes this lane from its heterogeneous queue build. This leaves
+a deliberately lightweight linear candidate scan; it bounds retained entry
+payloads, not database work. Page links preserve the existing filters and sort
+order, and a page beyond the end returns to the preceding reachable page rather
+than making earlier actionable work unreachable.
 Full unfiltered renders derive filter availability from the queue already
 built for the request. Closeout entries carry their computed status through
 to the detail pane and assessment so rendering does not repeat admission or

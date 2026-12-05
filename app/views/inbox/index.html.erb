@@ -174,7 +174,7 @@
                detail_data: { "inbox-master-detail-target" => "detailSection" },
                list_classes: @detail_view ? "hidden lg:block" : "block",
                detail_classes: @detail_view ? "block" : "hidden lg:block" %>
-    <% if @inbox_page %>
+    <% if @inbox_page && (@inbox_page_number > 1 || @inbox_page.next_page) %>
       <nav class="mt-4 flex items-center justify-end gap-3 text-sm" aria-label="Inbox pages">
         <% if @inbox_page_number > 1 %>
           <%= link_to "Previous", inbox_path(**inbox_query_params(page: @inbox_page_number - 1)), class: "font-medium text-indigo-600 hover:text-indigo-500" %>

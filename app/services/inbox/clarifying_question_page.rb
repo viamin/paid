@@ -8,7 +8,7 @@ module Inbox
     PAGE_SIZE = 25
     CANDIDATE_BATCH_SIZE = 50
 
-    Result = Data.define(:entries, :next_page, :last_page)
+    Result = Data.define(:entries, :next_page, :last_page, :project_counts)
 
     def self.call(...)
       new(...).call
@@ -26,21 +26,23 @@ module Inbox
     # @spec OPERATOR-INBOX-028
     def call
       visible = []
-      skipped = 0
+      matched = 0
+      project_counts = Hash.new(0)
       each_candidate do |entry|
-        next unless matches_scope?(entry)
-        if skipped < page_offset
-          skipped += 1
-          next
-        end
+        project_counts[entry.project.id] += 1
+        next unless selected_project?(entry)
+
+        matched += 1
+        next if matched <= page_offset
+        next if visible.size > PAGE_SIZE
 
         visible << entry
-        break if visible.size > PAGE_SIZE
       end
       Result.new(
         entries: visible.first(PAGE_SIZE),
         next_page: visible[PAGE_SIZE] ? page + 1 : nil,
-        last_page: visible.empty? ? last_page(skipped) : nil
+        last_page: visible.empty? ? last_page(matched) : nil,
+        project_counts:
       )
     end
 
@@ -59,14 +61,8 @@ module Inbox
         Inbox::PhaseOwnership.for_entries(entries).each do |entry_id, ownership|
           entries_by_id.fetch(entry_id).instance_variable_set(:@phase_ownership, ownership)
         end
-        @governed_project_ids = governed_project_ids(entries)
-        relevance = Inbox::PhaseRelevance.for_entries(entries, governed_project_ids: @governed_project_ids)
-        suppressed = Inbox::Removals::Suppression.call(user:, entries:).to_a
-        Inbox::Search.call(entries:, query:).each do |entry|
-          entry.instance_variable_set(:@relevance, relevance.fetch(entry.id))
-          entry.instance_variable_set(:@personally_removed, suppressed.include?(entry.id))
-          yield entry
-        end
+        scoped_entries = Inbox::Scope.call(user:, entries:, scope:)
+        Inbox::Search.call(entries: scoped_entries, query:).each { |entry| yield entry }
         offset += issues.size
       end
     end
@@ -75,24 +71,21 @@ module Inbox
       (page - 1) * PAGE_SIZE
     end
 
-    def last_page(skipped)
-      return if skipped.zero?
+    def last_page(matched)
+      return if matched.zero?
 
-      (skipped + PAGE_SIZE - 1) / PAGE_SIZE
+      (matched + PAGE_SIZE - 1) / PAGE_SIZE
     end
 
     def ordered_issues
       @ordered_issues ||= Issue.joins(:project).preload(:project)
-        .where(project_id: project_ids, paid_state: "needs_input", github_state: "open")
+        .where(project_id: visible_project_ids, paid_state: "needs_input", github_state: "open")
         .order(Arel.sql("issues.needs_input_since #{sort == 'newest' ? 'DESC' : 'ASC'} NULLS LAST"))
         .order("projects.owner ASC", "projects.repo ASC", "issues.github_number ASC", "issues.id ASC")
     end
 
-    def project_ids
-      visible_ids = Inbox::Queue.new(user:).visible_project_ids
-      return visible_ids if projects.empty?
-
-      visible_ids.intersection(projects.map(&:id))
+    def visible_project_ids
+      @visible_project_ids ||= Inbox::Queue.new(user:).visible_project_ids
     end
 
     def entry_for(issue)
@@ -106,20 +99,8 @@ module Inbox
       )
     end
 
-    def governed_project_ids(entries)
-      Automation::RolloutGuard.enabled_project_ids(entries.filter_map { |entry| entry.project&.id }.uniq)
-    end
-
-    def matches_scope?(entry)
-      governed = @governed_project_ids.include?(entry.project.id)
-      return personally_removed?(entry) if scope == Inbox::Queue::REMOVED_SCOPE
-      return governed && !entry.relevance.actionable? if scope == Inbox::Queue::DISABLED_PHASES_SCOPE
-
-      (!governed || entry.relevance.actionable?) && !personally_removed?(entry)
-    end
-
-    def personally_removed?(entry)
-      entry.instance_variable_get(:@personally_removed)
+    def selected_project?(entry)
+      projects.empty? || projects.any? { |project| project.id == entry.project.id }
     end
   end
 end
