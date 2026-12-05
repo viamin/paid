@@ -4,12 +4,12 @@
 > recoverable (#4120). Status markers: `[x]` implemented · `[ ]` active gap ·
 > `[D]` deferred. Each ID is a grep target (`grep -r PARTIAL-CLOSEOUT-001`).
 
-- [x] **PARTIAL-CLOSEOUT-066** — When Paid accepts a refreshed source-closure
+- [ ] **PARTIAL-CLOSEOUT-066** — When Paid accepts a refreshed source-closure
   assessment, it SHALL bind the result to the complete criterion inventory from
   the current approved-intent revision, retaining stable criterion identities
-  and revision provenance. Before a first all-satisfied verdict can close a new
-  intent revision, a separate semantic inventory pass SHALL read current source
-  intent without verdict or validation results. Every inventory criterion SHALL occur exactly once
+  and revision provenance. First and revised-intent inventories SHALL be established
+  by a separate source-intent semantic request before completion verdicts; a
+  verdict SHALL NOT define its own completeness baseline. Every inventory criterion SHALL occur exactly once
   in the assessment; a missing, duplicate, reworded, or mismatched identity
   SHALL leave the assessment unresolved and SHALL NOT become acceptance by
   disappearance. Successful native validations may support their matching

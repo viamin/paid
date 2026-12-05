@@ -25,7 +25,8 @@ RSpec.describe Issues::AutoResolveCloseout do
         "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue) })
     run = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue", continuation_request: request)
     run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run,
-      { "criteria" => [ { "criterion" => "Delivered feature", "state" => "satisfied",
+      { "criterion_inventory" => [ { "id" => "delivered-feature", "criterion" => "Delivered feature" } ],
+        "criteria" => [ { "criterion" => "Delivered feature", "state" => "satisfied",
         "evidence" => [ { "label" => "Merged implementation", "url" => "https://github.com/acme/alpha/pull/1234" } ] } ], "gaps" => [] }) })
     run
   end
