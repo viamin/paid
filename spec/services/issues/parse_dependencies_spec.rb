@@ -298,6 +298,31 @@ RSpec.describe Issues::ParseDependencies do
       expect(issue.dependencies.reload).to contain_exactly(dep1)
     end
 
+    # @spec DEPENDENCY-DECLARATIONS-012
+    it "does not reverse a Blocks list declaration and removes its stale edge on reparse" do
+      exact_body = "## Dependencies\n- Blocks #151 child implementation work.\n"
+      expect(described_class.extract(body: exact_body, current_issue_number: 152).first).to be_empty
+
+      roadmap = create(:issue, project: project, github_number: 9151)
+      prerequisite = create(:issue, project: project, github_number: 9153)
+      issue = create(:issue, project: project, github_number: 9152,
+        body: <<~MARKDOWN)
+          ## Dependencies
+          - Blocks #9151 child implementation work.
+          - Depends on #9153
+        MARKDOWN
+      create(:issue_dependency, issue: issue, depends_on_issue: roadmap)
+
+      expect(described_class.extract(body: issue.body, current_issue_number: issue.github_number).first)
+        .to eq(9153 => false)
+      expect(described_class.call(issue: issue)).to be(true)
+
+      expect(issue.dependencies.reload).to contain_exactly(prerequisite)
+      expect(issue.issue_dependencies.sole).to have_attributes(
+        declaration_source: "issue_body", declaration_url: issue.github_url
+      )
+    end
+
     it "is idempotent" do
       create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: "Depends on #9010")
@@ -550,7 +575,7 @@ RSpec.describe Issues::ParseDependencies do
         expect(issue.dependencies).to contain_exactly(dep)
       end
 
-      # @spec DEPENDENCY-DECLARATIONS-012
+      # @spec DEPENDENCY-DECLARATIONS-013
       it "preserves existing project bindings when projects share an issue repository" do
         direct_project = create(:project, account: account, owner: "viamin", repo: "paid")
         upstream_project = create(
@@ -573,7 +598,7 @@ RSpec.describe Issues::ParseDependencies do
         expect(issue.issue_dependencies.where.not(depends_on_owner: nil)).to be_empty
       end
 
-      # @spec DEPENDENCY-DECLARATIONS-012
+      # @spec DEPENDENCY-DECLARATIONS-013
       it "preserves a shared-repository binding when the source project owns that repository" do
         direct_project = create(:project, account: account, owner: "viamin", repo: "paid")
         upstream_project = create(

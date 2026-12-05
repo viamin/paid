@@ -24,7 +24,7 @@ module ProjectConventions
 
     # Appends only missing dependency lines and preserves any content after a
     # mid-body dependency heading.
-    def append_dependency_lines(project:, github_numbers: [], dependency_references: [], body:, resolved: nil) # @spec DEPENDENCY-DECLARATIONS-012
+    def append_dependency_lines(project:, github_numbers: [], dependency_references: [], body:, resolved: nil) # @spec DEPENDENCY-DECLARATIONS-013
       lines = new_dependency_lines(project:, github_numbers:, dependency_references:, body:, resolved:)
       return body if lines.empty?
 

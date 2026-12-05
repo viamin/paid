@@ -1015,3 +1015,17 @@
   *Test:* `spec/services/inbox/decision_brief_spec.rb`,
   `spec/serializers/api/v1/inbox_entry_serializer_spec.rb`,
   `spec/services/inbox/chat_context_spec.rb`, `spec/requests/inbox_spec.rb`.
+
+- [x] **OPERATOR-INBOX-028** — When an operator lists only
+  `clarifying_questions` Inbox entries, the collection SHALL paginate before
+  retaining entry payloads. It SHALL preserve the lane's waiting order,
+  authorized project visibility, personal removals, phase relevance, and
+  allowlisted search behavior across every reachable page. A deep page MAY
+  scan preceding lightweight candidates, but SHALL retain at most one fixed
+  candidate batch plus the rendered page; it SHALL NOT construct and slice the
+  complete queue. Crafted page input SHALL not widen project visibility, and a
+  page past the end SHALL retain navigation to actionable work.
+  *Code:* `app/services/inbox/clarifying_question_page.rb`,
+  `app/services/inbox/scope.rb`, `app/controllers/inbox_controller.rb`.
+  *Test:* `spec/services/inbox/clarifying_question_page_spec.rb`,
+  `spec/requests/inbox_spec.rb`.

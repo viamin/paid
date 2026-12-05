@@ -99,6 +99,22 @@ full-page navigation that refreshes the list, filters, and empty state.
 Interactive-chat authorization performs one targeted lookup itself, retaining
 the current lane policy and membership checks without repeating a controller
 lookup.
+
+## Bounded clarifying-question lists
+
+The high-volume clarifying-question collection uses a page projection rather
+than constructing the heterogeneous queue and slicing it in the controller.
+It reads ordered issue candidates in fixed-size batches, retains entry payloads
+for at most one candidate batch at a time, and discards entries from preceding
+candidates while advancing to the requested page.
+The page and heterogeneous queue share one scope filter for personal removals
+and phase relevance, then apply the allowlisted search to the scoped entries.
+The scan also tallies matching projects for filter availability, so governed
+availability excludes this lane from its heterogeneous queue build. This leaves
+a deliberately lightweight linear candidate scan; it bounds retained entry
+payloads, not database work. Page links preserve the existing filters and sort
+order, and a page beyond the end returns to the preceding reachable page rather
+than making earlier actionable work unreachable.
 Full unfiltered renders derive filter availability from the queue already
 built for the request. Closeout entries carry their computed status through
 to the detail pane and assessment so rendering does not repeat admission or

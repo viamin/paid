@@ -599,7 +599,7 @@ module PartialCloseouts
       end
     end
 
-    def publish_parent_dependencies! # @spec NO-OUTPUT-ISSUE-007 PARTIAL-CLOSEOUT-039 DEPENDENCY-DECLARATIONS-012
+    def publish_parent_dependencies! # @spec NO-OUTPUT-ISSUE-007 PARTIAL-CLOSEOUT-039 DEPENDENCY-DECLARATIONS-013
       # DependencyCycle reads this association while validating reusable owners.
       # Query through IssueDependency here so a newly persisted edge is visible
       # even when that earlier read populated the association cache.

@@ -383,22 +383,33 @@ class Handoff:
             self.new_requests(state, fence=True)
             self.save(state, 'rollback_draining')
         self.fence(self.old_paths, generation)
-        if not rollback:
-            self.new_requests(state, release=True)
         victim_paths = self.new_paths if rollback else self.old_paths
         victims = state['new'] if rollback else state['old']
         self.fence(victim_paths, generation)
         locks = []
+        changed = []
         try:
-            for path in sorted(set(victim_paths.values())):
+            # Validate every gate before waiting on one or reopening admission.
+            for role, path in sorted(victim_paths.items()):
                 descriptor = os.open(str(path) + '.admission.lock', os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
                 stream = os.fdopen(descriptor, 'r+')
                 locks.append(stream)
-                role = next(role for role, value in victim_paths.items() if value == path)
                 gate = victims[role]['admission_gate']
                 info = os.fstat(descriptor)
-                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or (info.st_dev, info.st_ino) != (gate['device'], gate['inode']):
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                    raise HandoffError('worker admission gate is unsafe')
+                if (info.st_dev, info.st_ino) != (gate['device'], gate['inode']):
+                    changed.append(role)
+            if changed:
+                if rollback or state['phase'] != 'draining':
                     raise HandoffError('worker admission lock was replaced')
+                return self.serve_during_blocked_retirement(state, changed, deadline)
+            if state.pop('retirement_blocker', None) is not None:
+                # The journal must not keep a blocker the controller no longer observes.
+                self.save(state, state['phase'])
+            if not rollback:
+                self.new_requests(state, release=True)
+            for stream in locks:
                 while True:
                     try:
                         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -414,6 +425,9 @@ class Handoff:
                 raise HandoffError('surviving worker changed during drain')
             for snapshot in survivor.values():
                 self.check_source(snapshot, deadline=deadline)
+            for role, path in victim_paths.items():
+                gate = victims[role]['admission_gate']
+                file_identity(Path(str(path) + '.admission.lock'), (gate['device'], gate['inode']))
             if state['phase'] not in ('retiring', 'rollback_retiring'):
                 for snapshot in victims.values():
                     self.verify_process(snapshot)
@@ -442,6 +456,35 @@ class Handoff:
         finally:
             for stream in locks:
                 stream.close()
+
+    def serve_during_blocked_retirement(self, state, changed, deadline):
+        # Serving needs shared-budget integrity, never proof of quiescence.
+        for role, snapshot in state['old'].items():
+            marker = read_json(self.old_paths[role])
+            if marker.get('admission') != snapshot or marker.get('pid') != snapshot['pid'] or marker.get('revision') != snapshot['revision']:
+                raise HandoffError('original boot metadata changed')
+            self.verify_process(snapshot)
+            self.check_source(snapshot, deadline=deadline)
+            replacement = state['new'][role]
+            if snapshot['slot_pool'] != replacement['slot_pool'] or snapshot['profiles'][role] != replacement['profiles'][role]:
+                raise HandoffError('replacement no longer shares original slot budgets')
+            pool_check(snapshot['slot_pool'], role, snapshot['profiles'][role])
+        self.check_services(state['old'], state['new'])
+        self.check_cohort([*state['old'].values(), *state['new'].values()])
+        if self.snapshot(self.new_paths) != state['new']:
+            raise HandoffError('replacement changed before admission recovery')
+        for snapshot in state['new'].values():
+            self.check_source(snapshot, deadline=deadline)
+        for path in self.old_paths.values():
+            request = read_json(Path(str(path) + '.admission.request'))
+            if request != {'generation': state['generation'], 'kind': 'rolling'}:
+                raise HandoffError('serving recovery requires owned original fences')
+        if time.monotonic() >= deadline:
+            raise HandoffError('serving recovery observation budget expired')
+        state['retirement_blocker'] = {'reason': 'admission_gate_changed', 'roles': changed}
+        self.save(state, 'draining')
+        self.new_requests(state, release=True)
+        return state['phase']
 
 
 def main():

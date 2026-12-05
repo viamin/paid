@@ -361,6 +361,22 @@ RSpec.describe Activities::TriggerDevEnvironmentUpdateActivity do
     Rails.root.join("log", "dev-update", "dev-update.log").to_s
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "routes updates from immutable generations to the primary workspace without standby settings" do
+    stub_repo_full_name("paid-ai/paid")
+    allow(ENV).to receive(:fetch).and_call_original
+    allow(ENV).to receive(:fetch).with("PAID_DEV_UPDATE_WORKSPACE", Rails.root.to_s).and_return("/workspaces/paid")
+    allow(github_client).to receive(:pull_request_files).and_return([ "app/services/example.rb" ])
+
+    activity.execute(project_id: project.id, pr_number: 42)
+
+    expect(Process).to have_received(:spawn).with(
+      hash_including("WORKER_READINESS_FILE" => nil, "PAID_WORKER_STANDBY" => nil,
+        "TEMPORAL_WORKER_MODE" => nil, "TEMPORAL_PROMETHEUS_BIND_ADDRESS" => nil),
+      "setsid", "/workspaces/paid/bin/dev-update", "--full", anything
+    )
+  end
+
   def expected_spawn_env(mode:, changed_files:, restart_trigger_files:, project_id:)
     hash_including(
       "BUNDLE_BIN_PATH" => nil,

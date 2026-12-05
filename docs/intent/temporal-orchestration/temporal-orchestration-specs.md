@@ -203,6 +203,19 @@
   `spec/temporal/activities/queue_agent_run_activity_concurrency_spec.rb`.
   *Code:* `Activities::QueueAgentRunActivity#execute`.
 
+- [x] **TEMPORAL-ORCHESTRATION-022** — When an agent-run admission commits,
+  a UI broadcast or render failure SHALL be logged with the persisted run ID
+  and SHALL NOT prevent its immediate `ProcessRunQueueJob` dispatch. A retry
+  that finds the committed queued run SHALL return that same run and re-enqueue
+  the existing queue processor without creating a replacement run or consuming
+  another admission allocation. Before admitting a new run, the activity SHALL
+  decline admission while database migrations are pending so newly loaded
+  execution paths do not receive work against a known-unready schema.
+  *Tests:* `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
+  `spec/models/agent_run_spec.rb`.
+  *Code:* `Activities::QueueAgentRunActivity#execute`,
+  `AgentRun#broadcast_project_updates`.
+
 - [x] **TEMPORAL-ORCHESTRATION-014** — When a new agent workflow needs a
   proxy-health check before clone or push, it SHALL schedule the existing
   `CheckProxyHealth` activity on the existing poll queue without increasing
@@ -412,7 +425,18 @@
   source, compatible shared budgets and operator-confirmed workflow
   compatibility before fencing old admission. Readiness SHALL bind to the
   actual gate path and inode; recovery and retirement SHALL revalidate the
-  complete cohort. It SHALL retire only quiescent
+  complete cohort. Before reopening replacement admission, the controller SHALL
+  validate every victim gate without waiting for another gate to drain. A changed
+  private regular victim gate SHALL block retirement without a termination
+  signal. During forward drain, replacement admission MAY resume only after
+  revalidating original boot/process identities, both sources, the complete
+  cohort, replacement readiness, unchanged shared pool manifests and leases,
+  and owned old fences. The journal SHALL retain the blocker and pool ownership
+  while the gate stays replaced; original workers SHALL remain fenced and alive.
+  A restored original gate SHALL clear the recorded blocker. Other validation failures
+  SHALL fence both generations. Serving recovery SHALL NOT authorize gate
+  rebinding, retirement, completion or another generation. Gate
+  identities SHALL be revalidated before retirement. It SHALL retire only quiescent
   original process instances. Drain timeout and controller interruption SHALL
   preserve admitted work and a resumable journal, with durable per-pool ownership
   until the handoff ends. Termination intent SHALL prevent repeated signals
@@ -420,5 +444,14 @@
   replacement before reopening old admission. Unknown identities, legacy
   capabilities, source changes or foreign requests SHALL defer without
   cancellation, forced exit, queue changes or increased concurrency.
-  *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`.
+  *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`,
+  `spec/lib/paid/worker_admission_native_spec.rb`.
   *Code:* `bin/dev-roll-workers`, `bin/lib/rolling_worker_handoff.py`.
+
+- [x] **TEMPORAL-ORCHESTRATION-029** — While CloneRepo performs bounded
+  CodeGraph initialization and installation, it SHALL send periodic activity
+  heartbeats and propagate activity cancellation. Optional setup failure SHALL
+  remain nonfatal. The existing activity, heartbeat and command deadlines and
+  finite retry policy SHALL remain unchanged.
+  *Tests:* `spec/temporal/activities/clone_repo_activity_spec.rb`.
+  *Code:* `Activities::CloneRepoActivity`.

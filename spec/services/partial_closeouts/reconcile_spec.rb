@@ -592,7 +592,7 @@ RSpec.describe PartialCloseouts::Reconcile do
     )
   end
 
-  # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
+  # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
   it "preserves local, tracked cross-project, and unresolved external target identities" do
     local = create(:issue, project:, github_number: 4, github_state: "open")
     crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")
@@ -609,7 +609,7 @@ RSpec.describe PartialCloseouts::Reconcile do
     expect(qualified_references).to eq({ [ "viamin", "crystalball", 3 ] => true, [ "other", "external", 3 ] => false })
   end
 
-  # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
+  # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
   it "publishes a tracked upstream target with its issue repository identity" do
     upstream_project = create(:project, :upstream_pr_target, account: project.account,
       owner: "contributor", repo: "paid-fork", upstream_full_name: "viamin/paid")
@@ -630,7 +630,7 @@ RSpec.describe PartialCloseouts::Reconcile do
     expect(parent.issue_dependencies.where(depends_on_issue_id: nil)).to be_empty
   end
 
-  # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
+  # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
   it "keeps a local declaration when a tracked project shares the source repository" do
     upstream_project = create(:project, :upstream_pr_target, account: project.account,
       owner: "contributor", repo: "paid-fork", upstream_full_name: project.issue_target_repository.upcase)
@@ -647,7 +647,7 @@ RSpec.describe PartialCloseouts::Reconcile do
     expect(client).not_to have_received(:update_issue)
   end
 
-  # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
+  # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
   it "does not add a local same-number dependency when the live body already declares the tracked target" do
     local_same_number = create(:issue, project:, github_number: 3, github_state: "open")
     crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")
@@ -665,7 +665,7 @@ RSpec.describe PartialCloseouts::Reconcile do
     expect(qualified_references).to eq([ "viamin", "crystalball", 3 ] => false)
   end
 
-  # @spec DEPENDENCY-DECLARATIONS-012 PARTIAL-CLOSEOUT-039
+  # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
   it "does not rewrite an equivalent qualified deployment declaration" do
     crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")
     tracked = create(:issue, project: crystalball, github_number: 3, github_state: "open")

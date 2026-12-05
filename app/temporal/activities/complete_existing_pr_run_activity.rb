@@ -65,6 +65,7 @@ module Activities
       return result(agent_run) if agent_run.finished?
 
       @phase_metadata = {}
+      @conflict_repair_ref_oids = nil
       @activity_deadline = activity_deadline
       track_phase(agent_run_id: agent_run_id, phase_key: "complete_existing_pr_run", phase_group: "post", agent_run: agent_run, metadata: @phase_metadata) do
         project = agent_run.project
@@ -177,7 +178,9 @@ module Activities
         nil
       else
         Timeout.timeout(budget, PullRequestMetadataDeadlineExceeded) do
-          client.pull_request(project.full_name, agent_run.source_pull_request_number)
+          pr = client.pull_request(project.full_name, agent_run.source_pull_request_number)
+          @conflict_repair_ref_oids = client.pull_request_ref_oids(project.full_name, agent_run.source_pull_request_number)
+          pr
         end
       end
       record_pr_metadata_diagnostics(budget:, elapsed_seconds: monotonic_now - started)
@@ -190,7 +193,7 @@ module Activities
         error_class: e.class.name
       )
       record_pr_metadata_diagnostics(budget:, elapsed_seconds: monotonic_now - started)
-      nil
+      pr
     end
 
     def result(agent_run)
@@ -348,14 +351,15 @@ module Activities
       return unless agent_run.focus == "merge_conflict"
 
       pre_run_sha = summary_base_sha(agent_run)
-      base_sha = pr&.base&.sha
+      refs = @conflict_repair_ref_oids.is_a?(Hash) ? @conflict_repair_ref_oids : {}
+      base_sha = refs[:base]
       head_sha = agent_run.result_commit_sha
-      assessment = assess_conflict_repair_scope(client, agent_run, pre_run_sha:, base_sha:, head_sha:)
+      assessment = assess_conflict_repair_scope(client, agent_run, pre_run_sha:, base_sha:, head_sha:, provider_head_sha: refs[:head])
       return if assessment["status"] == "approved"
 
       publish_conflict_repair_rejection(client, agent_run, pr)
       raise Temporalio::Error::ApplicationError.new(
-        "Automatic conflict repair requires human review: #{assessment.fetch("explanation")}",
+        "Automatic conflict repair #{assessment["status"] == "rejected" ? "requires human review" : "awaits scope evidence"}: #{assessment.fetch("explanation")}",
         type: "ConflictRepairScopeRejected",
         non_retryable: true
       )
@@ -365,14 +369,18 @@ module Activities
     # pre-run, integration-base, and pushed head SHAs instead of issuing
     # another harness request, so retries add no LLM spend (#5310).
     # @spec AUTO-MERGE-011
-    def assess_conflict_repair_scope(client, agent_run, pre_run_sha:, base_sha:, head_sha:)
-      reusable = reusable_conflict_repair_assessment(agent_run, pre_run_sha:, base_sha:, head_sha:)
-      return reusable if reusable
+    def assess_conflict_repair_scope(client, agent_run, pre_run_sha:, base_sha:, head_sha:, provider_head_sha:)
+      if pre_run_sha.present? && base_sha.present? && head_sha.present? && provider_head_sha == head_sha
+        reusable = reusable_conflict_repair_assessment(agent_run, pre_run_sha:, base_sha:, head_sha:)
+        return reusable if reusable
+      end
 
       started = monotonic_now
       budget = assessment_budget_seconds
       assessment = if pre_run_sha.blank? || base_sha.blank? || head_sha.blank?
         ConflictRepairs::AssessScope::Result.new(status: "unavailable", explanation: "Repair comparison commits were unavailable", base_imported_paths: [], repair_authored_paths: [])
+      elsif provider_head_sha != head_sha
+        ConflictRepairs::AssessScope::Result.new(status: "unavailable", explanation: "Current PR head does not match the repair artifact", base_imported_paths: [], repair_authored_paths: [])
       elsif budget < MINIMUM_REQUEST_SECONDS
         ConflictRepairs::AssessScope::Result.new(status: "unavailable", explanation: "Scope assessment exceeded the enclosing activity deadline", base_imported_paths: [], repair_authored_paths: [])
       else
