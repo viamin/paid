@@ -70,7 +70,7 @@ the absence of a production deployment.
 - HLD: [high-level design](../high-level-design.md) remains consistent: source
   authority and worker adoption evidence remain distinct.
 - Owning LLD: [development-environment update](../intent/development-environment-update/development-environment-update-design.md).
-- EARS: [DEVELOPMENT-ENVIRONMENT-UPDATE-007 and -008](../intent/development-environment-update/development-environment-update-specs.md).
+- EARS: [DEVELOPMENT-ENVIRONMENT-UPDATE-018 and -019](../intent/development-environment-update/development-environment-update-specs.md).
 - Implementation issue prerequisite: Blocked by Final RDR-084, verified
   bootstrap, and the #5293/#5326/#5306/#5358 release conditions.
 

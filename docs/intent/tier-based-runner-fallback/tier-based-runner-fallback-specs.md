@@ -198,9 +198,15 @@
   watchdog stop SHALL require fresh infrastructure for that eligible fallback. Eligibility
   SHALL include the attempt-time tier-model resolution gate, except that
   direct-outbound runners remain eligible when their tier resolution fails.
+  An explicit new provisioning cycle SHALL replace a still-running recorded
+  container or runner handle and record its prior lifetime before provisioning.
+  The replacement SHALL proceed only after cleanup confirms the prior environment
+  is gone; an unconfirmed cleanup SHALL retain its persisted recovery reference.
+  ordinary provisioning retries SHALL retain healthy-environment reuse.
   *Code:* `Activities::RunAgentActivity#run_runner_preflight!`,
-  `#eligible_fallback_candidates`.
-  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+  `#eligible_fallback_candidates`, `AgentRun#reuse_or_reconcile_container`,
+  `AgentRun#reuse_or_reconcile_via_runner`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`, `spec/models/agent_run_spec.rb`.
 
 - [x] **RUNNER-FALLBACK-015** — When a Codex execution transcript contains
   MCP arguments, results, content, or structured content that mention a

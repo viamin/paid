@@ -284,6 +284,15 @@ module Activities
     end
 
     def collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle:)
+      # @spec AUTO-MERGE-015
+      observed = live_pr_states[issue.id]
+      if observed && lifecycle && !lifecycle.values_at(:operational_failure_breaker,
+          :failure_streak_limit_reached, :pr_auto_continue_token_limit_reached, :active_run_exists).any?
+        recovery = ConflictRepairs::AutomaticScopeRecovery.call(project: issue.project, issue:,
+          head_sha: observed[:head_sha], base_sha: observed[:base_sha])
+        return if recovery
+      end
+
       scan_outcome = Automation::StrategyCoordinator.new(project: issue.project)
         .evaluate_pull_request_scan(
           record: issue,
@@ -637,8 +646,15 @@ module Activities
       live_pr_states[issue.id] = {
         draft: pr_data.draft == true,
         head_sha: head_sha,
+        base_sha: pr_data.respond_to?(:base) ? pr_base_sha(pr_data) : nil,
         head_updated_at: head_updated_at
       }
+      # @spec CONTAINER-RUNTIME-081
+      if ReviewDependencyImages::AutomaticSelection.blocked?(project: project, pr_number: issue.github_number, head_sha: head_sha)
+        return { issue_id: issue.id, pr_number: issue.github_number, phase: issue.pr_review_phase,
+                 focus: "review_feedback", triggers: [ { type: "review_environment_unavailable", details: "Recorded review environment unavailable" } ] }
+      end
+
       # @spec INTENT-CONFORMANCE-010
       IntentConformance::ScheduleReview.call(project: project, issue: issue, pr_head_sha: head_sha)
 
@@ -692,7 +708,49 @@ module Activities
         end
       end
 
-      merge_retry_trigger(result, retry_trigger, issue)
+      result = merge_retry_trigger(result, retry_trigger, issue)
+      defer_unchanged_review_feedback(project, client, issue, pr_data, result)
+    end
+
+    # @spec FOCUSED-RUN-014
+    def defer_unchanged_review_feedback(project, client, issue, pr_data, result)
+      return result unless result.is_a?(Hash)
+
+      triggers = Array(result[:triggers])
+      thread_types = %w[review_threads review_bot_threads]
+      paired_types = thread_types + %w[review_bot_review_pending]
+      retry_type = "review_goal_retry"
+      return result unless triggers.any? { |trigger| thread_types.include?(trigger[:type]) }
+      return result if triggers.any? do |trigger|
+        trigger[:active_run] || !(paired_types + [ retry_type ]).include?(trigger[:type])
+      end
+
+      run = pr_run_history_scope(project, issue).where(goal: "create_pr", status: "no_output", error_message: "no_changes", focus: %w[review_feedback general label_action])
+        .where("external_metadata -> ? IS NOT NULL", ReviewThreads::FollowupAssessment::KEY)
+        .order(completed_at: :desc, id: :desc).first
+      return result unless run
+
+      state = run.external_metadata[ReviewThreads::FollowupAssessment::KEY]
+      head_sha = pr_head_sha(pr_data)
+      return result unless state.is_a?(Hash) && state["head_sha"] == head_sha
+
+      threads = client.review_threads(project.full_name, issue.github_number).reject { |thread| thread[:is_resolved] }
+      return result unless ReviewThreads::FollowupAssessment.blocks?(state, head_sha: head_sha, threads: threads, project: project)
+
+      independent = ci_failure_triggers_with_retry(fetch_check_runs(client, project, pr_data) || [],
+        client: client, project: project, issue: issue)
+      independent.concat(check_merge_conflicts(project, issue, pr_data))
+      independent.concat(check_conversation_comments(client, project, issue, last_completed_run(project, issue)))
+      independent.concat(check_actionable_labels(project, issue))
+      return result.merge(triggers: independent, focus: focus_for(project, independent)) if independent.any?
+
+      retry_triggers = triggers.select { |trigger| trigger[:type] == retry_type }
+      return result.merge(triggers: retry_triggers) if retry_triggers.any?
+
+      logger.info(message: "pr_scanner.review_reconciliation_blocked", agent_run_id: run.id,
+        issue_id: issue.id, head_sha: head_sha, reason: state["reason"],
+        release_condition: state["release_condition"])
+      :skipped
     end
 
     def merge_retry_trigger(result, retry_trigger, issue)
@@ -830,9 +888,10 @@ module Activities
       end
 
       all_triggers = blocking_triggers + (human_triggers || [])
+      environment_only_stop = all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
 
-      # Only fetch PR data and check runs if blocking review triggers aren't enough.
-      if all_triggers.empty?
+      # An environment limitation is not repair work and must not hide failing CI.
+      if environment_only_stop
         pr_data ||= fetch_pr_data(client, project, issue)
         checks = fetch_check_runs(client, project, pr_data)
         ci_triggers = ci_failure_triggers_with_retry(checks || [], client: client, project: project, issue: issue)
@@ -848,20 +907,17 @@ module Activities
         all_triggers.concat(check_merge_conflicts(project, issue, pr_data))
       end
 
-      # Only fetch conversation comments if still no triggers.
-      if all_triggers.empty? && !skip_comment_signals
+      # Look for actionable comments even when the only signal is a limited review.
+      if !skip_comment_signals && environment_only_stop
         all_triggers.concat(check_conversation_comments(client, project, issue, last_run))
 
-        # Only check changes_requested if still no triggers.
-        if all_triggers.empty?
+        # Fall back to review bodies when no actionable signal was found.
+        if all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
           reviews ||= fetch_reviews(client, project, issue)
           all_triggers.concat(standalone_review_feedback_from_reviews(project, reviews, last_run, issue: issue, client: client))
         end
 
-        # A COMMENTED review body can carry a finding where GitHub could not
-        # create an inline thread (for example, an unchanged line). It routes
-        # through the same review_feedback focus as ordinary review signals.
-        if all_triggers.empty?
+        if all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
           reviews ||= fetch_reviews(client, project, issue)
           all_triggers.concat(changes_requested_from_reviews(project, reviews, last_run))
         end
@@ -2798,6 +2854,10 @@ module Activities
 
     BODY_ONLY_REVIEW_PROVIDER_KEYS = %w[codex paid_agent].freeze
     PAID_REVIEW_ENVIRONMENT_UNAVAILABLE_MARKER = "<!-- paid-review-environment-unavailable -->".freeze
+    LEGACY_PAID_REVIEW_ENVIRONMENT_NOTICE = (
+      "Limited static review: bounded dependency preparation timed out. " \
+      "No local tests were run. This is not a clean review or merge authorization."
+    ).freeze
 
     # @spec FOCUSED-RUN-012, REVIEW-PR-009
     def check_review_bot_status(reviews, unresolved_threads, project: nil, last_run: nil, client: nil, issue: nil,
@@ -2887,12 +2947,7 @@ module Activities
             { type: "review_bot_comments", details: "Latest review bot review generated comments (body-only)" }
           ]
           if bot_thread_triggers.any?
-            # Thread-based bots (e.g. Copilot) with at least one unresolved
-            # bot thread: emit review_bot_comments + the thread triggers.
-            triggers = [ { type: "review_bot_review_pending", details: "Latest review bot review was not clean" } ]
-            triggers << { type: "review_bot_comments", details: "Latest review bot review generated comments" }
-            triggers.concat(bot_thread_triggers)
-            triggers
+            threaded_review_bot_triggers(project, client, issue, latest, bot_thread_triggers)
           elsif body_only_review_bot?(latest&.dig(:user_login))
             state = pull_request_collector(project, client:)
               .review_inline_comment_state(issue:, review: latest)
@@ -3324,6 +3379,25 @@ module Activities
       return [] if review_bot_threads.empty?
 
       [ { type: "review_bot_threads", details: "#{review_bot_threads.size} unresolved review bot thread(s)" } ]
+    end
+
+    # @spec FOCUSED-RUN-014
+    def threaded_review_bot_triggers(project, client, issue, latest, thread_triggers)
+      pending = { type: "review_bot_review_pending", details: "Latest review bot review was not clean" }
+      inline_state = if client && issue
+        pull_request_collector(project, client:).review_inline_comment_state(issue:, review: latest)
+      else
+        :unavailable
+      end
+      if inline_state == :unavailable
+        pending[:data_incomplete] = true
+      elsif inline_state == :absent
+        # This body was not part of the inline-thread scope captured by a
+        # no-change assessment, so it remains independently actionable.
+        return [ pending, { type: "review_bot_comments", details: "Latest review bot review generated comments (body-only)" }, *thread_triggers ]
+      end
+
+      [ pending, *thread_triggers ]
     end
 
     def check_conversation_comments(client, project, issue, last_run) # @spec FOCUSED-RUN-010
@@ -3801,7 +3875,9 @@ module Activities
       return false unless review.is_a?(Hash)
       return false unless RunnerSupport.runner_bot_username_for?("paid_agent", review[:user_login])
 
-      review[:body].to_s.include?(PAID_REVIEW_ENVIRONMENT_UNAVAILABLE_MARKER)
+      body = review[:body].to_s
+      body.include?(PAID_REVIEW_ENVIRONMENT_UNAVAILABLE_MARKER) ||
+        body.lines.any? { |line| line.strip == LEGACY_PAID_REVIEW_ENVIRONMENT_NOTICE }
     end
 
     def paid_agent_review_clean?(body)

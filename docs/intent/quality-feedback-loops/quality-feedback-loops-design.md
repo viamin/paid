@@ -57,6 +57,12 @@ run from proceeding. Mutation-test requirements route through the current
 mutation results reader so surviving mutations become structured quality
 feedback instead of opaque stdout.
 
+Review goals report findings rather than deliver code. After the reviewer
+returns, `RunAgentActivity` retains change detection and normal completion but
+skips coding pre-commit evaluation and automatic commits. Checks deliberately
+run by the reviewer are unaffected. Coding goals retain their configured
+checks, failure policies and commit processing (QUALITY-LOOPS-011).
+
 ### Warden security scan
 
 The `security_scan` check type backs a dedicated, mutation-testing-style
