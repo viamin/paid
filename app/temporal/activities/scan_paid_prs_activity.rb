@@ -1963,10 +1963,6 @@ module Activities
       []
     end
 
-    def pr_head_sha(pr_data)
-      pr_data.head.sha if pr_data.respond_to?(:head) && pr_data.head.respond_to?(:sha)
-    end
-
     def escalation_dismissal_details(issue, progress_state:)
       return unless issue.escalated_phase?
       return "Owner dismissed escalation by removing paid-escalated" if escalation_label_removed_by_owner?(issue)

@@ -11,7 +11,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     let(:head_sha) { "a" * 40 }
     let(:pr_data) { OpenStruct.new(draft: true, head: OpenStruct.new(sha: head_sha)) }
     let(:timeline_provider) { instance_double(Automation::Providers::WorkItemProvider) }
-    let(:provider_context) { instance_double(Automation::Signals::ProviderContext, work_item_provider: timeline_provider) }
+    let(:repository_provider) { instance_double(Automation::Providers::RepositoryProvider) }
+    let(:provider_context) do
+      instance_double(Automation::Signals::ProviderContext,
+        project: project,
+        repo: project.full_name,
+        repository_provider: repository_provider,
+        work_item_provider: timeline_provider)
+    end
     let(:draft_transition) do
       Automation::Providers::Data::TimelineEvent.new(
         event: :converted_to_draft,
@@ -24,8 +31,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
     before do
       allow(project).to receive(:client).and_return(github_client)
-      allow(github_client).to receive(:remove_label_from_issue)
-      allow(Automation::Signals::ProviderContext).to receive(:for).with(project).and_return(provider_context)
+      allow(repository_provider).to receive(:remove_label)
+      allow(Automation::Signals::ProviderContext).to receive(:for).and_return(provider_context)
       allow(timeline_provider).to receive(:fetch_issue_timeline).and_return([ draft_transition ])
       # invalidate_pr_progress_state clears derived caches that are irrelevant
       # here and require extra setup; the restart transition is the subject.
@@ -60,13 +67,13 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       it "removes the label on GitHub" do
         activity.send(:maybe_restart_draft, project, issue, pr_data)
 
-        expect(github_client).to have_received(:remove_label_from_issue)
-          .with(project.full_name, 42, described_class::PAID_ESCALATED_LABEL)
+        expect(repository_provider).to have_received(:remove_label)
+          .with(repo: project.full_name, number: 42, label: described_class::PAID_ESCALATED_LABEL)
       end
 
       it "does not abort the restart when host label removal fails" do
-        allow(github_client).to receive(:remove_label_from_issue)
-          .and_raise(GithubClient::Error, "boom")
+        allow(repository_provider).to receive(:remove_label)
+          .and_raise(Automation::Providers::RepositoryProvider::ProviderError, "boom")
 
         expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(true)
         expect(issue.reload.pr_review_phase).to eq("restarted")
@@ -138,7 +145,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       it "does not call GitHub to remove the label" do
         activity.send(:maybe_restart_draft, project, issue, pr_data)
 
-        expect(github_client).not_to have_received(:remove_label_from_issue)
+        expect(repository_provider).not_to have_received(:remove_label)
       end
     end
   end

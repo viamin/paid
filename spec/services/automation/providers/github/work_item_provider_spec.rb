@@ -165,8 +165,9 @@ RSpec.describe Automation::Providers::Github::WorkItemProvider do
       expect(result.first.actor_login).to eq("dave")
     end
 
+    # @spec PR-ESCALATION-029
     it "maps pull request draft transitions" do
-      event = { event: "converted_to_draft", created_at: Time.utc(2026, 1, 1), actor: { login: "Owner" } }
+      event = { event: "convert_to_draft", created_at: Time.utc(2026, 1, 1), actor: { login: "Owner" } }
       expect(client).to receive(:issue_events).with("acme/widgets", 42).and_return([ event ])
 
       result = adapter.fetch_issue_timeline(repo: "acme/widgets", number: 42)
