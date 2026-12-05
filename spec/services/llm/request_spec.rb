@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "weakref"
 
 RSpec.describe Llm::Request do
   let(:project) { create(:project) }
@@ -435,6 +436,43 @@ RSpec.describe Llm::Request do
     expect(described_class.attempt_trace_for(second)).to include(request_id: "second")
   end
 
+  # @spec LLM-ROUTING-012
+  it "retains distinct frozen String responses and their traces across garbage collection" do
+    first = String.new("ok").freeze
+    second = String.new("ok").freeze
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_return(first, second)
+
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "first")).to equal(first)
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "second")).to equal(second)
+    GC.start(full_mark: true, immediate_sweep: true)
+
+    expect(described_class.attempt_trace_for(first)).to include(request_id: "first")
+    expect(described_class.attempt_trace_for(second)).to include(request_id: "second")
+  end
+
+  # @spec LLM-ROUTING-012
+  it "allows unreachable frozen responses and their traces to be collected" do
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message) { String.new("temporary").freeze }
+    subject_reference, trace_reference = request_trace_references
+
+    5.times { GC.start(full_mark: true, immediate_sweep: true) }
+
+    expect(subject_reference).not_to be_weakref_alive
+    expect(trace_reference).not_to be_weakref_alive
+  end
+
+  # @spec LLM-ROUTING-012
+  it "preserves immediate provider values without requiring singleton classes" do
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_return(42, :ok, true)
+
+    [ 42, :ok, true ].each do |value|
+      expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120)).to equal(value)
+    end
+  end
+
   # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059
   it "retains the earlier permanent failure as selected when a fallback times out" do
     fallback = create(:runner, user: owner, runner_key: "gemini",
@@ -773,5 +811,10 @@ RSpec.describe Llm::Request do
     end
 
     expect(offenders).to be_empty
+  end
+
+  def request_trace_references
+    subject = described_class.call(agent_run: run, prompt: "Assess", timeout: 120)
+    [ WeakRef.new(subject), WeakRef.new(described_class.attempt_trace_for(subject)) ]
   end
 end
