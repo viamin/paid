@@ -767,7 +767,7 @@
   Browser submissions SHALL display that response
   rather than discard it through a redirect-only Turbo submission.
   Every editable setup input SHALL have an associated label. Docker hosts SHALL be
-  discoverable through Operations on desktop and mobile. Setup and inventory
+  discoverable as Docker Hosts through Operations on desktop and mobile. Setup and inventory
   SHALL fit phone viewports while retaining access to overflowing table columns.
   *Tests:* `spec/requests/docker_hosts_spec.rb`,
   `spec/requests/navigation_spec.rb`, `spec/system/docker_hosts_management_spec.rb`.
