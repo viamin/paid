@@ -1304,3 +1304,14 @@ dequeue, and leaves the notification in place until assessment reconciliation
 records sufficient evidence. Current assessments and unchanged retry
 generations do not create another audit. A notification that also records
 unresolved external prerequisites keeps its gate until those states clear.
+
+### Stalled candidate evidence query
+
+The stalled-closeout SQL prefilter first limits run-recorded evidence to each
+source issue, then applies the existing project, goal and canonical PR URL
+conditions. An OFFSET 0 optimization boundary prevents PostgreSQL from replacing
+this narrow issue lookup with repeated intersections of a broad project/goal
+index. Tenant policies remain active inside the source lookup. This avoids
+loading historical merged evidence across all projects for a small open-issue
+candidate set. Parent-linked and no-code evidence and admission exclusions stay
+unchanged for one project and project lists.
