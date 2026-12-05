@@ -41,7 +41,10 @@ class PullRequestImplementationLinkBackfillJob < ApplicationJob
     client = project.client
     return unless client
 
-    github_issue = client.issue(project.full_name, pull_request.github_number)
+    # Persisted pull-request numbers belong to the repository the project
+    # reads work items from, which is the upstream repository when the
+    # project targets pull requests upstream.
+    github_issue = client.issue(project.issue_target_repository, pull_request.github_number)
     Issues::UpsertFromGithub.call(project:, github_issue:)
   end
 

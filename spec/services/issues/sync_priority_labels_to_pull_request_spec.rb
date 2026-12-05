@@ -81,7 +81,7 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequest do
       create(:pull_request_implementation_link, pull_request: pull_request, issue: issue)
       allow(github_client).to receive(:remove_labels_from_issue).and_return(removed: [ "P2" ], failed: [])
 
-      described_class.call_for_pull_request(pull_request)
+      described_class.call_for_pull_request(pull_request:)
 
       expect(github_client).to have_received(:add_labels_to_issue).with("viamin/paid", pull_request.github_number, [ "P1" ])
       expect(pull_request.reload.labels).to contain_exactly("P1", "manual")
@@ -94,7 +94,17 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequest do
       create(:pull_request_implementation_link, pull_request: pull_request, issue: p2)
       create(:pull_request_implementation_link, pull_request: pull_request, issue: p1)
 
-      described_class.call_for_pull_request(pull_request)
+      described_class.call_for_pull_request(pull_request:)
+
+      expect(github_client).to have_received(:add_labels_to_issue).with("viamin/paid", pull_request.github_number, [ "P1" ])
+    end
+
+    it "inherits priority from an issue that auto-pick skips" do # @spec PRIORITY-LABEL-SYNC-006
+      issue = create(:issue, project:, labels: [ "P1", "tracking" ])
+      pull_request = create(:issue, :pull_request, project:, labels: [ "manual" ])
+      create(:pull_request_implementation_link, pull_request:, issue:)
+
+      described_class.call_for_pull_request(pull_request:)
 
       expect(github_client).to have_received(:add_labels_to_issue).with("viamin/paid", pull_request.github_number, [ "P1" ])
     end
@@ -105,7 +115,7 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequest do
         inherited_priority_label: "P1")
       create(:pull_request_implementation_link, pull_request:, issue:)
 
-      described_class.call_for_pull_request(pull_request)
+      described_class.call_for_pull_request(pull_request:)
 
       expect(github_client).not_to have_received(:add_labels_to_issue)
       expect(github_client).not_to have_received(:remove_labels_from_issue)
@@ -117,7 +127,7 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequest do
       pull_request = create(:issue, :pull_request, project:, labels: [ "manual" ])
       create(:pull_request_implementation_link, pull_request:, issue:)
 
-      described_class.call_for_pull_request(pull_request)
+      described_class.call_for_pull_request(pull_request:)
 
       expect(pull_request.reload.inherited_priority_label).to eq("P1")
     end
@@ -216,6 +226,32 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequest do
 
       expect(pull_request.reload.labels).to contain_exactly("P2", "paid-generated")
       expect(pull_request.inherited_priority_label).to be_nil
+    end
+
+    # A partially applied replacement keeps the inherited label next to the
+    # desired one. That is a pending removal, not a human override, so the
+    # queued retry still removes the stale label.
+    # @spec PRIORITY-LABEL-SYNC-005
+    it "removes the stale inherited label when the queued retry repairs a partial replacement" do
+      issue = create(:issue, project: project, labels: [ "P1" ])
+      pull_request = create(:issue, :pull_request, project: project, labels: [ "P2" ],
+        inherited_priority_label: "P2")
+      create(:pull_request_implementation_link, pull_request: pull_request, issue: issue)
+      allow(github_client).to receive(:remove_labels_from_issue).and_return(
+        { removed: [], failed: [ { label: "P2", error: "temporary failure" } ] },
+        { removed: [ "P2" ], failed: [] }
+      )
+
+      expect { described_class.call_for_pull_request(pull_request:) }
+        .to have_enqueued_job(Issues::SyncPriorityLabelsToPullRequestJob).with(pull_request_id: pull_request.id)
+      expect(pull_request.reload.labels).to contain_exactly("P1", "P2")
+
+      Issues::SyncPriorityLabelsToPullRequestJob.perform_now(pull_request_id: pull_request.id)
+
+      expect(github_client).to have_received(:remove_labels_from_issue)
+        .with("viamin/paid", pull_request.github_number, [ "P2" ]).twice
+      expect(pull_request.reload.labels).to contain_exactly("P1")
+      expect(pull_request.inherited_priority_label).to eq("P1")
     end
 
     # @spec PRIORITY-LABEL-SYNC-005

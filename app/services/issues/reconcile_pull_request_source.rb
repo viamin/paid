@@ -36,7 +36,7 @@ module Issues
       conflict if pull_request.parent_issue_id.blank? && run_sources.map(&:issue).uniq.many?
       reconcile_parent(matches)
       pull_request.association(:implementation_issues).reset if links_changed
-      SyncPriorityLabelsToPullRequest.call_for_pull_request(pull_request) if links_changed && @sync_priority_labels
+      SyncPriorityLabelsToPullRequest.call_for_pull_request(pull_request:) if links_changed && @sync_priority_labels
       pull_request
     end
 
@@ -98,8 +98,10 @@ module Issues
     def development_sources
       return [] if @development_issue_references.nil?
 
+      # GitHub supplies the repository identity, so a reference without one
+      # cannot identify an issue in this project and is ignored.
       references = @development_issue_references.select do |reference|
-        reference.fetch(:repository).casecmp?(pull_request.project.issue_target_repository)
+        reference[:repository].to_s.casecmp?(pull_request.project.issue_target_repository)
       end
       issues_for(references.pluck(:number), "github_development")
     end
