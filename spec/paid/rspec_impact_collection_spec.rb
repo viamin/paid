@@ -42,7 +42,7 @@ RSpec.describe Paid::RspecImpact do
     git("init", "-q", "-b", "main")
     git("config", "user.name", "Collection fixture")
     git("config", "user.email", "fixture@example.invalid")
-    policy = JSON.parse(File.read(File.expand_path("../../.github/test-impact-policy.json", __dir__))).merge("mode" => "shadow")
+    policy = JSON.parse(File.read(File.expand_path("../../.github/test-impact-policy.json", __dir__)))
     write(Paid::RspecImpact::POLICY_PATH, JSON.generate(policy))
     %w[Gemfile.lock .tool-versions .github/workflows/ci.yml .github/workflows/test-impact-baseline.yml scripts/lib/rspec_shards.rb scripts/lib/rspec_impact.rb
       spec/rails_helper.rb spec/support/spec_coverage_decision.rb bin/rspec-shard bin/rspec-impact bin/prepare-test-bundle].each { |path| write(path, "# recipe fixture\n") }

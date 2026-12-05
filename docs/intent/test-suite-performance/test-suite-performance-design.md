@@ -448,8 +448,7 @@ in `.md`; missing, unsupported or unsafe values retain full execution. Automatic
 handling requires separate qualification under #5473. CI-only trials do not
 require a Paid worker transition. Paid still requires enabled,
 healthy recovery before automatically merging selected-test proof; CI trial
-authorization does not relax that merge gate. Missing or invalid acceptance
-data retains full execution. The kill switch immediately
+authorization does not relax that merge gate. The kill switch immediately
 restores full verification. Main pushes always run the full suite and coverage
 gate; selected PR evidence cannot publish a baseline.
 
