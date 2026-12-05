@@ -173,9 +173,13 @@
   scan-time auto-merge eligibility and the last-mile merge activity, SHALL
   create an actionable `merge_approval` Inbox entry with a human-review
   summary, and SHALL require a human to remove it before automatic merging can
-  resume, including when `auto_merge_mode` is `all`. Existing labels SHALL NOT
-  be automatically removed when policy settings change. PR prose SHALL NOT be
-  parsed as a merge-control signal.
+  resume, including when `auto_merge_mode` is `all`. A terminal execution stop
+  on a draft pull request SHALL remain separately owned technical-recovery work
+  and SHALL NOT itself create a merge decision, while an explicit
+  `paid-hold-review` on that pull request SHALL remain an independent visible
+  human-only decision. Existing labels SHALL NOT be automatically removed when
+  policy settings change. PR prose SHALL NOT be parsed as a merge-control
+  signal.
   *Code:* `app/services/automation/strategies/auto_merge.rb`,
   `app/temporal/activities/merge_pull_request_activity.rb`,
   `app/services/inbox/merge_approval.rb`,
