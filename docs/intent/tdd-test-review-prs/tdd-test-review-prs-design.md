@@ -37,6 +37,18 @@ and the run-scoped file boundary checks in
   review only through the existing completed-run, round, and retry limits; it
   never manufactures an unbounded pending trigger after those guards decline
   to request another review.
+- Non-strict review purpose: the queued review run carries the immutable
+  `test_contract` purpose. Its agent-harness review prompt evaluates only the
+  red-phase tests and permitted intent docs. Missing production behavior,
+  expected red assertions, and final-PR work are outside that review; an
+  unavailable local test environment remains a limitation, never a clean
+  verdict.
+- Existing verdict routing: trusted feedback from an earlier or mixed-purpose
+  review is classified through agent_harness before Paid chooses the next
+  phase. Missing-implementation-only feedback is deferred to implementation,
+  capability-only feedback retries the purpose-bound review within its existing
+  budget and then records a technical stop, and only the contract-defect part
+  of mixed feedback reaches a test-writing revision.
 - Draft-round cap: test-revision follow-ups caused by a persistent rejected
   test verdict are subject to the same `max_draft_review_rounds` hard cap as
   every other automatic draft follow-up, including no-change outcomes. At the

@@ -89,3 +89,23 @@
   test revisions beyond the cap. A zero limit SHALL remain disabled and an
   explicit operator restart SHALL retain its established counter-reset
   semantics.
+
+- [x] **TDD-PR-008** — A non-strict automated test-review run SHALL carry an
+  immutable `test_contract` purpose and SHALL use agent_harness to assess only
+  the red-phase tests and permitted intent documentation. It SHALL NOT reject
+  a valid proposed contract solely because production implementation is absent,
+  and unavailable local test capability SHALL be reported as a limitation
+  rather than a clean verdict. Trusted current rejection feedback SHALL be
+  classified through agent_harness before a follow-up is queued: feedback only
+  about missing implementation SHALL be deferred to implementation,
+  capability-only feedback SHALL use bounded technical recovery and then a
+  technical stop, and actual contract defects (including the defect portion of
+  mixed feedback) SHALL retain their reviewer/thread provenance for test-only
+  revision. An unavailable or contradictory classification SHALL stop
+  technically rather than approve or replay an impossible repair.
+  *Code:* `app/models/agent_run.rb`,
+  `app/services/tdd/classify_test_review_feedback.rb`,
+  `app/temporal/activities/scan_paid_prs_activity.rb`.
+  *Test:* `spec/models/agent_run_spec.rb`,
+  `spec/services/tdd/classify_test_review_feedback_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.

@@ -423,7 +423,8 @@ module Workflows
         issue_id: decision[:issue_id],
         source_pull_request_number: decision[:source_pull_request_number],
         goal: "review",
-        focus: decision[:focus] || "general"
+        focus: decision[:focus] || "general",
+        tdd_review_purpose: decision[:tdd_review_purpose]
       }, timeout: 30)
     end
 

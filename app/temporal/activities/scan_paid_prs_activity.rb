@@ -677,6 +677,8 @@ module Activities
           type: "review_goal_retry",
           details: "Retrying failed review-goal run (attempt #{failed_count + 1}/#{max_retries})"
         }
+        retry_purpose = review_goal_retry_purpose(project, issue, progress_state:) if tdd_test_review_pr?(issue)
+        retry_trigger[:tdd_review_purpose] = retry_purpose if retry_purpose.present?
       end
 
       result = case issue.pr_review_phase
@@ -1054,8 +1056,6 @@ module Activities
       end
 
       if tdd_review_rejected?(status_triggers)
-        sync_tdd_test_review_verdict!(client, project, issue, TDD_TEST_CHANGES_REQUESTED_LABEL,
-          head_sha: pr_head_sha(pr_data))
         return tdd_rejection_trigger(project, client, issue, reviews:, unresolved_threads:, pr_data:)
       end
 
@@ -1070,7 +1070,9 @@ module Activities
 
       return if tdd_review_goal_retry_limit_reached?(project, issue)
 
-      pending_review = check_paid_agent_review_status(project, issue)
+      pending_review = check_paid_agent_review_status(project, issue).map do |trigger|
+        trigger.merge(tdd_review_purpose: "test_contract")
+      end
       draft_trigger_payload(issue, pending_review) if pending_review.any?
     end
 
@@ -1217,18 +1219,73 @@ module Activities
       end
     end
 
-    # @spec TDD-PR-007
+    # @spec TDD-PR-007 TDD-PR-008
     def tdd_rejection_trigger(project, client, issue, reviews: nil, unresolved_threads: nil, pr_data: nil)
       return tdd_draft_review_limit_result(project, client, issue) if draft_review_limit_reached?(project, issue)
 
       feedback = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
       return escalate_trigger(issue, reason: "TDD test review requested changes, but no trusted current feedback is accessible") if feedback.blank?
-      return escalate_trigger(issue, reason: "TDD test revision reported no changes for the same unresolved feedback") if repeated_tdd_no_changes?(project, issue, feedback)
 
+      classification = Tdd::ClassifyTestReviewFeedback.call(project:, feedback:)
+      return tdd_feedback_classification_unavailable(project, issue, pr_data:) unless classification
+      return approve_phase_incompatible_tdd_feedback(client, project, issue, pr_data:) if classification.outcome == "missing_implementation"
+      return recover_unverified_tdd_review(project, issue, pr_data:) if classification.outcome == "capability_unavailable"
+
+      feedback = classification.feedback
+      return tdd_feedback_classification_unavailable(project, issue, pr_data:) if feedback.blank?
+      if repeated_tdd_no_changes?(project, issue, feedback)
+        return escalate_trigger(issue, reason: "TDD test revision reported no changes for the same unresolved feedback")
+      end
+
+      sync_tdd_test_review_verdict!(client, project, issue, TDD_TEST_CHANGES_REQUESTED_LABEL,
+        head_sha: pr_head_sha(pr_data))
       tdd_followup_trigger(issue,
         type: "tdd_test_changes_requested",
         details: "Test review requested changes before implementation",
         feedback: feedback)
+    end
+
+    def approve_phase_incompatible_tdd_feedback(client, project, issue, pr_data:)
+      sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL, head_sha: pr_head_sha(pr_data))
+      tdd_followup_trigger(issue, type: "tdd_tests_approved",
+        details: "Test contract accepted; implementation feedback deferred to the implementation phase")
+    end
+
+    def recover_unverified_tdd_review(project, issue, pr_data:)
+      if issue.review_goal_retry_count.to_i >= review_goal_max_retries(project)
+        record_tdd_review_technical_stop(project, issue, pr_data:,
+          reason: "The red-phase test-contract review capability is unavailable.")
+        return tdd_followup_trigger(issue, type: "tdd_review_technical_stop",
+          details: "Test-contract review capability remained unavailable after bounded recovery")
+      end
+
+      draft_trigger_payload(issue, [ {
+        type: "review_goal_retry",
+        details: "Retrying unavailable test-contract review capability",
+        tdd_review_purpose: "test_contract"
+      } ]).merge(current_review_goal_retry_count: issue.review_goal_retry_count)
+    end
+
+    def record_tdd_review_technical_stop(project, issue, pr_data:, reason:)
+      head_sha = pr_head_sha(pr_data)
+      return unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/) && issue.parent_issue
+
+      existing = PullRequests::TechnicalMergeBlockers.entries(issue)
+        .find { |entry| entry["key"] == "tdd_review_capability" && entry["head_sha"] == head_sha }
+      return if existing
+
+      PullRequests::TechnicalMergeBlockers.record!(issue:, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha:,
+        reason:,
+        owner_issue_id: issue.parent_issue.id,
+        release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+    end
+
+    def tdd_feedback_classification_unavailable(project, issue, pr_data:)
+      record_tdd_review_technical_stop(project, issue, pr_data:,
+        reason: "Trusted red-phase review feedback could not be classified safely.")
+      tdd_followup_trigger(issue, type: "tdd_review_technical_stop",
+        details: "Trusted test-review feedback could not be classified safely")
     end
 
     # A rejected test verdict is an automatic draft follow-up just like CI or
@@ -2425,6 +2482,11 @@ module Activities
       return false if latest_run.review_posted_at.present?
 
       true
+    end
+
+    def review_goal_retry_purpose(project, issue, progress_state: nil)
+      latest_run = latest_finished_automatic_review_run(project, issue, progress_state:)
+      latest_run&.external_metadata.to_h["tdd_review_purpose"]
     end
 
     def last_completed_run(project, issue)

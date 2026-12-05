@@ -22,6 +22,7 @@ module Activities
       count_toward_draft_review_round = input.fetch(:count_toward_draft_review_round, false)
       expected_draft_review_count = input[:expected_draft_review_count]
       action_evidence = normalized_action_evidence(input[:action_evidence])
+      tdd_review_purpose = input[:tdd_review_purpose]
 
       project = Project.find(project_id)
       goal ||= project.account.tenant_setting&.default_goal || "create_pr"
@@ -126,7 +127,8 @@ module Activities
               # authorization still comes from the automatic workflow.
               external_metadata: run_external_metadata(
                 automatic_authorization: automatic_authorization,
-                action_evidence: action_evidence
+                action_evidence: action_evidence,
+                tdd_review_purpose: tdd_review_purpose
               ),
               auto_pick: auto_pick,
               count_toward_draft_review_round: count_toward_draft_review_round,
@@ -255,9 +257,10 @@ module Activities
       evidence.is_a?(Hash) ? evidence.stringify_keys : {}
     end
 
-    def run_external_metadata(automatic_authorization:, action_evidence:)
+    def run_external_metadata(automatic_authorization:, action_evidence:, tdd_review_purpose:)
       metadata = automatic_authorization ? { "automatic_authorization" => true } : {}
       metadata["action_evidence"] = action_evidence if action_evidence.present?
+      metadata["tdd_review_purpose"] = tdd_review_purpose if tdd_review_purpose.present?
       metadata
     end
 
