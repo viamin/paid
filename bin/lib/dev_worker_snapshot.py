@@ -108,7 +108,7 @@ class SourceSnapshot:
                 'primary_revision': revision, 'primary_signature': before,
                 'primary_deployment_revision': primary_identity, 'files': list(files), 'excluded_operational_notes': excluded}
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def capture_commit(self, destination, revision):
         if not re.fullmatch(r'[0-9a-f]{40}', revision):
             raise HandoffError('snapshot revision must be a full commit SHA')

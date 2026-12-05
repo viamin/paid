@@ -163,7 +163,7 @@ class Generations:
                 raise HandoffError('dirty primary source requires bin/dev-update --snapshot')
         return self.prepare(state)
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-012 DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-012 DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def prepare_snapshot(self, previous, *, local_only=False, revision=None):
         if self.environment.get('RAILS_ENV', 'development') != 'development' or self.git('rev-parse', '--abbrev-ref', 'HEAD') != 'main':
             raise HandoffError('local snapshots require the development primary checkout on main')

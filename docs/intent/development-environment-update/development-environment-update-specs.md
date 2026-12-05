@@ -2,7 +2,7 @@
 
 > Testable claims for safe automatic development-checkout updates.
 
-- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-016** — When an operator prepares an
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-015** — When an operator prepares an
   accepted-executor transition, Paid SHALL bind a separate clean worktree in
   the same repository, its exact accepted revision, fresh successful main-push
   CI and system verification in a private owner-only evidence file, private
@@ -14,7 +14,7 @@
   *Tests:* `spec/lib/paid/dev_executor_handoff_spec.rb`,
   `spec/support/dev_executor_handoff_cases.py`.
 
-- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-017** — While an accepted-executor
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-016** — While an accepted-executor
   transition owns maintenance, ordinary generation updates SHALL defer. Paid
   SHALL reuse the unchanged 120-second exclusive SDK drain, record exact stop
   intent, revalidate the bound source after acknowledgement, retain target
@@ -26,7 +26,7 @@
   *Tests:* `spec/support/dev_executor_handoff_cases.py`,
   `spec/support/dev_worker_generations_cases.py`.
 
-- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-018** — Paid SHALL complete an executor
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-017** — Paid SHALL complete an executor
   transition only after verifying exact new worker boots, clean target source,
   matching executor assertions, unchanged services/profiles/shared capacity,
   loaded GoodJob identity, target-owned web health and a detached healthy
@@ -219,7 +219,7 @@
   *Code:* `bin/lib/dev_worker_generations.py`.
   *Test:* `spec/support/dev_worker_generations_cases.py`.
 
-- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-015** — When an explicit committed local
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-020** — When an explicit committed local
   worker revision is requested, Paid SHALL require a full commit SHA descending
   from every active immutable local worker revision and from the current primary
   HEAD, then retain cumulative compatibility, readiness, shared-budget,

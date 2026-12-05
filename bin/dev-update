@@ -871,7 +871,7 @@ setup_and_start_dev() {
 
 }
 
-# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-015
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-020
 try_worker_generation_update() {
   local generation_mode=auto result=0
   local -a revision_args=()
