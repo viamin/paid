@@ -2,3 +2,9 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/scripts/retry_with_process_group_spec.rb
+--seed 60262
+--require ./.ephemeral-tests/native_download_order_control.rb
+--format json
+--out tmp/test_prof/native-ordering-6026.json
