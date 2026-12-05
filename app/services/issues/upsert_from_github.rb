@@ -16,6 +16,7 @@ module Issues
       was_open = issue.github_state == "open"
       was_closed = issue.persisted? && issue.github_state == "closed"
       previous_labels = Array(issue.labels)
+      development_issue_references = development_issue_references(project, github_issue)
 
       new_labels = extract_labels(github_issue)
       issue.update!(
@@ -33,7 +34,11 @@ module Issues
       )
 
       if issue.is_pull_request?
-        ReconcilePullRequestSource.call(pull_request: issue, sync_priority_labels: sync_implementation_priority)
+        ReconcilePullRequestSource.call(
+          pull_request: issue,
+          development_issue_references: development_issue_references,
+          sync_priority_labels: sync_implementation_priority
+        )
       end
       establish_local_tdd_gate(issue, project: project)
       reconcile_design_pull_request(project, github_issue, github_pull_request, design_pull_request) if issue.is_pull_request? && github_pull_request
@@ -91,6 +96,21 @@ module Issues
       SyncPriorityLabelsToPullRequest.call(issue: issue, project: project)
     end
     private_class_method :sync_priority_labels_to_pull_request
+
+    def self.development_issue_references(project, github_issue)
+      return unless pull_request_payload(github_issue).present?
+
+      project.client&.pull_request_closing_issue_references(project.issue_target_repository, github_issue.number)
+    rescue GithubClient::Error => error
+      Rails.logger.warn(
+        message: "github_sync.pull_request_development_links_unavailable",
+        project_id: project.id,
+        pull_request_number: github_issue.number,
+        error_class: error.class.name
+      )
+      nil
+    end
+    private_class_method :development_issue_references
 
     def self.reconcile_design_pull_request(project, github_issue, github_pull_request, design_pull_request)
       return unless design_pull_request

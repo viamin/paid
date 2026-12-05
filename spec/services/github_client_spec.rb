@@ -9,6 +9,39 @@ RSpec.describe GithubClient do
   let(:client) { described_class.new(token: token, health_endpoint: health_endpoint) }
   let(:api_base) { "https://api.github.com" }
 
+  describe "#pull_request_closing_issue_references" do
+    let(:closing_issue_nodes) do
+      [
+        { number: 12, repository: { nameWithOwner: "owner/repo" } },
+        { number: 34, repository: { nameWithOwner: "other/repo" } }
+      ]
+    end
+
+    it "returns repository-qualified closing and manually linked issues" do
+      stub_request(:post, "#{api_base}/graphql").to_return(
+        status: 200,
+        body: {
+          data: {
+            repository: {
+              pullRequest: {
+                closingIssuesReferences: {
+                  nodes: closing_issue_nodes,
+                  pageInfo: { hasNextPage: false }
+                }
+              }
+            }
+          }
+        }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
+
+      expect(client.pull_request_closing_issue_references("owner/repo", 42)).to eq([
+        { repository: "owner/repo", number: 12 },
+        { repository: "other/repo", number: 34 }
+      ])
+    end
+  end
+
   describe "HTTP cache configuration" do
     let(:other_token) { "ghp_other_test_token_1234567890123456789012" }
     let(:other_client) { described_class.new(token: other_token, health_endpoint: health_endpoint) }

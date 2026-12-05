@@ -20,11 +20,11 @@ removes a label the PR should no longer carry.
 ## Design
 
 `Issues::SyncPriorityLabelsToPullRequest` reconciles every open implementation
-pull request linked to an issue. Links may be producing-run evidence or an
-explicit closing reference on a manually opened PR. A PR may implement several
-issues; its desired priority is the highest configured priority present among
-those issues. Establishing or removing an implementation link reconciles the
-PR even when no issue label changed.
+pull request linked to an issue. Links may be producing-run evidence, a
+supported closing reference, or a manual GitHub Development relationship. A PR
+may implement several issues; its desired priority is the highest configured
+priority present among those issues. Establishing or removing an implementation
+link reconciles the PR even when no issue label changed.
 
 For each pull request it uses the same set difference used at creation time:
 
@@ -46,8 +46,12 @@ priority label didn't change. Pull-request records (`issue.is_pull_request?`)
 are excluded; only a plain issue's priority labels drive this flow.
 
 **Scope**: open pull requests only. A producing `create_pr` run remains durable
-source evidence; explicit closing references add implementation links without
-turning dependency declarations or ordinary mentions into source evidence.
+source evidence. Body parsing recognizes supported closing references even when
+GitHub ignores them for a non-default target branch. The GitHub GraphQL
+`closingIssuesReferences` relation supplies repository-qualified Development
+links, including manually linked issues. An unavailable relation read preserves
+stored Development evidence; a successful empty result removes it. Dependency
+declarations and ordinary mentions remain non-implementation references.
 
 **Gating**: `project.inherit_priority_labels?` already folds in the
 upstream-mode check (`upstream_feature_enabled?(:pr_labeling)`), so a single
@@ -106,6 +110,7 @@ Test: `spec/services/issues/sync_priority_labels_to_pull_request_spec.rb`,
 | Human-applied PR priority label override | Issue labels always win; no override detection | Track "last Paid-applied label" to let a human relabel the PR and have it stick | No existing data captures which priority label was Paid-applied vs human-applied on the PR; adding that tracking is speculative scope beyond the reported failure mode (stale label never updates). Revisit if a human override need is reported. |
 | Where to hook the reconciliation | `Issues::UpsertFromGithub.call`, gated on an actual priority-label diff | A separate follow-up job polling all open PRs on a cron, like `RecoverMissingPullRequestLabelsJob` | The issue's priority labels change at the point of a GitHub sync; hooking there reacts immediately and avoids an unbounded polling window. A diff guard before the PR lookup keeps bulk syncs from adding an unconditional per-issue query. |
 | Explicit PR sources | Persist an implementation-link row per PR/issue evidence | Reuse the singular `parent_issue_id` | A join preserves multiple implementation issues while retaining legacy parent and producing-run provenance. |
+| Development-link availability | Preserve stored Development evidence when GitHub cannot return the relation | Treat failure as an empty relation | Unknown evidence must not silently erase a previously observed implementation link. |
 
 ## Open Questions & Future Decisions
 
