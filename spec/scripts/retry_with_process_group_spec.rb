@@ -168,7 +168,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
         fast_supervision.merge(environment, "DEPENDENCY_SETUP_MAX_ATTEMPTS" => "3"), script_path, installer_path
       )
 
-      expect(status.exitstatus).to eq(1)
+      expect(status.exitstatus).to eq(22)
       expect(File.readlines(attempts_path, chomp: true)).to eq(%w[1 2 3])
       expect(File.exist?(ready_path)).to be(false)
     end
@@ -285,7 +285,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
       fast_supervision, script_path, "bash", "-c", "echo $$ > '#{child_pid_file}'; exec sleep 60"
     )
 
-    expect(status.exitstatus).to eq(1)
+    expect(status.exitstatus).to eq(124)
     child_pid = Integer(child_pid_file.read)
     expect { Process.kill(0, child_pid) }.to raise_error(Errno::ESRCH)
   ensure
@@ -297,7 +297,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
     fixture = RetryExhaustionFixture.new
     status = fixture.run(script_path, fast_supervision.merge("DEPENDENCY_SETUP_TERMINATION_GRACE" => "0.5s"))
 
-    expect(status.exitstatus).to eq(1)
+    expect(status.exitstatus).to eq(124)
     expect(fixture.attempts).to eq(%w[1 2 3])
     expect(fixture.events).to match([
       /attempt:1:leader:\d+/,
@@ -393,7 +393,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
       "trap '' TERM; echo $$ > '#{child_pid_file}'; exec tail -f /dev/null"
     )
 
-    expect(status.exitstatus).to eq(1)
+    expect(status.exitstatus).to eq(124)
     child_pid = Integer(child_pid_file.read)
     expect { Process.kill(0, child_pid) }.to raise_error(Errno::ESRCH)
   ensure

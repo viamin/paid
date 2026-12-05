@@ -252,9 +252,12 @@ run_attempt() {
   return "$status"
 }
 
+last_status=1
 for attempt in $(seq 1 "$attempt_limit"); do
   if run_attempt "$@"; then
     exit 0
+  else
+    last_status=$?
   fi
 
   if [[ "$attempt" -lt "$attempt_limit" ]]; then
@@ -263,4 +266,4 @@ for attempt in $(seq 1 "$attempt_limit"); do
   fi
 done
 
-exit 1
+exit "$last_status"

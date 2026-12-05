@@ -15,8 +15,8 @@ module Runners
   #   row lease (RunnerCredential#with_lock) before materialization.
   # - A CLI rotation written to the native auth file inside a container is
   #   harvested back into the canonical RunnerCredential after the run, under
-  #   the same per-credential lockfile lease the provisioner uses, so runs
-  #   sharing one credential serialize against each other.
+  #   a short persistence lease. Codex commands run concurrently; OpenCode and
+  #   OMP retain their execution leases.
   #
   # Size note: the three rotating runners' lifecycles are deliberately
   # co-located in one service because their storage formats differ while the
@@ -136,10 +136,8 @@ module Runners
       end
 
       # Refreshes the canonical credential under a per-credential row lease when
-      # its access token is near expiry. With +provision:+ true (materialization
-      # follows immediately) the post-lock re-check is bypassed so the
-      # materialized auth reflects the token current at window entry, matching
-      # Containers::Provision#refresh_codex_managed_credential_with_lease!.
+      # its access token is near expiry. Codex rechecks expiry after acquiring
+      # the row lease so simultaneous logins do not repeat a completed refresh.
       # Exchange failures are non-fatal and reported as :refresh_failed; the
       # caller proceeds with the existing token, as the provisioner does.
       def refresh_if_near_expiry!(credential, runner_key:, provision: false)
@@ -148,7 +146,7 @@ module Runners
         return :not_needed unless near_expiry?(credential, runner_key: runner_key)
 
         credential.with_lock do
-          if provision || near_expiry?(credential.reload, runner_key: runner_key)
+          if (provision && runner_key.to_s != "codex") || near_expiry?(credential.reload, runner_key: runner_key)
             exchange_refresh_token!(credential, runner_key: runner_key) ? :refreshed : :refresh_failed
           else
             :not_needed
@@ -215,14 +213,20 @@ module Runners
       # Processes raw harvest exec output and persists a valid rotation.
       # Returns the provider Result contract (reasons match the provisioner's
       # telemetry codes) instead of raising for known bad rotations.
-      def persist_rotation!(credential, runner_key:, raw:, timeout: nil) # @spec LLM-ROUTING-005 LLM-ROUTING-013
+      def persist_rotation!(credential, runner_key:, raw:, timeout: nil, expected_updated_at: nil) # @spec LLM-ROUTING-005 LLM-ROUTING-013
         with_persistence_timeout(credential, timeout) do
-          case runner_key.to_s
-          when "codex" then persist_codex_rotation!(credential, raw)
-          when "opencode" then persist_opencode_rotation!(credential, raw)
-          when "omp" then persist_omp_rotation!(credential, raw)
-          else
-            raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
+          credential.with_lock do
+            if credential.revoked? || (expected_updated_at && credential.updated_at != expected_updated_at)
+              return Result.new(supported: true, performed: false, reason: "materialization_stale")
+            end
+
+            case runner_key.to_s
+            when "codex" then persist_codex_rotation!(credential, raw)
+            when "opencode" then persist_opencode_rotation!(credential, raw)
+            when "omp" then persist_omp_rotation!(credential, raw)
+            else
+              raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
+            end
           end
         end
       rescue ArgumentError, JSON::ParserError => e
@@ -407,6 +411,11 @@ module Runners
         return rejection_result("malformed_rotated_credential") unless parsed.codex_auth?
 
         return rejection_result("rotated_credential_missing_access_token") unless parsed.access_token.present?
+
+        current = CodexCredentials::Secret.parse(credential.token.to_s)
+        if parsed.tokens == current.tokens
+          return Result.new(supported: true, performed: false, reason: "no_rotated_credential")
+        end
 
         update_credential_from_rotation!(credential, token: rotated,
           expires_at: parsed.expires_at || credential.expires_at, storage_format: "codex_auth_json")
