@@ -23,6 +23,8 @@ from dev_worker_snapshot import SourceSnapshot
 
 
 ROLES = ('poll', 'agent')
+BOOTSTRAP_ENVIRONMENT_OVERRIDES = ('BUNDLE_BIN_PATH', 'BUNDLE_GEMFILE', 'BUNDLER_SETUP', 'BUNDLER_VERSION',
+                                   'RUBYLIB', 'RUBYOPT', 'RUBYGEMS_GEMDEPS', 'PORT', 'TMUX')
 COMPATIBLE_PREFIXES = ('app/services/', 'app/models/', 'app/jobs/', 'app/controllers/',
                        'app/views/', 'app/helpers/', 'app/assets/', 'app/javascript/',
                        'app/temporal/activities/', 'spec/', 'docs/')
@@ -69,9 +71,7 @@ class Generations:
         self.initial_readiness = Path(readiness or os.environ.get('TMPDIR', '/tmp')).absolute()
         self.timeout = timeout
         self.environment = {key: value for key, value in os.environ.items()
-                            if not key.startswith('GIT_') and key not in (
-                                'BUNDLE_BIN_PATH', 'BUNDLE_GEMFILE', 'BUNDLER_SETUP', 'BUNDLER_VERSION',
-                                'RUBYLIB', 'RUBYOPT', 'RUBYGEMS_GEMDEPS', 'PORT', 'TMUX')}
+                            if not key.startswith('GIT_') and key not in BOOTSTRAP_ENVIRONMENT_OVERRIDES}
 
     def save(self, state):
         write_json(self.state_path, state)
@@ -96,6 +96,8 @@ class Generations:
         generation.rmdir()
 
     def run(self, mode='auto'):
+        if (self.directory / 'executor-transition.json').exists() or (self.directory / 'executor-transition.json').is_symlink():
+            raise HandoffError('an executor transition owns this workspace; use its recorded operating target')
         if self.state_path.exists() or self.state_path.is_symlink():
             state = read_json(self.state_path)
             if state.get('phase', '').startswith('bootstrap_'):
@@ -701,7 +703,7 @@ end
             time.sleep(0.2)
         raise HandoffError('control-plane services did not become running after restart')
 
-    def drain(self, state):
+    def drain(self, state, *, before_stop=None):
         if state['phase'] == 'stopped':
             self.verify_stopped(state)
             return 4
@@ -735,6 +737,12 @@ end
                 drain.recover(self.timeout)
             else:
                 drain.acquire(self.timeout)
+            if before_stop:
+                try:
+                    before_stop()
+                except BaseException:
+                    drain.abort()
+                    raise
             drain.checkpoint('stopping')
             for value in snapshots.values():
                 token = str(value['pid']) + ':' + str(value['process_start_ticks'])
@@ -762,7 +770,7 @@ end
         if any(controller.live(value) for value in state['maintenance_snapshots'].values()):
             raise HandoffError('maintenance original remains alive')
         # Reuse the complete process discovery boundary; no activity-count shortcut.
-        self.command(['python3', str(self.root / 'bin/lib/worker_admission_cohort.py'),
+        self.command(['python3', str(Path(__file__).with_name('worker_admission_cohort.py')),
                       '--workspace', str(self.root), '--absent'])
 
     def finish_drained(self, state):

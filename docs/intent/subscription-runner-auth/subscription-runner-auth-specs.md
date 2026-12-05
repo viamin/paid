@@ -242,3 +242,20 @@
   SHALL NOT include credential contents or raw command output.
   *Tests:* `spec/services/containers/provision_spec.rb`.
   *Code:* `Containers::Provision`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-017** — Provider credential-management views
+  SHALL separately list policy-scoped canonical runner OAuth connections for
+  the selected runner or LLM-provider category. Each connection SHALL identify
+  its runner/provider, secret-free state, and expiry, and offer reconnect plus
+  available management navigation. The integration/API-key empty state SHALL
+  explain that it does not mean a runner OAuth connection is absent. Revoked,
+  expired, and another account's credentials SHALL remain accurately scoped;
+  no token, refresh material, or native JSON SHALL be rendered or duplicated.
+  A completed runner login SHALL redirect to this truthful default,
+  while a validated return path remains unchanged.
+  *Tests:* `spec/requests/claude_login_sessions_spec.rb`,
+  `spec/requests/codex_login_sessions_spec.rb`,
+  `spec/requests/integration_credentials_spec.rb`,
+  `spec/system/runner_oauth_connections_spec.rb`.
+  *Code:* `ClaudeLoginSessionsController`, `CodexLoginSessionsController`,
+  `IntegrationCredentialsController`, `integration_credentials/index`.
