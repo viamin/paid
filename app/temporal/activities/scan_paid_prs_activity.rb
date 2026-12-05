@@ -642,6 +642,8 @@ module Activities
       return :skipped if pr_data.nil?
 
       head_sha = pr_head_sha(pr_data)
+      return :skipped if head_sha.blank?
+
       head_updated_at = pr_head_commit_timestamp(client, project, issue, pr_data)
       live_pr_states[issue.id] = {
         draft: pr_data.draft == true,
@@ -740,7 +742,7 @@ module Activities
       independent = ci_failure_triggers_with_retry(fetch_check_runs(client, project, pr_data) || [],
         client: client, project: project, issue: issue)
       independent.concat(check_merge_conflicts(project, issue, pr_data))
-      independent.concat(check_conversation_comments(client, project, issue, last_completed_run(project, issue)))
+      independent.concat(check_conversation_comments(client, project, issue, last_completed_run(project, issue), pr_data:))
       independent.concat(check_actionable_labels(project, issue))
       return result.merge(triggers: independent, focus: focus_for(project, independent)) if independent.any?
 
@@ -909,7 +911,7 @@ module Activities
 
       # Look for actionable comments even when the only signal is a limited review.
       if !skip_comment_signals && environment_only_stop
-        all_triggers.concat(check_conversation_comments(client, project, issue, last_run))
+        all_triggers.concat(check_conversation_comments(client, project, issue, last_run, pr_data:))
 
         # Fall back to review bodies when no actionable signal was found.
         if all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
@@ -1797,7 +1799,7 @@ module Activities
       triggers.concat(check_non_enabled_bot_reviews(reviews, unresolved_threads,
         project: project, last_run: last_run, client: client, issue: issue))
       triggers.concat(human_review_thread_triggers(project, unresolved_threads))
-      triggers.concat(check_conversation_comments(client, project, issue, last_run))
+      triggers.concat(check_conversation_comments(client, project, issue, last_run, pr_data:))
       triggers.concat(standalone_review_feedback_from_reviews(project, reviews, last_run, issue: issue, client: client))
       triggers.concat(changes_requested_from_reviews(project, reviews, last_run))
       triggers.concat(check_actionable_labels(project, issue))
@@ -2534,7 +2536,7 @@ module Activities
         project: project, last_run: focused_run, client: client, issue: issue))
       triggers.concat(standalone_review_feedback_from_reviews(project, reviews, focused_run, issue: issue, client: client))
       triggers.concat(changes_requested_from_reviews(project, reviews, focused_run))
-      triggers.concat(check_conversation_comments(client, project, issue, focused_run))
+      triggers.concat(check_conversation_comments(client, project, issue, focused_run, pr_data:))
       triggers.concat(non_bot_review_gate_triggers(project, issue, pr_data, reviews, checks))
 
       { "focus_resolved" => triggers.empty? ? 1.0 : 0.0 }
@@ -2548,7 +2550,10 @@ module Activities
     end
 
     def conversation_resolution_scores(project, client, issue, focused_run)
-      triggers = check_conversation_comments(client, project, issue, focused_run)
+      pr_data = fetch_pr_data(client, project, issue)
+      return nil if pr_data.nil?
+
+      triggers = check_conversation_comments(client, project, issue, focused_run, pr_data:)
       { "focus_resolved" => triggers.empty? ? 1.0 : 0.0 }
     end
 
@@ -2570,7 +2575,7 @@ module Activities
         human_review_thread_triggers(project, unresolved_threads).empty? &&
         standalone_review_feedback_from_reviews(project, reviews, focused_run, issue: issue, client: client).empty? &&
         changes_requested_from_reviews(project, reviews, focused_run).empty? &&
-        check_conversation_comments(client, project, issue, focused_run).empty? &&
+        check_conversation_comments(client, project, issue, focused_run, pr_data:).empty? &&
         check_actionable_labels(project, issue).empty? &&
         check_merge_conflicts(project, issue, pr_data).empty?
 
@@ -3400,10 +3405,18 @@ module Activities
       [ pending, *thread_triggers ]
     end
 
-    def check_conversation_comments(client, project, issue, last_run) # @spec FOCUSED-RUN-010
+    # @spec FOCUSED-RUN-016
+    def check_conversation_comments(client, project, issue, last_run, pr_data: nil) # @spec FOCUSED-RUN-010
+      pr_data ||= fetch_pr_data(client, project, issue)
+      revision = pr_head_sha(pr_data)
+      return [] if revision.blank?
+
       cutoff = conversation_feedback_cutoff(project, issue, last_run)
       comments = pull_request_collector(project, client:)
         .fetch_recent_issue_comments(issue:, cutoff:) || []
+      return [] if comments.empty?
+
+      receipts = PullRequests::RecordOperatorAcceptanceReport.recorded_identities(pull_request: issue, revision:)
 
       relevant = comments.select do |c|
         login = c.user&.login
@@ -3413,6 +3426,7 @@ module Activities
         next false if cutoff && c.created_at && c.created_at <= cutoff
         next false if system_generated_comment?(c.body)
         next false if c.body.to_s.strip.length < MIN_COMMENT_LENGTH
+        next false if receipts.include?(PullRequests::RecordOperatorAcceptanceReport.identity_for(pull_request: issue, comment: c, revision:))
 
         true
       end
@@ -3558,7 +3572,7 @@ module Activities
         project: project, last_run: last_run, client: client, issue: issue).any?
       return false if standalone_review_feedback_from_reviews(project, reviews, last_run, issue: issue, client: client).any?
       return false if changes_requested_from_reviews(project, reviews, last_run).any?
-      return false if check_conversation_comments(client, project, issue, last_run).any?
+      return false if check_conversation_comments(client, project, issue, last_run, pr_data:).any?
       effective_checks = checks || []
       if checks.nil?
         logger.debug(

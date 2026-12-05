@@ -738,8 +738,8 @@ wait_for_workers_to_drain() {
     target="$(git rev-parse HEAD)" || return 1
   fi
   if ! worker_admission_begin "$target"; then
-    log "ERROR: Worker does not support task-safe worker quiescence; deferring worker adoption before stopping Overmind. Complete capability and supervisor identity must both be verified."
-    log "Legacy workers require the separately authorized maintenance path in TEMPORAL-ORCHESTRATION-021; readiness or activity counts are not acknowledgement."
+    log "ERROR: Worker admission could not be verified; deferring worker adoption before stopping Overmind. Check discovery, capability, identity and drain diagnostics."
+    log "Only verified legacy workers require the maintenance path in TEMPORAL-ORCHESTRATION-021; readiness or activity counts are not acknowledgement."
     return 1
   fi
 }

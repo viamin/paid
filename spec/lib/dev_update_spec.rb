@@ -40,6 +40,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
   # See spec/lib/dev_script_spec.rb for rationale.
   around do |example|
     previous = ENV["DEV_SUPERVISOR_FAST_DIAGNOSTICS"]
+    previous_socket = ENV.delete("OVERMIND_SOCKET")
     ENV["DEV_SUPERVISOR_FAST_DIAGNOSTICS"] = "1"
     # Isolate the worker readiness flag directory (TMPDIR) per example so the
     # stub workers' flag files cannot leak across examples or into the host's
@@ -54,6 +55,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     end
   ensure
     ENV["DEV_SUPERVISOR_FAST_DIAGNOSTICS"] = previous
+    ENV["OVERMIND_SOCKET"] = previous_socket
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-013
@@ -750,7 +752,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).to eq([ "git pull" ])
 
       updater_log = read_updater_log(dir)
-      expect(updater_log).to include("does not support task-safe worker quiescence")
+      expect(updater_log).to include("Worker admission could not be verified")
       expect(updater_log).to include("TEMPORAL-ORCHESTRATION-021")
       expect(updater_log).not_to include("Full restart update complete.")
     end
@@ -768,7 +770,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
 
       expect(status.success?).to be(false), "stdout: #{stdout}\nstderr: #{stderr}"
       expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).to eq([ "git pull" ])
-      expect(read_updater_log(dir)).to include("does not support task-safe worker quiescence")
+      expect(read_updater_log(dir)).to include("Worker admission could not be verified")
     end
   end
 
@@ -922,7 +924,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
 
         expect(status.success?).to be(false), "stdout: #{stdout}\nstderr: #{stderr}"
         expect_calls(dir, [ "git pull", "ensure-worktree-databases", "rails db:migrate" ])
-        expect(read_updater_log(dir)).to include("Database migrations are current.", "does not support task-safe worker quiescence")
+        expect(read_updater_log(dir)).to include("Database migrations are current.", "Worker discovery failed:")
         expect(File.read(File.join(dir, "migrate-schema-env.log")).strip).to eq("1")
       end
     end

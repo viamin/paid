@@ -392,7 +392,8 @@ RSpec.describe Llm::Request do
       per_runner_timeout: 60, fallback_runner_identifiers: [ fallback.routing_key ],
       response_validator: ->(candidate) { candidate.output == "ok" })
 
-    expect(result).to eq(malformed)
+    GC.start(full_mark: true, immediate_sweep: true)
+    expect(result).to equal(malformed)
     expect(described_class.attempt_trace_for(result)).to include(selected_attempt_ordinal: 2)
   end
 
@@ -409,10 +410,66 @@ RSpec.describe Llm::Request do
     expect { described_class.call(agent_run: run, prompt: "Assess", timeout: 120,
       per_runner_timeout: 60, fallback_runner_identifiers: [ fallback.routing_key ]) }
       .to raise_error(AgentHarness::TimeoutError, "fallback timeout") do |error|
+        GC.start(full_mark: true, immediate_sweep: true)
         expect(error).to be_frozen
         GC.start
         expect(described_class.attempt_trace_for(error)).to include(selected_attempt_ordinal: 2)
       end
+  end
+
+  # @spec LLM-ROUTING-012
+  it "retains independent traces for equal frozen responses across garbage collection" do
+    response_type = Struct.new(:output) do
+      def success? = true
+    end
+    first = response_type.new("ok").freeze
+    second = response_type.new("ok").freeze
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_return(first, second)
+
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "first")).to equal(first)
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "second")).to equal(second)
+    GC.start(full_mark: true, immediate_sweep: true)
+
+    expect(first).to eql(second)
+    expect(described_class.attempt_trace_for(first)).to include(request_id: "first")
+    expect(described_class.attempt_trace_for(second)).to include(request_id: "second")
+  end
+
+  # @spec LLM-ROUTING-012
+  it "retains distinct frozen String responses and their traces across garbage collection" do
+    first = String.new("ok").freeze
+    second = String.new("ok").freeze
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_return(first, second)
+
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "first")).to equal(first)
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "second")).to equal(second)
+    GC.start(full_mark: true, immediate_sweep: true)
+
+    expect(described_class.attempt_trace_for(first)).to include(request_id: "first")
+    expect(described_class.attempt_trace_for(second)).to include(request_id: "second")
+  end
+
+  # @spec LLM-ROUTING-012
+  it "retains an interned frozen String response without defining a singleton class" do
+    output = "interned provider response".freeze
+    allow(provider).to receive_messages(subscription_unset_vars: [], send_message: output)
+
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "interned")).to equal(output)
+    GC.start(full_mark: true, immediate_sweep: true)
+
+    expect(described_class.attempt_trace_for(output)).to include(request_id: "interned")
+  end
+
+  # @spec LLM-ROUTING-012
+  it "preserves immediate provider values without requiring singleton classes" do
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_return(42, :ok, true)
+
+    [ 42, :ok, true ].each do |value|
+      expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120)).to equal(value)
+    end
   end
 
   # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059
