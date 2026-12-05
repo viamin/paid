@@ -4111,6 +4111,30 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(recovery_types).to eq([ "review_environment_unavailable" ])
       end
 
+      context "when a provider fails in a verified environment" do
+        before do
+          create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic", base_commit_sha: review_head,
+            source_pull_request_number: 42, external_metadata: {
+              "automatic_review_dependencies" => { "version" => 1, "status" => "selected", "head_sha" => review_head, "agent_image_id" => review_image.id },
+              "review_dependency_image" => ReviewDependencyImages::Selection.for_automatic_review(project: project, image_id: review_image.id),
+              "review_dependency_capability" => { "status" => "available" }
+            })
+        end
+
+        # @spec CONTAINER-RUNTIME-081
+        it "retains bounded provider retries despite the older limited review" do
+          expect(recovery_types).to include("paid_agent_review_pending", "review_goal_retry")
+          expect(recovery_types).not_to include("review_environment_unavailable", "ready_for_owner", "owner_approved")
+        end
+
+        # @spec CONTAINER-RUNTIME-081
+        it "does not renew an exhausted provider retry allowance" do
+          enable_paid_agent_review!(project, max_review_goal_retries: 1)
+          expect(recovery_types).to include("review_environment_unavailable")
+          expect(recovery_types).not_to include("paid_agent_review_pending", "review_goal_retry")
+        end
+      end
+
       # @spec CONTAINER-RUNTIME-081
       it "does not resume an escalated PR through environment recovery" do
         project.issues.find_by!(github_number: 42).update!(pr_review_phase: "escalated")

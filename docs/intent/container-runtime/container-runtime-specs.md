@@ -1255,8 +1255,12 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   image, immutable local content, and uncached current head, only if that PR/head
   has not already attempted the image. Recovery SHALL preserve existing review
   budgets and active-run exclusion, SHALL NOT grant clean-review/merge credit,
-  and SHALL NOT repeat an unchanged capability. Unavailable or failed probes SHALL
-  retain the stop without writing runs or changing pilot/build flags.
+  and SHALL NOT repeat an unchanged unavailable capability. A failed automatic
+  review whose current head and selected image passed capability verification
+  without posting a review SHALL retain its existing bounded provider retry path;
+  an older limited-review marker SHALL NOT suppress that retry. A newer attempt
+  or unavailable outcome SHALL supersede that evidence. Unavailable or failed
+  probes SHALL retain the stop without writing runs or changing pilot/build flags.
   *Code:* `ReviewDependencyImages::AutomaticSelection`,
   `Activities::ProvisionContainerActivity`, `Activities::CloneRepoActivity`,
   `Activities::ScanPaidPrsActivity`.

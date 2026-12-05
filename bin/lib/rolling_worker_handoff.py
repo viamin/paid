@@ -383,22 +383,23 @@ class Handoff:
             self.new_requests(state, fence=True)
             self.save(state, 'rollback_draining')
         self.fence(self.old_paths, generation)
-        if not rollback:
-            self.new_requests(state, release=True)
         victim_paths = self.new_paths if rollback else self.old_paths
         victims = state['new'] if rollback else state['old']
         self.fence(victim_paths, generation)
         locks = []
         try:
-            for path in sorted(set(victim_paths.values())):
+            # Validate every gate before waiting on one or reopening admission.
+            for role, path in sorted(victim_paths.items()):
                 descriptor = os.open(str(path) + '.admission.lock', os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
                 stream = os.fdopen(descriptor, 'r+')
                 locks.append(stream)
-                role = next(role for role, value in victim_paths.items() if value == path)
                 gate = victims[role]['admission_gate']
                 info = os.fstat(descriptor)
                 if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or (info.st_dev, info.st_ino) != (gate['device'], gate['inode']):
                     raise HandoffError('worker admission lock was replaced')
+            if not rollback:
+                self.new_requests(state, release=True)
+            for stream in locks:
                 while True:
                     try:
                         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -414,6 +415,9 @@ class Handoff:
                 raise HandoffError('surviving worker changed during drain')
             for snapshot in survivor.values():
                 self.check_source(snapshot, deadline=deadline)
+            for role, path in victim_paths.items():
+                gate = victims[role]['admission_gate']
+                file_identity(Path(str(path) + '.admission.lock'), (gate['device'], gate['inode']))
             if state['phase'] not in ('retiring', 'rollback_retiring'):
                 for snapshot in victims.values():
                     self.verify_process(snapshot)

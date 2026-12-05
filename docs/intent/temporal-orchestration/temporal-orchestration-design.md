@@ -388,7 +388,10 @@ A durable handoff journal owns drain requests and the pool until completion
 or rollback, so a later handoff cannot strand an earlier generation. A timeout leaves the old
 workers draining and the replacement serving; repeating the command resumes
 that handoff. Rollback drains the replacement before reopening old admission.
-The controller revalidates the cohort during recovery and before retirement.
+The controller validates every victim gate before waiting on any gate or
+reopening replacement admission, and revalidates gate identities and the
+cohort before retirement. A replaced gate defers with both generations fenced;
+it does not rebind recorded identities or authorize termination.
 It records termination intent before signalling and never blindly repeats TERM.
 Unknown process state, another controller's requests, changed source, changed
 budgets or unsupported workers fail closed. Web and GoodJob updates remain

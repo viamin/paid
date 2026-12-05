@@ -153,7 +153,7 @@
   `spec/models/agent_run_spec.rb`,
   `spec/system/first_implementation_priority_spec.rb`.
 
-- [ ] **QUEUE-TIER-011** — When a queued automatic fresh `create_pr` run is
+- [x] **QUEUE-TIER-011** — When a queued automatic fresh `create_pr` run is
   the locally synchronized prerequisite, directly or transitively, of an open
   pull request's source issue, Paid SHALL refresh a revocable dependency-
   bottleneck marker before dequeue and rank that run after human and explicit
