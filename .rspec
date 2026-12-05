@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/services/automation/strategies/auto_pick/default_candidate_source_spec.rb,spec/services/issues/dependency_cycles_spec.rb,spec/services/issues/parse_dependencies_extract_spec.rb,spec/services/issues/parse_dependencies_spec.rb
+--seed 6065
+--format json
+--out tmp/test_prof/dependency-blocks-6065-green.json
