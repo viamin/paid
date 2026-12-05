@@ -410,6 +410,7 @@ RSpec.describe Llm::Request do
       per_runner_timeout: 60, fallback_runner_identifiers: [ fallback.routing_key ]) }
       .to raise_error(AgentHarness::TimeoutError, "fallback timeout") do |error|
         expect(error).to be_frozen
+        GC.start
         expect(described_class.attempt_trace_for(error)).to include(selected_attempt_ordinal: 2)
       end
   end

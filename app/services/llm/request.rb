@@ -4,7 +4,7 @@ module Llm
   # Routes application text through owned, configured runners and credentials.
   class Request
     MAX_ATTEMPTS = 5
-    FROZEN_ATTEMPT_TRACES = ObjectSpace::WeakMap.new
+    FROZEN_ATTEMPT_TRACES = ObjectSpace::WeakKeyMap.new
     FROZEN_ATTEMPT_TRACES_LOCK = Mutex.new
 
     def self.call(...) = new(...).call
