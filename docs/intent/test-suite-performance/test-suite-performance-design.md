@@ -597,7 +597,9 @@ execution and dependency-image historical-recipe specs as explicit always-run
 contracts. Mapping eligibility and trusted-measurement contracts also remain
 always-run because implementation digests read source bytes without invoking
 the changed method. These contracts read or execute Paid source outside the
-parent example's traced calls. Their inclusion must not depend on the current
+parent example's traced calls. The frozen-response lifetime contract also remains
+mandatory because its Ruby child executes the request implementation outside
+parent coverage. Their inclusion must not depend on the current
 presence of constants in that source. This coverage is one part of the source-input audit; the audit flag
 remains false until the complete inventory and indirect readers are accepted.
 
