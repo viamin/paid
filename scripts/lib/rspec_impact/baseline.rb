@@ -70,16 +70,17 @@ module Paid
         skipped = []
         expected_recipe = RspecImpact.recipe(@root, @policy_sha)
         indexed = @client.baseline_artifacts.select { |item| item["name"] == "rspec-impact-baseline" && !item["expired"] }
-          .group_by { |item| item.dig("workflow_run", "id") }
         RspecImpact.check(indexed.any?, "baseline_unavailable")
+        artifacts_by_run = indexed.group_by { |item| item.dig("workflow_run", "id") }
+        publishers_by_id = @client.publishers.to_h { |run| [ run.fetch("id"), run ] }
         candidates = 0
         downloaded_before = @download_bytes || 0
-        @client.publishers.sort_by { |run| -run.fetch("id") }.each do |run|
+        indexed.map { |item| item.dig("workflow_run", "id") }.uniq.each do |run_id|
           sha = nil
+          run = publishers_by_id[run_id]
           next unless trusted_publisher?(run)
 
-          matching = indexed.fetch(run.fetch("id"), [])
-          next if matching.empty?
+          matching = artifacts_by_run.fetch(run_id)
 
           candidates += 1
           RspecImpact.check(candidates <= MAX_CANDIDATES, "baseline_search_budget_exceeded")
@@ -164,7 +165,7 @@ module Paid
       end
 
       def trusted_publisher?(run)
-        run["path"] == PUBLISHER && run["event"] == "workflow_run" && run["head_branch"] == @branch &&
+        run.is_a?(Hash) && run["path"] == PUBLISHER && run["event"] == "workflow_run" && run["head_branch"] == @branch &&
           run["status"] == "completed" && run["conclusion"] == "success" &&
           run.dig("repository", "full_name").to_s.casecmp?(@repo)
       end

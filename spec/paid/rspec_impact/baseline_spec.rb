@@ -161,6 +161,24 @@ RSpec.describe Paid::RspecImpact::Baseline do
   end
 
   # @spec TEST-SUITE-054
+  it "searches indexed baseline artifacts in their newest-first order" do
+    api = published_client
+    prepend_baseline(api, fingerprint: "f" * 64)
+    newer, older = api.baseline_artifacts
+    newer_run = api.publishers.first
+    older_run = api.publishers.last
+    api.define_singleton_method(:publishers) { [ older_run, newer_run ] }
+    api.define_singleton_method(:baseline_artifacts) { [ newer, older ] }
+
+    manifest, = described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha)
+
+    expect(manifest).to include("baseline_artifact_id" => 99, "skipped_baselines" => [ {
+      "publisher_run_id" => 101, "source_sha" => sha, "reason" => "incompatible_recipe"
+    } ])
+  end
+
+  # @spec TEST-SUITE-054
   it "bounds the baseline candidate count before downloading another archive" do
     api = published_client
     previous_runs = api.publishers
