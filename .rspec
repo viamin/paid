@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/mcp/tools/registry_authorization_parity_spec.rb,spec/mcp/tools/registry_spec.rb,spec/services/prompts/build_for_pr_spec.rb,spec/services/pull_requests/record_operator_acceptance_report_spec.rb,spec/temporal/activities/prepare_pr_prompt_activity_spec.rb,spec/temporal/activities/queue_agent_run_activity_spec.rb,spec/temporal/activities/scan_paid_prs_activity_conversation_feedback_spec.rb,spec/temporal/activities/scan_paid_prs_activity_focus_resolution_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb
+--seed 5519
+--format json
+--out tmp/test_prof/operator-reports-5519-green.json
