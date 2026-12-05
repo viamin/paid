@@ -104,6 +104,12 @@ preflight as a failure, while remaining skipped when the preflight is
 intentionally skipped for an untrusted pull request. Tool authors update the reviewed inventory whenever they
 add, remove, rename, or change the write classification of an MCP tool.
 
+The required preflight also runs the exhaustive ApplicationJob queue inventory
+before impact planning and sharded tests, reusing its Ruby and database setup.
+It retains explicit queue assignments, records elapsed time even on failure,
+and propagates the original result through the existing shard dependency and
+stable test gate. Local `bin/ci` runs the same inventory before lint and audit.
+
 The same shard paths install the pinned ast-grep binary before running specs.
 Each release-asset transfer has explicit connection and total-transfer bounds.
 The existing finite, process-group supervisor retries the complete install and
