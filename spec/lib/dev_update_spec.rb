@@ -58,6 +58,138 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     ENV["OVERMIND_SOCKET"] = previous_socket
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-013
+  it "updates with and without migrations without invoking destructive database pruning" do
+    [ false, true ].each do |migration_trigger|
+      Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+        script_path = prepare_script_fixture(dir)
+        write_executable(File.join(dir, "bin", "prune-worktree-databases"), <<~BASH)
+          #!/usr/bin/env bash
+          touch prune-invoked
+          exit 0
+        BASH
+        %w[poll agent].each { |mode| FileUtils.rm_f(worker_readiness_path(mode)) }
+        env = migration_trigger_env(dir)
+        env.delete("DEV_UPDATE_CHANGED_FILES") unless migration_trigger
+        env.delete("DEV_UPDATE_RESTART_TRIGGER_FILES") unless migration_trigger
+
+        stdout, stderr, status = Open3.capture3(env, script_path, "--full", chdir: dir)
+
+        expect(status.success?).to be(true), "stdout=#{stdout}\nstderr=#{stderr}\n#{read_updater_log(dir)}"
+        expect(File.exist?(File.join(dir, "setup-ran"))).to be(true)
+        expect(File.exist?(File.join(dir, "prune-invoked"))).to be(false)
+      end
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "leaves a pending rolling handoff serving work without pulling or stopping services" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(2)\n")
+
+      _stdout, _stderr, status = Open3.capture3(trigger_context_env(dir), script_path, "--full", chdir: dir)
+
+      expect(status.exitstatus).to eq(2)
+      expect(File.exist?(File.join(dir, "calls.log"))).to be(false)
+      expect(read_updater_log(dir)).to include("handoff is pending")
+      expect(read_updater_log(dir)).not_to include("update complete")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "does not fall through to a supervisor restart after a managed generation failure" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(1)\n")
+
+      _stdout, _stderr, status = Open3.capture3(trigger_context_env(dir), script_path, "--lightweight", chdir: dir)
+
+      expect(status.exitstatus).to eq(1)
+      expect(File.exist?(File.join(dir, "calls.log"))).to be(false)
+      expect(read_updater_log(dir)).to include("no supervisor restart is authorized")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+  it "keeps a pending snapshot out of setup and database pruning" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(2)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
+      _, _, status = Open3.capture3(env, script_path, "--snapshot", chdir: dir)
+      expect(status.exitstatus).to eq(2)
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "routes a pinned snapshot revision through normal generation admission" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"),
+        "import sys, json\nopen('generation-args', 'w').write(json.dumps(sys.argv[1:]))\nraise SystemExit(2)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
+      _, _, status = Open3.capture3(env, script_path, "--snapshot-revision", "c" * 40, chdir: dir)
+      expect(status.exitstatus).to eq(2)
+      expect(File.read(File.join(dir, "generation-args"))).to include('"--mode", "snapshot", "--revision", "' + "c" * 40 + '"')
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "rejects an unpinned snapshot ref before generation operations" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "open('generation-ran', 'w').write('unexpected')\n")
+      _, _, status = Open3.capture3(poll_env, script_path, "--snapshot-revision", "HEAD", chdir: dir)
+      expect(status.exitstatus).to eq(1)
+      expect(File.exist?(File.join(dir, "generation-ran"))).to be(false)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+  it "targets the primary supervisor when invoked from a snapshot worker" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      primary_socket = File.join(dir, "primary.sock")
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "import os\nopen('target-socket', 'w').write(os.environ['OVERMIND_SOCKET'])\nraise SystemExit(2)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
+        "OVERMIND_SOCKET" => File.join(dir, "snapshot.sock"), "PAID_DEV_UPDATE_OVERMIND_SOCKET" => primary_socket)
+      _, _, status = Open3.capture3(env, script_path, "--snapshot", chdir: dir)
+      expect(status.exitstatus).to eq(2)
+      expect(File.read(File.join(dir, "target-socket"))).to eq(primary_socket)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+  it "does not turn an unsupported snapshot into ordinary maintenance" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(3)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
+      _, _, status = Open3.capture3(env, script_path, "--snapshot", chdir: dir)
+      expect(status.success?).to be(false)
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "uses ordinary drained maintenance for an unmanaged explicit drained request" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+
+      _stdout, stderr, status = Open3.capture3(trigger_context_env(dir), script_path, "--drained", chdir: dir)
+
+      expect(status.success?).to be(true), stderr
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(true)
+      expect(read_updater_log(dir)).to include("Full restart update complete")
+    end
+  end
+
   # @spec POSTGRESQL-PERSISTENCE-011
   it "disables automatic schema dumps for setup and migration subprocesses" do
     [ false, true ].each do |migration_trigger|
@@ -151,7 +283,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       stdout, stderr, status = Open3.capture3(env, script_path, "--full", chdir: dir)
       updater_log = read_updater_log(dir)
 
-      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
+      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}\n#{updater_log}" }
       expect(File.exist?(socket_path)).to be(false)
       expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
       expect(File.exist?(File.join(dir, "setup-ran"))).to be(true)
@@ -1511,7 +1643,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     FileUtils.cp(script_source, script_path)
     FileUtils.chmod("+x", script_path)
     FileUtils.cp(File.expand_path("../../bin/lib/dev_supervisor.sh", __dir__), File.join(dir, "bin", "lib", "dev_supervisor.sh"))
-    %w[dev_worker_admission.sh worker_admission.py worker_admission_cohort.py].each do |name|
+    %w[dev_worker_admission.sh worker_admission.py worker_admission_cohort.py rolling_worker_handoff.py dev_worker_generations.py dev_worker_snapshot.py].each do |name|
       FileUtils.cp(File.expand_path("../../bin/lib/#{name}", __dir__), File.join(dir, "bin", "lib", name))
     end
 
