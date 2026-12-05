@@ -497,6 +497,153 @@ class GenerationCases(unittest.TestCase):
             capture.return_value.discard.assert_called_once_with(destination)
             self.assertFalse(destination.parent.exists())
 
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_snapshot_requires_an_existing_immutable_local_generation(self):
+        with patch.object(self.manager, 'git', return_value='main'), \
+                patch('dev_worker_generations.Handoff') as controller:
+            with self.assertRaisesRegex(HandoffError, 'immutable'):
+                self.manager.prepare_snapshot(None, local_only=True, revision='c' * 40)
+            controller.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_snapshot_routes_only_explicit_requests_and_preserves_pending_target(self):
+        state = {'phase': 'active', 'target': 'a' * 40, 'local_snapshot': True}
+        self.manager.save(state)
+        with patch.object(self.manager, 'prepare_snapshot', return_value=0) as prepare:
+            self.assertEqual(self.manager.run('snapshot', revision='c' * 40), 0)
+            prepare.assert_called_once_with(state, local_only=True, revision='c' * 40)
+        with self.assertRaisesRegex(HandoffError, 'explicit'):
+            self.manager.run('auto', revision='c' * 40)
+        state['phase'] = 'handoff'
+        self.manager.save(state)
+        with patch.object(self.manager, 'resume', return_value=2) as resume, \
+                patch.object(self.manager, 'prepare_snapshot') as prepare:
+            self.assertEqual(self.manager.run('snapshot', revision='c' * 40), 2)
+            resume.assert_called_once_with(state)
+            prepare.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_a_pinned_request_defers_against_a_recorded_bootstrap(self):
+        self.manager.save({'phase': 'bootstrap_draining', 'target': 'a' * 40})
+        with patch.object(self.manager, 'resume_snapshot') as resume:
+            with self.assertRaisesRegex(HandoffError, 'immutable'):
+                self.manager.run('snapshot', revision='c' * 40)
+            resume.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_a_pinned_request_defers_against_a_drained_maintenance(self):
+        self.manager.save({'phase': 'stopped', 'target': 'a' * 40})
+        with patch.object(self.manager, 'drain') as drain:
+            with self.assertRaisesRegex(HandoffError, 'immutable'):
+                self.manager.run('snapshot', revision='c' * 40)
+            drain.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_snapshot_retains_ancestry_and_cumulative_compatibility_gates(self):
+        previous = {'new_readiness': str(self.root / 'old'), 'local_snapshot': True}
+        fixture = self.fixture()
+        old = fixture.handoff.snapshot(fixture.old)
+        for mode in ('dropped_source', 'incompatible', 'compatible'):
+            with self.subTest(mode=mode):
+                def git(*arguments):
+                    if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
+                        return 'main'
+                    if arguments == ('rev-parse', 'HEAD'):
+                        return 'd' * 40
+                    if arguments[0] == 'rev-parse':
+                        return 'c' * 40
+                    if arguments[0] == 'merge-base':
+                        self.assertEqual(arguments[1], '--is-ancestor')
+                        self.assertIn(arguments[2], {item['revision'] for item in old.values()} | {'d' * 40})
+                        self.assertEqual(arguments[3], 'c' * 40)
+                        if mode == 'dropped_source':
+                            raise HandoffError('not a descendant')
+                        return ''
+                    if arguments[0] == 'diff':
+                        return 'config/pending.rb\0' if mode == 'incompatible' else 'app/services/repair.rb\0'
+                    raise AssertionError(arguments)
+                with patch.object(self.manager, 'git', side_effect=git), \
+                        patch('dev_worker_generations.Handoff') as handoff, \
+                        patch('dev_worker_generations.cohort_check'), patch('dev_worker_generations.source_check'), \
+                        patch('dev_worker_generations.SourceSnapshot') as capture, \
+                        patch.object(self.manager, 'check_headroom'), patch.object(self.manager, 'check_database_headroom'), \
+                        patch.object(self.manager, 'resume', return_value=0) as resume:
+                    handoff.return_value.snapshot.return_value = old
+                    capture.return_value.capture_commit.return_value = {'revision': 'c' * 40, 'primary_deployment_revision': None}
+                    if mode == 'compatible':
+                        self.assertEqual(self.manager.prepare_snapshot(previous, local_only=True, revision='c' * 40), 0)
+                        capture.return_value.capture_commit.assert_called_once()
+                        capture.return_value.capture.assert_not_called()
+                        self.assertEqual(resume.call_args.args[0]['target'], 'c' * 40)
+                    else:
+                        with self.assertRaises(HandoffError):
+                            self.manager.prepare_snapshot(previous, local_only=True, revision='c' * 40)
+                        resume.assert_not_called()
+                        if mode == 'dropped_source':
+                            capture.assert_not_called()
+                        else:
+                            capture.return_value.discard.assert_called_once()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_a_pinned_revision_must_descend_from_the_primary_head(self):
+        previous = {'new_readiness': str(self.root / 'old'), 'local_snapshot': True}
+        fixture = self.fixture()
+        old = fixture.handoff.snapshot(fixture.old)
+        checked = []
+
+        def git(*arguments):
+            if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
+                return 'main'
+            if arguments == ('rev-parse', 'HEAD'):
+                return 'd' * 40
+            if arguments[0] == 'rev-parse':
+                return 'c' * 40
+            if arguments[0] == 'merge-base':
+                checked.append(arguments[2])
+                if arguments[2] == 'd' * 40:
+                    raise HandoffError('not a descendant')
+                return ''
+            if arguments[0] == 'diff':
+                return 'app/services/repair.rb\0'
+            raise AssertionError(arguments)
+
+        with patch.object(self.manager, 'git', side_effect=git), \
+                patch('dev_worker_generations.Handoff') as handoff, \
+                patch('dev_worker_generations.cohort_check'), patch('dev_worker_generations.source_check'), \
+                patch('dev_worker_generations.SourceSnapshot') as capture, \
+                patch.object(self.manager, 'check_headroom'), patch.object(self.manager, 'check_database_headroom'):
+            handoff.return_value.snapshot.return_value = old
+            capture.return_value.capture_commit.return_value = {'revision': 'c' * 40, 'primary_deployment_revision': None}
+            with self.assertRaisesRegex(HandoffError, 'descend'):
+                self.manager.prepare_snapshot(previous, local_only=True, revision='c' * 40)
+        self.assertIn('d' * 40, checked)
+        capture.return_value.capture_commit.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_a_failed_ancestry_check_names_the_failing_condition(self):
+        previous = {'new_readiness': str(self.root / 'old'), 'local_snapshot': True}
+        fixture = self.fixture()
+        old = fixture.handoff.snapshot(fixture.old)
+
+        def git(*arguments):
+            if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
+                return 'main'
+            if arguments == ('rev-parse', 'HEAD'):
+                return 'd' * 40
+            if arguments[0] == 'rev-parse':
+                return 'c' * 40
+            if arguments[0] == 'merge-base':
+                raise HandoffError('generation operation failed: git')
+            raise AssertionError(arguments)
+
+        with patch.object(self.manager, 'git', side_effect=git), \
+                patch('dev_worker_generations.Handoff') as handoff, \
+                patch('dev_worker_generations.cohort_check'), patch('dev_worker_generations.source_check'):
+            handoff.return_value.snapshot.return_value = old
+            with self.assertRaises(HandoffError) as failure:
+                self.manager.prepare_snapshot(previous, local_only=True, revision='c' * 40)
+        self.assertIn('must descend from', str(failure.exception))
+
     def orphan_fixture(self):
         proc = self.root / 'proc'
         proc.mkdir()
