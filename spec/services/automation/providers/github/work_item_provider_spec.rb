@@ -165,6 +165,16 @@ RSpec.describe Automation::Providers::Github::WorkItemProvider do
       expect(result.first.actor_login).to eq("dave")
     end
 
+    it "maps pull request draft transitions" do
+      event = { event: "converted_to_draft", created_at: Time.utc(2026, 1, 1), actor: { login: "Owner" } }
+      expect(client).to receive(:issue_events).with("acme/widgets", 42).and_return([ event ])
+
+      result = adapter.fetch_issue_timeline(repo: "acme/widgets", number: 42)
+
+      expect(result.first.event).to eq(:converted_to_draft)
+      expect(result.first.actor_login).to eq("owner")
+    end
+
     it "falls back to :other for unknown events" do
       event = { event: "transferred", created_at: Time.utc(2026, 1, 1), actor: { login: "Dave" } }
       expect(client).to receive(:issue_events).and_return([ event ])

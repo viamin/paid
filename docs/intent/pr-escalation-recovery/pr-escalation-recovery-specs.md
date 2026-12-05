@@ -40,7 +40,7 @@
 ## Clearing an escalation
 
 - [x] **PR-ESCALATION-005** — When an escalation is cleared by an owner-initiated
-  path (the owner removing `paid-escalated`, the pull request being converted to
+  path (the owner removing `paid-escalated`, a verified owner conversion to
   draft while escalated, or an operator Unblock action), the system SHALL apply
   one clearing operation that clears the escalated phase and the escalation
   reason, removes `paid-escalated` from the pull request's labels, zeroes
@@ -52,6 +52,18 @@
   *Test:* `spec/models/issue_spec.rb`,
   `spec/temporal/activities/dismiss_escalation_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **PR-ESCALATION-029** — A ready or escalated pull request SHALL restart
+  from a draft conversion only when provider-neutral timeline history records a
+  `converted_to_draft` event by a trusted owner after the current cycle began
+  and the live draft PR HEAD equals the HEAD recorded for that cycle. An
+  escalated pull request's cycle begins at its escalation.
+  The system SHALL fail closed and preserve the escalation, counters, reset
+  markers, token allowance, and holds when the PR was already draft, history is
+  unavailable, the actor is untrusted, the event is old, or the HEAD changed.
+  *Code:* `MarkEscalatedActivity#execute`,
+  `ScanPaidPrsActivity#maybe_restart_draft`.
+  *Test:* `spec/temporal/activities/scan_paid_prs_activity_restart_label_spec.rb`.
 
 - [x] **PR-ESCALATION-006** — When an escalation is cleared, the system SHALL
   set the pull request's review phase to `restarted` if the pull request is a

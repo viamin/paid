@@ -88,7 +88,12 @@ Three owner-initiated ways in, one outcome:
 1. **Remove `paid-escalated` on GitHub.** The scan's escalated branch detects
    the missing label and clears the escalation.
 2. **Convert the PR to draft on GitHub.** The scan restarts the PR into the
-   `restarted` phase.
+   `restarted` phase only after provider timeline evidence shows that a trusted
+   owner converted it to draft after the current scan cycle began and while the
+   cycle's recorded HEAD remains current. An escalated PR uses its escalation
+   start as that cycle boundary. A pre-existing draft state,
+   label churn, an unavailable history, an untrusted conversion, or an event
+   from a prior cycle is not an authorization.
 3. **Unblock from the dashboard.** Applies the same clearing immediately,
    without waiting for a scan cycle, and removes `paid-escalated` on GitHub so
    the PR does not re-sync as escalated.
@@ -175,7 +180,9 @@ infrastructure blip recovering is not a reason to hand the PR a fresh budget of
 draft rounds.
 
 The clearing operation governs escalation only. Converting a `ready` PR to draft
-is a restart, not a recovery, and keeps its own narrower reset.
+is a restart, not a recovery, and keeps its own narrower reset. Escalated
+restarts lock the issue while applying the proven transition, so concurrent
+scans can grant that authority once only.
 
 ## Concurrency and boundaries
 
