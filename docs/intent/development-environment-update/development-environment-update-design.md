@@ -123,6 +123,11 @@ code. The readiness facts remain evidence about worker adoption
 only and do not attest
 application-level behavior.
 
+The worker validates CLI and environment modes before Rails boot and publishes
+the resolved mode to `TEMPORAL_WORKER_MODE`. CLI-only role launches therefore
+use the same distinct readiness files as environment-configured launches;
+conflicting modes fail before application initialization.
+
 ## Temporal Worker Quiescence Before Restart
 
 Activity-body counts are observability only: a Temporal task can already be
