@@ -187,6 +187,17 @@ PR. A matching active run is returned as a duplicate; otherwise the original
 uniqueness error propagates for diagnosis. Failed admission rolls back any
 enhancement-round accounting and does not enqueue queue processing.
 
+Admission dispatch is immediate after the admission transaction commits.
+Presentation broadcasts are noncritical to that handoff: a render failure is
+contained at the `AgentRun` broadcast callback and logged with the persisted
+run ID, allowing the activity to retain its runner-selection audit and enqueue
+the existing `ProcessRunQueueJob`. A caller retry reconciles the original
+queued row and re-enqueues that same processor; it never creates a replacement
+row or consumes another admission allocation. Before a new admission, the
+activity checks that migrations are current. A pending migration declines new
+work rather than relying on a Rails health endpoint that may be unavailable
+while a newly loaded execution path lacks its schema.
+
 ## Human-input pauses and stale recovery
 
 Stale recovery distinguishes a recoverable execution pause from a deliberate
@@ -377,7 +388,10 @@ A durable handoff journal owns drain requests and the pool until completion
 or rollback, so a later handoff cannot strand an earlier generation. A timeout leaves the old
 workers draining and the replacement serving; repeating the command resumes
 that handoff. Rollback drains the replacement before reopening old admission.
-The controller revalidates the cohort during recovery and before retirement.
+The controller validates every victim gate before waiting on any gate or
+reopening replacement admission, and revalidates gate identities and the
+cohort before retirement. A replaced gate defers with both generations fenced;
+it does not rebind recorded identities or authorize termination.
 It records termination intent before signalling and never blindly repeats TERM.
 Unknown process state, another controller's requests, changed source, changed
 budgets or unsupported workers fail closed. Web and GoodJob updates remain

@@ -135,6 +135,33 @@ phases nor rewrites run timestamps. Other focuses consume nothing. All other cut
 consumers (review threads, changes requested, review-bot status, CI, policy
 and budget gates) keep using completed runs only.
 
+### Explicit operator acceptance reports
+
+An authorized project operator may use `record_operator_acceptance_report` to
+record a trusted PR conversation comment as acceptance evidence rather than a
+coding request. The recorder fetches the comment and current provider head,
+then writes the existing account activity audit event with the project/PR,
+authorized actor, comment identity and body digest, exact head revision,
+environment, results, and unrun capabilities. It creates no `AgentRun`, does
+not alter comment watermarks, counters, budgets, or active owners, and is
+idempotent for the same comment body and revision. The fetched head scopes the
+report-only purpose; recording does not certify which revision was tested or
+satisfy separate CI, review or operating-acceptance requirements. An unavailable current head
+defers recording before an audit receipt is created.
+
+The scanner suppresses only an exact current receipt: same PR, comment ID and
+body digest, and current head revision. A mismatched receipt, changed comment, stale head,
+untrusted comment, Paid status comment, or later neighboring actionable comment
+therefore remains distinct and follows ordinary trusted-comment admission.
+Without verified revision data, recording and automatic conversation admission
+defer without acknowledging the comments.
+Purpose is selected by the explicit authorized operation, never inferred from
+keywords or prose. Existing account activity UI/API/MCP audit readers expose
+the receipt and its provenance. Prepared PR prompts carry matching reports as
+quarantined acceptance evidence, separate from actionable conversation
+instructions; a later genuine request still follows normal queue and prompt
+preparation, with ordinary duplicate admission protection.
+
 ## Standalone review-feedback routing
 
 Standalone GitHub review bodies use the same latest-review-per-author and
@@ -247,8 +274,26 @@ run while the head and captured thread versions are unchanged. This is technical
 reconciliation work, visible in run logs and metadata, with release by an
 explicit normal retry, a new head, or changed feedback. It consumes no additional
 coding rounds and does not create a human-only hold or merge authorization.
-Independent CI, conflict, conversation, review-request and top-level review-body
-work remains eligible. A review body without associated inline comments is not
-part of the captured thread scope, even when older unresolved bot threads remain.
+Independent CI, conflict, conversation and review-request work remains eligible.
 Resolution still checks current head and thread versions before GitHub writes.
 Activity and scanner behavior changes without changing workflow command order.
+
+### Bounded assessment recovery
+
+One assessment activity may make at most two text requests sharing the existing
+120-second request budget including cleanup. Each request receives only the
+remaining time; the first request retains its existing allowance.
+Pass the precise remaining duration, including fractional seconds, so clock
+sampling cannot truncate the first request or discard a final partial second.
+Only unsuccessful responses without a permanent failure signal and transient
+harness failures may retry. Typed authentication, configuration, rate-limit,
+billing and quota signals do not retry; unknown unsuccessful responses remain
+explicitly unknown and receive at most one retry. Cancellation propagates. Invalid or
+inconclusive semantic results do not retry and cannot authorize resolution.
+
+Persist each request's bounded category, exit code and allowlisted routing
+trace with the head/thread-bound assessment. Exclude raw errors, prompts,
+responses, credentials and unknown trace fields. A successful retry retains the
+prior failure evidence. Recovery uses the existing LLM policy and activity;
+it creates no coding run, changes no workflow commands and does not renew a
+historical run's budget. Exhaustion retains the existing technical stop.

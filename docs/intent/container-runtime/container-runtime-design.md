@@ -1233,9 +1233,21 @@ run. No installation, new build, retry allowance or source acceptance is implied
 The scanner honors the latest review run's recorded unavailable state for that
 head even without a posted review or marker. A newer review supersedes the state;
 a changed known head permits normal admission. Unknown-head failures remain held
-until an explicit normal review retry supplies new evidence. Existing budgets,
-review gates and tenant authority still apply. This does not classify arbitrary
-legacy review prose or activate the TIA pilot.
+until an explicit normal review retry supplies new evidence or verified prepared
+capability is available for the now-known current head. With automatic prepared
+reviews enabled, recovery checks the uncached head and exact manifest, active
+registered image, and immutable local content within the existing 60-second
+selection bound. It requests a normal review only when that PR/head has not
+already attempted the image; the selected image/head metadata persists before
+provider execution and prevents repeating an unavailable capability. When the
+latest automatic run verified the same checked-out head and image before a
+provider failure and posted no review, retain the normal bounded provider retry
+path. An older limited-review marker cannot mask successful preparation. A newer
+attempt or recorded unavailable outcome supersedes that verification. Finished-
+attempt and failure budgets and active-run exclusion still apply. Neither the typed
+stop nor a limited-review marker grants clean-review credit. A failed probe
+retains the stop. Recovery does not build images, change pilot flags, reset
+history or classify arbitrary review prose.
 
 ## References
 
