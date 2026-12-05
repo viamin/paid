@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/services/agent_runs/refresh_dependency_bottleneck_priority_spec.rb
+--seed 57871
+--format json
+--out tmp/test_prof/queue-stale-red-5787.json
