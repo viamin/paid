@@ -14,6 +14,8 @@ module AgentRuns
     end
 
     def call
+      AgentRun.where(issue_id: nil).where.not(dependency_bottleneck_priority_requested_at: nil)
+        .update_all(dependency_bottleneck_priority_requested_at: nil)
       candidates = candidate_rows
       return if candidates.empty?
 

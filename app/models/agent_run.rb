@@ -1313,7 +1313,7 @@ class AgentRun < ApplicationRecord
 
   # @spec QUEUE-TIER-011
   def dependency_bottleneck_priority?
-    dependency_bottleneck_priority_requested_at.present? && trigger_type == "automatic" &&
+    issue_id.present? && dependency_bottleneck_priority_requested_at.present? && trigger_type == "automatic" &&
       goal == "create_pr" && auto_pick? && source_pull_request_number.blank? && continuation_request_id.blank?
   end
 
@@ -1523,7 +1523,8 @@ class AgentRun < ApplicationRecord
       ) THEN 0
       WHEN agent_runs.operator_coding_priority_requested_at IS NOT NULL
         AND agent_runs.trigger_type = 'automatic' AND agent_runs.goal = 'create_pr' THEN 1
-      WHEN agent_runs.dependency_bottleneck_priority_requested_at IS NOT NULL
+      WHEN agent_runs.issue_id IS NOT NULL
+        AND agent_runs.dependency_bottleneck_priority_requested_at IS NOT NULL
         AND agent_runs.trigger_type = 'automatic' AND agent_runs.goal = 'create_pr'
         AND agent_runs.auto_pick = TRUE AND agent_runs.source_pull_request_number IS NULL
         AND agent_runs.continuation_request_id IS NULL THEN 2
