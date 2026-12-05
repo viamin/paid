@@ -202,7 +202,7 @@
   *Code:* `bin/dev-update`.
   *Test:* `spec/lib/dev_update_spec.rb`.
 
-- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-014** — Before starting either role in a
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-014** — Before starting either role in a
   worker snapshot, Paid SHALL link the existing nonempty primary development
   fallback signing file into the ignored snapshot configuration. The replacement
   worker SHALL resolve the same signing key as the primary application: the
