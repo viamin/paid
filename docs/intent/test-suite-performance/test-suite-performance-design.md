@@ -442,9 +442,11 @@ permissions and infrastructure spend remain governed by their existing owners.
 Selective execution requires an explicit go decision and failure-handling
 acceptance in the reviewed default-branch policy, a completed source-input
 audit, and the separate `PAID_TIA_SELECTIVE_ENABLED` repository opt-in. The
-acceptance record retains the recovery-rehearsal revision and identifies whether
-main failures receive manual handling or enabled automatic recovery. CI-only
-trials do not require a Paid worker transition. Paid still requires enabled,
+acceptance record retains the recovery-rehearsal revision. The CI-only trial
+requires `recovery_mode: manual` and an evidence reference under `docs/` ending
+in `.md`; missing, unsupported or unsafe values retain full execution. Automatic
+handling requires separate qualification under #5473. CI-only trials do not
+require a Paid worker transition. Paid still requires enabled,
 healthy recovery before automatically merging selected-test proof; CI trial
 authorization does not relax that merge gate. Missing or invalid acceptance
 data retains full execution. The kill switch immediately

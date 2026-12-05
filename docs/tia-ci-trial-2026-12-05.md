@@ -43,11 +43,13 @@ planning overhead, and a live kill-switch fallback remain trial measurements.
 The owner authorizes collecting those measurements after enablement rather than
 requiring them as a prerequisite. No runtime transition is part of this trial.
 
-The trial policy passed 60 examples across six complete policy, baseline,
+The trial policy and parser passed 62 examples across six complete policy, baseline,
 execution, workflow and collection spec files at seed 40147 in an isolated
 network-disabled container. Reporter IDs matched the discovered inventory, with
-zero failures, pending examples or errors outside examples. A prior 120-second
-QA timeout was rejected; the complete run took 208 seconds. This does not prove
+zero failures, pending examples or errors outside examples. The parser fix first
+reproduced two expected rejection failures among four policy examples, then
+passed the complete six-file scope in 148 seconds. The initial policy-only run
+passed 60 examples in 208 seconds; a prior 120-second QA timeout was rejected. This does not prove
 ordinary selected PR execution or savings.
 
 ## Activation and observation
