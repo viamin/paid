@@ -4,6 +4,27 @@
 > recoverable (#4120). Status markers: `[x]` implemented · `[ ]` active gap ·
 > `[D]` deferred. Each ID is a grep target (`grep -r PARTIAL-CLOSEOUT-001`).
 
+- [x] **PARTIAL-CLOSEOUT-066** — When Paid accepts a refreshed source-closure
+  assessment, it SHALL bind the result to the complete criterion inventory from
+  the current approved-intent revision, retaining stable criterion identities
+  and revision provenance. Every inventory criterion SHALL occur exactly once
+  in the assessment; a missing, duplicate, reworded, or mismatched identity
+  SHALL leave the assessment unresolved and SHALL NOT become acceptance by
+  disappearance. Successful native validations may support their matching
+  criteria but SHALL retain unrelated release, downstream-adoption, human, or
+  external requirements. A changed source/intent revision SHALL require a
+  fresh semantic assessment and preserve prior inventory history; a legacy
+  assessment without an inventory is incomplete for automatic or owner
+  closeout. Deterministic code validates inventory identity and completeness;
+  `agent_harness` remains the semantic assessor. Inventory lookup and closure
+  decisions SHALL remain scoped to the source issue and its account/project.
+  *Code:* `app/services/llm/analyze_partial_closeout.rb`,
+  `app/services/partial_closeouts/assessment.rb`,
+  `app/services/partial_closeouts/source_closure_disposition.rb`.
+  *Test:* `spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb`,
+  `spec/services/partial_closeouts/assessment_spec.rb`,
+  `spec/services/issues/auto_resolve_closeout_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-063** — When an authorized operator records a durable shared-delivery association from an open source issue to one same-account, same-project merged pull request, Paid SHALL bind the association to that pull request's canonical URL and immutable merged revision without changing its original parent or producer history. Only while that exact PR remains merged at that revision and the association is unrevoked SHALL `Issues::CloseoutEvidence` admit it as terminal delivery evidence and the eager queue suppress replacement implementation work; a changed, revoked, unmerged, cross-project, or otherwise mismatched association SHALL fail closed. SQL admission SHALL bind both referenced issue rows to the association project, including same-account cross-project attempts; freshness and evidence consumption SHALL independently reject legacy project mismatches. The association SHALL admit only the ordinary, bounded report-only acceptance-audit path; it SHALL not satisfy acceptance criteria, bypass closure gates, or infer authority from dependencies or issue text.
   *Code:* `app/mcp/tools/manage_shared_delivery_evidence.rb`,
   `app/models/shared_delivery_evidence_association.rb`,

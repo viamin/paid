@@ -112,6 +112,18 @@ RSpec.describe Issues::AutoResolveCloseout do
     expect(client).not_to have_received(:update_issue)
   end
 
+  # @spec PARTIAL-CLOSEOUT-066
+  it "does not close when a successful native result omits a retained release criterion" do
+    run = audit_run(captured_signature: authorize_closeout)
+    assessment = run.reconciliation.fetch("assessment")
+    assessment["criterion_inventory"] << { "id" => "release-v1", "criterion" => "Publish a containing release" }
+    run.update!(reconciliation: { "assessment" => assessment })
+
+    expect(described_class.call(agent_run: run, client:)).to eq(:blocked)
+    expect(issue.reload.github_state).to eq("open")
+    expect(client).not_to have_received(:update_issue)
+  end
+
   # @spec PROJECT-DELEGATION-009
   it "does not close when the delegated posture is revoked after audit admission" do
     run = audit_run(captured_signature: authorize_closeout)
