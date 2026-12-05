@@ -225,8 +225,11 @@ range's blob SHA for the same path is a verified base import (byte-identical
 content, no repair-authored delta) and needs no diff text in the prompt, which
 is what keeps the normal large-base-import/small-repair case inside the
 existing bounded context, time, and spend. Every unverified path receives
-bounded diff evidence: a complete or truthfully marked patch excerpt, or an
-explicit no-patch note for binary and API-omitted diffs. When the complete
+bounded diff evidence from both applicable comparisons: a complete or truthfully
+marked excerpt for each textual side, or an explicit no-patch note for binary
+and API-omitted diffs. An overlapping path reserves at least 200 characters
+per available side (or its complete shorter patch) before allocating spare
+space. The result range cannot consume the base-import comparison budget. When the complete
 inventory or the per-path evidence cannot be held within the established
 bounds, or when path metadata contains control characters that could forge
 inventory lines, the assessment fails closed before the harness call with an

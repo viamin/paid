@@ -5255,6 +5255,56 @@ RSpec.describe Containers::Provision do
       end
     end
 
+    context "when finalizing timeout diagnostics", :final_timeout_stop_intent do
+      [ [ :post_exec, 1.1 ], [ :docker_deadline, 1.1 ], [ :docker_skew, 0.85 ] ].each do |path, elapsed|
+        # @spec RUNNER-FALLBACK-014
+        it "publishes explicit live-container stop state for #{path}" do
+          clock = 100.0
+          allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { clock }
+          allow(service).to receive(:watchdog_poll_interval).and_return(10)
+          allow(mock_container).to receive(:exec) do
+            clock += elapsed
+            raise Docker::Error::DockerError, "connection reset" unless path == :post_exec
+
+            [ [], [], 0 ]
+          end
+
+          expect { service.execute("slow_command", timeout: 1) }
+            .to raise_error(described_class::TimeoutError) { |error|
+              expect(error.diagnostics).to include(container_stop_requested: false)
+            }
+          expect(mock_container).not_to have_received(:stop)
+        end
+      end
+
+      # @spec RUNNER-FALLBACK-014
+      it "does not change a caller's rescued timeout during a successful exec" do
+        previous = described_class::TimeoutError.new("previous attempt", diagnostics: { container_stop_requested: true })
+        allow(mock_container).to receive(:exec).and_return([ [], [], 0 ])
+
+        begin
+          raise previous
+        rescue described_class::TimeoutError
+          expect(service.execute("successful_command", timeout: 1)).to be_success
+        end
+
+        expect(previous.diagnostics).to include(container_stop_requested: true)
+      end
+
+      # @spec RUNNER-FALLBACK-014
+      it "preserves a real watchdog stop on the timeout leaving execute" do
+        allow(mock_container).to receive(:exec) do
+          Timeout.timeout(2) { Thread.pass until container_stopped.true? }
+          raise Docker::Error::DockerError, "connection closed"
+        end
+
+        expect { service.execute("hung_command", timeout: 0.01) }
+          .to raise_error(described_class::TimeoutError) { |error|
+            expect(error.diagnostics).to include(container_stop_requested: true)
+          }
+      end
+    end
+
     context "with startup timeout" do
       it "fires when exec produces no output" do
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &_block|

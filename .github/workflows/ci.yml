@@ -375,6 +375,16 @@ jobs:
       - name: Set up database
         run: bin/rails db:create db:schema:load
 
+      - name: Check ApplicationJob queue assignments
+        # @spec TEST-SUITE-050
+        run: |
+          started_at=$(date +%s)
+          status=0
+          bin/rspec spec/config/application_job_queue_priority_spec.rb || status=$?
+          elapsed_seconds=$(( $(date +%s) - started_at ))
+          printf 'ApplicationJob queue inventory elapsed: %ss\n' "$elapsed_seconds" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       - name: Check MCP write-tool inventory
         run: |
           started_at=$(date +%s)

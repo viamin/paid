@@ -70,6 +70,27 @@
 
 ## Conversation feedback consumption
 
+- [x] **FOCUSED-RUN-016** — When an actor authorized to manage a project
+  explicitly records a trusted, non-Paid-status PR comment as an operator
+  acceptance report, Paid SHALL fetch and bind the project/PR, actor, exact
+  comment identity and body digest, current head revision, environment,
+  results, and unrun capabilities in the existing account activity audit trail
+  without creating an `AgentRun`, changing a feedback watermark, or consuming
+  a repair allowance. The normal PR scanner SHALL suppress only that exact
+  current receipt; a stale revision, replay with changed body, untrusted or
+  status comment, and adjacent later actionable comment SHALL retain normal
+  admission. The recorder SHALL select report-only purpose explicitly and
+  SHALL NOT infer it from prose. Unavailable current revision data SHALL prevent
+  receipt creation and defer automatic conversation admission without acknowledging
+  the comments. Prepared prompts SHALL NOT present matching reports as coding
+  instructions; retained report context SHALL be identified as evidence while
+  preserving genuine requests and normal queue deduplication.
+  *Code:* `PullRequests::RecordOperatorAcceptanceReport`,
+  `Tools::RecordOperatorAcceptanceReport`,
+  `ScanPaidPrsActivity`, `Prompts::BuildForPr`.
+  *Test:* `spec/services/pull_requests/record_operator_acceptance_report_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_conversation_feedback_spec.rb`.
+
 - [x] **FOCUSED-RUN-010** — When a `create_pr` run on an existing PR
   completes or terminates `no_output` with the `no_changes` reason, the PR
   scanner SHALL use a cutoff immediately before the start second of the newest
@@ -219,8 +240,7 @@
   thread-only feedback at that head SHALL NOT admit another automatic coding
   run while reconciliation remains pending, inconclusive or unavailable, or
   an authorized resolution has not completed. Changed heads, changed feedback
-  and independent work, including a top-level review body without associated
-  inline comments, SHALL retain normal admission. Explicit normal retries
+  and independent work SHALL retain normal admission. Explicit normal retries
   SHALL remain available without changing round, spend or allowance history.
   No assessment failure SHALL resolve a thread or waive a review gate.
   *Code:* `ReviewThreads::FollowupAssessment`, `PreparePrPromptActivity`,
@@ -229,3 +249,22 @@
   *Tests:* `spec/services/review_threads/followup_assessment_spec.rb`,
   `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **FOCUSED-RUN-015** — When a follow-up assessment encounters an
+  unsuccessful response without a permanent failure signal or a transient
+  harness failure, Paid SHALL allow at most two text requests sharing the
+  existing120-second budget. Each request SHALL receive only the remaining
+  allowance, retaining fractional seconds without rounding down or extending
+  the shared deadline. Paid SHALL
+  persist bounded request categories, exit codes and allowlisted attempt traces,
+  including failures preceding success, without raw error or provider content.
+  Typed authentication, configuration, rate-limit, billing and quota failures,
+  explicit nonretryability, cancellation, invalid and inconclusive outcomes
+  SHALL NOT retry. Unknown unsuccessful responses SHALL retain their unknown
+  classification. Cancellation SHALL propagate.
+  Exhausted recovery SHALL retain the head/thread-bound technical stop;
+  recovery SHALL NOT repeat coding, renew historical allowances or change
+  workflow commands. Resolution SHALL retain its current-head evidence checks.
+  *Code:* `AssessFollowupReviewThreadsActivity`, `ReviewThreads::FollowupAssessment`.
+  *Tests:* `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
+  `spec/services/review_threads/followup_assessment_spec.rb`.

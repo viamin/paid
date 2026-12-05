@@ -150,7 +150,7 @@ module ExecutionRunners
     #
     # @param handle [RunnerHandle]
     # @param force [Boolean] force-kill rather than graceful stop
-    # @return [void]
+    # @return [Boolean] whether cleanup is confirmed
     def cleanup(handle:, force: false)
       raise NotImplementedError, "#{self.class} must implement ##{__method__}"
     end

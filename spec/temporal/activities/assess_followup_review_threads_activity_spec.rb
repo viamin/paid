@@ -6,7 +6,7 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
   let(:project) { create(:project, allowed_github_usernames: [ "viamin" ]) }
   let(:agent_run) { create(:agent_run, :running, project: project, source_pull_request_number: 42, custom_prompt: "Fix feedback") }
   let(:github_client) { instance_double(GithubClient) }
-  let(:response) { instance_double(AgentHarness::Response, success?: true, output: output) }
+  let(:response) { instance_double(AgentHarness::Response, success?: true, output: output, exit_code: 0, metadata: {}) }
   let(:trusted_comment) { { body: "Validate input", author: "viamin" } }
   let(:thread) { { id: "thread_1", is_resolved: false, comments: [ trusted_comment ] } }
   let(:output) do
@@ -22,6 +22,220 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
     allow(github_client).to receive(:detailed_compare_files).with(project.full_name, "base-sha", "current-head")
       .and_return([ { filename: "app/services/input.rb", patch: "+validate(input)" } ])
     allow(Llm::Request).to receive(:call).and_return(response)
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "recovers verification after a failed response without changing the coding outcome" do
+    agent_run.update!(status: "no_output", error_message: "no_changes")
+    failed = AgentHarness::Response.new(output: "secret response", error: "secret error", exit_code: 1, duration: 1, provider: :codex)
+    trace = { attempts: [ { ordinal: 1, runner_id: 6, provider: "codex", outcome: "unsuccessful_response", elapsed_ms: 1000, raw_error: "secret trace" } ] }
+    allow(Llm::Request).to receive(:attempt_trace_for).with(failed).and_return(trace)
+    allow(Llm::Request).to receive(:attempt_trace_for).with(response).and_return(nil)
+    allow(Llm::Request).to receive(:call).and_return(failed, response)
+
+    result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+    expect(result[:authorized]).to be(true)
+    expect(Llm::Request).to have_received(:call).twice
+    state = agent_run.reload.external_metadata.fetch("review_thread_assessment")
+    expect(state.fetch("requests").map { |item| item.fetch("category") }).to eq(%w[provider_unsuccessful success])
+    expect(state.fetch("requests").first).to include("exit_code" => 1)
+    expect(state.to_json).not_to include("secret")
+    expect(agent_run.status).to eq("no_output")
+    expect(agent_run.error_message).to eq("no_changes")
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "stops after two unsuccessful assessment requests and preserves their diagnostics" do
+    allow(response).to receive_messages(success?: false, exit_code: 137)
+
+    result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+    expect(result[:authorized]).to be(false)
+    expect(Llm::Request).to have_received(:call).twice
+    state = agent_run.reload.external_metadata.fetch("review_thread_assessment")
+    expect(state).to include("status" => "unavailable", "reason" => "provider_unsuccessful")
+    expect(state.fetch("requests").size).to eq(2)
+    expect(state.fetch("requests").last).to include("exit_code" => 137)
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "shares the original request budget across timeout recovery" do
+    activity = described_class.new
+    allow(activity).to receive(:assessment_now).and_return(100.0, 100.0, 190.0)
+    allow(Llm::Request).to receive(:call).and_raise(AgentHarness::TimeoutError, "secret timeout")
+    allow(Llm::Request).to receive(:call).with(prompt: anything, agent_run: agent_run, timeout: 30).and_return(response)
+
+    result = activity.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+    expect(result[:authorized]).to be(true)
+    expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: agent_run, timeout: 120).once
+    expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: agent_run, timeout: 30).once
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "preserves fractional time when the first clock readings differ" do
+    activity = described_class.new
+    allow(activity).to receive(:assessment_now).and_return(100.0, 100.125)
+
+    expect(activity.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(true)
+    expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: agent_run, timeout: 119.875).once
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "permits recovery within the remaining fractional second without extending the deadline" do
+    activity = described_class.new
+    allow(activity).to receive(:assessment_now).and_return(100.0, 100.125, 219.625)
+    allow(Llm::Request).to receive(:call).and_raise(AgentHarness::TimeoutError, "timeout")
+    allow(Llm::Request).to receive(:call).with(prompt: anything, agent_run: agent_run, timeout: 0.375).and_return(response)
+
+    expect(activity.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(true)
+    expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: agent_run, timeout: 119.875).once
+    expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: agent_run, timeout: 0.375).once
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "does not launch recovery after the shared deadline has elapsed" do
+    activity = described_class.new
+    allow(activity).to receive(:assessment_now).and_return(100.0, 100.0, 221.0)
+    allow(Llm::Request).to receive(:call).and_raise(AgentHarness::TimeoutError, "secret timeout")
+
+    result = activity.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+    expect(result[:authorized]).to be(false)
+    expect(Llm::Request).to have_received(:call).once
+    expect(agent_run.reload.external_metadata.fetch("review_thread_assessment")["reason"]).to eq("verification_timeout")
+  end
+
+  # @spec FOCUSED-RUN-015
+  [ AgentHarness::AuthenticationError, AgentHarness::ConfigurationError, AgentHarness::AuthMismatchError, AgentHarness::RateLimitError ].each do |error_class|
+    it "does not retry #{error_class.name}" do
+      allow(Llm::Request).to receive(:call).and_raise(error_class, "secret failure")
+
+      expect(described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(false)
+      expect(Llm::Request).to have_received(:call).once
+      expect(agent_run.reload.external_metadata.fetch("review_thread_assessment").to_json).not_to include("secret")
+    end
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "records an auth mismatch as a configuration error without retrying" do
+    allow(Llm::Request).to receive(:call).and_raise(AgentHarness::AuthMismatchError, "secret mismatch")
+
+    expect(described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(false)
+    expect(Llm::Request).to have_received(:call).once
+    expect(agent_run.reload.external_metadata.fetch("review_thread_assessment")).to include("reason" => "configuration_error")
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "records quota exhaustion separately from a retryable rate limit" do
+    error = AgentHarness::RateLimitError.new("secret quota", error_category: :quota_exceeded)
+    allow(Llm::Request).to receive(:call).and_raise(error)
+
+    expect(described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(false)
+    expect(Llm::Request).to have_received(:call).once
+    expect(agent_run.reload.external_metadata.fetch("review_thread_assessment")).to include("reason" => "quota_exhausted")
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "does not retry a response explicitly marked nonretryable" do
+    allow(response).to receive_messages(success?: false, exit_code: 1, metadata: { retryable: false })
+
+    expect(described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(false)
+    expect(Llm::Request).to have_received(:call).once
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "propagates cancellation without another request" do
+    allow(Llm::Request).to receive(:call).and_raise(AgentHarness::CancelledError, "cancelled")
+
+    expect { described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ]) }.to raise_error(AgentHarness::CancelledError)
+    expect(Llm::Request).to have_received(:call).once
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "does not retry a typed rate-limit response even when retryability is advertised" do
+    allow(response).to receive_messages(success?: false, exit_code: 1, metadata: { category: :rate_limited, retryable: true })
+
+    expect(described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(false)
+    expect(Llm::Request).to have_received(:call).once
+    expect(agent_run.reload.external_metadata.fetch("review_thread_assessment")["reason"]).to eq("rate_limited")
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "recovers from a transient harness error and preserves its routing trace" do
+    failure = AgentHarness::ProviderError.new("secret provider failure")
+    allow(Llm::Request).to receive(:attempt_trace_for).and_return(nil)
+    allow(Llm::Request).to receive(:attempt_trace_for).with(failure).and_return(
+      attempts: [ { runner_id: 6, outcome: "transport_error", raw_error: "secret" } ])
+
+    calls = 0
+    allow(Llm::Request).to receive(:call) { calls += 1; calls == 1 ? raise(failure) : response }
+    expect(described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(true)
+
+    first = agent_run.reload.external_metadata.fetch("review_thread_assessment").fetch("requests").first
+    expect(first).to include("category" => "verification_error", "trace" => { "attempts" => [ { "runner_id" => 6, "outcome" => "transport_error" } ] })
+    expect(first.to_json).not_to include("secret")
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "charges retry persistence time to the shared request budget" do
+    activity = described_class.new
+    clock = 100.0
+    allow(activity).to receive(:assessment_now) { clock }
+    allow(response).to receive_messages(success?: false, exit_code: 1)
+    allow(activity).to receive(:record_assessment).and_wrap_original do |original, *args, **kwargs|
+      clock = 221.0 if args[2] == "assessment_retry"
+      original.call(*args, **kwargs)
+    end
+
+    expect(activity.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(false)
+    expect(Llm::Request).to have_received(:call).once
+    expect(agent_run.reload.external_metadata.fetch("review_thread_assessment")["reason"]).to eq("verification_timeout")
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "preserves billing failure separately from a retryable rate limit" do
+    allow(response).to receive_messages(success?: false, exit_code: 1, metadata: { category: :billing, retryable: true })
+
+    expect(described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(false)
+    expect(Llm::Request).to have_received(:call).once
+    expect(agent_run.reload.external_metadata.fetch("review_thread_assessment")["reason"]).to eq("billing_unavailable")
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "isolates concurrent request outcomes on a shared activity instance" do
+    activity = described_class.new
+    run = agent_run
+    first_requests = []
+    second_requests = []
+    entered = Queue.new
+    release = Queue.new
+    limited = AgentHarness::Response.new(output: "", exit_code: 1, duration: 1, provider: :codex, metadata: { category: :rate_limited })
+    pause_first_request(entered, release, response, limited)
+    first = Thread.new { activity.send(:request_assessment, "first", run, "head", [], requests: first_requests) }
+    begin
+      Timeout.timeout(5) { entered.pop }
+      second = activity.send(:request_assessment, "second", run, "head", [], requests: second_requests)
+      expect(second).to eq([ nil, "rate_limited" ])
+    ensure
+      release << true
+      Timeout.timeout(5) { first.join }
+    end
+
+    expect(first.value).to eq([ response, nil ])
+    expect(first_requests.map { |item| item[:category] }).to eq([ "success" ])
+    expect(second_requests.map { |item| item[:category] }).to eq([ "rate_limited" ])
+  end
+
+  def pause_first_request(entered, release, success, failure)
+    allow(Llm::Request).to receive(:call) do |prompt:, **|
+      next failure unless prompt == "first"
+
+      entered << true
+      release.pop
+      success
+    end
   end
 
   # @spec FOCUSED-RUN-013

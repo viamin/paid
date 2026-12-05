@@ -14,6 +14,7 @@
 #   bin/dev-update --drained       # require exclusive worker maintenance
 #   bin/dev-update --rollback      # reverse a pending rolling handoff
 #   bin/dev-update --recover       # continue the recorded admission generation
+#   bin/dev-update --snapshot-revision SHA # adopt a compatible committed descendant
 #
 # Safety:
 #   - Must be run from the repository root.
@@ -33,6 +34,15 @@ source "${APP_ROOT}/bin/lib/dev_worker_admission.sh"
 trap worker_admission_cleanup EXIT
 
 MODE="${1:---lightweight}"
+SNAPSHOT_REVISION=""
+if [ "$MODE" = --snapshot-revision ]; then
+  if [ "$#" -ne 2 ] || ! [[ "$2" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Usage: bin/dev-update --snapshot-revision COMMIT_SHA" >&2
+    exit 1
+  fi
+  SNAPSHOT_REVISION="$2"
+  MODE=--snapshot
+fi
 LOG_PREFIX="[dev-update]"
 DEFAULT_OVERMIND_SOCKET="${APP_ROOT}/.overmind.sock"
 OVERMIND_SOCKET="${PAID_DEV_UPDATE_OVERMIND_SOCKET:-${OVERMIND_SOCKET:-$DEFAULT_OVERMIND_SOCKET}}"
@@ -508,22 +518,6 @@ stop_overmind() {
   fi
 }
 
-# Drop databases left behind by removed git worktrees. bin/setup creates a
-# worktree's databases via bin/ensure-worktree-databases but nothing reaps them
-# when the worktree goes away, so they accumulate and exhaust Postgres
-# connection slots. Best-effort: a prune failure must never abort an auto-update,
-# so it runs inside an `if` (which the ERR trap ignores) and only logs warnings.
-prune_worktree_databases() {
-  log "Pruning orphaned worktree databases..."
-  local output
-  if output="$(bin/prune-worktree-databases --force 2>&1)"; then
-    log_command_output "prune-worktree-databases" "$output"
-  else
-    log "Warning: prune-worktree-databases failed; continuing with update."
-    log_command_output "prune-worktree-databases" "$output"
-  fi
-}
-
 run_setup() {
   if [ "$WORKER_ADMISSION_ACTIVE" -eq 1 ]; then
     worker_admission_checkpoint setup || return 1
@@ -538,9 +532,6 @@ run_setup() {
   # @spec POSTGRESQL-PERSISTENCE-011
   PAID_SKIP_AUTO_SCHEMA_DUMP=1 STARTUP_CLEANUP_KILL_ALL="$STARTUP_CLEANUP_KILL_ALL" \
     dev_supervisor_run_clean bin/setup "${setup_args[@]}" || status=$?
-  # Mirror bin/setup's worktree-database creation by reaping orphans, but only
-  # after a clean setup — the DB is in a known-good state and Ruby is available.
-  [ "$status" -eq 0 ] && ! migrations_changed && prune_worktree_databases
   return "$status"
 }
 
@@ -747,8 +738,8 @@ wait_for_workers_to_drain() {
     target="$(git rev-parse HEAD)" || return 1
   fi
   if ! worker_admission_begin "$target"; then
-    log "ERROR: Worker does not support task-safe worker quiescence; deferring worker adoption before stopping Overmind. Complete capability and supervisor identity must both be verified."
-    log "Legacy workers require the separately authorized maintenance path in TEMPORAL-ORCHESTRATION-021; readiness or activity counts are not acknowledgement."
+    log "ERROR: Worker admission could not be verified; deferring worker adoption before stopping Overmind. Check discovery, capability, identity and drain diagnostics."
+    log "Only verified legacy workers require the maintenance path in TEMPORAL-ORCHESTRATION-021; readiness or activity counts are not acknowledgement."
     return 1
   fi
 }
@@ -871,7 +862,6 @@ setup_and_start_dev() {
     fail "Full restart aborted because bin/setup --skip-server failed."
   fi
   run_migrations_if_needed
-  migrations_changed && prune_worktree_databases
   # @spec PROMPT-DEFAULT-SYNC-007
   run_prompt_default_sync_or_fail
 
@@ -881,9 +871,11 @@ setup_and_start_dev() {
 
 }
 
-# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-020
 try_worker_generation_update() {
   local generation_mode=auto result=0
+  local -a revision_args=()
+  [ -z "$SNAPSHOT_REVISION" ] || revision_args=(--revision "$SNAPSHOT_REVISION")
   case "$MODE" in
     --drained) generation_mode=drained ;;
     --rollback) generation_mode=rollback ;;
@@ -891,7 +883,7 @@ try_worker_generation_update() {
     --recover) generation_mode=recover ;;
   esac
   python3 "$APP_ROOT/bin/lib/dev_worker_generations.py" --workspace "$APP_ROOT" \
-    --mode "$generation_mode" || result=$?
+    --mode "$generation_mode" "${revision_args[@]}" || result=$?
   case "$result" in
     0)
       log "Worker generation update complete."
@@ -1048,7 +1040,7 @@ case "$MODE" in
     run_full_restart
     ;;
   *)
-    echo "Usage: bin/dev-update [--lightweight|--full|--drained|--recover|--rollback|--snapshot]" >&2
+    echo "Usage: bin/dev-update [--lightweight|--full|--drained|--recover|--rollback|--snapshot|--snapshot-revision COMMIT_SHA]" >&2
     exit 1
     ;;
 esac
