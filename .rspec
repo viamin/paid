@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/services/partial_closeouts/assessment_spec.rb,spec/services/partial_closeouts/source_closure_disposition_spec.rb,spec/services/partial_closeouts/auto_audit_spec.rb,spec/services/issues/auto_resolve_closeout_spec.rb,spec/services/issues/auto_resolve_closeout_staged_retry_spec.rb,spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb,spec/services/pull_requests/refresh_source_closure_spec.rb,spec/temporal/activities/merge_pull_request_activity_spec.rb
+--seed 6135
+--format json
+--out tmp/test_prof/criteria-6135.json
