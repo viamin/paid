@@ -3379,19 +3379,26 @@ class AgentRun < ApplicationRecord
     else
       ensure_container_service!
       cleaned = @container_service.cleanup(force: force, preserve_workspace_volume: preserve_workspace_volume)
-      return cleanup_failed!(target_container_id, target_container_host) unless cleaned
+      unless cleaned
+        cleanup_failed!(target_container_id, target_container_host)
+        return finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
+      end
 
       @container_service = nil
       clear_execution_environment_reference_if_unchanged!(target_container_id) if persist
       true
     end
-    return cleanup_failed!(target_container_id, target_container_host) unless cleanup_succeeded
+    unless cleanup_succeeded
+      cleanup_failed!(target_container_id, target_container_host)
+      return finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
+    end
 
     ExecutionResource.mark_cleaned_for!(agent_run: self) if persist
     record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host) if persist
     true
   rescue Containers::Provision::Error, ExecutionRunners::Error => e
     cleanup_failed!(target_container_id, target_container_host, error: e)
+    finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
   end
 
   # Compatibility shim for legacy container-named callers.
@@ -3910,6 +3917,14 @@ class AgentRun < ApplicationRecord
     false
   end
 
+  def finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
+    @container_service = nil
+    @current_handle = nil
+    clear_execution_environment_reference_if_unchanged!(target_container_id, also_clear: { runner_handle: nil }) if persist
+    cleanup_orphaned_workspace_volume unless preserve_workspace_volume
+    false
+  end
+
   def rehydrate_runner_handle_for_cleanup(target_runner_handle)
     return if @current_handle || target_runner_handle.blank?
 
@@ -4412,7 +4427,15 @@ class AgentRun < ApplicationRecord
     @container_service = service
     return reconcile_missing_container! unless service
 
-    cleanup_container(force: true)
+    target_container_id = container_id
+    target_container_host = workspace_volume_host
+    ExecutionResource.schedule_cleanup_for!(agent_run: self)
+    return cleanup_failed!(target_container_id, target_container_host) unless service.cleanup(force: true)
+
+    clear_execution_environment_reference_if_unchanged!(target_container_id)
+    ExecutionResource.mark_cleaned_for!(agent_run: self)
+    record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host)
+    true
   rescue StandardError => e
     Rails.logger.warn(
       message: "container_manager.reconcile_stale_failed",

@@ -254,7 +254,7 @@ module ExecutionRunners
     def cleanup(handle:, force: false)
       reconnect(handle: handle).cleanup(force: force)
     rescue Containers::Provision::ProvisionError => e
-      return true if e.message.match?(/\AContainer .* not found\z/)
+      return true if e.message == "AgentRun not found" || e.message.match?(/\AContainer .* not found\z/)
 
       raise ProvisionError, e.message
     ensure
