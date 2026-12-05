@@ -188,7 +188,9 @@
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-012** — When immutable local snapshots
   already own workers, compatible local snapshots SHALL reuse rolling handoff
-  and rollback without changing the primary checkout or other services.
+  and rollback without changing the primary checkout or web service; GoodJob
+  SHALL adopt the same committed source through
+  DEVELOPMENT-ENVIRONMENT-UPDATE-016.
   Incompatible changes and uncaptured upstream updates SHALL defer explicitly;
   local snapshot operations SHALL NOT invoke setup or database pruning.
   *Tests:* `spec/support/dev_worker_generations_cases.py`,
@@ -231,13 +233,34 @@
   HEAD, then retain cumulative compatibility, readiness, shared-budget,
   admission, retirement and rollback checks. Bootstrap, unpinned inputs and
   drained maintenance SHALL defer. The primary HEAD, index, pending edits and
-  other services SHALL remain unchanged. Checkout mutation or source races SHALL
-  defer before admission.
-  Pending handoffs SHALL retain their existing pinned target. Receipts SHALL
-  identify excluded primary changes and SHALL NOT authorize an adoption claim
-  for the whole dirty primary source. Ordinary full-workspace snapshots SHALL
-  retain their existing contract.
+  other services SHALL remain unchanged; GoodJob adoption SHALL follow
+  DEVELOPMENT-ENVIRONMENT-UPDATE-016. Checkout mutation or source races SHALL
+  defer before admission. Pending handoffs SHALL retain their existing pinned
+  target. Receipts SHALL identify excluded primary changes and SHALL NOT
+  authorize an adoption claim for the whole dirty primary source. Ordinary
+  full-workspace snapshots SHALL retain their existing contract.
   *Code:* `bin/dev-update`, `bin/lib/dev_worker_snapshot.py`,
   `bin/lib/dev_worker_generations.py`.
   *Tests:* `spec/support/dev_worker_snapshot_cases.py`,
   `spec/support/dev_worker_generations_cases.py`, `spec/lib/dev_update_spec.rb`.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-021** — When an adopted or active committed
+  development worker generation changes, the dedicated GoodJob worker SHALL
+  validate its clean pinned source and a non-fetching preflight with matching
+  database identity and queue/thread configuration before stopping admission.
+  It SHALL use nonblocking public capsule shutdown, preserve all admitted jobs
+  until complete shutdown acknowledgement, revalidate source, and replace its
+  process image without overlapping fetching workers or signal watchdogs.
+  Startup SHALL verify source identity across Rails boot and preserve preflight
+  database and queue/thread identity before fetching. The updater SHALL verify
+  fresh, process-bound target GoodJob readiness before updating primary source
+  or declaring adoption complete. Timeout, legacy workers, malformed state,
+  stale identity and failed preflight SHALL remain pending without stopping
+  owners, altering jobs or increasing limits. Recovery SHALL observe the same
+  recorded target and drain rather than create another worker.
+  *Code:* `bin/jobs`, `lib/paid/good_job_worker/source_adoption.rb`,
+  `bin/lib/dev_worker_generations.py`.
+  *Tests:* `spec/lib/paid/good_job_worker/source_adoption_spec.rb`,
+  `spec/support/dev_worker_generations_cases.py`.
+
+Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viamin/paid/issues/6101).

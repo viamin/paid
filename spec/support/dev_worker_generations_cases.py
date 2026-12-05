@@ -1,5 +1,9 @@
 """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-008"""
 import json
+import datetime
+import hashlib
+import subprocess
+import time
 import os
 from pathlib import Path
 import tempfile
@@ -17,6 +21,9 @@ class GenerationCases(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.manager = Generations(self.root, readiness=self.root / 'ready')
         self.manager.environment['RAILS_ENV'] = 'development'
+        adoption = patch.object(self.manager, 'adopt_jobs', return_value=True)
+        adoption.start()
+        self.addCleanup(adoption.stop)
         self.manager.directory.mkdir(mode=0o700, parents=True)
         primary_environment = patch.object(self.manager, 'primary_supervisor_environment', return_value={})
         primary_environment.start()
@@ -312,11 +319,23 @@ class GenerationCases(unittest.TestCase):
         self.assertEqual(self.manager.run(), 3)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
-    def test_local_snapshot_completion_never_updates_primary_or_other_services(self):
+    def test_local_snapshot_completion_adopts_jobs_without_updating_primary(self):
         state = {'phase': 'handoff', 'target': 'a' * 40, 'local_snapshot': True}
         with patch.object(self.manager, 'handoff', return_value='complete'), \
                 patch.object(self.manager, 'update_primary') as update:
             self.assertEqual(self.manager.resume(state), 0)
+            update.assert_not_called()
+        self.assertEqual(json.loads(self.manager.state_path.read_text())['phase'], 'active')
+        self.manager.adopt_jobs.assert_called_once_with(state)
+
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-021
+    def test_snapshot_temporal_workers_stay_active_while_goodjob_is_pending(self):
+        state = {'phase': 'handoff', 'target': 'a' * 40, 'local_snapshot': True}
+        self.manager.adopt_jobs.return_value = False
+        with patch.object(self.manager, 'handoff', return_value='complete'), \
+                patch.object(self.manager, 'update_primary') as update:
+            self.assertEqual(self.manager.resume(state), 2)
             update.assert_not_called()
         self.assertEqual(json.loads(self.manager.state_path.read_text())['phase'], 'active')
 
@@ -1056,6 +1075,111 @@ class GenerationCases(unittest.TestCase):
             handoff.return_value.snapshot.return_value = fixture.handoff.snapshot(fixture.old)
             self.assertEqual(self.manager.prepare(state), 0)
             command.assert_called_once_with(['bin/rails', 'prompts:sync_defaults'], timeout=60)
+
+
+
+class GoodJobAdoptionCases(unittest.TestCase):
+    """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-021"""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.source = self.root / ('tmp/dev-worker-generations/' + 'a' * 32 + '/source')
+        (self.source / 'bin').mkdir(parents=True)
+        (self.source / 'bin/jobs').write_text('sleep 300\n')
+        subprocess.run(['git', 'init', '-q', str(self.source)], check=True)
+        subprocess.run(['git', '-C', str(self.source), 'add', 'bin/jobs'], check=True)
+        subprocess.run(['git', '-C', str(self.source), '-c', 'user.name=Fixture', '-c',
+                        'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'], check=True)
+        self.revision = subprocess.check_output(['git', '-C', str(self.source), 'rev-parse', 'HEAD']).decode().strip()
+        self.worker = subprocess.Popen(['ruby', 'bin/jobs'], cwd=self.source,
+                                       env={**os.environ, 'RUBYOPT': ''})
+        self.addCleanup(self.stop_worker)
+        self.manager = Generations(self.root, readiness=self.root / 'ready', timeout=0.01)
+        self.manager.directory.mkdir(parents=True, exist_ok=True)
+        self.manager.directory.chmod(0o700)
+        self.marker = self.manager.initial_readiness / 'paid-worker-ready-jobs'
+        self.marker.parent.mkdir()
+        self.state = {'phase': 'adopted', 'target': self.revision, 'source': str(self.source)}
+        self.start = (Path('/proc') / str(self.worker.pid) / 'stat').read_text().split(') ', 1)[1].split()[19]
+        self.payload = {'pid': self.worker.pid, 'revision': self.revision,
+                        'heartbeat_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                        'good_job_source': {'protocol': 1, 'process_start': self.start,
+                            'source': str(self.source), 'receipt_digest': 'd' * 64,
+                            'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+                            'deployment_revision': 'development:' + self.revision + ':' + hashlib.sha256(b'').hexdigest()}}
+        # Wait only for this actual child to enter its requested process image.
+        deadline = time.monotonic() + 5
+        while b'bin/jobs' not in (Path('/proc') / str(self.worker.pid) / 'cmdline').read_bytes().split(b'\0'):
+            if time.monotonic() >= deadline:
+                self.fail('fixture child did not enter Ruby')
+            time.sleep(0.01)
+        self.write_marker()
+
+    def stop_worker(self):
+        self.worker.terminate()
+        try:
+            self.worker.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.worker.kill()
+            self.worker.wait(timeout=5)
+
+    def write_marker(self):
+        self.marker.write_text(json.dumps(self.payload))
+        self.marker.chmod(0o600)
+
+    def test_verifies_native_process_source_and_persists_the_receipt_without_stopping_it(self):
+        self.assertTrue(self.manager.adopt_jobs(self.state))
+        self.assertEqual(self.state['good_job_adoption']['status'], 'adopted')
+        self.assertIsNone(self.worker.poll())
+
+    def test_legacy_worker_is_pending_without_restart_or_signal(self):
+        self.payload.pop('good_job_source')
+        self.write_marker()
+        self.assertFalse(self.manager.adopt_jobs(self.state))
+        self.assertEqual(self.state['good_job_adoption']['status'], 'legacy_worker')
+        self.assertIsNone(self.worker.poll())
+
+    def test_stale_heartbeat_and_reused_process_identity_are_not_adoption(self):
+        original = self.payload['heartbeat_at']
+        self.payload['heartbeat_at'] = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=91)).isoformat()
+        self.write_marker()
+        self.assertEqual(self.manager.jobs_observation(self.state), ('awaiting_readiness', None))
+        self.payload['heartbeat_at'] = original
+        self.payload['good_job_source']['process_start'] = str(int(self.start) + 1)
+        self.write_marker()
+        self.assertEqual(self.manager.jobs_observation(self.state), ('awaiting_readiness', None))
+
+    def test_observation_timeout_preserves_source_and_expected_database_limits(self):
+        self.payload['revision'] = 'b' * 40
+        self.write_marker()
+        self.assertFalse(self.manager.adopt_jobs(self.state))
+        self.assertEqual(self.state['phase'], 'adopted')
+        self.assertEqual(self.state['good_job_adoption']['receipt_digest'], 'd' * 64)
+        self.payload['good_job_source']['receipt_digest'] = 'e' * 64
+        self.write_marker()
+        self.assertFalse(self.manager.adopt_jobs(self.state))
+        self.assertEqual(self.state['good_job_adoption']['status'], 'database_or_limits_changed')
+        self.assertIsNone(self.worker.poll())
+
+    def test_restarted_worker_rebaselines_a_pinned_receipt_and_adopts(self):
+        # A pending adoption pinned the receipt of an earlier worker process.
+        self.state['good_job_adoption'] = {'target': self.revision, 'status': 'awaiting_source',
+                                           'receipt_digest': 'd' * 64, 'process': '1:0:stale-boot'}
+        # The current, fully valid worker reports a different receipt after a restart.
+        self.payload['good_job_source']['receipt_digest'] = 'e' * 64
+        self.write_marker()
+        self.assertTrue(self.manager.adopt_jobs(self.state))
+        self.assertEqual(self.state['good_job_adoption']['status'], 'adopted')
+        self.assertEqual(self.state['good_job_adoption']['receipt_digest'], 'e' * 64)
+        self.assertIsNone(self.worker.poll())
+
+    def test_changed_source_and_missing_process_cannot_use_an_old_ready_marker(self):
+        (self.source / 'bin/jobs').write_text('changed\n')
+        self.assertEqual(self.manager.jobs_observation(self.state), ('awaiting_readiness', None))
+        self.worker.terminate()
+        self.worker.wait(timeout=5)
+        self.assertEqual(self.manager.jobs_observation(self.state), ('awaiting_readiness', None))
 
 
 if __name__ == '__main__':
