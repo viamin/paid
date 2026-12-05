@@ -245,8 +245,9 @@ RSpec.describe RetryTimedOutIssueGoalJob do
 
       expect(parked.reload).to have_attributes(status: "rate_limited", rate_limited_until: be_present, stale_requeue_count: 1)
       expect(agent_run.reload.status).to eq("timeout")
-      expect(OrchestrationDecision.last).to have_attributes(status: "noop")
-      expect(OrchestrationDecision.last.outputs["reason"]).to eq("existing_active_run")
+      decision = OrchestrationDecision.last
+      expect(decision.context).to include("decision_status" => "noop")
+      expect(decision.outputs).to include("reason" => "existing_active_run")
       expect(ProcessRunQueueJob).not_to have_been_enqueued
     end
 
