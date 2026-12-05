@@ -124,6 +124,9 @@ External CI and source acceptance remain distinct evidence. For Paid review-bot
 authors only, the complete canonical historical bounded-preparation-timeout
 paragraph SHALL identify the same terminal stop without requiring the newer
 marker; keyword matches or the same text from other authors SHALL NOT.
+Verified current-head prepared-image recovery under CONTAINER-RUNTIME-081 MAY
+request a normal review within existing budgets, without clean-review credit or
+repeated attempts against the same image and head.
   *Code:* `app/services/prompts/goal_review_pull_request.rb` (`TEMPLATE`),
   `app/temporal/activities/scan_paid_prs_activity.rb`
   (`#check_review_bot_status`), and

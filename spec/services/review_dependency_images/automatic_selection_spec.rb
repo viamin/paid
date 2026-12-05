@@ -45,6 +45,71 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     run.reload.external_metadata["automatic_review_dependencies"]
   end
 
+  describe ".recovery_available?" do
+    def recoverable
+      described_class.recovery_available?(project: project, pr_number: 42,
+        head_sha: "c" * 40, backend: backend, input_client: client)
+    end
+
+    before do
+      prepared = instance_double(Docker::Image, id: dependency_build.receipt.fetch("local_image_id"),
+        info: { "Architecture" => "arm64" })
+      allow(backend).to receive(:get_image).with(image.digest_reference).and_return(prepared)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "admits recovery only for a verified unattempted current-head image without creating a run" do
+      expect { expect(recoverable).to be(true) }.not_to change(AgentRun, :count)
+      expect(run.reload.external_metadata).not_to have_key(described_class::KEY)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "does not repeat a selected image at the same head, even after a failed attempt" do
+      admit
+      run.update!(status: "failed")
+      expect(recoverable).to be(false)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "does not repeat an explicit review image already attempted at the checked-out head" do
+      run.update!(base_commit_sha: "c" * 40, external_metadata: {
+        ReviewDependencyImages::Selection::KEY => { "agent_image_id" => image.id }
+      })
+      expect(recoverable).to be(false)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "allows a different compatible image after an earlier environment failed" do
+      run.update!(external_metadata: { described_class::KEY => {
+        "version" => 1, "head_sha" => "c" * 40, "agent_image_id" => image.id + 1,
+        "status" => "unavailable"
+      } })
+      expect(recoverable).to be(true)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "does not read inputs while automatic selection is disabled" do
+      FeatureFlags.disable!(:automatic_prepared_review_dependencies, project: project)
+      expect(client).not_to receive(:pull_request_ref_oids)
+      expect(recoverable).to be(false)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    [ :moved_head, :missing_image, :revoked, :wrong_base, :changed_content, :input_failure ].each do |failure|
+      it "retains the environment stop for #{failure}" do
+        allow(client).to receive(:pull_request_ref_oids).and_return(head: "e" * 40) if failure == :moved_head
+        dependency_build.update!(agent_image: nil) if failure == :missing_image
+        image.block!(reason: "revoked") if failure == :revoked
+        allow(base).to receive(:id).and_return("sha256:#{'e' * 64}") if failure == :wrong_base
+        allow(backend).to receive(:get_image).with(image.digest_reference).and_return(
+          instance_double(Docker::Image, id: "sha256:#{'f' * 64}", info: { "Architecture" => "arm64" })
+        ) if failure == :changed_content
+        allow(client).to receive(:contents).and_raise(GithubClient::ApiError.new("private", status: 503)) if failure == :input_failure
+        expect(recoverable).to be(false)
+      end
+    end
+  end
+
   # @spec CONTAINER-RUNTIME-080
   it "selects compatible registered dependencies across source-only head changes without changing pilot flags" do
     expect { admit }.not_to change(ReviewDependencyBuild, :count)
