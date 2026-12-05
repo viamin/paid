@@ -42,7 +42,10 @@ RSpec.describe Paid::RspecImpact::Baseline do
       api.define_singleton_method(:runs) { |_source| runs }
       api.define_singleton_method(:jobs) { |run| [ { "name" => run.fetch("id") == 41 ? "test" : "system", "status" => "completed", "conclusion" => "success" } ] }
       api.define_singleton_method(:artifacts) { |_id| artifacts }
-      api.define_singleton_method(:download) { |artifact, destination| FileUtils.cp(artifact.fetch("fixture"), destination) }
+      api.define_singleton_method(:download) do |artifact, destination, max_bytes: Paid::RspecImpact::LIMIT|
+        Paid::RspecImpact.check(File.size(artifact.fetch("fixture")) <= max_bytes, "artifact_too_large")
+        FileUtils.cp(artifact.fetch("fixture"), destination)
+      end
       api
   end
 
@@ -104,8 +107,10 @@ RSpec.describe Paid::RspecImpact::Baseline do
     files = Dir[File.join(published_directory, "*.json")].to_h { |path| [ File.basename(path), File.read(path) ] }
     archive = File.join(directory, "baseline.zip")
     zip(archive, files)
-    artifact = { "id" => 99, "name" => "rspec-impact-baseline", "expired" => false, "size_in_bytes" => File.size(archive), "fixture" => archive }
+    artifact = { "id" => 99, "name" => "rspec-impact-baseline", "expired" => false, "size_in_bytes" => File.size(archive),
+      "fixture" => archive, "workflow_run" => { "id" => 100 } }
     client.define_singleton_method(:artifacts) { |_id| [ artifact ] }
+    client.define_singleton_method(:baseline_artifacts) { [ artifact ] }
     client.define_singleton_method(:publishers) do
       [ { "id" => 100, "run_attempt" => 1, "path" => Paid::RspecImpact::PUBLISHER, "event" => "workflow_run", "head_branch" => "main",
         "status" => "completed", "conclusion" => "success", "repository" => { "full_name" => "viamin/paid" } } ]
@@ -116,6 +121,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
   def prepend_baseline(api, source: sha, fingerprint: recipe)
     previous_runs = api.publishers
     previous_artifacts = api.method(:artifacts)
+    previous_baselines = api.baseline_artifacts
     files = Dir[File.join(directory, "published", "*.json")].to_h { |path| [ File.basename(path), File.read(path) ] }
     manifest = JSON.parse(files.fetch("manifest.json"))
     manifest.merge!("source_sha" => source, "recipe" => fingerprint, "publisher" => { "id" => 101, "run_attempt" => 1 })
@@ -123,10 +129,85 @@ RSpec.describe Paid::RspecImpact::Baseline do
     archive = File.join(directory, "newer-baseline.zip")
     zip(archive, files)
     artifact = { "id" => 102, "name" => "rspec-impact-baseline", "expired" => false,
-      "size_in_bytes" => File.size(archive), "fixture" => archive }
+      "size_in_bytes" => File.size(archive), "fixture" => archive, "workflow_run" => { "id" => 101 } }
     newer = previous_runs.first.merge("id" => 101)
     api.define_singleton_method(:publishers) { [ newer, *previous_runs ] }
     api.define_singleton_method(:artifacts) { |id| id == 101 ? [ artifact ] : previous_artifacts.call(id) }
+    api.define_singleton_method(:baseline_artifacts) { [ artifact, *previous_baselines ] }
+  end
+
+  # @spec TEST-SUITE-054
+  it "avoids per-publisher artifact requests when the repository index identifies eligible runs" do
+    api = published_client
+    previous_runs = api.publishers
+    empty_runs = (101..260).map { |id| previous_runs.first.merge("id" => id) }
+    api.define_singleton_method(:publishers) { [ *empty_runs, *previous_runs ] }
+    expect(api).not_to receive(:artifacts)
+
+    manifest, = described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha)
+    expect(manifest.fetch("baseline_artifact_id")).to eq(99)
+  end
+
+  # @spec TEST-SUITE-054
+  it "avoids publisher discovery when the repository index is empty" do
+    api = published_client
+    api.define_singleton_method(:baseline_artifacts) { [] }
+    expect(api).not_to receive(:publishers)
+
+    expect { described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha) }
+      .to raise_error(Paid::RspecImpact::Unavailable, "baseline_unavailable")
+  end
+
+  # @spec TEST-SUITE-054
+  it "bounds the baseline candidate count before downloading another archive" do
+    api = published_client
+    previous_runs = api.publishers
+    artifact = api.baseline_artifacts.first
+    invalid_runs = (101..103).map { |id| previous_runs.first.merge("id" => id) }
+    indexed = invalid_runs.map { |run| artifact.merge("id" => run.fetch("id") + 1000, "workflow_run" => run.slice("id")) }
+    api.define_singleton_method(:publishers) { [ *invalid_runs, *previous_runs ] }
+    api.define_singleton_method(:baseline_artifacts) { [ *indexed, artifact ] }
+    stub_const("Paid::RspecImpact::Baseline::MAX_CANDIDATES", 2)
+    allow(api).to receive(:download).and_call_original
+
+    expect { described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha) }
+      .to raise_error(Paid::RspecImpact::Unavailable, "baseline_search_budget_exceeded")
+    expect(api).to have_received(:download).exactly(2).times
+  end
+
+  # @spec TEST-SUITE-054
+  it "charges actual archive bytes rather than the declared metadata size" do
+    api = published_client
+    prepend_baseline(api, fingerprint: "f" * 64)
+    newer, older = api.baseline_artifacts
+    budget = File.size(newer.fetch("fixture")) + File.size(older.fetch("fixture")) - 1
+    newer["size_in_bytes"] = 1
+    stub_const("Paid::RspecImpact::Baseline::MAX_SEARCH_BYTES", budget)
+    allow(api).to receive(:download).and_call_original
+
+    expect { described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha) }
+      .to raise_error(Paid::RspecImpact::Unavailable, "baseline_search_budget_exceeded")
+    expect(api).to have_received(:download).once
+  end
+
+  # @spec TEST-SUITE-054 TEST-SUITE-033
+  it "retains full fallback after an incomplete archive transfer" do
+    api = published_client
+    prepend_baseline(api, fingerprint: "f" * 64)
+    allow(api).to receive(:download).and_wrap_original do |method, artifact, destination, **options|
+      raise Paid::RspecImpact::Unavailable, "github_unavailable" if artifact.fetch("id") == 102
+
+      method.call(artifact, destination, **options)
+    end
+
+    expect { described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha) }
+      .to raise_error(Paid::RspecImpact::Unavailable, "github_unavailable")
+    expect(api).to have_received(:download).once
   end
 
   # @spec TEST-SUITE-054

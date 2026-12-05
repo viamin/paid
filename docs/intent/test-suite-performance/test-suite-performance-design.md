@@ -360,6 +360,14 @@ workflows retain their required full application and native verification.
 Consumers discover baselines by the reviewed publisher workflow identity and
 successful default-branch run provenance, then verify artifact IDs and digests.
 Search newest first for a recipe-compatible ancestor of the tested candidate.
+Discover named artifacts through the repository index and bind their workflow-run
+IDs to trusted publishers; do not list artifacts once per publisher. Search at
+most eight candidate archives and accept at most 64 MiB of compressed archive
+data in total. Exhausting either budget requires full fallback with
+`baseline_search_budget_exceeded`; a small declared size cannot expand the
+remaining download allowance. Per-archive decompression limits still apply.
+An interrupted transfer cannot restore its byte allowance; retain full fallback
+instead of starting another archive download.
 Record skipped recipe and ancestry mismatches instead of interpreting them as
 missing Git history. A malformed artifact or superseded producer proof remains
 untrusted; searching cannot convert it into valid coverage.

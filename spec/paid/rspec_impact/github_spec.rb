@@ -9,6 +9,18 @@ require_relative "../../../scripts/lib/rspec_impact/github"
 RSpec.describe Paid::RspecImpact::Github do
   subject(:client) { described_class.new(repo: "viamin/paid", token: "fixture-token") }
 
+  # @spec TEST-SUITE-054 TEST-SUITE-033
+  it "indexes baseline artifacts with the repository name filter and complete pagination" do
+    artifacts = [ { "id" => 9, "workflow_run" => { "id" => 100 } }, { "id" => 8, "workflow_run" => { "id" => 99 } } ]
+    artifacts.each_with_index do |artifact, index|
+      stub_request(:get, "https://api.github.com/repos/viamin/paid/actions/artifacts")
+        .with(query: { "name" => "rspec-impact-baseline", "per_page" => "100", "page" => (index + 1).to_s })
+        .to_return(body: JSON.generate("total_count" => 2, "artifacts" => [ artifact ]))
+    end
+
+    expect(client.baseline_artifacts).to eq(artifacts)
+  end
+
   # @spec TEST-SUITE-033
   it "does not forward repository credentials to redirected artifact storage" do
     stub_request(:get, "https://api.github.com/repos/viamin/paid/actions/artifacts/9/zip")
@@ -31,6 +43,17 @@ RSpec.describe Paid::RspecImpact::Github do
     Dir.mktmpdir do |directory|
       path = File.join(directory, "archive.zip")
       expect { client.download({ "id" => 9, "expired" => false, "size_in_bytes" => 1 }, path) }
+        .to raise_error(Paid::RspecImpact::Unavailable, "artifact_too_large")
+      expect(File).not_to exist(path)
+    end
+  end
+
+  # @spec TEST-SUITE-054 TEST-SUITE-033
+  it "enforces the remaining search byte allowance on the received payload" do
+    stub_request(:get, "https://api.github.com/repos/viamin/paid/actions/artifacts/9/zip").to_return(body: "x" * 9)
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "archive.zip")
+      expect { client.download({ "id" => 9, "expired" => false, "size_in_bytes" => 1 }, path, max_bytes: 8) }
         .to raise_error(Paid::RspecImpact::Unavailable, "artifact_too_large")
       expect(File).not_to exist(path)
     end

@@ -7,19 +7,22 @@ require_relative "github"
 module Paid
   module RspecImpact
     class Baseline
+      MAX_CANDIDATES = 8
+      MAX_SEARCH_BYTES = LIMIT
+
       def initialize(root:, client:, policy:, policy_sha:)
         @root, @client, @policy, @policy_sha = root, client, policy, policy_sha
         @repo = client.repo
         @branch = client.repository.fetch("default_branch")
       end
 
-      def extract(artifact, entry, destination, directory)
+      def extract(artifact, entry, destination, directory, max_bytes: LIMIT)
         @archives ||= {}
         id = Integer(artifact.fetch("id"))
         archive = File.join(directory, "artifact-#{id}.zip")
         unless @archives[id] == archive
           started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          @client.download(artifact, archive)
+          @client.download(artifact, archive, max_bytes: max_bytes)
           @download_seconds = (@download_seconds || 0) + Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
           @download_bytes = (@download_bytes || 0) + File.size(archive)
           @archives[id] = archive
@@ -28,7 +31,7 @@ module Paid
         RspecImpact.check(status.success?, "invalid_archive")
       end
 
-      # @spec TEST-SUITE-032 TEST-SUITE-033
+      # @spec TEST-SUITE-032 TEST-SUITE-033 TEST-SUITE-055
       def publish(sha:, directory:, publisher:)
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         RspecImpact.check(%w[id run_attempt].all? { |key| publisher[key].is_a?(Integer) && publisher[key].positive? }, "invalid_publisher")
@@ -61,21 +64,32 @@ module Paid
         metadata
       end
 
-      # @spec TEST-SUITE-032 TEST-SUITE-033 TEST-SUITE-035
+      # @spec TEST-SUITE-032 TEST-SUITE-033 TEST-SUITE-035 TEST-SUITE-054
       def fetch(directory:, candidate: @policy_sha)
         require "crystalball/ci"
         skipped = []
         expected_recipe = RspecImpact.recipe(@root, @policy_sha)
+        indexed = @client.baseline_artifacts.select { |item| item["name"] == "rspec-impact-baseline" && !item["expired"] }
+          .group_by { |item| item.dig("workflow_run", "id") }
+        RspecImpact.check(indexed.any?, "baseline_unavailable")
+        candidates = 0
+        downloaded_before = @download_bytes || 0
         @client.publishers.sort_by { |run| -run.fetch("id") }.each do |run|
           sha = nil
           next unless trusted_publisher?(run)
 
-          matching = @client.artifacts(run.fetch("id")).select { |item| item["name"] == "rspec-impact-baseline" && !item["expired"] }
+          matching = indexed.fetch(run.fetch("id"), [])
           next if matching.empty?
 
+          candidates += 1
+          RspecImpact.check(candidates <= MAX_CANDIDATES, "baseline_search_budget_exceeded")
           RspecImpact.check(matching.one?, "ambiguous_baseline")
+          size = matching.first.fetch("size_in_bytes")
+          RspecImpact.check(size.is_a?(Integer) && size.between?(1, LIMIT), "artifact_unavailable")
+          remaining = MAX_SEARCH_BYTES - ((@download_bytes || 0) - downloaded_before)
+          RspecImpact.check(remaining.positive? && size <= remaining, "baseline_search_budget_exceeded")
           FileUtils.mkdir_p(directory)
-          extract(matching.first, "manifest.json", File.join(directory, "manifest.json"), directory)
+          extract(matching.first, "manifest.json", File.join(directory, "manifest.json"), directory, max_bytes: remaining)
           manifest = RspecImpact.read_json(File.join(directory, "manifest.json"))
           RspecImpact.check(manifest.fetch("format_version") == 1 && manifest.fetch("repository") == @repo, "invalid_baseline")
           RspecImpact.check(manifest.fetch("publisher") == run.slice("id", "run_attempt"), "publisher_attempt_changed")
@@ -107,6 +121,9 @@ module Paid
           manifest["publisher_job_seconds"] = job ? Time.parse(job.fetch("completed_at")) - Time.parse(job.fetch("started_at")) : nil
           return [ manifest, paths ]
         rescue Unavailable, Crystalball::CI::InvalidEvidence => error
+          raise Unavailable, "baseline_search_budget_exceeded" if error.message == "artifact_too_large"
+          raise if %w[baseline_search_budget_exceeded github_unavailable].include?(error.message)
+
           skipped << { "publisher_run_id" => run.fetch("id"), "source_sha" => sha, "reason" => error.message }
         rescue JSON::ParserError, KeyError, TypeError, ArgumentError
           skipped << { "publisher_run_id" => run.fetch("id"), "source_sha" => sha, "reason" => "invalid_baseline" }
@@ -133,6 +150,7 @@ module Paid
 
       private
 
+      # @spec TEST-SUITE-055
       def validate_producer(sha)
         current = RspecImpact.revision(@client.head(@branch))
         [ sha, @policy_sha, current ].uniq.each { |revision| ensure_commit(revision) }
