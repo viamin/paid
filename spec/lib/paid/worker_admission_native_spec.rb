@@ -31,6 +31,15 @@ RSpec.describe "Native Temporal slot lifecycle" do # rubocop:disable RSpec/Descr
     expect(output).to include('"idle_acknowledged":true', '"workers_stayed_live":true', '"post_shutdown_released":true')
   end
 
+  # @spec TEMPORAL-ORCHESTRATION-028
+  it "serves replacement work while a fenced original retains its activity and shared lease" do
+    serving_script = File.expand_path("../../fixtures/worker_admission_serving.rb", __dir__)
+    output, status = native_result(serving_script, timeout: 180)
+
+    expect(status.success?).to be(true), output
+    expect(output).to include('"replacement_workflows_completed":8', '"original_activity_preserved":true')
+  end
+
   def native_result(path, timeout:)
     output = +""
     status = nil
