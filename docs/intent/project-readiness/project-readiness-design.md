@@ -78,9 +78,21 @@ is diagnostic evidence, not a readiness latch: a later target-branch evaluation
 replaces repository gaps from checkout evidence, and a recovered browser or
 service needs no cleanup action.
 
+Evaluation obtains and persists a repository profile from the same temporary
+checkout before it records structural gaps. A profile change also queues a
+fresh evaluation, so independent import/profile detection cannot leave an old
+readiness snapshot behind. Scan metadata (`detected_at`) refreshes on every
+detection run and does not count as a profile change, so an evaluation-owned
+profile refresh cannot requeue itself indefinitely. If checkout acquisition or
+profile detection is unavailable, no missing-test conclusion is persisted from
+that failure. If a readable checkout has no supported language evidence,
+readiness records one explicit unavailable-detection gap with an operator
+action to review checkout access and refresh detection; it does not present
+blank ecosystem or candidate path evidence as proof that tests are absent.
+
 Evaluation is queued when a project is created with a readiness-relevant
 setting enabled, when readiness-relevant settings change (TDD mode,
-verification settings), when a project's service-container associations change
+verification settings, repository profile), when a project's service-container associations change
 or an associated service is renamed, and after a completed run that produced a
 result commit. A snapshot update bumps the Inbox cache
 version only when the gap set changes, so queue, filters, and nav badge refresh
