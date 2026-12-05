@@ -8,10 +8,13 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
   include_context "with stable project"
 
   before { configure_llm_routing(project: project)
-allow(GithubClient).to receive(:new).and_return(github_client)
+    allow(GithubClient).to receive(:new).and_return(github_client)
     allow(github_client).to receive(:pull_request)
       .with(project.full_name, 42)
       .and_return(pr_data)
+    allow(github_client).to receive(:pull_request_ref_oids) do
+      { base: "base-branch-sha", head: agent_run.result_commit_sha }
+    end
     allow(github_client).to receive(:add_comment)
     allow(github_client).to receive(:add_labels_to_issue)
     allow(github_client).to receive(:remove_label_from_issue)
@@ -183,9 +186,54 @@ allow(GithubClient).to receive(:new).and_return(github_client)
       allow(github_client).to receive(:compare_summary).and_raise(GithubClient::ApiError.new("unavailable", status: 503))
 
       expect { activity.execute(agent_run_id: agent_run.id) }
-        .to raise_error(Temporalio::Error::ApplicationError, /requires human review/)
+        .to raise_error(Temporalio::Error::ApplicationError, /awaits scope evidence/)
 
       expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
+    end
+
+    describe "current conflict repair refs", :fresh_conflict_refs do
+      before do
+        agent_run.update!(focus: "merge_conflict", external_metadata: { "pre_run_head_sha" => "pre-run-sha" })
+        allow_conflict_repair_comparisons(base_files: [ "docs/base.md" ], result_files: [ "docs/base.md", "app/models/provider.rb" ])
+        allow_scope_assessment(approved: true, base_paths: [ "docs/base.md" ], repair_paths: [ "app/models/provider.rb" ])
+      end
+
+      # @spec AUTO-MERGE-011
+      it "compares against the uncached base instead of stale REST metadata" do
+        allow(github_client).to receive(:pull_request_ref_oids)
+          .and_return(base: "fresh-base", head: agent_run.result_commit_sha)
+        allow(github_client).to receive(:compare_summary)
+          .with(project.full_name, "pre-run-sha", "fresh-base").and_return(files_payload([ "docs/base.md" ]))
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(github_client).to have_received(:compare_summary).with(project.full_name, "pre-run-sha", "fresh-base")
+        expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "integration_base_sha")).to eq("fresh-base")
+      end
+
+      [ { base: "fresh-base", head: "another-head" }, { base: nil, head: nil } ].each do |refs|
+        # @spec AUTO-MERGE-011
+        it "fails unavailable without assessment when current refs are #{refs.inspect}" do
+          allow(github_client).to receive(:pull_request_ref_oids).and_return(refs)
+          expect(github_client).not_to receive(:compare_summary)
+          expect(AgentHarness.conductor).not_to receive(:execute_direct)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(an_object_having_attributes(type: "ConflictRepairScopeRejected"))
+          expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
+        end
+      end
+
+      # @spec AUTO-MERGE-011
+      it "fails unavailable when the uncached ref read fails" do
+        allow(github_client).to receive(:pull_request_ref_oids).and_raise(GithubClient::ApiError.new("unavailable", status: 503))
+        expect(github_client).not_to receive(:compare_summary)
+        expect(AgentHarness.conductor).not_to receive(:execute_direct)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(an_object_having_attributes(type: "ConflictRepairScopeRejected"))
+        expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
+      end
     end
 
     describe "conflict-repair completion envelope" do # @spec AUTO-MERGE-011

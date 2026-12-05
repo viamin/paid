@@ -86,8 +86,8 @@ module ConflictRepairs
 
       result_from(response.output) || unavailable("Scope assessment returned an invalid response")
     rescue AgentHarness::Error => e
-      Rails.logger.warn(message: "conflict_repairs.scope_assessment_failed", agent_run_id: agent_run.id, error_class: e.class.name, error: e.message)
-      unavailable("Scope assessment was unavailable")
+      Rails.logger.warn(message: "conflict_repairs.scope_assessment_failed", agent_run_id: agent_run.id, error_class: e.class.name)
+      unavailable("Scope assessment was unavailable (#{e.class.name})")
     end
 
     private

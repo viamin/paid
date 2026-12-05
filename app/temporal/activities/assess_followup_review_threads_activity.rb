@@ -22,8 +22,10 @@ module Activities
 
     def execute(input)
       agent_run = AgentRun.find(input[:agent_run_id])
+      head_sha = nil
+      threads = []
       captured_ids = Array(input[:thread_ids]).filter_map { |id| id.to_s.presence }.uniq
-      return unavailable if captured_ids.empty?
+      return unavailable("no_captured_threads", agent_run, head_sha, threads) if captured_ids.empty?
 
       project = agent_run.project
       client = project.client
@@ -31,7 +33,7 @@ module Activities
       head_sha = refs[:head].to_s
       base_sha = refs[:base].to_s
       threads = unresolved_captured_threads(client, project, agent_run, captured_ids)
-      return unavailable if head_sha.blank? || base_sha.blank? || threads.empty?
+      return unavailable("no_actionable_evidence", agent_run, head_sha, threads) if head_sha.blank? || base_sha.blank? || threads.empty?
 
       # Bind the evidence to the immutable commit range so a concurrent push
       # between reading the head and fetching the diff cannot assess a
@@ -40,23 +42,42 @@ module Activities
       prompt_threads = bounded_threads(threads.map { |thread| thread_with_trusted_comments(project, thread) })
       included_ids = prompt_threads[:items].map { |thread| thread[:id].to_s }
       threads = threads.select { |thread| included_ids.include?(thread[:id].to_s) }
-      return unavailable if threads.empty?
+      return unavailable("thread_budget_exceeded", agent_run, head_sha, threads) if threads.empty?
 
-      diff_evidence = bounded_evidence(evidence)
-      return unavailable unless diff_evidence
+      diff_evidence = bounded_evidence(evidence, threads: threads)
+      return unavailable("diff_budget_exceeded", agent_run, head_sha, threads) unless diff_evidence
 
       assessment_prompt = prompt(head_sha, prompt_threads, diff_evidence)
-      return unavailable if assessment_prompt.bytesize > MAX_PROMPT_BYTES
+      return unavailable("prompt_budget_exceeded", agent_run, head_sha, threads) if assessment_prompt.bytesize > MAX_PROMPT_BYTES
 
+      record_assessment(agent_run, "pending", "model_request", head_sha, threads)
       response = Llm::Request.call(prompt: assessment_prompt, agent_run: agent_run, timeout: TIMEOUT)
-      return unavailable unless response.success?
+      return unavailable("provider_unsuccessful", agent_run, head_sha, threads) unless response.success?
 
       thread_versions = threads.to_h { |thread| [ thread[:id].to_s, ReviewThreads::ContentDigest.call(thread) ] }
       assessment = parse(response.output, head_sha, thread_versions)
-      assessment || unavailable
+      if assessment
+        record_assessment(agent_run, "authorized", "supported_resolution", head_sha, threads)
+        assessment
+      else
+        payload = JSON.parse(strip_markdown_fence(response.output.to_s))
+        inconclusive = payload.is_a?(Hash) && payload.keys.sort == %w[authorized head_sha resolutions] &&
+          payload["authorized"] == true && payload["head_sha"] == head_sha && payload["resolutions"] == []
+        status, reason = inconclusive ? %w[inconclusive no_supported_resolution] : %w[unavailable invalid_assessment]
+        record_assessment(agent_run, status, reason, head_sha, threads)
+        unavailable_result
+      end
     rescue AgentHarness::Error, GithubClient::Error, JSON::ParserError => error
       logger.warn(message: "agent_execution.review_thread_assessment_failed", agent_run_id: input[:agent_run_id], error_class: error.class.name)
-      unavailable
+      reason = case error
+      when JSON::ParserError then "invalid_json"
+      when AgentHarness::TimeoutError then "verification_timeout"
+      when AgentHarness::AuthenticationError then "authentication_unavailable"
+      when AgentHarness::ConfigurationError then "configuration_error"
+      when GithubClient::Error then "github_unavailable"
+      else "verification_error"
+      end
+      unavailable(reason, agent_run, head_sha, threads)
     end
 
     private
@@ -129,17 +150,35 @@ module Activities
       attributes.merge(body: bounded_text(attributes[:body], COMMENT_BYTES))
     end
 
-    def bounded_evidence(evidence)
+    # @spec FOCUSED-RUN-013
+    def bounded_evidence(evidence, threads: [])
       files = Array(evidence).map { |file| file.to_h.deep_symbolize_keys }
-      patch_bytes = PATCH_BYTES
-      loop do
-        items = files.map { |file| file.merge(patch: bounded_text(file[:patch], patch_bytes)) }
-        complete = { items: items, truncated: false, truncation: nil }
-        return complete if JSON.generate(complete).bytesize <= DIFF_EVIDENCE_BYTES
-        return if patch_bytes == MIN_PATCH_BYTES
+      items = files.map { |file| file.merge(patch: bounded_text(file[:patch], MIN_PATCH_BYTES)) }
+      result = { items: items, truncated: false, truncation: nil }
+      return if JSON.generate(result).bytesize > DIFF_EVIDENCE_BYTES
 
-        patch_bytes = [ patch_bytes / 2, MIN_PATCH_BYTES ].max
+      if files.sum { |file| file[:patch].to_s.bytesize } <= DIFF_EVIDENCE_BYTES
+        complete = result.merge(items: files)
+        return complete if JSON.generate(complete).bytesize <= DIFF_EVIDENCE_BYTES
       end
+
+      paths = threads.flat_map { |thread| Array(thread[:comments]).map { |comment| comment[:path] } }.compact
+      order = files.each_index.sort_by { |index| paths.include?(files[index][:filename]) ? 0 : 1 }
+      order.each do |index|
+        lower = MIN_PATCH_BYTES
+        upper = [ files[index][:patch].to_s.bytesize, DIFF_EVIDENCE_BYTES ].min
+        while lower < upper
+          size = (lower + upper + 1) / 2
+          items[index] = files[index].merge(patch: bounded_text(files[index][:patch], size))
+          if JSON.generate(result).bytesize <= DIFF_EVIDENCE_BYTES
+            lower = size
+          else
+            upper = size - 1
+          end
+        end
+        items[index] = files[index].merge(patch: bounded_text(files[index][:patch], lower))
+      end
+      result
     end
 
     def bounded_collection(items, byte_budget)
@@ -193,6 +232,20 @@ module Activities
       [ thread_id, rationale.strip ]
     end
 
-    def unavailable = { authorized: false, thread_ids: [], rationales: {}, thread_versions: {} }
+    def record_assessment(run, status, reason, head_sha, threads)
+      versions = ReviewThreads::FollowupAssessment.versions_for(threads, project: run.project)
+      previous = run.external_metadata[ReviewThreads::FollowupAssessment::KEY].to_h
+      versions = previous.fetch("thread_versions", {}) if versions.empty?
+      head_sha ||= previous["head_sha"]
+      ReviewThreads::FollowupAssessment.record!(run, status: status, reason: reason,
+        head_sha: head_sha, thread_versions: versions)
+    end
+
+    def unavailable(reason, run, head_sha, threads)
+      record_assessment(run, "unavailable", reason, head_sha, threads)
+      unavailable_result
+    end
+
+    def unavailable_result = { authorized: false, thread_ids: [], rationales: {}, thread_versions: {} }
   end
 end
