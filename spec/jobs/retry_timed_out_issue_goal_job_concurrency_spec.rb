@@ -41,7 +41,7 @@ RSpec.describe RetryTimedOutIssueGoalJob do
       expect(AgentRun.where(project:, issue:, status: "queued").sole.goal).to eq("create_issue")
     ensure
       release_retry << true if retry_thread&.alive?
-      [ retry_thread, auto_pick_thread ].compact.each { |thread| thread.kill.join if thread.alive? }
+      join_remaining_threads(retry_thread, auto_pick_thread)
     end
   end
 
@@ -104,5 +104,13 @@ RSpec.describe RetryTimedOutIssueGoalJob do
     raise "#{label} timed out" unless thread.join(10)
 
     thread.value
+  end
+
+  def join_remaining_threads(*threads)
+    threads.compact.each do |thread|
+      next unless thread.alive?
+
+      raise "Test thread did not terminate" unless thread.join(10)
+    end
   end
 end
