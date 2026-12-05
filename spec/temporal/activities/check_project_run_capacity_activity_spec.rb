@@ -41,6 +41,21 @@ RSpec.describe Activities::CheckProjectRunCapacityActivity do
       expect(result[:max_parallel_per_project]).to eq(3)
     end
 
+    # @spec CONTAINER-RUNTIME-073
+    it "uses the supplied host for project parallelism" do
+      project = create(:project)
+      user = project.created_by
+      user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 1,
+        max_parallel_agents_per_project: 1)
+      create(:agent_run, :running, project: project, container_host: "local")
+
+      result = activity.execute({ project_id: project.id, container_host: "remote" })
+
+      expect(result).to include(has_capacity: true, available_slots: 1,
+        project_active_count: 0, selected_host: "remote", hardware_scope: "host",
+        tenant_user_scope: "cross_host")
+    end
+
     it "returns has_capacity: false when project is at max parallel limit" do
       project = create(:project)
       user = project.created_by
