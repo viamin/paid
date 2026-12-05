@@ -334,7 +334,9 @@ it is still empty. The updater neither generates a replacement primary key nor
 copies secret values into Git, launch arguments, metadata or logs.
 
 The primary web application boots under Overmind, so the running supervisor's
-environment decides which key the primary resolves. The replacement worker
+environment decides which key the primary resolves. If that environment cannot
+be observed, defer before sharing configuration or starting a replacement.
+The replacement worker
 resolves the key with the same environment variables, and the updater compares a
 digest of the key both workspaces resolve before either role starts. A worker
 that resolves another source signs credentials the primary cannot verify, so a

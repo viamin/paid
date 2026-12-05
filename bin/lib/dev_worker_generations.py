@@ -548,7 +548,9 @@ end
         environment decides which key the primary resolves. A worker that
         resolves another source signs credentials the primary cannot verify.
         """
-        variables = primary_environment or {}
+        if primary_environment is None:
+            raise HandoffError('primary development signing environment is unavailable; preserve existing workers')
+        variables = primary_environment
         secret = variables.get('SECRET_KEY_BASE')
         if secret is not None and not secret.strip():
             raise HandoffError('primary development signing environment is blank; preserve existing workers')

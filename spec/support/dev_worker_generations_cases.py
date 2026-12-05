@@ -18,6 +18,9 @@ class GenerationCases(unittest.TestCase):
         self.manager = Generations(self.root, readiness=self.root / 'ready')
         self.manager.environment['RAILS_ENV'] = 'development'
         self.manager.directory.mkdir(mode=0o700, parents=True)
+        primary_environment = patch.object(self.manager, 'primary_supervisor_environment', return_value={})
+        primary_environment.start()
+        self.addCleanup(primary_environment.stop)
 
     def resolved_key(self, fingerprint='a' * 64):
         """Answer the signing probe with one resolved key."""
@@ -41,6 +44,59 @@ class GenerationCases(unittest.TestCase):
         process.joinpath.return_value.resolve.side_effect = PermissionError
         with patch('dev_worker_generations.Path.iterdir', return_value=[process]):
             self.assertEqual(list(self.manager.primary_supervisors()), [])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_an_unobserved_primary_environment_defers_before_sharing_the_fallback(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.write_text('stale-fallback-key')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        environment = {'SECRET_KEY_BASE': 'updater-only-key'}
+        before = dict(environment)
+        with patch.object(self.manager, 'primary_supervisor_environment', return_value=None), \
+                self.resolved_key() as command:
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, environment)
+        command.assert_not_called()
+        self.assertEqual(environment, before)
+        self.assertFalse((source / 'tmp/local_secret.txt').exists())
+        self.assertEqual(primary.read_text(), 'stale-fallback-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_an_inaccessible_primary_environment_cannot_authorize_the_fallback(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.write_text('stale-fallback-key')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        process = MagicMock()
+        process.name = '1234'
+        process.stat.return_value.st_uid = os.getuid()
+        process.joinpath.return_value.resolve.side_effect = PermissionError
+        with patch.object(self.manager, 'primary_supervisor_environment',
+                          side_effect=lambda: Generations.primary_supervisor_environment(self.manager)), \
+                patch('dev_worker_generations.Path.iterdir', return_value=[process]), self.resolved_key() as command:
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+        command.assert_not_called()
+        self.assertFalse((source / 'tmp/local_secret.txt').exists())
+        self.assertEqual(primary.read_text(), 'stale-fallback-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_losing_primary_environment_observation_defers_before_launch(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.write_text('fixture-development-key')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        environment = dict(self.manager.environment)
+        with self.resolved_key():
+            expected = self.manager.share_development_secret(source, environment)
+        with patch.object(self.manager, 'primary_supervisor_environment', return_value=None), \
+                self.resolved_key() as command:
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.verify_signing_configuration(source, environment, expected)
+        command.assert_not_called()
+        self.assertEqual((source / 'tmp/local_secret.txt').resolve(), primary)
+        self.assertEqual(primary.read_text(), 'fixture-development-key')
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
     def test_snapshot_links_the_primary_signing_file_before_parallel_worker_boot(self):
