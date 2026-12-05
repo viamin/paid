@@ -3285,6 +3285,35 @@ expect(container_service).to receive(:execute).with(
         expect(git_ops).not_to have_received(:has_changes_since?)
       end
 
+      context "when the run is a review" do
+        [ false, true ].each do |changed|
+          # @spec QUALITY-LOOPS-011
+          it "retains change detection without coding checks or commits when changes are #{changed}" do
+            agent_run.update!(goal: "review", source_pull_request_number: 42)
+            allow(git_ops).to receive(:has_changes_since?).with("pre_agent_sha_abc123").and_return(changed)
+            expect(PreCommitRequirements::Evaluate).not_to receive(:call)
+            expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+            result = activity.execute(agent_run_id: agent_run.id)
+
+            expect(result).to include(success: true, has_changes: changed, output_present: true)
+            expect(git_ops).to have_received(:has_changes_since?).with("pre_agent_sha_abc123")
+          end
+        end
+      end
+
+      # @spec QUALITY-LOOPS-011
+      it "retains coding pre-commit checks before automatic commits" do
+        allow(git_ops).to receive(:has_changes_since?).and_return(false)
+        expect(PreCommitRequirements::Evaluate).to receive(:call).with(agent_run: agent_run)
+          .ordered.and_return({ passed: true, results: [], blocking: false })
+        expect(git_ops).to receive(:commit_uncommitted_changes).ordered.and_return(false)
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result).to include(success: true, has_changes: false)
+      end
+
       context "when the run is a layered-verification audit" do
         # @spec LAYERED-VERIFY-010 LAYERED-VERIFY-024
         it "returns the assessment without coding pre-commit requirements or automatic commits" do

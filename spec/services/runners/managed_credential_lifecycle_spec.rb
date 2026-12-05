@@ -227,7 +227,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   # found rather than Paid's assumptions about ROTATING_RUNNER_KEYS, so a
   # silent agent-harness version bump that changes a provider's capability is
   # noticed here instead of only in production telemetry.
-  # @spec SUBSCRIPTION-RUNNER-AUTH-017
+  # @spec SUBSCRIPTION-RUNNER-AUTH-018
   describe "pinned agent-harness refresh-exchange capability" do
     it "does not yet support OpenCode refresh-token exchange (tracked by #5945)" do
       expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:opencode)).to be(false)
