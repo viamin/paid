@@ -50,8 +50,8 @@ worker boot. A cold worker that resolves them from inside `execute` instead
 triggers Zeitwerk's Monitor-locked autoload on the workflow thread, which
 Temporal's illegal-call tracer rejects as nondeterminism, so the workflow task
 fails and the execution keeps retrying without doing business work. The
-cold-worker replay check covers this boot path; the eager-loaded in-process
-replay fixtures cannot.
+cold development-worker replay check covers this boot path; the eager-loaded
+in-process replay fixtures cannot.
 
 ## Variant Persistence and Review Gates
 

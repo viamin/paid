@@ -61,9 +61,10 @@ service constants (for example
 `StyleGuideEvolution::SampleRuns::DEFAULT_SAMPLE_SIZE`) when the workflow
 file loads during worker boot. The in-process replay fixtures run after
 `Rails.application.eager_load!` and cannot surface this failure, so a separate
-cold-worker verification boots a fresh process without eager loading, follows
-`bin/temporal_worker`'s activity/workflow require order, confirms the
-evolution namespaces were still pending autoloads, and replays the
+cold-worker verification boots a fresh development worker without eager
+loading, follows `bin/temporal_worker`'s route/activity/workflow boot order,
+confirms the coordination-policy and prompt-evolution namespaces are still
+pending autoloads after activities and before workflows load, and replays the
   coordination-policy, knowledge, prompt, strategy, and style-guide evolution
   histories with the Paid converter (`script/temporal/replay_cold_worker.rb`).
   Recovery coverage claims for evolution workflows require that cold check, not

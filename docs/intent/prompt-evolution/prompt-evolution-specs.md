@@ -35,7 +35,7 @@
   replayed, Paid SHALL use `Paid::TemporalDataConverter` so the recorded
   initial activity command remains compatible. The workflow SHALL resolve the
   `PromptEvolution::SampleRuns` defaults it forwards at workflow-file load time
-  so a cold worker never autoloads them from the workflow thread. The replay
+  so a cold development worker never autoloads them from the workflow thread. The replay
   path SHALL preserve
   the existing execution identity, project scope, retained work, and budgets,
   and SHALL NOT cancel, reset, terminate, replace, or complete the execution.

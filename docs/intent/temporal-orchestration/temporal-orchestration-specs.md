@@ -46,9 +46,10 @@
   autoload on the workflow thread, which the SDK's illegal-call tracer
   rejects as nondeterminism, failing the workflow task and leaving the
   execution retrying. Cold-worker replay verification SHALL boot a separate
-  process without eager loading, follow `bin/temporal_worker`'s
-  activity/workflow require order, prove the evolution service namespaces
-  were still pending autoloads before those requires, and replay each
+  development worker without eager loading, follow `bin/temporal_worker`'s
+  route/activity/workflow boot order, prove the coordination-policy and
+  prompt-evolution namespaces are still pending autoloads after activities and
+  before workflows load, and replay each
   checked-in evolution history with `Paid::TemporalDataConverter` without a
   replay failure.
   *Tests:* `spec/temporal/workflow_replay_fixtures_cold_worker_spec.rb`,
