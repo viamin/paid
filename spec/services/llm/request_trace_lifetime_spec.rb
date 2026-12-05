@@ -15,7 +15,7 @@ RSpec.describe Llm::Request, :no_db do
         Llm::Request.allocate.send(:attach_trace, subject, trace)
         [WeakRef.new(subject), WeakRef.new(Llm::Request.attempt_trace_for(subject))]
       end
-      subject_reference, trace_reference = trace_references
+      subject_reference, trace_reference = Thread.new { trace_references }.value
       5.times { GC.start(full_mark: true, immediate_sweep: true) }
       abort "frozen subject retained" if subject_reference.weakref_alive?
       abort "frozen trace retained" if trace_reference.weakref_alive?
