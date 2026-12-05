@@ -7,7 +7,7 @@
 # @spec APPLE-WORKER-002
 module AppleVerificationWorkers
   MANIFEST_SCHEMA_VERSION = "remote_execution.apple_verification.v1"
-  CAPABILITIES = %i[build test launch ui_flow screenshot].freeze
+  CAPABILITIES = %i[build test launch ui_flow screenshot xcodegen].freeze
   PLATFORMS = %w[ios ipados macos].freeze
   FORBIDDEN_KEYS = (
     %w[

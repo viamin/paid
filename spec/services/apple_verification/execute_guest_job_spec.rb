@@ -67,6 +67,18 @@ RSpec.describe AppleVerification::ExecuteGuestJob do # @spec APPLE-VERIFY-005
     expect(transport).not_to have_received(:post)
   end
 
+  it "does not dispatch Xcode generation before the guest executor ships it" do # @spec APPLE-VERIFY-006
+    image = create(:apple_verification_image, :active, account: project.account)
+    xcodegen_manifest = {
+      "version" => 1,
+      "operations" => [ { "type" => "generate_xcode_project", "payload" => { "spec" => "project.yml" } } ]
+    }
+
+    expect { described_class.call(agent_run:, manifest: xcodegen_manifest, guest_connection:, image_digest: image.digest) }
+      .to raise_error(AppleVerification::GuestProtocol::UnsupportedOperationError)
+    expect(transport).not_to have_received(:post)
+  end
+
   it "does not dispatch a manifest with shell text outside an operation payload" do
     image = create(:apple_verification_image, :active, account: project.account)
     invalid_manifest = manifest.merge(

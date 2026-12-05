@@ -76,6 +76,26 @@ RSpec.describe AppleVerification::ConfigurationParser do
     expect(configuration.required_checks).to be_empty
   end
 
+  it "parses the fixed xcodegen bootstrap and derives its worker capability" do # @spec APPLE-VERIFY-006, APPLE-WORKER-014
+    yaml = <<~YAML
+      version: 1
+      profiles:
+        mac-app:
+          platform: macos
+          xcode:
+            project: ColorMatching.xcodeproj
+            scheme: ColorMatching
+          bootstrap: xcodegen
+          tests:
+            required: true
+    YAML
+
+    configuration = described_class.call(content: yaml)
+
+    expect(configuration.profiles.first.bootstrap).to eq("xcodegen")
+    expect(configuration.required_capabilities).to eq([ "xcodegen" ])
+  end
+
   it "executes a mixed repository's multiple iOS and macOS profiles" do # @spec APPLE-WORKER-011
     yaml = <<~YAML
       version: 1
