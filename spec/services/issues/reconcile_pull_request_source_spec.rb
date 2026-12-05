@@ -169,4 +169,31 @@ RSpec.describe Issues::ReconcilePullRequestSource do
     expect(pull_request.reload.implementation_issues).to contain_exactly(first, second)
     expect(pull_request.parent_issue).to be_nil
   end
+
+  it "previews the producing-run source ahead of conflicting explicit evidence" do # @spec EAGER-QUEUE-012
+    run_source = create(:issue, project:, github_number: 12)
+    create(:issue, project:, github_number: 14)
+    pull_request = create(:issue, :pull_request, project:, github_number: 42, body: "Closes #14")
+    create(:agent_run, :completed, project:, issue: run_source, goal: "create_pr",
+      pull_request_number: 42, pull_request_url: pull_request.github_url)
+
+    expect(described_class.candidate_source_issues(pull_request)).to eq([ run_source ])
+  end
+
+  it "retries a failed priority removal by pull request after deleting the final link" do # @spec PRIORITY-LABEL-SYNC-005 PRIORITY-LABEL-SYNC-006
+    source = create(:issue, project:, github_number: 12, labels: [ "P1" ])
+    pull_request = create(:issue, :pull_request, project:, body: "Closes #12", labels: [ "P1" ],
+      inherited_priority_label: "P1")
+    client = instance_double(GithubClient)
+    allow(client).to receive(:remove_labels_from_issue)
+      .and_raise(GithubClient::ApiError.new("unavailable", status: 503))
+    allow(project).to receive(:client).and_return(client)
+    described_class.call(pull_request:)
+    pull_request.update!(body: "No implementation reference")
+
+    expect { described_class.call(pull_request:) }
+      .to have_enqueued_job(Issues::SyncPriorityLabelsToPullRequestJob)
+      .with(pull_request_id: pull_request.id)
+    expect(pull_request.reload.implementation_issues).not_to include(source)
+  end
 end

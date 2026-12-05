@@ -18,7 +18,7 @@ module Issues
     def self.call(issue:, project:)
       reconcile(issue: issue, project: project)
     rescue GithubClient::Error
-      SyncPriorityLabelsToPullRequestJob.perform_later(issue.id)
+      SyncPriorityLabelsToPullRequestJob.perform_later(issue_id: issue.id)
     end
 
     # Raised-error entry point for the retry job: same reconciliation, but a
@@ -29,6 +29,10 @@ module Issues
       reconcile(issue: issue, project: issue.project)
     end
 
+    def self.call_for_pull_request!(pull_request:)
+      reconcile_pull_request(project: pull_request.project, pull_request: pull_request)
+    end
+
     # Reconcile when the implementation relation itself changes. This is
     # deliberately separate from issue-label changes: a P1 issue can be
     # linked after its last label update.
@@ -37,14 +41,15 @@ module Issues
 
       reconcile_pull_request(project: pull_request.project, pull_request: pull_request)
     rescue GithubClient::Error
-      pull_request.implementation_issues.each { |issue| SyncPriorityLabelsToPullRequestJob.perform_later(issue.id) }
+      SyncPriorityLabelsToPullRequestJob.perform_later(pull_request_id: pull_request.id)
     end
 
     def self.reconcile(issue:, project:)
       return unless project.inherit_priority_labels?
 
       pull_requests_for(issue).each do |pull_request|
-        to_add, to_remove = label_diff(project, pull_request, fallback_issue: issue)
+        to_add, to_remove, overridden = label_diff(project, pull_request, fallback_issue: issue)
+        record_matching_inheritance(pull_request, to_add:, to_remove:, overridden:)
         next if to_add.empty? && to_remove.empty?
 
         reconcile_labels(project, pull_request, to_add: to_add, to_remove: to_remove)
@@ -56,7 +61,8 @@ module Issues
       return unless project.inherit_priority_labels?
       return unless pull_request.github_state == "open"
 
-      to_add, to_remove = label_diff(project, pull_request)
+      to_add, to_remove, overridden = label_diff(project, pull_request)
+      record_matching_inheritance(pull_request, to_add:, to_remove:, overridden:)
       reconcile_labels(project, pull_request, to_add:, to_remove:) unless to_add.empty? && to_remove.empty?
     end
     private_class_method :reconcile_pull_request
@@ -69,9 +75,37 @@ module Issues
     def self.label_diff(project, pull_request, fallback_issue: nil)
       desired = highest_priority_labels(project, pull_request, fallback_issue:)
       current = project.priority_labels_among(pull_request.labels)
-      [ desired - current, current - desired ]
+      return [ [], [], true ] if explicit_override?(pull_request, current, desired)
+
+      [ desired - current, current - desired, false ]
     end
     private_class_method :label_diff
+
+    def self.explicit_override?(pull_request, current, desired)
+      inherited = pull_request.inherited_priority_label
+      return current != [ inherited ] if inherited.present?
+
+      current.any? && current != desired && !paid_inherited_priority?(pull_request)
+    end
+    private_class_method :explicit_override?
+
+    def self.paid_inherited_priority?(pull_request)
+      return true if pull_request.implementation_links.exists?(evidence: "agent_run")
+
+      pull_request.project.agent_runs.exists?(
+        goal: "create_pr",
+        pull_request_number: pull_request.github_number,
+        pull_request_url: pull_request.github_url
+      )
+    end
+    private_class_method :paid_inherited_priority?
+
+    def self.record_matching_inheritance(pull_request, to_add:, to_remove:, overridden:)
+      return if overridden || to_add.any? || to_remove.any? || pull_request.inherited_priority_label.present?
+
+      pull_request.update!(inherited_priority_label: pull_request.project.priority_labels_among(pull_request.labels).first)
+    end
+    private_class_method :record_matching_inheritance
 
     def self.highest_priority_labels(project, pull_request, fallback_issue: nil)
       issues = pull_request.implementation_issues.to_a
@@ -89,7 +123,7 @@ module Issues
       removal_result = apply_label_changes(client, project, pull_request, to_add: to_add, to_remove: to_remove)
       return log_reconcile_suppressed(project, pull_request) if removal_result[:suppressed]
 
-      persist_local_labels(pull_request, to_add: to_add, removed: removal_result[:removed])
+      persist_local_labels(project, pull_request, to_add: to_add, removed: removal_result[:removed], failed: removal_result[:failed])
       raise_removal_failure(removal_result[:failed])
       log_reconciled(project, pull_request, added: to_add, removed: removal_result[:removed])
     rescue GithubClient::Error => e
@@ -134,9 +168,12 @@ module Issues
     end
     private_class_method :raise_removal_failure
 
-    def self.persist_local_labels(pull_request, to_add:, removed:)
+    def self.persist_local_labels(project, pull_request, to_add:, removed:, failed:)
       pull_request.with_lock do
-        pull_request.update!(labels: ((pull_request.labels - removed) + to_add).uniq)
+        labels = ((pull_request.labels - removed) + to_add).uniq
+        attributes = { labels: labels }
+        attributes[:inherited_priority_label] = project.priority_labels_among(labels).first if failed.empty?
+        pull_request.update!(attributes)
       end
     end
     private_class_method :persist_local_labels
