@@ -4,7 +4,7 @@
 > recoverable (#4120). Status markers: `[x]` implemented · `[ ]` active gap ·
 > `[D]` deferred. Each ID is a grep target (`grep -r PARTIAL-CLOSEOUT-001`).
 
-- [ ] **PARTIAL-CLOSEOUT-066** — When Paid accepts a refreshed source-closure
+- [x] **PARTIAL-CLOSEOUT-066** — When Paid accepts a refreshed source-closure
   assessment, it SHALL bind the result to the complete criterion inventory from
   the current approved-intent revision, retaining stable criterion identities
   and revision provenance. First and revised-intent inventories SHALL be established
