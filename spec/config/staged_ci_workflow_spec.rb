@@ -99,8 +99,11 @@ RSpec.describe StagedCiWorkflow, :no_db do
       expect(job.fetch("env").fetch("BUNDLE_WITHOUT")).to eq("temporal")
       expect(job.fetch("steps").none? { |step| step["run"].to_s.include?("bin/install-temporal-build-tools") }).to be(true)
     end
-    %w[mcp-write-tool-inventory test-shards migrations pact-provider-verification].each do |name|
+    %w[mcp-write-tool-inventory migrations pact-provider-verification].each do |name|
       expect(ci_jobs.fetch(name).fetch("env", {}).fetch("BUNDLE_WITHOUT", "")).not_to include("temporal")
+    end
+    %w[test-shards shard-recovery].each do |name|
+      expect(ci_jobs.fetch(name).fetch("env").fetch("BUNDLE_WITHOUT")).to eq("")
     end
   end
 

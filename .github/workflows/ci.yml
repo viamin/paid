@@ -455,6 +455,9 @@ jobs:
 
     env:
       BUNDLE_FROZEN: "true"
+      # Override a runner or restored Bundler configuration that excludes the
+      # native SDK: shards execute Temporal activity and service specs.
+      BUNDLE_WITHOUT: ""
       RSPEC_SHARD_INDEX: ${{ matrix.shard }}
       RSPEC_SHARD_COUNT: "5"
       RSPEC_IMPACT_RECORD_EXECUTION: "true"
@@ -876,6 +879,8 @@ jobs:
 
     env:
       BUNDLE_FROZEN: "true"
+      # Recovery runs the same Temporal-dependent RSpec scope as the matrix.
+      BUNDLE_WITHOUT: ""
       RECOVERABLE: ${{ needs.shard-status.outputs.recoverable }}
       RSPEC_SHARD_COUNT: "5"
       RSPEC_IMPACT_RECORD_EXECUTION: "true"
