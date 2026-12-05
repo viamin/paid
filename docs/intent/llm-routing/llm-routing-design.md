@@ -115,6 +115,8 @@ prompt, output, credentials, secret-bearing URL, HTTP body, or error message.
 Frozen responses and failures retain their traces across garbage collection
 while reachable. Separate subjects retain separate traces even when value-equal;
 unreachable subjects and their traces remain collectible.
+The frozen-object store uses weak singleton-class identity keys and strong trace
+values, avoiding value equality between separate response objects.
 
 Isolated text commands use a process-group deadline before the container
 watchdog, with a short cleanup margin. Their immutable orphan-sweep label uses
