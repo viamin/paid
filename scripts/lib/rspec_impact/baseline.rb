@@ -33,8 +33,7 @@ module Paid
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         RspecImpact.check(%w[id run_attempt].all? { |key| publisher[key].is_a?(Integer) && publisher[key].positive? }, "invalid_publisher")
         RspecImpact.check(@policy.enabled? && !RspecImpact.disabled?, "disabled")
-        RspecImpact.check(@policy_sha == sha, "evaluator_revision_mismatch")
-        RspecImpact.check(@client.head(@branch) == sha, "main_moved")
+        validate_producer(sha)
         proof = verification(sha)
         ci = proof.find { |run| run.fetch("path") == ".github/workflows/ci.yml" }
         RspecImpact.check(ci, "full_workflow_unverified")
@@ -52,7 +51,8 @@ module Paid
           "verified_runs" => proof, "publisher" => publisher, "published_at" => Time.now.utc.iso8601,
           "map_sha256" => paths.map { |path| Digest::SHA256.file(path).hexdigest } }
         validate_maps(metadata, paths)
-        RspecImpact.check(@client.head(@branch) == sha && verification(sha) == proof, "verification_changed")
+        validate_producer(sha)
+        RspecImpact.check(verification(sha) == proof, "verification_changed")
         metadata["publication_preparation_seconds"] = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
         metadata["producer_artifact_download_seconds"] = @download_seconds
         metadata["producer_artifact_download_bytes"] = @download_bytes
@@ -62,8 +62,12 @@ module Paid
       end
 
       # @spec TEST-SUITE-032 TEST-SUITE-033 TEST-SUITE-035
-      def fetch(directory:)
+      def fetch(directory:, candidate: @policy_sha)
+        require "crystalball/ci"
+        skipped = []
+        expected_recipe = RspecImpact.recipe(@root, @policy_sha)
         @client.publishers.sort_by { |run| -run.fetch("id") }.each do |run|
+          sha = nil
           next unless trusted_publisher?(run)
 
           matching = @client.artifacts(run.fetch("id")).select { |item| item["name"] == "rspec-impact-baseline" && !item["expired"] }
@@ -77,7 +81,15 @@ module Paid
           RspecImpact.check(manifest.fetch("publisher") == run.slice("id", "run_attempt"), "publisher_attempt_changed")
           sha = RspecImpact.revision(manifest.fetch("source_sha"))
           ensure_commit(sha)
-          RspecImpact.check(manifest.fetch("recipe") == RspecImpact.recipe(@root, @policy_sha), "incompatible_recipe")
+          reason = if manifest.fetch("recipe") != expected_recipe
+            "incompatible_recipe"
+          elsif !RspecImpact.ancestor?(@root, sha, candidate)
+            "baseline_not_ancestor"
+          end
+          if reason
+            skipped << { "publisher_run_id" => run.fetch("id"), "source_sha" => sha, "reason" => reason }
+            next
+          end
           RspecImpact.check(verification(sha) == manifest.fetch("verified_runs"), "verification_changed")
           paths = SHARDS.times.map do |index|
             destination = File.join(directory, "map-#{index}.json")
@@ -90,11 +102,16 @@ module Paid
           manifest["baseline_artifact_id"] = matching.first.fetch("id")
           manifest["baseline_download_seconds"] = @download_seconds
           manifest["baseline_download_bytes"] = @download_bytes
+          manifest["skipped_baselines"] = skipped
           job = @client.jobs(run).find { |item| item["name"] == "publish" && item["conclusion"] == "success" }
           manifest["publisher_job_seconds"] = job ? Time.parse(job.fetch("completed_at")) - Time.parse(job.fetch("started_at")) : nil
           return [ manifest, paths ]
+        rescue Unavailable, Crystalball::CI::InvalidEvidence => error
+          skipped << { "publisher_run_id" => run.fetch("id"), "source_sha" => sha, "reason" => error.message }
+        rescue JSON::ParserError, KeyError, TypeError, ArgumentError
+          skipped << { "publisher_run_id" => run.fetch("id"), "source_sha" => sha, "reason" => "invalid_baseline" }
         end
-        raise Unavailable, "baseline_unavailable"
+        raise Unavailable, skipped.first&.fetch("reason") || "baseline_unavailable"
       end
 
       def ensure_commit(sha)
@@ -115,6 +132,14 @@ module Paid
       end
 
       private
+
+      def validate_producer(sha)
+        current = RspecImpact.revision(@client.head(@branch))
+        [ sha, @policy_sha, current ].uniq.each { |revision| ensure_commit(revision) }
+        RspecImpact.check(RspecImpact.ancestor?(@root, sha, @policy_sha) &&
+          RspecImpact.ancestor?(@root, @policy_sha, current), "producer_not_on_main")
+        RspecImpact.check(RspecImpact.recipe(@root, sha) == RspecImpact.recipe(@root, @policy_sha), "incompatible_recipe")
+      end
 
       def verification(sha)
         Verification.new(client: @client, policy: @policy, repo: @repo, branch: @branch).call(sha)
