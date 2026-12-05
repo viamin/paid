@@ -164,5 +164,20 @@ The historical measurements above retain their original revisions and scope.
 The refresh integrates accepted main `0aacbf559640fa841e39a3ad45a57e426dd58856`,
 preserves its added preflight heartbeat and cancellation cases, and allocates
 TEST-SUITE-051/052/053 because 032/033/034 now belong to impact analysis.
-Current-source correctness, isolation and timing qualification are pending.
-No current performance or whole-CI improvement is claimed from the old runs.
+The current three-file control passes 432 examples and the candidate passes 407,
+with zero failures, pending cases or outside errors, seed 97531. The target
+activity file changes 381 to 356 cases; both companions retain their 51 cases.
+A second candidate run passes the same 407 identities at seed 86420.
+
+Fresh GitHub ubuntu-24.04 runners with factory_doctor recorded 84.19s RSpec
+control time and 73.93s candidate time at seed 97531. This single candidate/control
+pair measures 12.18% less scoped execution time. The second seed takes 88.54s
+without a paired control, illustrating variability. These observations establish
+no confidence interval, whole-CI saving or current coverage equivalence. The
+historical coverage and fault controls above retain their original source scope.
+
+Runs 47539196342,47539123812 and47540053486 have verified artifact digests,
+complete three-file reporter inventories and exact seeds. A separate artifact
+checker regression reproduces a stale recorded base in 11 cases / two failures;
+the corrected workflow passes all 11 at seed 6139 (runs47542514943/47543067542).
+The normal current-head CI and independent review remain merge requirements.
