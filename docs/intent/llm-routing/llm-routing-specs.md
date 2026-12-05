@@ -18,7 +18,9 @@
 - [x] **LLM-ROUTING-005** — Standalone text calls SHALL execute through a
   disposable restricted container with no repository or Rails-workspace mount,
   using the selected runner, model, authentication mode, and harness provider;
-  a subscription SHALL NOT silently switch to API billing.
+  a subscription SHALL NOT silently switch to API billing. Codex commands SHALL
+  execute without a session-long credential file lease; post-command writeback
+  SHALL reject revoked or changed canonical credential generations.
 - [x] **LLM-ROUTING-006** — A standalone isolated text request SHALL bound
   prompt and output size, deadline, cancellation, and egress. Its container SHALL
   have a 1 GiB memory limit with no additional swap allowance while preserving

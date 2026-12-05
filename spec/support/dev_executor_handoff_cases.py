@@ -1,0 +1,537 @@
+"""@spec DEVELOPMENT-ENVIRONMENT-UPDATE-016 DEVELOPMENT-ENVIRONMENT-UPDATE-017 DEVELOPMENT-ENVIRONMENT-UPDATE-018"""
+import json
+import datetime
+import os
+from pathlib import Path
+import subprocess
+import socket
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from dev_executor_handoff import ExecutorHandoff, PREFLIGHT, status_rows
+from dev_worker_generations import Generations
+from rolling_worker_handoff import HandoffError
+from worker_admission import write_json
+
+
+class ExecutorCases(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.editing = self.root / 'editing'
+        self.target = self.root / 'accepted'
+        self.editing.mkdir()
+        self.target.mkdir()
+        self.manager = Generations(self.editing)
+        self.manager.environment['RAILS_ENV'] = 'development'
+        self.manager.directory.mkdir(parents=True, mode=0o700)
+        self.executor = ExecutorHandoff(self.manager)
+        self.revision = 'b' * 40
+        self.readiness = self.target / 'tmp/executor'
+        self.proof = self.root / 'proof.json'
+        write_json(self.proof, {'source_sha': self.revision, 'verified_runs': []})
+        self.state = {'phase': 'active', 'local_snapshot': True, 'source': str(self.root / 'snapshot'),
+                      'target': 'a' * 40, 'new_readiness': str(self.root / 'old-ready'),
+                      'handoff': str(self.root / 'old-handoff')}
+        self.manager.save(self.state)
+
+    def prepared(self):
+        state = {'protocol': 1, 'kind': 'accepted-executor', 'phase': 'prepared', 'generation': 'owned', 'target': str(self.target),
+                 'revision': self.revision, 'readiness': str(self.readiness),
+                 'verification': str(self.proof), 'primary_signature': 'unchanged',
+                 'managed_generation': {key: self.state.get(key) for key in ('generation', 'target', 'source', 'new_readiness')},
+                 'old': {'agent': {'pid': 101}, 'poll': {'pid': 102}},
+                 'primary_processes': {'web': {'pid': 103}}}
+        write_json(self.executor.path, state)
+        return state
+
+    def test_prepare_binds_the_exact_target_without_changing_editing_source(self):
+        original = self.editing / 'preview.rb'
+        original.write_text('preview bytes')
+        with patch.object(self.executor, 'validate_target'), \
+                patch.object(self.executor, 'verify_evidence', return_value={'verified': True}), \
+                patch.object(self.executor, 'operating_snapshot', return_value=({}, {})), \
+                patch.object(self.executor, 'primary_signature', return_value='unchanged'), \
+                patch.object(self.executor, 'configure_target'), \
+                patch.object(self.executor, 'reserve'):
+            result = self.executor.prepare(self.target, self.revision, self.readiness, self.proof)
+        self.assertEqual(result['phase'], 'prepared')
+        self.assertEqual(result['revision'], self.revision)
+        self.assertEqual(original.read_text(), 'preview bytes')
+        self.assertEqual(json.loads(self.manager.state_path.read_text()), self.state)
+
+    def test_preparation_rejects_unverified_main_before_reserving_or_signalling(self):
+        with patch.object(self.executor, 'validate_target'), \
+                patch.object(self.executor, 'primary_signature', return_value='unchanged'), \
+                patch.object(self.executor, 'verify_evidence', side_effect=HandoffError('main verification unavailable')), \
+                patch.object(self.executor, 'reserve') as reserve, patch.object(self.manager, 'drain') as drain:
+            with self.assertRaisesRegex(HandoffError, 'main verification unavailable'):
+                self.executor.prepare(self.target, self.revision, self.readiness, self.proof)
+            reserve.assert_not_called()
+            drain.assert_not_called()
+
+    def test_existing_foreign_target_requests_are_rejected_before_claiming_the_editing_workspace(self):
+        self.readiness.mkdir(parents=True, mode=0o700)
+        request = self.readiness / 'paid-worker-ready-temporal_worker-agent.admission.request'
+        write_json(request, {'generation': 'foreign'})
+        with patch.object(self.executor, 'validate_target'), patch.object(self.executor, 'verify_evidence', return_value={}), \
+                patch.object(self.executor, 'operating_snapshot', return_value=({}, {})), \
+                patch.object(self.executor, 'primary_signature', return_value='unchanged'), \
+                patch.object(self.executor, 'configure_target'), patch.object(self.executor, 'reserve') as reserve:
+            with self.assertRaisesRegex(HandoffError, 'another controller'):
+                self.executor.prepare(self.target, self.revision, self.readiness, self.proof)
+            reserve.assert_not_called()
+        self.assertFalse(self.executor.path.exists())
+        self.assertEqual(json.loads(request.read_text()), {'generation': 'foreign'})
+
+    def test_pending_transition_blocks_the_ordinary_updater(self):
+        self.prepared()
+        with patch.object(self.manager, 'prepare_snapshot') as snapshot:
+            with self.assertRaisesRegex(HandoffError, 'executor transition'):
+                self.manager.run()
+            snapshot.assert_not_called()
+
+    def test_retired_primary_bootstrap_cannot_restart_after_generation_is_archived(self):
+        self.prepared()
+        self.manager.state_path.unlink()
+        (self.editing / 'bin').mkdir()
+        script = Path(__file__).resolve().parents[2] / 'bin/dev'
+        (self.editing / 'bin/dev').write_bytes(script.read_bytes())
+        result = subprocess.run(['bash', str(self.editing / 'bin/dev'), '--detach'], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('recorded operating workspace', result.stderr)
+
+    def test_drain_keeps_the_existing_budget_and_rechecks_source_before_stop(self):
+        self.prepared()
+        events = []
+        def drain(state, *, before_stop):
+            events.append('acknowledged')
+            before_stop()
+            events.append('stop')
+            self.assertEqual(self.manager.timeout, 120)
+            return 4
+        with patch.object(self.executor, 'validate_bound', side_effect=lambda *_: events.append('validate')), \
+                patch.object(self.executor, 'validate_generation'), \
+                patch.object(self.manager, 'drain', side_effect=drain):
+            result = self.executor.drain()
+        self.assertEqual(events, ['validate', 'acknowledged', 'validate', 'stop'])
+        self.assertEqual(result['phase'], 'stopped')
+
+    def test_busy_drain_does_not_claim_stopped_or_select_another_target(self):
+        state = self.prepared()
+        with patch.object(self.executor, 'validate_bound'), patch.object(self.executor, 'validate_generation'), \
+                patch.object(self.manager, 'drain', return_value=2):
+            result = self.executor.drain()
+        self.assertNotEqual(result['phase'], 'stopped')
+        self.assertEqual(result['revision'], state['revision'])
+
+    def test_restarted_original_cannot_be_silently_selected_for_retirement(self):
+        self.prepared()
+        with patch.object(self.executor, 'validate_bound'), patch.object(self.manager, 'controller') as controller, \
+                patch.object(self.manager, 'drain') as drain:
+            controller.return_value.snapshot.return_value = {'agent': {'pid': 999}, 'poll': {'pid': 102}}
+            with self.assertRaisesRegex(HandoffError, 'instances changed'):
+                self.executor.drain()
+            drain.assert_not_called()
+
+    def test_source_change_after_acknowledgement_aborts_before_any_stop(self):
+        snapshot = {'agent': {'pid': 101, 'process_start_ticks': 201, 'workspace': str(self.editing)},
+                    'poll': {'pid': 102, 'process_start_ticks': 202, 'workspace': str(self.editing)}}
+        state = {**self.state, 'local_snapshot': False}
+        with patch.object(self.manager, 'controller') as controller, \
+                patch('dev_worker_generations.cohort_check'), patch('dev_worker_generations.Drain') as drain, \
+                patch('dev_worker_generations.stop_process') as stop:
+            controller.return_value.snapshot.return_value = snapshot
+            drain.return_value.journal = self.root / 'absent-journal'
+            with self.assertRaisesRegex(HandoffError, 'source changed'):
+                self.manager.drain(state, before_stop=lambda: (_ for _ in ()).throw(HandoffError('source changed')))
+            drain.return_value.acquire.assert_called_once_with(120)
+            drain.return_value.abort.assert_called_once()
+            drain.return_value.checkpoint.assert_not_called()
+            stop.assert_not_called()
+        self.assertEqual(state['phase'], 'maintenance')
+        self.assertEqual(state['maintenance_snapshots'], snapshot)
+        self.assertEqual(state['stop_requested'], [])
+        self.assertEqual(json.loads(self.manager.state_path.read_text())['phase'], 'maintenance')
+        with patch.object(self.manager, 'controller') as controller, patch('dev_worker_generations.cohort_check'):
+            controller.return_value.snapshot.return_value = {**snapshot, 'poll': {**snapshot['poll'], 'pid': 999}}
+            with self.assertRaisesRegex(HandoffError, 'instances changed'):
+                self.manager.drain(state)
+
+    def test_real_launch_fences_survive_foreign_controller_and_release_only_their_owner(self):
+        state = self.prepared()
+        pool = self.root / 'pool'
+        pool.mkdir(mode=0o700)
+        self.readiness.mkdir(mode=0o700, parents=True)
+        state['old'] = {'agent': {'slot_pool': {'directory': str(pool)}}}
+        self.executor.reserve(state)
+        self.executor.reserve(state)
+        requests = [Path(str(path) + '.admission.request') for path in self.executor.gates(state).values()]
+        self.assertEqual(len(requests), 4)
+        for request in requests:
+            self.assertEqual(json.loads(request.read_text()), {'generation': 'owned', 'kind': 'rolling'})
+        foreign = {**state, 'generation': 'foreign'}
+        with self.assertRaisesRegex(HandoffError, 'another handoff'):
+            self.executor.release(foreign)
+        self.assertTrue(all(path.exists() for path in requests))
+        self.executor.release(state)
+        self.assertFalse(any(path.exists() for path in requests))
+        self.assertFalse((pool / 'rolling-handoff.json').exists())
+
+    def test_busy_abort_requires_the_old_drain_to_be_aborted_with_no_remaining_requests(self):
+        state = self.prepared()
+        source = Path(self.state['source'])
+        (source / 'tmp').mkdir(parents=True)
+        ready = Path(self.state['new_readiness'])
+        ready.mkdir()
+        state['old'] = {'agent': {'pid': 101, 'process_start_ticks': 201},
+                        'poll': {'pid': 102, 'process_start_ticks': 202}}
+        journal = source / 'tmp/worker-admission.json'
+        record = {'workspace': str(source), 'target_revision': self.state['target'],
+                  'phase': 'aborted', 'update_phase': 'draining'}
+        write_json(journal, record)
+        self.executor.verify_aborted_drain(state)
+        request = ready / 'paid-worker-ready-temporal_worker-poll.admission.request'
+        write_json(request, {'generation': 'foreign'})
+        with self.assertRaisesRegex(HandoffError, 'safely aborted'):
+            self.executor.verify_aborted_drain(state)
+        self.assertTrue(request.exists())
+        request.unlink()
+        record['update_phase'] = 'stopping'
+        write_json(journal, record)
+        with self.assertRaisesRegex(HandoffError, 'safely aborted'):
+            self.executor.verify_aborted_drain(state)
+
+    def test_abort_cannot_change_a_foreign_managed_generation(self):
+        self.prepared()
+        self.manager.save({**self.state, 'generation': 'another-owner'})
+        with patch.object(self.executor, 'runtime_present', return_value=False), patch.object(self.executor, 'release') as release:
+            with self.assertRaisesRegex(HandoffError, 'pre-stop transition'):
+                self.executor.abort()
+            release.assert_not_called()
+
+    def launch_fixture(self):
+        state = self.prepared()
+        state.update(phase='stopped', environment={'PAID_EXECUTOR_REVISION': self.revision})
+        write_json(self.executor.path, state)
+        self.readiness.mkdir(parents=True, mode=0o700)
+        (self.target / 'Procfile.dev').write_text('web: bin/dev-web\njobs: bin/dev-good-job-worker\nworker_poll: bin/dev-temporal-worker\nworker_agent: bin/dev-temporal-worker\n')
+        return state
+
+    def test_launch_plan_uses_private_readiness_without_permanent_standby(self):
+        self.launch_fixture()
+        with patch.object(self.executor, 'validate_bound'), patch.object(self.executor, 'verify_originals_gone'):
+            plan = self.executor.launch_plan()
+            self.assertEqual(plan, self.executor.launch_plan())
+        procfile = (self.readiness / 'Procfile').read_text()
+        self.assertIn('WORKER_READINESS_FILE=' + str(self.readiness / 'paid-worker-ready-jobs'), procfile)
+        self.assertNotIn('PAID_WORKER_STANDBY=1', procfile)
+        self.assertEqual(plan['argv'][:2], ['bin/dev', '--detach'])
+        self.assertIn('DEV_DETACHED', plan['unset'])
+
+    def test_launch_plan_clears_inherited_bundle_git_and_supervisor_overrides(self):
+        self.launch_fixture()
+        with patch.object(self.executor, 'validate_bound'), patch.object(self.executor, 'verify_originals_gone'), \
+                patch.object(self.executor, 'runtime_present', return_value=False), \
+                patch.dict(os.environ, {'GIT_DIR': '/wrong/repository'}):
+            plan = self.executor.launch_plan()
+        self.assertLessEqual({'BUNDLE_GEMFILE', 'BUNDLE_BIN_PATH', 'RUBYOPT', 'RUBYLIB', 'PORT', 'TMUX',
+                              'GIT_DIR', 'TEMPORAL_WORKER_MODE', 'PAID_MANAGED_WORKERS_STOPPED'}, set(plan['unset']))
+
+    def test_launch_plan_refuses_missing_roles_and_symlinked_definitions(self):
+        self.launch_fixture()
+        with patch.object(self.executor, 'validate_bound'), patch.object(self.executor, 'verify_originals_gone'):
+            (self.readiness / 'Procfile').symlink_to(self.root / 'foreign')
+            with self.assertRaisesRegex(HandoffError, 'definition changed'):
+                self.executor.launch_plan()
+            (self.readiness / 'Procfile').unlink()
+            (self.target / 'Procfile.dev').write_text('web: bin/dev-web\n')
+            with self.assertRaisesRegex(HandoffError, 'missing or duplicate'):
+                self.executor.launch_plan()
+
+    def test_launch_plan_refuses_an_uncertain_existing_target_bootstrap(self):
+        self.launch_fixture()
+        with patch.object(self.executor, 'validate_bound'), patch.object(self.executor, 'verify_originals_gone'), \
+                patch.object(self.executor, 'runtime_present', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'already present'):
+                self.executor.launch_plan()
+
+    def test_process_visibility_is_needed_only_for_runtime_candidates(self):
+        for arguments in (b'/sbin/init\0', b'ruby\0bin/temporal_worker\0'):
+            with self.subTest(arguments=arguments):
+                with patch.object(Path, 'iterdir', return_value=iter([Path('/proc/123')])), \
+                        patch('dev_executor_handoff.bounded_bytes', return_value=arguments), \
+                        patch.object(Path, 'resolve', side_effect=PermissionError('opaque')) as resolve:
+                    if arguments.startswith(b'ruby'):
+                        with self.assertRaises(PermissionError):
+                            self.executor.runtime_present(self.target)
+                    else:
+                        self.assertFalse(self.executor.runtime_present(self.target))
+                        resolve.assert_not_called()
+
+    def test_launch_plan_requires_original_services_absent(self):
+        state = self.prepared()
+        state['phase'] = 'stopped'
+        write_json(self.executor.path, state)
+        with patch.object(self.executor, 'validate_bound'), \
+                patch.object(self.executor, 'verify_originals_gone', side_effect=HandoffError('old web remains alive')):
+            with self.assertRaisesRegex(HandoffError, 'old web remains alive'):
+                self.executor.launch_plan()
+        self.assertEqual(json.loads(self.executor.path.read_text())['phase'], 'stopped')
+
+    def test_failed_boot_retains_fences_and_pending_target(self):
+        state = self.prepared()
+        state['phase'] = 'launching'
+        write_json(self.executor.path, state)
+        with patch.object(self.executor, 'validate_bound'), patch.object(self.executor, 'verify_originals_gone'), \
+                patch.object(self.executor, 'verify_target', side_effect=HandoffError('target boot unavailable')), \
+                patch.object(self.executor, 'release') as release:
+            with self.assertRaisesRegex(HandoffError, 'target boot unavailable'):
+                self.executor.finish()
+            release.assert_not_called()
+        self.assertEqual(json.loads(self.executor.path.read_text())['phase'], 'launching')
+
+    def test_completed_receipt_is_idempotent_without_reopening_or_archiving_again(self):
+        state = self.prepared()
+        state['phase'] = 'complete'
+        self.manager.state_path.unlink()
+        write_json(self.executor.path, state)
+        with patch.object(self.executor, 'release') as release, patch.object(self.executor, 'verify_target') as target:
+            self.assertEqual(self.executor.finish(), state)
+            release.assert_not_called()
+            target.assert_not_called()
+
+    def test_recovery_after_archiving_accepts_only_the_recorded_stopped_generation(self):
+        state = self.prepared()
+        state.update(managed_generation={'generation': 'original'}, old={})
+        archived = {'phase': 'stopped', 'generation': 'original', 'maintenance_snapshots': {}}
+        write_json(self.executor.retired_path(state), archived)
+        self.manager.state_path.unlink()
+        with patch.object(self.executor, 'handoff') as probe, \
+                patch.object(self.executor, 'runtime_present', return_value=False), \
+                patch('dev_executor_handoff.cohort_check'), patch('dev_executor_handoff.process_gone', return_value=True):
+            probe.return_value.live.return_value = False
+            self.executor.verify_originals_gone(state)
+        archived['generation'] = 'replacement'
+        write_json(self.executor.retired_path(state), archived)
+        with self.assertRaisesRegex(HandoffError, 'retirement'):
+            self.executor.verify_originals_gone(state)
+
+    def test_retirement_marker_blocks_even_the_previous_generation_manager(self):
+        state = self.prepared()
+        write_json(self.manager.state_path, self.executor.retirement_marker(state))
+        self.executor.path.unlink()
+        with self.assertRaisesRegex(HandoffError, 'unknown generation phase'):
+            self.manager.run('recover')
+
+    def test_recovery_never_reissues_a_bootstrap_or_changes_the_target(self):
+        state = self.prepared()
+        state['phase'] = 'launching'
+        write_json(self.executor.path, state)
+        with patch.object(self.executor, 'finish', side_effect=HandoffError('inspect existing bootstrap')) as finish, \
+                patch.object(self.manager, 'command') as command:
+            with self.assertRaisesRegex(HandoffError, 'existing bootstrap'):
+                self.executor.recover()
+            finish.assert_called_once()
+            command.assert_not_called()
+
+    def test_primary_aliases_cannot_be_used_as_accepted_worktrees(self):
+        with self.assertRaisesRegex(HandoffError, 'separate'):
+            self.executor.validate_target(self.editing, self.revision, self.readiness)
+
+    def test_workflow_or_patch_guard_changes_require_separate_replay_qualification(self):
+        state = self.prepared()
+        state['old']['agent']['revision'] = 'a' * 40
+        with patch.object(self.executor, 'git', return_value='') as git:
+            self.executor.verify_workflow_compatibility(state)
+            self.assertEqual(git.call_args.args[3:5], ('a' * 40, self.revision))
+        with patch.object(self.executor, 'git', return_value='app/temporal/workflows/agent_execution_workflow.rb'):
+            with self.assertRaisesRegex(HandoffError, 'replay source changed'):
+                self.executor.verify_workflow_compatibility(state)
+
+    def test_target_validation_uses_real_git_ownership_and_rejects_dirty_source(self):
+        environment = {**os.environ, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+        def git(*args):
+            return subprocess.check_output(['git', '-C', str(self.editing), *args], env=environment, stderr=subprocess.DEVNULL).decode().strip()
+        git('init')
+        git('config', 'user.name', 'Fixture')
+        git('config', 'user.email', 'fixture@example.test')
+        (self.editing / 'file.rb').write_text('original')
+        git('add', 'file.rb')
+        git('commit', '-m', 'fixture')
+        revision = git('rev-parse', 'HEAD')
+        self.target.rmdir()
+        git('worktree', 'add', '--detach', str(self.target), revision)
+        self.assertEqual(self.executor.validate_target(self.target, revision, self.readiness), self.target)
+        (self.target / 'file.rb').write_text('changed')
+        with self.assertRaisesRegex(HandoffError, 'clean and fixed'):
+            self.executor.validate_target(self.target, revision, self.readiness)
+
+    def test_readiness_cannot_escape_the_target_through_a_tmp_link(self):
+        outside = self.root / 'outside'
+        outside.mkdir()
+        (self.target / 'tmp').symlink_to(outside)
+        with patch.object(self.executor, 'git', side_effect=['/tmp', '/tmp', self.revision, '']):
+            with self.assertRaisesRegex(HandoffError, 'private directory'):
+                self.executor.validate_target(self.target, self.revision, self.readiness)
+
+    def test_supervisor_status_rejects_extra_preambles_and_duplicate_roles(self):
+        self.assertEqual(status_rows('/usr/bin/tmux\nPROCESS PID STATUS\nweb 12 running\n')['web']['pid'], 12)
+        for text in ('/usr/bin/tmux\n/usr/bin/tmux\nPROCESS PID STATUS',
+                     'PROCESS PID STATUS\nweb 12 running\nweb 13 running',
+                     'arbitrary\nPROCESS PID STATUS\nweb 12 running'):
+            with self.assertRaises(HandoffError):
+                status_rows(text)
+
+    def test_preflight_ruby_is_valid_without_loading_application_or_dependencies(self):
+        result = subprocess.run(['ruby', '--disable-gems', '-c'], input=PREFLIGHT, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def verification_fixture(self):
+        workflows = {'.github/workflows/ci.yml': ['test'], '.github/workflows/system_tests.yml': ['system']}
+        runs = [{'id': index + 10, 'path': path, 'run_attempt': 1} for index, path in enumerate(workflows)]
+        write_json(self.proof, {'source_sha': self.revision, 'verified_runs': runs})
+        actual = {str(row['id']): {**row, 'head_sha': self.revision, 'head_branch': 'main', 'event': 'push',
+                                  'status': 'completed', 'conclusion': 'success',
+                                  'updated_at': datetime.datetime.now(datetime.timezone.utc).isoformat()} for row in runs}
+        def command(args, **options):
+            endpoint = args[2]
+            if '/jobs?' in endpoint:
+                run = actual[endpoint.split('/runs/')[1].split('/')[0]]
+                return json.dumps({'total_count': 1, 'jobs': [{'name': workflows[run['path']][0], 'status': 'completed', 'conclusion': 'success'}]})
+            if '/workflows/' in endpoint:
+                run = next(row for row in actual.values() if row['path'].rsplit('/', 1)[-1] in endpoint)
+                return json.dumps({'total_count': 1, 'workflow_runs': [run]})
+            return json.dumps(actual[endpoint.rsplit('/', 1)[-1]])
+        return workflows, actual, command
+
+    def test_verification_requires_private_evidence_independent_of_umask(self):
+        workflows, _, command = self.verification_fixture()
+        with patch.object(self.executor, 'git', return_value=json.dumps({'required_workflows': workflows, 'max_age_seconds': 604800})), \
+                patch.object(self.manager, 'command', side_effect=command):
+            for mode in (0o644, 0o640, 0o606, 0o666):
+                with self.subTest(mode=mode):
+                    self.proof.chmod(mode)
+                    with self.assertRaises(HandoffError):
+                        self.executor.verify_evidence(self.prepared())
+            self.proof.chmod(0o600)
+            self.assertEqual(len(self.executor.verify_evidence(self.prepared())['verified_runs']), 2)
+
+    def test_verification_revalidates_real_workflow_identity_instead_of_trusting_success_flags(self):
+        workflows, actual, command = self.verification_fixture()
+        state = self.prepared()
+        with patch.object(self.executor, 'git', return_value=json.dumps({'required_workflows': workflows, 'max_age_seconds': 604800})), \
+                patch.object(self.manager, 'command', side_effect=command):
+            self.assertEqual(len(self.executor.verify_evidence(state)['verified_runs']), 2)
+            actual['10']['run_attempt'] = 2
+            with self.assertRaisesRegex(HandoffError, 'superseded'):
+                self.executor.verify_evidence(state)
+
+    def test_failed_or_pr_verification_cannot_authorize_a_transition(self):
+        workflows, actual, command = self.verification_fixture()
+        state = self.prepared()
+        with patch.object(self.executor, 'git', return_value=json.dumps({'required_workflows': workflows, 'max_age_seconds': 604800})), \
+                patch.object(self.manager, 'command', side_effect=command):
+            for field, value in [('conclusion', 'failure'), ('event', 'pull_request'), ('head_branch', 'feature')]:
+                previous = actual['10'][field]
+                actual['10'][field] = value
+                with self.assertRaisesRegex(HandoffError, 'verification'):
+                    self.executor.verify_evidence(state)
+                actual['10'][field] = previous
+
+    def test_expired_main_verification_cannot_authorize_a_transition(self):
+        workflows, actual, command = self.verification_fixture()
+        actual['10']['updated_at'] = '2020-01-01T00:00:00Z'
+        with patch.object(self.executor, 'git', return_value=json.dumps({'required_workflows': workflows, 'max_age_seconds': 604800})), \
+                patch.object(self.manager, 'command', side_effect=command):
+            with self.assertRaisesRegex(HandoffError, 'expired'):
+                self.executor.verify_evidence(self.prepared())
+
+    def test_skipped_required_jobs_and_truncated_inventories_cannot_authorize_a_transition(self):
+        workflows, _, command = self.verification_fixture()
+        def invalid(args, **options):
+            response = json.loads(command(args, **options))
+            if '/jobs?' in args[2]:
+                response['jobs'][0]['conclusion'] = 'skipped'
+            return json.dumps(response)
+        with patch.object(self.executor, 'git', return_value=json.dumps({'required_workflows': workflows, 'max_age_seconds': 604800})), \
+                patch.object(self.manager, 'command', side_effect=invalid):
+            with self.assertRaisesRegex(HandoffError, 'did not execute'):
+                self.executor.verify_evidence(self.prepared())
+        def truncated(args, **options):
+            response = json.loads(command(args, **options))
+            if '/workflows/' in args[2]:
+                response['total_count'] = 2
+            return json.dumps(response)
+        with patch.object(self.executor, 'git', return_value=json.dumps({'required_workflows': workflows, 'max_age_seconds': 604800})), \
+                patch.object(self.manager, 'command', side_effect=truncated):
+            with self.assertRaisesRegex(HandoffError, 'latest main workflow'):
+                self.executor.verify_evidence(self.prepared())
+
+    def test_supervisor_socket_requires_actual_kernel_peer_identity(self):
+        path = self.root / 'control.sock'
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(str(path))
+            listener.listen(3)
+            self.executor.verify_supervisor_socket(path, os.getpid())
+            with self.assertRaisesRegex(HandoffError, 'another process'):
+                self.executor.verify_supervisor_socket(path, os.getpid() + 100000)
+
+    def test_web_health_requires_ownership_of_the_exact_ipv4_loopback_listener(self):
+        def listener(address, inode):
+            return f'0: {address}:0BB8 00000000:0000 0A 0:0 0:0 0 1001 0 {inode}\n'
+        cases = [
+            ('ipv6 cannot borrow ipv4 health', listener('0100007F', 111), listener('0' * 32, 222), 222, True),
+            ('another interface cannot borrow loopback health', listener('0100000A', 111), '', 111, True),
+            ('a shared port with another owner is ambiguous', listener('0100007F', 111) + listener('0100007F', 333), '', 111, True),
+            ('owned loopback listener', listener('0100007F', 111), '', 111, False)
+        ]
+        for name, ipv4, ipv6, owned, rejected in cases:
+            with self.subTest(name=name):
+                tables = {'tcp': 'header\n' + ipv4, 'tcp6': 'header\n' + ipv6}
+                with patch.object(Path, 'read_text', autospec=True, side_effect=lambda path: tables[path.name]), \
+                        patch.object(Path, 'iterdir', return_value=iter([Path('/proc/123/fd/7')])), \
+                        patch('dev_executor_handoff.os.readlink', return_value=f'socket:[{owned}]'), \
+                        patch('dev_executor_handoff.http.client.HTTPConnection') as client:
+                    client.return_value.getresponse.return_value.status = 200
+                    if rejected:
+                        with self.assertRaisesRegex(HandoffError, 'listener'):
+                            self.executor.verify_web_health(123)
+                        client.assert_not_called()
+                    else:
+                        self.executor.verify_web_health(123)
+                        client.return_value.request.assert_called_once_with('GET', '/up')
+
+    def test_completion_records_target_before_releasing_only_owned_fences(self):
+        state = self.prepared()
+        state['phase'] = 'launching'
+        write_json(self.executor.path, state)
+        actual = {'workers': {'agent': {'boot_id': 'new-agent'}, 'poll': {'boot_id': 'new-poll'}}}
+        def release(state):
+            recorded = json.loads(self.executor.path.read_text())
+            self.assertEqual(recorded['phase'], 'verified')
+            self.assertEqual(recorded['target_observation'], actual)
+        with patch.object(self.executor, 'validate_bound'), patch.object(self.executor, 'verify_originals_gone'), \
+                patch.object(self.executor, 'verify_target', return_value=actual), \
+                patch.object(self.executor, 'release', side_effect=release):
+            result = self.executor.finish()
+        self.assertEqual(result['phase'], 'complete')
+        self.assertTrue(self.executor.path.exists())
+        self.assertEqual(json.loads(self.manager.state_path.read_text()), self.executor.retirement_marker(state))
+
+    def test_partial_release_cannot_rebind_a_restarted_target_worker(self):
+        state = self.prepared()
+        state.update(phase='verified', target_observation={'workers': {'agent': {'boot_id': 'first'}}})
+        write_json(self.executor.path, state)
+        with patch.object(self.executor, 'validate_bound'), patch.object(self.executor, 'verify_originals_gone'), \
+                patch.object(self.executor, 'verify_target', return_value={'workers': {'agent': {'boot_id': 'restarted'}}}), \
+                patch.object(self.executor, 'release') as release:
+            with self.assertRaisesRegex(HandoffError, 'target.*changed'):
+                self.executor.finish()
+            release.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
