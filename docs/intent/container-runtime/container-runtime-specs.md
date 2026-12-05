@@ -1249,7 +1249,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   latest review run's recorded environment failure for its bound head without
   requiring review prose or a marker, scheduling coding or granting clean-review
   credit. A newer review or changed known head SHALL preserve normal admission;
-  an unknown-head failure SHALL remain unavailable until an explicit normal retry.
+  an unknown-head failure SHALL remain unavailable until an explicit normal retry
+  or verified current-head prepared-image recovery. When automatic prepared reviews
+  are enabled, the scanner MAY request a review after verifying a compatible active
+  image, immutable local content, and uncached current head, only if that PR/head
+  has not already attempted the image. Recovery SHALL preserve existing review
+  budgets and active-run exclusion, SHALL NOT grant clean-review/merge credit,
+  and SHALL NOT repeat an unchanged capability. Unavailable or failed probes SHALL
+  retain the stop without writing runs or changing pilot/build flags.
   *Code:* `ReviewDependencyImages::AutomaticSelection`,
   `Activities::ProvisionContainerActivity`, `Activities::CloneRepoActivity`,
   `Activities::ScanPaidPrsActivity`.
