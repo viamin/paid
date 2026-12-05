@@ -109,6 +109,12 @@ environment while handling the first
 timeout; that path records the original preflight timeout and diagnostics and
 does not issue a second smoke against an invalidated container. Normal fallback
 recovery may provision fresh infrastructure only for a later eligible runner.
+An explicit `restart_provisioning_cycle: true` replaces the prior owned container
+or persisted runner handle even if its liveness probe still reports running.
+Replacement proceeds only after cleanup confirms the prior environment is gone;
+an unconfirmed cleanup retains its durable reference for later recovery. The
+prior lifetime is accounted before the new cycle starts. Ordinary Temporal
+provision retries continue reusing a healthy environment.
 That eligibility mirrors the loop's deleted/disabled/availability and
 tier-model-resolution gates, while retaining the direct-outbound exception for
 tier-resolution failures, so recovery never creates an environment that no

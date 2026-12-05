@@ -86,6 +86,14 @@ status indicator, with controls restored after the request ends. After code
 submission, an automatically refreshed confirmation screen replaces the form.
 Only starting and authorizing states refresh. Completed sessions redirect to a
 safe return path or credential management; failed sessions retain their error.
+Provider credential-management views distinguish integration API-key/OAuth
+credentials from the canonical account-scoped runner OAuth connections used by
+subscription CLIs. They show each authorized runner connection's provider,
+secret-free status, and expiry, with reconnect and available management
+navigation, including revoked and expired records. They never copy native OAuth
+payloads into `IntegrationCredential` or expose their contents. This keeps a
+safe return to the provider settings page from implying that a completed runner
+login did not persist.
 
 The runner login UI is now registry-driven. A single Connect Runner surface
 enumerates only the registered flows, then delegates to the existing Claude
