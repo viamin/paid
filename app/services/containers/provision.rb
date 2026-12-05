@@ -1024,6 +1024,14 @@ module Containers
           end
         end
       end
+    # @spec RUNNER-FALLBACK-014
+    rescue TimeoutError => error
+      # Teardown closes the race with a watchdog selecting a late stop.
+      if watchdog_mutex
+        stop_requested = watchdog_mutex.synchronize { timeout_reason.present? }
+        error.diagnostics[:container_stop_requested] = error.diagnostics[:container_stop_requested] == true || stop_requested
+      end
+      raise
     end
 
     # @spec CONTAINER-RUNTIME-077
