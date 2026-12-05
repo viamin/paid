@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/temporal/activities/run_acceptance_audit_activity_spec.rb
+--seed 61356
+--format json
+--out tmp/test_prof/criterion-audit-activity-final.json
