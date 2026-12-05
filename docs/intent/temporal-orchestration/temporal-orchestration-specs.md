@@ -425,7 +425,10 @@
   source, compatible shared budgets and operator-confirmed workflow
   compatibility before fencing old admission. Readiness SHALL bind to the
   actual gate path and inode; recovery and retirement SHALL revalidate the
-  complete cohort. It SHALL retire only quiescent
+  complete cohort. Before reopening replacement admission, the controller SHALL
+validate every victim gate without waiting for another gate to drain. A changed
+gate SHALL defer with both generations fenced and no termination signal. Gate
+identities SHALL be revalidated before retirement. It SHALL retire only quiescent
   original process instances. Drain timeout and controller interruption SHALL
   preserve admitted work and a resumable journal, with durable per-pool ownership
   until the handoff ends. Termination intent SHALL prevent repeated signals
