@@ -124,6 +124,11 @@ a historical rollback must restore the exact pre-example catalog, including
 policies and enable/force flags added by later migrations; replaying only an
 older migration list is not sufficient cleanup for a randomized suite.
 
+PgHero duplicate-index repairs remove only verified non-unique indexes
+covered by a valid, non-partial B-tree index with the same leading columns.
+Removal and recreation run concurrently; rollback restores the original
+index definition while preserving the covering index and application rows.
+
 Quality metrics retain unique run/type and full prompt-history compound
 indexes, including unscored metrics excluded from the partial recent-score
 index. A concurrent migration removes only the redundant run and prompt-version
