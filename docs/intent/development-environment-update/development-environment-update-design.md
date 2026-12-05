@@ -352,6 +352,9 @@ conflicting snapshot files and unsafe temporary directories defer without
 changing running workers. Rails writes a new fallback key when its file is
 missing, so the updater re-verifies the shared link immediately before it
 launches either role and refuses to start when the primary's file has gone.
+The generation records the verified key digest. Immediately before launch,
+both workspaces must still resolve that digest, including explicit environment
+and encrypted-credential sources; changed signing inputs defer.
 A started generation's signing configuration is never rewritten. Signing-key
 rotation requires coordinated web/worker adoption.
 

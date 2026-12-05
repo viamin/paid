@@ -563,19 +563,20 @@ end
             raise HandoffError('primary development signing configuration is unavailable; preserve existing workers')
         if self.signing_probe(source, environment) != expected:
             raise HandoffError('replacement development signing key differs from the primary; preserve existing workers')
+        return expected
 
-    def verify_signing_configuration(self, source):
-        """Refuse to launch a replacement whose shared signing file is gone.
-
-        Rails writes a new fallback key when its file is missing, and the shared
-        link would write that key into the primary workspace.
-        """
+    def verify_signing_configuration(self, source, environment, expected):
+        """Recheck the shared file and both resolved keys immediately before launch."""
         destination = Path(source) / 'tmp/local_secret.txt'
-        if not destination.is_symlink():
-            return
-        original = self.root / 'tmp/local_secret.txt'
-        if destination.resolve() != original.resolve() or not original.is_file() or original.stat().st_size == 0:
-            raise HandoffError('primary development signing file is unavailable; preserve existing workers')
+        if destination.is_symlink():
+            original = self.root / 'tmp/local_secret.txt'
+            if destination.resolve() != original.resolve() or not original.is_file() or original.stat().st_size == 0:
+                raise HandoffError('primary development signing file is unavailable; preserve existing workers')
+        primary_environment = dict(environment)
+        self.align_signing_environment(primary_environment, self.primary_supervisor_environment())
+        if (self.signing_probe(self.root, primary_environment) != expected or
+                self.signing_probe(source, environment) != expected):
+            raise HandoffError('development signing configuration changed before launch; preserve existing workers')
 
     def start(self, state):
         source = Path(state['source'])
@@ -607,7 +608,10 @@ end
                            PAID_DEV_UPDATE_OVERMIND_SOCKET=str(primary_socket),
                            TEMPORAL_PROMETHEUS_BIND_ADDRESS='127.0.0.1:0', OVERMIND_AUTO_RESTART='')
         self.command(['bundle', 'check'], cwd=source, environment=environment, timeout=60)
-        self.share_development_secret(source, environment)
+        digest = self.share_development_secret(source, environment)
+        if state.get('signing_digest', digest) != digest:
+            raise HandoffError('recorded development signing configuration changed; preserve existing workers')
+        state['signing_digest'] = digest
         procfile = generation / 'Procfile'
         if not procfile.exists():
             lines = []
@@ -631,7 +635,7 @@ end
                 raise HandoffError('replacement launch is uncertain; inspect its supervisor before retry')
             if any(path.exists() for path in readiness_paths(generation).values()):
                 raise HandoffError('replacement supervisor unavailable; inspect existing generation before retry')
-            self.verify_signing_configuration(source)
+            self.verify_signing_configuration(source, environment, state['signing_digest'])
             state['launch_requested'] = True
             self.save(state)
             self.command(['overmind', 'start', '--daemonize', '--any-can-die', '--no-port',
