@@ -97,11 +97,12 @@ module Issues
     end
     private_class_method :sync_priority_labels_to_pull_request
 
+    # @spec PRIORITY-LABEL-SYNC-006
     def self.development_issue_references(project, github_issue)
       return unless pull_request_payload(github_issue).present?
 
       project.client&.pull_request_closing_issue_references(project.issue_target_repository, github_issue.number)
-    rescue GithubClient::Error => error
+    rescue StandardError => error
       Rails.logger.warn(
         message: "github_sync.pull_request_development_links_unavailable",
         project_id: project.id,
