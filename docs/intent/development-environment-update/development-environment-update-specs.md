@@ -202,12 +202,14 @@
   *Code:* `bin/dev-update`.
   *Test:* `spec/lib/dev_update_spec.rb`.
 
-- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-014** — Before starting either role in a
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-014** — Before starting either role in a
   worker snapshot, Paid SHALL link the existing nonempty primary development
   fallback signing file into the ignored snapshot configuration. The replacement
   worker SHALL resolve the same signing key as the primary application: the
   worker environment SHALL mirror the running primary supervisor's signing
-  variables, no dotenv file SHALL contribute a key, and a differing resolved key
+  variables. An unobservable primary supervisor environment SHALL defer before
+  sharing configuration and again before launch. No dotenv file SHALL contribute
+  a key, and a differing resolved key
   digest SHALL defer. Explicit environment or encrypted-credential signing
   configuration SHALL remain supported without generating a fallback.
   Symlinked primary fallback files or primary temporary directories SHALL defer.
