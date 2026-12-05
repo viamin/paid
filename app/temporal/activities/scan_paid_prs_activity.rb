@@ -642,6 +642,8 @@ module Activities
       return :skipped if pr_data.nil?
 
       head_sha = pr_head_sha(pr_data)
+      return :skipped if head_sha.blank?
+
       head_updated_at = pr_head_commit_timestamp(client, project, issue, pr_data)
       live_pr_states[issue.id] = {
         draft: pr_data.draft == true,

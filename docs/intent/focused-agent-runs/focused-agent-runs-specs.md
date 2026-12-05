@@ -70,7 +70,7 @@
 
 ## Conversation feedback consumption
 
-- [ ] **FOCUSED-RUN-016** — When an actor authorized to manage a project
+- [x] **FOCUSED-RUN-016** — When an actor authorized to manage a project
   explicitly records a trusted, non-Paid-status PR comment as an operator
   acceptance report, Paid SHALL fetch and bind the project/PR, actor, exact
   comment identity and body digest, current head revision, environment,
