@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/paid/rspec_impact/policy_spec.rb,spec/paid/rspec_impact_spec.rb,spec/paid/rspec_impact_execution_spec.rb
+--seed 6136
+--format json
+--out tmp/test_prof/native-trace-always-6136.json
