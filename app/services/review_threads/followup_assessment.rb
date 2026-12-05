@@ -5,20 +5,58 @@ module ReviewThreads
   # @spec FOCUSED-RUN-014
   module FollowupAssessment
     KEY = "review_thread_assessment"
+    MAX_REQUESTS = 2
+    TRACE_FIELDS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason].freeze
+    REQUEST_CATEGORIES = %w[success provider_unsuccessful verification_timeout verification_error authentication_unavailable configuration_error rate_limited billing_unavailable quota_exhausted].freeze
     BLOCKING_STATUSES = %w[pending inconclusive unavailable authorized].freeze
     RELEASE_CONDITION = "Reassess the captured feedback through an explicit normal retry; a new head or changed thread evidence permits normal coding admission."
 
     module_function
 
-    def record!(run, status:, reason:, head_sha:, thread_versions:)
+    def record!(run, status:, reason:, head_sha:, thread_versions:, requests: nil)
       state = { "status" => status, "reason" => reason, "head_sha" => head_sha,
         "thread_versions" => thread_versions.stringify_keys, "recorded_at" => Time.current.utc.iso8601,
         "release_condition" => RELEASE_CONDITION }
+      state["requests"] = safe_requests(requests) if requests
       run.with_lock do
         run.update!(external_metadata: run.external_metadata.merge(KEY => state))
       end
       run.log!("system", "agent_execution.review_thread_assessment", metadata: state)
       state
+    end
+
+    def safe_requests(requests)
+      Array(requests).first(MAX_REQUESTS).filter_map do |request|
+        next unless request.is_a?(Hash)
+
+        source = request.stringify_keys
+        category = source["category"]
+        result = { "category" => REQUEST_CATEGORIES.include?(category) ? category : "verification_error" }
+        result["retryable"] = source["retryable"] if [ true, false ].include?(source["retryable"])
+        code = source["exit_code"]
+        result["exit_code"] = code if code.is_a?(Integer) && (-255..255).cover?(code)
+        trace = source["trace"]
+        result["trace"] = safe_trace(trace) if trace.is_a?(Hash)
+        result
+      end
+    end
+
+    def safe_trace(trace)
+      source = trace.stringify_keys
+      attempts = source["attempts"].is_a?(Array) ? source["attempts"].first(5) : []
+      result = { "attempts" => attempts.filter_map do |attempt|
+        next unless attempt.is_a?(Hash)
+
+        attempt.stringify_keys.slice(*TRACE_FIELDS).transform_values do |value|
+          case value
+          when String, Symbol then value.to_s.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).first(120)
+          when Integer then value if value.abs <= 1_000_000_000_000
+          end
+        end.compact
+      end }
+      selected = source["selected_attempt_ordinal"]
+      result["selected_attempt_ordinal"] = selected if selected.is_a?(Integer) && (1..5).cover?(selected)
+      result
     end
 
     def prepare_pending!(run)

@@ -9,6 +9,25 @@ RSpec.describe ReviewThreads::FollowupAssessment do
   let(:other_thread) { { id: "thread_2", is_resolved: false, comments: [ { author: "viamin", body: "Fix output", path: "output.rb" } ] } }
   let(:versions) { described_class.versions_for([ thread ], project: project) }
 
+  # @spec FOCUSED-RUN-015
+  it "bounds persisted diagnostics and excludes raw request and provider content" do
+    requests = 3.times.map do
+      { category: "provider_unsuccessful", exit_code: 137, error: "secret error", output: "secret output",
+        trace: { selected_attempt_ordinal: 1, attempts: Array.new(7) { { runner_id: 6, model: "m" * 200, outcome: "unsuccessful_response", raw_error: "secret trace" } } } }
+    end
+
+    state = described_class.record!(run, status: "unavailable", reason: "provider_unsuccessful",
+      head_sha: "head", thread_versions: versions, requests: requests)
+
+    expect(state.fetch("requests").size).to eq(2)
+    first = state.fetch("requests").first
+    expect(first).to include("exit_code" => 137)
+    expect(first.fetch("trace")).to include("selected_attempt_ordinal" => 1)
+    expect(first.fetch("trace").fetch("attempts").size).to eq(5)
+    expect(first.fetch("trace").fetch("attempts").first.fetch("model").length).to eq(120)
+    expect(state.to_json).not_to include("secret")
+  end
+
   # @spec FOCUSED-RUN-014
   it "blocks only the same head and trusted feedback scope" do
     state = described_class.record!(run, status: "inconclusive", reason: "no_supported_resolution",

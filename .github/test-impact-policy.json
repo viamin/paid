@@ -1,5 +1,5 @@
 {
-  "mode": "shadow",
+  "mode": "selective",
   "max_age_seconds": 604800,
   "required_workflows": {
     ".github/workflows/ci.yml": ["test"],
@@ -28,5 +28,13 @@
     "spec/services/staged_closeout_adoption/mappings*_spec.rb",
     "spec/services/trusted_measurements/**/*_spec.rb"
   ],
-  "source_inspection_audit_complete": true
+  "source_inspection_audit_complete": true,
+  "selective_acceptance": {
+    "decision": "go",
+    "shadow_revision": "48576724d95e5d3cd92e2a403a624a6cd28828f4",
+    "recovery_revision": "b9b0e08371d77e93a197bb4dd672c512f849565f",
+    "recovery_mode": "manual",
+    "decision_date": "2026-12-05",
+    "evidence": "docs/tia-ci-trial-2026-12-05.md"
+  }
 }

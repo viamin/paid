@@ -181,7 +181,8 @@ RSpec.describe Paid::RspecImpact::Baseline do
     let(:policy) do
       super().then do |shadow|
         Paid::RspecImpact::Policy.new(shadow.data.merge("mode" => "selective", "source_inspection_audit_complete" => true,
-          "selective_acceptance" => { "decision" => "go", "shadow_revision" => "a" * 40, "recovery_revision" => "b" * 40 }))
+          "selective_acceptance" => { "decision" => "go", "shadow_revision" => "a" * 40, "recovery_revision" => "b" * 40,
+            "recovery_mode" => "manual", "evidence" => "docs/trial.md" }))
       end
     end
 
