@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/lib/paid/rolling_worker_handoff_spec.rb,spec/lib/paid/worker_admission_spec.rb,spec/lib/paid/dev_worker_generations_spec.rb
+--seed 6093
+--format json
+--out tmp/test_prof/handoff-prevalidation-6093.json
