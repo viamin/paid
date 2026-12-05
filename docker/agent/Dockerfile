@@ -261,7 +261,8 @@ RUN RTK_VERSION=0.45.0 \
 # Supply-chain hardening: --ignore-scripts — the package has no lifecycle scripts;
 # platform-specific native binaries are resolved via npm optionalDependencies.
 # https://github.com/colbymchenry/codegraph
-RUN CODEGRAPH_VERSION=1.5.0 \
+# @spec CONTAINER-RUNTIME-062
+RUN CODEGRAPH_VERSION=1.6.7 \
     && npm install -g --ignore-scripts "@colbymchenry/codegraph@${CODEGRAPH_VERSION}"
 
 # Install warden (agent-security review CLI behind the security_scan

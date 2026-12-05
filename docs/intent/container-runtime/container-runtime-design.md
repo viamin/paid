@@ -84,6 +84,15 @@ an unavailable or failed restricted remote firewall prevents execution even when
 the control plane runs in development. Explicit subscription and direct-outbound
 network intents retain their existing behavior.
 
+CodeGraph is an optional setup integration. Its automatic installer uses each
+detected agent's bounded writable config path. For Claude, the image pin must
+honor `CLAUDE_CONFIG_DIR` so global MCP configuration is written in the private
+Claude tmpfs rather than to a sibling file under the read-only home directory.
+The bounded image smoke test runs the production automatic install command under
+the runtime isolation contract and inspects the generated Claude MCP entry.
+Failure remains a warning from `Containers::TokenOptimization`; it does not
+block ordinary coding or other tool integrations.
+
 `Containers::Provision` owns the normal agent-run container lifecycle. It:
 
 - validates backend compatibility before provisioning,
