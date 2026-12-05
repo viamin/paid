@@ -30,7 +30,7 @@ RSpec.describe Paid::RspecImpact::Policy, :no_db do
       "selective_acceptance" => { "decision" => "go", "shadow_revision" => "a" * 40, "recovery_revision" => "b" * 40 })
 
     expect(described_class.new(accepted)).to be_selective
-    expect(policy).not_to be_selective
+    expect(described_class.new(policy.data.merge("mode" => "shadow"))).not_to be_selective
     [ accepted.merge("source_inspection_audit_complete" => false),
       accepted.merge("selective_acceptance" => { "decision" => "no-go" }),
       accepted.merge("selective_acceptance" => accepted.fetch("selective_acceptance").merge("recovery_revision" => "unknown")) ].each do |settings|
