@@ -23,6 +23,20 @@ RSpec.describe Issues::UpsertFromGithub do
       )
     end
 
+    before do
+      client = instance_double(GithubClient, pull_request_closing_issue_references: [])
+      allow(client).to receive(:add_labels_to_issue)
+      allow(client).to receive(:remove_labels_from_issue).and_return(removed: [], failed: [])
+      allow(GithubClient).to receive(:new).and_return(client)
+    end
+
+    it "keeps syncing the PR when Development-link evidence is unavailable" do # @spec PRIORITY-LABEL-SYNC-006
+      allow(project.client).to receive(:pull_request_closing_issue_references)
+        .and_raise(GithubClient::ApiError.new("unavailable", status: 503))
+
+      expect { described_class.call(project:, github_issue:) }.to change(project.issues, :count).by(1)
+    end
+
     it "creates a local issue row using the GitHub issue-shaped payload" do
       issue = described_class.call(project: project, github_issue: github_issue)
 
@@ -506,7 +520,7 @@ RSpec.describe Issues::UpsertFromGithub do
 
         expect {
           described_class.call(project: project, github_issue: github_issue)
-        }.to have_enqueued_job(Issues::SyncPriorityLabelsToPullRequestJob).with(issue.id)
+        }.to have_enqueued_job(Issues::SyncPriorityLabelsToPullRequestJob).with(issue_id: issue.id)
 
         # The failed upsert already persisted the issue's new labels, so a
         # later sync of the unchanged issue never re-triggers the
@@ -516,7 +530,7 @@ RSpec.describe Issues::UpsertFromGithub do
         expect(github_client).not_to have_received(:remove_labels_from_issue)
 
         allow(github_client).to receive(:add_labels_to_issue)
-        Issues::SyncPriorityLabelsToPullRequestJob.perform_now(issue.id)
+        Issues::SyncPriorityLabelsToPullRequestJob.perform_now(issue_id: issue.id)
 
         expect(github_client).to have_received(:add_labels_to_issue)
           .with("viamin/paid", 416, [ "P1" ]).twice

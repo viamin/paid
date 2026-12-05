@@ -40,6 +40,28 @@ RSpec.describe GithubClient do
         { repository: "other/repo", number: 34 }
       ])
     end
+
+    it "reads every page before returning closing issue evidence" do
+      stub_request(:post, "#{api_base}/graphql")
+        .with(body: hash_including("variables" => hash_including("after" => nil)))
+        .to_return(status: 200, body: {
+          data: { repository: { pullRequest: { closingIssuesReferences: {
+            nodes: [ closing_issue_nodes.first ], pageInfo: { hasNextPage: true, endCursor: "next" }
+          } } } }
+        }.to_json, headers: { "Content-Type" => "application/json" })
+      stub_request(:post, "#{api_base}/graphql")
+        .with(body: hash_including("variables" => hash_including("after" => "next")))
+        .to_return(status: 200, body: {
+          data: { repository: { pullRequest: { closingIssuesReferences: {
+            nodes: [ closing_issue_nodes.second ], pageInfo: { hasNextPage: false, endCursor: nil }
+          } } } }
+        }.to_json, headers: { "Content-Type" => "application/json" })
+
+      expect(client.pull_request_closing_issue_references("owner/repo", 42)).to contain_exactly(
+        { repository: "owner/repo", number: 12 },
+        { repository: "other/repo", number: 34 }
+      )
+    end
   end
 
   describe "HTTP cache configuration" do

@@ -15,7 +15,11 @@ module Issues
     # Read-only preview of source candidates for repair/reporting tools (the
     # `issues:repair_pull_request_source_links` rake task).
     def self.candidate_source_issues(pull_request) # @spec EAGER-QUEUE-012
-      new(pull_request: pull_request).sources.map(&:issue).uniq
+      reconciliation = new(pull_request: pull_request)
+      run_issues = reconciliation.run_sources.map(&:issue).uniq
+      return run_issues if run_issues.any?
+
+      reconciliation.sources.map(&:issue).uniq
     end
 
     def initialize(pull_request:, development_issue_references: nil, sync_priority_labels: true)

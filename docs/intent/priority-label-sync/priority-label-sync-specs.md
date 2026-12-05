@@ -57,14 +57,19 @@
   added, changed, or removed for an open pull request, the system SHALL
   reconcile its priority even if the linked issue's labels are unchanged. When
   several implementation issues link to one pull request, it SHALL mirror the
-  highest configured priority among them. Supported body closing references and
+  highest configured priority among them unless the pull request's synchronized
+  priority differs from the last priority Paid inherited, in which case it
+  SHALL preserve that explicit override. Supported body closing references and
   repository-qualified GitHub Development relationships SHALL create links;
   unavailable Development evidence SHALL preserve stored links while an
   available empty result SHALL remove them. Dependency declarations and
-  ordinary mentions SHALL NOT create implementation links.
+  ordinary mentions SHALL NOT create implementation links. Existing open pull
+  requests SHALL be reconciled through a bounded, tenant-scoped, idempotent
+  deployment backfill.
   *Code:* `Issues::ReconcilePullRequestSource`,
   `Issues::SyncPriorityLabelsToPullRequest.call_for_pull_request`,
-  `GithubClient#pull_request_closing_issue_references`.
+  `GithubClient#pull_request_closing_issue_references`,
+  `PullRequestImplementationLinkBackfillJob`.
   *Test:* `spec/services/issues/reconcile_pull_request_source_spec.rb`,
   `spec/services/issues/sync_priority_labels_to_pull_request_spec.rb`,
   `spec/services/issues/upsert_from_github_spec.rb`,

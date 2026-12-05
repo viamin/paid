@@ -76,7 +76,8 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequest do
 
     it "mirrors a manual implementation link when it is established after triage" do # @spec PRIORITY-LABEL-SYNC-001 PRIORITY-LABEL-SYNC-006
       issue = create(:issue, project: project, labels: [ "P1" ])
-      pull_request = create(:issue, :pull_request, project: project, labels: [ "P2", "manual" ])
+      pull_request = create(:issue, :pull_request, project: project, labels: [ "P2", "manual" ],
+        inherited_priority_label: "P2")
       create(:pull_request_implementation_link, pull_request: pull_request, issue: issue)
       allow(github_client).to receive(:remove_labels_from_issue).and_return(removed: [ "P2" ], failed: [])
 
@@ -96,6 +97,29 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequest do
       described_class.call_for_pull_request(pull_request)
 
       expect(github_client).to have_received(:add_labels_to_issue).with("viamin/paid", pull_request.github_number, [ "P1" ])
+    end
+
+    it "preserves an explicit PR priority that differs from Paid's last inherited value" do # @spec PRIORITY-LABEL-SYNC-006
+      issue = create(:issue, project:, labels: [ "P1" ])
+      pull_request = create(:issue, :pull_request, project:, labels: [ "P2", "manual" ],
+        inherited_priority_label: "P1")
+      create(:pull_request_implementation_link, pull_request:, issue:)
+
+      described_class.call_for_pull_request(pull_request)
+
+      expect(github_client).not_to have_received(:add_labels_to_issue)
+      expect(github_client).not_to have_received(:remove_labels_from_issue)
+      expect(pull_request.reload.labels).to contain_exactly("P2", "manual")
+    end
+
+    it "records the priority Paid inherits for later override detection" do # @spec PRIORITY-LABEL-SYNC-006
+      issue = create(:issue, project:, labels: [ "P1" ])
+      pull_request = create(:issue, :pull_request, project:, labels: [ "manual" ])
+      create(:pull_request_implementation_link, pull_request:, issue:)
+
+      described_class.call_for_pull_request(pull_request)
+
+      expect(pull_request.reload.inherited_priority_label).to eq("P1")
     end
 
     # @spec PRIORITY-LABEL-SYNC-002
@@ -176,7 +200,7 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequest do
       allow(github_client).to receive(:add_labels_to_issue).and_raise(GithubClient::ApiError.new("boom", status: 500))
 
       expect { described_class.call(issue: issue, project: project) }
-        .to have_enqueued_job(Issues::SyncPriorityLabelsToPullRequestJob).with(issue.id)
+        .to have_enqueued_job(Issues::SyncPriorityLabelsToPullRequestJob).with(issue_id: issue.id)
     end
 
     # @spec PRIORITY-LABEL-SYNC-005
@@ -188,9 +212,10 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequest do
       )
 
       expect { described_class.call(issue: issue, project: project) }
-        .to have_enqueued_job(Issues::SyncPriorityLabelsToPullRequestJob).with(issue.id)
+        .to have_enqueued_job(Issues::SyncPriorityLabelsToPullRequestJob).with(issue_id: issue.id)
 
       expect(pull_request.reload.labels).to contain_exactly("P2", "paid-generated")
+      expect(pull_request.inherited_priority_label).to be_nil
     end
 
     # @spec PRIORITY-LABEL-SYNC-005

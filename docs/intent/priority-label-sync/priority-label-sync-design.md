@@ -26,6 +26,12 @@ may implement several issues; its desired priority is the highest configured
 priority present among those issues. Establishing or removing an implementation
 link reconciles the PR even when no issue label changed.
 
+Paid records the priority it last inherited on the pull-request row. When a
+later GitHub sync reports a different PR priority, reconciliation preserves
+that explicit override. A manually opened PR whose existing priority has no
+Paid provenance is also explicit. Producing-run evidence lets legacy
+Paid-created PRs establish provenance during their next reconciliation.
+
 For each pull request it uses the same set difference used at creation time:
 
 - **Desired** = `project.priority_label_names & issue.labels`
@@ -71,10 +77,18 @@ hours — so the inline rescue also enqueues
 (`retry_on` with polynomial backoff) that re-runs the same idempotent
 reconciliation (same guards, same label diff — it no-ops once repaired)
 until it applies or the retry policy is exhausted.
+Link-change failures enqueue the retry by pull-request ID, so deleting the
+final implementation link does not also delete the retry's lookup path.
+
+`PullRequestImplementationLinkBackfillJob` runs at application startup and
+reconciles existing open PR rows in tenant-scoped batches. It reuses the normal
+GitHub upsert and priority paths, is safe to repeat, and continues each project
+with a cursor until its persisted PRs have been visited.
 
 When that retry policy is exhausted, the job reports the terminal GitHub
-failure to the issue's owning account. Its argument is an issue ID (rather
-than the project or agent-run IDs handled by `ApplicationJob`'s default
+failure to the target's owning account. Its argument identifies an issue or
+pull request rather than the project or agent-run IDs handled by
+`ApplicationJob`'s default
 resolver), so it resolves the issue's project and account under system access
 for both the job tenant context and the post-callback exception notification.
 
@@ -97,6 +111,7 @@ path; this sync is the only place that removes a stale priority label.
 - `app/services/issues/sync_priority_labels_to_pull_request.rb`
 - `app/jobs/issues/sync_priority_labels_to_pull_request_job.rb` (bounded retry
   and terminal failure notification)
+- `app/jobs/pull_request_implementation_link_backfill_job.rb`
 - `app/services/issues/upsert_from_github.rb` (trigger)
 
 Test: `spec/services/issues/sync_priority_labels_to_pull_request_spec.rb`,
@@ -107,7 +122,7 @@ Test: `spec/services/issues/sync_priority_labels_to_pull_request_spec.rb`,
 
 | Decision | Chosen | Alternatives Considered | Rationale |
 |----------|--------|------------------------|-----------|
-| Human-applied PR priority label override | Issue labels always win; no override detection | Track "last Paid-applied label" to let a human relabel the PR and have it stick | No existing data captures which priority label was Paid-applied vs human-applied on the PR; adding that tracking is speculative scope beyond the reported failure mode (stale label never updates). Revisit if a human override need is reported. |
+| Human-applied PR priority label override | Persist the last Paid-inherited priority and preserve a different synchronized PR priority | Always let linked issues win | Durable provenance distinguishes an inherited label from an explicit PR choice without relying on actor identity. |
 | Where to hook the reconciliation | `Issues::UpsertFromGithub.call`, gated on an actual priority-label diff | A separate follow-up job polling all open PRs on a cron, like `RecoverMissingPullRequestLabelsJob` | The issue's priority labels change at the point of a GitHub sync; hooking there reacts immediately and avoids an unbounded polling window. A diff guard before the PR lookup keeps bulk syncs from adding an unconditional per-issue query. |
 | Explicit PR sources | Persist an implementation-link row per PR/issue evidence | Reuse the singular `parent_issue_id` | A join preserves multiple implementation issues while retaining legacy parent and producing-run provenance. |
 | Development-link availability | Preserve stored Development evidence when GitHub cannot return the relation | Treat failure as an empty relation | Unknown evidence must not silently erase a previously observed implementation link. |
@@ -116,6 +131,5 @@ Test: `spec/services/issues/sync_priority_labels_to_pull_request_spec.rb`,
 
 ### Deferred
 
-1. Whether a human who manually overrides the PR's priority label should
-   have that override preserved against a later issue re-triage. Not
-   implemented — see Decisions table.
+1. Development-link history before GitHub exposes the relation remains
+   unavailable evidence rather than an empty result.
