@@ -48,7 +48,7 @@ class SnapshotCases(unittest.TestCase):
         self.assertTrue(result['revision'])
         self.assertTrue(subprocess.check_output(['git', '-C', str(self.destination), 'branch', '--show-current']).decode().startswith('paid/local-snapshot/'))
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_pinned_capture_preserves_dirty_primary_and_declares_partial_adoption(self):
         revision = self.git('rev-parse', 'HEAD')
         (self.root / 'app/code.rb').write_text('pending local change\n')
@@ -68,14 +68,14 @@ class SnapshotCases(unittest.TestCase):
         self.assertIsNone(result['primary_deployment_revision'])
         self.assertEqual(set(result['excluded_primary_changes']), {'app/code.rb', 'config/pending.rb'})
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_pinned_capture_rejects_unpinned_or_missing_commit_before_worktree_creation(self):
         for revision in ('HEAD', '--help', 'a' * 40, 'bad'):
             with self.subTest(revision=revision), self.assertRaises(HandoffError):
                 SourceSnapshot(self.root).capture_commit(self.destination, revision)
             self.assertFalse(self.destination.exists())
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_pinned_capture_rejects_primary_changes_during_checkout_hooks(self):
         revision = self.git('rev-parse', 'HEAD')
         hook = self.root / '.git/hooks/post-checkout'
@@ -83,8 +83,9 @@ class SnapshotCases(unittest.TestCase):
         hook.chmod(0o755)
         with self.assertRaisesRegex(HandoffError, 'changed'):
             SourceSnapshot(self.root).capture_commit(self.destination, revision)
+        self.assert_pinned_snapshot_was_discarded()
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_pinned_capture_rejects_a_hook_mutated_source_tree(self):
         revision = self.git('rev-parse', 'HEAD')
         hook = self.root / '.git/hooks/post-checkout'
@@ -92,6 +93,12 @@ class SnapshotCases(unittest.TestCase):
         hook.chmod(0o755)
         with self.assertRaisesRegex(HandoffError, 'changed'):
             SourceSnapshot(self.root).capture_commit(self.destination, revision)
+        self.assert_pinned_snapshot_was_discarded()
+
+    def assert_pinned_snapshot_was_discarded(self):
+        self.assertFalse(self.destination.exists())
+        self.assertNotIn(str(self.destination), self.git('worktree', 'list', '--porcelain'))
+        self.assertEqual(self.git('branch', '--list', 'paid/local-snapshot/*'), '')
 
     def test_deletions_are_captured(self):
         (self.root / 'app/code.rb').unlink()

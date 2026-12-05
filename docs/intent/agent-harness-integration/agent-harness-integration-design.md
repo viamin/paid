@@ -118,3 +118,11 @@ credentials. MiniMax retains its distinct Messages endpoint.
 Enabling API probes also preserves application cooldown behavior: normalized
 public rate-limit codes enter Paid's existing rate-limit path with their
 retry-after and subscription evidence, rather than becoming CLI failures.
+
+## Optional startup optimizations
+
+RTK remains enabled only for supported runner integrations. Paid does not install
+its OpenCode local plugin: OpenCode waits for config-directory dependency installs
+when local plugins exist, blocking cold container startup before provider execution.
+Re-enabling this optimization requires bounded cold-start acceptance with the pinned
+OpenCode version. CodeGraph setup and provider-owned planning remain independent.

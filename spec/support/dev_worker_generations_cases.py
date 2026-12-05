@@ -212,7 +212,7 @@ class GenerationCases(unittest.TestCase):
         self.manager.adopt_jobs.assert_called_once_with(state)
 
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-016
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-021
     def test_snapshot_temporal_workers_stay_active_while_goodjob_is_pending(self):
         state = {'phase': 'handoff', 'target': 'a' * 40, 'local_snapshot': True}
         self.manager.adopt_jobs.return_value = False
@@ -399,7 +399,7 @@ class GenerationCases(unittest.TestCase):
             capture.return_value.discard.assert_called_once_with(destination)
             self.assertFalse(destination.parent.exists())
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_pinned_snapshot_requires_an_existing_immutable_local_generation(self):
         with patch.object(self.manager, 'git', return_value='main'), \
                 patch('dev_worker_generations.Handoff') as controller:
@@ -407,7 +407,7 @@ class GenerationCases(unittest.TestCase):
                 self.manager.prepare_snapshot(None, local_only=True, revision='c' * 40)
             controller.assert_not_called()
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_pinned_snapshot_routes_only_explicit_requests_and_preserves_pending_target(self):
         state = {'phase': 'active', 'target': 'a' * 40, 'local_snapshot': True}
         self.manager.save(state)
@@ -424,7 +424,7 @@ class GenerationCases(unittest.TestCase):
             resume.assert_called_once_with(state)
             prepare.assert_not_called()
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_a_pinned_request_defers_against_a_recorded_bootstrap(self):
         self.manager.save({'phase': 'bootstrap_draining', 'target': 'a' * 40})
         with patch.object(self.manager, 'resume_snapshot') as resume:
@@ -432,7 +432,7 @@ class GenerationCases(unittest.TestCase):
                 self.manager.run('snapshot', revision='c' * 40)
             resume.assert_not_called()
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_a_pinned_request_defers_against_a_drained_maintenance(self):
         self.manager.save({'phase': 'stopped', 'target': 'a' * 40})
         with patch.object(self.manager, 'drain') as drain:
@@ -440,7 +440,7 @@ class GenerationCases(unittest.TestCase):
                 self.manager.run('snapshot', revision='c' * 40)
             drain.assert_not_called()
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_pinned_snapshot_retains_ancestry_and_cumulative_compatibility_gates(self):
         previous = {'new_readiness': str(self.root / 'old'), 'local_snapshot': True}
         fixture = self.fixture()
@@ -486,7 +486,7 @@ class GenerationCases(unittest.TestCase):
                         else:
                             capture.return_value.discard.assert_called_once()
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_a_pinned_revision_must_descend_from_the_primary_head(self):
         previous = {'new_readiness': str(self.root / 'old'), 'local_snapshot': True}
         fixture = self.fixture()
@@ -521,7 +521,7 @@ class GenerationCases(unittest.TestCase):
         self.assertIn('d' * 40, checked)
         capture.return_value.capture_commit.assert_not_called()
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_a_failed_ancestry_check_names_the_failing_condition(self):
         previous = {'new_readiness': str(self.root / 'old'), 'local_snapshot': True}
         fixture = self.fixture()
@@ -906,7 +906,7 @@ class GenerationCases(unittest.TestCase):
 
 
 class GoodJobAdoptionCases(unittest.TestCase):
-    """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-016"""
+    """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-021"""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

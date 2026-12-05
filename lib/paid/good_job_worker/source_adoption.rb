@@ -8,7 +8,7 @@ require_relative "../../../app/services/trusted_measurements/deployment_signal"
 
 module Paid
   module GoodJobWorker
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-016
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-021
     class SourceAdoption
       class Unavailable < StandardError; end
       PREFLIGHT_TIMEOUT = 60

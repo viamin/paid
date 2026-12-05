@@ -63,3 +63,10 @@
   secrets in diagnostics.
   *Code:* `Runner#opencode_runner_runtime`.
   *Test:* `spec/models/runner_spec.rb`.
+
+- [x] **AGENT-HARNESS-008** — When Paid initializes optional token optimizations
+  for an OpenCode runner, it SHALL skip RTK plugin installation so cold plugin
+  dependencies cannot block agent startup. RTK initialization for other supported
+  runners and CodeGraph setup SHALL retain their existing behavior.
+  *Code:* `Containers::TokenOptimization`.
+  *Test:* `spec/services/containers/token_optimization_spec.rb`.

@@ -2,6 +2,41 @@
 
 > Testable claims for safe automatic development-checkout updates.
 
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-015** — When an operator prepares an
+  accepted-executor transition, Paid SHALL bind a separate clean worktree in
+  the same repository, its exact accepted revision, fresh successful main-push
+  CI and system verification in a private owner-only evidence file, private
+  target readiness paths and existing
+  operating configuration. It SHALL preserve the editing checkout, index,
+  untracked work and private snapshots. Missing evidence, unsafe paths,
+  configuration conflicts and source drift SHALL defer before worker signals.
+  *Code:* `bin/lib/dev_executor_handoff.py`.
+  *Tests:* `spec/lib/paid/dev_executor_handoff_spec.rb`,
+  `spec/support/dev_executor_handoff_cases.py`.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-016** — While an accepted-executor
+  transition owns maintenance, ordinary generation updates SHALL defer. Paid
+  SHALL reuse the unchanged 120-second exclusive SDK drain, record exact stop
+  intent, revalidate the bound source after acknowledgement, retain target
+  launch fences and refuse a launch plan while original services remain live.
+  A rejected pre-stop callback SHALL retain maintenance phase and its exact
+  worker snapshots without stop intent. Recovery SHALL retain the target and
+  SHALL NOT repeat uncertain signals.
+  *Code:* `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
+  *Tests:* `spec/support/dev_executor_handoff_cases.py`,
+  `spec/support/dev_worker_generations_cases.py`.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-017** — Paid SHALL complete an executor
+  transition only after verifying exact new worker boots, clean target source,
+  matching executor assertions, unchanged services/profiles/shared capacity,
+  loaded GoodJob identity, target-owned web health and a detached healthy
+  supervisor. It SHALL release only its target fences and retain old retirement
+  evidence. Failed or changed boots SHALL remain incomplete. Recovery from a
+  partial release SHALL accept only the recorded target instances. Ordinary
+  updates from the retired editing workspace SHALL remain deferred.
+  *Code:* `bin/dev`, `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
+  *Tests:* `spec/support/dev_executor_handoff_cases.py`.
+
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-001** — When `git stash push
   --include-untracked` fails while `bin/dev-update` handles a dirty working
   tree, the updater SHALL record exactly one `git-stash` failure and stop
@@ -109,8 +144,8 @@
   invocation with automatic schema dumping disabled, preserve worker stop
   authorization, and report migration failure before attempting restart.
   Successful migration with deferred worker admission SHALL NOT be reported
-  as successful worker adoption or update completion. Orphan database pruning
-  SHALL remain in the stopped setup path.
+  as successful worker adoption or update completion. The updater SHALL NOT
+  prune orphan databases.
   *Code:* `bin/dev-update`.
   *Test:* `spec/lib/dev_update_spec.rb`.
 
@@ -161,6 +196,14 @@
   *Tests:* `spec/support/dev_worker_generations_cases.py`,
   `spec/lib/dev_update_spec.rb`.
 
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-013** — When development updates run setup,
+  migrations, restart or recovery, the updater SHALL preserve orphaned worktree
+  databases and SHALL NOT invoke destructive database pruning. The standalone
+  pruning tool SHALL remain available for an operator dry run and separately
+  authorized cleanup.
+  *Code:* `bin/dev-update`.
+  *Test:* `spec/lib/dev_update_spec.rb`.
+
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-014** — Before starting either role in a
   worker snapshot, Paid SHALL link the existing nonempty primary development
   fallback signing file into the ignored snapshot configuration. The replacement
@@ -178,7 +221,7 @@
   *Code:* `bin/lib/dev_worker_generations.py`.
   *Test:* `spec/support/dev_worker_generations_cases.py`.
 
-- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-015** — When an explicit committed local
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-020** — When an explicit committed local
   worker revision is requested, Paid SHALL require a full commit SHA descending
   from every active immutable local worker revision and from the current primary
   HEAD, then retain cumulative compatibility, readiness, shared-budget,
@@ -195,7 +238,7 @@
   *Tests:* `spec/support/dev_worker_snapshot_cases.py`,
   `spec/support/dev_worker_generations_cases.py`, `spec/lib/dev_update_spec.rb`.
 
-- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-016** — When an adopted or active committed
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-021** — When an adopted or active committed
   development worker generation changes, the dedicated GoodJob worker SHALL
   validate its clean pinned source and a non-fetching preflight with matching
   database identity and queue/thread configuration before stopping admission.
@@ -214,4 +257,4 @@
   *Tests:* `spec/lib/paid/good_job_worker/source_adoption_spec.rb`,
   `spec/support/dev_worker_generations_cases.py`.
 
-Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-016: [#6101](https://github.com/viamin/paid/issues/6101).
+Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viamin/paid/issues/6101).

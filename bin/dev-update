@@ -518,22 +518,6 @@ stop_overmind() {
   fi
 }
 
-# Drop databases left behind by removed git worktrees. bin/setup creates a
-# worktree's databases via bin/ensure-worktree-databases but nothing reaps them
-# when the worktree goes away, so they accumulate and exhaust Postgres
-# connection slots. Best-effort: a prune failure must never abort an auto-update,
-# so it runs inside an `if` (which the ERR trap ignores) and only logs warnings.
-prune_worktree_databases() {
-  log "Pruning orphaned worktree databases..."
-  local output
-  if output="$(bin/prune-worktree-databases --force 2>&1)"; then
-    log_command_output "prune-worktree-databases" "$output"
-  else
-    log "Warning: prune-worktree-databases failed; continuing with update."
-    log_command_output "prune-worktree-databases" "$output"
-  fi
-}
-
 run_setup() {
   if [ "$WORKER_ADMISSION_ACTIVE" -eq 1 ]; then
     worker_admission_checkpoint setup || return 1
@@ -548,9 +532,6 @@ run_setup() {
   # @spec POSTGRESQL-PERSISTENCE-011
   PAID_SKIP_AUTO_SCHEMA_DUMP=1 STARTUP_CLEANUP_KILL_ALL="$STARTUP_CLEANUP_KILL_ALL" \
     dev_supervisor_run_clean bin/setup "${setup_args[@]}" || status=$?
-  # Mirror bin/setup's worktree-database creation by reaping orphans, but only
-  # after a clean setup — the DB is in a known-good state and Ruby is available.
-  [ "$status" -eq 0 ] && ! migrations_changed && prune_worktree_databases
   return "$status"
 }
 
@@ -881,7 +862,6 @@ setup_and_start_dev() {
     fail "Full restart aborted because bin/setup --skip-server failed."
   fi
   run_migrations_if_needed
-  migrations_changed && prune_worktree_databases
   # @spec PROMPT-DEFAULT-SYNC-007
   run_prompt_default_sync_or_fail
 
@@ -891,7 +871,7 @@ setup_and_start_dev() {
 
 }
 
-# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-015
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-020
 try_worker_generation_update() {
   local generation_mode=auto result=0
   local -a revision_args=()

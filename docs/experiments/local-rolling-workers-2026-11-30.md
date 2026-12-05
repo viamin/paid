@@ -126,3 +126,44 @@ Initial legacy, dirty-source or non-isolated supervisors require one drained
 bootstrap. Replacement checkouts, launch/stop intent and journals remain
 available for recovery; uncertain launches are not blindly repeated. No
 activity was cancelled, deadline extended, or worker concurrency increased.
+
+## Operating acceptance reconciliation — 2026-12-04
+
+The earlier “unrun” statements above describe the November 30 and December 2
+preflight snapshots. Later devcontainer receipts establish the operating
+handoff and rollback below. They do not attest deployment of PR #6002's exact
+head or the separate accepted-main executor transition in #6074.
+
+- On December 2 at 23:22:50 UTC, generation `41f15c59` at source `7e83814b`
+  reported agent PID 1802965/start ticks 16421910 with one active activity.
+  Its predecessor `743b876e` at `6edfc6cf` had closed admission. Both shared
+  the same execution and poll pool identities. A controlled kernel admission
+  lock kept the predecessor available for the rollback exercise; it did not
+  fabricate an SDK task or execution allowance.
+- The retained generation-local log records real Paid run 33597 provisioning
+  and a successful CLI exit after 719155 milliseconds. The tenant-scoped run
+  record independently reports successful Codex main-agent execution with
+  287970 output characters and result commit
+  `66510cdf431b70e52be4ac995be8d6a08ba523f4`. The run completed at
+  23:37:53 UTC without cancellation. Its RunAgent phase finished at 23:37:19.
+- The handoff journal reached `rolled_back`, recording termination intent only
+  for replacement PIDs 1802965/1802966 with their original start ticks. The
+  acceptance driver recorded the original generation active again at
+  23:37:25, then completed a normal forward snapshot to `fe973f28`.
+  A later overlap receipt at 23:54:48 records real active runs 33580 and 33572
+  on the old and new agent processes during a forward handoff.
+- The controller, admission supplier and readiness implementation used by
+  these receipts match the corresponding reviewed rolling-worker components
+  in accepted main. Later updater snapshot and recovery routing changes are
+  separately covered by #6002's five-file, 155-example qualification. The
+  original process/controller and 32-workflow SDK fixture results above retain
+  their stated scope; they are not new executions on the December 4 tree.
+
+Evidence is retained under `tmp/worker-snapshot-6050-live/` and the generation
+`41f15c59ef65485f8c4a4b04a79c98db` handoff directory. The isolated generation log
+SHA-256 is `739460bdd522e686dc87c2dec3dda2c033a6832fccc724e62b544015e55ff31f`.
+A December 4 read-only Temporal history lookup returned NOT_FOUND; no
+history-based activity-worker identity is claimed. The evidence establishes
+active work surviving the handoff/rollback interval, without asserting that
+the CLI belonged to the retired process. Recorded-history replay remains
+unrun. Web, GoodJob and exact accepted-main executor adoption remain separate.

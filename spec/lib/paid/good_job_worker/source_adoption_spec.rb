@@ -12,7 +12,7 @@ require_relative "../../../fixtures/good_job_source_adoption"
 RSpec.describe Paid::GoodJobWorker::SourceAdoption do
   self.use_transactional_tests = false
 
-  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-016
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-021
   let(:workspace) { Dir.mktmpdir("goodjob-adoption") }
   let(:source) { File.join(workspace, "tmp/dev-worker-generations", "a" * 32, "source") }
   let(:journal) { File.join(workspace, "tmp/dev-worker-generations/current.json") }

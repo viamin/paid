@@ -9,6 +9,16 @@ module ReviewDependencyImages
 
     def self.for_review(project:, image_id:)
       raise ArgumentError, "Prepared dependency pilot is disabled" unless FeatureFlags.enabled?(:prepared_review_dependencies, project: project)
+      snapshot(project: project, image_id: image_id)
+    end
+
+    def self.for_automatic_review(project:, image_id:)
+      raise ArgumentError, "Automatic prepared review selection is disabled" unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)
+
+      snapshot(project: project, image_id: image_id).merge("selection_mode" => "automatic")
+    end
+
+    def self.snapshot(project:, image_id:)
       raise ArgumentError, "Prepared dependency pilot is development-only" if Rails.env.production?
 
       image = AgentImage.where(account_id: project.account_id).find(image_id)
@@ -21,11 +31,20 @@ module ReviewDependencyImages
        "local_image_id" => build.receipt.fetch("local_image_id"), "host" => build.container_host, "manifest" => manifest.data }
     end
 
+    private_class_method :snapshot
+
     def self.current!(run)
       snapshot = run.external_metadata.to_h[KEY]
       return unless snapshot
       raise ArgumentError, "Prepared images are only available for PR review" unless run.goal == "review" && run.source_pull_request_number.present?
-      current = for_review(project: run.project, image_id: snapshot.fetch("agent_image_id"))
+      current = case snapshot["selection_mode"]
+      when nil
+        for_review(project: run.project, image_id: snapshot.fetch("agent_image_id"))
+      when "automatic"
+        for_automatic_review(project: run.project, image_id: snapshot.fetch("agent_image_id"))
+      else
+        raise ArgumentError, "Unknown prepared image selection mode"
+      end
       raise ArgumentError, "Prepared image selection changed" unless current == snapshot
 
       current
