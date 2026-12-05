@@ -141,6 +141,62 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     expect(service.send(:valid_assessment?, response([ "Current source criterion" ]))).to be(true)
   end
 
+  context "with fresh source inventory" do
+    let(:with_mapping) { false }
+    let(:native_criteria) { 6.times.map { |index| "Native codec contract #{index + 1}" } }
+    let(:source_criteria) { native_criteria + [ "Publish a containing release" ] }
+    let(:returned_criteria) { native_criteria }
+
+    before do
+      allow(service).to receive(:audit_evidence).and_return(instance_double(PartialCloseouts::AuditEvidence,
+        call: "{}", coverage: { "complete" => true }, source_revision: "current-source",
+        intent_revision: PartialCloseouts::Assessment.intent_revision_for(issue)))
+      allow(Llm::Request).to receive(:call) do |prompt:, **|
+        payload = if prompt.start_with?("Inventory source criteria without assessing completion")
+          { "criteria" => source_criteria }
+        else
+          { "gaps" => [], "criteria" => returned_criteria.map do |key|
+            { "criterion" => key, "criterion_id" => PartialCloseouts::Assessment.inventory_id(issue:,
+              intent_revision: PartialCloseouts::Assessment.intent_revision_for(issue), criterion: key), "state" => "satisfied" }
+          end }
+        end
+        Struct.new(:output).new(payload.to_json)
+      end
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "rejects a first verdict that omits a non-native source criterion" do
+      expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure, /invalid fields/)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "rejects an incomplete first verdict after approved intent changes" do
+      persisted_assessment([ "Original criterion" ])
+      issue.update!(body: "Revised approved intent includes all native contracts and a containing release")
+
+      expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure, /invalid fields/)
+    end
+
+    context "when the verdict contains every source criterion" do
+      let(:returned_criteria) { source_criteria }
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "binds the verdict to inventory established independently of completion states" do
+        result = service.call
+
+        expect(result.fetch("criterion_inventory").pluck("criterion")).to eq(source_criteria)
+      end
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "does not fabricate a closure inventory from a raw initial verdict" do
+      snapshot = PartialCloseouts::Assessment.snapshot(agent_run,
+        "gaps" => [], "criteria" => native_criteria.map { |key| { "criterion" => key, "state" => "satisfied" } })
+
+      expect(PartialCloseouts::Assessment.inventory_complete?(snapshot)).to be(false)
+    end
+  end
+
   it "supplies the exact reviewed identity as data in the prompt" do
     allow(service).to receive(:audit_evidence).and_return(instance_double(PartialCloseouts::AuditEvidence, call: "{}"))
 
