@@ -452,10 +452,22 @@ RSpec.describe Llm::Request do
   end
 
   # @spec LLM-ROUTING-012
+  it "retains an interned frozen String response without defining a singleton class" do
+    output = "interned provider response".freeze
+    allow(provider).to receive_messages(subscription_unset_vars: [], send_message: output)
+
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "interned")).to equal(output)
+    GC.start(full_mark: true, immediate_sweep: true)
+
+    expect(described_class.attempt_trace_for(output)).to include(request_id: "interned")
+  end
+
+  # @spec LLM-ROUTING-012
   it "allows unreachable frozen responses and their traces to be collected" do
     allow(provider).to receive(:subscription_unset_vars).and_return([])
     allow(provider).to receive(:send_message) { String.new("temporary").freeze }
     subject_reference, trace_reference = request_trace_references
+    RSpec::Mocks.space.proxy_for(provider).reset
 
     5.times { GC.start(full_mark: true, immediate_sweep: true) }
 
