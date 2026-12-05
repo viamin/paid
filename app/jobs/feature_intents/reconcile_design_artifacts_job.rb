@@ -12,11 +12,22 @@ module FeatureIntents
     RELATIONSHIP_LINE_PATTERN = /^\s*(?:[-*]\s+)?(?:\*\*)?(?:implements|closes|fixes|resolves|tracks|depends on|blocked by|related issues?)(?:\s*:)?(?:\*\*)?\s*:?\s+(.+)$/i
     RELATIONSHIP_HEADING_PATTERN = /^\s{0,3}\#{1,6}\s+(?:\*\*)?(?:implements|closes|fixes|resolves|tracks|depends on|blocked by|related issues?)(?:\*\*)?\s*#*\s*$/i
     MARKDOWN_HEADING_PATTERN = /^\s{0,3}\#{1,6}\s+/
+    METADATA_HEADING_PATTERN = /^\s{0,3}\#{2}\s+(?:\*\*)?metadata(?:\*\*)?\s*#*\s*$/i
     OWNERSHIP_HEADING_PATTERN = /^\s{0,3}\#{1,6}\s+(?:\*\*)?(?:issue |work |implementation )?ownership(?:\*\*)?\s*$/i
     GITHUB_ISSUE_URL_PATTERN = %r{https?://github\.com/([\w.-]+)/([\w.-]+)/issues/(\d+)}i
     QUALIFIED_ISSUE_PATTERN = %r{(?<![\w./-])([\w.-]+/[\w.-]+)#(\d+)}
     BARE_ISSUE_PATTERN = %r{(?<![\w./-])#(\d+)}
     FILE_EXTENSION_PATTERN = /\.[a-z0-9]{1,4}\z/i
+    IMPLEMENTATION_PREREQUISITE_BULLET_PATTERN = /^\s*[-*]\s+(?:\*\*)?implementation(?:\s+issue)?\s+prerequisite(?:\*\*)?\s*:?\s*/i
+    IMPLEMENTATION_TRACKED_REFERENCE_PATTERN = %r{
+      \btracked\s+(?:in|by)\s+
+      (?<reference>
+        \[[^\]]*\]\(https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+\)
+        | https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+
+        | [\w.-]+/[\w.-]+\#\d+
+        | \#\d+
+      )
+    }ix
     COALESCING_WINDOW = 30.seconds
     ARTIFACT_BATCH_SIZE = 10
 
@@ -342,7 +353,50 @@ module FeatureIntents
     end
 
     def explicit_references(body)
-      references_from(relationship_text(body)) + ownership_table_references(body)
+      references_from(relationship_text(body)) + ownership_table_references(body) +
+        implementation_prerequisite_references(body)
+    end
+
+    # The canonical RDR Metadata declaration of implementation ownership: an
+    # "Implementation prerequisite" bullet whose text names the owning issue
+    # after "tracked in"/"tracked by". An issue mentioned elsewhere in the
+    # document (related work, `Depends on`/`Blocked by`) is never swept in
+    # here, preserving the distinction between ownership and other mentions.
+    # @spec DESIGN-RECONCILIATION-005
+    def implementation_prerequisite_references(body)
+      metadata_bullet_text(body, IMPLEMENTATION_PREREQUISITE_BULLET_PATTERN).flat_map do |text|
+        reference = text[IMPLEMENTATION_TRACKED_REFERENCE_PATTERN, :reference]
+        reference ? references_from(reference) : []
+      end.uniq
+    end
+
+    def metadata_bullet_text(body, start_pattern)
+      bullets = []
+      current = nil
+      in_metadata = false
+      body.to_s.each_line do |line|
+        if line.match?(METADATA_HEADING_PATTERN)
+          in_metadata = true
+          current = nil
+        elsif line.match?(MARKDOWN_HEADING_PATTERN)
+          in_metadata = false
+          current = nil
+        elsif in_metadata && line.match?(start_pattern)
+          bullets << (current = line.sub(start_pattern, "").strip)
+        elsif in_metadata && current && continuation_line?(line)
+          current << " " << line.strip
+        else
+          current = nil
+        end
+      end
+      bullets
+    end
+
+    def continuation_line?(line)
+      return false if line.strip.empty?
+      return false if line.match?(/^\s*[-*]\s+/)
+
+      !line.match?(MARKDOWN_HEADING_PATTERN)
     end
 
     def references_from(text, local_bare: true)

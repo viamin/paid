@@ -69,6 +69,22 @@ language only when its evidence shows no required gaps remain. This avoids a
 closeout PR bypassing the final audit or creating parent/child dependency
 cycles.
 
+## Declaring implementation ownership
+
+Automated design-artifact reconciliation only treats an issue mention as the
+*owner* of an RDR's implementation when the `## Metadata` section says so
+explicitly. Use an `**Implementation prerequisite:**` (or `**Implementation
+issue prerequisite:**`) bullet whose text names the owning issue immediately
+after the phrase "tracked in" or "tracked by", for example:
+
+> - **Implementation prerequisite:** Final RDR-NNN and reconciled `SEGMENT`
+>   EARS claims. Implementation is tracked in [#1234](https://github.com/<owner>/<repo>/issues/1234).
+
+An issue number appearing anywhere else in the document — related work, a
+`Depends on`/`Blocked by` dependency, or incidental prose — is read as that
+weaker relationship, never as the declared owner, and never alone authorizes
+or completes implementation work.
+
 ## Index
 
 ### Foundation (Core Technology Stack)
