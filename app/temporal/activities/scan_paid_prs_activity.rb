@@ -742,7 +742,7 @@ module Activities
       independent = ci_failure_triggers_with_retry(fetch_check_runs(client, project, pr_data) || [],
         client: client, project: project, issue: issue)
       independent.concat(check_merge_conflicts(project, issue, pr_data))
-      independent.concat(check_conversation_comments(client, project, issue, last_completed_run(project, issue)))
+      independent.concat(check_conversation_comments(client, project, issue, last_completed_run(project, issue), pr_data:))
       independent.concat(check_actionable_labels(project, issue))
       return result.merge(triggers: independent, focus: focus_for(project, independent)) if independent.any?
 
@@ -3405,16 +3405,15 @@ module Activities
       [ pending, *thread_triggers ]
     end
 
-    def check_conversation_comments(client, project, issue, last_run, pr_data:) # @spec FOCUSED-RUN-010
-      revision = pr_data&.head&.sha
-      return [] if revision.blank?
+    def check_conversation_comments(client, project, issue, last_run, pr_data: nil) # @spec FOCUSED-RUN-010
+      revision = pr_head_sha(pr_data)
 
       cutoff = conversation_feedback_cutoff(project, issue, last_run)
       comments = pull_request_collector(project, client:)
         .fetch_recent_issue_comments(issue:, cutoff:) || []
       return [] if comments.empty?
 
-      receipts = recorded_operator_report_identities(project, issue, revision)
+      receipts = revision.present? ? recorded_operator_report_identities(project, issue, revision) : Set.new
 
       relevant = comments.select do |c|
         login = c.user&.login

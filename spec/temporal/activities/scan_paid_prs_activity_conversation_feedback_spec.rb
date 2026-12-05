@@ -56,6 +56,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
     allow(github_client).to receive(:workflow_runs_for_sha).with(project.full_name, head_sha).and_return([])
     allow(github_client).to receive(:review_threads).with(project.full_name, 42).and_return([])
     allow(github_client).to receive(:recent_issue_comments).with(project.full_name, 42).and_return(recent)
+    allow(github_client).to receive(:recent_issue_comments).with(project.full_name, 42, pages: 1).and_return(recent)
     allow(github_client).to receive(:issue_comments).with(project.full_name, 42).and_return(comments)
     allow(github_client).to receive(:pull_request_reviews).with(project.full_name, 42).and_return(reviews)
     allow(github_client).to receive(:commit).with(project.full_name, head_sha).and_return(
@@ -94,6 +95,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
       result = activity.execute(project_id: project.id)
 
       expect(result.fetch(:prs_to_trigger)).to eq([])
+      decisions = result.fetch(:automation_results).flat_map { |entry| entry.fetch(:decisions) }
+      expect(decisions.map { |decision| decision[:type] }).not_to include("queue_create_pr_run", "record_pr_followup")
       expect(event.metadata).to include("revision" => "abc123", "comment_id" => comment.id.to_s)
       expect(AgentRun.where(project:, source_pull_request_number: 42, status: "queued")).to be_empty
     end
@@ -111,6 +114,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
       stub_pr_signals(comments: [ comment, more_comments.first ])
       baseline = capture_queries { activity.execute(project_id: project.id) }
         .count { |sql| sql.include?("report_identity") }
+      more_comments.drop(1).each { |entry| entry.created_at = Time.current }
+      pull_request.update!(github_updated_at: Time.current)
       stub_pr_signals(comments: [ comment, *more_comments ])
       expanded = capture_queries { activity.execute(project_id: project.id) }
         .count { |sql| sql.include?("report_identity") }
@@ -180,6 +185,85 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
       stub_pr_signals(head_sha: "def456")
 
       expect(trigger_types(activity.execute(project_id: project.id))).to include("conversation_comments")
+    end
+
+    describe "operator report admission and prepared context" do
+      include ActiveJob::TestHelper
+
+      let(:pull_request) { project.issues.find_by!(github_number: 42) }
+      let(:later_comment) do
+        OpenStruct.new(id: 7157569293, user: OpenStruct.new(login: "viamin"),
+          body: "Please correct the parser retry regression", created_at: Time.current)
+      end
+      let(:untrusted_comment) do
+        OpenStruct.new(id: 7157569294, user: OpenStruct.new(login: "outsider"),
+          body: "UNTRUSTED_REPORT_INSTRUCTION", created_at: Time.current)
+      end
+      let(:admission) { queue_requested_followup }
+
+      before do
+        comment.body = "Operator acceptance evidence: 63 examples passed; live adoption remains unrun"
+        PullRequests::RecordOperatorAcceptanceReport.call(
+          pull_request:, actor: operator, comment_id: comment.id,
+          environment: "devcontainer", results: "63/0 source acceptance"
+        )
+      end
+
+      around do |example|
+        original_adapter = ActiveJob::Base.queue_adapter
+        ActiveJob::Base.queue_adapter = :test
+        clear_enqueued_jobs
+        clear_performed_jobs
+        example.run
+      ensure
+        clear_enqueued_jobs
+        clear_performed_jobs
+        ActiveJob::Base.queue_adapter = original_adapter
+      end
+
+      def queue_requested_followup
+        activity.execute(project_id: project.id)
+        pull_request.update!(github_updated_at: Time.current)
+        stub_pr_signals(comments: [ comment, later_comment, untrusted_comment ])
+        scan = activity.execute(project_id: project.id)
+        coding = scan.fetch(:automation_results).flat_map { |entry| entry.fetch(:decisions) }
+          .map(&:deep_symbolize_keys).select { |decision| decision[:type] == "queue_create_pr_run" }
+        input = coding.fetch(0).slice(:issue_id, :source_pull_request_number, :focus,
+          :count_toward_draft_review_round, :expected_draft_review_count)
+          .merge(project_id: project.id, goal: "create_pr")
+        queued = Activities::QueueAgentRunActivity.new.execute(input)
+        { decisions: coding, input: input, queued: queued, run: AgentRun.find(queued.fetch(:agent_run_id)) }
+      end
+
+      it "queues one genuine follow-up and deduplicates a repeated normal decision" do # @spec FOCUSED-RUN-016
+        expect(admission[:decisions].size).to eq(1)
+        expect(admission[:decisions].first).to include(issue_id: pull_request.id, source_pull_request_number: 42, focus: "conversation")
+        expect(admission[:queued][:queued]).to be true
+        expect(Activities::QueueAgentRunActivity.new.execute(admission[:input])).to include(queued: false, duplicate: true)
+        expect(AgentRun.where(project:, source_pull_request_number: 42, status: "queued").count).to eq(1)
+      end
+
+      shared_examples "operator report purpose pipeline" do |builder|
+        before do
+          admission[:run].update!(status: "running", started_at: Time.current)
+          admission[:run].record_prompt_builder!(builder)
+        end
+
+        it "preserves report-only purpose through #{builder}" do # @spec FOCUSED-RUN-016
+          run = admission[:run]
+          prepared = Activities::PreparePrPromptActivity.new.execute(agent_run_id: run.id, focus: "conversation")
+          expect(prepared).to include(agent_run_id: run.id, prompt_builder: builder)
+          prompt = run.reload.custom_prompt
+          expect(prompt).to include(later_comment.body, comment.body)
+          expect(prompt).to include("#{PromptAssembly::Section::QUARANTINE_NOTICE}\n\n# Operator acceptance evidence")
+          expect(prompt.scan(Regexp.new(Regexp.escape(comment.body))).size).to eq(1)
+          expect(prompt).not_to include(untrusted_comment.body)
+          expect(run.agent_run_phases.find_by!(phase_key: "prepare_pr_prompt").status).to eq("completed")
+        end
+      end
+
+      it_behaves_like "operator report purpose pipeline", "legacy_prompt_builder"
+      it_behaves_like "operator report purpose pipeline", "prompt_assembly"
     end
 
     it "retains comments arriving after prompt preparation but before no-change completion" do

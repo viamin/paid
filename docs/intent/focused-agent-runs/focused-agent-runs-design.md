@@ -155,7 +155,10 @@ Without verified revision data, conversation checks retain ordinary feedback
 rather than suppressing it through an unverified receipt.
 Purpose is selected by the explicit authorized operation, never inferred from
 keywords or prose. Existing account activity UI/API/MCP audit readers expose
-the receipt and its provenance.
+the receipt and its provenance. Prepared PR prompts carry matching reports as
+quarantined acceptance evidence, separate from actionable conversation
+instructions; a later genuine request still follows normal queue and prompt
+preparation, with ordinary duplicate admission protection.
 
 ## Standalone review-feedback routing
 

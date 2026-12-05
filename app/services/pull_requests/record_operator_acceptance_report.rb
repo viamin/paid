@@ -57,13 +57,16 @@ module PullRequests
       comment = client.issue_comments(project.full_name, pull_request.github_number).find { |entry| entry.id.to_s == comment_id.to_s }
       raise ArgumentError, "Comment was not found on this pull request" unless comment
       raise ArgumentError, "Comment author is not trusted" unless project.trusted_github_user?(comment.user&.login)
-      raise ArgumentError, "Paid-generated status comments cannot be recorded as operator reports" if Activities::CompleteExistingPrRunActivity.agent_update_comment?(comment.body)
+      raise ArgumentError, "Paid-generated status comments cannot be recorded as operator reports" if PromptAssembly::Trust.paid_status_comment?(comment.body)
 
       comment
     end
 
     def current_revision
-      client.pull_request(project.full_name, pull_request.github_number).head.sha
+      revision = client.pull_request(project.full_name, pull_request.github_number)&.head&.sha
+      raise ArgumentError, "Current PR revision is unavailable" if revision.blank?
+
+      revision
     end
 
     def existing_event(comment, revision)

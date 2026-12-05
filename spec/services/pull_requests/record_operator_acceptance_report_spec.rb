@@ -70,4 +70,22 @@ RSpec.describe PullRequests::RecordOperatorAcceptanceReport do # @spec FOCUSED-R
     expect(client).not_to have_received(:issue_comments)
     expect(account.account_activity_events).to be_empty
   end
+
+  it "rejects Paid agent status comments without recording evidence" do
+    comment.body = "<!-- paid:agent-update -->\nVerified the focused tests"
+
+    expect {
+      described_class.call(pull_request:, actor:, comment_id: comment.id, environment: "devcontainer", results: "pass", client:)
+    }.to raise_error(ArgumentError, /status comments/)
+    expect(account.account_activity_events).to be_empty
+  end
+
+  it "rejects Paid escalation notes without recording evidence" do
+    comment.body = "<!-- paid:escalation-note -->\nA decision remains required"
+
+    expect {
+      described_class.call(pull_request:, actor:, comment_id: comment.id, environment: "devcontainer", results: "pass", client:)
+    }.to raise_error(ArgumentError, /status comments/)
+    expect(account.account_activity_events).to be_empty
+  end
 end
