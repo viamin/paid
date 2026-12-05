@@ -44,7 +44,11 @@ module Inbox
     end
 
     def governed_entries
-      @governed_entries ||= Inbox::Queue.call(user:, kinds: Inbox::Queue::KINDS - @kind_project_counts.keys, scope:)
+      return @governed_entries ||= Inbox::Queue.call(user:, scope:) if @kind_project_counts.empty?
+
+      @governed_entries ||= Inbox::Queue.call(
+        user:, kinds: Inbox::Queue::KINDS - @kind_project_counts.keys, scope:
+      )
     end
 
     # Kind => count, scoped to the active project filter (if any). Only
