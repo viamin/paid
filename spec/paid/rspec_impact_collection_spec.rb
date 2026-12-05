@@ -58,7 +58,7 @@ RSpec.describe Paid::RspecImpact do
         end
       end
     RUBY
-    %w[b c d e f].each { |name| write("spec/#{name}_spec.rb", "RSpec.describe('#{name}') { it('passes') { expect(true).to be(true) } }\n") }
+    %w[b c d e].each { |name| write("spec/#{name}_spec.rb", "RSpec.describe('#{name}') { it('passes') { expect(true).to be(true) } }\n") }
     files = Dir.chdir(root) { Dir.glob("**/*", File::FNM_DOTMATCH).select { |path| File.file?(path) && !path.start_with?(".git/") } }
     git("add", "--", *files)
     git("commit", "-qm", "full collection fixture")
@@ -67,8 +67,8 @@ RSpec.describe Paid::RspecImpact do
 
   def collect_shards(source)
     context = { "GITHUB_SHA" => source, "GITHUB_RUN_ID" => "41", "GITHUB_RUN_ATTEMPT" => "1" }
-    6.times.map do |index|
-      scope = Paid::RspecShards.select(root: root, count: 6, index: index)
+    5.times.map do |index|
+      scope = Paid::RspecShards.select(root: root, count: 5, index: index)
       report = File.join(directory, "report-#{index}.json")
       env = context.merge("RSPEC_IMPACT_COLLECT" => "true", "RSPEC_IMPACT_DISABLED" => "0", "PAID_TIA_DISABLED" => nil,
         "RSPEC_SHARD_INDEX" => index.to_s,
@@ -99,11 +99,11 @@ RSpec.describe Paid::RspecImpact do
   end
 
   # @spec TEST-SUITE-042 TEST-SUITE-034 TEST-SUITE-037 TEST-SUITE-041
-  it "exports six real reporter-bound shards and catches an injected context-only dependency regression" do
+  it "exports five real reporter-bound shards and catches an injected context-only dependency regression" do
     source = setup_source
     paths = collect_shards(source)
     evidence = { map_paths: paths, recipe: described_class.recipe(root, source), collection_id: "41:1",
-      shard_count: 6, expected_spec_files: described_class.inventory(root, source), max_age_seconds: 600 }
+      shard_count: 5, expected_spec_files: described_class.inventory(root, source), max_age_seconds: 600 }
     write("app/shared.rb", "module SharedProbe; def self.value; 'regression'; end; end\n")
     git("add", "--", "app/shared.rb")
     git("commit", "-qm", "injected context regression")
@@ -123,7 +123,7 @@ RSpec.describe Paid::RspecImpact do
     source = git("rev-parse", "HEAD")
     paths = collect_shards(source)
     evidence = { map_paths: paths, recipe: described_class.recipe(root, source), collection_id: "41:1",
-      shard_count: 6, expected_spec_files: described_class.inventory(root, source), max_age_seconds: 600 }
+      shard_count: 5, expected_spec_files: described_class.inventory(root, source), max_age_seconds: 600 }
     write("app/shared.rb", "# TenantContext.with_system_access\nmodule SharedProbe; def self.value; 'original'; end; end\n")
     git("add", "--", "app/shared.rb")
     git("commit", "-qm", "injected source-only regression")
@@ -144,7 +144,7 @@ RSpec.describe Paid::RspecImpact do
   # @spec TEST-SUITE-038
   it "does not collect when the documented kill switch is enabled" do
     source = setup_source
-    scope = Paid::RspecShards.select(root: root, count: 6, index: 0)
+    scope = Paid::RspecShards.select(root: root, count: 5, index: 0)
     report = File.join(directory, "report.json")
     output, status = Open3.capture2e({ "GITHUB_SHA" => source, "PAID_TIA_DISABLED" => "true", "RSPEC_IMPACT_DISABLED" => "0", "RSPEC_IMPACT_COLLECT" => "true",
       "RSPEC_SHARD_INDEX" => "0", "PROBE_COVERAGE" => File.join(directory, "coverage") }, RbConfig.ruby, "-S", "rspec", "-I", "spec",

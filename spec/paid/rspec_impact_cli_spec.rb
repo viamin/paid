@@ -184,14 +184,14 @@ RSpec.describe Paid::RspecImpact, :no_db do
     expect(status.success?).to be(false)
   end
 
-  context "with six shard results" do
-    let(:scope) { %w[a b c d e f].map { |name| "spec/#{name}_spec.rb" } }
+  context "with five shard results" do
+    let(:scope) { %w[a b c d e].map { |name| "spec/#{name}_spec.rb" } }
 
     def run_shards(selected: false)
-      6.times do |index|
+      5.times do |index|
         directory = "tmp/rspec-shards/rspec-shard-#{index}/tmp"
         FileUtils.mkdir_p(File.join(root, directory))
-        run_shard(count: 6, index:, arguments: [ "--format", "json", "--out", "#{directory}/rspec-shard-#{index}.json" ],
+        run_shard(count: 5, index:, arguments: [ "--format", "json", "--out", "#{directory}/rspec-shard-#{index}.json" ],
           overrides: selected ? {} : { "RSPEC_IMPACT_PLAN" => nil, "PAID_TIA_SELECTIVE_ENABLED" => nil, "RSPEC_IMPACT_RECORD_EXECUTION" => "true" })
         FileUtils.cp(File.join(root, "tmp/rspec-impact-execution-#{index}.json"), File.join(root, directory))
       end
@@ -226,13 +226,13 @@ RSpec.describe Paid::RspecImpact, :no_db do
     end
 
     # @spec TEST-SUITE-048
-    it "verifies finalized reports from six actual RSpec processes" do
+    it "verifies finalized reports from five actual RSpec processes" do
       run_shards
       output, error, status = run_verifier
 
       expect(status.success?).to be(true), [ error, output ].join("\n")
       expect(JSON.parse(File.read(File.join(root, "tmp/verified.json"))))
-        .to include("scope" => "full", "example_count" => 6, "full_rspec_execution_complete" => true)
+        .to include("scope" => "full", "example_count" => 5, "full_rspec_execution_complete" => true)
     end
   end
 end

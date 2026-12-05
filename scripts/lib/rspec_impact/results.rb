@@ -18,7 +18,7 @@ module Paid
       end
       paths = Dir.glob(File.join(directory, "**/rspec-shard-*.json"))
       names = paths.map { |path| File.basename(path) }
-      check(paths.size <= SHARDS && names.uniq == names && names.all? { |name| name.match?(/\Arspec-shard-[0-5]\.json\z/) }, "execution_reports_incomplete")
+      check(paths.size <= SHARDS && names.uniq == names && names.all? { |name| name.match?(/\Arspec-shard-[0-4]\.json\z/) }, "execution_reports_incomplete")
       reports = paths.to_h do |path|
         index = File.basename(path).delete_prefix("rspec-shard-").delete_suffix(".json").to_i
         [ index, read_bytes(path) ]

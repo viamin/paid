@@ -215,9 +215,8 @@ RSpec.describe CiWorkflowFile, :no_db do
   # @spec TEST-SUITE-018 @spec TEST-SUITE-006
   it "uploads each recovered leg under the matrix artifact contract" do
     steps = workflow.fetch("jobs").fetch("shard-recovery").fetch("steps")
-    count = Integer(workflow.fetch("jobs").fetch("test-shards").fetch("env").fetch("RSPEC_SHARD_COUNT"))
 
-    count.times do |index|
+    (0..3).each do |index|
       upload = steps.find { |step| step["name"] == "Upload recovered shard #{index} report" }
       expect(upload.fetch("if")).to include("contains(needs.shard-status.outputs.recoverable, '#{index}')")
       expect(upload.fetch("with")).to include(

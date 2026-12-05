@@ -13,7 +13,7 @@ module Paid
     LIMIT = 64 * 1024 * 1024
     POLICY_PATH = ".github/test-impact-policy.json"
     PUBLISHER = ".github/workflows/test-impact-baseline.yml"
-    SHARDS = 6
+    SHARDS = 5
     class Unavailable < StandardError; end
 
     module_function
