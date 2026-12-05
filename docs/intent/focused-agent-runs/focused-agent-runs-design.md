@@ -256,6 +256,8 @@ Activity and scanner behavior changes without changing workflow command order.
 One assessment activity may make at most two text requests sharing the existing
 120-second request budget including cleanup. Each request receives only the
 remaining time; the first request retains its existing allowance.
+Pass the precise remaining duration, including fractional seconds, so clock
+sampling cannot truncate the first request or discard a final partial second.
 Only unsuccessful responses without a permanent failure signal and transient
 harness failures may retry. Typed authentication, configuration, rate-limit,
 billing and quota signals do not retry; unknown unsuccessful responses remain

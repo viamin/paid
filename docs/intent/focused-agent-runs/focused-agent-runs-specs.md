@@ -233,7 +233,8 @@
   unsuccessful response without a permanent failure signal or a transient
   harness failure, Paid SHALL allow at most two text requests sharing the
   existing120-second budget. Each request SHALL receive only the remaining
-  allowance. Paid SHALL
+  allowance, retaining fractional seconds without rounding down or extending
+  the shared deadline. Paid SHALL
   persist bounded request categories, exit codes and allowlisted attempt traces,
   including failures preceding success, without raw error or provider content.
   Typed authentication, configuration, rate-limit, billing and quota failures,

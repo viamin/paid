@@ -74,6 +74,27 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
   end
 
   # @spec FOCUSED-RUN-015
+  it "preserves fractional time when the first clock readings differ" do
+    activity = described_class.new
+    allow(activity).to receive(:assessment_now).and_return(100.0, 100.125)
+
+    expect(activity.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(true)
+    expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: agent_run, timeout: 119.875).once
+  end
+
+  # @spec FOCUSED-RUN-015
+  it "permits recovery within the remaining fractional second without extending the deadline" do
+    activity = described_class.new
+    allow(activity).to receive(:assessment_now).and_return(100.0, 100.125, 219.625)
+    allow(Llm::Request).to receive(:call).and_raise(AgentHarness::TimeoutError, "timeout")
+    allow(Llm::Request).to receive(:call).with(prompt: anything, agent_run: agent_run, timeout: 0.375).and_return(response)
+
+    expect(activity.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(true)
+    expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: agent_run, timeout: 119.875).once
+    expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: agent_run, timeout: 0.375).once
+  end
+
+  # @spec FOCUSED-RUN-015
   it "does not launch recovery after the shared deadline has elapsed" do
     activity = described_class.new
     allow(activity).to receive(:assessment_now).and_return(100.0, 100.0, 221.0)

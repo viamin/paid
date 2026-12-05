@@ -89,7 +89,7 @@ module Activities
       failure = nil
       ReviewThreads::FollowupAssessment::MAX_REQUESTS.times do |index|
         record_assessment(run, "pending", "assessment_retry", head_sha, threads, requests: requests) if index.positive?
-        remaining = (deadline - assessment_now).floor
+        remaining = deadline - assessment_now
         if remaining <= 0
           return [ nil, "verification_timeout" ]
         end
