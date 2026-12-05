@@ -29,6 +29,23 @@ COMPATIBLE_PREFIXES = ('app/services/', 'app/models/', 'app/jobs/', 'app/control
                        'app/views/', 'app/helpers/', 'app/assets/', 'app/javascript/',
                        'app/temporal/activities/', 'spec/', 'docs/')
 CONTROLLER_FILES = ('bin/dev-update', 'bin/lib/dev_worker_generations.py', 'bin/lib/dev_worker_snapshot.py')
+SIGNING_MARKER = 'paid_signing:'
+SIGNING_VARIABLES = ('SECRET_KEY_BASE', 'SECRET_KEY_BASE_DUMMY', 'RAILS_MASTER_KEY')
+# The application never reads dotenv files, so the probe resolves the key from
+# the environment it is given and from the encrypted credentials only. The
+# fallback file is read, never written, so a probe cannot generate a key.
+SIGNING_PROBE = """
+require "./config/application"
+require "digest"
+file = Rails.root.join("tmp/local_secret.txt")
+key = if ENV["SECRET_KEY_BASE_DUMMY"]
+        File.exist?(file) ? File.binread(file) : nil
+      else
+        ENV["SECRET_KEY_BASE"] || Rails.application.credentials.secret_key_base ||
+          (File.exist?(file) ? File.binread(file) : nil)
+      end
+puts "paid_signing:" + (key.nil? ? "missing" : Digest::SHA256.hexdigest(key))
+"""
 
 
 def compatible_changes(paths):
@@ -329,13 +346,11 @@ class Generations:
         self.save(state)
         return self.resume(state)
 
-    def primary_can_retire(self):
-        # tmux owns worker children, so Overmind need not be their ancestor.
-        # Bind its configuration to the primary workspace and control socket.
+    def primary_supervisors(self):
+        """Yield the command line and environment of each primary Overmind supervisor."""
         expected = Path(self.environment.get('OVERMIND_SOCKET', str(self.root / '.overmind.sock')))
         if not expected.is_absolute():
             expected = self.root / expected
-        candidates = []
         deadline = time.monotonic() + 5
         for directory in Path('/proc').iterdir():
             if time.monotonic() >= deadline:
@@ -348,28 +363,46 @@ class Generations:
                 arguments = [os.fsdecode(value) for value in directory.joinpath('cmdline').read_bytes().split(b'\0') if value]
                 if len(arguments) < 2 or Path(arguments[0]).name != 'overmind' or arguments[1] != 'start':
                     continue
-                environment = dict(value.split(b'=', 1) for value in directory.joinpath('environ').read_bytes().split(b'\0') if b'=' in value)
-                socket = os.fsdecode(environment.get(b'OVERMIND_SOCKET', b'.overmind.sock'))
+                environment = {os.fsdecode(key): os.fsdecode(value) for key, value in
+                              (entry.split(b'=', 1) for entry in directory.joinpath('environ').read_bytes().split(b'\0')
+                               if b'=' in entry)}
+                socket = Path(environment.get('OVERMIND_SOCKET', '.overmind.sock'))
                 for index, argument in enumerate(arguments[:-1]):
                     if argument in ('--socket', '-s'):
-                        socket = arguments[index + 1]
-                socket = Path(socket)
+                        socket = Path(arguments[index + 1])
                 if not socket.is_absolute():
                     socket = self.root / socket
                 if socket != expected:
                     continue
-                allowed = set()
-                restart = os.fsdecode(environment.get(b'OVERMIND_AUTO_RESTART', b''))
-                for index, argument in enumerate(arguments[:-1]):
-                    if argument in ('--can-die', '-c'):
-                        allowed.update(arguments[index + 1].split(','))
-                    if argument in ('--auto-restart', '-r'):
-                        restart = arguments[index + 1]
-                candidates.append(not restart and ('--any-can-die' in arguments or
-                                                    {'worker_poll', 'worker_agent'} <= allowed))
-            except (FileNotFoundError, ProcessLookupError):
+                yield arguments, environment
+            except (FileNotFoundError, PermissionError, ProcessLookupError):
                 continue
+
+    def primary_can_retire(self):
+        # tmux owns worker children, so Overmind need not be their ancestor.
+        # Bind its configuration to the primary workspace and control socket.
+        candidates = []
+        for arguments, environment in self.primary_supervisors():
+            allowed = set()
+            restart = environment.get('OVERMIND_AUTO_RESTART', '')
+            for index, argument in enumerate(arguments[:-1]):
+                if argument in ('--can-die', '-c'):
+                    allowed.update(arguments[index + 1].split(','))
+                if argument in ('--auto-restart', '-r'):
+                    restart = arguments[index + 1]
+            candidates.append(not restart and ('--any-can-die' in arguments or
+                                                {'worker_poll', 'worker_agent'} <= allowed))
         return candidates == [True]
+
+    def primary_supervisor_environment(self):
+        """The environment of the running primary supervisor, or None.
+
+        The primary web application boots under Overmind with that environment,
+        so it is the only observation of the signing key the primary resolves.
+        """
+        for _arguments, environment in self.primary_supervisors():
+            return environment
+        return None
 
     def primary_socket_absent(self):
         path = Path(self.environment.get('PAID_DEV_UPDATE_OVERMIND_SOCKET',
@@ -465,6 +498,92 @@ end
         if capacity['available'] < capacity['required']:
             raise HandoffError('replacement database connection headroom is insufficient')
 
+    def align_signing_environment(self, environment, primary_environment):
+        """Mirror the primary application's signing variables into the worker environment.
+
+        The primary web application boots under Overmind, so its supervisor's
+        environment decides which key the primary resolves. A worker that
+        resolves another source signs credentials the primary cannot verify.
+        """
+        if primary_environment is None:
+            raise HandoffError('primary development signing environment is unavailable; preserve existing workers')
+        variables = primary_environment
+        secret = variables.get('SECRET_KEY_BASE')
+        if secret is not None and not secret.strip():
+            raise HandoffError('primary development signing environment is blank; preserve existing workers')
+        for name in SIGNING_VARIABLES:
+            value = variables.get(name)
+            if value is None:
+                environment.pop(name, None)
+            else:
+                environment[name] = value
+
+    def signing_probe(self, workspace, environment):
+        """The digest of the signing key the application resolves in this workspace."""
+        try:
+            output = self.command(['bundle', 'exec', 'ruby', '-e', SIGNING_PROBE], cwd=workspace,
+                                   environment=environment, timeout=60)
+        except HandoffError as error:
+            raise HandoffError('development signing configuration is unavailable; preserve existing workers') from error
+        digest = next((line.removeprefix(SIGNING_MARKER) for line in output.splitlines()
+                       if line.startswith(SIGNING_MARKER)), None)
+        if digest is None:
+            raise HandoffError('development signing configuration is unavailable; preserve existing workers')
+        return digest
+
+    def share_fallback_file(self, source, original):
+        """Link the primary's fallback signing file into the replacement snapshot."""
+        if original.is_symlink() or original.parent.is_symlink():
+            raise HandoffError('primary development signing file is unsafe; preserve existing workers')
+        if not original.is_file() or original.stat().st_size == 0:
+            raise HandoffError('primary development signing file is unavailable or empty')
+        destination = Path(source) / 'tmp/local_secret.txt'
+        if destination.parent.is_symlink() or (destination.parent.exists() and not destination.parent.is_dir()):
+            raise HandoffError('replacement temporary directory is unsafe')
+        if destination.is_symlink() and destination.resolve() == original.resolve():
+            return
+        if destination.exists() or destination.is_symlink():
+            raise HandoffError('replacement signing file already exists; inspect the recorded generation')
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        destination.symlink_to(original)
+
+    def share_development_secret(self, source, environment):
+        """Give the replacement worker the key the primary application resolves.
+
+        A worker that signs with another key cannot hand credentials to the
+        primary web application, so the worker's environment mirrors the primary
+        supervisor's signing variables, the primary's fallback file is shared
+        through an ignored link, and both workspaces must resolve one key.
+        """
+        primary_environment = self.primary_supervisor_environment()
+        self.align_signing_environment(environment, primary_environment)
+        original = self.root / 'tmp/local_secret.txt'
+        if original.exists() or original.is_symlink():
+            self.share_fallback_file(source, original)
+        elif (Path(source) / 'tmp/local_secret.txt').is_symlink():
+            raise HandoffError('primary development signing file is unavailable; preserve existing workers')
+        expected = self.signing_probe(self.root, environment)
+        if expected == 'missing':
+            raise HandoffError('primary development signing configuration is unavailable; preserve existing workers')
+        if self.signing_probe(source, environment) != expected:
+            raise HandoffError('replacement development signing key differs from the primary; preserve existing workers')
+        return expected
+
+    def verify_signing_configuration(self, source, environment, expected):
+        """Recheck the shared file and both resolved keys immediately before launch."""
+        destination = Path(source) / 'tmp/local_secret.txt'
+        if destination.is_symlink():
+            original = self.root / 'tmp/local_secret.txt'
+            if original.is_symlink() or original.parent.is_symlink():
+                raise HandoffError('primary development signing file is unsafe; preserve existing workers')
+            if destination.resolve() != original.resolve() or not original.is_file() or original.stat().st_size == 0:
+                raise HandoffError('primary development signing file is unavailable; preserve existing workers')
+        primary_environment = dict(environment)
+        self.align_signing_environment(primary_environment, self.primary_supervisor_environment())
+        if (self.signing_probe(self.root, primary_environment) != expected or
+                self.signing_probe(source, environment) != expected):
+            raise HandoffError('development signing configuration changed before launch; preserve existing workers')
+
     def start(self, state):
         source = Path(state['source'])
         generation = Path(state['new_readiness'])
@@ -495,6 +614,10 @@ end
                            PAID_DEV_UPDATE_OVERMIND_SOCKET=str(primary_socket),
                            TEMPORAL_PROMETHEUS_BIND_ADDRESS='127.0.0.1:0', OVERMIND_AUTO_RESTART='')
         self.command(['bundle', 'check'], cwd=source, environment=environment, timeout=60)
+        digest = self.share_development_secret(source, environment)
+        if state.get('signing_digest', digest) != digest:
+            raise HandoffError('recorded development signing configuration changed; preserve existing workers')
+        state['signing_digest'] = digest
         procfile = generation / 'Procfile'
         if not procfile.exists():
             lines = []
@@ -518,6 +641,7 @@ end
                 raise HandoffError('replacement launch is uncertain; inspect its supervisor before retry')
             if any(path.exists() for path in readiness_paths(generation).values()):
                 raise HandoffError('replacement supervisor unavailable; inspect existing generation before retry')
+            self.verify_signing_configuration(source, environment, state['signing_digest'])
             state['launch_requested'] = True
             self.save(state)
             self.command(['overmind', 'start', '--daemonize', '--any-can-die', '--no-port',
