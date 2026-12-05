@@ -144,8 +144,8 @@
   invocation with automatic schema dumping disabled, preserve worker stop
   authorization, and report migration failure before attempting restart.
   Successful migration with deferred worker admission SHALL NOT be reported
-  as successful worker adoption or update completion. Orphan database pruning
-  SHALL remain in the stopped setup path.
+  as successful worker adoption or update completion. The updater SHALL NOT
+  prune orphan databases.
   *Code:* `bin/dev-update`.
   *Test:* `spec/lib/dev_update_spec.rb`.
 
@@ -193,6 +193,14 @@
   local snapshot operations SHALL NOT invoke setup or database pruning.
   *Tests:* `spec/support/dev_worker_generations_cases.py`,
   `spec/lib/dev_update_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-013** — When development updates run setup,
+  migrations, restart or recovery, the updater SHALL preserve orphaned worktree
+  databases and SHALL NOT invoke destructive database pruning. The standalone
+  pruning tool SHALL remain available for an operator dry run and separately
+  authorized cleanup.
+  *Code:* `bin/dev-update`.
+  *Test:* `spec/lib/dev_update_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-014** — Before starting either role in a
   worker snapshot, Paid SHALL link the existing nonempty primary development
