@@ -459,6 +459,14 @@ RSpec.describe RetryWithProcessGroup, :no_db do
       if [[ -f "$NATIVE_TOOL_ATTEMPTS_PATH" ]]; then
         attempt="$(( $(wc -l < "$NATIVE_TOOL_ATTEMPTS_PATH") + 1 ))"
       fi
+      if [[ -s "$NATIVE_TOOL_CHILD_PID_PATH" ]]; then
+        previous_child_pid="$(<"$NATIVE_TOOL_CHILD_PID_PATH")"
+        previous_child_state="$(ps -o stat= -p "$previous_child_pid" 2>/dev/null || true)"
+        if [[ -n "$previous_child_state" && "$previous_child_state" != *Z* ]]; then
+          echo "native-tool download descendant remained live before retry" >&2
+          exit 42
+        fi
+      fi
       printf '%s\\n' "$attempt" >> "$NATIVE_TOOL_ATTEMPTS_PATH"
       if (( attempt <= #{failures} )); then
         #{"sleep 60 & echo $! > \"$NATIVE_TOOL_CHILD_PID_PATH\"" if lingering_child}
