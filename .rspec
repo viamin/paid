@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/lib/dev_compose_spec.rb,spec/tasks/qdrant_rake_spec.rb
+--seed 5949
+--format json
+--out tmp/test_prof/test-build-isolation-5949.json
