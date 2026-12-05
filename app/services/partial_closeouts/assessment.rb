@@ -86,10 +86,11 @@ module PartialCloseouts
       return false unless valid_inventory?(inventory) && criteria.is_a?(Array)
 
       expected = inventory.to_h { |entry| [ entry["id"], entry["criterion"] ] }
+      inventory_by_criterion = inventory.to_h { |entry| [ entry["criterion"], entry["id"] ] }
       actual = criteria.filter_map do |criterion|
         next unless criterion.is_a?(Hash)
 
-        id = criterion["criterion_id"].presence || inventory.find { |entry| entry["criterion"] == criterion["criterion"] }&.fetch("id", nil)
+        id = criterion["criterion_id"].presence || inventory_by_criterion[criterion["criterion"]]
         [ id, criterion["criterion"] ] if id.present?
       end
       actual.size == expected.size && actual.uniq.size == actual.size && actual.to_h == expected
@@ -237,7 +238,13 @@ module PartialCloseouts
     end
 
     def inventory_id_for(criterion)
-      self.class.inventory_from(assessment, issue:).find { |entry| entry["criterion"] == criterion["criterion"] }&.fetch("id", nil)
+      criterion_inventory_by_name[criterion["criterion"]]
+    end
+
+    def criterion_inventory_by_name
+      @criterion_inventory_by_name ||= self.class.inventory_from(assessment, issue:).to_h do |entry|
+        [ entry["criterion"], entry["id"] ]
+      end
     end
 
     def valid_state(state)

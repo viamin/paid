@@ -178,13 +178,14 @@ module Llm
     # @spec STAGED-CLOSEOUT-ADOPTION-017 PARTIAL-CLOSEOUT-066
     def valid_required_criteria?(criteria)
       entries = Array(criteria)
+      identity_counts = entries.filter_map do |entry|
+        [ entry["criterion_id"], entry["criterion"] ] if entry.is_a?(Hash)
+      end.tally
+      criterion_counts = entries.filter_map { |entry| entry["criterion"] if entry.is_a?(Hash) }.tally
       expected_inventory.all? do |inventory_entry|
-        entries.count do |entry|
-          entry.is_a?(Hash) && entry["criterion_id"] == inventory_entry["id"] && entry["criterion"] == inventory_entry["criterion"]
-        end == 1
-      end && required_criterion_keys.all? do |key|
-        entries.count { |entry| entry.is_a?(Hash) && entry["criterion"] == key } == 1
-      end && (expected_inventory.empty? || entries.size == expected_inventory.size)
+        identity_counts[[ inventory_entry["id"], inventory_entry["criterion"] ]] == 1
+      end && required_criterion_keys.all? { |key| criterion_counts[key] == 1 } &&
+        (expected_inventory.empty? || entries.size == expected_inventory.size)
     end
 
     def expected_inventory
