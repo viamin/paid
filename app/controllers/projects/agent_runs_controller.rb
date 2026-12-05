@@ -779,6 +779,10 @@ module Projects
       end
 
       result = PartialCloseouts::RequestSourceClosureRecovery.call(agent_run: @agent_run, actor: current_user, boundary: "ui")
+      if result.not_waiting?
+        redirect_to project_agent_run_path(@project, @agent_run), alert: "This run is not waiting for source-closure recovery."
+        return
+      end
       if result.enqueue_failed?
         redirect_to project_agent_run_path(@project, @agent_run), alert: "Source-closure recovery could not be queued. Please try again."
         return

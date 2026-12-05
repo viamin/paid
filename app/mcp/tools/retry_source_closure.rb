@@ -32,6 +32,7 @@ module Tools
       raise ArgumentError, "This run is not waiting for source-closure recovery" unless run.waiting_recovery?
 
       result = PartialCloseouts::RequestSourceClosureRecovery.call(agent_run: run, actor: user, boundary: "mcp")
+      raise ArgumentError, "This run is not waiting for source-closure recovery" if result.not_waiting?
       raise ArgumentError, "Source-closure recovery could not be queued. Please try again." if result.enqueue_failed?
 
       {
