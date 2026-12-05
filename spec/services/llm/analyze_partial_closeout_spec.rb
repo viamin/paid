@@ -27,6 +27,15 @@ RSpec.describe Llm::AnalyzePartialCloseout do
   end
 
   before do
+    # Inventory orchestration is covered by the required-criteria scope; these
+    # examples exercise verdict transport and fallback behavior.
+    allow(Llm::Request).to receive(:call).and_wrap_original do |original, **arguments|
+      if arguments.fetch(:prompt).start_with?("Inventory source criteria without assessing completion")
+        Struct.new(:output).new({ "criteria" => [] }.to_json)
+      else
+        original.call(**arguments)
+      end
+    end
     agent_run.update!(runner: runner, container_id: "test-container", final_runner: runner.routing_key)
     create(:runner_credential, runner: runner, account: project.account)
     allow(AgentHarness).to receive(:provider_class).with(:codex).and_return(provider_class)
@@ -82,7 +91,8 @@ RSpec.describe Llm::AnalyzePartialCloseout do
       described_class.call(agent_run: agent_run)
 
       expect(Containers::StandaloneTextExecutor).to have_received(:new).with(
-        hash_including(account: project.account, runner: runner, timeout: described_class::TIMEOUT, deadline: be_a(Numeric))
+        hash_including(account: project.account, runner: runner,
+          timeout: be_between(0, described_class::TIMEOUT).exclusive, deadline: be_a(Numeric))
       )
       expect(standalone_executor).to have_received(:close)
     end
@@ -380,7 +390,7 @@ RSpec.describe Llm::AnalyzePartialCloseout do
         config: an_object_having_attributes(externally_sandboxed: true), executor: an_instance_of(Containers::StandaloneTextExecutor)
       )
       expect(provider).to have_received(:send_message).with(
-        prompt: a_string_including("Return only a JSON object"), timeout: described_class::TIMEOUT,
+        prompt: a_string_including("Return only a JSON object"), timeout: be_between(0, described_class::TIMEOUT).exclusive,
         mode: :text, text_transport: :cli, tools: :none, dangerous_mode: false, mcp_servers: [],
         provider_runtime: an_object_having_attributes(model: "runner-mid")
       )

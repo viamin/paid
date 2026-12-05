@@ -30,8 +30,16 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
   def persisted_assessment(keys)
     run = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
-    run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, response(keys)) })
+    payload = response(keys).merge("criterion_inventory" => inventory_for(keys))
+    run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, payload) })
     run
+  end
+
+  def inventory_for(keys, source_issue: issue)
+    keys.map do |key|
+      { "id" => PartialCloseouts::Assessment.inventory_id(issue: source_issue,
+        intent_revision: PartialCloseouts::Assessment.intent_revision_for(source_issue), criterion: key), "criterion" => key }
+    end
   end
 
   it "accepts the exact required identity without deciding satisfaction" do
@@ -87,7 +95,7 @@ RSpec.describe Llm::AnalyzePartialCloseout do
   end
 
   # @spec PARTIAL-CLOSEOUT-066
-  it "establishes the current inventory from a fresh assessment instead of a legacy assessment" do
+  it "retains independently established inventory instead of legacy criterion subsets" do
     native = [ criterion ] + 5.times.map { |index| "Native codec contract #{index + 1}" }
     release = "Publish a containing release"
     create(:agent_run, :completed, project:, issue:, goal: "analyze_issue",
@@ -100,7 +108,7 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     presented_ids = PartialCloseouts::Assessment.call(issue).criteria.filter_map { |entry| entry["criterion_id"] }
     expect(presented_ids).to be_empty
 
-    refreshed = response(native + [ release ])
+    refreshed = response(native + [ release ]).merge("criterion_inventory" => inventory_for(native + [ release ]))
     expect(service.send(:valid_assessment?, refreshed)).to be(true)
 
     agent_run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(agent_run, refreshed) })
@@ -135,7 +143,8 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     other_issue = create(:issue, project: other_project)
     other_run = create(:agent_run, :completed, project: other_project, issue: other_issue, goal: "analyze_issue")
     other_run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(other_run,
-      response([ "Publish a containing release" ])) })
+      response([ "Publish a containing release" ]).merge("criterion_inventory" =>
+        inventory_for([ "Publish a containing release" ], source_issue: other_issue))) })
 
     expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to be_empty
     expect(service.send(:valid_assessment?, response([ "Current source criterion" ]))).to be(true)
@@ -186,6 +195,44 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
         expect(result.fetch("criterion_inventory").pluck("criterion")).to eq(source_criteria)
       end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "shares the existing assessment timeout between inventory and verdict requests" do
+        service.call
+
+        expect(Llm::Request).to have_received(:call).with(hash_including(
+          prompt: a_string_starting_with("Inventory source criteria"), timeout: described_class::TIMEOUT
+        )).once
+        expect(Llm::Request).to have_received(:call).with(hash_including(
+          prompt: a_string_starting_with("Compare approved issue intent"),
+          timeout: be_between(0, described_class::TIMEOUT).exclusive
+        )).once
+      end
+    end
+
+    context "when source inventory cannot be established" do
+      let(:source_criteria) { [] }
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "keeps even an optimistic verdict ineligible for closure" do
+        snapshot = PartialCloseouts::Assessment.snapshot(agent_run, service.call)
+
+        expect(PartialCloseouts::Assessment.inventory_complete?(snapshot)).to be(false)
+      end
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "rejects duplicate identities in a separately extracted inventory" do
+      result = Struct.new(:output).new({ "criteria" => [ "Release", "Release" ] }.to_json)
+
+      expect(service.send(:inventory_response_valid?, result)).to be(false)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "rejects completion verdicts presented as source inventory" do
+      result = Struct.new(:output).new({ "criteria" => [ { "criterion" => "Release", "state" => "satisfied" } ] }.to_json)
+
+      expect(service.send(:inventory_response_valid?, result)).to be(false)
     end
 
     # @spec PARTIAL-CLOSEOUT-066
