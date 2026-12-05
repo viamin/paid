@@ -101,7 +101,7 @@ module PartialCloseouts
         assessment = run.reconciliation.to_h["assessment"].to_h.deep_stringify_keys
         next unless assessment["intent_revision"] == intent_revision
 
-        inventory = inventory_from(assessment, issue:, intent_revision:)
+        inventory = assessment["criterion_inventory"]
         return inventory if valid_inventory?(inventory)
       end
       []
