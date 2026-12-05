@@ -121,21 +121,26 @@ class SourceSnapshot:
         destination = Path(destination)
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.git('worktree', 'add', '-b', 'paid/local-snapshot/' + uuid.uuid4().hex, str(destination), revision)
-        if self.inputs()[0] != before or self.deployment_identity() != primary_identity:
-            raise HandoffError('primary source changed during snapshot capture')
-        if self.git('rev-parse', 'HEAD', cwd=destination).decode().strip() != revision or self.git('status', '--porcelain', '--untracked-files=normal', cwd=destination):
-            raise HandoffError('pinned snapshot source changed during checkout')
-        return {'revision': revision, 'capture_mode': 'commit',
-                'primary_revision': primary_revision, 'primary_signature': before,
-                'primary_deployment_revision': None, 'observed_primary_deployment_revision': primary_identity,
-                'files': [], 'excluded_primary_changes': list(files)}
+        try:
+            if self.inputs()[0] != before or self.deployment_identity() != primary_identity:
+                raise HandoffError('primary source changed during snapshot capture')
+            if self.git('rev-parse', 'HEAD', cwd=destination).decode().strip() != revision or self.git('status', '--porcelain', '--untracked-files=normal', cwd=destination):
+                raise HandoffError('pinned snapshot source changed during checkout')
+            return {'revision': revision, 'capture_mode': 'commit',
+                    'primary_revision': primary_revision, 'primary_signature': before,
+                    'primary_deployment_revision': None, 'observed_primary_deployment_revision': primary_identity,
+                    'files': [], 'excluded_primary_changes': list(files)}
+        except Exception:
+            self.discard(destination, force=True)
+            raise
 
-    def discard(self, destination):
+    def discard(self, destination, force=False):
         destination = Path(destination)
         branch = self.git('branch', '--show-current', cwd=destination).decode().strip()
         if not branch.startswith('paid/local-snapshot/'):
             raise HandoffError('refusing to discard a non-snapshot worktree')
-        self.git('worktree', 'remove', str(destination))
+        remove_arguments = ('worktree', 'remove', '--force', str(destination)) if force else ('worktree', 'remove', str(destination))
+        self.git(*remove_arguments)
         self.git('branch', '-D', branch)
 
     def deployment_identity(self):

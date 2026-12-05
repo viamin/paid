@@ -83,6 +83,7 @@ class SnapshotCases(unittest.TestCase):
         hook.chmod(0o755)
         with self.assertRaisesRegex(HandoffError, 'changed'):
             SourceSnapshot(self.root).capture_commit(self.destination, revision)
+        self.assert_pinned_snapshot_was_discarded()
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_pinned_capture_rejects_a_hook_mutated_source_tree(self):
@@ -92,6 +93,12 @@ class SnapshotCases(unittest.TestCase):
         hook.chmod(0o755)
         with self.assertRaisesRegex(HandoffError, 'changed'):
             SourceSnapshot(self.root).capture_commit(self.destination, revision)
+        self.assert_pinned_snapshot_was_discarded()
+
+    def assert_pinned_snapshot_was_discarded(self):
+        self.assertFalse(self.destination.exists())
+        self.assertNotIn(str(self.destination), self.git('worktree', 'list', '--porcelain'))
+        self.assertEqual(self.git('branch', '--list', 'paid/local-snapshot/*'), '')
 
     def test_deletions_are_captured(self):
         (self.root / 'app/code.rb').unlink()
