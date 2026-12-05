@@ -38,7 +38,7 @@ class ClaudeCredentialKeepWarmJob < ApplicationJob
 
   private
 
-  # @spec SUBSCRIPTION-RUNNER-AUTH-017
+  # @spec SUBSCRIPTION-RUNNER-AUTH-018
   def refresh_managed_credentials
     account_ids = TenantContext.with_system_access do
       RunnerCredential.for_runner("claude").where(auth_kind: "oauth_token", revoked_at: nil, long_lived: false)

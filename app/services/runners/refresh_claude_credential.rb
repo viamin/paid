@@ -6,7 +6,7 @@ require "timeout"
 
 module Runners
   # Isolates the harness's process-global Claude store from Rails requests.
-  # @spec SUBSCRIPTION-RUNNER-AUTH-017
+  # @spec SUBSCRIPTION-RUNNER-AUTH-018
   class RefreshClaudeCredential
     TIMEOUT_SECONDS = 45
     MAX_NATIVE_BYTES = 1024 * 1024

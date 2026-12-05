@@ -149,6 +149,13 @@ module Prompts
       trusted_review_threads.filter_map { |thread| thread[:id] }
     end
 
+    # @spec FOCUSED-RUN-014
+    def unresolved_review_thread_versions
+      ids = unresolved_review_thread_ids
+      ReviewThreads::FollowupAssessment.versions_for(
+        unresolved_threads.select { |thread| ids.include?(thread[:id]) }, project: project)
+    end
+
     # @spec PROMPT-ASSEMBLY-018, PROMPT-ASSEMBLY-026
     def review_feedback_context_blocked?
       return false unless focus == "review_feedback"

@@ -120,7 +120,7 @@ RSpec.describe Containers::Provision do
   # Prepends a shim for command that fails whenever it sees argument, so
   # failure injection works even when the suite runs as root (where
   # permission-based read-only injections would not fail).
-  def with_failing_command_shim(command, argument)
+  def with_failing_command_shim(command, argument, login_shell_dir: nil)
     Dir.mktmpdir("paid-command-shim") do |shim_dir|
       real_command, = Open3.capture2("sh", "-c", "command -v #{command}")
       shim = File.join(shim_dir, command)
@@ -135,8 +135,35 @@ RSpec.describe Containers::Provision do
         exec #{real_command.strip} "$@"
       SH
       File.chmod(0o755, shim)
-      shim_path = "#{shim_dir}:#{ENV.fetch('PATH')}"
+      shim_path = [ login_shell_dir, shim_dir, ENV.fetch("PATH") ].compact.join(":")
       yield({ "PATH" => shim_path })
+    end
+  end
+
+  # Replaces PATH at login-shell startup, as Debian's login profile can. The
+  # local adapter must export its explicitly supplied PATH in the command
+  # script, after this replacement, for command-shim fault injection to work.
+  def with_login_shell_path_replacement
+    Dir.mktmpdir("paid-login-shell") do |shell_dir|
+      observed_uid_path = File.join(shell_dir, "uid")
+      File.write(File.join(shell_dir, "sh"), <<~SH)
+        #!/bin/sh
+        if [ "$1" = "-lc" ]; then
+          printf '%s' "$(id -u)" > #{Shellwords.escape(observed_uid_path)}
+          PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          export PATH
+        fi
+        exec /bin/sh "$@"
+      SH
+      File.chmod(0o755, File.join(shell_dir, "sh"))
+      yield(shell_dir, observed_uid_path)
+    end
+  end
+
+  def with_login_shell_command_shim(command, argument)
+    with_login_shell_path_replacement do |login_shell_dir, observed_uid_path|
+      with_failing_command_shim(command, argument, login_shell_dir:) { |env| yield(env) }
+      expect(File.read(observed_uid_path).to_i).to be > 0
     end
   end
 
@@ -2296,7 +2323,7 @@ RSpec.describe Containers::Provision do
         )
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      # @spec SUBSCRIPTION-RUNNER-AUTH-018
       it "does not renew an unused expired Claude grant for a Codex run", :unselected_auth_regression do
         selected = create(:runner, user: project.created_by, runner_key: "codex")
         agent_run.update!(runner: selected)
@@ -2307,7 +2334,7 @@ RSpec.describe Containers::Provision do
         expect(Runners::RefreshClaudeCredential).not_to have_received(:call)
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      # @spec SUBSCRIPTION-RUNNER-AUTH-018
       it "does not renew an unused expired Claude grant for an API-key run", :unselected_auth_regression do
         key = create(:provider_api_key, user: project.created_by, api_service_type: "anthropic")
         selected = create(:runner, :api_key, user: project.created_by, runner_key: "claude", provider_api_key: key)
@@ -2319,7 +2346,7 @@ RSpec.describe Containers::Provision do
         expect(Runners::RefreshClaudeCredential).not_to have_received(:call)
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      # @spec SUBSCRIPTION-RUNNER-AUTH-018
       it "does not wait on an unused Claude execution lease for a Codex run", :unselected_auth_regression do
         selected = create(:runner, user: project.created_by, runner_key: "codex")
         agent_run.update!(runner: selected)
@@ -2333,7 +2360,7 @@ RSpec.describe Containers::Provision do
         end
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      # @spec SUBSCRIPTION-RUNNER-AUTH-018
       it "renews only when a later fallback actually executes Claude" do
         selected = create(:runner, user: project.created_by, runner_key: "codex")
         agent_run.update!(runner: selected)
@@ -2350,7 +2377,7 @@ RSpec.describe Containers::Provision do
         expect(RunnerAuthMaterialization.where(agent_run:, runner_key: "claude", runner_credential: managed_credential)).to exist
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      # @spec SUBSCRIPTION-RUNNER-AUTH-018
       it "does not replace a recorded host source with an unrelated managed record" do
         service.instance_variable_set(:@container, mock_container)
         RunnerAuthMaterialization.create!(account: project.account, project:, agent_run:,
@@ -2362,7 +2389,7 @@ RSpec.describe Containers::Provision do
         expect(managed_credential.reload.token).to eq(original)
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      # @spec SUBSCRIPTION-RUNNER-AUTH-018
       it "defers native Claude seeding when a warm container has no claimed run" do
         entry = create(:container_pool_entry, :warming, project:)
         warm = described_class.new(project:, pool_entry: entry,
@@ -2371,7 +2398,7 @@ RSpec.describe Containers::Provision do
         expect(warm.provision).to be_success
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      # @spec SUBSCRIPTION-RUNNER-AUTH-018
       it "refreshes an expired managed Claude grant before native materialization" do
         expired = JSON.parse(managed_credential.token)
         expired.fetch("claudeAiOauth")["expiresAt"] = 1.minute.ago.iso8601
@@ -2395,7 +2422,7 @@ RSpec.describe Containers::Provision do
           .to exist
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      # @spec SUBSCRIPTION-RUNNER-AUTH-018
       it "fails closed without substituting host credentials when managed renewal fails" do
         managed_credential.update!(expires_at: 1.minute.ago)
         allow(Runners::RefreshClaudeCredential).to receive(:call).and_raise(Runners::RefreshClaudeCredential::Error, "exchange_failed")
@@ -2404,7 +2431,7 @@ RSpec.describe Containers::Provision do
           .to raise_error(Containers::Provision::ProvisionError, "Managed Claude renewal is temporarily unavailable")
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      # @spec SUBSCRIPTION-RUNNER-AUTH-018
       it "harvests a native CLI rotation before releasing its execution lease" do
         service.provision
         rotated = JSON.parse(managed_credential.token)
@@ -2420,7 +2447,7 @@ RSpec.describe Containers::Provision do
         expect(ClaudeCredentials::Secret.parse(managed_credential.reload.token).refresh_token).to eq("runtime-refresh")
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      # @spec SUBSCRIPTION-RUNNER-AUTH-018
       it "does not execute Claude when the native credential lease is busy" do
         service.provision
         allow(service).to receive(:subscription_auth_lock_timeout).and_return(0)
@@ -4832,17 +4859,18 @@ RSpec.describe Containers::Provision do
       with_preparation_repository do |repository, remote|
         initialize_preparation_repository(repository, remote)
         paths, originals = create_preexisting_preparation_targets(repository)
-        git_dir = git!(repository, "rev-parse", "--absolute-git-dir").strip
-        exclude_path = File.join(git_dir, "info", "exclude")
+        exclude_path = File.join(git!(repository, "rev-parse", "--absolute-git-dir").strip, "info", "exclude")
         env_recorder = []
         preparation_service = local_preparation_service(repository, env_recorder: env_recorder)
 
         exclude_before = File.read(exclude_path)
 
-        with_failing_command_shim("git", "--assume-unchanged") do |shim_env|
+        with_login_shell_command_shim("git", "--assume-unchanged") do |shim_env|
           expect {
             preparation_service.send(:materialize_preparation_file, preparation_write(paths[:tracked]), env: shim_env)
-          }.to raise_error(described_class::ExecutionError, /injected git --assume-unchanged failure/)
+          }.to raise_error(described_class::ExecutionError, /injected git --assume-unchanged failure/) { |error|
+            expect(error.exit_code).to eq(1)
+          }
         end
 
         expect(File.binread(paths[:tracked])).to eq(originals[:tracked])
@@ -4858,17 +4886,18 @@ RSpec.describe Containers::Provision do
       with_preparation_repository do |repository, remote|
         initialize_preparation_repository(repository, remote)
         paths, originals = create_preexisting_preparation_targets(repository)
-        git_dir = git!(repository, "rev-parse", "--absolute-git-dir").strip
-        exclude_path = File.join(git_dir, "info", "exclude")
+        exclude_path = File.join(git!(repository, "rev-parse", "--absolute-git-dir").strip, "info", "exclude")
         env_recorder = []
         preparation_service = local_preparation_service(repository, env_recorder: env_recorder)
 
         exclude_before = File.read(exclude_path)
 
-        with_failing_command_shim("base64", "-d") do |shim_env|
+        with_login_shell_command_shim("base64", "-d") do |shim_env|
           expect {
             preparation_service.send(:materialize_preparation_file, preparation_write(paths[:tracked]), env: shim_env)
-          }.to raise_error(described_class::ExecutionError, /injected base64 -d failure/)
+          }.to raise_error(described_class::ExecutionError, /injected base64 -d failure/) { |error|
+            expect(error.exit_code).to eq(1)
+          }
         end
 
         expect(File.binread(paths[:tracked])).to eq(originals[:tracked])
@@ -6586,7 +6615,7 @@ RSpec.describe Containers::Provision do
         allow(ENV).to receive(:[]).with("PAID_PROXY_EXTERNAL_URL").and_return("http://paid.example:3000")
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      # @spec SUBSCRIPTION-RUNNER-AUTH-018
       it "keeps expired refreshable managed Claude eligible despite a host-forwarded copy" do
         credential = project.account.runner_credentials.for_runner("claude").first!
         credential.update!(expires_at: 1.minute.ago)

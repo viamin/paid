@@ -11,7 +11,7 @@ module Runners
   # subscription credentials. Claude exchanges use an isolated process and a
   # generation-checked write; Codex command execution remains concurrent while
   # existing provider adapters retain their contracts.
-  # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006 SUBSCRIPTION-RUNNER-AUTH-017 LLM-ROUTING-005
+  # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006 SUBSCRIPTION-RUNNER-AUTH-018 LLM-ROUTING-005
   class ManagedCredentialLifecycle
     ROTATING_RUNNER_KEYS = %w[codex opencode omp claude].freeze
     REFRESH_WINDOW_SECONDS = 600

@@ -3,7 +3,7 @@
 require "rails_helper"
 require "timeout"
 
-RSpec.describe Runners::ManagedCredentialLifecycle, :no_db do # @spec SUBSCRIPTION-RUNNER-AUTH-017
+RSpec.describe Runners::ManagedCredentialLifecycle, :no_db do # @spec SUBSCRIPTION-RUNNER-AUTH-018
   let(:lifecycle) { described_class }
   let(:first_worker) { Class.new(lifecycle) }
   let(:second_worker) { Class.new(lifecycle) }

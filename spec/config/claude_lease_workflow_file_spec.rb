@@ -15,7 +15,7 @@ RSpec.describe ClaudeLeaseWorkflowFile, :no_db do
     ".github/workflows/test_prof.yml" => %w[profile]
   }.each do |path, jobs|
     jobs.each do |job_name|
-      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      # @spec SUBSCRIPTION-RUNNER-AUTH-018
       it "provides real Redis for #{path} #{job_name} lease integration tests" do
         job = Psych.safe_load_file(root.join(path), aliases: true).fetch("jobs").fetch(job_name)
         redis = job.fetch("services").fetch("redis", {})

@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-AUTH-017
+RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-AUTH-018
   let(:refresh_service) { described_class }
   let(:service) { refresh_service.new(credential) }
   let(:account) { create(:account) }

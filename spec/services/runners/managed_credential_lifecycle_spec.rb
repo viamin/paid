@@ -156,7 +156,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
     end
   end
 
-  describe "managed Claude rotation" do # @spec SUBSCRIPTION-RUNNER-AUTH-017
+  describe "managed Claude rotation" do # @spec SUBSCRIPTION-RUNNER-AUTH-018
     let(:native) do
       JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",
         "expiresAt" => 1.minute.ago.iso8601 })

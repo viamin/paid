@@ -1755,7 +1755,7 @@ jobs:
             local attempt
             for attempt in 1 2 3; do
               if pipx run --spec 'schemathesis==4.6.0' \
-                --pip-args '--constraint .github/schemathesis-constraints.txt' \
+                --pip-args '--constraint .github/schemathesis-constraints.txt --retries 5 --timeout 60' \
                 schemathesis run \
                 --phases examples,fuzzing \
                 --mode positive \

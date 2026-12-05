@@ -243,7 +243,24 @@
   *Tests:* `spec/services/containers/provision_spec.rb`.
   *Code:* `Containers::Provision`.
 
-- [ ] **SUBSCRIPTION-RUNNER-AUTH-017** — When a managed native Claude access
+- [x] **SUBSCRIPTION-RUNNER-AUTH-017** — Provider credential-management views
+  SHALL separately list policy-scoped canonical runner OAuth connections for
+  the selected runner or LLM-provider category. Each connection SHALL identify
+  its runner/provider, secret-free state, and expiry, and offer reconnect plus
+  available management navigation. The integration/API-key empty state SHALL
+  explain that it does not mean a runner OAuth connection is absent. Revoked,
+  expired, and another account's credentials SHALL remain accurately scoped;
+  no token, refresh material, or native JSON SHALL be rendered or duplicated.
+  A completed runner login SHALL redirect to this truthful default,
+  while a validated return path remains unchanged.
+  *Tests:* `spec/requests/claude_login_sessions_spec.rb`,
+  `spec/requests/codex_login_sessions_spec.rb`,
+  `spec/requests/integration_credentials_spec.rb`,
+  `spec/system/runner_oauth_connections_spec.rb`.
+  *Code:* `ClaudeLoginSessionsController`, `CodexLoginSessionsController`,
+  `IntegrationCredentialsController`, `integration_credentials/index`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-018** — When a managed native Claude access
   token approaches or passes expiry and has a supported refresh grant, Paid
   SHALL attempt bounded renewal through agent-harness, without provider I/O
   under a database lock or changes to the parent process environment. Failed,

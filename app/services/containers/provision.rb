@@ -2267,7 +2267,7 @@ module Containers
       raise primary_error, cause: primary_error.cause
     end
 
-    def with_shared_claude_managed_auth_lease(credential, lockfile:, skipped_event:) # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    def with_shared_claude_managed_auth_lease(credential, lockfile:, skipped_event:) # @spec SUBSCRIPTION-RUNNER-AUTH-018
       started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: "claude", credential:,
         timeout: subscription_auth_lock_timeout) do |lease|

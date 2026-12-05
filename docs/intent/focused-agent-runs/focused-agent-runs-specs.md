@@ -204,3 +204,28 @@
   *Code:* `ScanPaidPrsActivity#check_review_bot_status`,
   `Automation::Signals::PullRequestCollector#review_inline_comment_state`.
   *Test:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **FOCUSED-RUN-013** — When review evidence fits the aggregate budget,
+  Paid SHALL retain complete patches, including fixes beyond a per-file prefix.
+  Otherwise Paid SHALL preserve every file's metadata and marked excerpts,
+  allocating spare patch bytes first to paths named by captured findings.
+  No evidence or prompt ceiling SHALL be increased or bypassed.
+  *Code:* `AssessFollowupReviewThreadsActivity`.
+  *Test:* `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`.
+
+- [x] **FOCUSED-RUN-014** — A no-change PR follow-up SHALL persist pending
+  reconciliation before terminal completion and record its assessment outcome,
+  bounded reason, observed head and captured thread versions. Identical
+  thread-only feedback at that head SHALL NOT admit another automatic coding
+  run while reconciliation remains pending, inconclusive or unavailable, or
+  an authorized resolution has not completed. Changed heads, changed feedback
+  and independent work, including a top-level review body without associated
+  inline comments, SHALL retain normal admission. Explicit normal retries
+  SHALL remain available without changing round, spend or allowance history.
+  No assessment failure SHALL resolve a thread or waive a review gate.
+  *Code:* `ReviewThreads::FollowupAssessment`, `PreparePrPromptActivity`,
+  `MarkAgentRunCompleteActivity`, `AssessFollowupReviewThreadsActivity`,
+  `ScanPaidPrsActivity`.
+  *Tests:* `spec/services/review_threads/followup_assessment_spec.rb`,
+  `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
