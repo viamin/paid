@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/services/automation/strategies/auto_pick/default_candidate_source_spec.rb,spec/services/issues/dependency_cycles_spec.rb,spec/services/issues/parse_dependencies_extract_spec.rb,spec/services/issues/parse_dependencies_spec.rb,spec/services/llm/analyze_partial_closeout_spec.rb,spec/services/llm/request_spec.rb,spec/services/llm/request_trace_lifetime_spec.rb
+--seed 20801
+--format json
+--out tmp/test_prof/dependency-trace-integration-6065.json
