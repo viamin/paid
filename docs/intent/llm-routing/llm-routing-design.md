@@ -112,6 +112,9 @@ the attempt that produced it; configured-primary values are retained separately
 as configuration context and never presented as observed failure provenance.
 The trace is allowlisted and bounded before persistence, so it contains no
 prompt, output, credentials, secret-bearing URL, HTTP body, or error message.
+Frozen responses and failures retain their traces across garbage collection
+while reachable. Separate subjects retain separate traces even when value-equal;
+unreachable subjects and their traces remain collectible.
 
 Isolated text commands use a process-group deadline before the container
 watchdog, with a short cleanup margin. Their immutable orphan-sweep label uses

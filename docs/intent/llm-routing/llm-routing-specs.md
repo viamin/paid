@@ -86,6 +86,9 @@
   producing attempt; permanent authentication/configuration failures retain
   their existing precedence over transient failures. No entry may contain a
   prompt, response, credential, URL, HTTP body, or unbounded error text.
+  Traces attached to frozen responses or failures SHALL survive garbage
+  collection while their subjects remain reachable, remain distinct for equal
+  but separate subjects, and become collectible with unreachable subjects.
   *Tests:* `spec/services/llm/request_spec.rb`,
   `spec/services/llm/analyze_partial_closeout_spec.rb`.
 
