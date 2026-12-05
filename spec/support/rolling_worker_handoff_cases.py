@@ -43,6 +43,19 @@ def fixture_pool(directory, role):
     return {'protocol': 2, 'directory': str(directory), 'identities': {role: identities}}
 
 
+class RecordingHandoff(Handoff):
+    """Records replacement admission releases so their ordering can be asserted."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.releases = 0
+
+    def new_requests(self, state, release=False, fence=False):
+        if release:
+            self.releases += 1
+        super().new_requests(state, release=release, fence=fence)
+
+
 class HandoffCases(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -77,8 +90,8 @@ class HandoffCases(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def make(self):
-        return Handoff(self.root / 'state', self.old, self.new, compatible_workflows=True,
+    def make(self, factory=Handoff):
+        return factory(self.root / 'state', self.old, self.new, compatible_workflows=True,
                        inspect_process=lambda pid: self.identities.get(pid),
                        check_source=lambda snapshot, **_options: None, check_services=lambda old, new: None,
                        check_cohort=lambda snapshots: None, stop_process=self.stop)
@@ -92,6 +105,18 @@ class HandoffCases(unittest.TestCase):
         fcntl.flock(lock, fcntl.LOCK_SH)
         return lock
 
+    def gate_held(self, readiness):
+        """True once the controller holds a victim's admission gate."""
+        descriptor = os.open(str(readiness) + '.admission.lock', os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+            return False
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(descriptor)
+
     def mutate(self, path, function):
         value = json.loads(path.read_text())
         function(value['admission'])
@@ -102,6 +127,8 @@ class HandoffCases(unittest.TestCase):
             self.assertEqual(self.handoff.run(0.02), 'draining')
             self.assertEqual(self.signals, [])
             self.assertTrue(Path(str(self.old['agent']) + '.admission.request').exists())
+            # Releasing the standby request is what reopens replacement admission.
+            self.assertFalse(Path(str(self.new['agent']) + '.admission.request').exists())
         self.assertEqual(self.make().run(2), 'complete')
         self.assertEqual(set(self.signals), {100, 101})
         self.assertEqual(self.make().run(2), 'complete')
@@ -176,6 +203,40 @@ class HandoffCases(unittest.TestCase):
             with self.assertRaises(HandoffError):
                 self.handoff.run(2)
         self.assertEqual(self.signals, [])
+
+    def test_recovery_checks_all_gates_before_reopening_replacement(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+            gate = Path(str(self.old['poll']) + '.admission.lock')
+            gate.rename(str(gate) + '.held')
+            gate.touch(mode=0o600)
+            resumed = self.make(RecordingHandoff)
+            with self.assertRaisesRegex(HandoffError, 'worker admission lock was replaced'):
+                resumed.run(.02)
+            # Replacement admission is released only after every gate validates.
+            self.assertEqual(resumed.releases, 0)
+            generation = json.loads(resumed.journal.read_text())['generation']
+            for paths in (self.old, self.new):
+                for path in paths.values():
+                    fence = json.loads(Path(str(path) + '.admission.request').read_text())
+                    self.assertEqual(fence, {'generation': generation, 'kind': 'rolling'})
+            self.assertEqual(self.signals, [])
+
+    def test_retirement_revalidates_gate_identity_after_drain(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+        readiness = self.old['agent']
+        gate = Path(str(readiness) + '.admission.lock')
+        resumed = self.make()
+        def replace_after_drain(_snapshot, **_options):
+            if self.gate_held(readiness):
+                gate.rename(str(gate) + '.replaced')
+                gate.touch(mode=0o600)
+        resumed.check_source = replace_after_drain
+        with self.assertRaisesRegex(HandoffError, 'identity changed'):
+            resumed.run(2)
+        self.assertEqual(self.signals, [])
+        self.assertNotIn('stop_requested', json.loads(resumed.journal.read_text()))
 
     def test_resume_revalidates_complete_process_cohort(self):
         with self.active(self.old):
