@@ -44,6 +44,10 @@ RSpec.describe Tools::ResolveVerifiedLayeredVerificationFinding do
     allow(client).to receive(:file_content).with(project.full_name, path: "docs/intent/payments-specs.md", ref: "b" * 40).and_return(source)
     audit = create(:agent_run, project:, goal: "layered_verification_audit")
     finding = create(:layered_verification_finding, project:, obligation:, agent_run: audit)
+    discrepancy = create(:layered_verification_check_result, obligation:, agent_run: audit,
+      execution_state: "failed_assertion", obligation_coverage: "contradicted", cause_signature: finding.cause_signature)
+    finding.add_observation!(obligation:, agent_run: audit, check_result_ids: [ discrepancy.id ],
+      evidence: { observed_behavior: { "check_results" => [ discrepancy.id ] } })
     result = create(:layered_verification_check_result, obligation:, agent_run: audit, execution_state: "completed",
       obligation_coverage: "supported", input_revision: { "code" => "b" * 40, "external_revision" => obligation.external_revision })
     [ finding, result ]

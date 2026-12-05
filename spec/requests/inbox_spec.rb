@@ -3019,6 +3019,7 @@ RSpec.describe "Inbox" do
     finding = create_layered_verification_finding
     source = "PAYMENTS-017 requires one captured charge."
     finding.obligation.update!(external_revision: Digest::SHA256.hexdigest(source))
+    record_finding_observation(finding)
     result = create(:layered_verification_check_result, obligation: finding.obligation, agent_run: finding.agent_run,
       execution_state: "completed", obligation_coverage: "supported",
       input_revision: { "code" => "b" * 40, "external_revision" => finding.obligation.external_revision })
@@ -3054,6 +3055,13 @@ RSpec.describe "Inbox" do
       decision: { "question" => "How should this discrepancy be handled?",
                   "options" => %w[request_repair approve_clarification defer],
                   "consequences" => [ "Repair requires separate authorization." ] })
+  end
+
+  def record_finding_observation(finding)
+    result = create(:layered_verification_check_result, obligation: finding.obligation, agent_run: finding.agent_run,
+      execution_state: "failed_assertion", obligation_coverage: "contradicted", cause_signature: finding.cause_signature)
+    finding.add_observation!(obligation: finding.obligation, agent_run: finding.agent_run,
+      check_result_ids: [ result.id ], evidence: { observed_behavior: { "check_results" => [ result.id ] } })
   end
 
   def create_finding_with_observation

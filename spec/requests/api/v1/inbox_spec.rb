@@ -41,6 +41,8 @@ RSpec.describe "Mobile inbox API" do
       observed_behavior: { "check_results" => [ result.id ], "behavior" => "two settlements were observed" },
       check_limitations: [ "No production traffic." ],
       decision: { "question" => "How should this discrepancy be handled?", "options" => [ "defer" ] })
+    finding.add_observation!(obligation:, agent_run: audit, check_result_ids: [ result.id ],
+      evidence: { observed_behavior: finding.observed_behavior })
     { audit:, result:, finding: }
   end
 

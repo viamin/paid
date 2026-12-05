@@ -19,6 +19,18 @@ RSpec.describe Inbox::ResolveVerifiedLayeredVerificationFinding do
     )
   end
 
+  # @spec LAYERED-VERIFY-033
+  it "rejects acceptance evidence created before the first finding observation" do
+    finding, stale_result, user = finding_with_current_evidence(result_before_observation: true)
+
+    expect {
+      resolve_verified_repair(finding:, user:, result_id: stale_result.id, reason: "Using evidence from before the discrepancy.")
+    }.to raise_error(described_class::InvalidEvidenceError, /newer than the latest finding observation/)
+
+    expect(finding.reload.status).to eq("open")
+    expect(finding.decision).not_to have_key("verified_repair_resolutions")
+  end
+
   # @spec LAYERED-VERIFY-033 LAYERED-VERIFY-017 OPERATOR-INBOX-028
   it "appends a recurrence resolution while retaining the earlier repair receipt" do
     finding, first_result, user = finding_with_current_evidence
@@ -49,7 +61,7 @@ RSpec.describe Inbox::ResolveVerifiedLayeredVerificationFinding do
 
     expect {
       resolve_verified_repair(finding:, user:, result_id: first_result.id, reason: "Reusing the first acceptance result.")
-    }.to raise_error(described_class::InvalidEvidenceError, /newer than the latest recurrence/)
+    }.to raise_error(described_class::InvalidEvidenceError, /newer than the latest finding observation/)
 
     expect(finding.reload.status).to eq("open")
     expect(finding.decision.fetch("verified_repair_resolutions").size).to eq(1)
@@ -66,7 +78,7 @@ RSpec.describe Inbox::ResolveVerifiedLayeredVerificationFinding do
 
     expect {
       resolve_verified_repair(finding:, user:, result_id: stale_result.id, reason: "Using an old unused result.")
-    }.to raise_error(described_class::InvalidEvidenceError, /newer than the latest recurrence/)
+    }.to raise_error(described_class::InvalidEvidenceError, /newer than the latest finding observation/)
 
     expect(finding.reload.status).to eq("open")
   end
@@ -111,7 +123,8 @@ RSpec.describe Inbox::ResolveVerifiedLayeredVerificationFinding do
 
   private
 
-  def finding_with_current_evidence(execution_state: "completed", obligation_coverage: "supported")
+  def finding_with_current_evidence(execution_state: "completed", obligation_coverage: "supported",
+    result_before_observation: false)
     account = create(:account)
     user = create(:user, :owner, account:)
     project = create(:project, account:, created_by: user)
@@ -124,15 +137,19 @@ RSpec.describe Inbox::ResolveVerifiedLayeredVerificationFinding do
       .and_return(OpenStruct.new(object: OpenStruct.new(sha: "b" * 40)))
     allow(github_client).to receive(:file_content).with(project.full_name, path: "docs/intent/payments-specs.md", ref: "b" * 40).and_return(source)
     audit = create(:agent_run, project:, goal: "layered_verification_audit")
-    finding = create(:layered_verification_finding, project:, obligation:, agent_run: audit,
-      observations: [ { "check_result_ids" => [] } ])
-    result = current_result(finding, execution_state:, obligation_coverage:)
+    finding = create(:layered_verification_finding, project:, obligation:, agent_run: audit)
+    result = current_result(finding, execution_state:, obligation_coverage:) if result_before_observation
+    discrepancy = current_result(finding, execution_state: "failed_assertion", obligation_coverage: "contradicted")
+    finding.add_observation!(obligation:, agent_run: audit, check_result_ids: [ discrepancy.id ],
+      evidence: { observed_behavior: { "check_results" => [ discrepancy.id ] } })
+    result ||= current_result(finding, execution_state:, obligation_coverage:)
     [ finding, result, user, github_client ]
   end
 
   def current_result(finding, execution_state:, obligation_coverage:)
     create(:layered_verification_check_result, obligation: finding.obligation, agent_run: finding.agent_run,
       execution_state:, obligation_coverage:,
+      cause_signature: ("verification-conflict" if obligation_coverage == "contradicted"),
       input_revision: { "code" => "b" * 40, "external_revision" => finding.obligation.external_revision })
   end
 
