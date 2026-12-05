@@ -412,6 +412,7 @@ RSpec.describe Llm::Request do
       .to raise_error(AgentHarness::TimeoutError, "fallback timeout") do |error|
         GC.start(full_mark: true, immediate_sweep: true)
         expect(error).to be_frozen
+        GC.start
         expect(described_class.attempt_trace_for(error)).to include(selected_attempt_ordinal: 2)
       end
   end
