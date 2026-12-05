@@ -87,6 +87,18 @@ RSpec.describe Llm::AnalyzePartialCloseout do
   end
 
   # @spec PARTIAL-CLOSEOUT-066
+  it "does not promote a legacy assessment into the current criterion inventory" do
+    native = 6.times.map { |index| "Native codec contract #{index + 1}" }
+    create(:agent_run, :completed, project:, issue:, goal: "analyze_issue",
+      reconciliation: { "assessment" => {
+        "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+        "criteria" => response(native).fetch("criteria")
+      } })
+
+    expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to be_empty
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
   it "accepts the complete prior inventory in a different order" do
     allow(service).to receive(:required_criterion_keys).and_return([])
     keys = [ "Native codec contract", "Publish a containing release" ]
