@@ -8,6 +8,38 @@ RSpec.describe "Standalone text credentials" do
   let(:runner) { create(:runner, user: user, runner_key: "codex") }
   let(:valid_codex_auth) { file_fixture("codex_auth_valid.json").read }
 
+  context "with a lease-bound Claude identity" do # @spec SUBSCRIPTION-RUNNER-AUTH-018
+    let(:runner) { user.runners.find_by!(runner_key: "claude") }
+    let(:native) do
+      JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",
+        "expiresAt" => 8.hours.from_now.iso8601 })
+    end
+    let(:credential) { create(:runner_credential, account:, runner:, token: native, expires_at: 8.hours.from_now) }
+
+    it "materializes the pinned generation without recursively acquiring its lease" do
+      identity = Containers::StandaloneTextCredential.issue(account:, runner:, expires_in: 30, credential:)
+      expect(Runners::ManagedCredentialLifecycle).not_to receive(:refresh_if_near_expiry!)
+      post "/api/proxy/standalone-text-credential", headers: { "Authorization" => "Bearer #{identity}" }
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.fetch("files").fetch("/home/agent/.claude/.credentials.json")).to eq(native)
+    end
+
+    it "rejects an identity after reconnecting the selected record" do
+      identity = Containers::StandaloneTextCredential.issue(account:, runner:, expires_in: 30, credential:)
+      credential.update!(token: "new-login")
+      post "/api/proxy/standalone-text-credential", headers: { "Authorization" => "Bearer #{identity}" }
+      expect(response).to have_http_status(:service_unavailable)
+      expect(response.body).not_to include("new-login", "access", "refresh")
+    end
+
+    it "never materializes another account's credential" do
+      other = create(:runner_credential, runner_key: "claude", token: native)
+      identity = Containers::StandaloneTextCredential.issue(account:, runner:, expires_in: 30, credential: other)
+      post "/api/proxy/standalone-text-credential", headers: { "Authorization" => "Bearer #{identity}" }
+      expect(response).to have_http_status(:service_unavailable)
+    end
+  end
+
   def materialization_double(secret: "materialized")
     Runners::SubscriptionAuthProviders::Materialization.new(
       supported: true, mode: "native_file", env: {},

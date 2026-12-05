@@ -39,6 +39,10 @@ RSpec.describe Containers::Provision do
       created_by: create(:user, account: account))
   end
 
+  before do
+    allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis).and_return(instance_double(Redis, set: true, eval: 1))
+  end
+
   after do
     FileUtils.rm_rf(claude_config_dir) if claude_config_dir && Dir.exist?(claude_config_dir)
     config_dirs.each_value do |dir|
@@ -115,22 +119,21 @@ RSpec.describe Containers::Provision do
       expect(attempt.project).to eq(project)
     end
 
-    it "records a managed eligibility attempt with credential_expired when the latest RunnerCredential is expired" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-018
+    it "records a managed eligibility attempt for an expired refreshable RunnerCredential" do
       create_remote_safe_claude_credential
       RunnerCredential.update_all(expires_at: 1.hour.ago)
       svc = described_class.new(agent_run: nil, project: project, backend: remote_backend)
       stub_no_local_or_other_paths(svc)
 
-      expect {
-        svc.send(:validate_backend_mount_support!)
-      }.to raise_error(Containers::Provision::ProvisionError)
+      expect { svc.send(:validate_backend_mount_support!) }.not_to raise_error
 
       attempt = RunnerAuthAttempt.where(runner_key: "claude").last
       expect(attempt).not_to be_nil
       expect(attempt.auth_source).to eq("managed")
       expect(attempt.materialization_mode).to eq("env")
-      expect(attempt.result).to eq("failed")
-      expect(attempt.failure_reason).to eq("credential_expired")
+      expect(attempt.result).to eq("materialized")
+      expect(attempt.failure_reason).to be_nil
     end
 
     it "records a managed eligibility attempt with credential_expired when the latest RunnerCredential is revoked" do

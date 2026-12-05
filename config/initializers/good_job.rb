@@ -353,9 +353,9 @@ Rails.application.configure do
       description: "Check Claude subscription auth health and flag expired or expiring credentials"
     },
     claude_credential_keep_warm: {
-      cron: "0 */4 * * *",
+      cron: "*/5 * * * *",
       class: "ClaudeCredentialKeepWarmJob",
-      description: "Refresh host-forwarded Claude subscription credentials before expiry (RDR-041 Phase 3)"
+      description: "Renew managed and host-forwarded Claude credentials before expiry"
     },
     chat_idle_reaper: {
       cron: "4-59/5 * * * *",

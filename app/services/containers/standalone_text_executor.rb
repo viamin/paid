@@ -207,6 +207,7 @@ module Containers
         "PAID_MAX_OUTPUT_BYTES" => MAX_OUTPUT_BYTES.to_s
       )
       identity_options = { account: account, runner: runner, expires_in: credential_expires_in, env_keys: credential_keys }
+      identity_options[:credential] = @claude_execution_credential if @claude_execution_credential
       identity_options[:credential] = @codex_execution_credential if @codex_execution_credential
       identity_options[:materialization_id] = @codex_materialization_id if @codex_execution_credential
       wrapped.merge(
@@ -236,7 +237,43 @@ module Containers
       return yield unless credential
 
       Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: runner.runner_key,
-        credential: credential, timeout: timeout || managed_credential_lease_timeout) { |lease| yield lease }
+        credential: credential, timeout: timeout || managed_credential_lease_timeout) do |lease|
+        return yield lease unless runner.runner_key == "claude"
+
+        refresh_options = { runner_key: "claude", lease_held: true }
+        refresh_options[:timeout] = bounded_timeout(nil) if @deadline
+        Runners::ManagedCredentialLifecycle.refresh_if_near_expiry!(credential, **refresh_options)
+        raise AgentHarness::TimeoutError, "Isolated text request timed out" if deadline_expired?
+        readiness = Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "claude")
+        unless readiness == :fresh
+          message = readiness == :refreshable ? "Managed Claude renewal is temporarily unavailable" :
+            "Managed Claude credential requires reconnecting"
+          raise Runners::ManagedCredentialLifecycle::Error, message
+        end
+        @claude_execution_credential = credential
+        @claude_execution_generation = credential.updated_at
+        primary_error = nil
+        begin
+          yield lease
+        rescue Exception => error
+          primary_error = error
+          raise
+        ensure
+          begin
+            lease.ensure_owned!
+            raw = read_managed_credential_rotation if @container
+            persist_captured_rotation(credential, raw, lease) if raw
+          rescue Docker::Error::DockerError, SystemCallError, DeadlineExceeded,
+                 Runners::ManagedCredentialLifecycle::CredentialLeaseLostError
+            raise unless primary_error
+
+            log_harvest(Runners::ManagedCredentialLifecycle::Result.new(supported: true,
+              performed: false, reason: "harvest_failed"), credential)
+          ensure
+            @claude_execution_credential = nil
+          end
+        end
+      end
     end
 
     def managed_credential_lease_timeout
@@ -250,6 +287,8 @@ module Containers
     end
 
     def harvest_managed_credential # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
+      return if runner.runner_key == "claude"
+
       credential = runner.runner_key == "codex" ? @codex_execution_credential : rotating_subscription_credential
       return unless credential
 
@@ -306,11 +345,13 @@ module Containers
     # captured rotation and its lockfile lease to a recovery thread, waits only
     # through the candidate deadline, and leaves recovery a fixed write budget.
     def persist_captured_rotation(credential, raw, lease, expected_updated_at: nil)
+      lease.ensure_owned! if runner.runner_key == "claude"
       return persist_rotation(credential, raw, expected_updated_at: expected_updated_at) unless @deadline
 
       lease.transfer!
       thread = begin
         Thread.new do
+          lease.ensure_owned! if runner.runner_key == "claude"
           persist_rotation(credential, raw, timeout: ROTATION_PERSISTENCE_TIMEOUT, expected_updated_at: expected_updated_at)
         ensure
           lease.release!
@@ -325,9 +366,11 @@ module Containers
 
     def persist_rotation(credential, raw, timeout: nil, expected_updated_at: nil)
       result = TenantContext.with(account) do
-        Runners::ManagedCredentialLifecycle.persist_rotation!(credential,
-          runner_key: runner.runner_key, raw: raw, timeout: timeout,
-          expected_updated_at: expected_updated_at)
+        options = { runner_key: runner.runner_key, raw: raw, timeout: timeout }
+        generation = expected_updated_at
+        generation ||= @claude_execution_generation if runner.runner_key == "claude"
+        options[:expected_updated_at] = generation if generation
+        Runners::ManagedCredentialLifecycle.persist_rotation!(credential, **options)
       end
       log_harvest(result, credential)
     rescue StandardError
@@ -339,7 +382,12 @@ module Containers
       return nil if runner.api_key?
       return nil unless Runners::ManagedCredentialLifecycle.rotating?(runner.runner_key)
 
-      Runners::ManagedCredentialLifecycle.credential_for(account:, runner_key: runner.runner_key)
+      credential = Runners::ManagedCredentialLifecycle.credential_for(account:, runner_key: runner.runner_key)
+      if runner.runner_key == "claude" && credential &&
+          !ClaudeCredentials::Secret.parse(credential.token.to_s).native_credentials_json?
+        return nil
+      end
+      credential
     end
 
     def log_harvest(result, credential)
