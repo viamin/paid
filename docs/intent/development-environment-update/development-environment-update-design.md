@@ -362,6 +362,31 @@ and encrypted-credential sources; changed signing inputs defer.
 A started generation's signing configuration is never rewritten. Signing-key
 rotation requires coordinated web/worker adoption.
 
+## Pinned compatible local source
+
+An unrelated incompatible edit in the primary workspace must not require
+reverting that edit or weakening compatibility checks to adopt a reviewed worker
+repair. `bin/dev-update --snapshot-revision COMMIT_SHA` selects a committed full
+SHA descending from every current immutable local worker source and from the
+current primary HEAD. It is available only after immutable local generation
+ownership exists, and a request against a recorded bootstrap or a drained
+maintenance defers instead of resuming or consuming that recorded work. The
+primary checkout runs web and GoodJob, so a worker source behind the primary
+HEAD would run older code than the services that hand it work; requiring that
+ancestry keeps the replacement source aligned with the checkout those services
+run. The existing cumulative change classifier still rejects workflow, schema,
+dependency and configuration changes that require coordinated maintenance.
+Standby readiness, shared budgets, SDK draining, instance-bound retirement,
+rollback and pinned recovery are unchanged.
+
+The selected worktree must remain clean after checkout hooks, and the primary
+source fingerprint must remain unchanged during capture. No pending primary
+edits enter the selected tree. Receipts identify the selected commit and excluded
+primary paths, retaining the observed primary fingerprint for audit only. Their
+`primary_deployment_revision` is null: an explicit subset cannot certify adoption
+of the entire dirty workspace. Automatic updates continue to use ordinary capture;
+they do not choose a partial revision on the operator's behalf.
+
 ## Accepted executor workspaces
 
 An explicit executor transition may replace a local snapshot cohort with a

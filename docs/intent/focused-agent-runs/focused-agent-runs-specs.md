@@ -81,12 +81,13 @@
   status comment, and adjacent later actionable comment SHALL retain normal
   admission. The recorder SHALL select report-only purpose explicitly and
   SHALL NOT infer it from prose. Unavailable current revision data SHALL prevent
-  receipt creation and SHALL NOT authorize suppressing ordinary feedback.
-  Prepared prompts SHALL distinguish matching reports as evidence rather than
-  coding instructions while preserving genuine requests and normal queue deduplication.
+  receipt creation and defer automatic conversation admission without acknowledging
+  the comments. Prepared prompts SHALL NOT present matching reports as coding
+  instructions; retained report context SHALL be identified as evidence while
+  preserving genuine requests and normal queue deduplication.
   *Code:* `PullRequests::RecordOperatorAcceptanceReport`,
   `Tools::RecordOperatorAcceptanceReport`,
-  `ScanPaidPrsActivity#recorded_operator_report_identities`.
+  `ScanPaidPrsActivity`, `Prompts::BuildForPr`.
   *Test:* `spec/services/pull_requests/record_operator_acceptance_report_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_conversation_feedback_spec.rb`.
 

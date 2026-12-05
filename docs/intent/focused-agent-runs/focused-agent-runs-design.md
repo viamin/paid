@@ -144,15 +144,17 @@ then writes the existing account activity audit event with the project/PR,
 authorized actor, comment identity and body digest, exact head revision,
 environment, results, and unrun capabilities. It creates no `AgentRun`, does
 not alter comment watermarks, counters, budgets, or active owners, and is
-idempotent for the same comment body and revision. An unavailable current head
+idempotent for the same comment body and revision. The fetched head scopes the
+report-only purpose; recording does not certify which revision was tested or
+satisfy separate CI, review or operating-acceptance requirements. An unavailable current head
 defers recording before an audit receipt is created.
 
 The scanner suppresses only an exact current receipt: same PR, comment ID and
 body digest, and current head revision. A mismatched receipt, changed comment, stale head,
 untrusted comment, Paid status comment, or later neighboring actionable comment
 therefore remains distinct and follows ordinary trusted-comment admission.
-Without verified revision data, conversation checks retain ordinary feedback
-rather than suppressing it through an unverified receipt.
+Without verified revision data, recording and automatic conversation admission
+defer without acknowledging the comments.
 Purpose is selected by the explicit authorized operation, never inferred from
 keywords or prose. Existing account activity UI/API/MCP audit readers expose
 the receipt and its provenance. Prepared PR prompts carry matching reports as

@@ -195,3 +195,27 @@ an incidental fallback.
 Untracked session notes and auto-pick working reports stay in the primary
 checkout. Snapshot receipts list these exclusions; tracked docs and new source
 are still captured with normal hooks.
+
+### Adopt a compatible committed fix while preserving other edits
+
+If another pending local change prevents a full snapshot, prepare a clean feature
+branch and commit only the reviewed compatible fixes with normal hooks. The
+updater requires the primary checkout to be on `main`, and this scenario leaves
+that checkout dirty, so make the commit in a separate worktree instead of in the
+primary checkout.
+
+The branch must descend from the active worker snapshot commit and from the
+current primary HEAD. The active worker snapshot commit is the `target` recorded
+in `tmp/dev-worker-generations/current.json`; `git branch --contains` locates the
+local snapshot branch holding it. The primary HEAD is `git rev-parse HEAD` in the
+primary checkout. A branch that misses either commit defers, because the
+replacement workers would otherwise run source that the primary web and GoodJob
+processes do not run.
+
+Then run `bin/dev-update --snapshot-revision COMMIT_SHA` using its full SHA.
+This path requires an existing immutable local generation and retains all
+rolling safety checks. It preserves unrelated primary edits and records their
+exclusion, so it does not certify that every local change is running. A pinned
+request defers while the recorded generation is still bootstrapping or in
+drained maintenance; finish that recorded work first. Resume an interrupted
+handoff with `bin/dev-update --recover`; the recorded target remains pinned.

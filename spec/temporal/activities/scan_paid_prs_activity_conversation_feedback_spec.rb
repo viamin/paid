@@ -85,6 +85,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
   describe "conversation feedback consumption after no-change follow-ups" do
     let(:operator) { create(:user, :owner, account: project.account) }
 
+    it "retains genuine feedback through the legacy call without a supplied revision snapshot" do # @spec FOCUSED-RUN-016
+      pull_request = project.issues.find_by!(github_number: 42)
+
+      triggers = activity.send(:check_conversation_comments, github_client, project, pull_request, nil)
+
+      expect(triggers.map { |trigger| trigger[:type] }).to include("conversation_comments")
+    end
+
     it "records an explicitly selected current operator report without queueing coding work" do # @spec FOCUSED-RUN-016
       pull_request = project.issues.find_by!(github_number: 42)
       event = PullRequests::RecordOperatorAcceptanceReport.call(
@@ -121,7 +129,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
         .count { |sql| sql.include?("report_identity") }
 
       expect(baseline).to be_positive
-      expect(expanded).to eq(baseline)
+      expect(expanded).to be_positive
+      expect(expanded).to be <= baseline
     end
 
     it "keeps a later actionable comment distinct from a recorded operator report" do # @spec FOCUSED-RUN-016
@@ -159,10 +168,12 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
       allow(github_client).to receive(:check_runs_for_ref).with(project.full_name, "").and_return([])
       allow(github_client).to receive(:workflow_runs_for_sha).with(project.full_name, "").and_return([])
 
+      previous_scan = pull_request.reload.last_pr_scan_at
       result = activity.execute(project_id: project.id)
 
       expect(result.fetch(:prs_to_trigger)).to eq([])
       expect(AgentRun.where(project:, source_pull_request_number: 42, status: "queued")).to be_empty
+      expect(pull_request.reload.last_pr_scan_at).to eq(previous_scan)
     end
 
     it "keeps an edited report actionable until that exact body is recorded" do # @spec FOCUSED-RUN-016

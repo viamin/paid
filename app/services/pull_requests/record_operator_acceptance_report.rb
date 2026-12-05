@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest"
+require "set"
 
 module PullRequests
   # Records an explicitly selected evidence-only report without treating its
@@ -14,6 +15,16 @@ module PullRequests
     ACTION = "pull_request.operator_acceptance_report_recorded"
 
     def self.call(...) = new(...).call
+
+    def self.recorded_identities(pull_request:, revision:)
+      pull_request.project.account.account_activity_events.where(action: ACTION, subject: pull_request)
+        .where("metadata ->> 'revision' = ?", revision)
+        .pluck(Arel.sql("metadata ->> 'report_identity'")).to_set
+    end
+
+    def self.identity_for(pull_request:, comment:, revision:)
+      [ pull_request.id, comment.id, Digest::SHA256.hexdigest(comment.body.to_s), revision ].join(":")
+    end
 
     def initialize(pull_request:, actor:, comment_id:, environment:, results:, unrun_capabilities: [], client: nil)
       @pull_request = pull_request
@@ -71,7 +82,7 @@ module PullRequests
 
     def existing_event(comment, revision)
       account.account_activity_events.where(action: ACTION, subject: pull_request)
-        .find_by("metadata ->> 'report_identity' = ?", report_identity(comment, revision))
+        .find_by("metadata ->> 'report_identity' = ?", self.class.identity_for(pull_request:, comment:, revision:))
     end
 
     def record(comment, revision)
@@ -87,16 +98,12 @@ module PullRequests
           comment_url: comment.html_url.to_s,
           comment_author: comment.user.login,
           comment_body_digest: comment_body_digest(comment),
-          report_identity: report_identity(comment, revision),
+          report_identity: self.class.identity_for(pull_request:, comment:, revision:),
           environment: environment,
           results: results,
           unrun_capabilities: unrun_capabilities
         }
       )
-    end
-
-    def report_identity(comment, revision)
-      [ pull_request.id, comment.id, comment_body_digest(comment), revision ].join(":")
     end
 
     def comment_body_digest(comment)

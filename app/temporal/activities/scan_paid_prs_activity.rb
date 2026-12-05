@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "digest"
-
 module Activities
   # Scans open pull requests with the automation label for signals
   # that require follow-up agent work. Runs after FetchIssuesActivity in
@@ -3405,15 +3403,18 @@ module Activities
       [ pending, *thread_triggers ]
     end
 
+    # @spec FOCUSED-RUN-016
     def check_conversation_comments(client, project, issue, last_run, pr_data: nil) # @spec FOCUSED-RUN-010
+      pr_data ||= fetch_pr_data(client, project, issue)
       revision = pr_head_sha(pr_data)
+      return [] if revision.blank?
 
       cutoff = conversation_feedback_cutoff(project, issue, last_run)
       comments = pull_request_collector(project, client:)
         .fetch_recent_issue_comments(issue:, cutoff:) || []
       return [] if comments.empty?
 
-      receipts = revision.present? ? recorded_operator_report_identities(project, issue, revision) : Set.new
+      receipts = PullRequests::RecordOperatorAcceptanceReport.recorded_identities(pull_request: issue, revision:)
 
       relevant = comments.select do |c|
         login = c.user&.login
@@ -3423,7 +3424,7 @@ module Activities
         next false if cutoff && c.created_at && c.created_at <= cutoff
         next false if system_generated_comment?(c.body)
         next false if c.body.to_s.strip.length < MIN_COMMENT_LENGTH
-        next false if receipts.include?(operator_report_identity(issue, c, revision))
+        next false if receipts.include?(PullRequests::RecordOperatorAcceptanceReport.identity_for(pull_request: issue, comment: c, revision:))
 
         true
       end
@@ -3431,22 +3432,6 @@ module Activities
       return [] if relevant.empty?
 
       [ { type: "conversation_comments", details: "#{relevant.size} new comment(s)" } ]
-    end
-
-    # An operator selects the report purpose through the authorized recorder;
-    # Ruby never guesses it from comment prose. A changed body or head invalidates
-    # that receipt, leaving the comment eligible for normal feedback admission.
-    # Receipts are loaded in one bounded query per scan so a large comment
-    # window adds no per-comment database round trips.
-    # @spec FOCUSED-RUN-016
-    def recorded_operator_report_identities(project, issue, revision)
-      project.account.account_activity_events.where(
-        action: PullRequests::RecordOperatorAcceptanceReport::ACTION, subject: issue
-      ).where("metadata ->> 'revision' = ?", revision).pluck(Arel.sql("metadata ->> 'report_identity'")).to_set
-    end
-
-    def operator_report_identity(issue, comment, revision)
-      [ issue.id, comment.id, Digest::SHA256.hexdigest(comment.body.to_s), revision ].join(":")
     end
 
     # Completion cannot acknowledge feedback arriving after prompt preparation.
