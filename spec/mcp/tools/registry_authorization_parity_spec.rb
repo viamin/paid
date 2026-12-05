@@ -477,6 +477,15 @@ RSpec.describe Tools::Registry do
         }
       },
       {
+        tool_name: "resolve_verified_layered_verification_finding",
+        denied_user: -> { create(:user, :member, account: other_account) },
+        arguments: -> { { project_id: project.id } },
+        ui_call: ->(user) {
+          project_record = Pundit.policy_scope!(user, Project).find(project.id)
+          authorize_record!(user, project_record, :manage_issues?, policy_class: ProjectPolicy)
+        }
+      },
+      {
         tool_name: "edit_issue",
         denied_user: -> {
           project
@@ -1170,6 +1179,7 @@ RSpec.describe Tools::Registry do
   end
 
   describe "authorization parity" do
+    # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028
     it "covers every registered tool" do
       expect(scenarios.map { |scenario| scenario[:tool_name] })
         .to match_array(described_class.all.map(&:tool_name))
