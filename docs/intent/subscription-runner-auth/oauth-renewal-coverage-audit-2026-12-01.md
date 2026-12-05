@@ -19,8 +19,8 @@
   return values directly (`ruby -I.../agent-harness-0.46.3/lib`), rather than
   trusting Paid's own assumptions about what the harness supports.
 - Cross-referenced open tracking issues (#5208, #5280, #5262, #5308, #5931,
-  #5932) and the closed #2690/#2958-#2966 RDR-041 chain so this audit does not
-  rebuild or re-litigate already-tracked work.
+  #5932, #5940, #6125) and the closed #2690/#2958-#2966 RDR-041 chain so this
+  audit does not rebuild or re-litigate already-tracked work.
 
 ## Flow inventory
 
@@ -49,8 +49,9 @@ Capability API: `Runners::ManagedCredentialLifecycle.readiness` /
 | Flow | Classification | Storage | Renewal | Notes |
 |---|---|---|---|---|
 | `ProviderApiKey` | User-scoped static provider API key, selected directly by runner/provider paths | `provider_api_keys.api_key`, encrypted | None; this is not an OAuth credential and has no refresh token | Distinct from `IntegrationCredential`: it belongs to a user and supplies an upstream LLM/provider key to compatible runners and providers, rather than an account integration secret. Correctly non-refreshable; no gap. |
-| `IntegrationCredential` (GitLab, Bitbucket, Jira, Azure DevOps, Slack, Teams, CI systems, Copilot/Cursor/Devin/Factory interop, signing, LLM-provider keys) | Manual-paste secret; `auth_kind` may be labeled `oauth_token` but capture is `secret` paste only (`integration_credentials_controller.rb`) | `integration_credentials.secret`, encrypted | **None** -- no refresh token field, no renewal job | The `oauth_token` label does not imply Paid-managed OAuth renewal for this model; it is non-refreshable regardless of label. No code behavior is wrong here (expiry/revocation checks work correctly), but the label can mislead a reader of this audit, so it is called out explicitly rather than filed as a new issue (no supported renewal flow exists to be "uncovered"). |
-| `GithubToken` (PAT) | Long-lived personal access token, classic or fine-grained | `github_tokens.token`, encrypted | None; `GithubTokenHealthCheckJob` detects failure and auto-pauses projects | Correctly non-refreshable; no gap. |
+| `IntegrationCredential` (GitLab, Bitbucket, Jira, Azure DevOps, Slack, Teams, CI systems, Copilot/Cursor/Devin/Factory interop, signing, LLM-provider keys) | Manual-paste secret; `auth_kind` may be labeled `oauth_token` but capture is `secret` paste only (`integration_credentials_controller.rb`) | `integration_credentials.secret`, encrypted | **None** -- no refresh token field, no renewal job | The `oauth_token` label does not imply Paid-managed OAuth renewal for this model; it is non-refreshable regardless of label. No code behavior is wrong here (expiry/revocation checks work correctly), but the label can mislead a reader of this audit, so the opaque-OAuth classification gap is tracked by [#5940](https://github.com/viamin/paid/issues/5940). |
+| `GithubToken` (PAT: `ghp_` / `github_pat_`) | User-pasted long-lived personal access token, classic or fine-grained | `github_tokens.token`, encrypted | None; PATs have no refresh token under GitHub's contract. `GithubTokenHealthCheckJob` detects death and auto-pauses projects | Correctly non-refreshable; no gap. |
+| `GithubToken` (OAuth-shaped paste: `gho_` / `ghu_` / `ghs_` / `ghr_`) | User-pasted OAuth credential: `GITHUB_TOKEN_PATTERN`'s `gh[ours]_` branch admits OAuth App user access tokens, GitHub App user-to-server tokens, installation tokens, and refresh tokens, and the create action persists every format-accepted value (`github_tokens_controller.rb`) | `github_tokens.token`, encrypted -- a single string; no refresh token, no minting-app client identity | **Unsupported.** `GithubToken#client` builds its `GithubClient` without a `token_refresher` (`app/models/github_token.rb`), so when an expiring `gho_`/`ghu_` token lapses, `GithubTokenHealthCheckJob` marks it failed and `GithubTokens::AutoPauseProjects` pauses dependent projects instead of renewing it | Not PAT-only and not gap-free: GitHub's expiring-token OAuth flows do support renewal, but only via a `ghr_` refresh token plus the minting app's client credentials, neither of which paste-only capture holds (a pasted `ghr_` is not an API credential). Tracked by [#6125](https://github.com/viamin/paid/issues/6125); umbrella opaque-OAuth classification is [#5940](https://github.com/viamin/paid/issues/5940). |
 | `GithubInstallation` / `Github::AppInstallation` | GitHub App installation token | `Rails.cache`, 50-minute TTL | Self-renewing: JWT-signed with the app private key, re-minted automatically on expiry/401 | No stored refresh token because none is needed; no gap. |
 | `LinearToken` | Static API key (`lin_api_...`) | `linear_tokens.token`, encrypted | N/A | Correctly non-refreshable; no gap. |
 | `ProviderIdentityMapping` / `TrustedProviderIdentity` | Not a credential | Plain columns | N/A | Identity/trust mapping only; holds no secret material. |
@@ -95,6 +96,17 @@ codebase outside the subscription-runner-auth set above
    the adapter's native-store recovery contract ([#5280](https://github.com/viamin/paid/issues/5280)),
    release/pin adoption ([#5262](https://github.com/viamin/paid/issues/5262)),
    and harvest provenance binding ([#5308](https://github.com/viamin/paid/issues/5308)).
+6. **`GithubToken`'s paste path is not PAT-only.** `GITHUB_TOKEN_PATTERN`'s
+   `gh[ours]_` branch admits `gho_`/`ghu_`/`ghs_`/`ghr_` OAuth material, the
+   normal create action persists every format-accepted token, and
+   `GithubToken#client` passes no `token_refresher`, so an expiring
+   OAuth-shaped paste is marked failed by the health check and its dependent
+   projects auto-pause rather than being renewed. GitHub's expiring-token
+   OAuth contract does support renewal, but it requires the refresh token plus
+   the minting app's client credentials, which paste-only capture never holds;
+   the remaining user action is a fresh token paste. Filed as
+   [#6125](https://github.com/viamin/paid/issues/6125) (umbrella
+   classification: [#5940](https://github.com/viamin/paid/issues/5940)).
 
 ## Acceptance checklist: unattended operation across actual access-token expiry
 
