@@ -28,6 +28,12 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     { "gaps" => [], "criteria" => keys.map { |key| { "criterion" => key, "state" => "unknown" } } }
   end
 
+  def persisted_assessment(keys)
+    run = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+    run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, response(keys)) })
+    run
+  end
+
   it "accepts the exact required identity without deciding satisfaction" do
     expect(service.send(:valid_assessment?, response([ criterion ]))).to be(true)
   end
@@ -63,6 +69,55 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     issue.update!(body: "Different approved intent")
 
     expect(service.send(:valid_assessment?, response([ "Changed criterion" ]))).to be(true)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "rejects six native successes that omit a prior non-native source criterion" do
+    allow(service).to receive(:required_criterion_keys).and_return([])
+    native = 6.times.map { |index| "Native codec contract #{index + 1}" }
+    release = "Publish a containing release"
+    persisted_assessment(native + [ release ])
+    inventory = PartialCloseouts::Assessment.current_inventory_for(issue)
+    six_native_results = native.reverse.map do |key|
+      entry = inventory.find { |candidate| candidate.fetch("criterion") == key }
+      { "criterion" => key, "criterion_id" => entry.fetch("id"), "state" => "satisfied" }
+    end
+
+    expect(service.send(:valid_assessment?, "gaps" => [], "criteria" => six_native_results)).to be(false)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "accepts the complete prior inventory in a different order" do
+    allow(service).to receive(:required_criterion_keys).and_return([])
+    keys = [ "Native codec contract", "Publish a containing release" ]
+    persisted_assessment(keys)
+    inventory = PartialCloseouts::Assessment.current_inventory_for(issue)
+    response = inventory.reverse.map do |entry|
+      { "criterion" => entry.fetch("criterion"), "criterion_id" => entry.fetch("id"), "state" => "unknown" }
+    end
+
+    expect(service.send(:valid_assessment?, "gaps" => [], "criteria" => response)).to be(true)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "allows a fresh inventory after approved source criteria are reworded, added, or removed" do
+    persisted_assessment([ "Original criterion", "Removed criterion" ])
+    issue.update!(body: "Changed approved intent")
+
+    expect(service.send(:valid_assessment?, response([ "Reworded criterion", "Added criterion" ]))).to be(true)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "does not import another tenant's criterion inventory" do
+    allow(service).to receive(:required_criterion_keys).and_return([])
+    other_project = create(:project)
+    other_issue = create(:issue, project: other_project)
+    other_run = create(:agent_run, :completed, project: other_project, issue: other_issue, goal: "analyze_issue")
+    other_run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(other_run,
+      response([ "Publish a containing release" ])) })
+
+    expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to be_empty
+    expect(service.send(:valid_assessment?, response([ "Current source criterion" ]))).to be(true)
   end
 
   it "supplies the exact reviewed identity as data in the prompt" do
