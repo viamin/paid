@@ -37,6 +37,12 @@ RSpec.describe Issues::UpsertFromGithub do
       expect { described_class.call(project:, github_issue:) }.to change(project.issues, :count).by(1)
     end
 
+    it "keeps syncing the PR when the client cannot retrieve Development-link evidence" do # @spec PRIORITY-LABEL-SYNC-006
+      allow(project).to receive(:client).and_return(Object.new)
+
+      expect { described_class.call(project:, github_issue:) }.to change(project.issues, :count).by(1)
+    end
+
     it "creates a local issue row using the GitHub issue-shaped payload" do
       issue = described_class.call(project: project, github_issue: github_issue)
 
