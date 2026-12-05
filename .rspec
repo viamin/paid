@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/services/llm/analyze_partial_closeout_spec.rb,spec/services/llm/request_spec.rb,spec/services/llm/request_trace_lifetime_spec.rb
+--seed 20801
+--format json
+--out tmp/test_prof/frozen-trace-ownership-6133.json
