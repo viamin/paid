@@ -137,6 +137,17 @@
   `spec/lib/paid/worker_admission_cohort_spec.rb`, the protocol's supplier and
   controller tests, and real unchanged-budget SDK/server adoption evidence.
 
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-009** — When Overmind status includes its
+  Ruby wrapper's single absolute tmux-path preamble, supervisor validation and
+  worker discovery SHALL accept the following strict status table. Unknown or
+  repeated preambles, malformed rows and unverified worker identities SHALL
+  remain unavailable. Discovery failure SHALL retain its diagnostic without
+  asserting that the worker lacks admission capability.
+  *Code:* `bin/lib/worker_admission_cohort.py`, `bin/lib/dev_supervisor.sh`,
+  `bin/lib/dev_worker_admission.sh`, `bin/dev-update`.
+  *Tests:* `spec/support/worker_admission_cohort_cases.py`,
+  `spec/lib/paid/dev_supervisor_status_spec.rb`, `spec/lib/dev_update_spec.rb`.
+
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-007** — When a successful pull brings
   migration files into the live checkout, the updater SHALL apply migrations
   before post-pull worker admission can defer either a full update or a
