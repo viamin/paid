@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "rails_helper"
-require "weakref"
 
 RSpec.describe Llm::Request do
   let(:project) { create(:project) }
@@ -463,19 +462,6 @@ RSpec.describe Llm::Request do
   end
 
   # @spec LLM-ROUTING-012
-  it "allows unreachable frozen responses and their traces to be collected" do
-    allow(provider).to receive(:subscription_unset_vars).and_return([])
-    allow(provider).to receive(:send_message) { String.new("temporary").freeze }
-    subject_reference, trace_reference = request_trace_references
-    RSpec::Mocks.space.proxy_for(provider).reset
-
-    5.times { GC.start(full_mark: true, immediate_sweep: true) }
-
-    expect(subject_reference).not_to be_weakref_alive
-    expect(trace_reference).not_to be_weakref_alive
-  end
-
-  # @spec LLM-ROUTING-012
   it "preserves immediate provider values without requiring singleton classes" do
     allow(provider).to receive(:subscription_unset_vars).and_return([])
     allow(provider).to receive(:send_message).and_return(42, :ok, true)
@@ -823,10 +809,5 @@ RSpec.describe Llm::Request do
     end
 
     expect(offenders).to be_empty
-  end
-
-  def request_trace_references
-    subject = described_class.call(agent_run: run, prompt: "Assess", timeout: 120)
-    [ WeakRef.new(subject), WeakRef.new(described_class.attempt_trace_for(subject)) ]
   end
 end

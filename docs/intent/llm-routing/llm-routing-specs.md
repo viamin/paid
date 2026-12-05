@@ -92,6 +92,7 @@
   unreachable subjects without requiring singleton classes. Noncollectible
   immediate response values SHALL retain their existing return behavior.
   *Tests:* `spec/services/llm/request_spec.rb`,
+  `spec/services/llm/request_trace_lifetime_spec.rb`,
   `spec/services/llm/analyze_partial_closeout_spec.rb`.
 
 - [x] **LLM-ROUTING-013** — An isolated text request SHALL carry one finite
