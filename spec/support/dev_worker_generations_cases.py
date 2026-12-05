@@ -155,7 +155,7 @@ class GenerationCases(unittest.TestCase):
             self.manager.share_development_secret(source, dict(self.manager.environment))
         primary.unlink()
         with self.assertRaisesRegex(HandoffError, 'signing'):
-            self.manager.verify_signing_configuration(source)
+            self.manager.verify_signing_configuration(source, dict(self.manager.environment), 'a' * 64)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
     def test_an_existing_snapshot_signing_file_is_preserved_and_rejected(self):
@@ -169,6 +169,67 @@ class GenerationCases(unittest.TestCase):
         with self.assertRaisesRegex(HandoffError, 'signing'):
             self.manager.share_development_secret(source, dict(self.manager.environment))
         self.assertEqual(destination.read_text(), 'standby-fixture')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_symlinked_primary_fallback_file_defers_before_sharing(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory() as directory:
+            external = Path(directory) / 'key'
+            external.write_text('fixture-key')
+            primary.symlink_to(external)
+            source = self.root / 'replacement/source'
+            with self.resolved_key(), self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+            self.assertFalse((source / 'tmp/local_secret.txt').is_symlink())
+            self.assertEqual(external.read_text(), 'fixture-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_symlinked_primary_temporary_directory_defers_before_sharing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            external = Path(directory) / 'local_secret.txt'
+            external.write_text('fixture-key')
+            (self.root / 'tmp').rename(self.root / 'original-tmp')
+            (self.root / 'tmp').symlink_to(directory, target_is_directory=True)
+            source = self.root / 'replacement/source'
+            with self.resolved_key(), self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+            self.assertFalse((source / 'tmp/local_secret.txt').is_symlink())
+            self.assertEqual(external.read_text(), 'fixture-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_primary_file_replaced_by_a_symlink_defers_at_launch_verification(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(exist_ok=True)
+        primary.write_text('fixture-key')
+        source = self.root / 'replacement/source'
+        with self.resolved_key():
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        with tempfile.TemporaryDirectory() as directory:
+            external = Path(directory) / 'key'
+            external.write_text('fixture-key')
+            primary.unlink()
+            primary.symlink_to(external)
+            with self.resolved_key(), self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.verify_signing_configuration(source, dict(self.manager.environment), 'a' * 64)
+            self.assertEqual(external.read_text(), 'fixture-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_primary_directory_replaced_by_a_symlink_defers_at_launch_verification(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(exist_ok=True)
+        primary.write_text('fixture-key')
+        source = self.root / 'replacement/source'
+        with self.resolved_key():
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        with tempfile.TemporaryDirectory() as directory:
+            external = Path(directory) / 'local_secret.txt'
+            external.write_text('fixture-key')
+            primary.parent.rename(self.root / 'original-tmp')
+            (self.root / 'tmp').symlink_to(directory, target_is_directory=True)
+            with self.resolved_key(), self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.verify_signing_configuration(source, dict(self.manager.environment), 'a' * 64)
+            self.assertEqual(external.read_text(), 'fixture-key')
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
     def test_signing_link_cannot_follow_an_external_temporary_directory(self):
@@ -819,12 +880,68 @@ class GenerationCases(unittest.TestCase):
         self.assertTrue(source.joinpath('.env').is_symlink())
         self.assertTrue(source.joinpath('tmp/local_secret.txt').is_symlink())
         self.assertNotIn('fixture-development-key', procfile)
+        self.assertEqual(state['signing_digest'], 'a' * 64)
+        self.assertNotIn('fixture-development-key', json.dumps(state))
 
     def test_database_capacity_failure_defers_before_replacement_boot(self):
         profiles = {'agent': {'profiles': {'agent': {}}}, 'poll': {'profiles': {'poll': {}}}}
         with patch.object(self.manager, 'command', return_value='worker_capacity:{"available": 1, "required": 20}'):
             with self.assertRaisesRegex(HandoffError, 'headroom'):
                 self.manager.check_database_headroom(profiles)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_nonempty_fallback_key_change_after_verification_defers_before_launch(self):
+        import hashlib
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(exist_ok=True)
+        primary.write_text('original-key')
+        generation = self.root / 'replacement'
+        source = generation / 'source'
+        source.mkdir(parents=True)
+        state = {'source': str(source), 'target': 'a' * 40,
+                 'new_readiness': str(generation), 'pool': str(self.root / 'pool')}
+        def command(arguments, **options):
+            if arguments[0:2] == ['overmind', 'start']:
+                raise HandoffError('fixture observed unsafe launch')
+            if arguments[0:3] == ['bundle', 'exec', 'ruby'] and '-rjson' not in arguments:
+                return 'paid_signing:' + hashlib.sha256(primary.read_bytes()).hexdigest()
+            return self.operating_command(arguments, **options)
+        def status(*_arguments, **_options):
+            primary.write_text('replacement-key')
+            return MagicMock(returncode=1)
+        with patch.object(self.manager, 'command', side_effect=command) as commands, \
+                patch('dev_worker_generations.subprocess.run', side_effect=status):
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.start(state)
+            self.assertFalse(any(call.args[0][0:2] == ['overmind', 'start'] for call in commands.call_args_list))
+        self.assertEqual(primary.read_text(), 'replacement-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_changed_explicit_or_credential_key_defers_before_launch_without_a_fallback(self):
+        generation = self.root / 'replacement'
+        source = generation / 'source'
+        source.mkdir(parents=True)
+        state = {'source': str(source), 'target': 'a' * 40,
+                 'new_readiness': str(generation), 'pool': str(self.root / 'pool')}
+        probes = iter(['a' * 64, 'a' * 64, 'b' * 64])
+        def command(arguments, **options):
+            if arguments[0:2] == ['overmind', 'start']:
+                raise HandoffError('fixture observed unsafe launch')
+            return self.operating_command(arguments, **options)
+        with patch.object(self.manager, 'command', side_effect=command) as commands, \
+                patch.object(self.manager, 'signing_probe', side_effect=lambda *_: next(probes)), \
+                patch('dev_worker_generations.subprocess.run', return_value=MagicMock(returncode=1)):
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.start(state)
+            self.assertFalse(any(call.args[0][0:2] == ['overmind', 'start'] for call in commands.call_args_list))
+        self.assertFalse((source / 'tmp/local_secret.txt').exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_changed_replacement_credential_defers_even_when_the_primary_key_is_unchanged(self):
+        source = self.root / 'replacement/source'
+        with patch.object(self.manager, 'signing_probe', side_effect=['a' * 64, 'b' * 64]):
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.verify_signing_configuration(source, dict(self.manager.environment), 'a' * 64)
 
     def test_native_maintenance_acknowledgement_precedes_exact_instance_retirement(self):
         state = {'phase': 'active', 'target': 'a' * 40, 'new_readiness': str(self.root / 'old')}
