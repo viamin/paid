@@ -89,6 +89,43 @@ RSpec.describe AgentRuns::RefreshDependencyBottleneckPriority do # @spec QUEUE-T
     expect(count_queries { described_class.call }).to eq(single_project_queries)
   end
 
+  context "when deleting the source issue nullifies a marked run" do
+    let(:project) { create(:project) }
+    let(:source_issue) { create(:issue, project:) }
+    let(:orphaned_run) do
+      create(:agent_run, :queued, :automatic, project:, issue: source_issue, goal: "create_pr", auto_pick: true,
+        dependency_bottleneck_priority_requested_at: 1.minute.ago)
+    end
+
+    before do
+      orphaned_run
+      source_issue.destroy!
+      orphaned_run.reload
+    end
+
+    it "does not expose a bottleneck tier without a source issue" do
+      expect(orphaned_run.issue_id).to be_nil
+      expect(orphaned_run).not_to be_dependency_bottleneck_priority
+      expect(orphaned_run.queue_priority_tier).to eq(:auto_pick)
+    end
+
+    it "does not dequeue the orphan ahead of ordinary PR work" do
+      review = create(:agent_run, :queued, :automatic, :review_goal, project:, source_pull_request_number: 42)
+
+      expect(AgentRun.next_queued_run).to eq(review)
+    end
+
+    it "clears the stale marker even when no candidates remain" do
+      original = orphaned_run.attributes.slice("trigger_type", "initiating_user_id", "queue_entered_at",
+        "continuation_request_id", "authority_grants")
+
+      described_class.call
+
+      expect(orphaned_run.reload.dependency_bottleneck_priority_requested_at).to be_nil
+      expect(orphaned_run.attributes.slice(*original.keys)).to eq(original)
+    end
+  end
+
   def create_delivery_graph
     project = create(:project)
     prerequisite = create(:issue, project:)

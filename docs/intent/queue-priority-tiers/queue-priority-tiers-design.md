@@ -136,7 +136,9 @@ locally synchronized, project-scoped dependency graph. A run receives a
 revocable marker only when its source issue is an ancestor of the source issue
 for open delivery PR work. The marker ranks below manual and audited operator
 requests but above ordinary PR review and repair work. It is cleared as soon as
-the local dependency or open-PR fact no longer supports it.
+the local dependency or open-PR fact no longer supports it. A deleted source
+issue immediately removes eligibility in both Ruby and SQL; refresh clears
+its orphaned marker even when no other candidates remain.
 
 The marker is an ordering observation, not an admission result. It neither
 changes the original queue episode, trigger, initiator, continuation identity,
