@@ -3020,7 +3020,7 @@ RSpec.describe "Inbox" do
     source = "PAYMENTS-017 requires one captured charge."
     finding.obligation.update!(external_revision: Digest::SHA256.hexdigest(source))
     record_finding_observation(finding)
-    result = create(:layered_verification_check_result, obligation: finding.obligation, agent_run: finding.agent_run,
+    results = create_list(:layered_verification_check_result, 2, obligation: finding.obligation, agent_run: finding.agent_run,
       execution_state: "completed", obligation_coverage: "supported",
       input_revision: { "code" => "b" * 40, "external_revision" => finding.obligation.external_revision })
     key = entry_id(Inbox::Queue::LAYERED_VERIFICATION_FINDING_KIND, finding)
@@ -3031,11 +3031,35 @@ RSpec.describe "Inbox" do
 
     post resolve_verified_layered_verification_finding_path(key), params: {
       resolution: { code_revision: "b" * 40, source_revision: finding.obligation.external_revision,
-                    check_result_ids: [ result.id ], reason: "The scoped acceptance check now passes." }
+                    check_result_ids: [ results.map(&:id).join(", ") ], reason: "The scoped acceptance checks now pass." }
     }
 
     expect(response).to redirect_to(inbox_path)
     expect(finding.reload.status).to eq("resolved")
+    expect(finding.decision.dig("verified_repair_resolutions", 0, "check_result_ids")).to eq(results.map(&:id))
+  end
+
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028
+  it "keeps a finding open and reports stale code scope from the Inbox" do
+    finding = create_layered_verification_finding
+    source = "PAYMENTS-017 requires one captured charge."
+    finding.obligation.update!(external_revision: Digest::SHA256.hexdigest(source))
+    record_finding_observation(finding)
+    result = create(:layered_verification_check_result, obligation: finding.obligation, agent_run: finding.agent_run,
+      execution_state: "completed", obligation_coverage: "supported",
+      input_revision: { "code" => "a" * 40, "external_revision" => finding.obligation.external_revision })
+    key = entry_id(Inbox::Queue::LAYERED_VERIFICATION_FINDING_KIND, finding)
+    allow(github_client).to receive(:ref).with("acme/alpha", "heads/main")
+      .and_return(OpenStruct.new(object: OpenStruct.new(sha: "b" * 40)))
+
+    post resolve_verified_layered_verification_finding_path(key), params: {
+      resolution: { code_revision: "a" * 40, source_revision: finding.obligation.external_revision,
+                    check_result_ids: [ result.id ], reason: "The scoped acceptance check now passes." }
+    }
+
+    expect(response).to redirect_to(inbox_entry_path(key))
+    expect(flash[:alert]).to eq("The code revision changed; review fresh acceptance evidence before resolving.")
+    expect(finding.reload.status).to eq("open")
   end
 
   def create_layered_verification_finding

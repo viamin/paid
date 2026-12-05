@@ -1158,7 +1158,7 @@ components:
           properties:
             code:
               type: string
-              enum: [invalid_request, unauthorized, forbidden, not_found, conflict, validation_failed, maintenance_run_unavailable, layered_verification_unavailable, stale_review_package, confirmation_required, stale_element, rate_limited, internal_error, provider_error, provider_unavailable]
+              enum: [invalid_request, invalid_resolution, unauthorized, forbidden, not_found, conflict, validation_failed, maintenance_run_unavailable, layered_verification_unavailable, stale_review_package, confirmation_required, stale_element, rate_limited, internal_error, provider_error, provider_unavailable]
             message: {type: string}
             details: {type: object, additionalProperties: true}
     ChatSessionListResponse:

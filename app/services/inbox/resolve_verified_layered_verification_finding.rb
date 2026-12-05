@@ -16,7 +16,7 @@ module Inbox
       @user = user
       @code_revision = code_revision.to_s
       @source_revision = source_revision.to_s
-      @check_result_ids = Array(check_result_ids).map(&:to_i).uniq
+      @check_result_ids = Array(check_result_ids).flat_map { |ids| ids.to_s.split(/[,[[:space:]]]+/) }.map(&:to_i).uniq
       @reason = reason.to_s
     end
 
