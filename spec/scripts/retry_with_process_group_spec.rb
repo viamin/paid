@@ -204,6 +204,20 @@ RSpec.describe RetryWithProcessGroup, :no_db do
   end
 
   # @spec TEST-SUITE-023
+  it "terminates a lingering HTTP 618 download descendant before retrying native-tool setup" do
+    with_native_tool_download_stub(failures: 1, lingering_child: true) do |environment, installer_path, attempts_path, ready_path, child_pid_path|
+      _stdout, stderr, status = Open3.capture3(
+        fast_supervision.merge(environment, "DEPENDENCY_SETUP_MAX_ATTEMPTS" => "3"), script_path, installer_path
+      )
+
+      expect(status).to be_success, stderr
+      expect(File.readlines(attempts_path, chomp: true)).to eq(%w[1 2])
+      expect(File.exist?(ready_path)).to be(true)
+      expect(terminated_or_zombie?(Integer(File.read(child_pid_path)))).to be(true)
+    end
+  end
+
+  # @spec TEST-SUITE-023
   it "preserves success for zombie descendants and rejects remaining live children" do
     { "zombie" => 0, "live" => 1 }.each do |mode, expected|
       stdout, stderr, status = Open3.capture3(fast_supervision.merge("DEPENDENCY_SETUP_TIMEOUT" => "5s"),
@@ -431,12 +445,13 @@ RSpec.describe RetryWithProcessGroup, :no_db do
 
   private
 
-  def with_native_tool_download_stub(failures:)
+  def with_native_tool_download_stub(failures:, lingering_child: false)
     directory = Dir.mktmpdir("native-tool-download")
     curl_path = File.join(directory, "curl")
     installer_path = File.join(directory, "install-native-tool")
     attempts_path = File.join(directory, "attempts")
     ready_path = File.join(directory, "ready")
+    child_pid_path = File.join(directory, "child.pid")
     File.write(curl_path, <<~BASH)
       #!/usr/bin/env bash
       set -euo pipefail
@@ -446,6 +461,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
       fi
       printf '%s\\n' "$attempt" >> "$NATIVE_TOOL_ATTEMPTS_PATH"
       if (( attempt <= #{failures} )); then
+        #{"sleep 60 & echo $! > \"$NATIVE_TOOL_CHILD_PID_PATH\"" if lingering_child}
         echo 'curl: (22) The requested URL returned error: 618' >&2
         exit 22
       fi
@@ -463,8 +479,9 @@ RSpec.describe RetryWithProcessGroup, :no_db do
       {
         "PATH" => "#{directory}:#{ENV.fetch("PATH")}",
         "NATIVE_TOOL_ATTEMPTS_PATH" => attempts_path,
-        "NATIVE_TOOL_READY_PATH" => ready_path
-      }, installer_path, attempts_path, ready_path
+        "NATIVE_TOOL_READY_PATH" => ready_path,
+        "NATIVE_TOOL_CHILD_PID_PATH" => child_pid_path
+      }, installer_path, attempts_path, ready_path, child_pid_path
     )
   ensure
     FileUtils.remove_entry(directory) if directory
@@ -502,6 +519,13 @@ RSpec.describe RetryWithProcessGroup, :no_db do
     Timeout.timeout(2, RuntimeError, "Timed out waiting for child PID file: #{path}") do
       sleep 0.01 until File.exist?(path)
     end
+  end
+
+  def terminated_or_zombie?(pid)
+    Process.kill(0, pid)
+    File.read("/proc/#{pid}/stat").split.fetch(2) == "Z"
+  rescue Errno::ENOENT, Errno::ESRCH
+    true
   end
 
   def with_unacknowledged_watchdog(command: "exec sleep 60")
