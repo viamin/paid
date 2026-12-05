@@ -15,6 +15,15 @@ only wake reconciliation; GitHub API reads establish the current default branch,
 exact SHA, workflow identity, and result. A periodic sweep reconciles missed
 signals. Missing or truncated evidence never establishes full green coverage.
 
+Periodic sweep enqueueing retains at most one unclaimed pending delivery through
+GoodJob concurrency controls. A transaction-scoped GoodJob advisory lock covers
+the pending check through insertion and any enclosing transaction, so concurrent
+producers cannot both admit an unseen delivery. Contending requests coalesce
+without waiting for the producer. A running sweep permits one trailing refresh; later
+periodic deliveries remain eligible after completion or failure. Each sweep reads
+current active opt-in state. Coalescing does not discard existing delivery history
+or change queue priority, worker concurrency or reconciliation authorization.
+
 A tenant-scoped state row serializes the project's current failure episode and
 last fully verified green default-branch revision. Reconciliation rereads the
 branch before committing a transition; stale events cannot clear or reopen a
@@ -93,6 +102,12 @@ The running control plane must have matching `PAID_EXECUTOR_REVISION`. That
 operator assertion must describe the actual running revision and its full-green
 acceptance evidence; it does not verify or deploy an executor automatically.
 Existing projects remain disabled and need no configuration migration.
+
+A configured `PAID_EXECUTOR_REVISION` also suppresses merge-triggered automatic
+development updates before fetching changed files or spawning the updater. A
+known-good recovery checkout must not follow unverified main after a merge.
+Deliberate operator adoption and recovery remain explicit operations; operators
+must validate the new source and update the revision assertion together.
 
 Required paths must execute complete verification for main pushes and recovery
 PRs. A workflow that also supports selected ordinary PRs remains eligible only

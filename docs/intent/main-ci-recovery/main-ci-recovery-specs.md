@@ -15,3 +15,9 @@ prefix: MAIN-CI
 - [x] **MAIN-CI-008** — Final merge checks SHALL use current persisted recovery policy, state and repair-run provenance without stale query-cache results. Policy SHALL bind the same project, account and repository, including policy enabled after an object was loaded; missing or repointed projects SHALL fail closed.
 
 - [x] **MAIN-CI-009** — With selective mode enabled in current default-branch policy, final merge authorization SHALL require one successful current-attempt execution-scope record; selected evidence SHALL additionally require available enabled recovery, healthy fully verified current main, and matching current PR head/default-branch base. Missing, conflicting, stale or unavailable evidence SHALL deny authorization. Recovery branch PRs SHALL execute full verification before admission to the recorded repair lane.
+
+- [x] **MAIN-CI-010** — When the running executor declares `PAID_EXECUTOR_REVISION`, merge-triggered automatic development updates SHALL preserve its checkout without fetching changed files or spawning an updater. Unpinned executors SHALL retain normal update behavior; deliberate operator adoption remains a separate operation.
+  *Tests:* `spec/temporal/activities/trigger_dev_environment_update_activity_spec.rb`.
+  *Code:* `Activities::TriggerDevEnvironmentUpdateActivity`.
+
+- [x] **MAIN-CI-011** — Repeated periodic sweep requests SHALL retain at most one pending unclaimed delivery while allowing one trailing refresh during an active sweep. Completion, failure or transaction rollback SHALL permit a later refresh without deleting delivery history or bypassing current project eligibility.

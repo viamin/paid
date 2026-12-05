@@ -140,6 +140,8 @@ module Paid
       def selective_acceptance?
         acceptance = data["selective_acceptance"]
         data["source_inspection_audit_complete"] == true && acceptance.is_a?(Hash) && acceptance["decision"] == "go" &&
+          acceptance["recovery_mode"] == "manual" && acceptance["evidence"].is_a?(String) &&
+          acceptance["evidence"].match?(%r{\Adocs/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.md\z}) &&
           %w[shadow_revision recovery_revision].all? do |key|
             acceptance[key].is_a?(String) && acceptance[key].match?(/\A[0-9a-f]{40}\z/)
           end
