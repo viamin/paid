@@ -83,6 +83,7 @@ RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002 CONTAINE
         PoolReplenishmentJob
         ProjectDashboardMetricsSweepJob
         PromptEvolutionJob
+        PullRequestImplementationLinkBackfillJob
         QueueMonitorJob
         RemediationDecisionOutcomeJob
         RecoverMissingPullRequestLabelsJob
