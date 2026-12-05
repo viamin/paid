@@ -1,4 +1,4 @@
-<%# @spec LAYERED-VERIFY-015 LAYERED-VERIFY-016 %>
+<%# @spec LAYERED-VERIFY-015 LAYERED-VERIFY-016 LAYERED-VERIFY-033 %>
 <% finding = entry.record %>
 <% audit_revision = finding.agent_run.external_metadata.dig("layered_verification", "target_revision") %>
 <% check_result_ids = Array(finding.observations).flat_map { |observation| Array(observation["check_result_ids"]) } %>
@@ -36,4 +36,13 @@
     <%= form.button "Defer", name: "decision[action]", value: "defer", data: { inbox_action: "" }, class: "rounded-md bg-white px-3 py-2 text-sm font-medium text-gray-700 ring-1 ring-inset ring-gray-300" %>
   </div>
   <p class="text-xs text-gray-500">This records an Inbox decision only. It does not modify project artifacts or start repair.</p>
+<% end %>
+
+<%= form_with url: resolve_verified_layered_verification_finding_path(entry.id), data: { turbo_frame: "_top" }, class: "mt-6 space-y-3" do |form| %>
+  <div><%= form.label :code_revision, "Current code revision", class: "block text-sm font-medium text-gray-900" %><%= form.text_field :code_revision, name: "resolution[code_revision]", required: true, class: "mt-1 w-full rounded-md border-gray-300 font-mono text-xs" %></div>
+  <div><%= form.label :source_revision, "Obligation source revision", class: "block text-sm font-medium text-gray-900" %><%= form.text_field :source_revision, name: "resolution[source_revision]", value: finding.obligation.external_revision, required: true, class: "mt-1 w-full rounded-md border-gray-300 font-mono text-xs" %></div>
+  <div><%= form.label :check_result_ids, "Successful acceptance result IDs", class: "block text-sm font-medium text-gray-900" %><%= form.text_field :check_result_ids, name: "resolution[check_result_ids][]", required: true, class: "mt-1 w-full rounded-md border-gray-300" %></div>
+  <div><%= form.label :reason, "Verified repair rationale", class: "block text-sm font-medium text-gray-900" %><%= form.text_area :reason, name: "resolution[reason]", required: true, rows: 3, class: "mt-1 w-full rounded-md border-gray-300" %></div>
+  <%= form.button "Resolve with verified repair evidence", data: { inbox_action: "" }, class: "rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white" %>
+  <p class="text-xs text-gray-500">Requires current, targeted successful acceptance evidence; it does not change canonical intent.</p>
 <% end %>
