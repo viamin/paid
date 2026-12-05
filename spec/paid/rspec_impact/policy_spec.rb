@@ -27,14 +27,42 @@ RSpec.describe Paid::RspecImpact::Policy, :no_db do
   # @spec TEST-SUITE-047
   it "accepts selective policy only with reviewed go and recovery evidence" do
     accepted = policy.data.merge("mode" => "selective", "source_inspection_audit_complete" => true,
-      "selective_acceptance" => { "decision" => "go", "shadow_revision" => "a" * 40, "recovery_revision" => "b" * 40 })
+      "selective_acceptance" => { "decision" => "go", "shadow_revision" => "a" * 40, "recovery_revision" => "b" * 40,
+        "recovery_mode" => "manual", "evidence" => "docs/trial.md" })
 
     expect(described_class.new(accepted)).to be_selective
-    expect(policy).not_to be_selective
+    expect(described_class.new(policy.data.merge("mode" => "shadow"))).not_to be_selective
     [ accepted.merge("source_inspection_audit_complete" => false),
       accepted.merge("selective_acceptance" => { "decision" => "no-go" }),
       accepted.merge("selective_acceptance" => accepted.fetch("selective_acceptance").merge("recovery_revision" => "unknown")) ].each do |settings|
       expect { described_class.new(settings) }.to raise_error(Paid::RspecImpact::Unavailable, "invalid_policy")
+    end
+  end
+
+  # @spec TEST-SUITE-047
+  it "rejects missing or unsupported trial failure handling" do
+    acceptance = policy.data.fetch("selective_acceptance")
+    invalid = [ acceptance.except("recovery_mode") ] + [ nil, "", "manul", "automatic", false, {} ].map do |mode|
+      acceptance.merge("recovery_mode" => mode)
+    end
+
+    invalid.each do |value|
+      expect { described_class.new(policy.data.merge("selective_acceptance" => value)) }
+        .to raise_error(Paid::RspecImpact::Unavailable, "invalid_policy")
+    end
+  end
+
+  # @spec TEST-SUITE-047
+  it "rejects missing or unsafe trial evidence references" do
+    acceptance = policy.data.fetch("selective_acceptance")
+    paths = [ nil, "", "../trial.md", "docs/../trial.md", "https://example.test/trial.md", [] ]
+    invalid = [ acceptance.except("evidence") ] + paths.map do |path|
+      acceptance.merge("evidence" => path)
+    end
+
+    invalid.each do |value|
+      expect { described_class.new(policy.data.merge("selective_acceptance" => value)) }
+        .to raise_error(Paid::RspecImpact::Unavailable, "invalid_policy")
     end
   end
 end
