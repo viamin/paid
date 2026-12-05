@@ -835,8 +835,12 @@ class Issue < ApplicationRecord
   # #42 in the same project — same fork/upstream number-collision hazard
   # that Issue.paid_generated_pull_request_source_issue_ids
   # (app/models/issue.rb:685) explicitly guards against.
+  # Bound source runs before goal filtering to avoid repeated broad bitmap scans.
+  # @spec PARTIAL-CLOSEOUT-066
   AUTO_PICK_MERGED_PR_CORRELATED_SUBQUERY = <<~SQL.squish.freeze
-    SELECT 1 FROM agent_runs merged_evidence_runs
+    SELECT 1 FROM (
+      SELECT * FROM agent_runs WHERE issue_id = issues.id OFFSET 0
+    ) merged_evidence_runs
     INNER JOIN issues merged_prs
       ON merged_prs.project_id = merged_evidence_runs.project_id
      AND merged_prs.github_number = merged_evidence_runs.pull_request_number
