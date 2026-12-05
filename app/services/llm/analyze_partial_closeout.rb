@@ -200,6 +200,8 @@ module Llm
     # @spec PARTIAL-CLOSEOUT-066
     def extract_inventory
       started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      return [] if agent_run.issue.body.to_s.length > PartialCloseouts::AuditEvidence::MAX_SOURCE_BODY
+
       payload = parse_response(request_prompt: inventory_prompt, response_validator: method(:inventory_response_valid?))
       raise assessment_failure("invalid_assessment") unless valid_inventory_payload?(payload)
 
@@ -398,6 +400,8 @@ module Llm
     end
 
     def parse_response(request_prompt: prompt, response_validator: method(:response_contract_valid?)) # @spec PARTIAL-CLOSEOUT-031
+      @provenance = nil
+      @request_trace = nil
       timeout = @remaining_timeout || @timeout
       raise AgentHarness::TimeoutError, "Criterion inventory exhausted the assessment timeout" unless timeout.positive?
 

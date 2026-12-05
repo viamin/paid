@@ -221,6 +221,20 @@ RSpec.describe Llm::AnalyzePartialCloseout do
       end
     end
 
+    context "when source intent exceeds the existing evidence bound" do
+      before do
+        issue.update!(body: "a" * (PartialCloseouts::AuditEvidence::MAX_SOURCE_BODY + 1))
+      end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "retains an incomplete inventory without another unbounded source request" do
+        result = service.call
+
+        expect(result.fetch("criterion_inventory")).to be_empty
+        expect(Llm::Request).to have_received(:call).once
+      end
+    end
+
     # @spec PARTIAL-CLOSEOUT-066
     it "rejects duplicate identities in a separately extracted inventory" do
       result = Struct.new(:output).new({ "criteria" => [ "Release", "Release" ] }.to_json)
