@@ -75,6 +75,83 @@ RSpec.describe "Inbox" do
     expect(response.body).to include(issue.title)
   end
 
+  # @spec OPERATOR-INBOX-028
+  it "paginates clarifying-question rows before building their entry payloads" do
+    issues = create_list(:issue, 26, :needs_input, project:, needs_input_questions: [ "What should happen?" ])
+
+    get inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND)
+
+    expect(response).to have_http_status(:ok)
+    expect(Nokogiri::HTML(response.body).css("#inbox-list li").size).to eq(25)
+    next_page = Nokogiri::HTML(response.body).at_css('a[href*="page=2"]')
+    expect(next_page).to be_present
+
+    get next_page["href"]
+
+    expect(response).to have_http_status(:ok)
+    expect(response.body).to include(issues.last.title)
+    expect(Nokogiri::HTML(response.body).css("#inbox-list li").size).to eq(1)
+  end
+
+  # @spec OPERATOR-INBOX-028
+  it "does not rebuild the clarifying-question lane for governed availability" do
+    issues = create_list(:issue, 40, :needs_input, project:, needs_input_questions: [ "What should happen?" ])
+    removed_entry = Inbox::Queue.call(user:, project:).find { |entry| entry.issue == issues.last }
+    Inbox::Removals::Remove.call(entry: removed_entry, user:)
+    queries = []
+    subscriber = ->(*args) { queries << ActiveSupport::Notifications::Event.new(*args).payload[:sql] }
+
+    ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+      get inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND)
+    end
+
+    lane_queries = queries.grep(/ORDER BY issues\.needs_input_since/)
+    expect(response).to have_http_status(:ok)
+    expect(lane_queries).not_to be_empty
+    expect(lane_queries).to all(include("LIMIT"))
+  end
+
+  # @spec OPERATOR-INBOX-028
+  it "omits page navigation when every clarifying question fits on one page" do
+    create(:issue, :needs_input, project:, needs_input_questions: [ "What should happen?" ])
+
+    get inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND)
+
+    expect(response).to have_http_status(:ok)
+    expect(Nokogiri::HTML(response.body).at_css('nav[aria-label="Inbox pages"]')).to be_nil
+  end
+
+  # @spec OPERATOR-INBOX-028
+  it "does not expose another owner's clarifying questions through a crafted project filter" do
+    hidden_project = create(:project, :inactive, account:, created_by: create(:user, account:))
+    hidden_project.update_column(:active, true)
+    hidden_issue = create(:issue, :needs_input, project: hidden_project,
+      needs_input_questions: [ "What should happen?" ])
+
+    get inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND, project_ids: [ hidden_project.id ])
+
+    expect(response).to have_http_status(:ok)
+    expect(response.body).not_to include(hidden_issue.title)
+  end
+
+  # @spec OPERATOR-INBOX-028
+  it "handles a malformed page value" do
+    create(:issue, :needs_input, project:, needs_input_questions: [ "What should happen?" ])
+
+    get inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND, page: [ "2" ])
+
+    expect(response).to have_http_status(:ok)
+  end
+
+  # @spec OPERATOR-INBOX-028
+  it "redirects an out-of-range page to the last reachable page in one hop" do
+    create_list(:issue, 26, :needs_input, project:, needs_input_questions: [ "What should happen?" ])
+
+    get inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND, page: 100)
+
+    expect(response).to redirect_to(inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND, page: 2))
+  end
+
   def cycle_analysis_run(status: "completed", recommendation: nil, repair: nil, coverage: nil)
     issues = Array.new(3) { create(:issue, project:, github_state: "open") }
     create_legacy_issue_dependency(issue: issues[0], depends_on_issue: issues[1],
