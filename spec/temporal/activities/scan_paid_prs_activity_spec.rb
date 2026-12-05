@@ -13347,7 +13347,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         .with(project.full_name, 42, [ "paid-test-changes-requested" ])
     end
 
-    it "defers an existing review's missing-implementation feedback to implementation" do # @spec TDD-PR-008
+    it "keeps missing-implementation feedback unverified until a test-contract review is clean" do # @spec TDD-PR-008
       project.update!(tdd_mode: "non_strict")
       pull_request
       stub_non_strict_tdd_review(review_body: "Implement the production behavior so this test passes.")
@@ -13356,10 +13356,16 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       result = activity.execute(project_id: project.id)
 
       expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
-        hash_including(type: "tdd_tests_approved")
+        hash_including(type: "review_goal_retry", tdd_review_purpose: "test_contract")
       )
-      expect(decision_types_for(result)).to include("queue_create_pr_run")
-      expect(pull_request.reload.labels).to contain_exactly("paid-generated", "paid-automation", "paid-tests-approved")
+      expect(decision_types_for(result)).to include("queue_review_run")
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      expect(pull_request.reload.labels).to contain_exactly("paid-generated", "paid-automation", "paid-tests-ready-for-review")
+      expect(result[:automation_results].flat_map { |entry| entry[:decisions] }).to include(
+        hash_including(type: "queue_review_run", tdd_review_purpose: "test_contract")
+      )
+      expect(github_client).not_to have_received(:add_labels_to_issue)
+        .with(project.full_name, 42, [ "paid-tests-approved" ])
       expect(github_client).not_to have_received(:add_labels_to_issue)
         .with(project.full_name, 42, [ "paid-test-changes-requested" ])
     end
@@ -13380,9 +13386,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       result = activity.execute(project_id: project.id)
 
-      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(decision_types_for(result)).to include("queue_review_run")
       expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
-        hash_including(type: "tdd_tests_approved")
+        hash_including(type: "review_goal_retry", tdd_review_purpose: "test_contract")
       )
       expect(decision_types_for(result)).not_to include("escalate")
     end

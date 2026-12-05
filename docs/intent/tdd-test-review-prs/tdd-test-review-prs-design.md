@@ -45,10 +45,12 @@ and the run-scoped file boundary checks in
   verdict.
 - Existing verdict routing: trusted feedback from an earlier or mixed-purpose
   review is classified through agent_harness before Paid chooses the next
-  phase. Missing-implementation-only feedback is deferred to implementation,
-  capability-only feedback retries the purpose-bound review within its existing
-  budget and then records a technical stop, and only the contract-defect part
-  of mixed feedback reaches a test-writing revision.
+  phase. Missing-implementation-only feedback cannot verify the proposed test
+  contract, so Paid retains the red-phase gate and retries the purpose-bound
+  review within its existing budget. Capability-only feedback follows the same
+  bounded recovery, and either unverified result records a technical stop once
+  its budget is exhausted. Only the contract-defect part of mixed feedback
+  reaches a test-writing revision.
 - Draft-round cap: test-revision follow-ups caused by a persistent rejected
   test verdict are subject to the same `max_draft_review_rounds` hard cap as
   every other automatic draft follow-up, including no-change outcomes. At the

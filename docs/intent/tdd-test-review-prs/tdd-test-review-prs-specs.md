@@ -97,7 +97,9 @@
   and unavailable local test capability SHALL be reported as a limitation
   rather than a clean verdict. Trusted current rejection feedback SHALL be
   classified through agent_harness before a follow-up is queued: feedback only
-  about missing implementation SHALL be deferred to implementation,
+  about missing implementation SHALL remain unverified and queue a bounded,
+  purpose-bound test-contract review; only its clean verdict may approve the
+  tests,
   capability-only feedback SHALL use bounded technical recovery and then a
   technical stop, and actual contract defects (including the defect portion of
   mixed feedback) SHALL retain their reviewer/thread provenance for test-only

@@ -1228,8 +1228,10 @@ module Activities
 
       classification = Tdd::ClassifyTestReviewFeedback.call(project:, feedback:)
       return tdd_feedback_classification_unavailable(project, issue, pr_data:) unless classification
-      return approve_phase_incompatible_tdd_feedback(client, project, issue, pr_data:) if classification.outcome == "missing_implementation"
-      return recover_unverified_tdd_review(project, issue, pr_data:) if classification.outcome == "capability_unavailable"
+      return recover_unverified_tdd_review(project, issue, pr_data:,
+        reason: "Missing-implementation feedback cannot verify the red-phase test contract.") if classification.outcome == "missing_implementation"
+      return recover_unverified_tdd_review(project, issue, pr_data:,
+        reason: "The red-phase test-contract review capability is unavailable.") if classification.outcome == "capability_unavailable"
 
       feedback = classification.feedback
       return tdd_feedback_classification_unavailable(project, issue, pr_data:) if feedback.blank?
@@ -1245,23 +1247,16 @@ module Activities
         feedback: feedback)
     end
 
-    def approve_phase_incompatible_tdd_feedback(client, project, issue, pr_data:)
-      sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL, head_sha: pr_head_sha(pr_data))
-      tdd_followup_trigger(issue, type: "tdd_tests_approved",
-        details: "Test contract accepted; implementation feedback deferred to the implementation phase")
-    end
-
-    def recover_unverified_tdd_review(project, issue, pr_data:)
+    def recover_unverified_tdd_review(project, issue, pr_data:, reason:)
       if issue.review_goal_retry_count.to_i >= review_goal_max_retries(project)
-        record_tdd_review_technical_stop(project, issue, pr_data:,
-          reason: "The red-phase test-contract review capability is unavailable.")
+        record_tdd_review_technical_stop(project, issue, pr_data:, reason:)
         return tdd_followup_trigger(issue, type: "tdd_review_technical_stop",
-          details: "Test-contract review capability remained unavailable after bounded recovery")
+          details: "Test-contract review remained unverified after bounded recovery")
       end
 
       draft_trigger_payload(issue, [ {
         type: "review_goal_retry",
-        details: "Retrying unavailable test-contract review capability",
+        details: "Retrying unverified test-contract review",
         tdd_review_purpose: "test_contract"
       } ]).merge(current_review_goal_retry_count: issue.review_goal_retry_count)
     end
