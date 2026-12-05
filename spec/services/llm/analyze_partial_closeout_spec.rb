@@ -236,7 +236,7 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
       result = described_class.call(agent_run:)
 
-      expect(provider).to have_received(:send_message) do |prompt:, **|
+      expect(provider).to have_received(:send_message).at_least(:once) do |prompt:, **|
         expect(prompt).to include('"body_truncated":true', '"merged_prs":[]')
         expect(prompt).not_to include("A" * 20_000)
       end

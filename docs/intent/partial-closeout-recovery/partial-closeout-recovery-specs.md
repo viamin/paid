@@ -7,7 +7,9 @@
 - [x] **PARTIAL-CLOSEOUT-066** — When Paid accepts a refreshed source-closure
   assessment, it SHALL bind the result to the complete criterion inventory from
   the current approved-intent revision, retaining stable criterion identities
-  and revision provenance. Every inventory criterion SHALL occur exactly once
+  and revision provenance. Before a first all-satisfied verdict can close a new
+  intent revision, a separate semantic inventory pass SHALL read current source
+  intent without verdict or validation results. Every inventory criterion SHALL occur exactly once
   in the assessment; a missing, duplicate, reworded, or mismatched identity
   SHALL leave the assessment unresolved and SHALL NOT become acceptance by
   disappearance. Successful native validations may support their matching

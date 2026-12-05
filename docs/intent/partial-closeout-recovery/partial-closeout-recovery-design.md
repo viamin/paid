@@ -1152,9 +1152,12 @@ identities. The semantic assessor establishes the inventory from current source
 intent; deterministic code requires every previously current identity to be
 present exactly once when evidence refreshes without an intent change. This
 prevents a successful scoped native check from erasing a release, adoption,
-human, or external obligation. An intent revision creates a fresh inventory and
-retains the older assessment as history. Inventory-less legacy assessments stay
-visible but cannot authorize closure. An optimistic malformed report may still
+human, or external obligation. Before a first all-satisfied verdict can close a
+new intent revision, a separate semantic inventory pass reads current source
+intent without verdict or validation results. Deterministic code binds those
+identities to the verdict and rejects any omission. An intent revision creates a
+fresh inventory and retains the older assessment as history. Inventory-less
+legacy assessments stay visible but cannot authorize closure. An optimistic malformed report may still
 request the existing bounded binding-repair audit when all required measured
 evidence is ready; this does not make the old report eligible for closure.
 Current owner state is resolved from the project-scoped issue record, so a

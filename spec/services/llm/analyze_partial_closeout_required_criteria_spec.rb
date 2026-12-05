@@ -30,7 +30,12 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
   def persisted_assessment(keys)
     run = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
-    run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, response(keys)) })
+    payload = response(keys)
+    payload["criterion_inventory"] = keys.map do |key|
+      { "id" => PartialCloseouts::Assessment.inventory_id(issue:, intent_revision: PartialCloseouts::Assessment.intent_revision_for(issue), criterion: key),
+        "criterion" => key }
+    end
+    run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, payload) })
     run
   end
 
@@ -100,11 +105,33 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     presented_ids = PartialCloseouts::Assessment.call(issue).criteria.filter_map { |entry| entry["criterion_id"] }
     expect(presented_ids).to be_empty
 
-    refreshed = response(native + [ release ])
+    refreshed = response(native + [ release ]).tap do |payload|
+      payload["criterion_inventory"] = (native + [ release ]).map do |key|
+        { "id" => PartialCloseouts::Assessment.inventory_id(issue:, intent_revision: PartialCloseouts::Assessment.intent_revision_for(issue), criterion: key),
+          "criterion" => key }
+      end
+    end
     expect(service.send(:valid_assessment?, refreshed)).to be(true)
 
     agent_run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(agent_run, refreshed) })
     expect(PartialCloseouts::Assessment.current_inventory_for(issue).pluck("criterion")).to contain_exactly(*native, release)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "does not authorize closure from an initial fresh response that omits a source criterion" do
+    allow(service).to receive(:required_criterion_keys).and_return([])
+    native = 6.times.map { |index| "Native codec contract #{index + 1}" }
+    issue.update!(body: "## Acceptance\n#{(native + [ "Publish a containing release" ]).map { |key| "- #{key}" }.join("\n")}")
+    incomplete = response(native).tap do |payload|
+      payload.fetch("criteria").each { |entry| entry["state"] = "satisfied" }
+    end
+
+    inventory_response = Struct.new(:output).new({ criteria: native + [ "Publish a containing release" ] }.to_json)
+    allow(Llm::Request).to receive(:call).and_return(inventory_response)
+
+    service.send(:establish_inventory_for, incomplete)
+
+    expect(service.send(:valid_assessment?, incomplete)).to be(false)
   end
 
   # @spec PARTIAL-CLOSEOUT-066

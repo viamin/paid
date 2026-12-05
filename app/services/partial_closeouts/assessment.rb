@@ -48,8 +48,7 @@ module PartialCloseouts
         "intent_revision" => input_revisions["intent"].presence || intent_revision_for(agent_run.issue),
         "verification_revision" => verification_revision_for(evidence_run),
         "pr_head_sha" => evidence_run.result_commit_sha,
-        "criterion_inventory" => snapshot_inventory_from(payload, issue: agent_run.issue,
-          intent_revision: input_revisions["intent"].presence || intent_revision_for(agent_run.issue)),
+        "criterion_inventory" => inventory_from(payload),
         "assessed_at" => Time.current.iso8601
       )
     end
@@ -60,18 +59,6 @@ module PartialCloseouts
     def self.inventory_from(assessment)
       supplied = assessment["criterion_inventory"]
       valid_inventory?(supplied) ? supplied : []
-    end
-
-    def self.snapshot_inventory_from(assessment, issue:, intent_revision:)
-      supplied = inventory_from(assessment)
-      return supplied if supplied.present?
-
-      Array(assessment["criteria"]).filter_map do |criterion|
-        next unless criterion.is_a?(Hash) && criterion["criterion"].to_s.strip.present?
-
-        { "id" => criterion["criterion_id"].presence || inventory_id(issue:, intent_revision:, criterion: criterion["criterion"]),
-          "criterion" => criterion["criterion"] }
-      end
     end
 
     def self.inventory_id(issue:, intent_revision:, criterion:)
