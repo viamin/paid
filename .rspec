@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/lib/dev_script_spec.rb,spec/lib/dev_update_spec.rb,spec/lib/paid/dev_executor_handoff_spec.rb,spec/lib/paid/dev_worker_generations_spec.rb,spec/lib/paid/dev_worker_snapshot_spec.rb,spec/lib/paid/rolling_worker_handoff_spec.rb,spec/lib/paid/worker_admission_cohort_spec.rb,spec/lib/paid/worker_admission_consumer_spec.rb,spec/lib/paid/worker_admission_controller_spec.rb,spec/lib/paid/worker_admission_spec.rb,spec/services/trusted_measurements/checks/worker_adoption_spec.rb,spec/services/trusted_measurements/deployment_signal_snapshot_spec.rb,spec/temporal/activities/trigger_dev_environment_update_activity_spec.rb
+--seed 6081
+--format json
+--out tmp/test_prof/pinned-6081.json
