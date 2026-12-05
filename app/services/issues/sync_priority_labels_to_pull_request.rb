@@ -36,7 +36,7 @@ module Issues
     # Reconcile when the implementation relation itself changes. This is
     # deliberately separate from issue-label changes: a P1 issue can be
     # linked after its last label update.
-    def self.call_for_pull_request(pull_request) # @spec PRIORITY-LABEL-SYNC-006
+    def self.call_for_pull_request(pull_request:) # @spec PRIORITY-LABEL-SYNC-006
       return unless pull_request.is_pull_request?
 
       reconcile_pull_request(project: pull_request.project, pull_request: pull_request)
@@ -81,9 +81,14 @@ module Issues
     end
     private_class_method :label_diff
 
+    # A human override replaces the priority label Paid inherited; it does
+    # not keep that label next to a different one. A pull request that still
+    # carries the inherited label on top of the desired label is a removal
+    # Paid could not complete, so the queued retry has to repair it instead
+    # of preserving it as an explicit choice.
     def self.explicit_override?(pull_request, current, desired)
       inherited = pull_request.inherited_priority_label
-      return current != [ inherited ] if inherited.present?
+      return (current - desired) != [ inherited ] if inherited.present?
 
       current.any? && current != desired && !paid_inherited_priority?(pull_request)
     end
@@ -168,6 +173,9 @@ module Issues
     end
     private_class_method :raise_removal_failure
 
+    # A failed removal leaves the stale label on the pull request. Keeping the
+    # previously inherited label in that case is what lets the retry tell the
+    # pending removal apart from a human override.
     def self.persist_local_labels(project, pull_request, to_add:, removed:, failed:)
       pull_request.with_lock do
         labels = ((pull_request.labels - removed) + to_add).uniq

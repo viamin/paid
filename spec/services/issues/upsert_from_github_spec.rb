@@ -23,11 +23,23 @@ RSpec.describe Issues::UpsertFromGithub do
       )
     end
 
+    # The real client is used here so examples that exercise other client
+    # behavior keep their HTTP-backed coverage; only the Development-link
+    # read this feature adds is stubbed.
     before do
-      client = instance_double(GithubClient, pull_request_closing_issue_references: [])
-      allow(client).to receive(:add_labels_to_issue)
-      allow(client).to receive(:remove_labels_from_issue).and_return(removed: [], failed: [])
-      allow(GithubClient).to receive(:new).and_return(client)
+      stub_request(:post, "https://api.github.com/graphql").to_return(
+        status: 200,
+        body: {
+          data: {
+            repository: {
+              pullRequest: {
+                closingIssuesReferences: { nodes: [], pageInfo: { hasNextPage: false } }
+              }
+            }
+          }
+        }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
     end
 
     it "keeps syncing the PR when Development-link evidence is unavailable" do # @spec PRIORITY-LABEL-SYNC-006

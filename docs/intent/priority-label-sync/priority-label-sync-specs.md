@@ -58,14 +58,17 @@
   reconcile its priority even if the linked issue's labels are unchanged. When
   several implementation issues link to one pull request, it SHALL mirror the
   highest configured priority among them unless the pull request's synchronized
-  priority differs from the last priority Paid inherited, in which case it
-  SHALL preserve that explicit override. Supported body closing references and
+  priority carries a label beyond the desired one that Paid did not inherit, in
+  which case it SHALL preserve that explicit override; a pull request still
+  carrying the last priority Paid inherited beside the desired one is a removal
+  the retry SHALL complete. Supported body closing references and
   repository-qualified GitHub Development relationships SHALL create links;
   unavailable Development evidence SHALL preserve stored links while an
   available empty result SHALL remove them. Dependency declarations and
   ordinary mentions SHALL NOT create implementation links. Existing open pull
   requests SHALL be reconciled through a bounded, tenant-scoped, idempotent
-  deployment backfill.
+  deployment backfill that reads each pull request from the repository the
+  project reads work items from.
   *Code:* `Issues::ReconcilePullRequestSource`,
   `Issues::SyncPriorityLabelsToPullRequest.call_for_pull_request`,
   `GithubClient#pull_request_closing_issue_references`,

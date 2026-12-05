@@ -36,4 +36,20 @@ RSpec.describe PullRequestImplementationLinkBackfillJob do
     expect { described_class.perform_now }
       .to have_enqueued_job(described_class).with(project_id: project.id)
   end
+
+  it "fetches pull requests from the repository the project reads work items from" do # @spec PRIORITY-LABEL-SYNC-006
+    project.update!(pr_target: "upstream", upstream_full_name: "upstream/repo",
+      auto_add_labels_enabled: false, inherit_priority_labels: false, auto_fix_merge_conflicts: false)
+    source = create(:issue, project:, github_number: 12, labels: [ "P1" ])
+    pull_request = create(:issue, :pull_request, project:, github_number: 42, body: "old body")
+    allow(GithubClient).to receive(:new).and_return(client)
+    allow(client).to receive(:issue).with("upstream/repo", 42).and_return(github_pull_request(pull_request))
+    allow(client).to receive(:pull_request_closing_issue_references).and_return([])
+    allow(client).to receive(:add_labels_to_issue)
+
+    described_class.perform_now(project_id: project.id)
+
+    expect(client).to have_received(:issue).with("upstream/repo", 42)
+    expect(pull_request.reload.implementation_issues).to contain_exactly(source)
+  end
 end

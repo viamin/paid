@@ -26,9 +26,11 @@ may implement several issues; its desired priority is the highest configured
 priority present among those issues. Establishing or removing an implementation
 link reconciles the PR even when no issue label changed.
 
-Paid records the priority it last inherited on the pull-request row. When a
-later GitHub sync reports a different PR priority, reconciliation preserves
-that explicit override. A manually opened PR whose existing priority has no
+Paid records the priority it last inherited on the pull-request row. A pull
+request whose only priority label beyond the desired one is that inherited
+label is a removal Paid could not complete, not a human's choice, so the
+queued retry repairs it. Any other difference is an explicit override that
+reconciliation preserves. A manually opened PR whose existing priority has no
 Paid provenance is also explicit. Producing-run evidence lets legacy
 Paid-created PRs establish provenance during their next reconciliation.
 
@@ -83,7 +85,10 @@ final implementation link does not also delete the retry's lookup path.
 `PullRequestImplementationLinkBackfillJob` runs at application startup and
 reconciles existing open PR rows in tenant-scoped batches. It reuses the normal
 GitHub upsert and priority paths, is safe to repeat, and continues each project
-with a cursor until its persisted PRs have been visited.
+with a cursor until its persisted PRs have been visited. It reads each pull
+request from `project.issue_target_repository` — the repository the project
+reads work items from — so an upstream-targeted project resolves its pull
+requests in the upstream repository rather than in its fork.
 
 When that retry policy is exhausted, the job reports the terminal GitHub
 failure to the target's owning account. Its argument identifies an issue or
@@ -94,10 +99,12 @@ for both the job tenant context and the post-callback exception notification.
 
 `GithubClient#remove_labels_from_issue` attempts each removal independently
 and reports failures rather than raising. The reconciliation treats a
-non-empty `failed` result as a failed write: it first persists the subset of
-labels confirmed removed locally, then raises into the same retry path. This
-ensures the retry only re-attempts labels that remain stale rather than
-repeating successful removals.
+non-empty `failed` result as a failed write: it persists the labels confirmed
+removed together with the labels added, leaves the recorded inherited priority
+pointing at the label whose removal failed, and then raises into the same
+retry path. This ensures the retry only re-attempts labels that remain stale
+rather than repeating successful removals, and the retained inherited priority
+keeps the retry from reading that partial write as an explicit override.
 
 ## Interplay with PR Label Recovery
 
