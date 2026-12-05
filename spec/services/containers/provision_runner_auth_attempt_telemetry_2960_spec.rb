@@ -252,6 +252,8 @@ RSpec.describe Containers::Provision do
     let(:service) { described_class.new(agent_run: agent_run, project: project, backend: local_backend) }
 
     before do
+      allow(container).to receive(:id).and_return("codex-telemetry-container")
+      File.write(File.join(codex_config_dir, "auth.json"), "{}")
       allow(service).to receive_messages(
         codex_subscription_auth_source_path: codex_config_dir,
         container: container,
@@ -270,6 +272,8 @@ RSpec.describe Containers::Provision do
     end
 
     it "records a harvested result when the rotated credential is returned" do
+      service.instance_variable_set(:@codex_host_auth_digest,
+        Digest::SHA256.file(File.join(codex_config_dir, "auth.json")).hexdigest)
       encoded = Base64.strict_encode64('{"user":"paid"}')
       allow(local_backend).to receive(:exec_in_container).and_return([ [ encoded ], [], 0 ])
 
@@ -279,6 +283,34 @@ RSpec.describe Containers::Provision do
       expect(attempt.result).to eq("harvested")
       expect(attempt.failure_reason).to be_nil
       expect(File.read(File.join(codex_config_dir, "auth.json"))).to eq('{"user":"paid"}')
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "retains host writeback provenance after the activity reconnects" do
+      digest = Digest::SHA256.file(File.join(codex_config_dir, "auth.json")).hexdigest
+      service.send(:record_codex_host_auth_digest!, digest)
+      service.remove_instance_variable(:@codex_host_auth_digest)
+      encoded = Base64.strict_encode64('{"rotated":"session"}')
+      allow(local_backend).to receive(:exec_in_container).and_return([ [ encoded ], [], 0 ])
+
+      service.send(:sync_codex_auth_file_to_source!)
+
+      expect(File.read(File.join(codex_config_dir, "auth.json"))).to eq('{"rotated":"session"}')
+      expect(agent_run.reload.external_metadata.dig("codex_host_auth_snapshot", "container_id")).to eq(container.id)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "preserves host credentials replaced by a concurrent login" do
+      source = File.join(codex_config_dir, "auth.json")
+      service.instance_variable_set(:@codex_host_auth_digest, Digest::SHA256.file(source).hexdigest)
+      File.write(source, '{"newer":"login"}')
+      encoded = Base64.strict_encode64('{"older":"session"}')
+      allow(local_backend).to receive(:exec_in_container).and_return([ [ encoded ], [], 0 ])
+
+      service.send(:sync_codex_auth_file_to_source!)
+
+      expect(File.read(source)).to eq('{"newer":"login"}')
+      expect(service).to have_received(:log_system).with("container.codex_host_harvest_skipped_stale_source")
     end
 
     it "records a harvest failure when the container exec fails" do

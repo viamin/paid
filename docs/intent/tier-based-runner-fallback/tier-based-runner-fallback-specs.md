@@ -167,7 +167,9 @@
   `spec/services/agent_runs/issue_dispatch_failure_history_spec.rb`.
 
 - [x] **RUNNER-FALLBACK-013** — When `agent-harness` reports a structured
-  provider subscription usage limit for a runner attempt, the system SHALL
+  provider subscription usage limit for a runner attempt, through either the
+  legacy rate-limit category or a normalized rate-limit code with subscription
+  evidence, the system SHALL
   record that public attempt as `rate_limited`, mark the corresponding
   `RunnerState` unavailable until the provider-supplied reset time or a bounded
   subscription-limit retry window, and continue to eligible fallback runners.
@@ -185,11 +187,15 @@
 - [x] **RUNNER-FALLBACK-014** — When a runner smoke preflight times out, the
   system SHALL retry that smoke only after confirming that the run's persisted
   reference still identifies its execution environment and it remains
-  available. If preparation cleanup invalidated or replaced the environment,
+  available without watchdog stop intent. Watchdog timeouts SHALL publish stop
+  intent in their diagnostics before escaping, and a pending stop SHALL reject
+  reuse even while Docker reports the container running. If preparation cleanup
+  invalidated or replaced the environment,
   the system SHALL retain the original timeout and diagnostics as
   the failed attempt's `preflight_timeout` outcome, SHALL NOT replace it with
   `ContainerNotProvisioned`, and MAY reprovision only through the existing
-  fallback recovery policy before a later eligible runner executes. Eligibility
+  fallback recovery policy before a later eligible runner executes. A pending
+  watchdog stop SHALL require fresh infrastructure for that eligible fallback. Eligibility
   SHALL include the attempt-time tier-model resolution gate, except that
   direct-outbound runners remain eligible when their tier resolution fails.
   *Code:* `Activities::RunAgentActivity#run_runner_preflight!`,
@@ -209,4 +215,26 @@
   startup transcript prefix, including when the final provider envelope has
   no trailing newline.
   *Code:* `Activities::RunAgentActivity`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [x] **RUNNER-FALLBACK-018** — Failed harness and smoke preflights SHALL retain
+  bounded structured diagnostics in run logs and runner attempts. Paid SHALL
+  allowlist categories, normalized codes, numeric status/retry facts, and known
+  stages, including public MiniMax provider-request and request-validation
+  evidence; raw responses, arbitrary messages, headers, endpoints and credentials
+  SHALL NOT enter those diagnostics. Smoke timeout evidence SHALL identify the
+  container, attempts, and whether harness preflight passed. Unknown inspection
+  or provider facts SHALL remain explicitly unavailable. Existing retry and
+  rate-limit decisions SHALL remain unchanged.
+  *Code:* `Activities::RunAgentActivity`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [x] **RUNNER-FALLBACK-019** — While a runner's harness preflight, smoke
+  retries or state repair is executing, Paid SHALL emit periodic Temporal
+  heartbeats through the existing activity-thread boundary and preserve tenant
+  context in the worker thread. Cancellation and preflight errors SHALL
+  propagate without executing the main agent after cancellation. Preflight
+  SHALL NOT invoke main-output loop detection or change smoke deadlines,
+  retry counts, activity timeouts or concurrency.
+  *Code:* `Activities::RunAgentActivity#run_agent_with_runner`.
   *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
