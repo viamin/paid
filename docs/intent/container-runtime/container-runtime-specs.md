@@ -1163,6 +1163,21 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/services/review_dependency_images/register_spec.rb`,
   `spec/services/review_dependency_images/selection_spec.rb`.
 
+- [x] **CONTAINER-RUNTIME-072** — The root `docker-compose.yml` dev/test stack
+  SHALL be launched only through a guard that resolves its Compose project
+  name from the last explicit `-p`, attached `-pNAME`, or `--project-name`
+  option in Docker Compose's global-option prefix, else
+  the effective `COMPOSE_PROJECT_NAME` (the process environment, then selected
+  `--env-file` values or the project `.env`), else a deterministic checkout-scoped default distinct
+  from the operating devcontainer and other checkouts. Before invoking Docker
+  Compose, the guard SHALL reject a
+  resolved name that matches the operating devcontainer's Compose project
+  (`paid`) or its implicit rails-app build image (`paid-rails-app`), without
+  starting a build, tag, recreate, or cleanup action. An accepted non-default
+  name SHALL be forwarded without duplicating the project-name flag.
+  *Tests:* `spec/lib/dev_compose_spec.rb`.
+  *Code:* `bin/dev-compose`.
+
 - [ ] **CONTAINER-RUNTIME-073** — When admitting work to a selected backend,
   Paid SHALL apply user manual concurrency and project parallelism to that
   backend's agent and dependency-build reservations only, including its declared
