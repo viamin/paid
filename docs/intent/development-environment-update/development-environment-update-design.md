@@ -19,6 +19,13 @@ reading GitHub changes or launching `bin/dev-update`. This leaves explicit
 operator adoption and recovery available without making automatic updates
 responsible for choosing a new known-good revision (MAIN-CI-010).
 
+## Database Retention
+
+Development updates run required migrations but never prune worktree databases.
+A removed worktree does not prove its database has no retained data. Operators
+can inspect `bin/prune-worktree-databases` in its default dry-run mode; destructive
+cleanup requires the separate database-safety confirmation and snapshot process.
+
 ## Auto-Stash Safety
 
 Before pulling, the updater may temporarily stash a dirty working tree. The
@@ -217,9 +224,9 @@ pulling; a deferred pre-pull update does not change the checkout.
 
 Migration execution is explicit, disables automatic schema dumping, and runs
 once per invocation. A migration failure stops the update before restart and
-is reported as a migration failure. Setup and orphan database pruning remain
-part of the stopped restart path. Successful migration does not imply worker
-adoption: failed admission still reports the update as deferred.
+is reported as a migration failure. Setup remains part of the stopped restart
+path without orphan database pruning. Successful migration does not imply
+worker adoption: failed admission still reports the update as deferred.
 
 ## Rolling Worker Updates
 
