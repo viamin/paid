@@ -213,6 +213,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
       expect(status).to be_success, stderr
       expect(File.readlines(attempts_path, chomp: true)).to eq(%w[1 2])
       expect(File.exist?(ready_path)).to be(true)
+      expect(File.read(environment.fetch("NATIVE_TOOL_CLEANUP_ORDER_PATH"))).to eq("before-attempt-2\n")
       expect(terminated_or_zombie?(Integer(File.read(child_pid_path)))).to be(true)
     end
   end
@@ -459,6 +460,14 @@ RSpec.describe RetryWithProcessGroup, :no_db do
       if [[ -f "$NATIVE_TOOL_ATTEMPTS_PATH" ]]; then
         attempt="$(( $(wc -l < "$NATIVE_TOOL_ATTEMPTS_PATH") + 1 ))"
       fi
+      if [[ -f "$NATIVE_TOOL_CHILD_PID_PATH" ]]; then
+        read -r child_pid < "$NATIVE_TOOL_CHILD_PID_PATH"
+        if read -r _ _ child_state _ 2>/dev/null < "/proc/$child_pid/stat" && [[ "$child_state" != "Z" ]]; then
+          echo 'previous download child is still live before retry' >&2
+          exit 70
+        fi
+        printf 'before-attempt-%s\\n' "$attempt" > "$NATIVE_TOOL_CLEANUP_ORDER_PATH"
+      fi
       printf '%s\\n' "$attempt" >> "$NATIVE_TOOL_ATTEMPTS_PATH"
       if (( attempt <= #{failures} )); then
         #{"sleep 60 & echo $! > \"$NATIVE_TOOL_CHILD_PID_PATH\"" if lingering_child}
@@ -480,7 +489,8 @@ RSpec.describe RetryWithProcessGroup, :no_db do
         "PATH" => "#{directory}:#{ENV.fetch("PATH")}",
         "NATIVE_TOOL_ATTEMPTS_PATH" => attempts_path,
         "NATIVE_TOOL_READY_PATH" => ready_path,
-        "NATIVE_TOOL_CHILD_PID_PATH" => child_pid_path
+        "NATIVE_TOOL_CHILD_PID_PATH" => child_pid_path,
+        "NATIVE_TOOL_CLEANUP_ORDER_PATH" => File.join(directory, "cleanup-order")
       }, installer_path, attempts_path, ready_path, child_pid_path
     )
   ensure
