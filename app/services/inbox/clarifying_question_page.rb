@@ -8,7 +8,7 @@ module Inbox
     PAGE_SIZE = 25
     CANDIDATE_BATCH_SIZE = 50
 
-    Result = Data.define(:entries, :next_page)
+    Result = Data.define(:entries, :next_page, :last_page)
 
     def self.call(...)
       new(...).call
@@ -37,7 +37,11 @@ module Inbox
         visible << entry
         break if visible.size > PAGE_SIZE
       end
-      Result.new(entries: visible.first(PAGE_SIZE), next_page: visible[PAGE_SIZE] ? page + 1 : nil)
+      Result.new(
+        entries: visible.first(PAGE_SIZE),
+        next_page: visible[PAGE_SIZE] ? page + 1 : nil,
+        last_page: visible.empty? ? last_page(skipped) : nil
+      )
     end
 
     private
@@ -71,6 +75,12 @@ module Inbox
       (page - 1) * PAGE_SIZE
     end
 
+    def last_page(skipped)
+      return if skipped.zero?
+
+      (skipped + PAGE_SIZE - 1) / PAGE_SIZE
+    end
+
     def ordered_issues
       @ordered_issues ||= Issue.joins(:project).preload(:project)
         .where(project_id: project_ids, paid_state: "needs_input", github_state: "open")
@@ -79,11 +89,10 @@ module Inbox
     end
 
     def project_ids
-      return projects.map(&:id) if projects.any?
+      visible_ids = Inbox::Queue.new(user:).visible_project_ids
+      return visible_ids if projects.empty?
 
-      owner_ids = [ user.id ]
-      owner_ids << nil if AgentRun.orphaned_project_owner?(user)
-      Project.where(account_id: user.account_id, created_by_id: owner_ids, active: true).pluck(:id)
+      visible_ids.intersection(projects.map(&:id))
     end
 
     def entry_for(issue)

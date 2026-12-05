@@ -93,6 +93,37 @@ RSpec.describe "Inbox" do
     expect(Nokogiri::HTML(response.body).css("#inbox-list li").size).to eq(1)
   end
 
+  # @spec OPERATOR-INBOX-028
+  it "does not expose another owner's clarifying questions through a crafted project filter" do
+    hidden_project = create(:project, :inactive, account:, created_by: create(:user, account:))
+    hidden_project.update_column(:active, true)
+    hidden_issue = create(:issue, :needs_input, project: hidden_project,
+      needs_input_questions: [ "What should happen?" ])
+
+    get inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND, project_ids: [ hidden_project.id ])
+
+    expect(response).to have_http_status(:ok)
+    expect(response.body).not_to include(hidden_issue.title)
+  end
+
+  # @spec OPERATOR-INBOX-028
+  it "handles a malformed page value" do
+    create(:issue, :needs_input, project:, needs_input_questions: [ "What should happen?" ])
+
+    get inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND, page: [ "2" ])
+
+    expect(response).to have_http_status(:ok)
+  end
+
+  # @spec OPERATOR-INBOX-028
+  it "redirects an out-of-range page to the last reachable page in one hop" do
+    create_list(:issue, 26, :needs_input, project:, needs_input_questions: [ "What should happen?" ])
+
+    get inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND, page: 100)
+
+    expect(response).to redirect_to(inbox_path(kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND, page: 2))
+  end
+
   def cycle_analysis_run(status: "completed", recommendation: nil, repair: nil, coverage: nil)
     issues = Array.new(3) { create(:issue, project:, github_state: "open") }
     create_legacy_issue_dependency(issue: issues[0], depends_on_issue: issues[1],

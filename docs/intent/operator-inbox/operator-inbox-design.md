@@ -104,8 +104,9 @@ lookup.
 
 The high-volume clarifying-question collection uses a page projection rather
 than constructing the heterogeneous queue and slicing it in the controller.
-It reads ordered issue candidates in fixed-size batches, builds entry payloads
-only for one candidate batch, and discards entries before the requested page.
+It reads ordered issue candidates in fixed-size batches, retains entry payloads
+for at most one candidate batch at a time, and discards entries from preceding
+candidates while advancing to the requested page.
 Personal removals, phase relevance, and the allowlisted queue search run on
 each candidate before it advances the page, so an item skipped by a removal or
 phase remains absent without creating a gap. This leaves a deliberately

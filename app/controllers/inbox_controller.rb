@@ -140,9 +140,10 @@ class InboxController < ApplicationController
   def load_inbox_entries
     return @inbox_entries = inbox_queue.call unless paginated_clarifying_question_list?
 
+    @inbox_page_number = inbox_page_number
     @inbox_page = Inbox::ClarifyingQuestionPage.call(
       user: current_user, projects: @scoped_projects, sort: @selected_sort,
-      scope: @selected_scope, query: @inbox_query, page: inbox_page_number
+      scope: @selected_scope, query: @inbox_query, page: @inbox_page_number
     )
     @inbox_entries = @inbox_page.entries
   end
@@ -243,8 +244,8 @@ class InboxController < ApplicationController
   # the fully unfiltered view (keeping only `sort`) rather than guessing at
   # the "nearest" non-empty combination (#4276).
   def redirect_for_empty_filtered_combination
-    if @inbox_page && @inbox_entries.empty? && inbox_page_number > 1
-      redirect_to inbox_path(**inbox_redirect_params.merge(page: inbox_page_number - 1)), status: :see_other
+    if @inbox_page && @inbox_entries.empty? && @inbox_page_number > 1
+      redirect_to inbox_path(**inbox_redirect_params.merge(page: @inbox_page.last_page || 1)), status: :see_other
       return
     end
     return if @inbox_entries.present?

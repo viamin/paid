@@ -176,8 +176,8 @@
                detail_classes: @detail_view ? "block" : "hidden lg:block" %>
     <% if @inbox_page %>
       <nav class="mt-4 flex items-center justify-end gap-3 text-sm" aria-label="Inbox pages">
-        <% if params[:page].to_i > 1 %>
-          <%= link_to "Previous", inbox_path(**inbox_query_params(page: params[:page].to_i - 1)), class: "font-medium text-indigo-600 hover:text-indigo-500" %>
+        <% if @inbox_page_number > 1 %>
+          <%= link_to "Previous", inbox_path(**inbox_query_params(page: @inbox_page_number - 1)), class: "font-medium text-indigo-600 hover:text-indigo-500" %>
         <% end %>
         <% if @inbox_page.next_page %>
           <%= link_to "Next", inbox_path(**inbox_query_params(page: @inbox_page.next_page)), class: "font-medium text-indigo-600 hover:text-indigo-500" %>
