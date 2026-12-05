@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/config/application_job_queue_priority_spec.rb,spec/config/ci_configuration_spec.rb,spec/config/ci_workflow_file_spec.rb,.ephemeral-tests/queue_inventory_acceptance_spec.rb
+--seed 5788
+--format json
+--out tmp/test_prof/early-queue-5788-acceptance.json
