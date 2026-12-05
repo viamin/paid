@@ -599,26 +599,49 @@ module PartialCloseouts
       end
     end
 
-    def publish_parent_dependencies! # @spec NO-OUTPUT-ISSUE-007
+    def publish_parent_dependencies! # @spec NO-OUTPUT-ISSUE-007 PARTIAL-CLOSEOUT-039 DEPENDENCY-DECLARATIONS-012
       # DependencyCycle reads this association while validating reusable owners.
       # Query through IssueDependency here so a newly persisted edge is visible
       # even when that earlier read populated the association cache.
-      numbers = IssueDependency.where(issue: agent_run.issue).includes(:depends_on_issue)
-        .filter_map { |dependency| dependency.depends_on_issue&.github_number }
-      return if numbers.empty?
+      dependencies = IssueDependency.where(issue: agent_run.issue).includes(depends_on_issue: :project)
+      github_numbers, dependency_references = dependencies.each_with_object([ [], [] ]) do |dependency, references|
+        append_dependency_reference(dependency, references)
+      end
+      return if github_numbers.empty? && dependency_references.empty?
 
       # Base the rewrite on the live GitHub body, not the local copy, so
       # human edits made since the last sync survive (same pattern as
       # CreateMultipleIssuesActivity#update_parent_issue).
       body = agent_run.project.client.issue(agent_run.project.full_name, agent_run.issue.github_number).body.to_s
       updated_body = ProjectConventions::IssueDependencies.append_dependency_lines(
-        project: agent_run.project, github_numbers: numbers, body:, resolved: dependency_conventions
+        project: agent_run.project, github_numbers:, dependency_references:, body:, resolved: dependency_conventions
       )
       return if updated_body == body
 
       agent_run.project.client.update_issue(agent_run.project.full_name, agent_run.issue.github_number, body: updated_body)
       record_pending_sync!(updated_body)
       agent_run.issue.update!(body: updated_body)
+    end
+
+    def append_dependency_reference(dependency, references)
+      target = dependency.depends_on_issue
+      if target && same_issue_repository?(target.project)
+        return references.last << [ target.github_number, nil, true ] if dependency.requires_deployment?
+
+        return references.first << target.github_number
+      end
+      if target
+        return references.last << [ target.github_number, target.project.issue_target_repository,
+          dependency.requires_deployment? ]
+      end
+      return unless dependency.external?
+
+      references.last << [ dependency.depends_on_number,
+        "#{dependency.depends_on_owner}/#{dependency.depends_on_repo}", dependency.requires_deployment? ]
+    end
+
+    def same_issue_repository?(project)
+      project.issue_target_repository.casecmp?(agent_run.project.issue_target_repository)
     end
 
     def record_pending_sync!(expected_body)

@@ -46,6 +46,12 @@ RSpec.describe ProjectConventions::IssueDependencies do
     expect(
       described_class.blocked_by_line(project: first_project, repo: "acme/repo", github_number: 34, resolved:)
     ).to eq("Awaits acme/repo#34")
+    expect(
+      described_class.deployment_line(project: first_project, github_number: 12, resolved:)
+    ).to eq("Awaits deployment of #12")
+    expect(
+      described_class.deployment_line(project: first_project, repo: "acme/repo", github_number: 34, resolved:)
+    ).to eq("Awaits deployment of acme/repo#34")
     expect(described_class.heading(project: first_project, resolved:)).to eq("## Blockers")
   end
 
