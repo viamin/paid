@@ -392,7 +392,8 @@ RSpec.describe Llm::Request do
       per_runner_timeout: 60, fallback_runner_identifiers: [ fallback.routing_key ],
       response_validator: ->(candidate) { candidate.output == "ok" })
 
-    expect(result).to eq(malformed)
+    GC.start(full_mark: true, immediate_sweep: true)
+    expect(result).to equal(malformed)
     expect(described_class.attempt_trace_for(result)).to include(selected_attempt_ordinal: 2)
   end
 
@@ -409,9 +410,29 @@ RSpec.describe Llm::Request do
     expect { described_class.call(agent_run: run, prompt: "Assess", timeout: 120,
       per_runner_timeout: 60, fallback_runner_identifiers: [ fallback.routing_key ]) }
       .to raise_error(AgentHarness::TimeoutError, "fallback timeout") do |error|
+        GC.start(full_mark: true, immediate_sweep: true)
         expect(error).to be_frozen
         expect(described_class.attempt_trace_for(error)).to include(selected_attempt_ordinal: 2)
       end
+  end
+
+  # @spec LLM-ROUTING-012
+  it "retains independent traces for equal frozen responses across garbage collection" do
+    response_type = Struct.new(:output) do
+      def success? = true
+    end
+    first = response_type.new("ok").freeze
+    second = response_type.new("ok").freeze
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_return(first, second)
+
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "first")).to equal(first)
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "second")).to equal(second)
+    GC.start(full_mark: true, immediate_sweep: true)
+
+    expect(first).to eql(second)
+    expect(described_class.attempt_trace_for(first)).to include(request_id: "first")
+    expect(described_class.attempt_trace_for(second)).to include(request_id: "second")
   end
 
   # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059
