@@ -102,7 +102,10 @@ print(time.monotonic()+budget)
     arguments+=(--stopped)
   else
     [ -z "$stopped" ] || return 1
-    WORKER_ADMISSION_COHORT="$(worker_admission_discover "$budget")" || return 1
+    WORKER_ADMISSION_COHORT="$(worker_admission_discover "$budget")" || {
+      printf 'Worker discovery failed: %s\n' "$WORKER_ADMISSION_COHORT" >&2
+      return 1
+    }
     identities="$(python3 -c 'import json,sys; value=json.loads(sys.argv[1]); print("\n".join(role+"="+str(value[role]["pid"])+":"+str(value[role]["start_ticks"]) for role in ("agent","poll")))' "$WORKER_ADMISSION_COHORT")" || return 1
     while IFS= read -r entry; do
       arguments+=(--process "$entry")

@@ -8,6 +8,8 @@ class ProcessRunQueueJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
   queue_as :default
+  # @spec RAILS-CONTROL-PLANE-044
+  queue_with_priority(-10)
 
   good_job_control_concurrency_with(
     total_limit: 1,

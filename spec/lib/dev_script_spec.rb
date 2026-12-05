@@ -250,7 +250,7 @@ RSpec.describe "bin/dev" do # rubocop:disable RSpec/DescribeClass
       _stdout, stderr, status = Open3.capture3(env, script_path, chdir: dir)
 
       expect(status.success?).to be(true), stderr
-      expect(overmind_invocation_log(dir)).to include("ARGS=start --timeout 45 --can-die jobs -f Procfile.dev -F config/overmind.tmux.conf")
+      expect(overmind_invocation_log(dir)).to include("ARGS=start --timeout 45 --can-die jobs,worker_poll,worker_agent -f Procfile.dev -F config/overmind.tmux.conf")
       expect(overmind_invocation_log(dir)).not_to include("--auto-restart")
       procfile = File.read(File.expand_path("../../Procfile.dev", __dir__))
       expect(procfile).to include("web: bin/dev-web")
@@ -268,7 +268,7 @@ RSpec.describe "bin/dev" do # rubocop:disable RSpec/DescribeClass
       _stdout, stderr, status = Open3.capture3(env, script_path, chdir: dir)
 
       expect(status.success?).to be(true), stderr
-      expect(overmind_invocation_log(dir)).to include("ARGS=start --timeout 90 --can-die jobs")
+      expect(overmind_invocation_log(dir)).to include("ARGS=start --timeout 90 --can-die jobs,worker_poll,worker_agent")
     end
   end
 
