@@ -1968,7 +1968,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_184554) do
     t.datetime "updated_at", null: false
     t.index ["approved_by_id"], name: "index_feature_intent_approval_revisions_on_approved_by_id"
     t.index ["feature_intent_id", "revision_number"], name: "index_feature_intent_approval_revisions_unique_revision", unique: true
-    t.index ["feature_intent_id"], name: "index_feature_intent_approval_revisions_on_feature_intent_id"
   end
 
   create_table "feature_intent_completions", comment: "Completion-cycle state and remote-write receipts for confidence-driven feature delivery.", force: :cascade do |t|
