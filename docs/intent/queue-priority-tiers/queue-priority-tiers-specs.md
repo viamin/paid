@@ -163,6 +163,8 @@
   Both Ruby and SQL priority predicates SHALL reject an orphaned run before
   the next refresh. Revocation SHALL preserve the run's identity and queue age and SHALL not
   bypass authorization, tenant/phase, fairness, capacity, or retry guards.
+  Candidate discovery SHALL use a partial database index restricted to fresh,
+  unclaimed automatic coding candidates rather than scanning historical runs.
   *Code:* `AgentRuns::RefreshDependencyBottleneckPriority`,
   `AgentRun::QUEUE_PRIORITY_CASE_SQL`, `ProcessRunQueueJob`.
   *Test:* `spec/services/agent_runs/refresh_dependency_bottleneck_priority_spec.rb`,

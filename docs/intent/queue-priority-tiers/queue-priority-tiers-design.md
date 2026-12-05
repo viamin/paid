@@ -140,6 +140,10 @@ the local dependency or open-PR fact no longer supports it. A deleted source
 issue immediately removes eligibility in both Ruby and SQL; refresh clears
 its orphaned marker even when no other candidates remain.
 
+A covering partial index on project, issue, and run identity restricts this
+lookup to unclaimed automatic coding candidates. Its predicate matches the
+refresh relation; concurrent index creation preserves writes during rollout.
+
 The marker is an ordering observation, not an admission result. It neither
 changes the original queue episode, trigger, initiator, continuation identity,
 budget nor execution authority, and it never bypasses the normal capacity,
