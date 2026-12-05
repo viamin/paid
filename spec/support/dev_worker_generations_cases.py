@@ -51,7 +51,7 @@ class GenerationCases(unittest.TestCase):
         primary.write_text('stale-fallback-key')
         source = self.root / 'replacement/source'
         source.mkdir(parents=True)
-        environment = dict(self.manager.environment, SECRET_KEY_BASE='updater-only-key')
+        environment = {'SECRET_KEY_BASE': 'updater-only-key'}
         before = dict(environment)
         with patch.object(self.manager, 'primary_supervisor_environment', return_value=None), \
                 self.resolved_key() as command:
