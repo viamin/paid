@@ -22,6 +22,66 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-064
     allow(backend).to receive(:backing_storage_observation) { { scope: "verified", available_bytes: 20.gigabytes, observed_at: Time.current } }
   end
 
+  context "when rechecking a scheduler-admitted image" do
+    let(:reservation) do
+      create(:execution_reservation,
+        review_dependency_build: create(:review_dependency_build, project: project, user: owner))
+    end
+    let(:observed_agent_bytes) { 3.gigabytes }
+    let(:fresh_sample) { true }
+    let(:admitted_snapshot) do
+      instance_double(Capacity::DockerSnapshot::Snapshot,
+        fresh?: fresh_sample, degraded?: false, backing_storage_available?: true,
+        backing_storage_available_bytes: 16.gigabytes, available_memory_bytes: 2.gigabytes,
+        to_run_admission_h: { agent_memory_bytes: observed_agent_bytes })
+    end
+
+    before do
+      FeatureFlags.enable!(:central_execution_admission, project: project)
+      reservation.update!(state: "waiting")
+      reservation.update!(state: "admitted", admitted_at: Time.current, dispatch_job_id: SecureRandom.uuid)
+      create(:agent_run, project: project, status: "running", container_host: "local",
+        external_metadata: { "requested_resources" => {
+          "cpu_quota" => 100_000, "memory_bytes" => 4.gigabytes, "disk_bytes" => 1.gigabyte
+        } })
+      allow(backend).to receive(:system_info).and_return(
+        { "MemTotal" => 32.gigabytes, "NCPU" => 8, "PaidHostMemAvailable" => 5.gigabytes })
+      allow(Capacity::DockerSnapshot).to receive(:call).and_return(admitted_snapshot)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "rechecks remaining growth without reserving observed usage and the admitted image twice" do
+      expect do
+        described_class.ensure_capacity!(project: project, user: owner, backend: backend,
+          already_admitted: true, execution_reservation: reservation)
+      end.not_to raise_error
+    end
+
+    context "when agent usage is unobserved" do
+      let(:observed_agent_bytes) { 0 }
+
+      # @spec EXECUTION-ADMISSION-003
+      it "retains the full unobserved growth reserve" do
+        expect do
+          described_class.ensure_capacity!(project: project, user: owner, backend: backend,
+            already_admitted: true, execution_reservation: reservation)
+        end.to raise_error(described_class::DeferredError)
+      end
+    end
+
+    context "when the observation is stale" do
+      let(:fresh_sample) { false }
+
+      # @spec EXECUTION-ADMISSION-003
+      it "does not use stale observed usage to release headroom" do
+        expect do
+          described_class.ensure_capacity!(project: project, user: owner, backend: backend,
+            already_admitted: true, execution_reservation: reservation)
+        end.to raise_error(described_class::DeferredError)
+      end
+    end
+  end
+
   it "admits and enqueues just one build for unchanged dependency inputs" do
     first = described_class.call(project: project, user: owner, revision: revision, backend: backend)
     expect(first.status).to eq("queued")
