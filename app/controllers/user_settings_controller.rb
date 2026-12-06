@@ -9,7 +9,7 @@ class UserSettingsController < ApplicationController
     load_knowledge_readiness
   end
 
-  # @spec CONTAINER-RUNTIME-061
+  # @spec CONTAINER-RUNTIME-075
   def update
     authorize @user_setting
 
