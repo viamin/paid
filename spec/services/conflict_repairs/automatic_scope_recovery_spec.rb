@@ -617,6 +617,24 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
         "status" => "queued", "failure_category" => "transient_provider", "attempts_consumed" => 1)
     end
 
+    it "does not reuse an earlier timeout explanation as authority for a terminal second attempt" do # @spec AUTO-MERGE-015
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_call_original
+      allow(Llm::Request).to receive(:call).and_raise(AgentHarness::TimeoutError.new("Deadline spent"))
+      execute
+      request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+      expect(request).to include("status" => "queued", "attempts_consumed" => 1)
+      expect(ConflictRepairScopeEvidence.where(agent_run: run).sole.explanation).to include("TimeoutError")
+      allow(Llm::Request).to receive(:call).and_return(instance_double(AgentHarness::Response, success?: false))
+
+      travel_to(Time.iso8601(request.fetch("retry_at"))) do
+        expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      end
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "unavailable", "failure_category" => "deterministic_unavailable", "attempts_consumed" => 2)
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
+
     it "retains typed transport failure through the real assessor" do # @spec AUTO-MERGE-015
       error = AgentHarness::Error.new("Request failed", original_error: Faraday::ConnectionFailed.new("Connection lost"))
       allow(ConflictRepairs::AssessScope).to receive(:call).and_call_original
