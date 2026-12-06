@@ -12,7 +12,7 @@ module Paid
         @root, @client, @candidate, @context = root, client, RspecImpact.revision(candidate), context
       end
 
-      # @spec TEST-SUITE-034 TEST-SUITE-035 TEST-SUITE-036 TEST-SUITE-038 TEST-SUITE-054 TEST-SUITE-056
+      # @spec TEST-SUITE-034 TEST-SUITE-035 TEST-SUITE-036 TEST-SUITE-038 TEST-SUITE-055 TEST-SUITE-057
       def call
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         @scope = RspecImpact.inventory(@root, @candidate)

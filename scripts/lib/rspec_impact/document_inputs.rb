@@ -5,7 +5,7 @@ module Paid
     module DocumentInputs
       module_function
 
-      # @spec TEST-SUITE-056
+      # @spec TEST-SUITE-057
       def call(root:, revisions:, paths:)
         paths.select do |path|
           next false unless path.start_with?("docs/intent/") && path.end_with?(".md")

@@ -10,9 +10,21 @@
   operating configuration. It SHALL preserve the editing checkout, index,
   untracked work and private snapshots. Missing evidence, unsafe paths,
   configuration conflicts and source drift SHALL defer before worker signals.
-  *Code:* `bin/lib/dev_executor_handoff.py`.
+  An orphaned primary tmux fallback SHALL require exact user-owned server and
+  service-pane identities, no live primary Overmind and no unknown panes; its
+  server and descendants SHALL remain bound through absence verification.
+  An AgentExecutionWorkflow source transition SHALL require bounded successful
+  replay of every open execution against target code with a stable execution
+  inventory. Unknown changes, replay failures, incomplete histories, unavailable
+  observations and exhausted bounds SHALL defer before signals. Qualification
+  SHALL NOT schedule activities, reset histories or change workflow state.
+  Patch-registry changes outside the AgentExecutionWorkflow section SHALL defer;
+  both registry inputs SHALL remain bounded to 64 KiB and bound to the compared
+  old and target revisions.
+  *Code:* `bin/lib/dev_executor_handoff.py`, `lib/paid/dev_executor_workflow_replay.rb`.
   *Tests:* `spec/lib/paid/dev_executor_handoff_spec.rb`,
-  `spec/support/dev_executor_handoff_cases.py`.
+  `spec/support/dev_executor_handoff_cases.py`,
+  `spec/lib/paid/dev_executor_workflow_replay_spec.rb`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-016** — While an accepted-executor
   transition owns maintenance, ordinary generation updates SHALL defer. Paid
@@ -139,6 +151,35 @@
   *Required tests:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/worker_admission_cohort_spec.rb`, the protocol's supplier and
   controller tests, and real unchanged-budget SDK/server adoption evidence.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-018** — When the owner has accepted
+  and deliberately activated the deferred-adoption policy after its bootstrap
+  prerequisite, a self-repository source merge whose independent source,
+  security, review, CI, migration, scope, and acceptance gates passed SHALL
+  durably record its merged revision, changed paths, pull-request lineage and
+  source-acceptance evidence, and SHALL NOT start checkout update, dependency
+  preparation, migration, image switch, worker stop, or worker adoption.
+  Repeated merge observations SHALL preserve prior source evidence and failures
+  while coalescing only the newest compatible target. Before that prerequisite
+  is verified, the policy SHALL remain disabled and SHALL NOT claim source
+  integration is operating adoption.
+  *Planned code:* deferred-adoption request recorder and merge trigger.
+  *Planned test:* persistent activity/service specification.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-019** — When an operator resumes a
+  deferred adoption after the supported #5293/#5326 quiescence capability is
+  available, reconciliation SHALL recheck the exact target, source scope,
+  checkout/dependency/schema compatibility, worker identity and drain
+  readiness before any operating action. It SHALL expose source merged,
+  target prepared, draining, adoption deferred, restart failed and worker
+  adopted with expected and running revisions, bounded active counts, elapsed
+  time and a release condition. Unknown or mixed compatibility, active or
+  ambiguous ownership, timeout, crash, retry exhaustion, or restart failure
+  SHALL remain visible and deferred; repeated reconciliation SHALL be
+  idempotent and SHALL NOT force-restart owners, reopen a live drain, or alter
+  existing attempts, deadlines, queues, concurrency, or shutdown budgets.
+  *Planned code:* reconciliation service and operator projection.
+  *Planned test:* service and devcontainer acceptance evidence.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-009** — When Overmind status includes its
   Ruby wrapper's single absolute tmux-path preamble, supervisor validation and

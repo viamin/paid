@@ -24,7 +24,7 @@ module Paid
           .select { |run| run["status"] == "completed" && run["conclusion"] == "success" }
       end
       def artifacts(run_id) = pages("actions/runs/#{Integer(run_id)}/artifacts", "artifacts")
-      # @spec TEST-SUITE-054
+      # @spec TEST-SUITE-055
       def baseline_artifacts = pages("actions/artifacts", "artifacts", "name" => "rspec-impact-baseline")
       def jobs(run) = pages("actions/runs/#{Integer(run.fetch('id'))}/attempts/#{Integer(run.fetch('run_attempt'))}/jobs", "jobs")
 
@@ -47,7 +47,7 @@ module Paid
         raise Unavailable, "github_incomplete"
       end
 
-      # @spec TEST-SUITE-033 TEST-SUITE-054
+      # @spec TEST-SUITE-033 TEST-SUITE-055
       def download(artifact, path, max_bytes: LIMIT)
         RspecImpact.check(!artifact.fetch("expired") && artifact.fetch("size_in_bytes").between?(1, LIMIT), "artifact_unavailable")
         RspecImpact.check(max_bytes.is_a?(Integer) && max_bytes.between?(1, LIMIT) &&

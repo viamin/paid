@@ -136,7 +136,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     api.define_singleton_method(:baseline_artifacts) { [ artifact, *previous_baselines ] }
   end
 
-  # @spec TEST-SUITE-054
+  # @spec TEST-SUITE-055
   it "avoids per-publisher artifact requests when the repository index identifies eligible runs" do
     api = published_client
     previous_runs = api.publishers
@@ -149,7 +149,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(manifest.fetch("baseline_artifact_id")).to eq(99)
   end
 
-  # @spec TEST-SUITE-054
+  # @spec TEST-SUITE-055
   it "avoids publisher discovery when the repository index is empty" do
     api = published_client
     api.define_singleton_method(:baseline_artifacts) { [] }
@@ -160,7 +160,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
       .to raise_error(Paid::RspecImpact::Unavailable, "baseline_unavailable")
   end
 
-  # @spec TEST-SUITE-054
+  # @spec TEST-SUITE-055
   it "searches indexed baseline artifacts in their newest-first order" do
     api = published_client
     prepend_baseline(api, fingerprint: "f" * 64)
@@ -178,7 +178,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     } ])
   end
 
-  # @spec TEST-SUITE-054
+  # @spec TEST-SUITE-055
   it "bounds the baseline candidate count before downloading another archive" do
     api = published_client
     previous_runs = api.publishers
@@ -196,7 +196,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(api).to have_received(:download).exactly(2).times
   end
 
-  # @spec TEST-SUITE-054
+  # @spec TEST-SUITE-055
   it "charges actual archive bytes rather than the declared metadata size" do
     api = published_client
     prepend_baseline(api, fingerprint: "f" * 64)
@@ -212,7 +212,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(api).to have_received(:download).once
   end
 
-  # @spec TEST-SUITE-054 TEST-SUITE-033
+  # @spec TEST-SUITE-055 TEST-SUITE-033
   it "retains full fallback after an incomplete archive transfer" do
     api = published_client
     prepend_baseline(api, fingerprint: "f" * 64)
@@ -228,7 +228,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(api).to have_received(:download).once
   end
 
-  # @spec TEST-SUITE-054
+  # @spec TEST-SUITE-055
   it "finds an older compatible baseline when the newest artifact uses another recipe" do
     api = published_client
     prepend_baseline(api, fingerprint: "f" * 64)
@@ -239,7 +239,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(manifest.fetch("skipped_baselines")).to include(include("reason" => "incompatible_recipe", "publisher_run_id" => 101))
   end
 
-  # @spec TEST-SUITE-054
+  # @spec TEST-SUITE-055
   it "skips a newer baseline outside the candidate ancestry without calling it missing history" do
     api = published_client
     write("app/b.rb", "# newer main\n")
@@ -253,7 +253,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(manifest.fetch("skipped_baselines")).to include(include("reason" => "baseline_not_ancestor"))
   end
 
-  # @spec TEST-SUITE-055
+  # @spec TEST-SUITE-056
   it "publishes a verified main ancestor with the same recipe after main advances" do
     write("app/b.rb", "# advanced main\n")
     git("add", "--", "app/b.rb")
@@ -267,7 +267,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(manifest).to include("source_sha" => sha, "recipe" => recipe)
   end
 
-  # @spec TEST-SUITE-055
+  # @spec TEST-SUITE-056
   it "retains an immutable full proof when main advances during publication" do
     api = client
     write("app/b.rb", "# later main\n")
@@ -282,7 +282,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(manifest.fetch("source_sha")).to eq(sha)
   end
 
-  # @spec TEST-SUITE-054
+  # @spec TEST-SUITE-055
   it "prefers the newest compatible trusted ancestor" do
     api = published_client
     prepend_baseline(api)
@@ -292,7 +292,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(manifest).to include("baseline_artifact_id" => 102, "skipped_baselines" => [])
   end
 
-  # @spec TEST-SUITE-054 TEST-SUITE-033
+  # @spec TEST-SUITE-055 TEST-SUITE-033
   it "rejects corrupt newer maps and independently verifies an older baseline" do
     api = published_client
     prepend_baseline(api)
@@ -309,7 +309,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(manifest.fetch("skipped_baselines")).to include(include("reason" => "artifact_digest_mismatch"))
   end
 
-  # @spec TEST-SUITE-054 TEST-SUITE-032
+  # @spec TEST-SUITE-055 TEST-SUITE-032
   it "rejects an unverified newer producer and independently verifies an older baseline" do
     api = published_client
     write("app/b.rb", "# not yet fully verified main\n")
@@ -324,7 +324,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(manifest.fetch("skipped_baselines")).to include(include("reason" => "full_workflow_unverified"))
   end
 
-  # @spec TEST-SUITE-055
+  # @spec TEST-SUITE-056
   it "does not publish an older producer under a changed collection recipe" do
     api = client
     write(".github/workflows/ci.yml", "# changed collection recipe\n")
@@ -533,7 +533,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(plan.fetch("raw_prediction")).to be_a(Hash)
   end
 
-  # @spec TEST-SUITE-056
+  # @spec TEST-SUITE-057
   it "selects mapped Ruby changes with their audited intent documents and structural contracts" do
     api = published_client
     write("app/a.rb", "# implementation change\n")
@@ -547,7 +547,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(plan.fetch("known_document_inputs")).to eq([ "docs/intent/example/example-specs.md" ])
   end
 
-  # @spec TEST-SUITE-056
+  # @spec TEST-SUITE-057
   it "keeps structural contracts for an intent-only change" do
     api = published_client
     write("docs/intent/example/example-design.md", "# Design\n")
@@ -559,7 +559,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
   end
 
   [ "docs/intent/example/plan with spaces.md", "docs/intent/example/plan[abc].md" ].each do |path|
-    # @spec TEST-SUITE-056 TEST-SUITE-034
+    # @spec TEST-SUITE-057 TEST-SUITE-034
     it "preserves a literal intent document path: #{path}" do
       api = published_client
       write(path, "# Intent\n")
@@ -572,7 +572,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     end
   end
 
-  # @spec TEST-SUITE-056
+  # @spec TEST-SUITE-057
   it "keeps structural contracts when an audited intent document is deleted" do
     write("docs/intent/example/example-specs.md", "# Previous intent\n")
     git("add", "--", "docs/intent/example/example-specs.md")
@@ -587,7 +587,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
   end
 
   %w[docs/intent/example/settings.yml docs/api/schema.md config/settings.yml].each do |path|
-    # @spec TEST-SUITE-056
+    # @spec TEST-SUITE-057
     it "retains full scope for unreviewed document or configuration inputs: #{path}" do
       api = published_client
       write(path, "unknown input\n")
@@ -600,7 +600,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
   end
 
   %w[executable oversized binary nul symlink].each do |kind|
-    # @spec TEST-SUITE-056
+    # @spec TEST-SUITE-057
     it "retains full scope for an unsafe intent document: #{kind}" do
       api = published_client
       path = "docs/intent/example/example-specs.md"
@@ -619,7 +619,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
     end
   end
 
-  # @spec TEST-SUITE-056
+  # @spec TEST-SUITE-057
   it "retains full scope when a baseline intent document was redirected" do
     path = "docs/intent/example/example-specs.md"
     write(path, "# placeholder\n")

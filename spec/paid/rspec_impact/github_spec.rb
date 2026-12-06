@@ -9,7 +9,7 @@ require_relative "../../../scripts/lib/rspec_impact/github"
 RSpec.describe Paid::RspecImpact::Github do
   subject(:client) { described_class.new(repo: "viamin/paid", token: "fixture-token") }
 
-  # @spec TEST-SUITE-054 TEST-SUITE-033
+  # @spec TEST-SUITE-055 TEST-SUITE-033
   it "indexes baseline artifacts with the repository name filter and complete pagination" do
     artifacts = [ { "id" => 9, "workflow_run" => { "id" => 100 } }, { "id" => 8, "workflow_run" => { "id" => 99 } } ]
     artifacts.each_with_index do |artifact, index|
@@ -48,7 +48,7 @@ RSpec.describe Paid::RspecImpact::Github do
     end
   end
 
-  # @spec TEST-SUITE-054 TEST-SUITE-033
+  # @spec TEST-SUITE-055 TEST-SUITE-033
   it "enforces the remaining search byte allowance on the received payload" do
     stub_request(:get, "https://api.github.com/repos/viamin/paid/actions/artifacts/9/zip").to_return(body: "x" * 9)
     Dir.mktmpdir do |directory|

@@ -461,7 +461,9 @@
   existing audit recorder. The event SHALL identify the actor and original
   AgentRun and retain the pinned branch, result/source commit identity,
   requested phase, boundary, and queued job provenance; it SHALL NOT represent
-  an execution or claim. An enqueue refusal, unconfirmed request, authorization
+  an execution or claim. Paid SHALL serialize the waiting-state check and request
+  acceptance against transitions of the original AgentRun.
+  An enqueue refusal, unconfirmed request, authorization
   denial, tenant denial, or non-waiting run SHALL create no accepted-request
   event. If queueing succeeds but audit persistence fails, Paid SHALL report
   the queued-but-unaudited partial outcome without retrying the job or
@@ -470,6 +472,7 @@
   `app/controllers/projects/agent_runs_controller.rb`,
   `app/mcp/tools/retry_source_closure.rb`, `app/models/account_activity_event.rb`.
   *Test:* `spec/services/partial_closeouts/request_source_closure_recovery_spec.rb`,
+  `spec/services/partial_closeouts/request_source_closure_recovery_call_spec.rb`,
   `spec/requests/projects/source_closure_recovery_spec.rb`.
   *Tool test:* `spec/mcp/tools/retry_source_closure_spec.rb`.
 
@@ -790,7 +793,10 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   SHALL coalesce repeated invalidations so each project has at most one queued
   recomputation in addition to any recomputation already running; and SHALL keep
   `DefaultCandidateSource.eligible_scope` as the final admission authority at
-  continuation preflight, at the dequeue recheck, and at run start. The
+  continuation preflight, at the dequeue recheck, and at run start.
+  Each durable input scope SHALL compute its count and latest update in one
+  grouped query per batch without changing fingerprints, including empty groups
+  and deletion of a row older than the latest update. The
   projection SHALL be tenant-isolated and SHALL never grant a continuation or
   mutate `paid_state`.
   PostgreSQL SHALL isolate both checkpoint and entry reads and writes by the
@@ -803,7 +809,8 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `RecomputePartialCloseoutProjectionJob`,
   `PartialCloseoutProjectionReconciliationSweepJob`, `Inbox::Queue`,
   `Inbox::Count`, `Inbox::Availability`.
-  *Test:* `spec/services/issues/stalled_closeout_projection_spec.rb`,
+  *Test:* `spec/services/issues/partial_closeout_projection_input_watermark_spec.rb`,
+  `spec/services/issues/stalled_closeout_projection_spec.rb`,
   `spec/security/partial_closeout_projection_spec.rb`,
   `spec/services/issues/stalled_closeout_projection_invalidation_spec.rb`,
   `spec/jobs/partial_closeout_projection_reconciliation_sweep_job_spec.rb`,
@@ -1616,3 +1623,12 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/technical_prerequisites/evidence_spec.rb`,
   `spec/jobs/technical_prerequisite_validation_sweep_job_spec.rb`,
   `spec/services/technical_prerequisites/validate_execution_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-068** — When prefiltering stalled-closeout candidates,
+  Paid SHALL bound run-recorded merged-PR evidence to the source issue before
+  joining and filtering evidence, preventing repeated broad goal-index scans.
+  It SHALL preserve
+  parent-linked and no-code evidence, repository-qualified PR URL matching,
+  tenant isolation, and every existing admission exclusion.
+  *Code:* `app/models/issue.rb`, `app/services/issues/stalled_closeouts.rb`.
+  *Test:* `spec/services/issues/stalled_closeouts_spec.rb`.

@@ -56,6 +56,18 @@ Keep this path and the worker concurrency/poller settings unchanged between
 generations. Changing a stored pool capacity requires every generation to
 finish and stop first. Never delete lease or capacity files while workers run.
 
+Without an override, the default directory is scoped to the workspace and
+container boot. All SDK generations within that boot share it; restarting the
+host or container selects a fresh directory instead of stale inode metadata.
+Adopting this layout requires a drained update, or the same explicit directory
+for both overlapping generations. Never change pool paths while workers own work.
+
+Explicit directories remain persistent. If a restart remaps their inode identities,
+startup refuses them. Stop every generation, verify every configuration and lease
+file can be locked exclusively, then archive the whole quiescent directory and
+create a private empty replacement. Preserve the original files and evidence;
+do not reset a live pool or relax its identity checks.
+
 ## Prepare a replacement
 
 1. Prepare a separate clean checkout of the tested replacement commit and

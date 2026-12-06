@@ -29,6 +29,13 @@ class FeatureFlags
 
   # @spec SETTINGS-COPY-001
   DEFINITIONS = {
+    central_execution_admission: Definition.new(
+      name: :central_execution_admission,
+      owner: "execution-admission",
+      intent: "Route approved execution requests through scheduler-owned reservations and fenced provisioning.",
+      rollout_plan: "Default-off. Enable only verified adapters after shared accounting, failure recovery and ownership checks pass. Strict activation requires the complete producer inventory; rollback stops new converted work and preserves existing ownership and cleanup.",
+      cleanup_criteria: "Remove only after central admission and protected interactive capacity are accepted for every supported producer."
+    ),
     prepared_review_dependency_builds: Definition.new(
       name: :prepared_review_dependency_builds,
       owner: "container-runtime",

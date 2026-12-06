@@ -50,6 +50,11 @@ from the attempt-time filter.
 
 ## Execution
 
+Specialist-job input selection is independent of the five disjoint RSpec
+shards, combined coverage aggregation, system-test workflow, and security
+workflow. Narrowing an irrelevant specialist job must not enable selective
+test-impact analysis, weaken CodeQL, or reduce any of those required checks.
+
 The runner startup-budget regression freezes its wall clock within the example,
 so setup latency cannot consume the exact remaining budget under assertion.
 The scope restores time afterward; application deadline calculations and both

@@ -31,7 +31,7 @@ module Paid
         RspecImpact.check(status.success?, "invalid_archive")
       end
 
-      # @spec TEST-SUITE-032 TEST-SUITE-033 TEST-SUITE-055
+      # @spec TEST-SUITE-032 TEST-SUITE-033 TEST-SUITE-056
       def publish(sha:, directory:, publisher:)
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         RspecImpact.check(%w[id run_attempt].all? { |key| publisher[key].is_a?(Integer) && publisher[key].positive? }, "invalid_publisher")
@@ -64,7 +64,7 @@ module Paid
         metadata
       end
 
-      # @spec TEST-SUITE-032 TEST-SUITE-033 TEST-SUITE-035 TEST-SUITE-054
+      # @spec TEST-SUITE-032 TEST-SUITE-033 TEST-SUITE-035 TEST-SUITE-055
       def fetch(directory:, candidate: @policy_sha)
         require "crystalball/ci"
         skipped = []
@@ -151,7 +151,7 @@ module Paid
 
       private
 
-      # @spec TEST-SUITE-055
+      # @spec TEST-SUITE-056
       def validate_producer(sha)
         current = RspecImpact.revision(@client.head(@branch))
         [ sha, @policy_sha, current ].uniq.each { |revision| ensure_commit(revision) }
