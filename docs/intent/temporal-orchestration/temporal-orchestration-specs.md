@@ -491,7 +491,7 @@
   `spec/lib/paid/worker_admission/slot_pool_spec.rb`.
   *Code:* `Paid::WorkerAdmission.slot_pool_directory`, `bin/temporal_worker`.
 
-- [ ] **TEMPORAL-ORCHESTRATION-032** — When failure bookkeeping did not settle
+- [x] **TEMPORAL-ORCHESTRATION-032** — When failure bookkeeping did not settle
   a running run, the stale-run detector MAY record failure before the normal
   execution-age cutoff only after a fresh FAILED observation for its exact
   stored workflow identity (including a recorded execution run ID), completed
