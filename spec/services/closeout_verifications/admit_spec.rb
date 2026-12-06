@@ -63,6 +63,21 @@ RSpec.describe CloseoutVerifications::Admit do
     expect(outcome.runs.map(&:closeout_mapping_id)).to match_array(mappings.map(&:id))
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-015
+  it "reconciles only the observed merged-revision mapping identity" do
+    assessment = assessment_run.reconciliation.fetch("assessment")
+    assessment["criteria"] << { "criterion" => "Second merged check", "state" => "unmet" }
+    assessment_run.update!(reconciliation: { "assessment" => assessment })
+    observed, sibling = [ approve_mapping, approve_mapping(criterion_key: "Second merged check") ]
+    described_class.call(source_pr:, merge_commit_sha: merge_sha)
+    ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+
+    expect { described_class.call(source_pr:, merge_commit_sha: merge_sha, mapping_ids: [ observed.id ]) }
+      .to have_enqueued_job(ProcessRunQueueJob).exactly(:once)
+    expect(AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).pluck(:closeout_mapping_id))
+      .to contain_exactly(observed.id, sibling.id)
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-009 STAGED-CLOSEOUT-ADOPTION-010
   it "admits a follow-up merged pull request while an earlier verification remains queued" do
     mapping = approve_mapping
