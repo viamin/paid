@@ -65,6 +65,7 @@ class ProcessRunQueueJob < ApplicationJob
     return unless acquired
 
     begin
+      ExecutionAdmission::ReconcileRequests.call
       if (github_state = unavailable_github_state)
         log_github_unavailable(github_state)
         return
@@ -132,6 +133,7 @@ class ProcessRunQueueJob < ApplicationJob
           image_result = ExecutionAdmission::AdmitImage.call(reservation: next_run)
           admission_snapshot.refresh_execution_promises!
           if image_result == :admitted
+            admission_snapshot.record_admitted_image(next_run)
             starts_count += 1
             break if starts_count >= MAX_STARTS_PER_PERFORM
           end

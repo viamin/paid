@@ -82,6 +82,14 @@ module Capacity
       }
     end
 
+    def record_admitted_image(reservation)
+      @recent_starts << {
+        account_id: reservation.account_id,
+        project_id: reservation.project_id,
+        reserved_at: reservation.admitted_at
+      }
+    end
+
     private
 
     attr_reader :inflight_runs, :now, :window_seconds
