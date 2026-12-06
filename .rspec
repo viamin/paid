@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern {spec/services/reviews/publication/review_artifact_spec.rb,spec/requests/api/github_proxy_spec.rb,spec/temporal/activities/complete_review_goal_activity_spec.rb,spec/services/reviews/verification/post_tracked_review_spec.rb,spec/services/github_client_review_publication_comments_spec.rb,spec/services/reviews/verification/pipeline_spec.rb}
+--seed 5842
+--format json
+--out tmp/test_prof/rspec-review-author-red-5842.json
