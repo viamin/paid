@@ -64,7 +64,7 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
     return retry_or_stop(run, category, result.evidence.explanation) if transient_failure?(category)
 
     update_request(run, result.evidence&.status || "refused",
-      reason: result.reason || result.evidence&.explanation, failure_category: category)
+      reason: result.evidence&.explanation || result.reason, failure_category: category)
   end
 
   def retry_or_stop(run, category, reason)
