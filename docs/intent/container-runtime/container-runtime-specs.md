@@ -1202,7 +1202,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/requests/user_settings_spec.rb`.
   *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`, `UserSettingsController`.
 
-- [ ] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
+- [x] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
   image digest after a commit-response timeout, reconciliation MAY recognize the
   artifact from that same consumed attempt only after verifying complete zero-exit
   native phases, independent container absence, immutable image ownership,
