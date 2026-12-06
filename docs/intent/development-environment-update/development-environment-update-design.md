@@ -506,7 +506,10 @@ execution against the target code before allowing a stop. Bound visibility to
 and the check to 45 seconds. Recheck the execution inventory and history lengths
 after replay. Failed,
 incomplete, changing or unavailable evidence defers; no workflow commands or
-activities may be sent. Other workflow-source changes still require separate
+activities may be sent. Compare the committed old patch registry with the target:
+only its AgentExecutionWorkflow section may differ; other workflow sections and
+top-level metadata must match. Bound both registry inputs to 64 KiB.
+Other workflow-source changes still require separate
 qualification. Repeat this read-only check during the final idle preflight.
 Preserve existing signing material through the supported configuration path;
 do not generate replacement credentials during adoption. The executor revision
