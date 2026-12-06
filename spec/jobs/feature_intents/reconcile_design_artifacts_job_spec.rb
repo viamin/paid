@@ -593,6 +593,170 @@ response = instance_double(AgentHarness::Response, success?: false, output: nil)
     expect(DesignArtifactAssociation.sole.issue_identity).to eq("acme/widget#216")
   end
 
+  # @spec DESIGN-RECONCILIATION-005
+  it "resolves an existing missing-tree finding from the RDR-083 metadata implementation-tracking link without semantic assessment" do
+    project.update!(owner: "viamin", repo: "paid")
+    create(:issue, project:, github_number: 5913)
+    stale = create(:design_artifact_finding, project:, account: project.account,
+      artifact_path: "docs/rdrs/RDR-083-host-scoped-hardware-concurrency.md", revision: "old",
+      state: "missing_tree", evidence: [ "No explicit qualified issue links were found" ])
+    artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(
+      path: "docs/rdrs/RDR-083-host-scoped-hardware-concurrency.md", revision: "a" * 40,
+      body: <<~MARKDOWN
+        ## Metadata
+
+        - **Status:** Final
+        - **Implementation prerequisite:** Final RDR-083 and reconciled claims.
+          Implementation is tracked in [#5913](https://github.com/viamin/paid/issues/5913).
+      MARKDOWN
+    )
+    allow(FeatureIntents::DiscoverRdrArtifacts).to receive(:call).with(project:, after_path: nil, limit: described_class::ARTIFACT_BATCH_SIZE, revision: nil).and_return(discovery([ artifact ]))
+
+    described_class.perform_now(project.id)
+
+    expect(stale.reload.status).to eq("resolved")
+    expect(DesignArtifactAssociation.sole).to have_attributes(
+      artifact_path: artifact.path, issue_identity: "viamin/paid#5913", provenance: "declared issue reference"
+    )
+    expect(AgentHarness.conductor).not_to have_received(:execute_direct)
+  end
+
+  # @spec DESIGN-RECONCILIATION-005
+  it "associates only the owner immediately following the implementation-tracking phrase" do
+    project.update!(owner: "viamin", repo: "paid")
+    create(:issue, project:, github_number: 5913)
+    create(:issue, project:, github_number: 5914)
+    artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(
+      path: "docs/rdrs/RDR-083-host-scoped-hardware-concurrency.md", revision: "a" * 40,
+      body: <<~MARKDOWN
+        ## Metadata
+
+        - **Status:** Final
+        - **Implementation prerequisite:** Implementation is tracked in [#5913](https://github.com/viamin/paid/issues/5913) and Depends on #5914.
+      MARKDOWN
+    )
+    allow(FeatureIntents::DiscoverRdrArtifacts).to receive(:call).with(project:, after_path: nil, limit: described_class::ARTIFACT_BATCH_SIZE, revision: nil).and_return(discovery([ artifact ]))
+
+    described_class.perform_now(project.id)
+
+    expect(DesignArtifactFinding.count).to eq(0)
+    expect(DesignArtifactAssociation.pluck(:issue_identity)).to eq([ "viamin/paid#5913" ])
+  end
+
+  # @spec DESIGN-RECONCILIATION-005
+  it "does not treat an implementation-prerequisite bullet outside Metadata as declared ownership" do
+    create(:issue, project:, github_number: 5913)
+    artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(
+      path: "docs/rdrs/RDR-083-host-scoped-hardware-concurrency.md", revision: "a" * 40,
+      body: <<~MARKDOWN
+        ## Delivery plan
+
+        - **Implementation prerequisite:** Implementation is tracked in #5913.
+      MARKDOWN
+    )
+    allow(FeatureIntents::DiscoverRdrArtifacts).to receive(:call).with(project:, after_path: nil, limit: described_class::ARTIFACT_BATCH_SIZE, revision: nil).and_return(discovery([ artifact ]))
+
+    described_class.perform_now(project.id)
+
+    expect(DesignArtifactFinding.sole).to have_attributes(state: "missing_tree", status: "open")
+    expect(DesignArtifactAssociation.count).to eq(0)
+  end
+
+  # @spec DESIGN-RECONCILIATION-005
+  it "leaves an implementation-prerequisite bullet without a tracked issue unresolved" do
+    artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(
+      path: "docs/rdrs/RDR-082-optional-outcome-feedback.md", revision: "a" * 40,
+      body: <<~MARKDOWN
+        ## Metadata
+
+        - **Status:** Final
+        - **Implementation prerequisite:** Future issues must explicitly state
+          "Blocked by Final RDR-082 and merged OUTCOME-FEEDBACK EARS claims".
+          No implementation tree is created or made eligible yet.
+      MARKDOWN
+    )
+    allow(FeatureIntents::DiscoverRdrArtifacts).to receive(:call).with(project:, after_path: nil, limit: described_class::ARTIFACT_BATCH_SIZE, revision: nil).and_return(discovery([ artifact ]))
+
+    described_class.perform_now(project.id)
+
+    expect(DesignArtifactFinding.sole).to have_attributes(
+      artifact_path: artifact.path, state: "missing_tree", status: "open"
+    )
+    expect(DesignArtifactAssociation.count).to eq(0)
+  end
+
+  # @spec DESIGN-RECONCILIATION-005
+  it "keeps a foreign implementation-tracking reference unverifiable rather than resolving the finding" do
+    artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(
+      path: "docs/rdrs/RDR-083-host-scoped-hardware-concurrency.md", revision: "a" * 40,
+      body: <<~MARKDOWN
+        ## Metadata
+
+        - **Status:** Final
+        - **Implementation prerequisite:** Implementation is tracked in
+          [#5913](https://github.com/denied/mobile/issues/5913).
+      MARKDOWN
+    )
+    allow(FeatureIntents::DiscoverRdrArtifacts).to receive(:call).with(project:, after_path: nil, limit: described_class::ARTIFACT_BATCH_SIZE, revision: nil).and_return(discovery([ artifact ]))
+
+    described_class.perform_now(project.id)
+
+    expect(DesignArtifactFinding.sole).to have_attributes(state: "unverifiable", status: "open")
+    expect(DesignArtifactAssociation.count).to eq(0)
+  end
+
+  # @spec DESIGN-RECONCILIATION-005
+  it "does not treat an issue mentioned only in incidental metadata prose as the declared implementation owner" do
+    create(:issue, project:, github_number: 9001)
+    artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(
+      path: "docs/rdrs/RDR-090-example.md", revision: "a" * 40,
+      body: <<~MARKDOWN
+        ## Metadata
+
+        - **Status:** Final
+        - **Context:** The hardware-concurrency effort also touches #9001 for
+          unrelated reasons.
+      MARKDOWN
+    )
+    allow(FeatureIntents::DiscoverRdrArtifacts).to receive(:call).with(project:, after_path: nil, limit: described_class::ARTIFACT_BATCH_SIZE, revision: nil).and_return(discovery([ artifact ]))
+
+    described_class.perform_now(project.id)
+
+    expect(DesignArtifactFinding.sole).to have_attributes(
+      artifact_path: artifact.path, state: "missing_tree", status: "open"
+    )
+    expect(DesignArtifactAssociation.count).to eq(0)
+  end
+
+  # @spec DESIGN-RECONCILIATION-005 @spec OPERATOR-INBOX-010
+  it "agrees with Inbox list and count after reconciling an explicit metadata ownership link" do
+    account = project.account
+    user = create(:user, account:)
+    project.update!(owner: "viamin", repo: "paid", created_by: user, active: true)
+    create(:issue, project:, github_number: 5913)
+    create(:design_artifact_finding, project:, account:,
+      artifact_path: "docs/rdrs/RDR-083-host-scoped-hardware-concurrency.md", revision: "old",
+      state: "missing_tree", evidence: [ "No explicit qualified issue links were found" ])
+    artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(
+      path: "docs/rdrs/RDR-083-host-scoped-hardware-concurrency.md", revision: "a" * 40,
+      body: <<~MARKDOWN
+        ## Metadata
+
+        - **Status:** Final
+        - **Implementation prerequisite:** Implementation is tracked in
+          [#5913](https://github.com/viamin/paid/issues/5913).
+      MARKDOWN
+    )
+    allow(FeatureIntents::DiscoverRdrArtifacts).to receive(:call).with(project:, after_path: nil, limit: described_class::ARTIFACT_BATCH_SIZE, revision: nil).and_return(discovery([ artifact ]))
+
+    expect(Inbox::Count.call(user:)).to eq(1)
+
+    described_class.perform_now(project.id)
+
+    expect(Inbox::Count.call(user:)).to eq(0)
+    expect(Inbox::Queue.call(user:, kind: Inbox::Queue::TRACEABILITY_GAP_KIND)).to be_empty
+  end
+
   it "keeps denied external ownership coverage unverifiable rather than claiming local work is missing" do
     artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(
       path: "docs/rdrs/RDR-003-project-readiness-bootstrap.md", revision: "a" * 40,
