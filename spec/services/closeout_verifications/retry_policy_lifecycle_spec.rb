@@ -39,6 +39,17 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
     CloseoutVerifications::AdmitLiveTarget.call(project:).runs
   end
 
+  def approve_live_mapping(criterion_key)
+    assessment = assessment_run.reconciliation.fetch("assessment")
+    assessment["criteria"] << { "criterion" => criterion_key, "state" => "unmet" }
+    assessment_run.update!(reconciliation: { "assessment" => assessment })
+    StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
+      criterion_key:, stage: "live_environment", phase: "operations", target_shape: "live_signal",
+      execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
+      environment_class: Rails.env.to_s, freshness_seconds: 60, retry_policy: reviewed_retry_policy
+    })
+  end
+
   def stub_pause_label_writes
     url = "https://api.github.com/repos/#{project.full_name}/issues/#{issue.github_number}/labels"
     stub_request(:post, url).to_return(status: 200, body: "[]")
@@ -163,6 +174,30 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
       expect(runs.count).to eq(2)
       expect(runs.order(:id).last.closeout_verification_generation).to eq(1)
     end
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-015
+  it "bounds queued delivery to one unfinished job per observed mapping across repeated sweeps" do
+    mappings = 7.times.map { |index| approve_live_mapping("Additional live observation #{index}") }
+    runs = mappings.map do |mapping|
+      CloseoutVerifications::AdmitLiveTarget.call(project:, mapping_ids: [ mapping.id ]).runs.sole
+    end
+    ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+    previous_adapter = CloseoutVerificationJob.queue_adapter
+    CloseoutVerificationJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+
+    expect { CloseoutVerificationRetrySweepJob.perform_now }
+      .to change { GoodJob::Job.unfinished.where(job_class: CloseoutVerificationJob.name).count }.by(runs.size)
+    expect { CloseoutVerificationRetrySweepJob.perform_now }
+      .not_to change { GoodJob::Job.unfinished.where(job_class: CloseoutVerificationJob.name).count }
+    expect(runs.map(&:reload).map(&:status)).to all(eq("queued"))
+
+    GoodJob::Job.unfinished.where(job_class: CloseoutVerificationJob.name).first.update!(finished_at: Time.current)
+    expect { CloseoutVerificationRetrySweepJob.perform_now }
+      .to change { GoodJob::Job.unfinished.where(job_class: CloseoutVerificationJob.name).count }.by(1)
+  ensure
+    CloseoutVerificationJob.queue_adapter = previous_adapter
+    GoodJob::Job.where(job_class: CloseoutVerificationJob.name).delete_all
   end
 
   it "refuses an unbounded reviewed allowance" do
