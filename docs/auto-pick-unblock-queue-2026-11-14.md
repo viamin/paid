@@ -1,6 +1,6 @@
 # Paid PR closeout and auto-pick unblock queue
 
-Snapshot: 2026-12-06 08:17 UTC. Refresh GitHub and Paid state before acting; this checklist
+Snapshot: 2026-12-06 09:36 UTC. Refresh GitHub and Paid state before acting; this checklist
 is a navigation aid, not merge authorization or current runtime evidence.
 
 ## Priority
@@ -15,17 +15,23 @@ Tracking: [#6154](https://github.com/viamin/paid/issues/6154).
 
 | PR | Remaining contribution | Verified state at this snapshot |
 | --- | --- | --- |
-| [#5838](https://github.com/viamin/paid/pull/5838) | Preserve retained output before manual retry | Current full CI passed 32,909 examples, zero failures and five existing pending examples; clean current-head review posted; review run still finishing |
-| [#5943](https://github.com/viamin/paid/pull/5943) | Boot-scoped worker slot pools | Merged as `09e70d84`; full CI passed 32,905 examples with zero failures; #5942 closed |
-| [#5898](https://github.com/viamin/paid/pull/5898) | Bound stalled-closeout evidence queries | Full CI passed 32,897 examples with zero failures; Paid coding follow-up active and preserved |
-| [#5894](https://github.com/viamin/paid/pull/5894) | Omit audit history from ordinary Project reads | Refreshed and Ready; complete Project/history scope passed 453 examples with zero failures; current full CI and review queued |
+| [#5838](https://github.com/viamin/paid/pull/5838) | Preserve retained output before manual retry | Merged as `a933ea9d`; current full CI passed 32,909 examples with zero failures; #5386 closed |
+| [#5943](https://github.com/viamin/paid/pull/5943) | Boot-scoped worker slot pools | Merged as `09e70d84`; current full CI passed 32,905 examples with zero failures; #5942 closed |
+| [#5898](https://github.com/viamin/paid/pull/5898) | Bound stalled-closeout evidence queries | Merged as `ec1b6e06`; current full CI passed 32,919 examples with zero failures, including all 319 focused examples |
+| [#5894](https://github.com/viamin/paid/pull/5894) | Omit audit history from ordinary Project reads | Merged as `ea77cfeb`; current full CI passed 32,909 examples with zero failures, including all 453 focused examples; #6160 closed |
 
-All remaining local source and intent changes map to these PRs. This checklist
-also needs repository delivery. Keep local changes until their exact contributions
-are accepted, then reconcile against accepted main without removing foreign work.
+All 23 remaining local source and intent files exactly match accepted main
+`ec1b6e06`; this checklist is the only local file still awaiting repository delivery.
+Keep preimages and reconcile the manually controlled checkout without removing
+foreign work.
 Do not claim auto-update is unblocked until its supported dirty-tree check passes.
 The user controls manual checkout updates; merging a PR does not authorize an
 operating worker restart or adoption.
+
+The original operational history is preserved locally, outside tracked source, at
+`.git/pr-progress-workspace-reconciliation-6154/operational-history-ec8c411ba8bf32a28456a302084f6b1de2c4bd2bcc694bf91ff454a039505059.md`.
+Its SHA-256 is `ec8c411ba8bf32a28456a302084f6b1de2c4bd2bcc694bf91ff454a039505059`.
+Historical implementation evidence also remains in the owning issues and PRs.
 
 ## Other verified stops
 
@@ -37,7 +43,8 @@ operating worker restart or adoption.
   unaccounted for. Do not close it as fully superseded or copy its stale API over
   the accepted implementation.
 - [#6142](https://github.com/viamin/paid/pull/6142): TIA fallback improvements have
-  different dependency inputs from registered Image6. Follow its owner's current
+  two dependency-input differences from registered Image6 (`Gemfile` and
+  `Gemfile.lock` at head `d4ea9341`). Follow its owner's current
   matching-image and review work; the common explicit-image reuse proof does not
   cover this PR.
 
