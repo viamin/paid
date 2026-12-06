@@ -302,12 +302,14 @@ module ReviewDependencyImages
     def cleanup
       return @cleanup_verified = !@creation_requested unless @container
 
-      @backend.delete_container(@container, force: true, deadline: 10)
-    rescue StandardError => error
-      @cleanup_error = error unless error.is_a?(Docker::Error::NotFoundError)
-    ensure
-      @cleanup_verified = owned_container_absent?
-      @error ||= @cleanup_error unless @cleanup_verified
+      begin
+        @backend.delete_container(@container, force: true, deadline: 10)
+      rescue StandardError => error
+        @cleanup_error = error unless error.is_a?(Docker::Error::NotFoundError)
+      ensure
+        @cleanup_verified = owned_container_absent?
+        @error ||= @cleanup_error unless @cleanup_verified
+      end
     end
 
     def owned_container_absent?
