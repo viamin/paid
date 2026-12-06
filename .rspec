@@ -1,6 +1,6 @@
 --require spec_helper
 --format progress
 --format json
---out tmp/test_prof/source-request-red.json
+--out tmp/test_prof/source-request-boundaries-red.json
 --seed 6049
---pattern spec/services/partial_closeouts/request_source_closure_recovery_spec.rb,spec/services/partial_closeouts/request_source_closure_recovery_call_spec.rb
+--pattern spec/services/partial_closeouts/request_source_closure_recovery_spec.rb,spec/services/partial_closeouts/request_source_closure_recovery_call_spec.rb,spec/requests/projects/source_closure_recovery_spec.rb,spec/mcp/tools/retry_source_closure_spec.rb
