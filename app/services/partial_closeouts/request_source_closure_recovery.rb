@@ -7,6 +7,7 @@ module PartialCloseouts
       def queued? = status == :queued
       def queued_without_audit? = status == :queued_without_audit
       def enqueue_failed? = status == :enqueue_failed
+      def not_waiting? = status == :not_waiting
     end
 
     def self.call(...) = new(...).call
@@ -19,10 +20,14 @@ module PartialCloseouts
 
     # @spec PARTIAL-CLOSEOUT-065
     def call
-      job = SourceClosureRecoveryJob.perform_later(agent_run.id, operator_id: actor.id)
-      return Result.new(status: :enqueue_failed, event: nil) unless job && job.successfully_enqueued?
+      agent_run.with_lock do
+        return Result.new(status: :not_waiting, event: nil) unless agent_run.waiting_recovery?
 
-      record_accepted_request(job)
+        job = SourceClosureRecoveryJob.perform_later(agent_run.id, operator_id: actor.id)
+        return Result.new(status: :enqueue_failed, event: nil) unless job && job.successfully_enqueued?
+
+        record_accepted_request(job)
+      end
     end
 
     private
