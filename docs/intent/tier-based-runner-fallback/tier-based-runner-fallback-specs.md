@@ -3,6 +3,38 @@
 > Testable claims for tier-scoped fallback and resolved-model attempt logging.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
+- [x] **RUNNER-FALLBACK-017** — When a managed credential lease is busy,
+  execution SHALL retain credential locking, record temporary contention
+  without a runner fault or provider-quota mutation, and try only normally
+  eligible fallbacks. When the last candidate is busy, the existing run SHALL
+  wait 30 seconds for normal in-place recovery and admission. Selected-only
+  restrictions, execution-timeout precedence, substantive failure outcomes,
+  and existing retry limits SHALL remain enforced. Cancellation or a guardrail
+  pause during contention SHALL stop further fallback attempts and preserve
+  the run's status.
+  *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`,
+  `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`.
+  *Code:* `Activities::RunAgentActivity`, `Containers::Provision`.
+
+- [x] **RUNNER-FALLBACK-016** — When a run explicitly requests selected-only
+  routing, the system SHALL require a saved runner, retain that runner when
+  unavailable, and disable execution and rate-limit fallbacks, including
+  run-associated text assessments. Explicit text-runner overrides SHALL match
+  the saved runner; a missing selected runner SHALL fail before materializing
+  any credential or executor. Provisioning
+  SHALL consider only that runner and SHALL exclude subscription credentials
+  for unselected runners or API-key selections. Remote subscription safety
+  checks SHALL remain enforced. Runs without this selection SHALL preserve
+  their existing fallback behavior.
+  A missing selected runner SHALL fail closed rather than bind a replacement.
+  Manual creation and retry SHALL expose this mode, and plain retries SHALL
+  preserve it and explicit host placement unless the operator changes them.
+  If the selected runner was deleted, a manual retry SHALL require an explicit
+  replacement runner rather than resolving a default.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`,
+  `spec/services/containers/provision_spec.rb`, `spec/services/llm/request_spec.rb`.
+
 - [x] **RUNNER-FALLBACK-001** — When a run has a requested model tier, the
   system SHALL treat that tier as the fallback compatibility contract and SHALL
   skip runners that cannot satisfy the tier instead of requiring every runner
@@ -135,7 +167,9 @@
   `spec/services/agent_runs/issue_dispatch_failure_history_spec.rb`.
 
 - [x] **RUNNER-FALLBACK-013** — When `agent-harness` reports a structured
-  provider subscription usage limit for a runner attempt, the system SHALL
+  provider subscription usage limit for a runner attempt, through either the
+  legacy rate-limit category or a normalized rate-limit code with subscription
+  evidence, the system SHALL
   record that public attempt as `rate_limited`, mark the corresponding
   `RunnerState` unavailable until the provider-supplied reset time or a bounded
   subscription-limit retry window, and continue to eligible fallback runners.
@@ -153,16 +187,27 @@
 - [x] **RUNNER-FALLBACK-014** — When a runner smoke preflight times out, the
   system SHALL retry that smoke only after confirming that the run's persisted
   reference still identifies its execution environment and it remains
-  available. If preparation cleanup invalidated or replaced the environment,
+  available without watchdog stop intent. Watchdog timeouts SHALL publish stop
+  intent in their diagnostics after watchdog teardown and before escaping,
+  including post-exec deadline and Docker API reclassification paths, and a pending stop SHALL reject
+  reuse even while Docker reports the container running. If preparation cleanup
+  invalidated or replaced the environment,
   the system SHALL retain the original timeout and diagnostics as
   the failed attempt's `preflight_timeout` outcome, SHALL NOT replace it with
   `ContainerNotProvisioned`, and MAY reprovision only through the existing
-  fallback recovery policy before a later eligible runner executes. Eligibility
+  fallback recovery policy before a later eligible runner executes. A pending
+  watchdog stop SHALL require fresh infrastructure for that eligible fallback. Eligibility
   SHALL include the attempt-time tier-model resolution gate, except that
   direct-outbound runners remain eligible when their tier resolution fails.
+  An explicit new provisioning cycle SHALL replace a still-running recorded
+  container or runner handle and record its prior lifetime before provisioning.
+  The replacement SHALL proceed only after cleanup confirms the prior environment
+  is gone; an unconfirmed cleanup SHALL retain its persisted recovery reference.
+  ordinary provisioning retries SHALL retain healthy-environment reuse.
   *Code:* `Activities::RunAgentActivity#run_runner_preflight!`,
-  `#eligible_fallback_candidates`.
-  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+  `#eligible_fallback_candidates`, `AgentRun#reuse_or_reconcile_container`,
+  `AgentRun#reuse_or_reconcile_via_runner`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`, `spec/models/agent_run_spec.rb`.
 
 - [x] **RUNNER-FALLBACK-015** — When a Codex execution transcript contains
   MCP arguments, results, content, or structured content that mention a
@@ -177,4 +222,26 @@
   startup transcript prefix, including when the final provider envelope has
   no trailing newline.
   *Code:* `Activities::RunAgentActivity`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [x] **RUNNER-FALLBACK-018** — Failed harness and smoke preflights SHALL retain
+  bounded structured diagnostics in run logs and runner attempts. Paid SHALL
+  allowlist categories, normalized codes, numeric status/retry facts, and known
+  stages, including public MiniMax provider-request and request-validation
+  evidence; raw responses, arbitrary messages, headers, endpoints and credentials
+  SHALL NOT enter those diagnostics. Smoke timeout evidence SHALL identify the
+  container, attempts, and whether harness preflight passed. Unknown inspection
+  or provider facts SHALL remain explicitly unavailable. Existing retry and
+  rate-limit decisions SHALL remain unchanged.
+  *Code:* `Activities::RunAgentActivity`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [x] **RUNNER-FALLBACK-019** — While a runner's harness preflight, smoke
+  retries or state repair is executing, Paid SHALL emit periodic Temporal
+  heartbeats through the existing activity-thread boundary and preserve tenant
+  context in the worker thread. Cancellation and preflight errors SHALL
+  propagate without executing the main agent after cancellation. Preflight
+  SHALL NOT invoke main-output loop detection or change smoke deadlines,
+  retry counts, activity timeouts or concurrency.
+  *Code:* `Activities::RunAgentActivity#run_agent_with_runner`.
   *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.

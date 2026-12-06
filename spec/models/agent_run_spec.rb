@@ -20,6 +20,14 @@ RSpec.describe AgentRun do
     end
   end
 
+  # @spec RUNNER-FALLBACK-016
+  it "requires a saved runner for selected-only routing" do
+    run = build(:agent_run, runner: nil, external_metadata: { "runner_selection_mode" => "selected_only" })
+
+    expect(run).to be_invalid
+    expect(run.errors[:runner]).to include("can't be blank")
+  end
+
   # @spec LAYERED-VERIFY-013
   it "keeps layered-verification audit and repair goals distinct" do
     expect(described_class::GOALS).to include("layered_verification_audit", "layered_verification_repair")
@@ -2438,6 +2446,40 @@ RSpec.describe AgentRun do
       end
     end
 
+    describe "#clear_execution_environment_reference_if_unchanged!" do
+      let(:run) { create(:agent_run, container_id: "stale-container", container_host: "local") }
+
+      # @spec CONTAINER-RUNTIME-016
+      it "leaves persisted cleanup fields clean for subsequent row locking" do
+        run.clear_execution_environment_reference_if_unchanged!("stale-container")
+
+        expect(run.container_id).to be_nil
+        expect(run.container_host).to be_nil
+        expect { run.with_lock { run.update!(external_metadata: { "verified" => true }) } }.not_to raise_error
+        expect(run.reload.external_metadata).to include("verified" => true)
+      end
+
+      # @spec CONTAINER-RUNTIME-016
+      it "preserves unrelated unsaved fields while acknowledging persisted cleanup" do
+        run.custom_prompt = "unsaved fixture prompt"
+
+        run.clear_execution_environment_reference_if_unchanged!("stale-container")
+
+        expect(run.changes.keys).to contain_exactly("custom_prompt")
+        expect(run.custom_prompt).to eq("unsaved fixture prompt")
+        expect(described_class.find(run.id).custom_prompt).not_to eq("unsaved fixture prompt")
+      end
+
+      # @spec CONTAINER-RUNTIME-016
+      it "does not clear a concurrently replaced persisted environment" do
+        described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote")
+
+        run.clear_execution_environment_reference_if_unchanged!("stale-container")
+
+        expect(run.reload).to have_attributes(container_id: "replacement", container_host: "remote")
+      end
+    end
+
     describe "container integration methods" do
       let(:worktree_path) { Dir.mktmpdir("worktree") }
       let(:mock_container) do
@@ -2449,13 +2491,19 @@ RSpec.describe AgentRun do
           delete: true,
           refresh!: true,
           info: { "State" => { "Running" => true, "ExitCode" => 0 } },
-          exec: nil
+          exec: [ [], [], 0 ]
         )
       end
 
       let(:mock_volume) { instance_double(Docker::Volume, remove: true) }
 
       before do
+        allow(ENV).to receive(:fetch).and_call_original
+        allow(ENV).to receive(:fetch).with("HOME", "/home/vscode").and_return("/tmp/paid-spec-no-local-auth")
+        allow(ENV).to receive(:[]).and_call_original
+        %w[CLAUDE_CONFIG_DIR CODEX_CONFIG_DIR CODEX_HOME GEMINI_CONFIG_DIR COPILOT_HOME COPILOT_CONFIG_DIR].each do |key|
+          allow(ENV).to receive(:[]).with(key).and_return(nil)
+        end
         allow(Docker::Container).to receive(:create).and_return(mock_container)
         allow(Docker::Container).to receive(:get).and_raise(Docker::Error::NotFoundError)
         allow(Docker::Volume).to receive_messages(create: mock_volume, get: mock_volume)
@@ -2593,6 +2641,71 @@ RSpec.describe AgentRun do
           expect(result[:container_id]).to eq("existing-container")
           # container_id is unchanged — no new container recorded.
           expect(agent_run.reload.container_id).to eq("existing-container")
+        end
+
+        # @spec RUNNER-FALLBACK-014
+        it "replaces a running container when fallback starts a new provisioning cycle" do
+          agent_run = create(:agent_run, worktree_path: worktree_path, container_id: "stopping-container",
+                             container_host: "local", provisioning_started_at: 30.minutes.ago)
+          stopping = dead_container_double("stopping-container")
+          allow(stopping).to receive(:info).and_return("State" => { "Running" => true })
+          allow(Docker::Container).to receive(:get).with("stopping-container").and_return(stopping)
+          prior_cycle = agent_run.provisioning_started_at
+
+          result = agent_run.provision_container(restart_provisioning_cycle: true)
+
+          expect(result).to be_success
+          expect(stopping).to have_received(:delete)
+          expect(agent_run.reload.container_id).to eq("abc123container")
+          expect(agent_run.provisioning_started_at).to be > prior_cycle
+          usage = ExecutionUsage.find_by!(agent_run_id: agent_run.id, provider_resource_id: "stopping-container")
+          expect(usage.provisioned_at).to be_within(1.second).of(prior_cycle)
+        end
+
+        # @spec RUNNER-FALLBACK-014
+        it "retains a running container when fallback cleanup cannot confirm its removal" do
+          agent_run = create(:agent_run, worktree_path: worktree_path, container_id: "stopping-container",
+                             container_host: "local")
+          stopping = dead_container_double("stopping-container")
+          allow(stopping).to receive(:info).and_return("State" => { "Running" => true })
+          allow(stopping).to receive(:delete).and_raise(Docker::Error::DockerError, "daemon unavailable")
+          allow(Docker::Container).to receive(:get).with("stopping-container").and_return(stopping)
+          expect(Docker::Container).not_to receive(:create)
+
+          result = agent_run.provision_container(restart_provisioning_cycle: true)
+
+          expect(result).to be_nil
+          expect(agent_run.reload.container_id).to eq("stopping-container")
+          resource = ExecutionResource.find_by(agent_run: agent_run)
+          expect(resource.state).to eq("cleanup_pending")
+          expect(resource.last_cleanup_error).to include("Could not confirm cleanup")
+        end
+
+        def with_synthetic_codex_auth
+          Dir.mktmpdir("synthetic-codex-auth") do |directory|
+            create(:llm_model, :openai, model_id: "gpt-5.1", tier: "mid", capability_score: 9.0)
+            File.write(File.join(directory, "auth.json"), '{"refresh_token":"synthetic-fixture-only"}')
+            allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(directory)
+            yield
+          end
+        end
+
+        %w[dead missing].each do |state|
+          # @spec CONTAINER-RUNTIME-016
+          it "reprovisions a #{state} environment with host Codex authentication and records provenance" do
+            with_synthetic_codex_auth do
+              run = create(:agent_run, worktree_path: worktree_path, container_id: "stale-container")
+              if state == "dead"
+                allow(Docker::Container).to receive(:get).with("stale-container").and_return(dead_container_double("stale-container"))
+              end
+
+              result = run.provision_container
+
+              expect(result).to be_success
+              expect(run.reload.container_id).to eq("abc123container")
+              expect(run.external_metadata.dig("codex_host_auth_snapshot", "container_id")).to eq("abc123container")
+            end
+          end
         end
 
         it "reconciles a dead recorded container on Temporal retry and provisions a fresh one" do
@@ -3285,6 +3398,53 @@ RSpec.describe AgentRun do
           expect(mock_runner).not_to have_received(:cleanup)
         end
 
+        # @spec RUNNER-FALLBACK-014
+        it "replaces a running runner handle when fallback starts a new provisioning cycle" do
+          agent_run = create(:agent_run, worktree_path: worktree_path,
+                             container_id: "runner-container-123", container_host: "local",
+                             provisioning_started_at: 30.minutes.ago)
+          agent_run.update!(runner_handle: build_handle(agent_run).to_storage)
+          FeatureFlags.enable!(:execution_runner_enabled, project: agent_run.project)
+          fresh_handle = build_handle(agent_run, identifier: "fresh-container")
+          allow(mock_runner).to receive_messages(running?: true, cleanup: nil, provision: fresh_handle)
+          allow(Containers::PoolManager).to receive(:new)
+            .with(project: agent_run.project)
+            .and_return(instance_double(Containers::PoolManager, acquire: nil))
+          allow(PoolReplenishmentJob).to receive(:perform_later)
+          prior_cycle = agent_run.provisioning_started_at
+
+          result = agent_run.provision_container(restart_provisioning_cycle: true)
+
+          expect(result).to be_success
+          expect(mock_runner).to have_received(:cleanup).with(handle: anything, force: true)
+          expect(result[:container_id]).to eq("fresh-container")
+          expect(ExecutionRunners::RunnerHandle.from_record(agent_run.reload).identifier).to eq("fresh-container")
+          expect(agent_run.provisioning_started_at).to be > prior_cycle
+          usage = ExecutionUsage.find_by!(agent_run_id: agent_run.id, provider_resource_id: "runner-container-123")
+          expect(usage.provisioned_at).to be_within(1.second).of(prior_cycle)
+        end
+
+        # @spec RUNNER-FALLBACK-014
+        it "retains a runner handle when fallback cleanup cannot confirm its removal" do
+          agent_run = create(:agent_run, worktree_path: worktree_path,
+                             container_id: "runner-container-123", container_host: "local")
+          original_handle = build_handle(agent_run)
+          agent_run.update!(runner_handle: original_handle.to_storage)
+          FeatureFlags.enable!(:execution_runner_enabled, project: agent_run.project)
+          allow(mock_runner).to receive(:cleanup).with(handle: original_handle, force: true).and_return(false)
+          expect(mock_runner).not_to receive(:provision)
+
+          result = agent_run.provision_container(restart_provisioning_cycle: true)
+
+          expect(result).to be_nil
+          reloaded = agent_run.reload
+          expect(reloaded.container_id).to eq("runner-container-123")
+          expect(reloaded.runner_handle).to eq(original_handle.to_storage)
+          resource = ExecutionResource.find_by(agent_run: agent_run)
+          expect(resource.state).to eq("cleanup_pending")
+          expect(resource.last_cleanup_error).to include("Could not confirm cleanup")
+        end
+
         it "cleans up a dead environment and provisions fresh from the runner handle" do
           agent_run = create(:agent_run, worktree_path: worktree_path,
                              container_id: "runner-container-123", container_host: "local")
@@ -3477,6 +3637,18 @@ RSpec.describe AgentRun do
           )
           expect(result).to be_success
           expect(result[:stdout]).to eq("runner-output\n")
+        end
+
+        # @spec AGENT-HARNESS-006
+        it "passes stdin through the legacy container shim into the selected runner" do
+          agent_run = create(:agent_run, worktree_path: worktree_path)
+          agent_run.instance_variable_set(:@current_handle, mock_handle)
+          mock_handle.metadata["agent_run_id"] = agent_run.id
+
+          agent_run.execute_in_container(%w[codex exec -], stdin_data: "exact input")
+
+          expect(mock_runner).to have_received(:start).with(hash_including(
+            command: %w[codex exec -], stdin_data: "exact input"))
         end
 
         it "merges per-call env into the handle metadata passed to the runner" do
@@ -3708,6 +3880,11 @@ RSpec.describe AgentRun do
   end
 
   describe ".has_run_capacity?" do
+    before do
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
+    end
+
     it "returns false without a user (fail closed)" do
       expect(described_class.has_run_capacity?).to be false
     end
@@ -3715,6 +3892,15 @@ RSpec.describe AgentRun do
     context "with user context" do
       let(:user) { create(:user) }
       let(:project) { create(:project, created_by: user, account: user.account) }
+
+      # @spec CONTAINER-RUNTIME-073
+      it "uses the selected host for the public capacity query" do
+        user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 1)
+        create(:agent_run, :running, project: project, container_host: "local")
+
+        expect(described_class.has_run_capacity?(user: user, container_host: "local")).to be(false)
+        expect(described_class.has_run_capacity?(user: user, container_host: "elguapo")).to be(true)
+      end
 
       it "returns false when user's active count reaches their max" do
         user.settings.update!(max_concurrent_runs: 1)
@@ -4075,6 +4261,41 @@ RSpec.describe AgentRun do
       expect(first_attempt.queue_priority_tier).to eq(:operator_coding)
     end
 
+    it "orders a dependency bottleneck ahead of PR review and repair work" do # @spec QUEUE-TIER-011
+      project = create(:project)
+      bottleneck = create(:agent_run, :queued, :automatic, project:, goal: "create_pr", auto_pick: true,
+        dependency_bottleneck_priority_requested_at: Time.current)
+      review = create(:agent_run, :queued, :automatic, :review_goal, project:, source_pull_request_number: 41)
+      repair = create(:agent_run, :queued, :automatic, project:, goal: "create_pr", source_pull_request_number: 42)
+
+      expect(described_class.next_queued_run).to eq(bottleneck)
+      expect(bottleneck.queue_priority_tier).to eq(:dependency_bottleneck)
+      expect([ review, repair ].map(&:queue_priority_tier)).to all(start_with("pr_"))
+    end
+
+    it "distinguishes unobserved admission from a recorded capacity denial" do # @spec QUEUE-TIER-012
+      run = create(:agent_run, :queued, queue_entered_at: 5.minutes.ago)
+
+      expect(run.queue_admission_explanation[:admission]).to eq(state: "unobserved")
+
+      ExecutionAuditEvents::Lifecycle.record(event_name: "execution.rejected", actor_id: "scheduler", agent_run: run,
+        metadata: { reason: "insufficient_docker_capacity" })
+
+      expect(run.queue_admission_explanation[:admission]).to include(state: "denied", reason: "insufficient_docker_capacity")
+      expect(run.queue_admission_explanation[:queue_age_seconds]).to be >= 300
+    end
+
+    it "ignores admission denials from an earlier queue episode" do # @spec QUEUE-TIER-012
+      run = create(:agent_run, :queued, queue_entered_at: 10.minutes.ago)
+      create(:execution_audit_event, agent_run: run, project: run.project, account: run.project.account,
+        event_name: "execution.rejected", occurred_at: 5.minutes.ago,
+        metadata: { reason: "insufficient_docker_capacity" })
+
+      run.update!(queue_entered_at: 1.minute.ago)
+
+      expect(run.queue_admission_explanation[:admission]).to eq(state: "unobserved")
+    end
+
     it "prioritizes PR-continuation work within the same priority tier" do
       project = create(:project)
       _fresh = create(:agent_run, :queued, trigger_type: "manual", project: project, created_at: 2.minutes.ago)
@@ -4229,7 +4450,7 @@ RSpec.describe AgentRun do
   end
 
   describe ".retry_trigger_type_for" do
-    let(:project) { create(:project) }
+    include_context "with stable project"
 
     it "inherits manual priority from the latest unsuccessful PR run for the same goal" do
       create(:agent_run, :timeout, :manual, project: project,
@@ -4325,7 +4546,7 @@ RSpec.describe AgentRun do
 
   # @spec LID-RUNS-004
   describe ".planning_run_for_pr" do
-    let(:project) { create(:project) }
+    include_context "with stable project"
 
     it "returns the lid_planning run that opened the PR" do
       run = create(:agent_run, :lid_planning_goal, :completed, project: project, pull_request_number: 42)
@@ -4731,40 +4952,40 @@ RSpec.describe AgentRun do
       expect(run.queue_priority_label).to eq("1 - Manual")
     end
 
-    it "returns '6 - Auto-continue' for automatic runs with a source PR" do
+    it "returns '7 - Auto-continue' for automatic runs with a source PR" do
       run = create(:agent_run, trigger_type: "automatic", source_pull_request_number: 42)
 
-      expect(run.queue_priority_label).to eq("6 - Auto-continue")
+      expect(run.queue_priority_label).to eq("7 - Auto-continue")
     end
 
-    it "returns '10 - Auto-pick' for automatic runs without a source PR" do
+    it "returns '11 - Auto-pick' for automatic runs without a source PR" do
       run = create(:agent_run, trigger_type: "automatic")
 
-      expect(run.queue_priority_label).to eq("10 - Auto-pick")
+      expect(run.queue_priority_label).to eq("11 - Auto-pick")
     end
 
-    it "returns '3 - PR · P1' for a PR-continuation run with the P1 label" do
+    it "returns '4 - PR · P1' for a PR-continuation run with the P1 label" do
       project = create(:project)
       create(:issue, project: project, labels: [ "P1" ], is_pull_request: true, github_number: 201)
       run = create(:agent_run, trigger_type: "automatic", project: project, source_pull_request_number: 201)
 
-      expect(run.queue_priority_label).to eq("3 - PR · P1")
+      expect(run.queue_priority_label).to eq("4 - PR · P1")
     end
 
-    it "returns '4 - PR · P2' for a PR-continuation run with the P2 label" do
+    it "returns '5 - PR · P2' for a PR-continuation run with the P2 label" do
       project = create(:project)
       create(:issue, project: project, labels: [ "P2" ], is_pull_request: true, github_number: 202)
       run = create(:agent_run, trigger_type: "automatic", project: project, source_pull_request_number: 202)
 
-      expect(run.queue_priority_label).to eq("4 - PR · P2")
+      expect(run.queue_priority_label).to eq("5 - PR · P2")
     end
 
-    it "returns '5 - PR · P3' for a PR-continuation run with the P3 label" do
+    it "returns '6 - PR · P3' for a PR-continuation run with the P3 label" do
       project = create(:project)
       create(:issue, project: project, labels: [ "P3" ], is_pull_request: true, github_number: 203)
       run = create(:agent_run, trigger_type: "automatic", project: project, source_pull_request_number: 203)
 
-      expect(run.queue_priority_label).to eq("5 - PR · P3")
+      expect(run.queue_priority_label).to eq("6 - PR · P3")
     end
   end
 
@@ -4901,12 +5122,12 @@ RSpec.describe AgentRun do
       end
     end
 
-    it "returns '7 - P1' for P1-labeled fresh issues" do
+    it "returns '8 - P1' for P1-labeled fresh issues" do
       project = create(:project)
       issue = create(:issue, project: project, labels: [ "P1" ])
       run = create(:agent_run, trigger_type: "automatic", project: project, issue: issue)
 
-      expect(run.queue_priority_label).to eq("7 - P1")
+      expect(run.queue_priority_label).to eq("8 - P1")
     end
   end
 
@@ -5008,7 +5229,7 @@ RSpec.describe AgentRun do
   end
 
   describe "broadcast callbacks" do
-    let(:project) { create(:project) }
+    include_context "with stable project"
 
     it "broadcasts all updates on create (status changes)" do
       allow(project).to receive(:broadcast_agent_runs_update)
@@ -5024,6 +5245,23 @@ RSpec.describe AgentRun do
       expect(project).to have_received(:broadcast_stats_update)
       expect(project).not_to have_received(:broadcast_cost_snapshot_update)
       expect(project).to have_received(:broadcast_agent_run_detail_update).with(agent_run)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-022
+    it "logs a broadcast delivery failure with the persisted run ID" do
+      broadcast_error = IOError.new("Redis unavailable")
+      allow(project).to receive(:broadcast_agent_runs_update)
+        .and_raise(broadcast_error)
+      allow(Rails.logger).to receive(:error)
+
+      agent_run = nil
+      expect { agent_run = create(:agent_run, project: project) }.not_to raise_error
+      expect(Rails.logger).to have_received(:error).with(hash_including(
+        message: "agent_run.broadcast_failed",
+        agent_run_id: agent_run.id,
+        project_id: project.id,
+        error_class: "IOError"
+      ))
     end
 
     it "broadcasts all updates on status change" do
@@ -6314,7 +6552,7 @@ RSpec.describe AgentRun do
   end
 
   describe "dispatch circuit breaker outcome callback" do
-    let(:project) { create(:project) }
+    include_context "with stable project"
     let(:account) { project.account }
 
     it "enqueues DispatchCircuitBreakerOutcomeJob with success on a completed transition" do
@@ -6372,7 +6610,7 @@ RSpec.describe AgentRun do
 
   # @spec LIVE-PREVIEW-003
   describe "synthetic operational run finish callbacks" do
-    let(:project) { create(:project) }
+    include_context "with stable project"
 
     it "flags synthetic operational runs, not their shared agent_type" do
       synthetic = create(:agent_run, :running, :synthetic, project: project)
@@ -6459,7 +6697,7 @@ RSpec.describe AgentRun do
 
   # @spec LIVE-PREVIEW-003
   describe "synthetic run visibility and totals" do
-    let(:project) { create(:project) }
+    include_context "with stable project"
 
     describe ".excluding_synthetic" do
       it "omits synthetic operational runs" do
@@ -6799,7 +7037,6 @@ RSpec.describe AgentRun do
   end
 
   describe "counter caches" do
-    let(:project) { create(:project) }
     let(:inserted_agent_run_timestamp) { Time.current }
 
     def insert_agent_run_without_callbacks(project:, status:, now:)
@@ -6831,6 +7068,8 @@ RSpec.describe AgentRun do
     end
 
     describe "agent_runs_count" do
+      include_context "with stable project"
+
       it "increments on create" do
         expect { create(:agent_run, project: project) }
           .to change { project.reload.agent_runs_count }.by(1)
@@ -6857,6 +7096,8 @@ RSpec.describe AgentRun do
     end
 
     describe "completed_agent_runs_count" do
+      include_context "with stable project"
+
       it "does not change when a non-completed run is created" do
         expect { create(:agent_run, project: project, status: "queued") }
           .not_to change { project.reload.completed_agent_runs_count }
@@ -7130,7 +7371,7 @@ RSpec.describe AgentRun do
     end
 
     describe "scopes" do
-      let(:project) { create(:project) }
+      include_context "with stable project"
 
       let(:local_run) do
         run = create(:agent_run, :completed, project: project, runner_backend: "local")

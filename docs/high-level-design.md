@@ -87,6 +87,17 @@ resolved through the same Paid authority and network-policy path as agent
 containers, with Paid-controlled DNS and proxy enforcement rather than guest
 or repository-managed credentials.
 
+Prepared dependency images extend the same isolation boundary to expensive
+review setup. An owner may opt an individual review into a project-bound,
+immutable dependency environment assembled separately from provider execution.
+Reusing verified dependency artifacts reduces repeated setup without sharing a
+writable bundle across runs. Image identity and a successful dependency check
+establish environment capability; only executed tests establish test results.
+The ordinary review, acceptance and merge gates retain their authority. The
+[container runtime design](intent/container-runtime/container-runtime-design.md)
+owns preparation, invalidation and selection; the review-goal design owns
+truthful review outcomes when capability is unavailable.
+
 ## Approach: Human Final Say
 
 Every code change goes through a pull request. By default a human merges each
@@ -493,6 +504,22 @@ retaining a stable aggregate test check and the whole-suite coverage floor.
 Performance improvements must preserve behavior, tenant isolation and mandatory
 checks. See `docs/intent/test-suite-performance/` for partitioning, coverage
 aggregation and measurement intent.
+
+Test impact analysis starts as a shadow measurement within contributor CI. The
+existing full test runs and 80% whole-suite coverage gate remain authoritative.
+A reviewed, immutable Crystalball fork revision records dependencies through the
+normal RSpec runner, including shared setup. Only complete, fully verified main
+runs may supply trusted maps. Predictions bind the cumulative committed change
+from the last verified green main revision to the exact candidate, with explicit
+fallbacks when evidence is unavailable or cannot cover a changed input.
+
+Shadow results report predicted selections, fallback reasons, missed regressions
+and total elapsed cost, including collection and artifact handling. Enabling
+selective PR execution requires a separate measured rollout decision and an
+accepted main-verification recovery path. Draft/ready CI policy and normal merge
+authority continue to apply. The
+[test-suite performance design](intent/test-suite-performance/test-suite-performance-design.md)
+owns contributor execution and these measurements.
 
 ## LID adoption posture
 

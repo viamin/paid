@@ -11,11 +11,13 @@ RSpec.describe AgentRun, :no_db do
       container_id = recorded_container_id
 
       described_class.allocate.tap do |run|
+        run.define_singleton_method(:goal) { "create_pr" }
         run.define_singleton_method(:project) { project_record }
         run.define_singleton_method(:project_id) { project_record.id }
         run.define_singleton_method(:worktree_path) { nil }
         run.define_singleton_method(:container_id) { container_id }
         run.define_singleton_method(:container_host) { nil }
+        run.define_singleton_method(:external_metadata) { {} }
         run.define_singleton_method(:authority_grants) { { "grants" => [ { "kind" => "stub" } ] } }
         run.define_singleton_method(:persisted_updates) { @persisted_updates ||= [] }
         run.define_singleton_method(:update!) do |**attrs|
@@ -25,6 +27,7 @@ RSpec.describe AgentRun, :no_db do
     end
 
     before do
+      allow(ReviewDependencyImages::AutomaticSelection).to receive(:call)
       allow(Containers::Provision).to receive(:networking_policy_for)
         .with(agent_run: agent_run, project: project)
         .and_return(ExecutionRunners::NetworkingPolicy.proxy_restricted)

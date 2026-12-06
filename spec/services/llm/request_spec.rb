@@ -153,6 +153,49 @@ RSpec.describe Llm::Request do
     )
   end
 
+  # @spec RUNNER-FALLBACK-016
+  it "does not materialize an assessment fallback for a selected-only run" do
+    fallback = create(:runner, user: owner, runner_key: "gemini",
+      tier_models: { "mid" => { "model_id" => "gemini-mid", "provider_id" => 17 } })
+    create(:runner_credential, runner: fallback, account: project.account)
+    allow(AgentHarness).to receive(:provider_class).with(:gemini).and_return(provider_class)
+    run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_raise(AgentHarness::TimeoutError, "primary timed out")
+
+    expect do
+      described_class.call(agent_run: run, prompt: "Assess", timeout: 120,
+        fallback_runner_identifiers: [ fallback.routing_key ])
+    end.to raise_error(AgentHarness::TimeoutError)
+
+    expect(Containers::StandaloneTextExecutor).not_to have_received(:new).with(hash_including(runner: fallback))
+    expect(provider).to have_received(:send_message).once
+  end
+
+  # @spec RUNNER-FALLBACK-016
+  it "rejects an explicit text runner that differs from a selected-only pin" do
+    fallback = create(:runner, user: owner, runner_key: "gemini")
+    run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+
+    expect do
+      described_class.call(agent_run: run, runner: fallback.routing_key, prompt: "Assess", timeout: 30)
+    end.to raise_error(AgentHarness::ConfigurationError, /selected-only/i)
+
+    expect(Containers::StandaloneTextExecutor).not_to have_received(:new)
+  end
+
+  # @spec RUNNER-FALLBACK-016
+  it "fails before choosing a default when a selected-only text runner was deleted" do
+    run.update!(runner: nil, external_metadata: { "runner_selection_mode" => "selected_only" })
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+
+    expect do
+      described_class.call(agent_run: run, prompt: "Assess", timeout: 30)
+    end.to raise_error(AgentHarness::ConfigurationError, /selected runner/i)
+
+    expect(Containers::StandaloneTextExecutor).not_to have_received(:new)
+  end
+
   # @spec PARTIAL-CLOSEOUT-058
   it "tries an authorized fallback after a transport-successful response fails the caller contract" do
     fallback = create(:runner, user: owner, runner_key: "gemini",
@@ -349,7 +392,8 @@ RSpec.describe Llm::Request do
       per_runner_timeout: 60, fallback_runner_identifiers: [ fallback.routing_key ],
       response_validator: ->(candidate) { candidate.output == "ok" })
 
-    expect(result).to eq(malformed)
+    GC.start(full_mark: true, immediate_sweep: true)
+    expect(result).to equal(malformed)
     expect(described_class.attempt_trace_for(result)).to include(selected_attempt_ordinal: 2)
   end
 
@@ -366,9 +410,66 @@ RSpec.describe Llm::Request do
     expect { described_class.call(agent_run: run, prompt: "Assess", timeout: 120,
       per_runner_timeout: 60, fallback_runner_identifiers: [ fallback.routing_key ]) }
       .to raise_error(AgentHarness::TimeoutError, "fallback timeout") do |error|
+        GC.start(full_mark: true, immediate_sweep: true)
         expect(error).to be_frozen
+        GC.start
         expect(described_class.attempt_trace_for(error)).to include(selected_attempt_ordinal: 2)
       end
+  end
+
+  # @spec LLM-ROUTING-012
+  it "retains independent traces for equal frozen responses across garbage collection" do
+    response_type = Struct.new(:output) do
+      def success? = true
+    end
+    first = response_type.new("ok").freeze
+    second = response_type.new("ok").freeze
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_return(first, second)
+
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "first")).to equal(first)
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "second")).to equal(second)
+    GC.start(full_mark: true, immediate_sweep: true)
+
+    expect(first).to eql(second)
+    expect(described_class.attempt_trace_for(first)).to include(request_id: "first")
+    expect(described_class.attempt_trace_for(second)).to include(request_id: "second")
+  end
+
+  # @spec LLM-ROUTING-012
+  it "retains distinct frozen String responses and their traces across garbage collection" do
+    first = String.new("ok").freeze
+    second = String.new("ok").freeze
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_return(first, second)
+
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "first")).to equal(first)
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "second")).to equal(second)
+    GC.start(full_mark: true, immediate_sweep: true)
+
+    expect(described_class.attempt_trace_for(first)).to include(request_id: "first")
+    expect(described_class.attempt_trace_for(second)).to include(request_id: "second")
+  end
+
+  # @spec LLM-ROUTING-012
+  it "retains an interned frozen String response without defining a singleton class" do
+    output = "interned provider response".freeze
+    allow(provider).to receive_messages(subscription_unset_vars: [], send_message: output)
+
+    expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120, request_id: "interned")).to equal(output)
+    GC.start(full_mark: true, immediate_sweep: true)
+
+    expect(described_class.attempt_trace_for(output)).to include(request_id: "interned")
+  end
+
+  # @spec LLM-ROUTING-012
+  it "preserves immediate provider values without requiring singleton classes" do
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_return(42, :ok, true)
+
+    [ 42, :ok, true ].each do |value|
+      expect(described_class.call(agent_run: run, prompt: "Assess", timeout: 120)).to equal(value)
+    end
   end
 
   # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059

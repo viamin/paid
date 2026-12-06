@@ -1,0 +1,322 @@
+{
+  "date": "2026-11-30",
+  "baseline": {
+    "repository": "viamin/paid",
+    "source_sha": "ce3e6640f7c42191e51e52e71b965eca26626fe2",
+    "recipe": "1285e164efab18e5aec29df04edfb5aba1a12c3d08aa44269416bcf4df5ff859",
+    "collection_id": "46502638842:2",
+    "baseline_artifact_id": 15422293256
+  },
+  "environment": {
+    "kind": "agent container running the repository checkout with the public viamin/paid origin and the trusted baseline artifact",
+    "ruby": "3.4.13",
+    "rspec": "3.13.7",
+    "crystalball": "0.7.0 (fork revision 4d8a6c04b65f9a8554044a3b6cc66a6220e4dbb8)",
+    "database": "run-scoped PostgreSQL service via DATABASE_URL",
+    "temporalio": "not installed (no Rust toolchain in the container); specs that require temporalio transitively fail with LoadError in both control and injected legs and are excluded from detection counts"
+  },
+  "method": "Each candidate is a local commit on top of the exact baseline revision replaying a real historical merged change's file states, or a synthetic injected regression. Every plan runs the production Plan pipeline live: GitHub API for main head and verification proof, trusted publisher discovery, artifact download, recipe/inventory validation, Crystalball prediction and the conservative policy. Full verification remains required in every case.",
+  "historical_cases": [
+    {
+      "label": "jobs_queue",
+      "replayed_commit": "1e672e458",
+      "candidate_sha": "44734f1f0889022e3247ac840b9df06e0a24da59",
+      "changed_files": 4,
+      "status": "fallback",
+      "reasons": [
+        "conservative_input"
+      ],
+      "raw_status": "fallback",
+      "raw_reasons": [
+        "unknown_inputs"
+      ],
+      "raw_changed_paths": [
+        "app/jobs/process_run_queue_job.rb",
+        "docs/intent/temporal-orchestration/temporal-orchestration-design.md",
+        "docs/intent/temporal-orchestration/temporal-orchestration-specs.md",
+        "spec/jobs/process_run_queue_job_spec.rb"
+      ],
+      "effective_selection_files": 2447,
+      "scope_files": 2447,
+      "selection_fraction": 1.0,
+      "planning_seconds": 9.78
+    },
+    {
+      "label": "spec_only_clock",
+      "replayed_commit": "43041d534",
+      "candidate_sha": "b90483d2ed931feb04c6b45be3e5ad4a8d946353",
+      "changed_files": 1,
+      "status": "selected",
+      "reasons": [],
+      "raw_status": "selected",
+      "raw_changed_paths": [
+        "spec/services/execution_runners/local_docker_runner_spec.rb"
+      ],
+      "effective_selection_files": 448,
+      "scope_files": 2447,
+      "selection_fraction": 0.1831,
+      "planning_seconds": 10.16,
+      "baseline_download_seconds": 1.17,
+      "baseline_download_bytes": 521767
+    },
+    {
+      "label": "spec_models_fixtures",
+      "replayed_commit": "b7cf8ea6e",
+      "changed_files": 2,
+      "status": "fallback",
+      "reasons": [
+        "conservative_input"
+      ],
+      "raw_changed_paths": [
+        "docs/intent/test-suite-performance/test-suite-performance-design.md",
+        "spec/models/agent_run_spec.rb"
+      ],
+      "selection_fraction": 1.0,
+      "candidate_sha": "13d9d63800bcee1be8c336a0cebac60ee8561622",
+      "planning_seconds": 9.61
+    },
+    {
+      "label": "ci_config",
+      "replayed_commit": "312bf94a3",
+      "changed_files": 3,
+      "status": "fallback",
+      "reasons": [
+        "conservative_input"
+      ],
+      "raw_changed_paths": [
+        ".github/workflows/system_tests.yml",
+        "docs/intent/test-suite-performance/test-suite-performance-design.md",
+        "docs/intent/test-suite-performance/test-suite-performance-specs.md"
+      ],
+      "selection_fraction": 1.0,
+      "candidate_sha": "5a35a4f1c46e11b2a10552d3940ed3f3e2e5f708",
+      "planning_seconds": 9.61
+    },
+    {
+      "label": "migration",
+      "replayed_commit": "53534c7cf",
+      "changed_files": 3,
+      "status": "fallback",
+      "reasons": [
+        "conservative_input"
+      ],
+      "raw_changed_paths": [
+        "db/schema.rb",
+        "docs/intent/postgresql-persistence/postgresql-persistence-design.md",
+        "docs/intent/postgresql-persistence/postgresql-persistence-specs.md"
+      ],
+      "selection_fraction": 1.0,
+      "candidate_sha": "55f91c00c51e7ec84889127cdc4fb32957074a7d",
+      "planning_seconds": 9.32
+    },
+    {
+      "label": "ci_screenshots",
+      "replayed_commit": "244145b1b",
+      "changed_files": 2,
+      "status": "fallback",
+      "reasons": [
+        "conservative_input"
+      ],
+      "raw_changed_paths": [
+        ".github/workflows/pr-screenshots-publish.yml",
+        ".github/workflows/pr-screenshots.yml"
+      ],
+      "selection_fraction": 1.0,
+      "candidate_sha": "e28e316d5d799971b74e82cb2d152e12a9088fcd",
+      "planning_seconds": 12.45
+    },
+    {
+      "label": "app_only_service",
+      "replayed_commit": "563b17e5d",
+      "changed_files": 1,
+      "status": "fallback",
+      "reasons": [
+        "constant_defining_ruby_input"
+      ],
+      "raw_changed_paths": [
+        "app/services/trusted_measurements/checks/planning_hold_reconciliation_closed_count.rb"
+      ],
+      "selection_fraction": 1.0,
+      "candidate_sha": "1b510617631d7adf9e3f05cf270c50132a7c591b",
+      "planning_seconds": 11.55
+    },
+    {
+      "label": "app_spec_inbox",
+      "replayed_commit": "1c0b85160",
+      "changed_files": 5,
+      "status": "fallback",
+      "reasons": [
+        "conservative_input"
+      ],
+      "raw_changed_paths": [
+        "app/services/inbox/queue.rb",
+        "docs/intent/operator-inbox/operator-inbox-design.md",
+        "docs/intent/operator-inbox/operator-inbox-specs.md",
+        "docs/intent/test-suite-performance/performance-audit-2026-11-26.md",
+        "spec/services/inbox/queue_spec.rb"
+      ],
+      "selection_fraction": 1.0,
+      "candidate_sha": "eca7604a7366b4a1a801359a0f00013ae12784cf",
+      "planning_seconds": 10.53
+    },
+    {
+      "label": "model_mcp_mixed",
+      "replayed_commit": "4e5c5db14",
+      "changed_files": 9,
+      "status": "fallback",
+      "reasons": [
+        "conservative_input"
+      ],
+      "raw_changed_paths": [
+        "app/controllers/projects/agent_runs_controller.rb",
+        "app/mcp/tools/retry_source_closure.rb",
+        "app/models/account_activity_event.rb",
+        "app/services/partial_closeouts/request_source_closure_recovery.rb",
+        "docs/intent/partial-closeout-recovery/partial-closeout-recovery-design.md",
+        "docs/intent/partial-closeout-recovery/partial-closeout-recovery-specs.md",
+        "spec/mcp/tools/retry_source_closure_spec.rb",
+        "spec/requests/projects/source_closure_recovery_spec.rb",
+        "spec/services/partial_closeouts/request_source_closure_recovery_spec.rb"
+      ],
+      "selection_fraction": 1.0,
+      "candidate_sha": "afc9b02d1f3cdd7b358322d314c63aabb67f3d24",
+      "planning_seconds": 13.12
+    },
+    {
+      "label": "controller_mixed",
+      "replayed_commit": "ee3f7eb15",
+      "changed_files": 2,
+      "status": "fallback",
+      "reasons": [
+        "conservative_input"
+      ],
+      "raw_changed_paths": [
+        "app/controllers/projects/agent_runs_controller.rb",
+        "docs/intent/partial-closeout-recovery/partial-closeout-recovery-specs.md"
+      ],
+      "selection_fraction": 1.0,
+      "candidate_sha": "b581ff309938b81e6f7543347c3dcb57ade034b2",
+      "planning_seconds": 13.06
+    },
+    {
+      "label": "support_config_mixed",
+      "replayed_commit": "519a52f6a",
+      "changed_files": 5,
+      "status": "fallback",
+      "reasons": [
+        "conservative_input"
+      ],
+      "raw_changed_paths": [
+        "docs/intent/test-suite-performance/performance-audit-2026-11-26.md",
+        "docs/intent/test-suite-performance/test-suite-performance-design.md",
+        "docs/intent/test-suite-performance/test-suite-performance-specs.md",
+        "spec/security/tenant_context_spec.rb",
+        "spec/services/issues/stalled_closeouts_spec.rb"
+      ],
+      "selection_fraction": 1.0,
+      "candidate_sha": "384a6e0a963fb8fcda2c39d17526e81794d6a1c9",
+      "planning_seconds": 13.07
+    }
+  ],
+  "historical_summary": {
+    "cases": 11,
+    "fallback": 10,
+    "selected": 1,
+    "fallback_frequency": 0.909,
+    "fallback_reasons": {
+      "conservative_input": 9,
+      "constant_defining_ruby_input": 1
+    },
+    "dominant_cause": "docs/ LID artifact edits accompany nearly every real merged change and are passive document inputs by policy, so effective selection retains full scope. The single selected historical case is a spec-only change at an 18.3% selection fraction (448 of 2447 files, always-run inventory included).",
+    "planning_seconds": {
+      "median": 10.53,
+      "min": 9.32,
+      "max": 13.12
+    },
+    "baseline_download": {
+      "bytes": 521767,
+      "seconds_range": [
+        1.1,
+        1.2
+      ],
+      "publisher_job_seconds": 59.0
+    }
+  },
+  "injected_regressions": [
+    {
+      "label": "injected_service",
+      "candidate_sha": "6f8f30fecc450d7ce1d5aedbeb7428a00b258550",
+      "injection": "app/services/issues/enqueue_eligible.rb eligible? forced to return false",
+      "status": "selected",
+      "reasons": [],
+      "effective_selection_files": 455,
+      "scope_files": 2447,
+      "selection_fraction": 0.1859,
+      "planning_seconds": 11.72,
+      "baseline_download_seconds": 1.1,
+      "map_predicted_affected_specs": [
+        "spec/jobs/issues/reenqueue_eligible_job_spec.rb",
+        "spec/jobs/retry_failed_auto_pick_create_pr_job_spec.rb",
+        "spec/models/notification_spec.rb",
+        "spec/services/automation/strategies/auto_pick/default_candidate_source_spec.rb",
+        "spec/services/issues/enqueue_eligible_admission_hold_spec.rb",
+        "spec/services/issues/enqueue_eligible_spec.rb",
+        "spec/services/issues/upsert_from_github_spec.rb",
+        "spec/temporal/activities/fetch_issues_activity_spec.rb"
+      ],
+      "selected_run": {
+        "executed_specs": 7,
+        "excluded_spec": "spec/temporal/activities/fetch_issues_activity_spec.rb (requires the temporalio gem, unavailable in this container)",
+        "seed": 40147,
+        "control_examples": 257,
+        "control_failures": 169,
+        "injected_examples": 257,
+        "injected_failures": 172,
+        "injected_only_failures": 11,
+        "injected_only_failure_files": [
+          "spec/services/issues/enqueue_eligible_spec.rb"
+        ],
+        "injected_only_failure_class": "RSpec::Expectations::ExpectationNotMetError",
+        "control_only_failures": 8,
+        "control_only_failure_class": "LoadError (temporalio/activity; environment limitation, not selection behavior)",
+        "missed_failures": null,
+        "missed_failure_conclusion": "Unknown for the full selection or normal full suite. Eleven observed injection-only failures were detected in one predicted spec, but only seven specs ran, one native-dependent spec was excluded, and the control had 169 failures. This is partial diagnostic evidence, not a zero-miss acceptance result.",
+        "direct_spec_wall_seconds": 15.71,
+        "direct_spec_rspec_seconds": 0.21,
+        "seven_spec_rspec_seconds": 87.23
+      }
+    },
+    {
+      "label": "injected_shared_setup",
+      "candidate_sha": "00c380dbe8227060380c66b5f0cc34243474ad13",
+      "injection": "spec/support/hotspot_projects.rb stable auto-pick project context flips auto_pick_enabled to false",
+      "status": "fallback",
+      "reasons": [
+        "conservative_input"
+      ],
+      "raw_status": "selected",
+      "effective_selection_files": 2447,
+      "scope_files": 2447,
+      "selection_fraction": 1.0,
+      "conclusion": "A shared-setup regression cannot hide behind a narrowed selection: the changed support file is a non-eligible path, so the raw map proposal is retained but the effective plan keeps the complete full scope. A transient github_unavailable fallback was also observed on the first attempt and is counted as conservative evidence loss, not a prediction.",
+      "executed": false,
+      "executed_reason": "Full 2447-file scope execution is not feasible in this container; the safety property measured here is the retained full-scope plan.",
+      "planning_seconds": 12.43
+    }
+  ],
+  "transient_fallbacks_observed": {
+    "github_unavailable": 1,
+    "note": "One live plan hit a transient GitHub API failure and fell back with full verification required, which is the designed conservative outcome."
+  },
+  "operational_defect_found": {
+    "defect": "Paid::RspecImpact::Github#publishers filtered publisher workflow runs server-side with status=success. GitHub's conclusion filter omitted the freshly completed successful trusted publisher run 46512014211 (the only publisher run holding the trusted baseline artifact) while the unfiltered event listing reported it completed/success. Consumers therefore discovered no baseline and fell back with baseline_unavailable immediately after publication.",
+    "fix": "publishers now fetch the unfiltered workflow_run listing and select completed successful runs client-side; trusted_publisher? already rechecks each run. Regression spec added in spec/paid/rspec_impact/github_spec.rb (TEST-SUITE-032).",
+    "verification": "Live client returned 3 publisher runs including 46512014211 after the fix; the focused github spec suite passed."
+  },
+  "caveats": [
+    "Plans run from a local container, not a CI shard; planning and download timings reflect this environment and one live GitHub API round-trip set.",
+    "The 18.3\u201318.6% figures describe selected-file fractions, including always-run files. Unequal file costs and unmeasured full-workflow overhead prevent deriving a runtime speedup or savings bound from those fractions.",
+    "No full 2447-file verification was executed locally; full-suite comparison evidence remains the CI runs bound to the baseline.",
+    "Historical replays replay file states, so changes already superseded at the baseline produce no delta and were skipped (1280db5d6, 9fbf8a961, 69ec10852)."
+  ]
+}

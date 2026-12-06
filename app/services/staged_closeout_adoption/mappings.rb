@@ -39,7 +39,7 @@ module StagedCloseoutAdoption
       @attributes = attributes.stringify_keys
     end
 
-    # @spec STAGED-CLOSEOUT-ADOPTION-002 STAGED-CLOSEOUT-ADOPTION-003
+    # @spec STAGED-CLOSEOUT-ADOPTION-002 STAGED-CLOSEOUT-ADOPTION-003 STAGED-CLOSEOUT-ADOPTION-018
     def approve
       authorize!
       raise Error, "issue does not belong to this project" unless issue.project_id == project.id
@@ -176,6 +176,9 @@ module StagedCloseoutAdoption
       when "technical_prerequisite"
         requirement = PreCommitRequirement.resolve(project:, user: actor).find { |candidate| candidate.id == attributes.fetch("target_key").to_i }
         raise Error, "recipe is unavailable or unauthorized" unless requirement && !requirement.user_level?
+        if attributes["stage"] == "pre_merge" && !requirement.run_before_commit?
+          raise Error, "pre-merge recipes must run before commits"
+        end
         { key: requirement.id.to_s, version: requirement.updated_at.utc.iso8601, digest: native_recipe_digest(requirement) }
       when "trusted_measurement"
         key = attributes.fetch("target_key")
@@ -229,7 +232,7 @@ module StagedCloseoutAdoption
 
     def resolve_target_for(mapping)
       original_attributes = @attributes
-      @attributes = { "execution_path" => mapping.execution_path, "target_key" => mapping.target_key }
+      @attributes = { "execution_path" => mapping.execution_path, "target_key" => mapping.target_key, "stage" => mapping.stage }
       resolve_target!
     ensure
       @attributes = original_attributes
