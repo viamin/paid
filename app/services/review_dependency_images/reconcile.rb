@@ -8,6 +8,28 @@ module ReviewDependencyImages
       raise Pundit::NotAuthorizedError unless ProjectPolicy.new(user, build.project).update?
       raise ArgumentError, "Build backend changed" unless backend.is_a?(Containers::Backends::LocalDocker) && backend.identifier == build.container_host
 
+      reconcile_reservation(build: build, user: user, backend: backend, local_image_id: local_image_id)
+    end
+
+    # Internal cleanup can outlive the request actor; it cannot recover an image or execute work.
+    def self.reconcile_execution(build:, backend:)
+      raise ArgumentError, "Build backend changed" unless backend.is_a?(Containers::Backends::LocalDocker) && backend.identifier == build.container_host
+
+      reservation = build.current_execution_reservation
+      raise ArgumentError, "Scheduler-owned cleanup required" unless reservation
+
+      reservation.with_lock do
+        expired = reservation.execution_deadline_at && reservation.execution_deadline_at <= Time.current
+        cancelled = reservation.defer_reason == "operator_cancelled" &&
+          (build.container_id.present? || build.receipt["container_name"].blank?)
+        unless %w[running cleanup_pending].include?(reservation.state) && (expired || cancelled)
+          raise ArgumentError, "Image execution is not ready for cleanup"
+        end
+        reconcile_reservation(build: build, user: nil, backend: backend, local_image_id: nil)
+      end
+    end
+
+    def self.reconcile_reservation(build:, user:, backend:, local_image_id:)
       reservation = build.current_execution_reservation
       return reconcile_owned(build: build, user: user, backend: backend, local_image_id: local_image_id) unless reservation
 
@@ -27,8 +49,13 @@ module ReviewDependencyImages
       end
     end
 
+    private_class_method :reconcile_reservation
+
     def self.reconcile_owned(build:, user:, backend:, local_image_id:, reservation: nil)
       build.with_lock do
+        if reservation && build.current_execution_reservation&.id != reservation.id
+          raise ArgumentError, "Image cleanup ownership changed"
+        end
         raise ArgumentError, "Pending dependency requests are managed by the scheduler" if build.status == "pending_admission"
 
         return recover_artifact!(build, user, backend, local_image_id) if local_image_id

@@ -29,7 +29,7 @@ RSpec.describe ReconcileImageExecutionsJob do
 
   # @spec EXECUTION-ADMISSION-006 EXECUTION-ADMISSION-007
   it "reconciles an expired owner without executing or renewing the attempt" do
-    deadline = reservation.execution_deadline_at
+    deadline = reservation.reload.execution_deadline_at
 
     described_class.new.perform
 
