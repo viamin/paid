@@ -45,3 +45,29 @@ Readiness must also classify every GoodJob/Temporal execution category as a
 bounded control-plane operation or an admitted workload. A queue declaration
 is transport evidence, not a capacity reservation. Metadata-only jobs must
 not use their classification to start heavyweight children.
+
+## First image adapter delivery
+
+The default-off `central_execution_admission` adapter uses
+`ExecutionReservation` with `ReviewDependencyBuild` as the typed owner.
+`Prepare` persists finite pending demand; `ProcessRunQueueJob` selects it with
+AgentRun heads, and `AdmitImage` grants the reviewed profile under the shared
+admission lock. `BuildReviewDependencyImageJob` requires the persisted delivery
+identity; local Docker create/start verifies the current permit and owned
+container identity. Existing AgentRun admission remains its execution authority.
+
+`GetReviewDependencyImages` exposes owner, source, host, resources and deadlines;
+`ManageReviewDependencyImage` provides confirmed prepare, cancel and reconcile.
+Cancellation and `ReconcileImageExecutionsJob` retain uncertain resources;
+maintenance reconciliation is limited to two owners per pass, three attempts
+with cooldown and a sixty-second job ceiling. It cannot start replacement work.
+
+Source queue declarations are `low_priority` for image execution and
+`maintenance` for bounded cleanup. Actual served slots, worker source adoption,
+control-plane headroom and a queued-to-cleaned image receipt remain operating
+acceptance requirements. These declarations and source tests do not establish
+reserved control-plane capacity or universal provisioning enforcement.
+
+Other inventory families above remain unmigrated or unverified. Strict central
+activation remains unavailable until every family has its required adapter or
+explicit unavailable result. The first image delivery does not close #5520.

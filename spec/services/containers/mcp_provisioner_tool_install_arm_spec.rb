@@ -48,7 +48,7 @@ RSpec.describe Containers::McpProvisioner do # @spec TOOL-SIDECAR-002 # @spec TO
   end
 
   describe "#provision" do
-    let(:docker_container) { instance_double(Docker::Container, id: "tool-abc123") }
+    let(:docker_container) { instance_double(Docker::Container, id: "tool-abc123", info: {}) }
 
     context "with a tool install_type definition (alias: net, install_type: tool)" do
       let(:agent_run) do
@@ -431,7 +431,7 @@ RSpec.describe Containers::McpProvisioner do # @spec TOOL-SIDECAR-002 # @spec TO
           }
         ])
       end
-      let(:stale_container) { instance_double(Docker::Container, id: "tool-stale") }
+      let(:stale_container) { instance_double(Docker::Container, id: "tool-stale", info: {}) }
 
       before do
         agent_run.update_columns(tool_sidecar_container_ids: [ "tool-stale" ])
@@ -467,7 +467,7 @@ RSpec.describe Containers::McpProvisioner do # @spec TOOL-SIDECAR-002 # @spec TO
           }
         ])
       end
-      let(:existing_container) { instance_double(Docker::Container, id: "tool-existing") }
+      let(:existing_container) { instance_double(Docker::Container, id: "tool-existing", info: {}) }
 
       before do
         allow(Docker::Container).to receive(:get)
@@ -504,7 +504,7 @@ RSpec.describe Containers::McpProvisioner do # @spec TOOL-SIDECAR-002 # @spec TO
 
       # @spec TOOL-SIDECAR-005
       it "cleans up stale tool sidecars it did not adopt without stopping the adopted one" do
-        stale_container = instance_double(Docker::Container, id: "tool-old")
+        stale_container = instance_double(Docker::Container, id: "tool-old", info: {})
         allow(stale_container).to receive_messages(stop: nil, delete: nil)
         allow(Docker::Container).to receive(:get).with("tool-old").and_return(stale_container)
         agent_run.update_columns(tool_sidecar_container_ids: [ "tool-old", "tool-existing" ])
@@ -599,7 +599,7 @@ RSpec.describe Containers::McpProvisioner do # @spec TOOL-SIDECAR-002 # @spec TO
     end
 
     context "when tool sidecar containers exist" do
-      let(:docker_container) { instance_double(Docker::Container, id: "tool-cleanup123") }
+      let(:docker_container) { instance_double(Docker::Container, id: "tool-cleanup123", info: {}) }
 
       before do
         agent_run.update_columns(tool_sidecar_container_ids: [ "tool-cleanup123" ])
@@ -634,7 +634,7 @@ RSpec.describe Containers::McpProvisioner do # @spec TOOL-SIDECAR-002 # @spec TO
 
   describe "#cleanup" do
     let(:agent_run) { create(:agent_run, project: project, issue: issue) }
-    let(:docker_container) { instance_double(Docker::Container, id: "tool-run-cleanup123") }
+    let(:docker_container) { instance_double(Docker::Container, id: "tool-run-cleanup123", info: {}) }
 
     before do
       agent_run.update_columns(tool_sidecar_container_ids: [ "tool-run-cleanup123" ])

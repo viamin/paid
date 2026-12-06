@@ -219,6 +219,9 @@ States are requested (queued without a claim), waiting (scheduler-selected
 headroom claim), admitted, running, cleanup-pending, released, expired and
 cancelled. Both unstarted queue states retain their finite request deadline. Pending expiry or cancellation is safe only when no provision
 intent exists. Admission and cancellation serialize with dispatch; one wins.
+When shared selection changes within a host and capacity class, the displaced
+unstarted waiting image returns to requested without renewing its expiry.
+Admitted or running work and unresolved creation intents retain ownership.
 Expired running leases move to reconciliation and retain the owned-resource
 budget until absence or stopped/cleaned state is verified. They do not become
 free memory just because their heartbeat or application status is old.
@@ -228,6 +231,16 @@ job crashes and worker replacement preserve the original attempt and audit.
 Cleanup and reconciliation are idempotent. A source timeout does not grant a
 new build, reset a validation budget or authorize replacement coding. Keep a
 fence/tombstone against late work after a safe release.
+
+The review-image adapter reconciles at most two expired or cleanup-pending
+owners per maintenance pass, outside the admission lock. Each owner gets at
+most three automatic cleanup attempts, at least one minute apart; uncertain
+resources remain charged after exhaustion for explicit reconciliation. The
+maintenance job has a sixty-second ceiling and never starts replacement work.
+Cleanup does not require a deleted request actor's execution authority.
+A failed, completed attempt with a known container can reconcile while its
+original execution clock is still live. A name-only unresolved creation intent
+keeps ownership; an absent observation before that deadline cannot release it.
 
 Status, cancellation, cleanup, resource reconciliation and the admission
 coordinator execute within a documented control-plane envelope with reserved
