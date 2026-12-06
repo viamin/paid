@@ -62,7 +62,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
 
     # @spec TEMPORAL-ORCHESTRATION-022
     it "does not admit work while migrations are pending" do
-      allow(ActiveRecord::Migration).to receive(:check_all_pending!)
+      allow(ActiveRecord::Migration).to receive(:check_pending_migrations)
         .and_raise(ActiveRecord::PendingMigrationError.new("pending migration"))
 
       result = activity.execute(project_id: project.id, issue_id: issue.id)
@@ -717,7 +717,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
       # @spec TEMPORAL-ORCHESTRATION-022
       it "re-dispatches an existing queued run while migrations are pending" do
         existing = create(:agent_run, :queued, project: project, issue: issue)
-        allow(ActiveRecord::Migration).to receive(:check_all_pending!)
+        allow(ActiveRecord::Migration).to receive(:check_pending_migrations)
           .and_raise(ActiveRecord::PendingMigrationError.new("pending migration"))
 
         result = activity.execute(project_id: project.id, issue_id: issue.id)
