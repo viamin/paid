@@ -92,6 +92,35 @@
   {{placeholder}} that appears in its template), `spec/services/prompts/goal_review_pull_request_spec.rb`
   ("renders all declared placeholders").
 
+## Publication integrity (#5417)
+
+- [x] **REVIEW-PR-010** — At the tracked GitHub review-publication boundary,
+  Paid SHALL classify an explicit clean outcome, contentful inline findings,
+  incomplete/malformed publication, and unavailable provider evidence without
+  inferring clean from an absent body or successful HTTP status. It SHALL
+  reject empty or whitespace inline finding bodies and a marker-only non-clean
+  review; preserve a meaningful inline-only review without an optional
+  summary; and verify contentful provider comments and the current reviewed
+  head before marking a review-goal run delivered. These checks SHALL also
+  apply to clean outcomes and summaries, including recovered reviews. Recovered
+  reviews SHALL belong to the configured review bot; a marker or matching body
+  SHALL NOT authenticate another author. Malformed
+  payload types SHALL produce an incomplete result rather than an exception;
+  truncated provider evidence SHALL remain unavailable. It SHALL retain only stable
+  IDs, counts, and lengths from both submission and provider diagnostics, and leave incomplete or unavailable
+  attempts for the existing finite retry/deduplication route.
+  *Code:* `app/services/reviews/publication/review_artifact.rb`,
+  `app/services/reviews/publication/verify_delivery.rb`,
+  `app/controllers/api/github_proxy_controller.rb`,
+  `app/services/github_client.rb`,
+  `app/services/reviews/verification/post_tracked_review.rb`,
+  `app/temporal/activities/complete_review_goal_activity.rb`.
+  *Tests:* `spec/services/reviews/publication/review_artifact_spec.rb`,
+  `spec/requests/api/github_proxy_spec.rb`,
+  `spec/services/github_client_review_publication_comments_spec.rb`,
+  `spec/services/reviews/verification/post_tracked_review_spec.rb`,
+  `spec/temporal/activities/complete_review_goal_activity_spec.rb`.
+
 ## Dependency capability and truthful limited review (#5398)
 
 - [x] **REVIEW-PR-008** — Before Ruby/Rails validation, the review-goal

@@ -1120,6 +1120,9 @@ explicitly reconcile that immutable artifact using its digest. This requires all
 native phases to have completed successfully, fresh proof that the owned container
 is absent, matching build/owner labels, base image and architecture, and an image
 created after the recorded response failure but within the original attempt budget.
+Phase receipts must retain a SHA-256 output digest and an integer byte count within
+the phase output budget. The committed layer chain must extend the admitted base,
+and its entrypoint must remain unchanged.
 Retain the original failed status, receipt and completion time in the recovery
 record and audit the confirming actor. Reconciliation creates no container and
 does not renew the consumed attempt. Only this verified completed artifact may
