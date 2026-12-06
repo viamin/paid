@@ -4,12 +4,13 @@ class ReviewDependencyBuild < ApplicationRecord
   MEMORY_BYTES = 3.gigabytes
   TIMEOUT_SECONDS = 2700
   LIMITS = { "memory_bytes" => MEMORY_BYTES, "cpu_quota" => 100_000, "pids" => 128, "timeout_seconds" => TIMEOUT_SECONDS }.freeze
-  STATUSES = %w[queued running deferred succeeded failed].freeze
+  STATUSES = %w[pending_admission queued running deferred succeeded failed].freeze
 
   belongs_to :account
   belongs_to :project
   belongs_to :user, optional: true
   belongs_to :agent_image, optional: true
+  has_many :execution_reservations, dependent: :restrict_with_error
   validates :dependency_key, :source_revision, :base_image, :container_host, presence: true
   validates :status, inclusion: { in: STATUSES }
   validates :dependency_key, uniqueness: { scope: :project_id }
@@ -59,7 +60,7 @@ class ReviewDependencyBuild < ApplicationRecord
 
   def require_terminal_build
     unsettled = receipt["cleanup_verified"] != true && (container_id.present? || receipt["container_name"].present?)
-    return unless %w[queued running].include?(status) || unsettled
+    return unless %w[pending_admission queued running].include?(status) || unsettled
 
     errors.add(:base, "Dependency preparation must finish or be reconciled before deletion")
     throw :abort

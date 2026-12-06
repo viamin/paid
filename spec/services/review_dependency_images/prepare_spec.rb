@@ -189,6 +189,10 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-064
       expect(record&.receipt).to include("attempt_consumed" => false, "limits" => ReviewDependencyBuild::LIMITS)
       expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
       expect(owner.settings.reload.max_parallel_agents_per_project).to eq(1)
+      reservation = record.execution_reservations.sole
+      expect(reservation).to have_attributes(state: "requested", kind: "review_dependency_image",
+        cpu_quota: 100_000, memory_bytes: 3.gigabytes, execution_timeout_seconds: 2700)
+      expect(reservation.request_expires_at).to eq(reservation.requested_at + 1.hour)
     end
 
     # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-009
@@ -202,6 +206,23 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-064
       expect(ReviewDependencyBuild.count).to eq(1)
       expect(first&.id).to eq(second&.id)
       expect(first&.status).to eq("pending_admission")
+      expect(ExecutionReservation.count).to eq(1)
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    end
+
+    # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-011
+    it "keeps a converted project on the scheduler path after the flag is disabled" do
+      first = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+      expiry = first.execution_reservations.sole.request_expires_at
+      FeatureFlags.disable!(:central_execution_admission, project: project)
+      allow(client).to receive(:file_content).with("viamin/paid", path: "Gemfile", ref: revision)
+        .and_return("changed dependency inputs")
+
+      second = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+
+      expect(second.id).not_to eq(first.id)
+      expect(second.status).to eq("pending_admission")
+      expect(first.execution_reservations.sole.request_expires_at).to eq(expiry)
       expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
     end
 

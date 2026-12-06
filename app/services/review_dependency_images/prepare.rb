@@ -26,6 +26,12 @@ module ReviewDependencyImages
       ReviewDependencyBuild.transaction do
         ReviewDependencyBuild.connection.execute("SELECT pg_advisory_xact_lock(1357180006, 0)")
         existing = ReviewDependencyBuild.find_by(project: project, dependency_key: manifest.key)
+        centrally_managed = FeatureFlags.enabled?(:central_execution_admission, project: project) ||
+          ExecutionReservation.where(project: project, kind: "review_dependency_image").exists?
+        if centrally_managed
+          return RequestBuild.call(project: project, user: user, revision: revision,
+            backend: backend, manifest: manifest, existing: existing)
+        end
         return existing if existing && existing.status != "deferred"
 
         raise ArgumentError, "Another dependency preparation is active" if ReviewDependencyBuild.active_count.positive?
