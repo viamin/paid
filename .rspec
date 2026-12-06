@@ -2,3 +2,9 @@
 --format progress
 --color
 --profile 5
+
+--require ./.ephemeral-tests/slot_pool_environment.rb
+--pattern spec/lib/paid/worker_admission_pool_directory_spec.rb,spec/lib/paid/worker_admission_spec.rb,spec/lib/paid/worker_admission/slot_pool_spec.rb
+--seed 5943
+--format json
+--out tmp/test_prof/slot-pool-5943.json
