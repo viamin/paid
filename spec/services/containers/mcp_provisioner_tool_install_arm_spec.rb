@@ -73,12 +73,14 @@ RSpec.describe Containers::McpProvisioner do # @spec TOOL-SIDECAR-002 # @spec TO
         allow(Containers::TcpHealthProbe).to receive(:open?).and_return(true)
       end
 
-      it "provisions a sidecar on paid_agent with capabilities dropped" do
+      # @spec CONTAINER-RUNTIME-059
+      it "provisions a sidecar on paid_agent with effective hardening" do
         provisioner.provision(agent_run)
 
         expect(Docker::Container).to have_received(:create).with(
           hash_including(
             "HostConfig" => hash_including(
+              "ReadonlyRootfs" => true,
               "CapDrop" => [ "ALL" ],
               "SecurityOpt" => [ "no-new-privileges:true" ]
             )
@@ -164,9 +166,9 @@ RSpec.describe Containers::McpProvisioner do # @spec TOOL-SIDECAR-002 # @spec TO
 
         expect(Docker::Container).to have_received(:create).with(
           hash_including(
-            "ReadonlyRootfs" => true,
             "User" => "postgres",
             "HostConfig" => hash_including(
+              "ReadonlyRootfs" => true,
               "CapAdd" => [ "CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID" ]
             )
           )
@@ -216,10 +218,12 @@ RSpec.describe Containers::McpProvisioner do # @spec TOOL-SIDECAR-002 # @spec TO
 
           expect(Docker::Container).to have_received(:create).with(
             hash_including(
+              "HostConfig" => hash_including(
               "ReadonlyRootfs" => false,
               "CapAdd" => [],
               "CapDrop" => [ "ALL" ],
               "SecurityOpt" => [ "no-new-privileges:true" ]
+              )
             )
           )
         end

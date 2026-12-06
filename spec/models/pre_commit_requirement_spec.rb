@@ -3,6 +3,24 @@
 require "rails_helper"
 
 RSpec.describe PreCommitRequirement do # @spec QUALITY-LOOPS-001
+  describe "pre-commit execution choice" do
+    # @spec QUALITY-LOOPS-010
+    it "preserves the existing default and keeps opted-out recipes resolvable" do
+      project = create(:project)
+      regular = create(:pre_commit_requirement, project:, account: project.account, name: "ordinary")
+      focused = create(:pre_commit_requirement, project:, account: project.account, name: "focused", run_before_commit: false)
+
+      expect(regular.reload.run_before_commit?).to be(true)
+      expect(focused.reload.run_before_commit?).to be(false)
+      expect(described_class.resolve(project:)).to contain_exactly(regular, focused)
+    end
+
+    # @spec QUALITY-LOOPS-010
+    it "rejects a missing execution choice" do
+      expect(build(:pre_commit_requirement, run_before_commit: nil)).not_to be_valid
+    end
+  end
+
   describe "native execution limit" do
     # @spec PARTIAL-CLOSEOUT-059
     it "retains a five-minute default" do

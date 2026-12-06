@@ -104,6 +104,7 @@ Rails.application.configure do
   # they all enqueue on :00/:05/:10 boundaries, the in-process async_server
   # worker can see a short memory spike large enough to OOM the Rails process.
   config.good_job.cron = {
+    main_ci_recovery: { cron: "* * * * *", class: "MainCiSweepJob" },
     worktree_cleanup: {
       cron: "0 */6 * * *",
       class: "WorktreeOrphanCleanupJob"
@@ -184,6 +185,12 @@ Rails.application.configure do
       class: "CloseoutVerificationRetrySweepJob",
       queue: "maintenance",
       description: "Bounded recovery of reviewed closeout verification retry generations"
+    },
+    technical_prerequisite_validation_sweep: {
+      cron: "*/5 * * * *",
+      class: "TechnicalPrerequisiteValidationSweepJob",
+      queue: "maintenance",
+      description: "Reobserve queued prerequisite validations waiting for shared execution capacity"
     },
     partial_closeout_projection_reconciliation_sweep: {
       cron: "6-59/15 * * * *",

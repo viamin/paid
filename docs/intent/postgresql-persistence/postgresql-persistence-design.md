@@ -140,6 +140,12 @@ The versioned function preserves filters, overflow fallback, timestamp and
 history-management behavior; rollback restores v05 without rewriting stored
 history (POSTGRESQL-PERSISTENCE-046).
 
+Project uses Logidze's `ignore_log_data` option to omit history from ordinary
+reads and locked reloads. Callers needing history opt in with `with_log_data`
+or `reload_log_data`; database audit recording remains enabled. This avoids
+transferring large historical payloads on operational reads without rewriting
+history or changing tenant policies (POSTGRESQL-PERSISTENCE-045).
+
 Quality metrics retain unique run/type and full prompt-history compound
 indexes, including unscored metrics excluded from the partial recent-score
 index. A concurrent migration removes only the redundant run and prompt-version
@@ -164,3 +170,24 @@ from version changes. Continue auditing preferences with timestamp metadata.
 Use a versioned reversible trigger update; preserve all existing history without
 compaction or rewriting old versions. The logger's business-row optimization
 prevents retained historical cursor versions from dominating excluded writes.
+
+## Redundant-index rollup
+
+The 2026-11-29 rollup manifest maps each source PR and immutable head to its
+migration version, targets and regression tests. Preserve migration identities
+so previously applied repairs are not replayed under a new version. Generate
+one canonical schema from the combined migrations; do not combine branch schema
+dumps. Constraint repairs and application changes remain separate.
+
+Combined acceptance compares indexes, rows, constraints, RLS flags, policies,
+triggers and functions before removal and after reverse rollback. Historical
+schema-creation tests replay through Rails inside rollback-only fixture DDL
+transactions. Target tests restore their initial catalog state even on failure.
+Source finding issues remain open until the operating dev database verifies
+adoption. Consolidation does not constitute live catalog acceptance.
+
+The review-dependency build identity index is a valid unique btree on
+`project_id, dependency_key`, so it supplies the project-id prefix lookup after
+the redundant nonunique project-id index is removed. The migration refuses to
+remove a changed or invalid index definition and uses concurrent operations in
+both directions.

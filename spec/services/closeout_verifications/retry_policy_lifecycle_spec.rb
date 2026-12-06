@@ -7,6 +7,7 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
   let(:project) { create(:project, auto_pick_enabled: true) }
   let(:owner) { create(:user, :owner, account: project.account) }
   let(:issue) { create(:issue, project:) }
+  let(:reviewed_retry_policy) { { "max_attempts" => 3 } }
   let(:criterion) { "Retryable live observation" }
 
   around do |example|
@@ -31,7 +32,7 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
     StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
       criterion_key: criterion, stage: "live_environment", phase: "operations", target_shape: "live_signal",
       execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
-      environment_class: Rails.env.to_s, freshness_seconds: 60, retry_policy: { "max_attempts" => 3 } })
+      environment_class: Rails.env.to_s, freshness_seconds: 60, retry_policy: reviewed_retry_policy })
   end
 
   def admit
@@ -42,6 +43,21 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
     url = "https://api.github.com/repos/#{project.full_name}/issues/#{issue.github_number}/labels"
     stub_request(:post, url).to_return(status: 200, body: "[]")
     stub_request(:delete, "#{url}/paid-paused").to_return(status: 204)
+  end
+
+  context "with a one-attempt policy" do
+    let(:reviewed_retry_policy) { {} }
+
+    # @spec STAGED-CLOSEOUT-ADOPTION-019
+    it "reobserves the same queued generation even when only one attempt is permitted" do
+      run = admit.sole
+      ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+
+      expect { CloseoutVerificationRetrySweepJob.perform_now }
+        .to have_enqueued_job(CloseoutVerificationJob).with(run.id)
+      expect(run.reload.status).to eq("queued")
+      expect(AgentRun.where(issue:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).pluck(:id)).to eq([ run.id ])
+    end
   end
 
   it "admits no verification after the source issue is closed" do

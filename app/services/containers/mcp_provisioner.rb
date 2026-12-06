@@ -424,11 +424,8 @@ module Containers
         "name" => hostname,
         "Env" => runtime_env.map { |k, v| "#{k}=#{v}" },
         "ExposedPorts" => { "#{port}/tcp" => {} },
-        "ReadonlyRootfs" => hardening[:readonly_rootfs],
-        "CapDrop" => cap_drop,
-        "CapAdd" => cap_add,
-        "SecurityOpt" => security_opt,
         "HostConfig" => {
+          "ReadonlyRootfs" => hardening[:readonly_rootfs],
           "NetworkMode" => @network,
           "Memory" => RESOURCE_LIMITS[:memory],
           "MemorySwap" => RESOURCE_LIMITS[:memory],

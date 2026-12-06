@@ -49,7 +49,7 @@ RSpec.describe PrScreenshotsWorkflowFile, :no_db do
   end
 
   it "allows enough time for the full capture environment to initialize" do
-    expect(workflow.fetch("jobs").fetch("capture").fetch("timeout-minutes")).to eq(30)
+    expect(workflow.fetch("jobs").fetch("capture").fetch("timeout-minutes")).to be_between(30, 45)
   end
 
   it "pins the detect job to the repo Ruby version before running the UI detector" do

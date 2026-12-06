@@ -63,7 +63,8 @@ class Account < ApplicationRecord
   has_many :billing_invoices, dependent: :destroy
   has_many :billing_periods, dependent: :destroy
   has_many :billing_plans, dependent: :destroy
-  has_many :service_containers, dependent: :destroy
+  # Remove runtimes before their restricted sources during account teardown.
+  has_many :service_containers, -> { order(:source_service_container_id) }, dependent: :destroy
   has_many :egress_allowlist_entries, dependent: :destroy
   has_many :chat_sessions, dependent: :destroy
   has_many :chat_investigations, dependent: :destroy

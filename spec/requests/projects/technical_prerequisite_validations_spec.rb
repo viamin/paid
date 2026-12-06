@@ -22,7 +22,7 @@ RSpec.describe "Technical prerequisite validations" do
 
     validation_run = AgentRun.where(synthetic: true).last
     expect(response).to redirect_to(project_agent_run_path(project, validation_run))
-    expect(TechnicalPrerequisiteValidationJob).to have_been_enqueued.with(validation_run.id)
+    expect(ProcessRunQueueJob).to have_been_enqueued
   end
 
   # @spec PARTIAL-CLOSEOUT-032

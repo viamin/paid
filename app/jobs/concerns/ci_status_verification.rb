@@ -83,14 +83,14 @@ module CiStatusVerification
     checks = client.check_runs_for_ref(project.full_name, sha)
 
     if checks.nil? || checks.empty?
+      return false unless Ci::StagePolicy.merge_ready?(project: project, client: client, pr_data: pr_data, checks: [], workflow_runs: [])
       return workflow_runs_or_status_green_internal(client, project, sha, strict: false, raise_on_github_error:)
     end
 
-    return false unless conclusions_green?(checks)
-
-    workflow_runs_green_internal(client, project, sha, raise_on_github_error:)
+    workflow_runs_green_internal(client, project, sha, checks: checks, pr_data: pr_data, raise_on_github_error:)
   rescue GithubClient::ApiError => e
     raise unless e.status == 403
+    return false if Ci::StagePolicy.for_merge(project).active?
 
     Rails.logger.info(
       message: "#{ci_log_component}.check_runs_forbidden",
@@ -127,9 +127,12 @@ module CiStatusVerification
   # successful check runs stand as third-party CI evidence; retrieval failures
   # still fail closed because approval-blocked Actions runs may be hidden.
   # @spec AUTO-MERGE-014
-  def workflow_runs_green_internal(client, project, sha, raise_on_github_error:)
+  def workflow_runs_green_internal(client, project, sha, checks:, pr_data:, raise_on_github_error:)
     runs = client.workflow_runs_for_sha(project.full_name, sha)
-    runs.empty? || conclusions_green?(runs)
+    current = Ci::CheckRuns.current(checks: checks, workflow_runs: runs, head_sha: sha)
+    return false unless Ci::StagePolicy.merge_ready?(project: project, client: client, pr_data: pr_data, checks: current, workflow_runs: runs)
+
+    conclusions_green?(current) && (runs.empty? || conclusions_green?(runs))
   rescue GithubClient::ApiError => e
     raise unless e.status == 403
 

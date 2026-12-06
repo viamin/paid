@@ -215,11 +215,37 @@ module Workflows
     # failure is swallowed; decision execution (handle_pr_scan_results) is
     # allowed to propagate so automation failures surface immediately,
     # matching evaluate_issues_batch.
+    # @spec TEMPORAL-ORCHESTRATION-025
     def maybe_scan_paid_prs(project_id)
+      return scan_paid_pr_pages(project_id) if Temporalio::Workflow.patched("github-poll-pr-scan-pages-v1")
+
+      scan_paid_pr_page(project_id)
+    end
+
+    def scan_paid_pr_pages(project_id)
+      combined = nil
+      cursor = {}
+      loop do
+        page = scan_paid_pr_page(project_id, paginated: true, **cursor)
+        return nil unless page
+
+        combined = if combined
+          combined.merge(page) { |_key, previous, current| previous.is_a?(Array) ? previous + current : current }
+        else
+          page
+        end
+        record_poll_heartbeat(project_id)
+        cursor = page[:next_cursor]
+        break unless cursor
+      end
+      combined
+    end
+
+    def scan_paid_pr_page(project_id, **cursor)
       activity_options = poll_activity_options(timeout: 300)
       scan_result = begin
         run_activity(Activities::ScanPaidPrsActivity,
-          { project_id: project_id }, **activity_options)
+          { project_id: project_id, **cursor }, **activity_options)
       rescue Temporalio::Error::CanceledError
         raise
       rescue => e
@@ -459,8 +485,10 @@ module Workflows
     end
 
     def handle_pr_scan_results(scan_result, project_id)
+      refresh_progress = Temporalio::Workflow.patched("github-poll-pr-handoff-progress-v1")
       (scan_result[:automation_results] || []).each do |result|
         handle_automation_result(result, project_id)
+        record_poll_heartbeat(project_id) if refresh_progress
       end
     end
 

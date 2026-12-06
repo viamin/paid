@@ -258,6 +258,37 @@ RSpec.describe "CodexLoginSessions" do
 
     before { sign_in owner_user }
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "redirects a completed login to the runner OAuth connection it saved" do
+      credential = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "codex", name: "Renewed Codex Connect Login", token: "renewed-codex-oauth-secret",
+        expires_at: 2.days.from_now)
+      session_record.update!(status: "completed", runner_credential: credential)
+
+      get codex_login_session_path(session_record.external_id)
+
+      expect(response).to redirect_to(integration_credentials_path(category: "llm_provider", service_key: "codex"))
+      expect(flash[:notice]).to include("connected")
+      follow_redirect!
+      expect(response.body).to include("Runner OAuth connections", credential.name, "expires")
+      expect(response.body).not_to include(credential.token)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "preserves a safe provider return path for an OpenCode login" do
+      credential = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "opencode", name: "OpenCode Connect Login", expires_at: 2.days.from_now)
+      return_to = integration_credentials_path(category: "llm_provider", service_key: "opencode")
+      session_record.update!(status: "completed", runner_credential: credential,
+        metadata: { "target_runner_key" => "opencode", "return_to" => return_to })
+
+      get codex_login_session_path(session_record.external_id)
+
+      expect(response).to redirect_to(return_to)
+      follow_redirect!
+      expect(response.body).to include("Runner OAuth connections", credential.name)
+    end
+
     it "does not render an unsafe persisted return_to link" do
       get codex_login_session_path(session_record.external_id)
 

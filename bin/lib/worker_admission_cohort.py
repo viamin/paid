@@ -79,6 +79,9 @@ def supervisor_processes(status, snapshot):
     if len(status.encode()) > 65536:
         raise AdmissionError("supervisor status exceeds its observation bound")
     lines = status.splitlines()
+    # The Overmind Ruby gem prints `which tmux` before execing the native CLI.
+    if lines and re.fullmatch(r"/(?:[^\s/]+/)*tmux", lines[0]):
+        lines = lines[1:]
     if not lines or lines[0].split() != ["PROCESS", "PID", "STATUS"]:
         raise AdmissionError("unknown supervisor status format")
     rows = {}

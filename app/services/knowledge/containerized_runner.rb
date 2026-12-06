@@ -286,24 +286,11 @@ module Knowledge
       # explicit chown is required.
       exec_setup!([ "chown", "-R", "root:root", workspace ], "set workspace ownership")
 
-      # Pre-create Rails writable directories BEFORE locking the workspace
-      # down. The routes collector boots the target Rails app via
-      # `bin/rails routes`, and Rails initializes its logger by writing to
-      # log/<env>.log during boot. Without writable log/, Rails aborts with
-      # "Unable to access log file. Please ensure that
-      # /workspace/log/development.log exists and is writable". tmp/ is
-      # similarly expected by bootsnap and other boot-time writers. The
-      # mkdir MUST precede the chmod below: after `chmod -R a=rX`,
-      # /workspace has no write bit, and CapDrop: ALL strips
-      # CAP_DAC_OVERRIDE so even root cannot create new entries there.
+      # Rails route collection boots its logger and temporary-file writers.
+      # Create their writable paths before sealing the source tree.
       exec_setup!([ "mkdir", "-p", *writable_paths ], "create Rails writable directories")
 
-      # Overwrite config/database.yml with a minimal stub so the routes
-      # collector can boot the target Rails app regardless of the original
-      # file's content.  Must happen BEFORE chmod — after `chmod -R a=rX`,
-      # CapDrop: ALL strips CAP_DAC_OVERRIDE so even root cannot write.
-      # Only overwrites when the repo already has a config/database.yml;
-      # non-Rails repos are unaffected.
+      # Replace the existing non-symlink Rails database configuration before sealing.
       write_database_yml_stub!(workspace)
 
       # Set read + execute (for directories) for all users so the agent can
@@ -330,10 +317,9 @@ module Knowledge
     # non-zero exit. Centralizes the exec+check pattern so the order and
     # error shape of seed_workspace! is easy to read at a glance.
     def exec_setup!(command, failing_action)
-      _stdout, _stderr, status = Containers.backend.exec_in_container(@container, command, user: "root")
-      return if status.to_i.zero?
-
-      raise ContainerError, "Failed to #{failing_action} (exit #{status})"
+      Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
+    rescue Docker::Error::DockerError
+      raise ContainerError, "Failed to #{failing_action}"
     end
 
     def write_database_yml_stub!(workspace)
@@ -368,9 +354,6 @@ module Knowledge
         "Image" => options[:image],
         "name" => container_name,
         "User" => "agent",
-        "ReadonlyRootfs" => true,
-        "CapDrop" => [ "ALL" ],
-        "SecurityOpt" => [ "no-new-privileges:true" ],
         "HostConfig" => host_config,
         "Env" => environment_variables,
         "WorkingDir" => options[:workspace_mount],
@@ -386,6 +369,9 @@ module Knowledge
 
     def host_config
       {
+        "ReadonlyRootfs" => true,
+        "CapDrop" => [ "ALL" ],
+        "SecurityOpt" => [ "no-new-privileges:true" ],
         "Memory" => options[:memory_bytes],
         "MemorySwap" => options[:memory_bytes],
         "CpuPeriod" => 100_000,

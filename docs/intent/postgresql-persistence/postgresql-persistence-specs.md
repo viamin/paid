@@ -155,6 +155,21 @@
   *Code:* `ExcludeUserSettingsOperationalAuditChanges`,
   `logidze_on_user_settings_v02.sql`.
 
+- [x] **POSTGRESQL-PERSISTENCE-045** — Ordinary Project reads, including locked
+  reloads, SHALL omit audit history while retaining business attributes. Explicit
+  `with_log_data` and `reload_log_data` access SHALL retain complete history and
+  tenant enforcement. Loading history SHALL preserve pending business changes;
+  audit triggers SHALL continue recording substantive changes.
+  *Tests:* `spec/models/project_history_loading_spec.rb`.
+  *Code:* `Project`.
+
+- [x] **POSTGRESQL-PERSISTENCE-014** — When a regression test replays a
+  historical schema migration, it SHALL execute through Rails and
+  roll back fixture DDL, preserving rows, indexes, constraints, policies and triggers.
+  *Tests:* `spec/migrations/create_strategies_and_strategy_versions_spec.rb`,
+  `spec/migrations/create_configuration_bundles_spec.rb`, and historical spec
+  paths in `docs/experiments/pghero-index-rollup-2026-11-29.json`.
+
 - [x] **POSTGRESQL-PERSISTENCE-028** — Removing redundant quality-metric run
   and prompt-version prefixes SHALL preserve run/type uniqueness, full prompt
   history including unscored metrics, the partial recent-score index, all other
@@ -165,3 +180,18 @@
   `spec/services/quality_metrics/trend_analysis_spec.rb`,
   `spec/services/prompt_evolution/sample_runs_spec.rb`.
   *Code:* `RemoveRedundantQualityMetricIndexes`.
+
+- [x] **POSTGRESQL-PERSISTENCE-029** — The redundant-index migrations listed
+  in `docs/experiments/pghero-index-rollup-2026-11-29.json` SHALL remove only
+  their declared nonunique indexes, retain covering indexes, rows, constraints
+  and tenant policies, and restore the original index definitions on rollback.
+  Target regression tests SHALL preserve the catalog state present before each example.
+  *Tests:* Per-target `spec/migrations/` paths in the rollup manifest.
+  *Code:* Versioned `db/migrate/` paths in the rollup manifest.
+
+- [x] **POSTGRESQL-PERSISTENCE-030** — Removing the redundant
+  `review_dependency_builds.project_id` index SHALL retain the valid unique
+  `project_id, dependency_key` btree index, preserve rows and project lookup
+  access, and restore the original single-column index definition on rollback.
+  *Tests:* `spec/migrations/remove_redundant_review_dependency_build_project_index_spec.rb`.
+  *Code:* `RemoveRedundantReviewDependencyBuildProjectIndex`.
