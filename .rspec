@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern {spec/services/quality_metrics/collect_spec.rb,spec/services/quality_metrics/collect_style_guide_version_stats_spec.rb}
+--seed 5886
+--format json
+--out tmp/test_prof/rspec-style-guide-stats-5886.json
