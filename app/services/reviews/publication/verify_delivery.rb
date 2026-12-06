@@ -6,7 +6,8 @@ module Reviews
     class VerifyDelivery
       def self.call(client:, repo:, number:, review:, submission: nil)
         submitted = submission.present?
-        review = review.respond_to?(:to_h) ? review.to_h.stringify_keys : {}
+        review = review.to_h if review.respond_to?(:to_h) && !review.is_a?(Array)
+        review = review.is_a?(Hash) ? review.stringify_keys : {}
         raise GithubClient::IncompleteReviewsError, "Review identity is unavailable" if review["id"].blank?
 
         comments = client.pull_request_review_comments(repo, number, review_id: review.fetch("id"))

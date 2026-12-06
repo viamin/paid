@@ -459,8 +459,6 @@ module Api
       return unless @agent_run.source_pull_request_number == match[:number].to_i
 
       body = parse_response_body(response.body)
-      return unless body.is_a?(Hash) && body["id"].present?
-
       publication = published_review_artifact(match, body, authorization_token)
       diagnostics = publication.diagnostics
       forwarded_summary = parse_request_body(forwarded_body)["body"]
