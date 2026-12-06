@@ -32,7 +32,7 @@ RSpec.describe TechnicalPrerequisites::StartValidation do
     )
     expect(result.agent_run.external_metadata.dig("technical_prerequisite_validation", "command"))
       .to eq("bin/audit --quick")
-    expect(TechnicalPrerequisiteValidationJob).to have_been_enqueued.with(result.agent_run.id)
+    expect(ProcessRunQueueJob).to have_been_enqueued
   end
 
   # @spec PARTIAL-CLOSEOUT-032
@@ -109,7 +109,7 @@ RSpec.describe TechnicalPrerequisites::StartValidation do
     expect(result).not_to be_success
     expect(result.agent_run).to be_nil
     expect(result.message).to eq("Project scheduling is paused; resume it before running performance measurement.")
-    expect(TechnicalPrerequisiteValidationJob).not_to have_been_enqueued
+    expect(ProcessRunQueueJob).not_to have_been_enqueued
   end
 
   # @spec PARTIAL-CLOSEOUT-042
@@ -132,7 +132,7 @@ RSpec.describe TechnicalPrerequisites::StartValidation do
     expect(result).not_to be_success
     expect(result.agent_run).to be_nil
     expect(result.message).to eq("Account scheduling is paused; resume it before running performance measurement.")
-    expect(TechnicalPrerequisiteValidationJob).not_to have_been_enqueued
+    expect(ProcessRunQueueJob).not_to have_been_enqueued
   end
 
   # @spec PARTIAL-CLOSEOUT-032
@@ -144,7 +144,7 @@ RSpec.describe TechnicalPrerequisites::StartValidation do
     result = described_class.call(source_run:, requirement:, actor: project.created_by)
 
     expect(result).to be_success
-    expect(TechnicalPrerequisiteValidationJob).to have_been_enqueued.with(result.agent_run.id)
+    expect(ProcessRunQueueJob).to have_been_enqueued
   end
 
   # @spec PARTIAL-CLOSEOUT-032
@@ -276,7 +276,7 @@ RSpec.describe TechnicalPrerequisites::StartValidation do
       expect(fresh.agent_run.id).not_to eq(original.agent_run.id)
       expect(fresh.agent_run.external_metadata.fetch(TechnicalPrerequisites::RECIPE_KEY))
         .to include("requirement_id" => requirement.id, "command" => requirement.command)
-      expect(TechnicalPrerequisiteValidationJob).to have_been_enqueued.with(fresh.agent_run.id)
+      expect(ProcessRunQueueJob).to have_been_enqueued
     end
   end
 
@@ -318,7 +318,7 @@ RSpec.describe TechnicalPrerequisites::StartValidation do
     expect(result).not_to be_success
     expect(result.agent_run).to be_nil
     expect(result.message).to include("head changed")
-    expect(TechnicalPrerequisiteValidationJob).not_to have_been_enqueued
+    expect(ProcessRunQueueJob).not_to have_been_enqueued
   end
 
   # @spec PARTIAL-CLOSEOUT-042

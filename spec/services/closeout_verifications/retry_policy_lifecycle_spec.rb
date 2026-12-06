@@ -54,7 +54,7 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
       ActiveJob::Base.queue_adapter.enqueued_jobs.clear
 
       expect { CloseoutVerificationRetrySweepJob.perform_now }
-        .to have_enqueued_job(CloseoutVerificationJob).with(run.id)
+        .to have_enqueued_job(ProcessRunQueueJob)
       expect(run.reload.status).to eq("queued")
       expect(AgentRun.where(issue:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).pluck(:id)).to eq([ run.id ])
     end
