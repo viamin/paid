@@ -55,6 +55,26 @@ RSpec.describe Activities::DismissEscalationActivity do
         expect(issue.operational_failure_reset_at).to eq(operational_failure_reset_at)
       end
 
+      # @spec PR-ESCALATION-032
+      it "preserves counters and allowances when a recovered failure streak is dismissed by the system" do
+        issue.update!(
+          pr_escalation_reason: Issue::PR_ESCALATION_REASON_FAILURE_STREAK,
+          pr_auto_continue_token_limit_override_usage: 100,
+          pr_auto_continue_token_limit_override_allowance: 50
+        )
+
+        activity.execute(issue_id: issue.id, owner_initiated: false)
+
+        issue.reload
+        expect(issue.pr_review_phase).to eq("ready")
+        expect(issue.review_goal_retry_count).to eq(3)
+        expect(issue.pr_followup_count).to eq(2)
+        expect(issue.draft_review_count).to eq(11)
+        expect(issue.stuck_confirmation_count).to eq(2)
+        expect(issue.pr_auto_continue_token_limit_override_usage).to eq(100)
+        expect(issue.pr_auto_continue_token_limit_override_allowance).to eq(50)
+      end
+
       it "cleans up stale escalation labels locally" do
         activity.execute(issue_id: issue.id)
 

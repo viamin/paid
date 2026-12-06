@@ -85,6 +85,24 @@
   *Test:* `spec/temporal/activities/dismiss_escalation_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
+- [x] **PR-ESCALATION-032** — When a fresh pull-request scanner pass has
+  established the exact current head and the shared progress provenance shows
+  a `failure_streak` is recovered, the system SHALL dismiss only that obsolete
+  system escalation. It SHALL preserve all follow-up and review counters,
+  reset markers, token allowance/spend, attempts, and unrelated technical
+  blockers; it SHALL not queue replacement work, approve, or merge. Old-head
+  review evidence, unresolved current failure signals, owner holds, other
+  escalation reasons, and failed live retrieval SHALL NOT manufacture
+  recovery. A delayed escalation transition SHALL revalidate the governing
+  streak so it cannot overwrite a recovered state.
+  *Code:* `PullRequests::ProgressState`,
+  `ScanPaidPrsActivity#escalation_dismissal_details`,
+  `MarkEscalatedActivity#escalation_still_applies?`.
+  *Test:* `spec/services/pull_requests/progress_state_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/temporal/activities/dismiss_escalation_activity_spec.rb`,
+  `spec/temporal/activities/mark_escalated_activity_spec.rb`.
+
 - [x] **PR-ESCALATION-009** — When a trusted GitHub user removes the
   `paid-escalated` label from an escalated pull request, the next scan of that
   pull request SHALL detect that removal from the pull request's label event
