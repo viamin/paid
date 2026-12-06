@@ -1,6 +1,6 @@
 # Paid PR closeout and auto-pick unblock queue
 
-Snapshot: 2026-12-06. Refresh GitHub and Paid state before acting; this checklist
+Snapshot: 2026-12-06 08:17 UTC. Refresh GitHub and Paid state before acting; this checklist
 is a navigation aid, not merge authorization or current runtime evidence.
 
 ## Priority
@@ -15,9 +15,11 @@ Tracking: [#6154](https://github.com/viamin/paid/issues/6154).
 
 | PR | Remaining contribution | Verified state at this snapshot |
 | --- | --- | --- |
-| [#5838](https://github.com/viamin/paid/pull/5838) | Preserve retained output before manual retry | Current full CI passed 32,909 examples, zero failures and five existing pending examples; independent review queued |
-| [#5943](https://github.com/viamin/paid/pull/5943) | Boot-scoped worker slot pools | Focused 55 examples passed; current full CI running; normal review, scope, intent and technical gates clear |
-| [#5898](https://github.com/viamin/paid/pull/5898) | Bound stalled-closeout evidence queries | Accepted-main refresh published; qualified application/test bytes unchanged; fresh CI running and queued coding owner preserved |
+| [#5838](https://github.com/viamin/paid/pull/5838) | Preserve retained output before manual retry | Current full CI passed 32,909 examples, zero failures and five existing pending examples; clean current-head review posted; review run still finishing |
+| [#5943](https://github.com/viamin/paid/pull/5943) | Boot-scoped worker slot pools | Merged as09e70d84; full CI32,905 examples, zero failures; tracking5942 closed |
+| [#5898](https://github.com/viamin/paid/pull/5898) | Bound stalled-closeout evidence queries | Full CI32,897 examples, zero failures; Paid coding follow-up active and preserved |
+
+| [#5894](https://github.com/viamin/paid/pull/5894) | Omit audit history from ordinary Project reads | Refreshed and Ready; complete Project/history scope453 examples, zero failures; current full CI and review queued |
 
 All remaining local source and intent changes map to these PRs. This checklist
 also needs repository delivery. Keep local changes until their exact contributions
