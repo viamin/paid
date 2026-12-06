@@ -11,7 +11,7 @@ class ExecutionReservation < ApplicationRecord
   TRANSITIONS = {
     "requested" => %w[waiting expired cancelled],
     "waiting" => %w[requested admitted expired cancelled],
-    "admitted" => %w[running cleanup_pending expired cancelled],
+    "admitted" => %w[requested running cleanup_pending expired cancelled],
     "running" => %w[cleanup_pending released expired cancelled],
     "cleanup_pending" => %w[released expired cancelled]
   }.freeze

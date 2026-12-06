@@ -29,7 +29,7 @@ module ExecutionAdmission
           return false unless build.status == "queued" && build.receipt["attempt_consumed"] == false &&
             build.container_id.nil? && build.receipt["container_name"].blank?
 
-          validate!(build, backend)
+          validate!(build, backend, starting: true)
           now = Time.current
           @reservation.update!(state: "running", started_at: now,
             execution_deadline_at: now + @reservation.execution_timeout_seconds)
@@ -67,7 +67,7 @@ module ExecutionAdmission
 
     private
 
-    def validate!(build, backend)
+    def validate!(build, backend, starting: false)
       unless @reservation.review_dependency_build_id == build.id &&
           @reservation.dispatch_job_id == @job_id && @reservation.permit_nonce == @nonce &&
           @reservation.source_identity == build.dependency_key &&
@@ -79,12 +79,14 @@ module ExecutionAdmission
         raise ArgumentError, "Image execution permit does not match its source and profile"
       end
       raise Pundit::NotAuthorizedError unless build.user && ProjectPolicy.new(build.user, build.project).update?
-      if build.project.scheduler_paused_at || build.account.scheduler_paused_at
-        raise ArgumentError, "Image scheduling paused"
-      end
-      unless FeatureFlags.enabled?(:central_execution_admission, project: build.project) &&
-          FeatureFlags.enabled?(:prepared_review_dependency_builds, project: build.project)
-        raise ArgumentError, "Image execution disabled"
+      if starting
+        if build.project.scheduler_paused_at || build.account.scheduler_paused_at
+          raise ArgumentError, "Image scheduling paused"
+        end
+        unless FeatureFlags.enabled?(:central_execution_admission, project: build.project) &&
+            FeatureFlags.enabled?(:prepared_review_dependency_builds, project: build.project)
+          raise ArgumentError, "Image execution disabled"
+        end
       end
     end
   end

@@ -91,7 +91,9 @@ module ReviewDependencyImages
         raise ArgumentError, "Build backend changed" unless @backend.is_a?(Containers::Backends::LocalDocker) && @backend.identifier == @build.container_host
         raise ArgumentError, "Recipe changed; this attempt cannot run" unless @build.manifest.fetch("recipe") == self.class.recipe_digest
         raise Pundit::NotAuthorizedError unless ProjectPolicy.new(@build.user, @build.project).update?
-        raise ArgumentError, "Preparation disabled" unless FeatureFlags.enabled?(:prepared_review_dependency_builds, project: @build.project)
+        unless @execution_permit || FeatureFlags.enabled?(:prepared_review_dependency_builds, project: @build.project)
+          raise ArgumentError, "Preparation disabled"
+        end
 
         Prepare.ensure_capacity!(project: @build.project, user: @build.user, backend: @backend,
           already_admitted: true, execution_reservation: @execution_permit&.reservation)
