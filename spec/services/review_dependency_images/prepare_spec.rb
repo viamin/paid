@@ -168,6 +168,7 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-064
     connection&.exec("SELECT pg_advisory_unlock(#{key})")
     connection&.close
   end
+
   context "with central execution admission enabled" do
     let!(:running_agent) { create(:agent_run, :running, project: project, container_host: backend.identifier) }
 
@@ -204,6 +205,24 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-064
       expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
     end
 
+    # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-009
+    it "persists the request without waiting for the scheduler's admission lock" do
+      key = ProcessRunQueueJob::ADVISORY_LOCK_KEY
+      connection = PG.connect(ActiveRecord::Base.connection.raw_connection.conninfo_hash.compact_blank)
+      connection.exec("SELECT pg_advisory_lock(#{key})")
+
+      expect {
+        described_class.call(project: project, user: owner, revision: revision, backend: backend)
+      }.not_to raise_error
+
+      expect(ReviewDependencyBuild.count).to eq(1)
+      expect(ReviewDependencyBuild.first&.status).to eq("pending_admission")
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    ensure
+      connection&.exec("SELECT pg_advisory_unlock(#{key})")
+      connection&.close
+    end
+
     # @spec EXECUTION-ADMISSION-009
     it "leaves admission and delivery to the scheduler even when capacity is immediately available" do
       running_agent.update!(status: "completed", completed_at: Time.current)
@@ -215,5 +234,4 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-064
       expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
     end
   end
-
 end
