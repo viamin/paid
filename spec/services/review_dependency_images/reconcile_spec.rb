@@ -6,6 +6,24 @@ RSpec.describe ReviewDependencyImages::Reconcile do # @spec CONTAINER-RUNTIME-06
   let(:record) { create(:review_dependency_build, status: "running", started_at: 50.minutes.ago, container_id: "owned-expired-build") }
   let(:backend) { Containers::Backends::LocalDocker.new }
 
+  # @spec EXECUTION-ADMISSION-006
+  it "settles the scheduler owner after independently verifying expired build cleanup" do
+    reservation = create(:execution_reservation, review_dependency_build: record,
+      requested_at: record.started_at - 1.minute, request_expires_at: record.started_at + 59.minutes)
+    reservation.update!(state: "waiting")
+    reservation.update!(state: "admitted", admitted_at: record.started_at, dispatch_job_id: SecureRandom.uuid)
+    reservation.update!(state: "running", started_at: record.started_at,
+      execution_deadline_at: record.started_at + 2700.seconds)
+    allow(backend).to receive(:get_container).with(record.container_id)
+      .and_raise(Docker::Error::NotFoundError.new("gone"))
+
+    described_class.call(build: record, user: record.user, backend: backend)
+
+    expect(record.reload.receipt["cleanup_verified"]).to be(true)
+    expect(reservation.reload.state).to eq("released")
+    expect(reservation.cleanup_verified_at).to be_present
+  end
+
   # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-006 EXECUTION-ADMISSION-009
   it "does not exhaust an unstarted scheduler request through legacy reconciliation" do
     pending = create(:review_dependency_build, status: "pending_admission",
