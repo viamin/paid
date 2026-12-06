@@ -196,6 +196,22 @@ RSpec.describe ProcessRunQueueJob do
     expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
   end
 
+  context "when the requested image profile is unsupported" do
+    let!(:reservation) do
+      create(:execution_reservation, review_dependency_build: build_request, profile_version: 2)
+    end
+
+    # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-006
+    it "settles the unspent request as unavailable without crashing the queue" do
+      expect { described_class.new.perform }.not_to raise_error
+
+      expect(reservation.reload.state).to eq("cancelled")
+      expect(reservation.defer_reason).to include("profile")
+      expect(build_request.reload.receipt["attempt_consumed"]).to be(false)
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    end
+  end
+
   context "when an agent and an image compete" do
     before do
       allow(Containers::BackendScheduler).to receive(:call).and_return(
