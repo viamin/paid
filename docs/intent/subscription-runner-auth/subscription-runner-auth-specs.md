@@ -252,10 +252,14 @@
   expired, and another account's credentials SHALL remain accurately scoped;
   no token, refresh material, or native JSON SHALL be rendered or duplicated.
   A completed runner login SHALL redirect to this truthful default,
-  while a validated return path remains unchanged.
+  while a validated return path remains unchanged. Runner Settings SHALL also
+  identify the selected managed OAuth connection and its state, direct expired
+  or revoked connections to Runner Logins, and explain that host-forwarded
+  credentials are a separate fallback source that neither reads nor updates
+  the managed record.
   *Tests:* `spec/requests/claude_login_sessions_spec.rb`,
   `spec/requests/codex_login_sessions_spec.rb`,
   `spec/requests/integration_credentials_spec.rb`,
-  `spec/system/runner_oauth_connections_spec.rb`.
+  `spec/requests/runners_spec.rb`, `spec/system/runner_oauth_connections_spec.rb`.
   *Code:* `ClaudeLoginSessionsController`, `CodexLoginSessionsController`,
   `IntegrationCredentialsController`, `integration_credentials/index`.
