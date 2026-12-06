@@ -168,3 +168,11 @@
   `app/services/containers/quality_hooks.rb`.
   *Test:* `spec/services/prompts/language_commands_spec.rb`,
   `spec/services/containers/quality_hooks_spec.rb`.
+
+- [x] **POLYGLOT-TEST-013** — When structural readiness imports a repository
+  profile for Elixir or Ruby/JavaScript from a readable checkout, it SHALL use
+  that profile before evaluating test-directory and command prerequisites;
+  unknown metadata SHALL remain explicit unavailable detection coverage rather
+  than a false missing-test conclusion.
+  *Code:* `EvaluateProjectReadinessJob`, `Projects::DetectRepoProfile`.
+  *Test:* `spec/jobs/evaluate_project_readiness_job_spec.rb`.
