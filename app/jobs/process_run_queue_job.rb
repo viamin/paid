@@ -65,6 +65,7 @@ class ProcessRunQueueJob < ApplicationJob
     return unless acquired
 
     begin
+      ExecutionAdmission::ReconcileRequests.call
       if (github_state = unavailable_github_state)
         log_github_unavailable(github_state)
         return
@@ -77,6 +78,7 @@ class ProcessRunQueueJob < ApplicationJob
       iterations = 0
       @blocked_hardware_contexts = Set.new
       skipped_ids = Set.new
+      skipped_image_ids = Set.new
       blocked_project_ids = Set.new
       blocked_user_ids = Set.new
       # Runner-agnostic queue (#2563): a runner id in this set means
@@ -116,7 +118,8 @@ class ProcessRunQueueJob < ApplicationJob
         # per-user capacity before claiming. This avoids an unnecessary claim +
         # unclaim cycle (and its associated broadcasts/metrics) for runs that
         # can't start yet.
-        next_run = next_queued_run_for_scheduler(
+        next_run = next_execution_for_scheduler(
+          skipped_image_ids:,
           skipped_ids:,
           blocked_project_ids:,
           blocked_user_ids:,
@@ -125,6 +128,17 @@ class ProcessRunQueueJob < ApplicationJob
           blocked_account_dispatch_ids:
         )
 
+        if next_run.is_a?(ExecutionReservation)
+          skipped_image_ids.add(next_run.id)
+          image_result = ExecutionAdmission::AdmitImage.call(reservation: next_run)
+          admission_snapshot.refresh_execution_promises!
+          if image_result == :admitted
+            admission_snapshot.record_admitted_image(next_run)
+            starts_count += 1
+            break if starts_count >= MAX_STARTS_PER_PERFORM
+          end
+          next
+        end
         break unless next_run
 
         if next_run.selected_runner_only? && next_run.runner.nil?
@@ -1617,6 +1631,20 @@ class ProcessRunQueueJob < ApplicationJob
 
   def next_queued_run_for_scheduler(skipped_ids:, blocked_project_ids:, blocked_user_ids:, blocked_account_ids:,
     blocked_account_create_pr_ids:, blocked_account_dispatch_ids:)
+    scheduler_account_heads(skipped_ids:, blocked_project_ids:, blocked_user_ids:, blocked_account_ids:,
+      blocked_account_create_pr_ids:, blocked_account_dispatch_ids:)
+      .order(*cross_account_scheduler_order).first
+  end
+
+  def next_execution_for_scheduler(skipped_image_ids:, **filters)
+    images = ExecutionAdmission::AdmitImage.requests(excluded_ids: skipped_image_ids.to_a)
+    return next_queued_run_for_scheduler(**filters) if images.empty?
+
+    ExecutionAdmission::SelectExecution.call(agent_heads: scheduler_account_heads(**filters).to_a, image_requests: images)
+  end
+
+  def scheduler_account_heads(skipped_ids:, blocked_project_ids:, blocked_user_ids:, blocked_account_ids:,
+    blocked_account_create_pr_ids:, blocked_account_dispatch_ids:)
     ranked_scope = schedulable_queue_scope(
       skipped_ids: skipped_ids,
       blocked_project_ids: blocked_project_ids,
@@ -1628,8 +1656,6 @@ class ProcessRunQueueJob < ApplicationJob
 
     AgentRun.from("(#{ranked_scope.to_sql}) agent_runs")
       .where(account_queue_rank: 1)
-      .order(*cross_account_scheduler_order)
-      .first
   end
 
   # Each account first picks its own queue head using its configured mode.

@@ -1709,20 +1709,30 @@ class AgentRun < ApplicationRecord
       )
   }
 
+  # @spec EXECUTION-ADMISSION-002
   def self.project_active_counts_cte
-    capacity_inflight
-      .select("project_id, COUNT(*) AS project_active_count")
-      .group(:project_id)
+    Arel.sql(<<~SQL.squish)
+      SELECT project_id, COUNT(*) AS project_active_count
+      FROM (
+        #{capacity_inflight.select(:project_id).to_sql}
+        UNION ALL
+        #{ReviewDependencyBuild.active.select(:project_id).to_sql}
+      ) active_executions
+      GROUP BY project_id
+    SQL
   end
 
-  # CTE that counts in-flight runs (running + claimed queued) per effective
+  # CTE that counts in-flight executions per effective
   # user (owner). Orphaned projects (created_by_id IS NULL) are attributed to
   # the account's fallback owner using the same COALESCE chain as
   # QUEUE_LATERAL_JOIN. Paused runs are excluded so a paused run does not
-  # inflate a user's stride.
+  # inflate a user's stride. Image builds retain their requesting user.
+  # @spec EXECUTION-ADMISSION-002
   def self.user_active_counts_cte
     Arel.sql(<<~SQL.squish)
-      SELECT owner.user_id AS user_id, COUNT(*) AS user_active_count
+      SELECT user_id, COUNT(*) AS user_active_count
+      FROM (
+      SELECT owner.user_id AS user_id
       FROM agent_runs
       JOIN projects p ON p.id = agent_runs.project_id
       LEFT JOIN LATERAL (
@@ -1747,7 +1757,10 @@ class AgentRun < ApplicationRecord
       ) owner ON TRUE
       WHERE agent_runs.status = 'running'
              OR (agent_runs.status = 'queued' AND agent_runs.temporal_workflow_id IS NOT NULL)
-      GROUP BY owner.user_id
+      UNION ALL
+      #{ReviewDependencyBuild.active.select(:user_id).to_sql}
+      ) active_executions
+      GROUP BY user_id
     SQL
   end
 
