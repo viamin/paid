@@ -5,7 +5,7 @@ module ConflictRepairs
   # It performs no coding and never rewrites the producer's history.
   # @spec AUTO-MERGE-011
   class ReassessScope
-    SCOPE_RECOVERY_PROTOCOL = 1
+    SCOPE_RECOVERY_PROTOCOL = 2
     RequestingActorUnauthorized = Class.new(StandardError)
 
     Result = Data.define(:status, :evidence, :reason) do
@@ -60,8 +60,8 @@ module ConflictRepairs
       return Result.new(:accepted, existing, nil) if existing && existing.status != "unavailable"
 
       assess(pr)
-    rescue GithubClient::Error
-      unavailable_after_provider_failure
+    rescue GithubClient::Error => error
+      unavailable_after_provider_failure(error)
     rescue RequestingActorUnauthorized
       refused("requesting_actor_not_authorized")
     end
@@ -104,10 +104,10 @@ module ConflictRepairs
       Result.new(:accepted, record("unavailable", message, [], [], provider_head), nil)
     end
 
-    def unavailable_after_provider_failure
+    def unavailable_after_provider_failure(error)
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
-      Result.new(:accepted, record("unavailable", "Provider comparison evidence was unavailable", nil, nil, agent_run.result_commit_sha), nil)
+      Result.new(:accepted, record("unavailable", "Provider comparison evidence was unavailable (#{error.class.name})", nil, nil, agent_run.result_commit_sha), nil)
     rescue RequestingActorUnauthorized
       refused("requesting_actor_not_authorized")
     end
