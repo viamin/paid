@@ -113,6 +113,7 @@ module ConflictRepairs
       refused("requesting_actor_not_authorized")
     end
 
+    # @spec AUTO-MERGE-015
     def provider_failure_category(error)
       case error
       when GithubClient::AuthenticationError then "authentication_failure"
