@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern {spec/services/reviews/publication/review_artifact_spec.rb}
+--seed 5842
+--format json
+--out tmp/test_prof/rspec-review-body-red-5842.json
