@@ -593,7 +593,7 @@ RSpec.describe "Api::GithubProxy" do
         params: { body: "Looks good", event: "COMMENT" }.to_json,
         headers: valid_headers
 
-      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.reverse.find { |request| request.method == :post && request.uri.to_s == target_url }.body)
+      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.reverse.find { |request| request.method == :post && request.uri.path == URI(target_url).path }.body)
       expect(sent_body["body"]).to start_with("<!-- paid:code-review -->\n## Code Review\n\n")
       expect(sent_body["body"]).to end_with("Looks good")
     end
@@ -603,7 +603,7 @@ RSpec.describe "Api::GithubProxy" do
         params: { body: "<!-- paid:code-review -->\n## Code Review\n\nAlready has header", event: "COMMENT" }.to_json,
         headers: valid_headers
 
-      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.reverse.find { |request| request.method == :post && request.uri.to_s == target_url }.body)
+      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.reverse.find { |request| request.method == :post && request.uri.path == URI(target_url).path }.body)
       expect(sent_body["body"]).to eq("<!-- paid:code-review -->\n## Code Review\n\nAlready has header")
     end
 
@@ -619,7 +619,7 @@ RSpec.describe "Api::GithubProxy" do
           "X-Proxy-Token" => non_review_run.proxy_token
         }
 
-      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.reverse.find { |request| request.method == :post && request.uri.to_s == target_url }.body)
+      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.reverse.find { |request| request.method == :post && request.uri.path == URI(target_url).path }.body)
       expect(sent_body["body"]).to eq("Looks good")
     end
 
@@ -834,7 +834,7 @@ RSpec.describe "Api::GithubProxy" do
     end
 
     it "tracks review with a derived URL when html_url is missing from response" do
-      no_url_response = { id: 999, body: "Review summary", state: "commented" }.to_json
+      no_url_response = { id: 999, body: "Review summary", state: "commented", commit_id: "head-sha" }.to_json
       stub_request(:post, target_url)
         .to_return(status: 200, body: no_url_response, headers: { "Content-Type" => "application/json" })
 
@@ -1343,6 +1343,11 @@ RSpec.describe "Api::GithubProxy" do
       end
 
       context "when the POST times out before GitHub responds (#2778)" do
+        before do
+          stub_finding_evidence(comments: [], review_id: 888)
+          stub_finding_evidence(comments: [], review_id: 777)
+        end
+
         def paid_marker_review_body
           "<!-- paid:code-review -->\n## Code Review\n\nLooks good"
         end
@@ -1499,7 +1504,7 @@ RSpec.describe "Api::GithubProxy" do
 
         it "matches by body+time-window even when the Paid marker is missing" do
           unmarker_review = {
-            id: 777, state: "COMMENTED", body: "Looks good",
+            id: 777, state: "COMMENTED", body: "Looks good", commit_id: "head-sha",
             html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-777",
             submitted_at: 1.minute.ago.iso8601, user: { login: "paid-code-reviewer[bot]" }
           }
