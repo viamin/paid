@@ -175,14 +175,18 @@ backoff and jitter. Provider failures carry a machine-readable category derived
 from the error type, HTTP status or typed transport cause. Rate limits, HTTP
 408/429 and 5xx failures are transient; missing resources, other rejected API
 requests and unclassified provider failures are terminal. Generic explanation
-text never establishes retry authority. Incomplete comparison evidence,
+text never establishes retry authority. The scope assessor carries its typed
+failure category separately from its explanation through reassessment; its
+existing four-key activity payload remains unchanged. Incomplete comparison evidence,
 authentication or configuration failures, and valid decisions are terminal and
 actionable rather than retryable.
 Queued deliveries admitted before the retry-budget upgrade retain their original
 single execution allowance. Derive any missing deadline from the original
 admission time; never restart the window or discard consumed attempt history.
 Expanded retry admission requires protocol-2 consumer advertisements proving
-loaded bounded-attempt accounting, in addition to timeout and replacement support.
+loaded bounded-attempt accounting and typed assessor failure propagation, in
+addition to timeout and replacement support. The same heartbeat requires loaded
+markers from the job, automatic reassessment, range handler and scope assessor.
 Recheck that cohort immediately before persisting and enqueueing every successor.
 If compatibility is lost during assessment, refuse further automatic delivery and
 record the missing capability and restoration action without renewing the original

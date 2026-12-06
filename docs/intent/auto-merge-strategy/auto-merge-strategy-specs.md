@@ -343,7 +343,7 @@
   *Test:* `spec/jobs/auto_release_evaluation_job_spec.rb`,
   `spec/services/automation/signals/pull_request_collector_spec.rb`.
 
-- [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
+- [ ] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
   artifact-only scope reassessment per failed automatic conflict-repair producer,
   or timed-out producer satisfying AUTO-MERGE-011, when the current exact range
   has unavailable evidence. Admission SHALL reserve
@@ -358,7 +358,7 @@
   attempt from a finite default budget of three attempts within fifteen minutes
   of admission; timeout and classified transient provider or transport failures
   consume an attempt and actual cost, then use bounded backoff with jitter for a
-  successor delivery. Provider retry classification SHALL use error type, HTTP
+  successor delivery. Harness and provider retry classification SHALL use error type, HTTP
   status or a typed transport cause; missing resources, other non-transient API
   failures and unclassified errors SHALL be terminal. Generic explanation text
   SHALL NOT grant retry authority.
@@ -382,7 +382,7 @@
   Before initial reservation or replacement delivery, admission SHALL verify
   fresh compatible GoodJob consumer advertisements and an available scheduler
   for the recovery queue. Expanded retries SHALL require loaded protocol-2
-  bounded-attempt support. Missing, mixed-version, stale or partial capability
+  bounded-attempt and typed assessor failure support. Missing, mixed-version, stale or partial capability
   evidence SHALL enqueue no job and consume no new allowance. Advertisements
   SHALL originate from the consumer process and prove loaded timeout-artifact
   and replacement-range support; another process SHALL NOT stamp that identity.
@@ -392,10 +392,12 @@
   only complete current approved evidence may release the scope gate, without
   granting review, CI or merge credit.
   *Code:* `app/services/conflict_repairs/automatic_scope_recovery.rb`,
+  `app/services/conflict_repairs/assess_scope.rb`,
   `app/jobs/reassess_automatic_conflict_scope_job.rb`,
   `app/services/conflict_repairs/scope_recovery_consumers.rb`,
   `config/initializers/scope_recovery_consumer.rb`.
   *Tests:* `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
+  `spec/services/conflict_repairs/assess_scope_spec.rb`,
   `spec/models/good_job/process_scope_consumer_spec.rb`.
 
 - [x] **AUTO-MERGE-016** — When the repository administrator has explicitly

@@ -81,6 +81,14 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       end
     end
 
+    it "does not reserve expanded work for a consumer without typed assessor failure support" do
+      consumer.update!(state: consumer.state.merge("paid_scope_recovery_consumer" =>
+        ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.except("typed_failures")))
+
+      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(issue.reload.pr_followup_count).to eq(0)
+    end
+
     it "does not reserve work without a live consumer" do
       consumer.destroy!
 
@@ -564,6 +572,73 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
       expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
         "status" => "unavailable", "failure_category" => "deterministic_unavailable")
+    end
+
+    it "does not grant a successor from timeout words in terminal evidence" do # @spec AUTO-MERGE-015
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
+        ConflictRepairs::AssessScope::Result.new(status: "unavailable",
+          explanation: "Terminal diagnostic mentions TimeoutError", base_imported_paths: [], repair_authored_paths: []))
+
+      expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "unavailable", "failure_category" => "deterministic_unavailable")
+    end
+
+    it "keeps a typed configuration failure terminal even when its class name contains TimeoutError" do # @spec AUTO-MERGE-015
+      stub_const("ScopeConfigurationTimeoutError", Class.new(AgentHarness::ConfigurationError))
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_call_original
+      allow(Llm::Request).to receive(:call).and_raise(ScopeConfigurationTimeoutError.new("Invalid configuration"))
+
+      expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "unavailable", "failure_category" => "configuration_failure")
+    end
+
+    it "retains an anonymous typed timeout through the real assessor" do # @spec AUTO-MERGE-015
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_call_original
+      allow(Llm::Request).to receive(:call).and_raise(Class.new(AgentHarness::TimeoutError).new("Deadline spent"))
+
+      expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "queued", "failure_category" => "transient_harness_timeout", "attempts_consumed" => 1)
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
+
+    it "retains a typed rate limit through the real assessor" do # @spec AUTO-MERGE-015
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_call_original
+      allow(Llm::Request).to receive(:call).and_raise(AgentHarness::RateLimitError.new("Capacity unavailable"))
+
+      expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "queued", "failure_category" => "transient_provider", "attempts_consumed" => 1)
+    end
+
+    it "retains typed transport failure through the real assessor" do # @spec AUTO-MERGE-015
+      error = AgentHarness::Error.new("Request failed", original_error: Faraday::ConnectionFailed.new("Connection lost"))
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_call_original
+      allow(Llm::Request).to receive(:call).and_raise(error)
+
+      expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "queued", "failure_category" => "transient_transport", "attempts_consumed" => 1)
+    end
+
+    [ Faraday::Error, Faraday::ClientError ].each do |error_class|
+      it "does not retry non-transport #{error_class}" do # @spec AUTO-MERGE-015
+        allow(ConflictRepairs::AssessScope).to receive(:call).and_raise(error_class.new("TimeoutError text is not authority"))
+
+        expect do
+          expect { execute }.to raise_error(error_class)
+        end.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+        expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+          "status" => "failed", "attempts_consumed" => 1)
+      end
     end
 
     it "retries a wrapped typed transport failure" do # @spec AUTO-MERGE-015
