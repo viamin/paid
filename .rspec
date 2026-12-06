@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/lib/paid/dev_executor_handoff_spec.rb
+--seed 17271
+--format json
+--out tmp/test_prof/executor-orphan-primary-green.json
