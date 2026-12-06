@@ -347,7 +347,7 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
     timed_connection = instance_double(Docker::Connection)
     allow(Docker).to receive(:connection).and_return(connection)
     allow(Docker::Connection).to receive(:new)
-      .with("unix:///var/run/docker.sock", { read_timeout: 0.1, timeout: 0.1, retry_limit: 0 })
+      .with("unix:///var/run/docker.sock", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
       .and_return(timed_connection)
     allow(Docker::Container).to receive(:create).and_return(container)
 
@@ -362,7 +362,7 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
     timed_connection = instance_double(Docker::Connection)
     allow(Docker).to receive(:connection).and_return(connection)
     allow(Docker::Connection).to receive(:new)
-      .with("unix:///var/run/docker.sock", { read_timeout: 0.1, timeout: 0.1, retry_limit: 0 })
+      .with("unix:///var/run/docker.sock", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
       .and_return(timed_connection)
     allow(Docker::Container).to receive(:get).and_return(container)
 
@@ -408,7 +408,7 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
     timed_connection = instance_double(Docker::Connection)
     allow(Docker).to receive(:connection).and_return(connection)
     allow(Docker::Connection).to receive(:new)
-      .with("unix:///var/run/docker.sock", { read_timeout: 0.1, timeout: 0.1, retry_limit: 0 })
+      .with("unix:///var/run/docker.sock", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
       .and_return(timed_connection)
     allow(Docker::Network).to receive_messages(get: network, create: network)
 
