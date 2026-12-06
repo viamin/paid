@@ -1,0 +1,114 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+ENV["BUNDLE_GEMFILE"] ||= File.expand_path("../Gemfile", __dir__)
+require "bundler/setup"
+require_relative "../scripts/lib/rspec_impact/plan"
+require_relative "../scripts/lib/rspec_impact/collection"
+require_relative "../scripts/lib/rspec_impact/results"
+
+root = File.expand_path("..", __dir__)
+command = ARGV.shift
+destination = ARGV.shift || "tmp/rspec-impact-#{command}.json"
+started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+context = Paid::RspecImpact.ci_context(root: root)
+begin
+  case command
+  when "plan"
+    client = Paid::RspecImpact::Github.new(repo: ENV.fetch("GITHUB_REPOSITORY"), token: ENV.fetch("GH_TOKEN"))
+    result = Paid::RspecImpact::Plan.new(root: root, client: client, candidate: ENV.fetch("GITHUB_SHA"), context: context).call
+    Paid::RspecImpact.write_json(destination, result)
+  when "verify-execution"
+    expected_scope = ENV.fetch("RSPEC_IMPACT_EXPECTED_SCOPE")
+    Paid::RspecImpact.check(Paid::RspecImpact.git(root, "rev-parse", "HEAD").strip == context["candidate_sha"], "candidate_context_mismatch")
+    plan = nil
+    digest = ENV["RSPEC_IMPACT_PLAN_SHA256"]
+    if expected_scope == "selected"
+      Paid::RspecImpact.check(digest.is_a?(String) && digest.match?(/\A[0-9a-f]{64}\z/), "plan_digest_mismatch")
+      plan = Paid::RspecImpact.read_json(ENV.fetch("RSPEC_IMPACT_PLAN"), digest:)
+      client = Paid::RspecImpact::Github.new(repo: ENV.fetch("GITHUB_REPOSITORY"), token: ENV.fetch("GH_TOKEN"))
+      Paid::RspecImpact.check(Paid::RspecImpact.current_candidate?(root:, client:, context:), "candidate_context_mismatch")
+    end
+    receipts, reports = Paid::RspecImpact.load_execution_evidence(File.join(root, "tmp/rspec-shards"))
+    result = Paid::RspecImpact.verify_execution(root:, plan:, context:, receipts:, reports:, expected_scope:, digest:,
+      process_success: ENV["RSPEC_IMPACT_PROCESS_SUCCESS"] == "true")
+    Paid::RspecImpact.write_json(destination, result.merge("status" => "verified"))
+    if ENV["GITHUB_OUTPUT"]
+      File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |file|
+        file.puts("execution_scope=#{result.fetch('scope')}")
+        file.puts("base_sha=#{context['base_sha']}")
+        file.puts("integration_sha=#{context.fetch('candidate_sha')}")
+        file.puts("coverage_indices=#{JSON.generate(result.fetch('coverage_indices'))}")
+      end
+    end
+  when "export"
+    index = Integer(ENV.fetch("RSPEC_SHARD_INDEX"))
+    Paid::RspecImpact.export(root: root, index: index, report: "tmp/rspec-shard-#{index}.json", output: destination)
+    receipt_path = "tmp/rspec-impact-collection-#{index}.json"
+    receipt = File.exist?(receipt_path) ? Paid::RspecImpact.read_json(receipt_path) : {}
+    receipt["export_seconds"] = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+    Paid::RspecImpact.write_json(receipt_path, receipt)
+  when "publish"
+    client = Paid::RspecImpact::Github.new(repo: ENV.fetch("GITHUB_REPOSITORY"), token: ENV.fetch("GH_TOKEN"))
+    sha = Paid::RspecImpact.revision(ENV.fetch("PRODUCER_SHA"))
+    policy_sha = Paid::RspecImpact.git(root, "rev-parse", "HEAD").strip
+    policy = Paid::RspecImpact::Policy.new(Paid::RspecImpact.read_json(File.join(root, Paid::RspecImpact::POLICY_PATH)))
+    publisher = { "id" => Integer(ENV.fetch("GITHUB_RUN_ID")), "run_attempt" => Integer(ENV.fetch("GITHUB_RUN_ATTEMPT")) }
+    Paid::RspecImpact::Baseline.new(root: root, client: client, policy: policy, policy_sha: policy_sha)
+      .publish(sha: sha, directory: destination, publisher: publisher)
+    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |file| file.puts("published=true") }
+  when "report"
+    plans = ENV["RSPEC_IMPACT_PLAN"] ? [ ENV.fetch("RSPEC_IMPACT_PLAN") ] : Dir.glob("tmp/rspec-shards/**/rspec-impact-plan.json")
+    plan = plans.one? ? Paid::RspecImpact.read_json(plans.first) : { "status" => "fallback", "reasons" => [ "plan_unavailable" ], "spec_files" => [], "scope" => [] }
+    reports = Dir.glob("tmp/rspec-shards/**/rspec-shard-*.json").map { |path| Paid::RspecImpact.read_json(path) }
+    result = Paid::RspecImpact.report(plan, reports)
+    expected = (0...Paid::RspecImpact::SHARDS).map { |index| "rspec-shard-#{index}.json" }
+    actual = Dir.glob("tmp/rspec-shards/**/rspec-shard-*.json").map { |path| File.basename(path) }.sort
+    result["full_workflow_results_complete"] = actual == expected && result["failure_evidence"] == "observed"
+    unless result["full_workflow_results_complete"]
+      result["failure_evidence"] = "unknown"
+      result["missed_failing_file_fraction"] = nil
+    end
+    receipts = Dir.glob("tmp/rspec-shards/**/rspec-impact-collection-*.json")
+    result["collection_receipts"] = receipts.map { |path| Paid::RspecImpact.read_json(path).merge("file" => File.basename(path)) }
+    result["collection_overhead_seconds"] = nil
+    Paid::RspecImpact.write_json(destination, result)
+    if ENV["GITHUB_STEP_SUMMARY"]
+      File.open(ENV.fetch("GITHUB_STEP_SUMMARY"), "a") do |file|
+        file.puts("### Test impact shadow\n\nStatus: #{result.fetch('status')}. Full tests remain required.\n\n" \
+          "Selected files: #{result.fetch('spec_files').size}/#{result.fetch('scope').size}. " \
+          "Reasons: #{result.fetch('reasons', []).join(', ')}. Failure evidence: #{result.fetch('failure_evidence')}.\n")
+      end
+    end
+  else
+    raise ArgumentError, "Use plan, export, publish, report or verify-execution"
+  end
+rescue StandardError => error
+  if command == "verify-execution"
+    reason = error.is_a?(Paid::RspecImpact::Unavailable) ? error.message : "execution_evidence_unavailable"
+    warn "Test execution verification failed: #{reason}."
+    Paid::RspecImpact.write_json(destination, { "status" => "invalid", "reason" => reason })
+    exit 1
+  end
+  reason = error.is_a?(Paid::RspecImpact::Unavailable) ? error.message : "shadow_unavailable"
+  warn "Test impact shadow: #{reason}; full verification remains required."
+  if command == "publish" && ENV["GITHUB_STEP_SUMMARY"]
+    File.open(ENV.fetch("GITHUB_STEP_SUMMARY"), "a") { |file| file.puts("Baseline not published: #{reason}. Prior trusted baselines remain unchanged.") }
+  end
+  if command != "publish"
+    Paid::RspecImpact.write_json(destination, { "status" => "fallback", "reasons" => [ reason ],
+      "failure_evidence" => "unknown", "full_verification_required" => true,
+      "elapsed_seconds" => Process.clock_gettime(Process::CLOCK_MONOTONIC) - started })
+  end
+end
+
+if command == "plan" && ENV["GITHUB_OUTPUT"]
+  plan = Paid::RspecImpact.read_json(destination)
+  scope = plan["execution_scope"] == "selected" ? "selected" : "full"
+  File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |file|
+    file.puts("impact_scope=#{scope}")
+    file.puts("plan_sha256=#{Digest::SHA256.file(destination).hexdigest}")
+    file.puts("collection_enabled=#{Paid::RspecImpact.collection_enabled?}")
+    file.puts("impact_disabled=#{Paid::RspecImpact.disabled? ? '1' : '0'}")
+  end
+end

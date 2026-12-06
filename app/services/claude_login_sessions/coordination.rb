@@ -39,16 +39,22 @@ module ClaudeLoginSessions
     end
 
     def pop_code(timeout: POP_TIMEOUT)
-      redis.blpop(queue_key, timeout: timeout)&.last
+      blocking_redis.blpop(queue_key, timeout: timeout)&.last
     end
 
     def clear!
       redis.del(live_key, queue_key)
+    ensure
+      @blocking_redis&.close
     end
 
     private
 
     attr_reader :session, :redis
+
+    def blocking_redis
+      @blocking_redis ||= Redis.new(url: ENV.fetch("REDIS_URL", DEFAULT_REDIS_URL))
+    end
 
     def live_key
       "claude_login_sessions:#{session.external_id}:live"

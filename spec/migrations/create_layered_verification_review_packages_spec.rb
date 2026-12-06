@@ -2,35 +2,30 @@
 
 require "rails_helper"
 require Rails.root.join("db/migrate/20261116190000_create_layered_verification_review_packages")
-require Rails.root.join("db/migrate/20261117011025_remove_unique_layered_verification_review_package_digest_index")
-require Rails.root.join("db/migrate/20261117060031_preserve_layered_review_reference_guards")
 
 RSpec.describe CreateLayeredVerificationReviewPackages, :aggregate_failures do
   # @spec LAYERED-VERIFY-023
   self.use_transactional_tests = false
 
-  let(:migration) { described_class.new }
+  let(:migration) { described_class.new("CreateLayeredVerificationReviewPackages", 20261116190000) }
   let(:connection) { ActiveRecord::Base.connection }
-  let(:cross_tenant_account_ids) { [] }
 
+  # @spec POSTGRESQL-PERSISTENCE-014
   around do |example|
-    tables_existed = review_package_tables.to_h { |table| [ table, connection.table_exists?(table) ] }
+    connection.transaction(requires_new: true) do
+      teardown_review_package_tables!
+      teardown_review_package_functions!
+      clear_schema_metadata!
 
-    teardown_review_package_tables!
-    teardown_review_package_functions!
-    clear_schema_metadata!
-
-    example.run
+      example.run
+      raise ActiveRecord::Rollback
+    end
   ensure
-    cleanup_cross_tenant_records!
-    teardown_review_package_tables!
-    teardown_review_package_functions!
-    restore_current_schema! if tables_existed.any? { |_table, existed| existed }
     clear_schema_metadata!
   end
 
   it "creates the review package tables with unique identity indexes and tenant RLS" do
-    migration.up
+    migration.migrate(:up)
 
     review_package_tables.each { |table| expect(connection.data_source_exists?(table)).to be(true) }
     expect_schema
@@ -39,15 +34,15 @@ RSpec.describe CreateLayeredVerificationReviewPackages, :aggregate_failures do
   end
 
   it "rolls back cleanly" do
-    migration.up
+    migration.migrate(:up)
 
-    expect { migration.down }.not_to raise_error
+    expect { migration.migrate(:down) }.not_to raise_error
     review_package_tables.each { |table| expect(connection.data_source_exists?(table)).to be(false) }
   end
 
   # @spec LAYERED-VERIFY-023 POSTGRESQL-PERSISTENCE-006
   it "rejects direct cross-project agent runs and cross-account approval actors" do
-    migration.up
+    migration.migrate(:up)
     project_a, _project_b, user_a, user_b, run_b = cross_tenant_records
 
     expect {
@@ -57,7 +52,7 @@ RSpec.describe CreateLayeredVerificationReviewPackages, :aggregate_failures do
     run_a = create(:agent_run, project: project_a)
     package_id = insert_review_package(project_id: project_a.id, agent_run_id: run_a.id)
     expect {
-      connection.execute("UPDATE layered_verification_review_packages SET agent_run_id = #{run_b.id} WHERE id = #{package_id}")
+      connection.transaction(requires_new: true) { connection.execute("UPDATE layered_verification_review_packages SET agent_run_id = #{run_b.id} WHERE id = #{package_id}") }
     }.to raise_error(ActiveRecord::StatementInvalid, /agent run must belong to the package project/)
     expect {
       insert_review_approval(package_id:, approved_by_id: user_b.id)
@@ -65,7 +60,7 @@ RSpec.describe CreateLayeredVerificationReviewPackages, :aggregate_failures do
 
     expect { insert_review_approval(package_id:, approved_by_id: user_a.id) }.not_to raise_error
     expect {
-      connection.execute("UPDATE layered_verification_review_approvals SET approved_by_id = #{user_b.id} WHERE package_id = #{package_id}")
+      connection.transaction(requires_new: true) { connection.execute("UPDATE layered_verification_review_approvals SET approved_by_id = #{user_b.id} WHERE package_id = #{package_id}") }
     }.to raise_error(ActiveRecord::StatementInvalid, /approval actor must belong to the package project account/)
   end
 
@@ -100,7 +95,6 @@ RSpec.describe CreateLayeredVerificationReviewPackages, :aggregate_failures do
     TenantContext.with_system_access do
       account_a = create(:account)
       account_b = create(:account)
-      cross_tenant_account_ids.concat([ account_a.id, account_b.id ])
       user_a = create(:user, account: account_a)
       user_b = create(:user, account: account_b)
       project_a = create(:project, account: account_a, created_by: user_a)
@@ -111,44 +105,28 @@ RSpec.describe CreateLayeredVerificationReviewPackages, :aggregate_failures do
     end
   end
 
-  # This spec runs DDL outside the example transaction. Remove the fixture
-  # accounts and their dependent records so later shard examples retain their
-  # transactional isolation.
-  def cleanup_cross_tenant_records!
-    return if cross_tenant_account_ids.blank?
-
-    TenantContext.with_system_access do
-      LayeredVerificationReviewApproval.where(
-        approved_by_id: User.where(account_id: cross_tenant_account_ids)
-      ).delete_all
-      Account.where(id: cross_tenant_account_ids).destroy_all
+  def insert_review_package(project_id:, agent_run_id:)
+    connection.transaction(requires_new: true) do
+      result = connection.exec_query(<<~SQL)
+        INSERT INTO layered_verification_review_packages
+          (project_id, agent_run_id, package_digest, revision_number, bound_inputs, created_at, updated_at)
+        VALUES
+          (#{project_id}, #{agent_run_id}, '#{"0" * 64}', 1, '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        RETURNING id
+      SQL
+      result.first.fetch("id")
     end
   end
 
-  def insert_review_package(project_id:, agent_run_id:)
-    result = connection.exec_query(<<~SQL)
-      INSERT INTO layered_verification_review_packages
-        (project_id, agent_run_id, package_digest, revision_number, bound_inputs, created_at, updated_at)
-      VALUES
-        (#{project_id}, #{agent_run_id}, '#{"0" * 64}', 1, '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-      RETURNING id
-    SQL
-    result.first.fetch("id")
-  end
-
   def insert_review_approval(package_id:, approved_by_id:)
-    connection.execute(<<~SQL)
-      INSERT INTO layered_verification_review_approvals
-        (package_id, approved_by_id, approved_at, provenance, created_at, updated_at)
-      VALUES
-        (#{package_id}, #{approved_by_id}, CURRENT_TIMESTAMP, '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-    SQL
-  end
-
-  def restore_current_schema!
-    migration.up
-    RemoveUniqueLayeredVerificationReviewPackageDigestIndex.new.up
-    PreserveLayeredReviewReferenceGuards.new.up
+    connection.transaction(requires_new: true) do
+      connection.execute(<<~SQL)
+        INSERT INTO layered_verification_review_approvals
+          (package_id, approved_by_id, approved_at, provenance, created_at, updated_at)
+        VALUES
+          (#{package_id}, #{approved_by_id}, CURRENT_TIMESTAMP, '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      SQL
+    end
   end
 
   def expect_schema

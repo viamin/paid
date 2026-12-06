@@ -141,6 +141,24 @@ RSpec.describe PartialCloseouts::Assessment do
     expect(PartialCloseouts::SourceClosureDisposition.call(issue:, assessment:).fetch("disposition")).to eq("track")
   end
 
+  # @spec PARTIAL-CLOSEOUT-066
+  it "fails closed for a legacy assessment without an inventory" do
+    pull_request
+    run = create(:agent_run, :completed, project:, issue:)
+    run.update!(reconciliation: { "assessment" => {
+      "source_revision" => described_class.source_revision_for(issue),
+      "intent_revision" => described_class.intent_revision_for(issue),
+      "assessed_at" => Time.current.iso8601,
+      "gaps" => [], "criteria" => [ { "criterion" => "Measure latency", "state" => "satisfied" } ]
+    } })
+
+    result = described_class.call(issue)
+
+    expect(result.closeout_state).to eq("unmet_criteria")
+    expect(result.criteria.first).not_to have_key("criterion_id")
+    expect(PartialCloseouts::SourceClosureDisposition.call(issue:, assessment: result.assessment).fetch("disposition")).to eq("track")
+  end
+
   # @spec PARTIAL-CLOSEOUT-023 — defense-in-depth: a `criteria` array that
   # contains a non-Hash entry would otherwise NoMethodError on
   # `String#merge`, crashing the Inbox pane and authorized chat context.

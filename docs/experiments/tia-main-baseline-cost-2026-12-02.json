@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-02",
+  "source_sha": "c9b3479e966b7c7f999a60021e63283a3f964f9a",
+  "recipe": "98930321fb31c8b3fb49fdca836e7b86435d436673112bb15b16021b787d3a3a",
+  "collection_id": "46800721678:2",
+  "producer_runs": [
+    {
+      "id": 46800721678,
+      "run_attempt": 2,
+      "head_sha": "c9b3479e966b7c7f999a60021e63283a3f964f9a",
+      "path": ".github/workflows/ci.yml",
+      "event": "push",
+      "head_branch": "main",
+      "conclusion": "success"
+    },
+    {
+      "id": 46800721559,
+      "run_attempt": 1,
+      "head_sha": "c9b3479e966b7c7f999a60021e63283a3f964f9a",
+      "path": ".github/workflows/system_tests.yml",
+      "event": "push",
+      "head_branch": "main",
+      "conclusion": "success"
+    }
+  ],
+  "publisher_run": 46811169037,
+  "artifact_id": 15570787235,
+  "artifact_zip_sha256": "f96484ed908d87c58c7cceeb1138b05674b32b2191dbec15a5a8e668ce604fa4",
+  "map_sha256": [
+    "cb7f82e3aee449ea9f99d91305c60fc0a63dece0b13310972d5f2c32d0863132",
+    "b171bb727249bc83b36b3a225820e9012b93a6192b877942702fa5f91c3158b6",
+    "584bb716eb0d40ca28e866817f950d529fa0828a2f16fd1ba466740c5fa5c3c9",
+    "7dae84520297025ed00ee69a62e9ccc63d717d95fa52a608d17914e4ccd5df50",
+    "4b69d4ec76ea9944858ee1f0e743e2e50e7570220638e75107302a4e8db2e300"
+  ],
+  "verified_spec_files": 2448,
+  "shard_counts": [
+    488,
+    490,
+    490,
+    490,
+    490
+  ],
+  "cost": {
+    "control_CI_runner_seconds": 6531,
+    "collected_CI_runner_seconds": 6475,
+    "control_CI_active_seconds": 2518,
+    "collected_CI_active_seconds": 2497,
+    "control_shard_test_seconds": 4126.0,
+    "collected_shard_test_seconds": 3997.0,
+    "collected_export_seconds": 20.0,
+    "publication_preparation_seconds": 7.532744446999999,
+    "publisher_runner_seconds": 40,
+    "control_CI_plus_system_runner_seconds": 6720,
+    "collected_CI_plus_same_system_plus_publisher_runner_seconds": 6704,
+    "cost_comparison_limitation": "System verification ran once and is reused for this observation. Different runner/cache/contention observations; no causal collector speedup claim."
+  },
+  "limitations": [
+    "Control reporter/coverage artifacts were lost at complete rerun; no current paired example or line-coverage equivalence claim.",
+    "Observed timing difference does not establish speedup or selected-execution savings.",
+    "Main has subsequently advanced; this baseline is exact c9b source, not a new-main baseline."
+  ],
+  "automatic_shadow_enabled_by_report": false,
+  "selective_enabled_by_report": false
+}

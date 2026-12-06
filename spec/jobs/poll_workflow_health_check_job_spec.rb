@@ -5,6 +5,10 @@ require "temporalio/client"
 
 RSpec.describe PollWorkflowHealthCheckJob do # @spec TEMPORAL-ORCHESTRATION-001
   let(:temporal_client) { instance_double(Temporalio::Client) }
+  let(:pending_activities) { [] }
+  let(:raw_description) do
+    Temporalio::Api::WorkflowService::V1::DescribeWorkflowExecutionResponse.new(pending_activities:)
+  end
 
   around do |example|
     active_project_ids = Project.active.pluck(:id)
@@ -46,7 +50,7 @@ RSpec.describe PollWorkflowHealthCheckJob do # @spec TEMPORAL-ORCHESTRATION-001
     it "skips workflows that are running and fresh" do
       create(:project, last_polled_at: 1.minute.ago)
       workflow_handle = double("workflow_handle") # rubocop:disable RSpec/VerifiedDoubles
-      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING) # rubocop:disable RSpec/VerifiedDoubles
+      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING, raw_description:) # rubocop:disable RSpec/VerifiedDoubles
 
       allow(temporal_client).to receive(:workflow_handle).and_return(workflow_handle)
       allow(workflow_handle).to receive(:describe).and_return(desc)
@@ -60,7 +64,7 @@ RSpec.describe PollWorkflowHealthCheckJob do # @spec TEMPORAL-ORCHESTRATION-001
     it "skips running workflows with nil last_polled_at (first poll not yet completed)" do
       create(:project, last_polled_at: nil)
       workflow_handle = double("workflow_handle") # rubocop:disable RSpec/VerifiedDoubles
-      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING) # rubocop:disable RSpec/VerifiedDoubles
+      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING, raw_description:) # rubocop:disable RSpec/VerifiedDoubles
 
       allow(temporal_client).to receive(:workflow_handle).and_return(workflow_handle)
       allow(workflow_handle).to receive(:describe).and_return(desc)
@@ -71,10 +75,47 @@ RSpec.describe PollWorkflowHealthCheckJob do # @spec TEMPORAL-ORCHESTRATION-001
       expect(workflow_handle).not_to have_received(:terminate)
     end
 
+    context "with stale step progress and activity heartbeats" do
+      let(:heartbeat_at) { 30.seconds.ago }
+      let(:pending_activities) do
+        [ Temporalio::Api::Workflow::V1::PendingActivityInfo.new(
+          last_heartbeat_time: Google::Protobuf::Timestamp.from_time(heartbeat_at)
+        ) ]
+      end
+
+      let(:workflow_handle) do
+        double("workflow_handle", describe: double("description", # rubocop:disable RSpec/VerifiedDoubles
+          status: Temporalio::Client::WorkflowExecutionStatus::RUNNING, raw_description:), terminate: nil)
+      end
+
+      before do
+        allow(temporal_client).to receive(:workflow_handle).and_return(workflow_handle)
+        create(:project, poll_interval_seconds: 60, last_polled_at: 10.minutes.ago)
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-026
+      it "preserves the running workflow while Temporal observes fresh heartbeats" do
+        described_class.perform_now
+
+        expect(workflow_handle).not_to have_received(:terminate)
+      end
+
+      context "when the heartbeat is stale too" do
+        let(:heartbeat_at) { 10.minutes.ago }
+
+        # @spec TEMPORAL-ORCHESTRATION-026
+        it "still restarts the stale workflow" do
+          described_class.perform_now
+
+          expect(workflow_handle).to have_received(:terminate)
+        end
+      end
+    end
+
     it "restarts stale RUNNING workflows" do
       project = create(:project, poll_interval_seconds: 60, last_polled_at: 10.minutes.ago)
       workflow_handle = double("workflow_handle") # rubocop:disable RSpec/VerifiedDoubles
-      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING) # rubocop:disable RSpec/VerifiedDoubles
+      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING, raw_description:) # rubocop:disable RSpec/VerifiedDoubles
 
       allow(temporal_client).to receive(:workflow_handle).and_return(workflow_handle)
       allow(workflow_handle).to receive(:describe).and_return(desc)
@@ -99,7 +140,7 @@ RSpec.describe PollWorkflowHealthCheckJob do # @spec TEMPORAL-ORCHESTRATION-001
       project = create(:project, poll_interval_seconds: 60, last_polled_at: 10.minutes.ago)
       WorkflowState.record_polling_status(project, status: "running")
       workflow_handle = double("workflow_handle") # rubocop:disable RSpec/VerifiedDoubles
-      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING) # rubocop:disable RSpec/VerifiedDoubles
+      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING, raw_description:) # rubocop:disable RSpec/VerifiedDoubles
 
       allow(temporal_client).to receive(:workflow_handle).and_return(workflow_handle)
       allow(workflow_handle).to receive(:describe).and_return(desc)
@@ -117,7 +158,7 @@ RSpec.describe PollWorkflowHealthCheckJob do # @spec TEMPORAL-ORCHESTRATION-001
       # Project with a long poll interval (600s) — last_polled_at 10 min ago is NOT stale
       create(:project, poll_interval_seconds: 600, last_polled_at: 10.minutes.ago)
       workflow_handle = double("workflow_handle") # rubocop:disable RSpec/VerifiedDoubles
-      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING) # rubocop:disable RSpec/VerifiedDoubles
+      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING, raw_description:) # rubocop:disable RSpec/VerifiedDoubles
 
       allow(temporal_client).to receive(:workflow_handle).and_return(workflow_handle)
       allow(workflow_handle).to receive(:describe).and_return(desc)
@@ -131,7 +172,7 @@ RSpec.describe PollWorkflowHealthCheckJob do # @spec TEMPORAL-ORCHESTRATION-001
     it "does not restart workflow if last_polled_at becomes fresh after reload" do
       project = create(:project, poll_interval_seconds: 60, last_polled_at: 10.minutes.ago)
       workflow_handle = double("workflow_handle") # rubocop:disable RSpec/VerifiedDoubles
-      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING) # rubocop:disable RSpec/VerifiedDoubles
+      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING, raw_description:) # rubocop:disable RSpec/VerifiedDoubles
 
       allow(temporal_client).to receive(:workflow_handle).and_return(workflow_handle)
       allow(workflow_handle).to receive(:describe).and_return(desc)

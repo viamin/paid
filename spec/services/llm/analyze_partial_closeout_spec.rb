@@ -27,6 +27,15 @@ RSpec.describe Llm::AnalyzePartialCloseout do
   end
 
   before do
+    # Inventory orchestration is covered by the required-criteria scope; these
+    # examples exercise verdict transport and fallback behavior.
+    allow(Llm::Request).to receive(:call).and_wrap_original do |original, **arguments|
+      if arguments.fetch(:prompt).start_with?("Inventory source criteria without assessing completion")
+        Struct.new(:output).new({ "criteria" => [] }.to_json)
+      else
+        original.call(**arguments)
+      end
+    end
     agent_run.update!(runner: runner, container_id: "test-container", final_runner: runner.routing_key)
     create(:runner_credential, runner: runner, account: project.account)
     allow(AgentHarness).to receive(:provider_class).with(:codex).and_return(provider_class)
@@ -36,6 +45,32 @@ RSpec.describe Llm::AnalyzePartialCloseout do
   end
 
   describe ".call" do
+    # @spec RUNNER-FALLBACK-016 LLM-ROUTING-008
+    it "excludes configured audit fallbacks when the run is selected-only" do
+      fallback = create(:runner, user: project.effective_owner, runner_key: "gemini")
+      project.effective_owner.settings.update!(fallback_enabled: true,
+        issue_analysis_fallback_runners: [ "gemini" ])
+      expect(described_class.fallback_runner_identifiers_for(agent_run)).to include(fallback.routing_key)
+
+      agent_run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+
+      expect(described_class.fallback_runner_identifiers_for(agent_run)).to eq([])
+    end
+
+    # @spec PARTIAL-CLOSEOUT-044
+    it "accepts a slow primary assessment within the explicit shared budget" do
+      allow(provider).to receive(:send_message) do |timeout:, **|
+        raise AgentHarness::TimeoutError, "Primary needs 345 seconds" if timeout < 345
+
+        llm_response
+      end
+
+      result = described_class.call(agent_run: agent_run, timeout: 480, per_runner_timeout: 420)
+
+      expect(result.fetch("gaps").first.fetch("criterion")).to eq("dispatch")
+      expect(provider).to have_received(:send_message).once.with(hash_including(timeout: be_between(345, 480)))
+    end
+
     # @spec STAGED-CLOSEOUT-ADOPTION-012
     it "uses observed trusted measurements as measured values rather than criterion verdicts" do
       described_class.call(agent_run:)
@@ -56,7 +91,8 @@ RSpec.describe Llm::AnalyzePartialCloseout do
       described_class.call(agent_run: agent_run)
 
       expect(Containers::StandaloneTextExecutor).to have_received(:new).with(
-        hash_including(account: project.account, runner: runner, timeout: described_class::TIMEOUT, deadline: be_a(Numeric))
+        hash_including(account: project.account, runner: runner,
+          timeout: be_between(0, described_class::TIMEOUT).exclusive, deadline: be_a(Numeric))
       )
       expect(standalone_executor).to have_received(:close)
     end
@@ -210,7 +246,7 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
       result = described_class.call(agent_run:)
 
-      expect(provider).to have_received(:send_message) do |prompt:, **|
+      expect(provider).to have_received(:send_message).at_least(:once) do |prompt:, **|
         expect(prompt).to include('"body_truncated":true', '"merged_prs":[]')
         expect(prompt).not_to include("A" * 20_000)
       end
@@ -354,8 +390,8 @@ RSpec.describe Llm::AnalyzePartialCloseout do
         config: an_object_having_attributes(externally_sandboxed: true), executor: an_instance_of(Containers::StandaloneTextExecutor)
       )
       expect(provider).to have_received(:send_message).with(
-        prompt: a_string_including("Return only a JSON object"), timeout: described_class::TIMEOUT,
-        mode: :text, tools: :none, dangerous_mode: false, mcp_servers: [],
+        prompt: a_string_including("Return only a JSON object"), timeout: be_between(0, described_class::TIMEOUT).exclusive,
+        mode: :text, text_transport: :cli, tools: :none, dangerous_mode: false, mcp_servers: [],
         provider_runtime: an_object_having_attributes(model: "runner-mid")
       )
     end

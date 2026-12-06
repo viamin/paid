@@ -1,10 +1,14 @@
 # frozen_string_literal: true
 
+require "objspace"
+require "weakref"
+
 module Llm
   # Routes application text through owned, configured runners and credentials.
   class Request
     MAX_ATTEMPTS = 5
-    FROZEN_ATTEMPT_TRACES = ObjectSpace::WeakMap.new
+    FROZEN_ATTEMPT_TRACES = {}
+    IMMEDIATE_ATTEMPT_TRACES = ObjectSpace::WeakMap.new
     FROZEN_ATTEMPT_TRACES_LOCK = Mutex.new
 
     def self.call(...) = new(...).call
@@ -13,7 +17,9 @@ module Llm
       return unless subject
 
       subject.instance_variable_get(:@llm_request_attempt_trace) ||
-        FROZEN_ATTEMPT_TRACES_LOCK.synchronize { FROZEN_ATTEMPT_TRACES[subject] }
+        FROZEN_ATTEMPT_TRACES_LOCK.synchronize do
+          FROZEN_ATTEMPT_TRACES[subject.__id__]&.last&.[](subject) || IMMEDIATE_ATTEMPT_TRACES[subject]
+        end
     end
 
     def initialize(prompt:, timeout:, agent_run: nil, project: nil, account: nil, user: nil, model: nil, runner: nil,
@@ -74,7 +80,18 @@ module Llm
 
     # The run's pinned runner first, then the configured fallback runners.
     # Identifiers that do not resolve to a runner the caller owns are dropped.
+    # @spec RUNNER-FALLBACK-016
     def candidate_runners
+      if agent_run&.selected_runner_only?
+        selected = agent_run.runner
+        raise configuration_error("The selected runner no longer exists. Choose a runner and retry.") unless selected
+        if @runner_identifier && Runner.for_identifier(@user, @runner_identifier)&.id != selected.id
+          raise configuration_error("A selected-only run cannot use another text runner")
+        end
+
+        return [ selected ]
+      end
+
       if @runner_identifier
         [ Runner.for_identifier(@user, @runner_identifier) ].compact
       elsif agent_run&.effective_runner_record
@@ -217,8 +234,9 @@ module Llm
       attempt[:provider] = runtime.api_provider.presence || runner.runner_key
       attempt[:model] = runtime.model
       validate_model_policy!(runner, @policy_model_id || runtime.model)
+      text_transport_options = runner.api_key? ? {} : { text_transport: :cli }
       response = provider.send_message(prompt: @prompt, timeout: timeout, mode: :text, tools: :none, dangerous_mode: false,
-        mcp_servers: [], provider_runtime: runtime)
+        mcp_servers: [], provider_runtime: runtime, **text_transport_options)
       attempt[:provider] = response.provider.to_s if response.respond_to?(:provider) && response.provider.present?
       attempt[:model] = response.model if response.respond_to?(:model) && response.model.present?
       response
@@ -263,6 +281,7 @@ module Llm
 
     def normalized_outcome(failure)
       return "timeout" if failure.is_a?(AgentHarness::TimeoutError)
+      return "configuration_error" if failure.is_a?(AgentHarness::AuthMismatchError)
       return "authentication_unavailable" if failure.is_a?(AgentHarness::AuthenticationError)
       return "configuration_error" if failure.is_a?(AgentHarness::ConfigurationError)
 
@@ -282,8 +301,25 @@ module Llm
       subject.instance_variable_set(:@llm_request_attempt_trace, trace) if subject
       subject
     rescue FrozenError
-      FROZEN_ATTEMPT_TRACES_LOCK.synchronize { FROZEN_ATTEMPT_TRACES[subject] = trace } if subject
+      FROZEN_ATTEMPT_TRACES_LOCK.synchronize do
+        FROZEN_ATTEMPT_TRACES.delete_if { |_id, (reference, _store)| !reference.weakref_alive? }
+        entry = frozen_trace_entry(subject, trace)
+        if entry
+          FROZEN_ATTEMPT_TRACES[subject.__id__] = entry
+        else
+          IMMEDIATE_ATTEMPT_TRACES[subject] = trace
+        end
+      end
       subject
+    end
+
+    # One native map per identity avoids WeakKeyMap's value-equal key aliasing.
+    def frozen_trace_entry(subject, trace)
+      store = ObjectSpace::WeakKeyMap.new
+      store[subject] = trace
+      [ WeakRef.new(subject), store ]
+    rescue ArgumentError
+      nil
     end
 
     def configuration_error(message)

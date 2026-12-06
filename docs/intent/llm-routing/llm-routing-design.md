@@ -61,6 +61,13 @@ provider runtime when the harness chooses its transport. The disposable
 executor removes that key from the Docker exec environment and retrieves it
 inside the container through the scoped credential identity. A host key must
 never substitute for the runner's selected credential.
+
+Codex commands do not hold the shared credential file lease. Authentication
+bootstrap serializes canonical refresh before execution. Post-command writeback
+uses a short database lease and skips a revoked or changed credential generation.
+A bootstrap refresh after the executor captured its generation can conservatively
+skip that executor's later harvest; it cannot overwrite the newer canonical state.
+
 Rotating managed credentials (Codex, OpenCode, OMP) reuse the provisioner's
 refresh/lease/harvest lifecycle — `Runners::ManagedCredentialLifecycle` — so a
 standalone request materializes a refreshed token and writes an in-container
@@ -105,6 +112,14 @@ the attempt that produced it; configured-primary values are retained separately
 as configuration context and never presented as observed failure provenance.
 The trace is allowlisted and bounded before persistence, so it contains no
 prompt, output, credentials, secret-bearing URL, HTTP body, or error message.
+Frozen responses and failures retain their traces across garbage collection
+while reachable. Separate subjects retain separate traces even when value-equal;
+unreachable subjects and their traces remain collectible.
+Frozen subjects use separate native weak-key stores indexed by object identity,
+without defining singleton classes. This preserves equal frozen String values
+as separate subjects while retaining their traces until collection. The index
+holds weak references and removes dead metadata on later writes. Noncollectible
+immediate values retain the existing weak-value storage.
 
 Isolated text commands use a process-group deadline before the container
 watchdog, with a short cleanup margin. Their immutable orphan-sweep label uses
@@ -154,6 +169,7 @@ credential mode, provenance, retries, and disposable-container cleanup.
 | --- | --- |
 | Account-only background work | `AgentRunPatterns::Diagnose` |
 | Audit-run semantic scope discovery | `LayeredVerification::UnmappedMaterial` injects `Llm::Request` with the audit's `agent_run` and a bounded timeout. The text assessment uses disposable-container isolation; the audit run does not authorize host execution. |
+| Project-owned development diagnostics | `Development::PgHeroOverview::PlanRepairs` uses `Llm::Request` for bounded scope selection and detailed repair assessment. Both retain project-owner runner permissions, privacy policy, credential isolation and request deadlines; failed inference defers publication. |
 | Project-only review, knowledge, design, evidence, and evolution work | `AgentRuns::DiagnoseError`, `Automation::AssessBoundedScope`, `DesignAmendments::ImpactReview`, `FeatureIntents::{AssessDesignArtifactCandidates,AssessFacet,CriteriaClarityReview}`, `IntentConformance::ReviewerLlm`, `Issues::PartialCompletionAssessment`, `Knowledge::{ContextIntake::GenerateQuestions,Decisions::Draft}`, `PartialCloseouts::{AssessEvidence,ValidateSubmittedEvidence}`, `PromptEvolution::Mutate`, `Reviews::Verification::LlmSession`, `StrategyEvolution::Mutate`, `StyleGuideEvolution::Mutate`, `StyleGuides::{Compress,Extract}`, and the analyze-issue, analyze-knowledge-gaps, assess-followup-review-threads, and decompose-feature activities. |
 | Live-run optional work | `ConflictRepairs::AssessScope`, `CycleAnalyses::Analyze`, `Features::ClarifyingQuestions::Analyze`, `Models::MetaAgentSelector`, and `Screenshots::DeriveHints`. A live run never authorizes host execution. `CycleAnalyses::Analyze` dependency-injects `Llm::Request`; the inventory treats that supported call shape like a literal request call. |
 | Post-run / cleanup-race work | `Llm::{AnalyzePartialCloseout,AssessNoOutputDisposition,GenerateAgentUpdateSummary,GenerateIssueTitle,GeneratePrDescription,GenerateSessionSummary}`, `AgentRuns::DiagnoseError`, `Knowledge::SessionSummaries::Capture`, `PartialCloseouts::ReconcileLegacy`, and the assess-source-closure, complete-existing-PR-run, create-GitHub-issue, create-pull-request, handle-no-output-issue-run, reconcile-partial-closeout, and run-acceptance-audit activities. They continue through the disposable text container after a run’s container has been removed. The inventory discovers every `Llm::*` request wrapper from its `Request` reference, then source-checks every wrapper `.call` consumer. |
