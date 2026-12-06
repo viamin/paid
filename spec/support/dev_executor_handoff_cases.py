@@ -47,6 +47,64 @@ class ExecutorCases(unittest.TestCase):
         write_json(self.executor.path, state)
         return state
 
+    def orphan_primary_fixture(self):
+        proc = self.root / 'proc'
+        proc.mkdir()
+        executable = self.root / 'tmux'
+        executable.write_text('fixture executable')
+        label = 'overmind-editing-fixture'
+        def process(pid, parent, args, comm='sh', ticks=None):
+            directory = proc / str(pid)
+            directory.mkdir(exist_ok=True)
+            fields = ['0'] * 20
+            fields[0], fields[1], fields[19] = 'S', str(parent), str(ticks or pid * 10)
+            (directory / 'stat').write_text(str(pid) + ' (' + comm + ') ' + ' '.join(fields))
+            (directory / 'cmdline').write_bytes(b'\0'.join(value.encode() for value in args) + b'\0')
+            (directory / 'comm').write_text(comm)
+            (directory / 'cwd').symlink_to(self.editing)
+            (directory / 'exe').symlink_to(executable if comm == 'tmux: server' else '/bin/sh')
+        process(130, 1, ['tmux', '-L', label], 'tmux: server')
+        process(140, 130, ['sh', '/tmp/overmind-fixture/web'])
+        process(150, 130, ['sh', '/tmp/overmind-fixture/jobs'])
+        (self.editing / 'Procfile.dev').write_text('web: bin/dev-web\njobs: bin/jobs\n')
+        self.executor.proc_root = proc
+        def command(argv, **_kwargs):
+            if argv[0] == 'overmind':
+                raise subprocess.CalledProcessError(1, argv, stderr='socket absent')
+            if argv == ['tmux', '-L', label, 'display-message', '-p', '#{pid}']:
+                return '130'
+            if argv[:4] == ['tmux', '-L', label, 'list-panes']:
+                return 'editing\tweb\t%1\t140\t0\t' + str(self.editing) + '\nediting\tjobs\t%2\t150\t0\t' + str(self.editing)
+            raise AssertionError(argv)
+        return proc, command, process
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_verified_orphan_primary_rows_bind_both_service_panes(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            rows = self.executor.primary_rows(self.editing)
+        self.assertEqual({name: row['pid'] for name, row in rows.items()}, {'web': 140, 'jobs': 150})
+        self.assertTrue(all(row['status'] == 'running' for row in rows.values()))
+        self.assertTrue(all(row['supervisor']['pid'] == 130 for row in rows.values()))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_unknown_or_live_primary_supervision_cannot_use_orphan_discovery(self):
+        _proc, command, process = self.orphan_primary_fixture()
+        process(160, 1, ['overmind'], 'overmind')
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaises((HandoffError, subprocess.CalledProcessError)):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-017
+    def test_target_health_never_accepts_an_orphan_primary_fallback(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaises((HandoffError, subprocess.CalledProcessError)):
+                self.executor.primary_rows(self.target)
+
     def test_prepare_binds_the_exact_target_without_changing_editing_source(self):
         original = self.editing / 'preview.rb'
         original.write_text('preview bytes')

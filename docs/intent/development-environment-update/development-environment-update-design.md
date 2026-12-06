@@ -513,6 +513,14 @@ Use the existing unchanged 120-second exclusive SDK protocol for the complete
 old cohort. Revalidate target source after acknowledgement and before recording
 stop intent. Busy, changing or unknown observations defer before signals.
 
+An absent editing-checkout Overmind socket may use an orphaned primary tmux
+binding only after bounded discovery proves one user-owned server and its exact
+service pane chains, with no live primary Overmind or unknown panes. Bind PID
+start times, socket label and pane identities before maintenance. Capture that
+server and all owned descendants for absence verification. Target health still
+requires a real healthy Overmind supervisor; orphan discovery never authorizes
+new target readiness or automatic signals.
+
 After exact old worker absence, the operator stops the remaining old supervisor
 services through their normal interface and starts the accepted checkout through
 the supported detached bootstrap. The new target uses its own private launch

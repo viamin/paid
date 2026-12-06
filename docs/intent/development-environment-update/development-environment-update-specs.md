@@ -10,6 +10,9 @@
   operating configuration. It SHALL preserve the editing checkout, index,
   untracked work and private snapshots. Missing evidence, unsafe paths,
   configuration conflicts and source drift SHALL defer before worker signals.
+  An orphaned primary tmux fallback SHALL require exact user-owned server and
+  service-pane identities, no live primary Overmind and no unknown panes; its
+  server and descendants SHALL remain bound through absence verification.
   *Code:* `bin/lib/dev_executor_handoff.py`.
   *Tests:* `spec/lib/paid/dev_executor_handoff_spec.rb`,
   `spec/support/dev_executor_handoff_cases.py`.
