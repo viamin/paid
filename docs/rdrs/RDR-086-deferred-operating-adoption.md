@@ -1,4 +1,4 @@
-# RDR-084: Defer operating adoption from reviewed source integration
+# RDR-086: Defer operating adoption from reviewed source integration
 
 ## Metadata
 
@@ -71,7 +71,7 @@ the absence of a production deployment.
   authority and worker adoption evidence remain distinct.
 - Owning LLD: [development-environment update](../intent/development-environment-update/development-environment-update-design.md).
 - EARS: [DEVELOPMENT-ENVIRONMENT-UPDATE-018 and -019](../intent/development-environment-update/development-environment-update-specs.md).
-- Implementation issue prerequisite: Blocked by Final RDR-084, verified
+- Implementation issue prerequisite: Blocked by Final RDR-086, verified
   bootstrap, and the #5293/#5326/#5306/#5358 release conditions.
 
 ## Finalization record

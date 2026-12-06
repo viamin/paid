@@ -39,7 +39,7 @@ matches the pinned target. The GitHub merge itself remains a source operation.
 Webhook closeout handling records observations only and does not perform a
 development update.
 
-RDR-084 proposes a default-off deferred-adoption policy. When, and only when,
+RDR-086 proposes a default-off deferred-adoption policy. When, and only when,
 that RDR is Final and its bootstrap prerequisite has been verified, the
 post-merge path will durably record a request pinned to the merged revision,
 changed paths, source pull request, and source-acceptance evidence instead of
