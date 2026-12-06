@@ -502,8 +502,9 @@ service identity, shared slot budgets and the required ignored configuration.
 Workflow bodies and the patch-guard registry normally match the old cohort.
 For an AgentExecutionWorkflow-only transition, preflight must replay every open
 execution against the target code before allowing a stop. Bound visibility to
-32 executions, each history to 10,000 events, all histories to 64 MiB and the
-check to 45 seconds. Recheck the execution inventory after replay. Failed,
+32 executions, each history to 10,000 events and 16 MiB, all histories to 64 MiB
+and the check to 45 seconds. Recheck the execution inventory and history lengths
+after replay. Failed,
 incomplete, changing or unavailable evidence defers; no workflow commands or
 activities may be sent. Other workflow-source changes still require separate
 qualification. Repeat this read-only check during the final idle preflight.
