@@ -499,8 +499,18 @@ validate that the worktree belongs to the same repository, is distinct from the
 editing checkout, has clean committed source and has the requested revision.
 Verify frozen dependencies, database and queued-work compatibility, operating
 service identity, shared slot budgets and the required ignored configuration.
-Workflow bodies and the patch-guard registry must match the old cohort; this
-coordinator defers replay-sensitive source changes for separate qualification.
+Workflow bodies and the patch-guard registry normally match the old cohort.
+For an AgentExecutionWorkflow-only transition, preflight must replay every open
+execution against the target code before allowing a stop. Bound visibility to
+32 executions, each history to 10,000 events and 16 MiB, all histories to 64 MiB
+and the check to 45 seconds. Recheck the execution inventory and history lengths
+after replay. Failed,
+incomplete, changing or unavailable evidence defers; no workflow commands or
+activities may be sent. Compare the committed old patch registry with the target:
+only its AgentExecutionWorkflow section may differ; other workflow sections and
+top-level metadata must match. Bound both registry inputs to 64 KiB.
+Other workflow-source changes still require separate
+qualification. Repeat this read-only check during the final idle preflight.
 Preserve existing signing material through the supported configuration path;
 do not generate replacement credentials during adoption. The executor revision
 assertion must match the target actually started. Main-CI recovery configuration
@@ -512,6 +522,14 @@ must defer rather than select another target or restart the editing checkout.
 Use the existing unchanged 120-second exclusive SDK protocol for the complete
 old cohort. Revalidate target source after acknowledgement and before recording
 stop intent. Busy, changing or unknown observations defer before signals.
+
+An absent editing-checkout Overmind socket may use an orphaned primary tmux
+binding only after bounded discovery proves one user-owned server and its exact
+service pane chains, with no live primary Overmind or unknown panes. Bind PID
+start times, socket label and pane identities before maintenance. Capture that
+server and all owned descendants for absence verification. Target health still
+requires a real healthy Overmind supervisor; orphan discovery never authorizes
+new target readiness or automatic signals.
 
 After exact old worker absence, the operator stops the remaining old supervisor
 services through their normal interface and starts the accepted checkout through
