@@ -1378,3 +1378,12 @@ Watchdog threads queue stop and polling events in memory. The execution thread
 persists them after watchdog teardown, preserving tenant context and keeping
 database logging outside the stop path. A stop completion interrupted by teardown
 remains unobserved.
+
+## Central execution admission
+
+The [execution-admission design](../execution-admission/execution-admission-design.md)
+and Final [RDR-084](../../rdrs/RDR-084-central-execution-admission.md) govern extending
+shared scheduling to every Paid-owned execution producer, with protected
+interactive capacity and fenced provisioning. These unchecked delivery claims
+are not a replacement for the current admission or cleanup contracts and do
+not authorize off-cycle resources or a runtime rollout.
