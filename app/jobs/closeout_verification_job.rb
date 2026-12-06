@@ -8,12 +8,10 @@ class CloseoutVerificationJob < ApplicationJob
   self.perform_timeout = 20.minutes
   self.enqueue_after_transaction_commit = false
 
-  # A live-target retry may be observed by overlapping callbacks and sweeps.
-  # GoodJob owns the pending-delivery lease; a finished delivery is deliberately
-  # not retained, so re-observation can recover a lost handoff.
+  # Count claimed deliveries too; GoodJob's enqueue_limit excludes them.
+  # Finished deliveries remain replaceable without a new verification generation.
   good_job_control_concurrency_with(
     total_limit: 1,
-    enqueue_limit: 1,
     key: -> { "closeout_verification_delivery_#{arguments.first}" }
   )
 
