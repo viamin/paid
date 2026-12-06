@@ -545,7 +545,8 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
 
       expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
-        "status" => "unavailable", "failure_category" => "deterministic_incomplete")
+        "status" => "unavailable", "failure_category" => "deterministic_incomplete",
+        "reason" => "Repair comparison may be truncated")
     end
 
     [ ApplicationJob::PerformTimeoutError, AgentHarness::TimeoutError, Faraday::ConnectionFailed ].each do |error_class|
