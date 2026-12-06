@@ -186,6 +186,8 @@ delivered publication.
 
 All tracked publishers and recovered-review reconciliation consume the same
 structural delivery result. A timestamp alone is not proof of content delivery.
+Timeout recovery first verifies the configured review-bot author; a Paid marker
+or matching body alone cannot authenticate a review.
 Per-review provider comment reads use the existing review page, comment and byte
 budgets; a failed page or exhausted budget is unavailable evidence, never a
 complete partial result. Completed run history remains unchanged. Running legacy

@@ -94,7 +94,7 @@
 
 ## Publication integrity (#5417)
 
-- [x] **REVIEW-PR-010** — At the tracked GitHub review-publication boundary,
+- [ ] **REVIEW-PR-010** — At the tracked GitHub review-publication boundary,
   Paid SHALL classify an explicit clean outcome, contentful inline findings,
   incomplete/malformed publication, and unavailable provider evidence without
   inferring clean from an absent body or successful HTTP status. It SHALL
@@ -102,7 +102,9 @@
   review; preserve a meaningful inline-only review without an optional
   summary; and verify contentful provider comments and the current reviewed
   head before marking a review-goal run delivered. These checks SHALL also
-  apply to clean outcomes and summaries, including recovered reviews. Malformed
+  apply to clean outcomes and summaries, including recovered reviews. Recovered
+  reviews SHALL belong to the configured review bot; a marker or matching body
+  SHALL NOT authenticate another author. Malformed
   payload types SHALL produce an incomplete result rather than an exception;
   truncated provider evidence SHALL remain unavailable. It SHALL retain only stable
   IDs, counts, and lengths from both submission and provider diagnostics, and leave incomplete or unavailable

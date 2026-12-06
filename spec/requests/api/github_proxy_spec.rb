@@ -1406,6 +1406,27 @@ RSpec.describe "Api::GithubProxy" do
           { id: 1, state: "COMMENTED", body: "Unrelated older review", submitted_at: 1.day.ago.iso8601 }
         end
 
+        [
+          [ "another author's marker", { login: "collaborator" }, true ],
+          [ "another author's matching body", { login: "collaborator" }, false ],
+          [ "a missing author", nil, true ],
+          [ "a malformed author", "paid-code-reviewer[bot]", true ]
+        ].each do |description, author, marked|
+          # @spec REVIEW-PR-010
+          it "does not recover #{description} as the review bot's publication" do
+            candidate = existing_paid_review.merge(user: author)
+            candidate[:body] = "Looks good" unless marked
+            stub_post_first_timeout
+            stub_reviews_listing([ candidate ])
+
+            post_review
+
+            expect(WebMock).to have_requested(:post, target_url).twice
+            expect(response.parsed_body).to include("id" => 999)
+            expect(agent_run.reload.review_url).to end_with("#pullrequestreview-999")
+          end
+        end
+
         it "recovers by listing PR reviews when the matching review already exists" do
           stub_post_raise(Faraday::TimeoutError.new("execution expired"))
           stub_reviews_listing([ existing_paid_review ])
