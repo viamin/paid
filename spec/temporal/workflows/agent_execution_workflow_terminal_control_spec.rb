@@ -62,6 +62,32 @@ RSpec.describe Workflows::AgentExecutionWorkflow do
     end
   end
 
+  # @spec TEMPORAL-ORCHESTRATION-030
+  [ Activities::CreateAgentRunActivity, Activities::RunAcceptanceAuditActivity ].each do |interrupted_activity|
+    it "does not publish commands when a workflow task is interrupted at #{interrupted_activity.name}" do
+      interruption = Class.new(Exception).new("workflow task interrupted")
+      allow(workflow).to receive(:run_activity).with(interrupted_activity, anything, any_args).and_raise(interruption)
+
+      expect { workflow.execute(input) }.to raise_error { |error| expect(error).to equal(interruption) }
+
+      expect(failure_publication).to be_nil
+      expect(workflow).not_to have_received(:run_cleanup_activity)
+    end
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-030
+  it "preserves cleanup commands for an unpatched task-interruption history" do
+    interruption = Class.new(Exception).new("workflow task interrupted")
+    allow(Temporalio::Workflow).to receive(:patched).with("cleanup-after-workflow-outcome-v1").and_return(false)
+    allow(workflow).to receive(:run_activity).with(Activities::CreateAgentRunActivity, anything, any_args).and_raise(interruption)
+
+    expect { workflow.execute(input) }.to raise_error { |error| expect(error).to equal(interruption) }
+
+    expect(workflow).to have_received(:run_cleanup_activity).with(
+      Activities::ResolveCleanupOwnershipActivity, anything, any_args
+    )
+  end
+
   # @spec TEMPORAL-ORCHESTRATION-015
   it "publishes an actual audit failure through bounded control capacity while keeping analysis on its original queue" do
     expect { workflow.execute(input) }.to raise_error(primary_error)
