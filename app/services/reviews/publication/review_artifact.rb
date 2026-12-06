@@ -25,10 +25,14 @@ module Reviews
 
       def initialize(body:, comments:)
         @body = body.to_s
-        @comments = Array(comments)
+        @comments = comments.is_a?(Array) ? comments : []
+        @malformed = (!body.nil? && !body.is_a?(String)) ||
+          (!comments.nil? && !comments.is_a?(Array)) ||
+          @comments.any? { |comment| !comment.is_a?(Hash) || !value(comment, "body").is_a?(String) }
       end
 
       def submission
+        return result(:incomplete) if @malformed
         return result(:incomplete) if comment_bodies.any?(&:blank?)
         return result(:contentful_findings) if @comments.any?
         return result(:clean) if explicit_clean?(@body)
@@ -38,11 +42,13 @@ module Reviews
       end
 
       def provider_result(submission:, review:, comments:, current_head_sha:)
-        return unavailable_result(submission) if provider_evidence_unavailable?(submission, review, comments, current_head_sha)
-
+        @provider_mode = true
         @review = review
-        @provider_comments = comments_for_review(comments, review_id)
+        @provider_comments = comments_for_review(comments, review_id) unless comments.nil?
         @current_head_sha = current_head_sha
+        return unavailable_result(submission) if provider_evidence_unavailable?(submission, review, comments, current_head_sha)
+        return result(:incomplete, submission.diagnostics) unless head_matches_review?
+
         return provider_result_for_findings(submission) if submission.status == :contentful_findings
         return provider_result_for_clean(submission) if submission.status == :clean
         return provider_result_for_summary(submission) if submission.status == :summary
@@ -53,7 +59,6 @@ module Reviews
       private
 
       def provider_result_for_findings(submission)
-        return result(:incomplete, submission.diagnostics) unless head_matches_review?
         return result(:incomplete, submission.diagnostics) unless @provider_comments.size == submission.diagnostics[:submitted_comment_count]
         return result(:incomplete, submission.diagnostics) if provider_comment_bodies.any?(&:blank?)
 
@@ -73,7 +78,8 @@ module Reviews
       end
 
       def provider_evidence_unavailable?(submission, review, comments, current_head_sha)
-        submission.status == :contentful_findings && (review.blank? || comments.nil? || current_head_sha.blank?)
+        review.blank? || review_id.blank? || current_head_sha.blank? ||
+          (submission.status == :contentful_findings && comments.nil?)
       end
 
       def unavailable_result(submission)
@@ -95,7 +101,7 @@ module Reviews
           provider_comment_ids: @provider_comments&.map { |comment| value(comment, "id") },
           provider_body_lengths: provider_comment_bodies&.map(&:length)
         }.compact
-        return diagnostics if @body.nil? && @comments.empty?
+        return diagnostics if @provider_mode
 
         diagnostics.merge(
           submitted_comment_count: @comments.size,
@@ -126,7 +132,7 @@ module Reviews
       end
 
       def value(record, key)
-        return unless record.respond_to?(:[])
+        return unless record.is_a?(Hash)
 
         record[key] || record[key.to_sym]
       end
