@@ -42,6 +42,14 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
   end
 
   context "with consumer readiness evidence", :scope_consumer_readiness do
+    it "does not admit expanded retries to a single-attempt legacy consumer" do
+      legacy = { "protocol" => 1, "timeout_artifacts" => true, "replacement_ranges" => true }
+      consumer.update!(state: consumer.state.merge("paid_scope_recovery_consumer" => legacy))
+
+      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(issue.reload.pr_followup_count).to eq(0)
+    end
+
     %w[* +maintenance,default -maintenance].each do |queues|
       it "accepts compatible recovery consumers for #{queues}" do
         consumer.update!(state: consumer.state.merge("schedulers" => [ { "queues" => queues, "max_threads" => 1 } ]))
@@ -537,6 +545,56 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
       expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
         "status" => "unavailable", "failure_category" => "deterministic_incomplete")
+    end
+
+    def legacy_request
+      request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+        .except("deadline_at", "attempts_consumed", "max_execution_attempts", "attempts")
+      run.update!(external_metadata: run.external_metadata.merge("automatic_scope_recovery" => request))
+      request
+    end
+
+    it "executes an already queued legacy delivery without reserving another follow-up" do
+      original = legacy_request
+
+      execute
+
+      request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+      expect(request).to include("status" => "approved", "job_id" => original["job_id"],
+        "admitted_at" => original["admitted_at"], "attempts_consumed" => 1, "max_execution_attempts" => 1)
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
+
+    it "does not restart an expired legacy admission window" do
+      original = legacy_request.merge("admitted_at" => 20.minutes.ago.iso8601)
+      run.update!(external_metadata: run.external_metadata.merge("automatic_scope_recovery" => original))
+      expect(client).not_to receive(:pull_request)
+
+      expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "exhausted", "reason" => "execution_window_elapsed", "admitted_at" => original["admitted_at"])
+    end
+
+    it "does not expand a legacy delivery's execution authority after a timeout" do
+      legacy_request
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_raise(AgentHarness::TimeoutError)
+
+      expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "exhausted", "attempts_consumed" => 1, "max_execution_attempts" => 1)
+    end
+
+    it "preserves consumed legacy attempt history when a deadline field is absent" do
+      original = legacy_request.merge("attempts_consumed" => 1, "attempts" => [ { "number" => 1, "job_id" => "prior-delivery" } ])
+      run.update!(external_metadata: run.external_metadata.merge("automatic_scope_recovery" => original))
+      expect(client).not_to receive(:pull_request)
+
+      expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "exhausted", "attempts_consumed" => 1, "attempts" => original["attempts"])
     end
 
     it "exhausts transient retries without minting another follow-up reservation" do # @spec AUTO-MERGE-015
