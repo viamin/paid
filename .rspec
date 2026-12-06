@@ -1,4 +1,6 @@
 --require spec_helper
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/typed-harness-green.json
+--seed 6162
+--pattern spec/services/conflict_repairs/assess_scope_spec.rb,spec/services/conflict_repairs/automatic_scope_recovery_spec.rb,spec/models/good_job/process_scope_consumer_spec.rb
