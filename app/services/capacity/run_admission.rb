@@ -714,17 +714,19 @@ module Capacity
     def active_selected_host_agent_reserved_bytes
       return reserved_agent_memory_bytes unless reserved_agent_memory_bytes.nil?
 
-      inflight_runs = AgentRun.capacity_inflight
-        .where(
-          "COALESCE(NULLIF(container_host, ''), COALESCE(external_metadata->>'planned_container_host', '')) IN (:scope)",
-          scope: selected_host_scope
-        )
-        .includes(project: [ :account, { created_by: :user_setting } ])
-        .to_a
+      # Physical host headroom includes other tenants' unobserved growth.
+      TenantContext.with_system_access do
+        inflight_runs = AgentRun.capacity_inflight
+          .where(
+            "COALESCE(NULLIF(container_host, ''), COALESCE(external_metadata->>'planned_container_host', '')) IN (:scope)",
+            scope: selected_host_scope
+          )
+          .includes(project: [ :account, { created_by: :user_setting } ])
+          .to_a
 
-      latest_limits_by_run_id = latest_metric_limits_by_run_id(inflight_runs)
-
-      inflight_runs.sum { |run| reserved_memory_bytes_for(run, latest_limits_by_run_id[run.id]) }
+        latest_limits_by_run_id = latest_metric_limits_by_run_id(inflight_runs)
+        inflight_runs.sum { |run| reserved_memory_bytes_for(run, latest_limits_by_run_id[run.id]) }
+      end
     end
 
     def selected_backend

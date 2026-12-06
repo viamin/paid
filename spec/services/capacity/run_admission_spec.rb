@@ -182,6 +182,27 @@ RSpec.describe Capacity::RunAdmission do
         expect(decision[:available_memory_bytes]).to eq(0)
       end
     end
+
+    [ 0, 512.megabytes ].each do |observed_bytes|
+      # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+      it "reserves the admitted small profile with #{observed_bytes} observed bytes instead of the agent default" do
+        reservation.update!(state: "waiting")
+        user.settings.update!(run_concurrency_mode: "auto", max_parallel_agents_per_project: 10,
+          container_memory_bytes: 4.gigabytes)
+        create(:agent_run, :running, project: project, container_host: "local",
+          external_metadata: requested_resource_metadata(cpu_quota: 100_000,
+            memory_bytes: 1.gigabyte, disk_bytes: 1.gigabyte))
+        allow(Capacity::GlobalLimit).to receive_messages(enabled?: true, max_concurrent_executions: 99)
+
+        decision = described_class.call(user: user, project: project,
+          docker_snapshot: docker_snapshot.merge(effective_agent_budget_bytes: 5.gigabytes, agent_memory_bytes: observed_bytes),
+          requested_resources: { cpu_quota: 100_000, memory_bytes: 1.gigabyte, disk_bytes: 1.gigabyte })
+
+        expect(decision[:allowed]).to be(true)
+        expect(decision[:reserved_agent_memory_bytes]).to eq(1.gigabyte)
+        expect(decision[:available_memory_bytes]).to eq(1.gigabyte + observed_bytes)
+      end
+    end
   end
 
   def admission_for(host:, limit:)
