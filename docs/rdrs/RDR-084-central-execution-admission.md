@@ -107,9 +107,47 @@ legacy history replay and a bounded operating demonstration.
 
 ## Finalization record
 
-Not Final. Exact-revision owner acceptance is recorded above. Decisive
-assumptions, the completed LID handoff and implementation eligibility remain
-unproven. No operating acceptance or worker adoption is claimed.
+Not Final. Exact-revision owner acceptance is recorded above. The following
+handoff review resolves the design boundaries; decisive feasibility validation
+remains outstanding. No implementation or operating eligibility is claimed.
+
+- **Contradictions:** Delivery priority cannot reserve physical resources, so
+  the LLD requires both protected headroom and served worker slots. Admission
+  permission and the physical ledger remain separate. Non-agent work keeps
+  its typed owner instead of acquiring an artificial AgentRun. The HLD and
+  container-runtime links retain their unimplemented status until Final.
+- **Assumptions and proof:** The source inventory and the existing explicit
+  resource-profile override establish the reusable policy boundary. The
+  isolated feasibility experiment checks backend interception and lane
+  accounting alongside complete existing admission and replay files. Its
+  results must include the experimental file itself; discovering a file or
+  passing only the existing tests is insufficient. Reference-model success
+  will not establish application integration or operating coverage.
+- **Pairwise reconciliation:** RDR-043 owns capacity observations, guardrails
+  and reviewed profiles; RDR-084 extends their consumers without replacing
+  them. RDR-083 owns canonical host scope and cross-host quotas; neither is
+  narrowed. RDR-060 owns physical-resource tracking and verified cleanup;
+  admission cannot release a live resource or claim its unfinished coverage.
+  RDR-064 and RDR-075 continue to govern feature and maintenance authority;
+  a capacity permit grants neither. The execution-admission LLD owns the new
+  coordination and permit boundary, while those records retain their existing
+  policy, resource and authorization contracts.
+- **Replay boundary:** Initial image delivery uses its existing GoodJob owner.
+  Agent permits can be resolved inside the existing activity/provisioning
+  boundary from the AgentRun identity, without changing workflow commands.
+  Any adapter requiring a workflow change must supply its own patch guard and
+  saved-history replay before activation; this handoff does not certify it.
+- **Proportionality and delivery scope:** This is a reversible, default-off
+  cross-component foundation with material authority impact. Owner review of
+  the exact recommendation, a producer inventory, policy/source binding,
+  isolated feasibility checks and explicit cross-RDR reconciliation precede
+  delivery. EARS tests, concurrency and failure injection, per-producer
+  conformance, rollout and operating acceptance remain delivery obligations.
+  The first image/agent slice cannot establish universal central control.
+
+The recommendation accepted at `597af886` is unchanged. Pending validation
+checks the feasibility of that decision; it does not substitute narrower
+requirements or mark EXECUTION-ADMISSION claims implemented.
 
 ## Closeout and post-mortem trigger
 
