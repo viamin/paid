@@ -63,7 +63,8 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
     category = failure_category(result)
     return retry_or_stop(run, category, result.evidence.explanation) if transient_failure?(category)
 
-    update_request(run, result.evidence&.status || "refused", reason: result.reason, failure_category: category)
+    update_request(run, result.evidence&.status || "refused",
+      reason: result.reason || result.evidence&.explanation, failure_category: category)
   end
 
   def retry_or_stop(run, category, reason)
@@ -77,10 +78,11 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
       end
 
       successor = self.class.new(run.id)
+      delay = retry_delay(request)
       updated = request.merge("job_id" => successor.job_id, "status" => "queued", "reason" => reason,
-        "failure_category" => category, "retry_at" => (Time.current + retry_delay(request)).iso8601, "updated_at" => Time.current.iso8601)
+        "failure_category" => category, "retry_at" => (Time.current + delay).iso8601, "updated_at" => Time.current.iso8601)
       run.update!(external_metadata: run.external_metadata.merge(ConflictRepairs::AutomaticScopeRecovery::METADATA_KEY => updated))
-      raise ActiveJob::EnqueueError, "Scope recovery retry enqueue aborted" unless successor.enqueue(wait: retry_delay(request))
+      raise ActiveJob::EnqueueError, "Scope recovery retry enqueue aborted" unless successor.enqueue(wait: delay)
     end
   end
 
