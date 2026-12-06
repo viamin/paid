@@ -146,6 +146,8 @@ module ExecutionAdmission
 
       ReviewDependencyImages::Prepare.ensure_controls!(project: reservation.project, backend: backend)
       ReviewDependencyImages::Prepare.validate_execution_limits!(backend: backend)
+    rescue ReviewDependencyImages::Prepare::DeferredError
+      raise
     rescue ArgumentError, KeyError, TypeError => error
       raise UnavailableRequest, error.message
     end

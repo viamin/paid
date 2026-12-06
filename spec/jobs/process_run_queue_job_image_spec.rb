@@ -84,7 +84,7 @@ RSpec.describe ProcessRunQueueJob do
     described_class.new.perform
     reservation.reload
     original_job_id = reservation.dispatch_job_id
-    original_expiry = reservation.request_expires_at
+    original_expiry = reservation.reload.request_expires_at
 
     travel 6.minutes do
       described_class.new.perform
@@ -249,7 +249,7 @@ RSpec.describe ProcessRunQueueJob do
     # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-006
     it "releases a controlled image's waiting promise without blocking another project" do
       reservation.update!(state: "waiting")
-      original_expiry = reservation.request_expires_at
+      original_expiry = reservation.reload.request_expires_at
       create(:execution_control, scope: "project", project: project, enabled: true)
       other_project = create(:project, account: account, created_by: user)
       agent = native_candidate(created_at: reservation.requested_at + 1.second,
