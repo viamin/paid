@@ -98,9 +98,11 @@ RSpec.describe Activities::QueueAgentRunActivity do
           expect(admission_connection_state).to eq(before)
           expect(result).to include(queued: true)
           expect(AgentRun.where(project: project, issue: issue).pluck(:id)).to eq([ result[:agent_run_id] ])
-          expect(activity.execute(input)[:agent_run_id]).to eq(result[:agent_run_id])
+          expect(ProcessRunQueueJob).to have_been_enqueued.exactly(:once)
+          retry_result = activity.execute(input)
+          expect(retry_result).to include(agent_run_id: result[:agent_run_id], queued: false, duplicate: true)
           expect(admission_connection_state).to eq(before)
-          expect(ProcessRunQueueJob).to have_been_enqueued
+          expect(ProcessRunQueueJob).to have_been_enqueued.exactly(:twice)
         end
       end
 
