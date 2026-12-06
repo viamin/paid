@@ -29,6 +29,10 @@ RSpec.describe Containers::Backends::RemoteDocker, :no_db do
     allow(Docker::Connection).to receive(:new).and_return(connection)
   end
 
+  # @spec CONTAINER-RUNTIME-082
+  it_behaves_like "bounded Docker HTTP transport"
+
+
   it "reports a remote backend identifier" do
     expect(backend.identifier).to eq("worker-1")
     expect(backend).to be_remote
