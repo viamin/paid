@@ -168,7 +168,7 @@ module Reviews
       def value(record, key)
         return unless record.is_a?(Hash)
 
-        record[key] || record[key.to_sym]
+        record.key?(key) ? record[key] : record[key.to_sym]
       end
 
       def head_matches_review?
