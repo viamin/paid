@@ -97,6 +97,17 @@ fails, new histories preserve the original workflow failure, log the unavailable
 bookkeeping operation and continue normal cleanup/janitor handling; they do not
 invent a terminal database write, assessment or renewed retry allowance.
 
+The stale-run detector may reconcile missing failure bookkeeping before the
+execution-age timeout only after fresh Temporal evidence reports FAILED for
+the same stored workflow identity. The latest owned container, service and
+worktree cleanup phases must have completed and no resource identity may remain.
+Inspect at most five candidates per sweep with five-second, nonretrying status
+reads. Recheck identity, cleanup and running state under the row lock; preserve
+finished runs, withheld verification, human issue decisions and original scope
+evidence. Record failure, not an invented timeout, and resume normal queue
+processing without replaying work or renewing an allowance. Unknown or live
+workflows retain their existing recovery policy (TEMPORAL-ORCHESTRATION-032).
+
 Report-only acceptance audits do not provision a coding container, MCP server,
 service container, or worktree. New histories resolve cleanup ownership from
 the persisted run and execution-resource ledger behind the
