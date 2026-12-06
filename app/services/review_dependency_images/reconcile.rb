@@ -50,6 +50,7 @@ module ReviewDependencyImages
       response_failed_at = verify_attempt!(build, image_id)
       ensure_container_absent!(backend, build.container_id)
       image = backend.get_image(image_id)
+      verify_base!(backend, build, image)
       created_at = verified_artifact_time(build, image, image_id, response_failed_at)
       original = build.receipt.deep_dup
       recovery = { "original_status" => build.status, "original_receipt" => original,
@@ -81,7 +82,7 @@ module ReviewDependencyImages
         raise ArgumentError, "Original commit response failure time is outside the attempt"
       end
       phases = receipt["phases"]
-      unless phases.is_a?(Array) && phases.all? { |phase| phase.is_a?(Hash) && phase["exit_code"] == 0 && phase["output_complete"] == true } &&
+      unless phases.is_a?(Array) && phases.all? { |phase| complete_phase?(phase) } &&
           phases.map { |phase| phase["phase"] } == %w[native_tools network_isolation dependencies]
         raise ArgumentError, "Complete successful native phases required"
       end
@@ -93,6 +94,13 @@ module ReviewDependencyImages
       response_failed_at
     end
     private_class_method :verify_attempt!
+
+    def self.complete_phase?(phase)
+      phase.is_a?(Hash) && phase["exit_code"] == 0 && phase["output_complete"] == true &&
+        phase["output_sha256"].is_a?(String) && phase["output_sha256"].match?(Manifest::HEX) &&
+        phase["output_bytes"].is_a?(Integer) && phase["output_bytes"].between?(0, Build::MAX_OUTPUT_BYTES)
+    end
+    private_class_method :complete_phase?
 
     def self.recorded_commit_time(build, image_id)
       receipt = build.receipt
@@ -119,6 +127,19 @@ module ReviewDependencyImages
       # Independent daemon evidence; no deletion or execution during recovery.
     end
     private_class_method :ensure_container_absent!
+
+    def self.verify_base!(backend, build, image)
+      base = backend.get_image(build.base_image)
+      layers = image.info.dig("RootFS", "Layers")
+      base_layers = base.info.dig("RootFS", "Layers")
+      unless base.id == build.base_image && base.info["Architecture"] == build.manifest.fetch("architecture") &&
+          base_layers.is_a?(Array) && base_layers.any? && layers.is_a?(Array) &&
+          layers.size > base_layers.size && layers.first(base_layers.size) == base_layers &&
+          image.info.dig("Config", "Entrypoint") == base.info.dig("Config", "Entrypoint")
+        raise ArgumentError, "Artifact base layers or entrypoint differ"
+      end
+    end
+    private_class_method :verify_base!
 
     def self.verified_artifact_time(build, image, image_id, response_failed_at)
       info = image.info
