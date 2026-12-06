@@ -468,7 +468,7 @@
   *Tests:* `spec/temporal/activities/clone_repo_activity_spec.rb`.
   *Code:* `Activities::CloneRepoActivity`.
 
-- [ ] **TEMPORAL-ORCHESTRATION-031** — Default slot-pool storage SHALL share
+- [x] **TEMPORAL-ORCHESTRATION-031** — Default slot-pool storage SHALL share
   one identity across worker generations in the same workspace and container
   boot, and use a different directory after a host or container restart.
   Individual worker PIDs SHALL NOT partition that budget. Unknown boot identity
