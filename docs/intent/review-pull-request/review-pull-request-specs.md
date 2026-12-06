@@ -94,7 +94,7 @@
 
 ## Publication integrity (#5417)
 
-- [ ] **REVIEW-PR-010** — At the tracked GitHub review-publication boundary,
+- [x] **REVIEW-PR-010** — At the tracked GitHub review-publication boundary,
   Paid SHALL classify an explicit clean outcome, contentful inline findings,
   incomplete/malformed publication, and unavailable provider evidence without
   inferring clean from an absent body or successful HTTP status. It SHALL

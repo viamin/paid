@@ -86,6 +86,6 @@ RSpec.describe GithubClient do
       client.pull_request_review_comments("example/repo", 42, review_id: "71/other")
     }.to raise_error(described_class::IncompleteReviewsError)
 
-    expect(WebMock).not_to have_requested(:get, /api.github.com/)
+    expect(WebMock).not_to have_requested(:get, %r{\Ahttps://api\.github\.com/})
   end
 end
