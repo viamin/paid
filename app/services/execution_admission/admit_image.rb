@@ -11,21 +11,59 @@ module ExecutionAdmission
       execution_timeout_seconds: ReviewDependencyBuild::TIMEOUT_SECONDS
     }.freeze
 
-    def self.call
-      new.call
+    def self.call(reservation: nil)
+      new.call(reservation: reservation)
     end
 
-    def call
+    def self.requests(excluded_ids: [])
+      return [] unless ReviewDependencyBuild.active_count.zero?
+
+      candidates = TenantContext.with_system_access do
+        ExecutionReservation.where(kind: "review_dependency_image", state: %w[requested waiting], started_at: nil)
+          .where("request_expires_at > ?", Time.current).where.not(id: excluded_ids)
+          .includes(:account, :project, :user, :review_dependency_build)
+          .order(:priority, :requested_at, :id).limit(100).to_a
+      end
+      candidates.select do |entry|
+        entry.project.scheduler_paused_at.nil? && entry.account.scheduler_paused_at.nil? &&
+          FeatureFlags.enabled?(:central_execution_admission, project: entry.project) &&
+          FeatureFlags.enabled?(:prepared_review_dependency_builds, project: entry.project)
+      end
+    end
+
+    def call(reservation: nil)
       require_dispatch_lock!
       return unless ReviewDependencyBuild.active_count.zero?
 
-      reservation = next_request
+      reservation ||= self.class.requests.first
       return unless reservation
 
       TenantContext.with(reservation.account) { admit(reservation) }
+    rescue Pundit::NotAuthorizedError
+      TenantContext.with(reservation.account) { cancel_unstarted_request(reservation) }
     end
 
     private
+
+    def cancel_unstarted_request(reservation)
+      reservation.with_lock do
+        next unless ExecutionReservation::UNSTARTED_STATES.include?(reservation.state) && reservation.started_at.nil?
+
+        build = reservation.review_dependency_build
+        build.with_lock do
+          if build.container_id.present? || build.receipt["container_name"].present?
+            reservation.update!(defer_reason: "cleanup_unverified")
+            next :waiting
+          end
+          now = Time.current
+          reservation.update!(state: "cancelled", completed_at: now,
+            defer_reason: "request_authorization_revoked", cleanup_verified_at: now)
+          build.update!(status: "deferred", completed_at: now,
+            receipt: build.receipt.merge("cleanup_verified" => true, "failure" => "request_authorization_revoked"))
+          :cancelled
+        end
+      end
+    end
 
     def require_dispatch_lock!
       key = ProcessRunQueueJob::ADVISORY_LOCK_KEY
@@ -36,19 +74,6 @@ module ExecutionAdmission
         )
       SQL
       raise ArgumentError, "Shared queue admission lock is required" unless held
-    end
-
-    def next_request
-      candidates = TenantContext.with_system_access do
-        ExecutionReservation.where(kind: "review_dependency_image", state: %w[requested waiting], started_at: nil)
-          .where("request_expires_at > ?", Time.current)
-          .includes(:account, :project, :user, :review_dependency_build)
-          .order(:priority, :requested_at, :id).limit(100).to_a
-      end
-      candidates.find do |entry|
-        FeatureFlags.enabled?(:central_execution_admission, project: entry.project) &&
-          FeatureFlags.enabled?(:prepared_review_dependency_builds, project: entry.project)
-      end
     end
 
     def admit(reservation)
@@ -74,6 +99,7 @@ module ExecutionAdmission
             last_dispatched_at: now, defer_reason: nil)
           build.update!(status: "queued", receipt: build.receipt.merge("queued_at" => now.utc.iso8601(6),
             "attempt_consumed" => false, "execution_reservation_id" => reservation.public_id,
+            "execution_identity" => build.execution_identity,
             "admission" => decision.slice(:allowed, :reason, :mode, :selected_host).stringify_keys))
           Accounts::RecordActivity.call(account: reservation.account, actor: reservation.user, subject: build,
             action: "review_dependencies.prepared", metadata: { dependency_key: build.dependency_key })

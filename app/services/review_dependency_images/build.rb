@@ -58,39 +58,52 @@ module ReviewDependencyImages
       "require 'base64'; eval(Base64.strict_decode64('#{source}')); ReviewDependencyImages::Manifest.new(JSON.parse(Base64.strict_decode64('#{data}'))).verify_checkout!(Dir.pwd)"
     end
 
-    def self.call(build:, backend: Containers.backend)
-      new(build, backend).call
+    def self.call(build:, backend: Containers.backend, execution_permit: nil)
+      new(build, backend, execution_permit: execution_permit).call
     end
 
-    def initialize(build, backend)
+    def initialize(build, backend, execution_permit: nil)
       @build = build
       @backend = backend
+      @execution_permit = execution_permit
     end
 
     def call
+      if @execution_permit.nil? && @build.execution_reservations.exists?
+        raise ArgumentError, "Scheduler-owned images require an execution permit"
+      end
       claimed = false
       begin
-        @build.with_lock do
-          return @build unless @build.status == "queued"
+        if @execution_permit
+          claimed = @execution_permit.claim!(@build, @backend)
+          return @build unless claimed
+        else
+          @build.with_lock do
+            return @build unless @build.status == "queued"
 
-          @build.update!(status: "running", started_at: Time.current,
-            receipt: @build.receipt.merge("ownership_token" => @build.receipt["ownership_token"].presence || SecureRandom.hex(16), "network_intent" => "explicit_internet"))
-          claimed = true
+            @build.update!(status: "running", started_at: Time.current,
+              receipt: @build.receipt.merge("ownership_token" => @build.receipt["ownership_token"].presence || SecureRandom.hex(16), "network_intent" => "explicit_internet"))
+            claimed = true
+          end
         end
-        @deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + ReviewDependencyBuild::TIMEOUT_SECONDS
+        allowance = @execution_permit ? @execution_permit.remaining : ReviewDependencyBuild::TIMEOUT_SECONDS
+        @deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + allowance
         raise ArgumentError, "Build backend changed" unless @backend.is_a?(Containers::Backends::LocalDocker) && @backend.identifier == @build.container_host
         raise ArgumentError, "Recipe changed; this attempt cannot run" unless @build.manifest.fetch("recipe") == self.class.recipe_digest
         raise Pundit::NotAuthorizedError unless ProjectPolicy.new(@build.user, @build.project).update?
         raise ArgumentError, "Preparation disabled" unless FeatureFlags.enabled?(:prepared_review_dependency_builds, project: @build.project)
 
         Prepare.ensure_capacity!(project: @build.project, user: @build.user, backend: @backend, already_admitted: true)
+        @execution_permit&.verify!(@build, @backend)
         @network = NetworkPolicy.contract_for_policy(ExecutionRunners::NetworkingPolicy.explicit_internet)
         NetworkPolicy.ensure_network!(network: @network.network, backend: @backend, deadline: remaining)
         name = "paid-review-dependencies-#{@build.id}-#{@build.receipt.fetch('ownership_token')[0, 12]}"
         @build.update!(receipt: @build.receipt.merge("container_name" => name, "attempt_consumed" => true))
+        @execution_permit&.verify!(@build, @backend)
         @creation_requested = true
         @container = @backend.create_container(container_config.merge("name" => name), deadline: remaining)
         @build.update!(container_id: @container.id)
+        @execution_permit&.verify!(@build, @backend)
         @backend.start_container(@container, deadline: remaining)
         monitor_storage
         execute!(SETUP, user: "0", phase: "native_tools", env: [ "DEBIAN_FRONTEND=noninteractive" ])
@@ -122,6 +135,7 @@ module ReviewDependencyImages
           end
           status = @deferred ? "deferred" : (@error || !@cleanup_verified || !@image ? "failed" : "succeeded")
           @build.update!(status: status, completed_at: Time.current, receipt: receipt)
+          @execution_permit&.settle!(@build)
         end
       end
       @build
@@ -130,6 +144,7 @@ module ReviewDependencyImages
     private
 
     def commit_container
+      @execution_permit&.verify!(@build, @backend)
       @backend.commit_container(@container, deadline: remaining, changes: [ "USER agent", "WORKDIR /workspace", "CMD [\"/bin/bash\"]" ])
     rescue Docker::Error::TimeoutError
       @response_failed_at = Time.current

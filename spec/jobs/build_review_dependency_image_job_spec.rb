@@ -40,4 +40,39 @@ RSpec.describe BuildReviewDependencyImageJob do
     expect(ReviewDependencyImages::Build).not_to have_received(:call)
     expect(reservation.reload.state).to eq("requested")
   end
+
+  context "with an admitted image" do
+    before do
+      reservation.update!(state: "waiting")
+      reservation.update!(state: "admitted", admitted_at: Time.current, dispatch_job_id: job.job_id)
+      image_build.update!(status: "queued")
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-006
+    it "rejects a different delivery identity" do
+      described_class.new(image_build.id, reservation.id, reservation.generation).perform(*job.arguments)
+
+      expect(ReviewDependencyImages::Build).not_to have_received(:call)
+      expect(reservation.reload.state).to eq("admitted")
+      expect(reservation.started_at).to be_nil
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-006
+    it "rejects an obsolete generation" do
+      job.perform(image_build.id, reservation.id, reservation.generation + 1)
+
+      expect(ReviewDependencyImages::Build).not_to have_received(:call)
+      expect(reservation.reload.state).to eq("admitted")
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-006
+    it "rejects delivery after the original queue deadline" do
+      travel_to(reservation.request_expires_at + 1.second) do
+        job.perform(*job.arguments)
+      end
+
+      expect(ReviewDependencyImages::Build).not_to have_received(:call)
+      expect(reservation.reload.started_at).to be_nil
+    end
+  end
 end

@@ -24,6 +24,11 @@ class ReviewDependencyBuild < ApplicationRecord
     )
   }
 
+  def execution_identity
+    Digest::SHA256.hexdigest(JSON.generate([ account_id, project_id, user_id,
+      source_revision, dependency_key, base_image, container_host ]))
+  end
+
   # Capacity observes builds across tenants on the selected physical backend.
   def self.reserved_memory_for(host, observed_builds: {})
     builds = TenantContext.with_system_access { active.where(container_host: host).pluck(:id, :status, :container_id, :receipt) }
