@@ -2,6 +2,7 @@
 import json
 import datetime
 import os
+import re
 from pathlib import Path
 import subprocess
 import socket
@@ -68,13 +69,20 @@ class ExecutorCases(unittest.TestCase):
         process(150, 130, ['sh', '/tmp/overmind-fixture/jobs'])
         (self.editing / 'Procfile.dev').write_text('web: bin/dev-web\njobs: bin/jobs\n')
         self.executor.proc_root = proc
+        self.orphan_panes = [('web', '%1', 140, '0', str(self.editing)),
+                             ('jobs', '%2', 150, '0', str(self.editing))]
         def command(argv, **_kwargs):
             if argv[0] == 'overmind':
                 raise subprocess.CalledProcessError(1, argv, stderr='socket absent')
             if argv == ['tmux', '-L', label, 'display-message', '-p', '#{pid}']:
                 return '130'
             if argv[:4] == ['tmux', '-L', label, 'list-panes']:
-                return 'editing\tweb\t%1\t140\t0\t' + str(self.editing) + '\nediting\tjobs\t%2\t150\t0\t' + str(self.editing)
+                lines = []
+                for role, pane, pid, dead, cwd in self.orphan_panes:
+                    values = {'session_name': 'editing', 'window_name': role, 'pane_id': pane,
+                              'pane_pid': str(pid), 'pane_dead': dead, 'pane_current_path': cwd}
+                    lines.append(re.sub(r'#\{([^}]+)\}', lambda match: values[match[1]], argv[-1]))
+                return '\n'.join(lines).strip()
             raise AssertionError(argv)
         return proc, command, process
 
@@ -125,13 +133,23 @@ class ExecutorCases(unittest.TestCase):
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def test_unknown_primary_pane_is_not_ignored(self):
         _proc, command, _process = self.orphan_primary_fixture()
-        def extra_pane(argv, **kwargs):
-            result = command(argv, **kwargs)
-            return result + '\nediting\tforeign\t%3\t160\t1\t' if 'list-panes' in argv else result
-        with patch.object(self.manager, 'command', side_effect=extra_pane), \
+        self.orphan_panes.append(('foreign', '%3', 160, '1', ''))
+        with patch.object(self.manager, 'command', side_effect=command), \
                 patch.object(self.manager, 'primary_socket_absent', return_value=True):
             with self.assertRaisesRegex(HandoffError, 'pane ownership'):
                 self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_dead_retired_worker_panes_preserve_empty_paths_after_command_trimming(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        with (self.editing / 'Procfile.dev').open('a') as stream:
+            stream.write('worker_poll: bin/dev-temporal-worker --mode=poll\n')
+        self.orphan_panes.append(('worker_poll', '%3', 160, '1', ''))
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            rows = self.executor.primary_rows(self.editing)
+        self.assertEqual(rows['worker_poll']['status'], 'dead')
+        self.assertIsNone(rows['worker_poll']['start_ticks'])
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def test_another_tmux_socket_owner_cannot_supply_primary_rows(self):
