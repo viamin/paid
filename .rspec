@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern {spec/services/issues/partial_closeout_projection_input_watermark_spec.rb,spec/services/issues/stalled_closeout_projection_spec.rb,spec/services/issues/stalled_closeout_projection_invalidation_spec.rb,spec/services/issues/stalled_closeout_projection_concurrency_spec.rb,spec/jobs/partial_closeout_projection_reconciliation_sweep_job_spec.rb,spec/jobs/recompute_partial_closeout_projection_job_spec.rb,spec/security/partial_closeout_projection_spec.rb}
+--seed 5882
+--format json
+--out tmp/test_prof/rspec-watermark-5882.json
