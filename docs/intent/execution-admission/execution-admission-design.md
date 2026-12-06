@@ -219,6 +219,9 @@ States are requested (queued without a claim), waiting (scheduler-selected
 headroom claim), admitted, running, cleanup-pending, released, expired and
 cancelled. Both unstarted queue states retain their finite request deadline. Pending expiry or cancellation is safe only when no provision
 intent exists. Admission and cancellation serialize with dispatch; one wins.
+When shared selection changes within a host and capacity class, the displaced
+unstarted waiting image returns to requested without renewing its expiry.
+Admitted or running work and unresolved creation intents retain ownership.
 Expired running leases move to reconciliation and retain the owned-resource
 budget until absence or stopped/cleaned state is verified. They do not become
 free memory just because their heartbeat or application status is old.

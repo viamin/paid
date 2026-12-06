@@ -2,7 +2,8 @@
 --format progress
 --color
 --profile 5
---pattern spec/jobs/process_run_queue_job_image_spec.rb,spec/config/application_job_queue_priority_spec.rb
+
+--pattern spec/config/application_job_queue_priority_spec.rb,spec/services/containers/service_provisioner_spec.rb,spec/integration/execution_runners_service_provisioning_integration_spec.rb,spec/services/containers/mcp_provisioner_spec.rb,spec/services/containers/mcp_provisioner_tool_install_arm_spec.rb,spec/services/agent_runs/verification_spec.rb,spec/jobs/reconcile_image_executions_job_spec.rb,spec/services/execution_admission/cancel_image_spec.rb,spec/services/review_dependency_images/prepare_spec.rb,spec/models/execution_reservation_spec.rb,spec/services/capacity/run_admission_spec.rb,spec/services/review_dependency_images/reconcile_spec.rb,spec/services/review_dependency_images/reconcile_artifact_spec.rb,spec/jobs/process_run_queue_job_image_spec.rb,spec/jobs/build_review_dependency_image_job_spec.rb,spec/services/review_dependency_images/build_spec.rb,spec/mcp/tools/manage_review_dependency_image_spec.rb,spec/services/containers/backends/local_docker_image_admission_spec.rb,spec/services/containers/backends/local_docker_spec.rb,spec/services/containers/backends/local_docker_transport_spec.rb
 --seed 6152
 --format json
---out tmp/test_prof/central-admission-enabled-handoff-red.json
+--out tmp/test_prof/central-admission-waiting-handoff-green.json

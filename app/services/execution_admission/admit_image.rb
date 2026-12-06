@@ -107,6 +107,7 @@ module ExecutionAdmission
             raise UnavailableRequest, "Image backend is unavailable: #{error.class.name}"
           end
           validate_request!(reservation, build, backend)
+          release_displaced_claim(reservation)
           reservation.update!(state: "waiting") if reservation.state == "requested"
           begin
             decision = ReviewDependencyImages::Prepare.ensure_capacity!(project: reservation.project,
@@ -130,6 +131,33 @@ module ExecutionAdmission
       end
       ActiveRecord.after_all_transactions_commit { delivery.enqueue } if delivery
       result
+    end
+
+    def release_displaced_claim(selected)
+      displaced = TenantContext.with_system_access do
+        ExecutionReservation.promised.where(container_host: selected.container_host,
+          capacity_class: selected.capacity_class).where.not(id: selected.id)
+          .includes(:account, :review_dependency_build).to_a
+      end
+      displaced.each do |reservation|
+        TenantContext.with(reservation.account) do
+          reservation.with_lock do
+            next unless reservation.state == "waiting"
+
+            build = reservation.review_dependency_build
+            unless reservation.kind == "review_dependency_image" && reservation.started_at.nil? && build
+              raise ReviewDependencyImages::Prepare::DeferredError, "Build deferred: prior waiting owner requires reconciliation"
+            end
+            build.with_lock do
+              unless build.current_execution_reservation&.id == reservation.id && build.status == "pending_admission" &&
+                  build.receipt["attempt_consumed"] == false && build.container_id.nil? && build.receipt["container_name"].blank?
+                raise ReviewDependencyImages::Prepare::DeferredError, "Build deferred: prior image claim cleanup is unverified"
+              end
+              reservation.update!(state: "requested", defer_reason: "shared_selection_changed")
+            end
+          end
+        end
+      end
     end
 
     def validate_request!(reservation, build, backend)
