@@ -75,7 +75,7 @@ cycles.
 
 | RDR | Title | Status | Priority |
 | --- | --- | --- | --- |
-| [RDR-085](RDR-085-consolidated-lid-planning-approval.md) | Consolidated LID Planning Approval | Proposed | P2 |
+| [RDR-085](RDR-085-consolidated-lid-planning-approval.md) | Consolidated LID Planning Approval | Accepted | P2 |
 
 ### Foundation (Core Technology Stack)
 

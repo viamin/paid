@@ -3,8 +3,10 @@
 ## Metadata
 
 - Date: 2026-12-06
-- Status: Proposed
-- Owner decision: Pending review of this exact revision.
+- Status: Accepted
+- Owner decision: viamin explicitly approved RDR-085 in the Codex session on
+  2026-12-06 ("the rdr is approved"), identifying PR #6159 revision
+  `8c03001a250b5bbc758880b31ee7263f2502196a`.
 - Prior RDR impact: RDR-051, RDR-066, RDR-067, RDR-077, RDR-078 and RDR-080.
 - Implementation and closeout: [#6158](https://github.com/viamin/paid/issues/6158).
 
@@ -122,8 +124,8 @@ devcontainer results; no production environment currently exists.
 
 ## Finalization record
 
-Not Final. Owner acceptance of this exact revision, decisive assumption
-validation, repository-policy precedence, revision binding and pairwise prior-RDR
+Accepted by the owner at the revision recorded above; not Final. Decisive
+assumption validation, repository-policy precedence, revision binding and pairwise prior-RDR
 reconciliation remain outstanding. The LLD and EARS below are proposed intent.
 Finalization must record contradictions and resolutions, assumption evidence,
 decisive proof, cross-component effects and review proportionality under the
