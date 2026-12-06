@@ -476,11 +476,16 @@ class AgentRun < ApplicationRecord
   scope :waiting, -> { queued.where(temporal_workflow_id: nil) }
   scope :claimed, -> { queued.where.not(temporal_workflow_id: nil) }
   scope :admitted_not_started, -> { running.where.not(temporal_workflow_id: nil).where(started_at: nil) }
-  # Synthetic operational runs (live-preview provisioning, technical-prerequisite
-  # validation) reuse the agent-run lifecycle to drive infrastructure but never
-  # execute an agent, so the run queue must never claim them.
+  # Only agent workflows use Temporal claims. Native work has a separate
+  # scheduler handoff, while previews remain outside queued dispatch.
   # @spec PARTIAL-CLOSEOUT-032
   scope :unclaimed, -> { waiting.excluding_synthetic }
+  # @spec PARTIAL-CLOSEOUT-067
+  scope :scheduler_unclaimed, -> {
+    waiting.where(synthetic: false).where.not(goal: [ TECHNICAL_PREREQUISITE_VALIDATION_GOAL, CLOSEOUT_VERIFICATION_GOAL ])
+      .or(waiting.where(synthetic: true, goal: TECHNICAL_PREREQUISITE_VALIDATION_GOAL))
+      .or(waiting.where(synthetic: true, goal: CLOSEOUT_VERIFICATION_GOAL, closeout_target_revision: [ nil, "" ]))
+  }
   scope :running, -> { where(status: "running") }
   scope :completed, -> { where(status: "completed") }
   scope :no_output, -> { where(status: "no_output") }
@@ -1643,7 +1648,7 @@ class AgentRun < ApplicationRecord
   # Filters to unclaimed queued runs (temporal_workflow_id IS NULL) so
   # claimed-but-not-yet-running runs are excluded from peek results.
   scope :unclaimed_with_priority, -> {
-    unclaimed
+    scheduler_unclaimed
       .with(
         project_active_counts: project_active_counts_cte,
         user_active_counts: user_active_counts_cte
@@ -1973,6 +1978,12 @@ class AgentRun < ApplicationRecord
   # @spec PARTIAL-CLOSEOUT-032
   def technical_prerequisite_validation_goal?
     goal == TECHNICAL_PREREQUISITE_VALIDATION_GOAL
+  end
+
+  # @spec PARTIAL-CLOSEOUT-067
+  def native_queue_run?
+    synthetic? && (technical_prerequisite_validation_goal? ||
+      (goal == CLOSEOUT_VERIFICATION_GOAL && closeout_target_revision.blank?))
   end
 
   # @spec AUTO-PICK-QUEUE-016

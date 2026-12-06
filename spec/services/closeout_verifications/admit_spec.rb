@@ -98,7 +98,7 @@ RSpec.describe CloseoutVerifications::Admit do
     outcome = nil
 
     expect { outcome = described_class.call(source_pr:, merge_commit_sha: merge_sha) }
-      .to have_enqueued_job(CloseoutVerificationJob).with(run.id)
+      .to have_enqueued_job(ProcessRunQueueJob)
     expect(outcome).to have_attributes(runs: [], reason: "already_admitted")
     expect(run.reload.status).to eq("queued")
     expect(run.closeout_mapping_id).to eq(mapping.id)
@@ -129,17 +129,17 @@ RSpec.describe CloseoutVerifications::Admit do
   # @spec STAGED-CLOSEOUT-ADOPTION-010
   it "re-admits a verification whose job enqueue failed" do
     approve_mapping
-    allow(CloseoutVerificationJob).to receive(:perform_later)
+    allow(ProcessRunQueueJob).to receive(:perform_later)
       .and_raise(ActiveRecord::StatementInvalid.new("transient enqueue failure"))
 
     expect { described_class.call(source_pr:, merge_commit_sha: merge_sha) }
       .to raise_error(ActiveRecord::StatementInvalid)
     expect(AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL)).to be_empty
 
-    allow(CloseoutVerificationJob).to receive(:perform_later).and_call_original
+    allow(ProcessRunQueueJob).to receive(:perform_later).and_call_original
 
     expect { described_class.call(source_pr:, merge_commit_sha: merge_sha) }
-      .to have_enqueued_job(CloseoutVerificationJob).exactly(:once)
+      .to have_enqueued_job(ProcessRunQueueJob).exactly(:once)
     expect(AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL)).to contain_exactly(
       an_object_having_attributes(status: "queued", base_commit_sha: merge_sha)
     )
