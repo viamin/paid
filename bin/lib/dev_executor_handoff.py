@@ -53,6 +53,10 @@ result = ActiveRecord::Base.transaction do
   {service_identity: service, deployment_revision: TrustedMeasurements::DeploymentSignal.current,
    active_runs: active, executing_jobs: executing, unknown_jobs: unknown}
 end
+if ENV.fetch("PAID_EXECUTOR_REPLAY_REQUIRED", "false") == "true"
+  require Rails.root.join("lib/paid/dev_executor_workflow_replay")
+  result[:workflow_replay] = Paid::DevExecutorWorkflowReplay.new.call
+end
 puts "executor_preflight:" + JSON.generate(result)
 '''
 
@@ -391,15 +395,18 @@ class ExecutorHandoff:
         self.preflight(state, False)
 
     def preflight(self, state, idle):
-        self.verify_workflow_compatibility(state)
+        replay_required = self.verify_workflow_compatibility(state)
         environment = self.environment(state)
         environment.update(BUNDLE_FROZEN='true', GOOD_JOB_EXECUTION_MODE='external',
-                           GOOD_JOB_ENABLE_CRON='false', GOOD_JOB_BOOTSTRAP_ON_START='false')
+                           GOOD_JOB_ENABLE_CRON='false', GOOD_JOB_BOOTSTRAP_ON_START='false',
+                           PAID_EXECUTOR_REPLAY_REQUIRED='true' if replay_required else 'false')
         self.manager.command(['bundle', 'check'], cwd=Path(state['target']), environment=environment, timeout=60)
         output = self.manager.command(['bin/rails', 'runner', PREFLIGHT], cwd=Path(state['target']),
                                       environment=environment, timeout=60)
         value = json.loads(next(line.removeprefix('executor_preflight:') for line in output.splitlines()
                                 if line.startswith('executor_preflight:')))
+        if replay_required and not isinstance(value.get('workflow_replay'), list):
+            raise HandoffError('workflow replay qualification is unavailable')
         write_json(self.manager.directory / 'executor-preflight.json', value)
         clean_identity = 'development:' + state['revision'] + ':' + hashlib.sha256(b'').hexdigest()
         if (value['service_identity'] != state['old']['agent']['service_identity'] or value['unknown_jobs'] or
@@ -413,8 +420,10 @@ class ExecutorHandoff:
         original = state['old']['agent']['revision']
         changed = self.git(state['target'], 'diff', '--name-only', original, state['revision'], '--',
                            'app/temporal/workflows', 'config/temporal_patch_guards.yml')
-        if changed:
+        supported = {'app/temporal/workflows/agent_execution_workflow.rb', 'config/temporal_patch_guards.yml'}
+        if set(changed.splitlines()) - supported:
             raise HandoffError('workflow replay source changed; qualify that transition separately before stopping')
+        return bool(changed)
 
     def prepare(self, target, revision, readiness, verification):
         if self.path.exists() or self.path.is_symlink():
