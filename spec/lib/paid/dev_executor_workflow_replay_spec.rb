@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "open3"
+require "yaml"
 require "temporalio/client"
 require "temporalio/worker"
 require "temporalio/worker/workflow_replayer"
@@ -159,5 +161,40 @@ RSpec.describe Paid::DevExecutorWorkflowReplay, :no_db do
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
   it "uses the real SDK replayer for the saved legacy failure and cleanup history" do
     expect(described_class.new(client:).call.first).to include(events: history.events.length)
+  end
+
+  def run_preflight_with_registry(previous)
+    allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new("development"))
+    allow(ENV).to receive(:fetch).and_call_original
+    allow(ENV).to receive(:fetch).with("PAID_EXECUTOR_REPLAY_REQUIRED", "false").and_return("true")
+    allow(ENV).to receive(:fetch).with("PAID_EXECUTOR_PREVIOUS_PATCH_GUARDS").and_return(previous)
+    allow(Paid).to receive(:temporal_client).and_return(client)
+    allow(client).to receive(:list_workflow_page)
+      .and_return(Temporalio::Client::ListWorkflowPage.new(executions: [], next_page_token: ""))
+    code, status = Open3.capture2(
+      { "PYTHONPATH" => Rails.root.join("bin/lib").to_s, "PYTHONDONTWRITEBYTECODE" => "1" },
+      "python3", "-c", "from dev_executor_handoff import PREFLIGHT; print(PREFLIGHT)"
+    )
+    raise "Preflight source unavailable" unless status.success?
+
+    eval(code, binding, "executor_preflight") # rubocop:disable Security/Eval
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "rejects another workflow's registry change at the production preflight boundary" do
+    previous = YAML.safe_load(Rails.root.join("config/temporal_patch_guards.yml").read, aliases: false)
+    previous.fetch("workflows").fetch("Workflows::GitHubPollWorkflow").values.first["introduced_on"] = "1900-01-01"
+
+    expect { run_preflight_with_registry(previous.to_yaml) }
+      .to raise_error(described_class::Unavailable, /registry/)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "rejects unrelated top-level registry changes at the production preflight boundary" do
+    previous = YAML.safe_load(Rails.root.join("config/temporal_patch_guards.yml").read, aliases: false)
+    previous["unrecognized_metadata"] = "old value"
+
+    expect { run_preflight_with_registry(previous.to_yaml) }
+      .to raise_error(described_class::Unavailable, /registry/)
   end
 end
