@@ -265,7 +265,7 @@
     "@herb-tools/node-wasm" "0.11.2"
     ansi_up "^6.0.6"
 
-"@herb-tools/linter@^0.11.2":
+"@herb-tools/linter@0.11.2":
   version "0.11.2"
   resolved "https://registry.yarnpkg.com/@herb-tools/linter/-/linter-0.11.2.tgz#8bf002acf569ab141fc64ccd62480b7e93b90097"
   integrity sha512-7doeONcRI01kl0anyAcv+kxd+H3zx2ApgpXWwoQt4N0W2iSxSqNZg+itHyom+f0SDq3LS902Z4lNn1QNmECE8Q==
