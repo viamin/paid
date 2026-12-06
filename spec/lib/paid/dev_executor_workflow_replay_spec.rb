@@ -164,20 +164,30 @@ RSpec.describe Paid::DevExecutorWorkflowReplay, :no_db do
   end
 
   def run_preflight_with_registry(previous)
-    allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new("development"))
-    allow(ENV).to receive(:fetch).and_call_original
-    allow(ENV).to receive(:fetch).with("PAID_EXECUTOR_REPLAY_REQUIRED", "false").and_return("true")
-    allow(ENV).to receive(:fetch).with("PAID_EXECUTOR_PREVIOUS_PATCH_GUARDS").and_return(previous)
-    allow(Paid).to receive(:temporal_client).and_return(client)
-    allow(client).to receive(:list_workflow_page)
-      .and_return(Temporalio::Client::ListWorkflowPage.new(executions: [], next_page_token: ""))
     code, status = Open3.capture2(
       { "PYTHONPATH" => Rails.root.join("bin/lib").to_s, "PYTHONDONTWRITEBYTECODE" => "1" },
       "python3", "-c", "from dev_executor_handoff import PREFLIGHT; print(PREFLIGHT)"
     )
     raise "Preflight source unavailable" unless status.success?
 
-    eval(code, binding, "executor_preflight") # rubocop:disable Security/Eval
+    script = <<~RUBY
+      require #{Rails.root.join("config/environment").to_s.inspect}
+      require "temporalio/client"
+      ActiveRecord::Base.connection_pool.with_connection { |connection| connection.execute("SELECT 1") }
+      Rails.define_singleton_method(:env) { ActiveSupport::EnvironmentInquirer.new("development") }
+      client = Object.new
+      client.define_singleton_method(:list_workflow_page) do |*args, **options|
+        Temporalio::Client::ListWorkflowPage.new(executions: [], next_page_token: "")
+      end
+      Paid.define_singleton_method(:temporal_client) { client }
+      #{code}
+    RUBY
+    Open3.capture2e(
+      { "RAILS_ENV" => "test", "GOOD_JOB_EXECUTION_MODE" => "external", "GOOD_JOB_ENABLE_CRON" => "false",
+        "GOOD_JOB_BOOTSTRAP_ON_START" => "false", "PAID_EXECUTOR_REPLAY_REQUIRED" => "true",
+        "PAID_EXECUTOR_PREVIOUS_PATCH_GUARDS" => previous },
+      "bundle", "exec", "ruby", "-e", script
+    )
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
@@ -185,8 +195,9 @@ RSpec.describe Paid::DevExecutorWorkflowReplay, :no_db do
     previous = YAML.safe_load(Rails.root.join("config/temporal_patch_guards.yml").read, aliases: false)
     previous.fetch("workflows").fetch("Workflows::GitHubPollWorkflow").values.first["introduced_on"] = "1900-01-01"
 
-    expect { run_preflight_with_registry(previous.to_yaml) }
-      .to raise_error(described_class::Unavailable, /registry/)
+    output, status = run_preflight_with_registry(previous.to_yaml)
+    expect(status.exitstatus).to eq(1), output
+    expect(output).to include("Paid::DevExecutorWorkflowReplay::Unavailable", "registry")
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
@@ -194,7 +205,8 @@ RSpec.describe Paid::DevExecutorWorkflowReplay, :no_db do
     previous = YAML.safe_load(Rails.root.join("config/temporal_patch_guards.yml").read, aliases: false)
     previous["unrecognized_metadata"] = "old value"
 
-    expect { run_preflight_with_registry(previous.to_yaml) }
-      .to raise_error(described_class::Unavailable, /registry/)
+    output, status = run_preflight_with_registry(previous.to_yaml)
+    expect(status.exitstatus).to eq(1), output
+    expect(output).to include("Paid::DevExecutorWorkflowReplay::Unavailable", "registry")
   end
 end
