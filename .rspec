@@ -2,3 +2,9 @@
 --format progress
 --color
 --profile 5
+
+--require ./.ephemeral-tests/docker_phase_environment.rb
+--pattern spec/services/containers/backends/local_docker_spec.rb,spec/services/containers/backends/remote_docker_spec.rb,spec/services/containers/backends/local_docker_transport_spec.rb
+--seed 5921
+--format json
+--out tmp/test_prof/docker-phase-5921.json
