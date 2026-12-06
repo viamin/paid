@@ -178,6 +178,10 @@ single execution allowance. Derive any missing deadline from the original
 admission time; never restart the window or discard consumed attempt history.
 Expanded retry admission requires protocol-2 consumer advertisements proving
 loaded bounded-attempt accounting, in addition to timeout and replacement support.
+Recheck that cohort immediately before persisting and enqueueing every successor.
+If compatibility is lost during assessment, refuse further automatic delivery and
+record the missing capability and restoration action without renewing the original
+job identity, deadline, consumed attempts or follow-up allowance.
 Execution rechecks
 current authority before external work and immutable publication, and fences the
 admitted provider range. Each execution retains its 45-second ceiling; retries
