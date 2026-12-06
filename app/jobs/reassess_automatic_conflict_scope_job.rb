@@ -71,6 +71,10 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
       request = run.external_metadata.fetch(ConflictRepairs::AutomaticScopeRecovery::METADATA_KEY)
       return unless request["job_id"] == job_id
       return stop_request(run, request, "transient_retry_exhausted", reason) if execution_window_elapsed?(request) || attempts_exhausted?(request)
+      unless ConflictRepairs::ScopeRecoveryConsumers.ready?
+        return stop_request(run, request, "consumer_capability_unavailable", "compatible_scope_consumers_unavailable",
+          status: "refused", next_action: "restore_compatible_scope_recovery_consumers")
+      end
 
       successor = self.class.new(run.id)
       updated = request.merge("job_id" => successor.job_id, "status" => "queued", "reason" => reason,
@@ -91,9 +95,9 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
     end
   end
 
-  def stop_request(run, request, category, reason)
-    request = request.merge("status" => "exhausted", "reason" => reason, "failure_category" => category,
-      "next_action" => "inspect_transient_scope_recovery", "updated_at" => Time.current.iso8601)
+  def stop_request(run, request, category, reason, status: "exhausted", next_action: "inspect_transient_scope_recovery")
+    request = request.merge("status" => status, "reason" => reason, "failure_category" => category,
+      "next_action" => next_action, "updated_at" => Time.current.iso8601)
     run.update!(external_metadata: run.external_metadata.merge(ConflictRepairs::AutomaticScopeRecovery::METADATA_KEY => request))
     nil
   end
