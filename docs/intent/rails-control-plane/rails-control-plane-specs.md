@@ -530,3 +530,16 @@ failures when no tmux socket responds.
   *Code:* `Development::PgHeroOverview::Collect`,
   `Development::PgHeroOverview::PlanRepairs`.
   *Design:* `rails-control-plane-design.md`, Repair assessment and ownership.
+
+- [x] **RAILS-CONTROL-PLANE-044** — Queued agent dispatch SHALL retain the
+  default queue with native priority ahead of ordinary priority-0 jobs.
+  Deferred human-feedback collection SHALL use the existing low-priority pool,
+  including delayed sweep children. This SHALL NOT increase the thread budget
+  or bypass dispatcher admission, singleton, locking or bounded-loop controls.
+  Persisted-job corrections SHALL be limited to unperformed, unlocked work and
+  preserve identity, arguments, attempts and schedule; changing class defaults
+  alone SHALL NOT be claimed as adoption of already queued work.
+  *Tests:* `spec/config/application_job_queue_priority_spec.rb`,
+  `spec/jobs/delayed_human_feedback_collection_job_spec.rb`,
+  `spec/jobs/process_run_queue_job_priority_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `HumanFeedbackCollectionJob`.

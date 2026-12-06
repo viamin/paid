@@ -56,7 +56,7 @@ RSpec.describe "Worker pool load behavior" do
     {
       ProcessRunQueueJob => "default",
       DiagnoseErrorJob => "default",
-      HumanFeedbackCollectionJob => "default",
+      HumanFeedbackCollectionJob => "low_priority",
       GithubTokenValidationJob => "default",
       AutoPickEligibilitySweepJob => "maintenance",
       AutoPickQueueBackfillJob => "maintenance",

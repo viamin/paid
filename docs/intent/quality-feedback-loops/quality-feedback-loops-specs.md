@@ -1,5 +1,14 @@
 # EARS Specs: Quality Feedback Loops
 
+- [x] **QUALITY-LOOPS-011** — After a review-goal agent returns, Paid SHALL
+  retain change detection and normal review completion without running coding
+  pre-commit requirements or automatically committing workspace changes.
+  Reviewer-directed validation and review publication SHALL retain their
+  existing behavior. Coding goals SHALL retain effective pre-commit checks,
+  failure policies and automatic commits.
+  *Code:* `app/temporal/activities/run_agent_activity.rb`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+
 - [x] **QUALITY-LOOPS-010** — Managed check recipes SHALL default to running
   before commits. Authorized account, project and user settings SHALL preserve
   an explicit `run_before_commit` choice, including specialized forms and
@@ -120,3 +129,12 @@
   `app/services/dashboard/stats.rb`.
   *Test:* `spec/services/quality_metrics/collect_spec.rb`,
   `spec/services/dashboard/stats_spec.rb`.
+
+- [x] **QUALITY-LOOPS-012** — Quality collection SHALL aggregate statistics for
+  the versions exposed to a run in one query, preserving distinct run counts,
+  automated scored-metric and scoreable-run filters, tenant boundaries and
+  four-decimal averages. It SHALL reset empty exposed groups to zero/null and
+  leave unexposed versions unchanged.
+  *Code:* `QualityMetrics::Collect`.
+  *Test:* `spec/services/quality_metrics/collect_style_guide_version_stats_spec.rb`,
+  `spec/services/quality_metrics/collect_spec.rb`.

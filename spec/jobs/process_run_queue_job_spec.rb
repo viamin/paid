@@ -89,6 +89,91 @@ RSpec.describe ProcessRunQueueJob do
     end
   end
 
+  # @spec PARTIAL-CLOSEOUT-067
+  describe "native validation in the main queue" do
+    let(:project) { create(:project) }
+    let(:issue) { create(:issue, project:) }
+    let(:native_run) do
+      create(:agent_run, project:, issue:, initiating_user: project.effective_owner,
+        agent_type: "internal_agent", goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL,
+        synthetic: true, trigger_type: "manual", base_commit_sha: "a" * 40,
+        external_metadata: { TechnicalPrerequisites::RECIPE_KEY => {
+          "source_kind" => "project_revision", "source_run_id" => nil,
+          "command" => "true", "commit_sha" => "a" * 40
+        } })
+    end
+
+    before do
+      project.effective_owner.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 1)
+      stub_const("ProcessRunQueueJob::MAX_STARTS_PER_PERFORM", 1)
+      allow(Containers::BackendScheduler).to receive(:call).and_return(
+        Containers::BackendScheduler::Result.new(candidate_hosts: [ "local" ],
+          fallback_policy: "disabled", selection_source: "default", requested_host: "local",
+          compatibility_failures: {}, health_failures: {}))
+      allow(Capacity::RunAdmission).to receive(:preview).and_return(
+        allowed: true, mode: "manual", estimated_memory_per_run_bytes: 1.gigabyte)
+      allow(Capacity::InfrastructureSpendGuard).to receive(:call).and_return(allowed: true)
+    end
+
+    it "ranks a manual native request ahead of automatic coding through the shared queue" do
+      ordinary = create(:agent_run, project:, trigger_type: "automatic", created_at: 1.hour.ago)
+      native_run
+
+      expect(AgentRun.peek_next_queued_run&.id).to eq(native_run.id)
+      expect(AgentRun.unclaimed_with_priority.pluck(:id)).to include(ordinary.id, native_run.id)
+    end
+
+    it "includes merged native checks but excludes preview and live-observation operations" do
+      merged = create(:agent_run, project:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+        synthetic: true, agent_type: "internal_agent", base_commit_sha: "b" * 40)
+      live = create(:agent_run, project:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+        synthetic: true, agent_type: "internal_agent", closeout_target_revision: "c" * 40)
+      preview = create(:agent_run, project:, synthetic: true)
+      invalid_role = create(:agent_run, project:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: false)
+
+      candidates = AgentRun.unclaimed_with_priority.pluck(:id)
+      expect(candidates).to include(merged.id)
+      expect(candidates).not_to include(live.id, preview.id, invalid_role.id)
+    end
+
+    it "reserves the admitted host and hands native work off without a runner or agent workflow" do
+      native_run
+      expect(AgentRuns::BindRunner).not_to receive(:call)
+      expect(temporal_client).not_to receive(:start_workflow)
+
+      expect { job.perform }
+        .to have_enqueued_job(TechnicalPrerequisiteValidationJob).with(native_run.id, kind_of(String))
+
+      expect(native_run.reload).to have_attributes(status: "running", started_at: nil,
+        temporal_workflow_id: nil, container_host: nil)
+      expect(native_run.external_metadata["planned_container_host"]).to eq("local")
+      expect(AgentRun.active_count_for_project(project)).to eq(1)
+    end
+
+    it "keeps the same native request queued when shared capacity denies it" do
+      native_run
+      inputs = native_run.external_metadata.deep_dup
+      allow(Capacity::RunAdmission).to receive(:preview).and_return(allowed: false, reason: "project_hard_ceiling")
+
+      expect { job.perform }.not_to have_enqueued_job(TechnicalPrerequisiteValidationJob)
+
+      expect(native_run.reload).to have_attributes(status: "queued", started_at: nil)
+      expect(native_run.external_metadata.fetch(TechnicalPrerequisites::RECIPE_KEY)).to eq(inputs.fetch(TechnicalPrerequisites::RECIPE_KEY))
+      expect(native_run.external_metadata.dig("technical_prerequisite_capacity", "reason")).to eq("project_hard_ceiling")
+    end
+
+    it "releases a failed handoff without failing or replacing the native request" do
+      native_run
+      allow(TechnicalPrerequisiteValidationJob).to receive(:perform_later).and_raise(ActiveJob::EnqueueError, "fixture handoff failure")
+
+      expect { job.perform }.not_to change(AgentRun, :count)
+
+      expect(native_run.reload).to have_attributes(status: "queued", started_at: nil, provisioning_started_at: nil)
+      expect(native_run.external_metadata.dig("technical_prerequisite_capacity", "reason")).to eq("native_job_handoff_failed")
+      expect(native_run.external_metadata).not_to have_key(TechnicalPrerequisites::ExecutionAdmission::DISPATCH_KEY)
+    end
+  end
+
   def temporal_priority_for(run)
     job.send(:temporal_priority_for, run)
   end
@@ -2928,7 +3013,7 @@ RSpec.describe ProcessRunQueueJob do
         expect(queued_run.reload.status).to eq("queued")
       end
 
-      it "denies admission when Docker memory is exhausted even with run-count headroom" do
+      it "records a denial when Docker memory is exhausted even with run-count headroom" do # @spec QUEUE-TIER-012
         # RDR-043: a healthy local user with max_concurrent_runs = 5 must not
         # dispatch when available_memory_bytes is 0, even though the count
         # limit still has room. The policy's docker_memory_exhausted reason
@@ -2943,6 +3028,11 @@ RSpec.describe ProcessRunQueueJob do
         described_class.new.perform
 
         expect(queued_run.reload.status).to eq("queued")
+        event = ExecutionAuditEvent.for_agent_run(queued_run).by_event_name("execution.rejected").last
+        expect(event.metadata).to include("reason" => "insufficient_docker_capacity")
+        expect(queued_run.queue_admission_explanation[:admission]).to include(
+          state: "denied", reason: "insufficient_docker_capacity"
+        )
       end
 
       it "logs the capacity block reason when admission is denied" do

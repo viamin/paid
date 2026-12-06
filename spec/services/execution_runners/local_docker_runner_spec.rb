@@ -1437,6 +1437,14 @@ RSpec.describe ExecutionRunners::LocalDockerRunner do
       runner.cleanup(handle: handle, force: true)
     end
 
+    # @spec RUNNER-FALLBACK-014
+    it "reports unconfirmed container cleanup to its caller" do
+      allow(Containers::Provision).to receive(:reconnect).and_return(provision_service)
+      allow(provision_service).to receive(:cleanup).with(force: true).and_return(false)
+
+      expect(runner.cleanup(handle: handle, force: true)).to be(false)
+    end
+
     it "tears down the container before draining the gateway state" do
       seed_snapshot!(destinations: [ { "host" => "evil.example.com", "port" => 443, "source" => "project_allowlist" } ])
       adapter = stub_gateway_collect_denials!(
