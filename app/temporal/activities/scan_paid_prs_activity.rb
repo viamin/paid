@@ -696,7 +696,7 @@ module Activities
       when "ready"
         if maybe_restart_draft(project, issue, pr_data)
           scan_draft_pr(project, client, issue, pr_data: pr_data)
-        else
+        elsif !pr_data.draft
           scan_ready_pr(project, client, issue, pr_data: pr_data)
         end
       when "escalated"
