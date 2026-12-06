@@ -543,3 +543,15 @@ procedures to their owning design and operational documents; see
 - `db/schema.rb` — canonical database schema with table and column comments
 - `docs/rdrs/` — architectural decision records
 - `CLAUDE.md` (canonical; `AGENTS.md` is a symlink) — operating workflow for agents
+
+## Proposed central execution admission
+
+[RDR-084](rdrs/RDR-084-central-execution-admission.md) proposes one admission
+boundary for Paid-owned executions, including agents, image builds,
+interactive work, acceptance environments and maintenance. Its
+[LLD](intent/execution-admission/execution-admission-design.md) separates
+control-plane safety, protected interactive capacity and background work;
+[EARS](intent/execution-admission/execution-admission-specs.md) and the
+[producer inventory](intent/execution-admission/producer-inventory.md) retain
+explicit unimplemented coverage. The proposal does not change existing runtime
+or feature authority before its owner decision and LID handoff are Final.
