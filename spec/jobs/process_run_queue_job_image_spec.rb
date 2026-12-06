@@ -140,6 +140,20 @@ RSpec.describe ProcessRunQueueJob do
       expect(BuildReviewDependencyImageJob).to have_been_enqueued.once
     end
 
+    # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-009
+    it "charges an admitted image to the same-pass project provisioning window" do
+      limits = Capacity::InfrastructureLimits.current.merge(project_provisionings_per_window_limit: 1)
+      allow(Capacity::InfrastructureLimits).to receive(:current).and_return(limits)
+      agent = native_candidate(created_at: reservation.requested_at + 1.second)
+
+      described_class.new.perform
+
+      expect(reservation.reload.state).to eq("admitted")
+      expect(agent.reload.status).to eq("queued")
+      expect(BuildReviewDependencyImageJob).to have_been_enqueued.once
+      expect(TechnicalPrerequisiteValidationJob).not_to have_been_enqueued
+    end
+
     context "when only the smaller agent currently fits" do
       let(:available_bytes) { 2.gigabytes }
 
