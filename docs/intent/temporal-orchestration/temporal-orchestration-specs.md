@@ -494,7 +494,8 @@
 - [ ] **TEMPORAL-ORCHESTRATION-032** — When failure bookkeeping did not settle
   a running run, the stale-run detector MAY record failure before the normal
   execution-age cutoff only after a fresh FAILED observation for its exact
-  stored workflow identity, completed latest owned cleanup phases and no
+  stored workflow identity (including a recorded execution run ID), completed
+  latest owned cleanup phases and no
   remaining resource identities. It SHALL inspect at most five candidates per
   sweep using nonretrying status reads bounded to five seconds each, then
   recheck running state, identity and cleanup under lock. It SHALL preserve

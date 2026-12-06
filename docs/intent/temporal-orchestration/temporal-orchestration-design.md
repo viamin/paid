@@ -99,7 +99,8 @@ invent a terminal database write, assessment or renewed retry allowance.
 
 The stale-run detector may reconcile missing failure bookkeeping before the
 execution-age timeout only after fresh Temporal evidence reports FAILED for
-the same stored workflow identity. The latest owned container, service and
+the same stored workflow identity, including its execution run ID when recorded.
+The latest owned container, service and
 worktree cleanup phases must have completed and no resource identity may remain.
 Inspect at most five candidates per sweep with five-second, nonretrying status
 reads. Recheck identity, cleanup and running state under the row lock; preserve
