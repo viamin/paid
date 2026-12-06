@@ -169,6 +169,15 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
   end
 
+  it "keeps a bounded execution ledger separate from its one follow-up reservation" do # @spec AUTO-MERGE-015
+    schedule
+
+    request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+    expect(request).to include("attempts_consumed" => 0, "max_execution_attempts" => 3)
+    expect(request.fetch("deadline_at")).to be_present
+    expect(issue.reload.pr_followup_count).to eq(1)
+  end
+
   it "does not revive an older unavailable producer after a completed same-head repair" do
     run
     create(:agent_run, :automatic, :completed, project:, issue:, goal: "create_pr", focus: "merge_conflict",
@@ -500,12 +509,49 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
     end
 
-    it "records a timeout without admitting another job" do
+    it "records a timeout as a retryable unavailable attempt" do
       allow(ConflictRepairs::AssessScope).to receive(:call).and_raise(ApplicationJob::PerformTimeoutError)
       execute
-      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include("status" => "unavailable", "reason" => "perform_timeout")
-      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include("status" => "queued", "reason" => "perform_timeout",
+        "attempts_consumed" => 1)
       expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
+    end
+
+    it "retries a timeout once from the reserved execution budget" do # @spec AUTO-MERGE-015
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_raise(AgentHarness::TimeoutError)
+
+      expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+
+      request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+      expect(request).to include("status" => "queued", "attempts_consumed" => 1,
+        "failure_category" => "transient_harness_timeout")
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
+
+    it "does not retry deterministic truncated comparison evidence" do # @spec AUTO-MERGE-015
+      allow(client).to receive(:compare_summary).and_return({ files: Array.new(ConflictRepairs::AssessScope::MAX_COMPARE_FILES) { {} } })
+
+      expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "unavailable", "failure_category" => "deterministic_incomplete")
+    end
+
+    it "exhausts transient retries without minting another follow-up reservation" do # @spec AUTO-MERGE-015
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_raise(AgentHarness::TimeoutError)
+
+      3.times do
+        execute
+        request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+        break unless request["status"] == "queued"
+
+        allow(ReassessAutomaticConflictScopeJob).to receive(:new).and_call_original
+      end
+
+      request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+      expect(request).to include("status" => "exhausted", "attempts_consumed" => 3,
+        "failure_category" => "transient_retry_exhausted")
+      expect(issue.reload.pr_followup_count).to eq(1)
     end
 
     it "propagates cancellation without publishing or renewing admission" do
