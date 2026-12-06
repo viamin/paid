@@ -1202,7 +1202,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/requests/user_settings_spec.rb`.
   *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`, `UserSettingsController`.
 
-- [x] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
+- [ ] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
   image digest after a commit-response timeout, reconciliation MAY recognize the
   artifact from that same consumed attempt only after verifying complete zero-exit
   native phases, independent container absence, immutable image ownership,
@@ -1211,6 +1211,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   It SHALL retain the original failed status, terminal receipt and completion time
   in the recovery record, record the actor, and never execute or renew the attempt.
   Missing, mismatched, incomplete or late evidence SHALL leave the failure intact.
+  Phase evidence SHALL include a SHA-256 digest and an integer output size within
+  its original output budget. Artifact layers SHALL extend the admitted base
+  layer chain, and its entrypoint SHALL match that base.
   Publication, registration and review selection SHALL retain their separate gates.
   *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
 
