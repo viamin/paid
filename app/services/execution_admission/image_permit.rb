@@ -71,6 +71,15 @@ module ExecutionAdmission
             build.container_id.nil? && build.receipt["container_name"].blank?
 
           validate!(build, backend, starting: true)
+          begin
+            ReviewDependencyImages::Prepare.ensure_capacity!(project: build.project, user: build.user,
+              backend: backend, already_admitted: true, execution_reservation: @reservation)
+          rescue ReviewDependencyImages::Prepare::DeferredError
+            @reservation.update!(state: "requested", admitted_at: nil, dispatch_job_id: nil,
+              last_dispatched_at: nil, defer_reason: "prestart_capacity_unavailable")
+            build.update!(status: "pending_admission")
+            return false
+          end
           now = Time.current
           @reservation.update!(state: "running", started_at: now,
             execution_deadline_at: now + @reservation.execution_timeout_seconds)

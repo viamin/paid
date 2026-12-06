@@ -104,8 +104,10 @@ module ReviewDependencyImages
           raise ArgumentError, "Preparation disabled"
         end
 
-        Prepare.ensure_capacity!(project: @build.project, user: @build.user, backend: @backend,
-          already_admitted: true, execution_reservation: @execution_permit&.reservation)
+        unless @execution_permit
+          Prepare.ensure_capacity!(project: @build.project, user: @build.user, backend: @backend,
+            already_admitted: true)
+        end
         @execution_permit&.verify!(@build, @backend)
         @network = NetworkPolicy.contract_for_policy(ExecutionRunners::NetworkingPolicy.explicit_internet)
         NetworkPolicy.ensure_network!(network: @network.network, backend: @backend, deadline: remaining)
