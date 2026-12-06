@@ -270,13 +270,14 @@ RSpec.describe TechnicalPrerequisites::StartValidation do
         requirement = create(:pre_commit_requirement, project:, account: project.account,
           check_type: "performance_measurement", command: "bin/measure", measurement_recipe: requirement.measurement_recipe)
       end
-      fresh = described_class.call(source_run:, requirement:, actor: project.created_by, criterion: "Inbox allocations")
+      fresh = nil
+      expect { fresh = described_class.call(source_run:, requirement:, actor: project.created_by, criterion: "Inbox allocations") }
+        .to have_enqueued_job(ProcessRunQueueJob).exactly(:once)
 
       expect(fresh).to be_success
       expect(fresh.agent_run.id).not_to eq(original.agent_run.id)
       expect(fresh.agent_run.external_metadata.fetch(TechnicalPrerequisites::RECIPE_KEY))
         .to include("requirement_id" => requirement.id, "command" => requirement.command)
-      expect(ProcessRunQueueJob).to have_been_enqueued
     end
   end
 

@@ -17,7 +17,15 @@ class CloseoutVerificationJob < ApplicationJob
     CloseoutVerifications::Execute.record_exception!(agent_run:, error:)
     raise
   rescue StandardError => error
-    CloseoutVerifications::Execute.record_exception!(agent_run:, error:) if agent_run&.status == "running"
+    if agent_run&.status == "running"
+      if agent_run.started_at.present?
+        CloseoutVerifications::Execute.record_exception!(agent_run:, error:)
+      else
+        agent_run.with_lock do
+          TechnicalPrerequisites::ExecutionAdmission.defer(agent_run:, dispatch_id:, reason: "native_execution_claim_failed")
+        end
+      end
+    end
     raise
   end
 end

@@ -84,8 +84,7 @@ RSpec.describe TechnicalPrerequisiteValidationJob do
       described_class.perform_now(project_validation.id)
       expect(project_validation.reload.status).to eq("queued")
 
-      operator.remove_role(:owner, project.account)
-      operator.add_role(:viewer, project.account)
+      operator.account_memberships.find_by!(account: project.account).update!(role: :viewer)
       perform_validation(project_validation)
 
       expect(project_validation.reload.status).to eq("failed")
