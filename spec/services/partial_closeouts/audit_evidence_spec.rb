@@ -116,6 +116,20 @@ RSpec.describe PartialCloseouts::AuditEvidence do
   end
 
   # @spec PARTIAL-CLOSEOUT-057
+  it "hands every current distinct criterion beyond the history limit to the audit" do
+    criterion_keys = (1..9).map { |number| "Criterion #{number}" }
+    persist_assessment!(criterion_keys:)
+    mappings = criterion_keys.map { |key| approve_mapping(criterion_key: key) }
+    mappings.each { |mapping| create_verification_run(mapping:) }
+
+    builder = described_class.new(issue:, agent_run:)
+    packet = JSON.parse(builder.call)
+
+    expect(packet.fetch("closeout_verifications").map { |record| record.fetch("criterion_key") }).to eq(criterion_keys)
+    expect(builder.coverage).to include("complete" => true)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-057
   it "keeps a failed closeout_verification result visible without representing it as satisfied" do
     persist_assessment!
     mapping = approve_mapping
@@ -173,17 +187,17 @@ RSpec.describe PartialCloseouts::AuditEvidence do
       verification_result: { "closeout_verification" => { "outcome" => "passed" } })
   end
   # @spec PARTIAL-CLOSEOUT-057
-  it "marks the audit input incomplete when verification records are omitted" do
-    stub_const("CloseoutVerifications::Evidence::MAX_RECORDS", 1)
+  it "marks the audit input incomplete when current verification criteria exceed the page bound" do
+    stub_const("CloseoutVerifications::Evidence::MAX_CURRENT_RECORDS", 1)
     persist_assessment!(criterion_keys: [ "Merged evidence", "Second check" ])
     mappings = [ "Merged evidence", "Second check" ].map { |key| approve_mapping(criterion_key: key) }
     mappings.each { |mapping| create_verification_run(mapping:) }
     builder = described_class.new(issue:, agent_run:)
     packet = JSON.parse(builder.call)
 
-    expect(packet.fetch("closeout_verifications").size).to be <= 1
+    expect(packet.fetch("closeout_verifications").size).to eq(1)
     expect(builder.coverage).to include("complete" => false)
-    expect(builder.coverage.fetch("reasons")).to include("closeout_verification_records_omitted")
+    expect(builder.coverage.fetch("reasons")).to include("closeout_verification_current_criteria_omitted")
   end
 
   # @spec PARTIAL-CLOSEOUT-057

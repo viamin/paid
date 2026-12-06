@@ -132,13 +132,16 @@ RSpec.describe CloseoutVerifications::Evidence do
     expect(described_class.records_for(source_issue)).to be_empty
   end
 
-  it "does not leak a record scoped to a different issue" do
+  it "does not leak a record scoped to a different tenant" do
     persist_assessment!
     mapping = approve_mapping
     create_verification_run(mapping:, outcome: "passed")
-    other_issue = create(:issue, project:)
+    other_project = create(:project)
+    other_issue = create(:issue, project: other_project)
+    create(:agent_run, project: other_project, issue: other_issue, agent_type: "internal_agent",
+      goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true, status: "completed", completed_at: Time.current)
 
-    expect(described_class.records_for(other_issue)).to be_empty
+    expect(described_class.records_for(source_issue).map { |record| record["source_issue_id"] }).to eq([ source_issue.id ])
   end
 
   it "keys distinct records by criterion when multiple mappings cover the same issue" do
@@ -205,7 +208,8 @@ RSpec.describe CloseoutVerifications::Evidence do
     expect(record).to include("current" => false, "stale_reasons" => [ "intent_changed" ])
   end
 
-  it "bounds the number of records returned per issue" do
+  # @spec PARTIAL-CLOSEOUT-057
+  it "retains every current distinct criterion beyond the historical packet limit" do
     criterion_keys = (1..9).map { |n| "Criterion #{n}" }
     persist_assessment!(criterion_keys:)
     # Every mapping is reviewed against the still-fresh assessment before any
@@ -215,7 +219,11 @@ RSpec.describe CloseoutVerifications::Evidence do
     mappings = criterion_keys.map { |key| approve_mapping(criterion_key: key) }
     mappings.each { |mapping| create_verification_run(mapping:, outcome: "passed") }
 
-    expect(described_class.records_for(source_issue).size).to eq(described_class::MAX_RECORDS)
+    records = described_class.records_for(source_issue)
+
+    expect(records.map { |record| record["criterion_key"] }).to eq(criterion_keys)
+    expect(records).to all(include("current" => true))
+    expect(described_class.audit_ready_records?(records)).to be(true)
   end
 
   it "produces a stable revision across replayed reads within the reviewed freshness window" do
@@ -319,10 +327,42 @@ RSpec.describe CloseoutVerifications::Evidence do
       outcome: "failed", error: "new terminal result")
 
     records = described_class.records_for(source_issue)
-    expect(records.map { |record| record["criterion_key"] }).to eq(criterion_keys.drop(2) + [ criterion_keys.first ])
+    expect(records.map { |record| record["criterion_key"] }).to eq(criterion_keys.drop(1) + [ criterion_keys.first ])
     expect(described_class.current_for_run?(replay)).to be(true)
     expect(records.last).to include("verification_run_id" => replay.id, "outcome" => "failed", "error" => "new terminal result", "current" => true)
     expect(described_class.revision_for(source_issue, records:)).not_to eq(before_revision)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-057
+  it "keeps bounded stale retry history without omitting current criteria" do
+    persist_assessment!(criterion_keys: [ "Merged evidence", "Second check" ])
+    first_mapping = approve_mapping(criterion_key: "Merged evidence")
+    second_mapping = approve_mapping(criterion_key: "Second check")
+    create_verification_run(mapping: first_mapping, outcome: "failed")
+    source_pr.update!(merged_commit_sha: "b" * 40)
+    create_verification_run(mapping: first_mapping, outcome: "passed", merged_sha: source_pr.merged_commit_sha)
+    create_verification_run(mapping: second_mapping, outcome: "passed", merged_sha: source_pr.merged_commit_sha)
+
+    records = described_class.records_for(source_issue)
+
+    expect(records.select { |record| record["current"] }.map { |record| record["criterion_key"] })
+      .to contain_exactly("Merged evidence", "Second check")
+    expect(records).to include(include("outcome" => "failed", "current" => false))
+    expect(described_class.audit_ready_records?(records)).to be(true)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-057
+  it "marks an overfull current-criterion page incomplete without treating omitted proof as success" do
+    stub_const("#{described_class}::MAX_CURRENT_RECORDS", 1)
+    persist_assessment!(criterion_keys: [ "Merged evidence", "Second check" ])
+    mappings = [ "Merged evidence", "Second check" ].map { |key| approve_mapping(criterion_key: key) }
+    mappings.each { |mapping| create_verification_run(mapping:) }
+
+    records = described_class.records_for(source_issue)
+
+    expect(records.size).to eq(1)
+    expect(records.first).to include("omitted_current_record_count" => 1, "omitted_current_criteria" => [ "Merged evidence" ])
+    expect(described_class.audit_ready_records?(records)).to be(false)
   end
 
   %w[failed unavailable cancelled passed].each do |prior_outcome|
