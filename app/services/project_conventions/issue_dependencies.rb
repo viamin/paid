@@ -40,7 +40,7 @@ module ProjectConventions
 
     def new_dependency_lines(project:, github_numbers:, dependency_references:, body:, resolved:)
       qualified = dependency_references.map do |reference|
-        [ reference[0], reference[1], reference.fetch(2, false) ]
+        [ reference[0], reference[1].downcase, reference.fetch(2, false) ]
       end
       references = github_numbers.map { |number| [ number, nil, false ] } + qualified
       references.uniq.filter_map do |github_number, repo, requires_deployment|
@@ -49,8 +49,14 @@ module ProjectConventions
         else
           depends_on_line(project:, github_number:, repo:, resolved:)
         end
-        "- #{line}" unless body.match?(/\b#{Regexp.escape(line)}\b/)
+        "- #{line}" unless dependency_line_present?(body:, line:, repo:)
       end
+    end
+
+    def dependency_line_present?(body:, line:, repo:)
+      pattern = Regexp.escape(line)
+      pattern.sub!(Regexp.escape(repo), "(?i:#{Regexp.escape(repo)})") if repo
+      body.match?(/\b#{pattern}\b/)
     end
 
     def insert_under_heading(body:, heading:, lines:)
@@ -61,6 +67,6 @@ module ProjectConventions
       [ body[0...heading_start].rstrip, heading, updated_section, trailing.to_s.lstrip ]
         .reject(&:blank?).join("\n\n")
     end
-    private_class_method :new_dependency_lines, :insert_under_heading
+    private_class_method :new_dependency_lines, :dependency_line_present?, :insert_under_heading
   end
 end

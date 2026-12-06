@@ -55,6 +55,32 @@ RSpec.describe ProjectConventions::IssueDependencies do
     expect(described_class.heading(project: first_project, resolved:)).to eq("## Blockers")
   end
 
+  # @spec DEPENDENCY-DECLARATIONS-013
+  it "does not append a qualified declaration with equivalent repository casing" do
+    body = "## Blockers\n\n- Requires viamin/crystalball#34"
+
+    result = described_class.append_dependency_lines(
+      project: first_project,
+      dependency_references: [ [ 34, "ViAmin/CrystalBall" ] ],
+      body:,
+      resolved:
+    )
+
+    expect(result).to eq(body)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013
+  it "normalizes qualified repository casing when appending a declaration" do
+    result = described_class.append_dependency_lines(
+      project: first_project,
+      dependency_references: [ [ 34, "ViAmin/CrystalBall" ] ],
+      body: "",
+      resolved:
+    )
+
+    expect(result).to eq("## Blockers\n\n- Requires viamin/crystalball#34")
+  end
+
   it "falls back to defaults when convention lookup hits an Active Record error" do
     error = ActiveRecord::StatementInvalid.new("db unavailable")
 

@@ -667,7 +667,7 @@ RSpec.describe PartialCloseouts::Reconcile do
 
   # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
   it "does not rewrite an equivalent qualified deployment declaration" do
-    crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")
+    crystalball = create(:project, account: project.account, owner: "ViAmin", repo: "CrystalBall")
     tracked = create(:issue, project: crystalball, github_number: 3, github_state: "open")
     create(:issue_dependency, issue: parent, depends_on_issue: tracked, requires_deployment: true)
     live_body = "Human edit\n\n## Dependencies\n\n- Blocked by deployment of viamin/crystalball#3"
