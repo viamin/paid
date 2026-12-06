@@ -40,7 +40,8 @@ provider quota as exhausted. If the last candidate is busy, the existing run
 waits 30 seconds through the established recoverable unavailable-run path.
 Execution timeouts keep their existing precedence. A later substantive runner
 failure keeps its normal failure outcome. No workflow commands or retry limits
-change; recovery still rechecks normal admission.
+change; recovery still rechecks normal admission. Cancellation or a guardrail
+pause observed after contention stops fallback before another runner executes.
 
 `Activities::RunAgentActivity` filters candidate runners by tier support,
 resolves the concrete model for each attempt via `Runners::ResolveTierModel`,
@@ -108,6 +109,12 @@ environment while handling the first
 timeout; that path records the original preflight timeout and diagnostics and
 does not issue a second smoke against an invalidated container. Normal fallback
 recovery may provision fresh infrastructure only for a later eligible runner.
+An explicit `restart_provisioning_cycle: true` replaces the prior owned container
+or persisted runner handle even if its liveness probe still reports running.
+Replacement proceeds only after cleanup confirms the prior environment is gone;
+an unconfirmed cleanup retains its durable reference for later recovery. The
+prior lifetime is accounted before the new cycle starts. Ordinary Temporal
+provision retries continue reusing a healthy environment.
 That eligibility mirrors the loop's deleted/disabled/availability and
 tier-model-resolution gates, while retaining the direct-outbound exception for
 tier-resolution failures, so recovery never creates an environment that no
@@ -211,3 +218,50 @@ metadata where available.
 - `app/services/runners/tier_capability.rb`
 - `app/models/model_selection.rb`
 - `app/services/runners/resolve_tier_model.rb`
+
+Preflight evidence is persisted before fallback or cleanup. A closed allowlist
+retains structured harness categories, status/retry facts and normalized codes;
+provider messages and payloads remain outside diagnostics. Smoke timeouts retain
+the environment identity, retry count, and whether harness preflight passed.
+
+The harness diagnostic allowlist includes public MiniMax normalized categories,
+codes and the `provider_request` and `request_validation` stages. Dependency
+adoption retains the existing isolated text corrections while incorporating
+merged Claude usage-limit classification and MiniMax diagnostics; unrelated CLI
+pins remain unchanged. A healthy preflight result alone does not prove a provider
+request occurred: current GLM preflight may return a no-op result.
+
+## Smoke retry after watchdog timeout
+
+A watchdog timeout carries `container_stop_requested: true` once the watchdog
+has selected a stop reason. Smoke retry rejects that environment immediately;
+Docker can still report it running while its stop request is pending. Preserve
+the first timeout and diagnostics, then recover fresh infrastructure through
+the normal eligible-runner policy before executing a fallback.
+Physical container inspection remains unchanged, and retry/deadline budgets
+are not renewed.
+
+## Timeout exit stop intent
+
+Every execution timeout publishes its final watchdog stop intent after watchdog
+teardown, including post-exec deadline and Docker API reclassification exits.
+Smoke retries and provider fallback consume that final state before reusing
+a container; unchanged live-container retry and execution budgets still apply.
+
+## Preflight heartbeats
+
+The complete runner preflight runs inside the existing periodic-heartbeat
+boundary, including harness provider checks, CLI smoke retries and state repair.
+The activity thread keeps the server lease alive while the worker thread
+preserves Rails execution and tenant context. Cancellation propagates through
+the same boundary. Preflight does not run main-output infinite-loop detection.
+Smoke deadlines, retry counts, overall execution budgets and workflow commands
+remain unchanged.
+
+## Normalized preflight rate limits
+
+Public harness preflight diagnostics may report a normalized `rate_limited`
+code under a transient category. Paid maps that code to its existing cooldown
+handling, preserving retry-after evidence. Subscription usage is recorded only
+when the public result identifies it or uses the legacy subscription-limit
+category; generic rate limits do not become subscription-limit claims.

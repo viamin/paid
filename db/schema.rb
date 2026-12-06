@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -328,6 +328,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
     t.string "created_issue_url", limit: 500
     t.jsonb "cross_repo_issues", default: []
     t.text "custom_prompt"
+    t.datetime "dependency_bottleneck_priority_requested_at", comment: "Current synced dependency evidence that this fresh coding run unblocks active delivery; cleared when the evidence is stale."
     t.string "diagnosis_issue_url", limit: 500
     t.string "diagnosis_status", limit: 50
     t.integer "duration_seconds"
@@ -435,6 +436,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
     t.index ["project_id", "goal"], name: "index_agent_runs_on_project_and_maintenance_goal", where: "((goal)::text = 'maintenance'::text)"
     t.index ["project_id", "issue_id", "closeout_criterion_key", "closeout_recipe_version", "closeout_environment", "closeout_target_revision", "closeout_verification_generation"], name: "index_agent_runs_live_closeout_verification_attempt_identity", unique: true, where: "(((goal)::text = 'closeout_verification'::text) AND (closeout_target_revision IS NOT NULL))"
     t.index ["project_id", "issue_id", "goal"], name: "idx_agent_runs_unique_active_issue", unique: true, where: "((issue_id IS NOT NULL) AND ((status)::text = ANY (ARRAY[('queued'::character varying)::text, ('pending'::character varying)::text, ('running'::character varying)::text, ('paused'::character varying)::text, ('waiting_recovery'::character varying)::text])) AND ((goal)::text <> 'closeout_verification'::text))"
+    t.index ["project_id", "issue_id", "id"], name: "idx_agent_runs_dependency_bottleneck_candidates", where: "(((status)::text = 'queued'::text) AND (temporal_workflow_id IS NULL) AND (synthetic = false) AND ((trigger_type)::text = 'automatic'::text) AND ((goal)::text = 'create_pr'::text) AND (auto_pick = true) AND (source_pull_request_number IS NULL) AND (continuation_request_id IS NULL) AND (issue_id IS NOT NULL))"
     t.index ["project_id", "issue_id", "source_pull_request_number", "base_commit_sha", "closeout_mapping_id", "closeout_verification_generation"], name: "index_agent_runs_closeout_verification_attempt_identity", unique: true, where: "((goal)::text = 'closeout_verification'::text)"
     t.index ["project_id", "source_pull_request_number", "goal"], name: "idx_agent_runs_unique_active_pr", unique: true, where: "((source_pull_request_number IS NOT NULL) AND ((status)::text = ANY (ARRAY[('queued'::character varying)::text, ('pending'::character varying)::text, ('running'::character varying)::text, ('paused'::character varying)::text, ('waiting_recovery'::character varying)::text])) AND ((goal)::text <> 'closeout_verification'::text))"
     t.index ["project_id", "source_pull_request_number", "status"], name: "idx_agent_runs_review_feedback_lookup"
@@ -3065,6 +3067,27 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
     t.index ["session_token"], name: "index_login_sessions_on_session_token", unique: true
   end
 
+  create_table "main_ci_states", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.datetime "created_at", null: false
+    t.integer "dispatch_count", default: 0, null: false
+    t.datetime "dispatched_at"
+    t.string "episode_key", limit: 36
+    t.jsonb "evidence", default: {}, null: false, comment: "Redacted main-CI failure and complete verified-baseline provenance."
+    t.datetime "failed_at"
+    t.string "failed_sha", limit: 40
+    t.string "observed_sha", limit: 40
+    t.bigint "project_id", null: false
+    t.bigint "repair_run_id"
+    t.string "status", default: "unverified", null: false
+    t.datetime "updated_at", null: false
+    t.datetime "verified_at"
+    t.string "verified_sha", limit: 40
+    t.index ["account_id"], name: "index_main_ci_states_on_account_id"
+    t.index ["project_id"], name: "index_main_ci_states_on_project_id", unique: true
+    t.index ["repair_run_id"], name: "index_main_ci_states_on_repair_run_id"
+  end
+
   create_table "maintenance_finding_occurrences", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.string "agent_assessment", limit: 32
@@ -3579,6 +3602,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
     t.integer "native_timeout_seconds", default: 300, null: false, comment: "Reviewed isolated native validation deadline; ordinary pre-commit and LLM deadlines are independent."
     t.integer "position", default: 0, null: false
     t.bigint "project_id"
+    t.boolean "run_before_commit", default: true, null: false, comment: "False leaves the recipe available for authorized acceptance without ordinary commit execution."
     t.datetime "updated_at", null: false
     t.bigint "user_id"
     t.index ["account_id", "name"], name: "idx_pre_commit_requirements_account_name_unique", unique: true, where: "((project_id IS NULL) AND (user_id IS NULL))"
@@ -4189,7 +4213,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
     t.index ["account_id"], name: "index_review_dependency_builds_on_account_id"
     t.index ["agent_image_id"], name: "index_review_dependency_builds_on_agent_image_id"
     t.index ["project_id", "dependency_key"], name: "idx_review_dependency_build_identity", unique: true
-    t.index ["project_id"], name: "index_review_dependency_builds_on_project_id"
     t.index ["user_id"], name: "index_review_dependency_builds_on_user_id"
   end
 
@@ -5538,6 +5561,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
   add_foreign_key "login_sessions", "integration_credentials"
   add_foreign_key "login_sessions", "runner_credentials"
   add_foreign_key "login_sessions", "users", column: "created_by_id"
+  add_foreign_key "main_ci_states", "accounts"
+  add_foreign_key "main_ci_states", "agent_runs", column: "repair_run_id"
+  add_foreign_key "main_ci_states", "projects"
   add_foreign_key "maintenance_finding_occurrences", "accounts", on_delete: :cascade
   add_foreign_key "maintenance_finding_occurrences", "maintenance_findings", on_delete: :cascade
   add_foreign_key "maintenance_finding_occurrences", "maintenance_reports", on_delete: :cascade
@@ -7712,6 +7738,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
   SQL
 
   execute <<~SQL
+    ALTER TABLE "public"."main_ci_states" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."main_ci_states" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
     ALTER TABLE "public"."maintenance_finding_occurrences" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."maintenance_finding_occurrences" FORCE ROW LEVEL SECURITY;
   SQL
@@ -9808,6 +9839,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_052959) do
       FOR ALL
       USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
       WITH CHECK ((paid_tenant_bypass() OR (account_id = paid_current_account_id())));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."main_ci_states"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR ((account_id = paid_current_account_id()) AND (EXISTS ( SELECT 1
+   FROM projects
+  WHERE ((projects.id = main_ci_states.project_id) AND (projects.account_id = main_ci_states.account_id)))) AND ((repair_run_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM agent_runs
+  WHERE ((agent_runs.id = main_ci_states.repair_run_id) AND (agent_runs.project_id = main_ci_states.project_id))))))))
+      WITH CHECK ((paid_tenant_bypass() OR ((account_id = paid_current_account_id()) AND (EXISTS ( SELECT 1
+   FROM projects
+  WHERE ((projects.id = main_ci_states.project_id) AND (projects.account_id = main_ci_states.account_id)))) AND ((repair_run_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM agent_runs
+  WHERE ((agent_runs.id = main_ci_states.repair_run_id) AND (agent_runs.project_id = main_ci_states.project_id))))))));
   SQL
 
   execute <<~SQL

@@ -1,7 +1,17 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require_relative "../lib/paid/temporal_worker_config"
+
+begin
+  worker_mode = Paid::TemporalWorkerConfig.bind_launch_mode!(ARGV)
+rescue ArgumentError => error
+  warn error.message
+  exit 1
+end
+
 require_relative "../config/boot"
+require_relative "../app/services/trusted_measurements"
 require_relative "../app/services/trusted_measurements/deployment_signal"
 require_relative "../lib/paid/worker_readiness"
 require_relative "../lib/paid/worker_readiness/startup_identity"
@@ -54,12 +64,6 @@ workflows = Workflows.constants.map { |c| Workflows.const_get(c) }
 # GitHubPollWorkflow runs on the poll queue; everything else on the agent queue.
 poll_workflows = workflows.select { |w| w == Workflows::GitHubPollWorkflow }
 agent_workflows = workflows.reject { |w| w == Workflows::GitHubPollWorkflow }
-begin
-  worker_mode = Paid::TemporalWorkerConfig.bind_launch_mode!(ARGV)
-rescue ArgumentError => error
-  warn error.message
-  exit 1
-end
 
 puts "Starting Temporal worker..."
 puts "Worker mode: #{worker_mode}"
@@ -175,9 +179,31 @@ unless worker_mode == "poll"
     "workflow_task_polls" => agent_workflow_task_polls, "activity_task_polls" => agent_activity_task_polls
   }
 end
+slot_pool_directory = Paid::WorkerAdmission.slot_pool_directory(workspace: startup_root)
+FileUtils.mkdir_p(slot_pool_directory, mode: 0o700)
+slot_pool_directory = File.realpath(slot_pool_directory)
+# Bind to resolved Rails configuration, including Dotenv and URL normalization.
+# Only a digest of non-secret endpoint fields is published.
+service_identity = Digest::SHA256.hexdigest(JSON.generate({
+  databases: %w[primary cable].map do |name|
+    ActiveRecord::Base.configurations.configs_for(env_name: Rails.env, name:).configuration_hash.slice(:adapter, :host, :port, :database, :username)
+  end,
+  temporal: [ Paid.temporal_address, Paid.temporal_namespace, Paid.poll_task_queue, Paid.agent_task_queue ]
+}))
 admission_identity = Paid::WorkerAdmission.boot_identity(
-  workspace: startup_root, revision: startup_boot_revision, profiles: admission_profiles
+  workspace: startup_root, revision: startup_boot_revision, profiles: admission_profiles,
+  slot_pool_directory:, deployment_revision: startup_identity.revision, service_identity:, readiness_file:,
+  slot_pool_identity: Paid::WorkerAdmission.slot_pool_identity(directory: slot_pool_directory, profiles: admission_profiles)
 )
+
+# A replacement cannot poll before the handoff verifies both generations.
+if ENV["PAID_WORKER_STANDBY"] == "1"
+  File.open(Paid::WorkerAdmission.request_path(readiness_file), File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |file|
+    file.write(JSON.generate(kind: "standby", boot_id: admission_identity.fetch("boot_id")))
+    file.flush
+    file.fsync
+  end
+end
 
 workers = case worker_mode
 when "poll"
@@ -193,7 +219,8 @@ when "poll"
         workflow_slots: poll_workflow_slots,
         activity_slots: poll_activity_slots,
         local_activity_slots: poll_local_activity_slots,
-        workflow_task_polls: poll_workflow_task_polls, activity_task_polls: poll_activity_task_polls, readiness_file:
+        workflow_task_polls: poll_workflow_task_polls, activity_task_polls: poll_activity_task_polls, readiness_file:,
+        pool_directory: slot_pool_directory, role: "poll"
       ),
       **Paid::WorkerAdmission::WORKFLOW_POLLER_OPTIONS,
       **Paid::WorkerAdmission.poller_options(
@@ -215,7 +242,8 @@ when "agent"
         workflow_slots: agent_workflow_slots,
         activity_slots: agent_activity_slots,
         local_activity_slots: agent_local_activity_slots,
-        workflow_task_polls: agent_workflow_task_polls, activity_task_polls: agent_activity_task_polls, readiness_file:
+        workflow_task_polls: agent_workflow_task_polls, activity_task_polls: agent_activity_task_polls, readiness_file:,
+        pool_directory: slot_pool_directory, role: "agent"
       ),
       **Paid::WorkerAdmission::WORKFLOW_POLLER_OPTIONS,
       **Paid::WorkerAdmission.poller_options(
@@ -237,7 +265,8 @@ else
         workflow_slots: poll_workflow_slots,
         activity_slots: poll_activity_slots,
         local_activity_slots: poll_local_activity_slots,
-        workflow_task_polls: poll_workflow_task_polls, activity_task_polls: poll_activity_task_polls, readiness_file:
+        workflow_task_polls: poll_workflow_task_polls, activity_task_polls: poll_activity_task_polls, readiness_file:,
+        pool_directory: slot_pool_directory, role: "poll"
       ),
       **Paid::WorkerAdmission::WORKFLOW_POLLER_OPTIONS,
       **Paid::WorkerAdmission.poller_options(
@@ -256,7 +285,8 @@ else
         workflow_slots: agent_workflow_slots,
         activity_slots: agent_activity_slots,
         local_activity_slots: agent_local_activity_slots,
-        workflow_task_polls: agent_workflow_task_polls, activity_task_polls: agent_activity_task_polls, readiness_file:
+        workflow_task_polls: agent_workflow_task_polls, activity_task_polls: agent_activity_task_polls, readiness_file:,
+        pool_directory: slot_pool_directory, role: "agent"
       ),
       **Paid::WorkerAdmission::WORKFLOW_POLLER_OPTIONS,
       **Paid::WorkerAdmission.poller_options(

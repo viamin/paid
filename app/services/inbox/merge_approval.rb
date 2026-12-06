@@ -6,8 +6,17 @@ module Inbox
     STALLED_EXECUTION_WINDOW = 30.days
     STALLED_EXECUTION_STATUSES = AgentRun::TERMINAL_FAILURE_STATUSES.freeze
 
-    def self.call(issue, phase_authorized: nil)
-      new(issue, phase_authorized:).call
+    def self.call(issue, phase_authorized: nil, technical_blocked: nil)
+      new(issue, phase_authorized:, technical_blocked:).call
+    end
+
+    # @spec OPERATOR-INBOX-002K
+    def self.for_issues(issues, phase_authorizations: {})
+      issues = issues.to_a
+      blocked_ids = PullRequests::TechnicalMergeBlockers.blocked_issue_ids(issues).to_set
+      issues.filter_map do |issue|
+        call(issue, phase_authorized: phase_authorizations[issue.id], technical_blocked: blocked_ids.include?(issue.id))
+      end
     end
 
     # Narrows to rows that could plausibly need an operator before falling back
@@ -58,9 +67,10 @@ module Inbox
     end
     private_class_method :stalled_execution_condition
 
-    def initialize(issue, phase_authorized: nil)
+    def initialize(issue, phase_authorized: nil, technical_blocked: nil)
       @issue = issue
       @phase_authorized = phase_authorized
+      @technical_blocked = technical_blocked
     end
 
     def call
@@ -244,12 +254,18 @@ module Inbox
       # @spec AUTO-MERGE-009 INBOX-FOUNDATION-008 INBOX-FOUNDATION-011 OPERATOR-INBOX-002K LABEL-CONTROL-004
       return false unless reviewable_pr?
       return true if held_for_review?
-      return false if PullRequests::TechnicalMergeBlockers.blocked?(issue)
+      return false if technically_blocked?
       return true if stalled_execution?
       return false unless normal_reviewable_pr?
       return false if manual_merge? && automatic_merge_active?
 
       manual_merge? ? manual_action_required? : approval_only_blockers?
+    end
+
+    def technically_blocked?
+      return @technical_blocked unless @technical_blocked.nil?
+
+      PullRequests::TechnicalMergeBlockers.blocked?(issue)
     end
 
     def reviewable_pr?

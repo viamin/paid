@@ -52,7 +52,7 @@ module PartialCloseouts
     attr_reader :issue, :assessment
 
     def closes?
-      issue.present? && Assessment.input_complete?(assessment) && current_revisions? && current_head? && current_verification? && gaps.empty? &&
+      issue.present? && Assessment.input_complete?(assessment) && Assessment.inventory_complete?(assessment) && current_revisions? && current_head? && current_verification? && gaps.empty? &&
         criteria.present? && criteria.all? { |criterion| criterion["state"] == "satisfied" && cited?(criterion) } &&
         CloseoutVerifications::ClosureReadiness.call(issue:, criteria: criteria.pluck("criterion")).ready?
     end

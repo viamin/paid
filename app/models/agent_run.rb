@@ -476,11 +476,16 @@ class AgentRun < ApplicationRecord
   scope :waiting, -> { queued.where(temporal_workflow_id: nil) }
   scope :claimed, -> { queued.where.not(temporal_workflow_id: nil) }
   scope :admitted_not_started, -> { running.where.not(temporal_workflow_id: nil).where(started_at: nil) }
-  # Synthetic operational runs (live-preview provisioning, technical-prerequisite
-  # validation) reuse the agent-run lifecycle to drive infrastructure but never
-  # execute an agent, so the run queue must never claim them.
+  # Only agent workflows use Temporal claims. Native work has a separate
+  # scheduler handoff, while previews remain outside queued dispatch.
   # @spec PARTIAL-CLOSEOUT-032
   scope :unclaimed, -> { waiting.excluding_synthetic }
+  # @spec PARTIAL-CLOSEOUT-067
+  scope :scheduler_unclaimed, -> {
+    waiting.where(synthetic: false).where.not(goal: [ TECHNICAL_PREREQUISITE_VALIDATION_GOAL, CLOSEOUT_VERIFICATION_GOAL ])
+      .or(waiting.where(synthetic: true, goal: TECHNICAL_PREREQUISITE_VALIDATION_GOAL))
+      .or(waiting.where(synthetic: true, goal: CLOSEOUT_VERIFICATION_GOAL, closeout_target_revision: [ nil, "" ]))
+  }
   scope :running, -> { where(status: "running") }
   scope :completed, -> { where(status: "completed") }
   scope :no_output, -> { where(status: "no_output") }
@@ -954,16 +959,12 @@ class AgentRun < ApplicationRecord
     queue_entered_at || created_at
   end
 
-  # Checks whether the given user has capacity for another agent run.
-  #
-  # Capacity is determined by the user's max_concurrent_runs setting capped by
-  # the account tenant guardrail when one is configured.
-  # Returns false (fail closed) when no user is provided, so orphaned
-  # projects or unresolvable owners cannot bypass concurrency limits.
-  def self.has_run_capacity?(user: nil)
+  # Read-only admission query for a selected host, including cross-host policy.
+  # @spec CONTAINER-RUNTIME-073
+  def self.has_run_capacity?(user: nil, container_host: nil)
     return false unless user
 
-    active_count_for_user(user) < user.account.tenant_max_concurrent_runs(user.settings.max_concurrent_runs)
+    Capacity::RunAdmission.preview(user: user, selected_host: container_host)[:allowed]
   end
 
   # Returns the count of active runs attributable to the given user.
@@ -971,12 +972,13 @@ class AgentRun < ApplicationRecord
   # orphaned projects (created_by_id IS NULL) in the user's account,
   # but only when the user is the account's effective fallback owner
   # (matching Project#effective_owner's resolution chain).
-  def self.active_count_for_user(user)
-    scope = capacity_inflight.joins(:project).where(projects: { created_by_id: user.id })
+  def self.active_count_for_user(user, container_host: nil)
+    runs = container_host.nil? ? capacity_inflight : capacity_inflight_for_host(container_host)
+    scope = runs.joins(:project).where(projects: { created_by_id: user.id })
 
     if orphaned_project_owner?(user)
       scope = scope.or(
-        capacity_inflight.joins(:project).where(
+        runs.joins(:project).where(
           projects: { created_by_id: nil, account_id: user.account_id }
         )
       )
@@ -986,8 +988,9 @@ class AgentRun < ApplicationRecord
   end
 
   # Returns the count of active runs for a given project.
-  def self.active_count_for_project(project)
-    capacity_inflight.where(project_id: project.id).count
+  def self.active_count_for_project(project, container_host: nil)
+    runs = container_host.nil? ? capacity_inflight : capacity_inflight_for_host(container_host)
+    runs.where(project_id: project.id).count
   end
 
   # RDR-048 (#2947): count inflight runs against a per-host ceiling. A run's
@@ -1237,24 +1240,16 @@ class AgentRun < ApplicationRecord
       stats[:count] >= STALE_RUNNING_HEALTHY_MIN_SAMPLE_SIZE &&
       stats[:p95].positive?
   end
-  # Priority ordering for the run queue (9 tiers). Work category (PR
-  # continuation vs. fresh issue) is the primary discriminator, with
-  # priority label (P1 > P2 > P3 > none) secondary within each category:
-  #   0 = manual runs (user pre-emption — highest, any category)
-  #   1 = PR continuation, P1 user-defined label
-  #   2 = PR continuation, P2 user-defined label
-  #   3 = PR continuation, P3 user-defined label
-  #   4 = PR continuation, no priority label (auto-continue)
-  #   5 = fresh issue, P1 user-defined label
-  #   6 = fresh issue, P2 user-defined label
-  #   7 = fresh issue, P3 user-defined label
-  #   8 = fresh issue, no priority label (auto-pick — lowest)
+  # Priority ordering for the run queue (11 tiers):
+  #   0 = manual runs and operator-requested audits
+  #   1 = operator-requested coding
+  #   2 = dependency bottlenecks
+  #   3..6 = PR continuations (P1, P2, P3, none)
+  #   7..10 = fresh issues (P1, P2, P3, none)
   #
-  # This ordering means the highest-priority *workable* PR continuation
-  # work is always scheduled before any fresh-issue work, and fresh issues
-  # are only considered once no PR continuation work remains queued. See
-  # RDR-047 for the rationale: labeling a fresh issue P1 must not let it
-  # leapfrog a ready, unlabeled PR follow-up.
+  # Ordinary PR-continuation work precedes ordinary fresh-issue work. The
+  # bounded dependency tier is the deliberate exception for fresh coding that
+  # unblocks active PR delivery. See RDR-047 for the category-first rationale.
   #
   # Explicit operator audit requests share the manual scheduling tier while
   # preserving the run's original trigger and execution authorization.
@@ -1281,24 +1276,26 @@ class AgentRun < ApplicationRecord
   # runs because issue creation is lighter-weight and often unblocks
   # downstream PR work. Within each goal type, runs are FIFO by
   # created_at, with id as a stable tiebreaker.
-  QUEUE_PRIORITIES = { # @spec QUEUE-TIER-001
+  QUEUE_PRIORITIES = { # @spec QUEUE-TIER-001 QUEUE-TIER-011
     manual: { label: "Manual", indicator: 1 },
     operator_coding: { label: "Operator-requested coding retry", indicator: 2 },
-    pr_p1: { label: "PR · P1", indicator: 3 },
-    pr_p2: { label: "PR · P2", indicator: 4 },
-    pr_p3: { label: "PR · P3", indicator: 5 },
-    pr_continue: { label: "Auto-continue", indicator: 6 },
-    issue_p1: { label: "P1", indicator: 7 },
-    issue_p2: { label: "P2", indicator: 8 },
-    issue_p3: { label: "P3", indicator: 9 },
-    auto_pick: { label: "Auto-pick", indicator: 10 }
+    dependency_bottleneck: { label: "Dependency bottleneck", indicator: 3 },
+    pr_p1: { label: "PR · P1", indicator: 4 },
+    pr_p2: { label: "PR · P2", indicator: 5 },
+    pr_p3: { label: "PR · P3", indicator: 6 },
+    pr_continue: { label: "Auto-continue", indicator: 7 },
+    issue_p1: { label: "P1", indicator: 8 },
+    issue_p2: { label: "P2", indicator: 9 },
+    issue_p3: { label: "P3", indicator: 10 },
+    auto_pick: { label: "Auto-pick", indicator: 11 }
   }.freeze
   UNKNOWN_PRIORITY = { label: "Unknown", indicator: nil }.freeze
   QUEUE_GOAL_PRIORITY_GOALS = %w[create_issue enhance_issue analyze_issue lid_planning create_feature].freeze
 
-  def queue_priority_tier # @spec QUEUE-TIER-002 QUEUE-TIER-007 QUEUE-TIER-009
+  def queue_priority_tier # @spec QUEUE-TIER-002 QUEUE-TIER-007 QUEUE-TIER-009 QUEUE-TIER-011
     return :manual if manual? || operator_audit_priority?
     return :operator_coding if operator_coding_priority?
+    return :dependency_bottleneck if dependency_bottleneck_priority?
 
     category = existing_pr? ? "pr" : "issue"
     case label_priority_tier
@@ -1317,6 +1314,12 @@ class AgentRun < ApplicationRecord
   # @spec QUEUE-TIER-008 QUEUE-TIER-009 QUEUE-TIER-010
   def operator_coding_priority?
     operator_coding_priority_requested_at.present? && trigger_type == "automatic" && goal == "create_pr"
+  end
+
+  # @spec QUEUE-TIER-011
+  def dependency_bottleneck_priority?
+    issue_id.present? && dependency_bottleneck_priority_requested_at.present? && trigger_type == "automatic" &&
+      goal == "create_pr" && auto_pick? && source_pull_request_number.blank? && continuation_request_id.blank?
   end
 
   # Returns "P1"/"P2"/"P3" if the run's issue or source PR carries one of
@@ -1517,7 +1520,7 @@ class AgentRun < ApplicationRecord
   # trigger_type = 'automatic' is not re-checked below the first WHEN:
   # TRIGGER_TYPES only has 'manual'/'automatic', so anything that reaches
   # the second WHEN is already known to be automatic.
-  QUEUE_PRIORITY_CASE_SQL = <<~SQL.squish.freeze # @spec QUEUE-TIER-001 QUEUE-TIER-009 QUEUE-TIER-010
+  QUEUE_PRIORITY_CASE_SQL = <<~SQL.squish.freeze # @spec QUEUE-TIER-001 QUEUE-TIER-009 QUEUE-TIER-010 QUEUE-TIER-011
     CASE
       WHEN trigger_type = 'manual' OR (
         agent_runs.operator_priority_requested_at IS NOT NULL
@@ -1525,8 +1528,13 @@ class AgentRun < ApplicationRecord
       ) THEN 0
       WHEN agent_runs.operator_coding_priority_requested_at IS NOT NULL
         AND agent_runs.trigger_type = 'automatic' AND agent_runs.goal = 'create_pr' THEN 1
-      WHEN source_pull_request_number IS NOT NULL THEN (#{LABEL_RANK_CASE_SQL}) + 1
-      ELSE (#{LABEL_RANK_CASE_SQL}) + 5
+      WHEN agent_runs.issue_id IS NOT NULL
+        AND agent_runs.dependency_bottleneck_priority_requested_at IS NOT NULL
+        AND agent_runs.trigger_type = 'automatic' AND agent_runs.goal = 'create_pr'
+        AND agent_runs.auto_pick = TRUE AND agent_runs.source_pull_request_number IS NULL
+        AND agent_runs.continuation_request_id IS NULL THEN 2
+      WHEN source_pull_request_number IS NOT NULL THEN (#{LABEL_RANK_CASE_SQL}) + 2
+      ELSE (#{LABEL_RANK_CASE_SQL}) + 6
     END
   SQL
   QUEUE_PRIORITY_SQL = Arel.sql(QUEUE_PRIORITY_CASE_SQL).freeze
@@ -1640,7 +1648,7 @@ class AgentRun < ApplicationRecord
   # Filters to unclaimed queued runs (temporal_workflow_id IS NULL) so
   # claimed-but-not-yet-running runs are excluded from peek results.
   scope :unclaimed_with_priority, -> {
-    unclaimed
+    scheduler_unclaimed
       .with(
         project_active_counts: project_active_counts_cte,
         user_active_counts: user_active_counts_cte
@@ -1896,6 +1904,22 @@ class AgentRun < ApplicationRecord
     ]
   end
 
+  # Queue age and rejection history are deliberately separate: a queued row
+  # without a recorded scheduler pass has unobserved admission, not a denial.
+  # @spec QUEUE-TIER-012
+  def queue_admission_explanation(now: Time.current)
+    rejection = ExecutionAuditEvent.for_agent_run(self)
+      .by_event_name("execution.rejected")
+      .where(occurred_at: queue_entered_at_for_current_episode..)
+      .recent
+      .first
+    {
+      queue_age_seconds: [ now - queue_entered_at_for_current_episode, 0 ].max.to_i,
+      queue_priority: queue_priority_label,
+      admission: rejection ? { state: "denied", reason: rejection.metadata["reason"], observed_at: rejection.occurred_at } : { state: "unobserved" }
+    }
+  end
+
   def create_issue_goal?
     goal == "create_issue"
   end
@@ -1954,6 +1978,12 @@ class AgentRun < ApplicationRecord
   # @spec PARTIAL-CLOSEOUT-032
   def technical_prerequisite_validation_goal?
     goal == TECHNICAL_PREREQUISITE_VALIDATION_GOAL
+  end
+
+  # @spec PARTIAL-CLOSEOUT-067
+  def native_queue_run?
+    synthetic? && (technical_prerequisite_validation_goal? ||
+      (goal == CLOSEOUT_VERIFICATION_GOAL && closeout_target_revision.blank?))
   end
 
   # @spec AUTO-PICK-QUEUE-016
@@ -3260,6 +3290,7 @@ class AgentRun < ApplicationRecord
   # @return [Containers::Provision::Result] Result with container_id on success
   # @raise [Containers::Provision::ProvisionError] When container creation fails
   def provision_execution_environment(restart_provisioning_cycle: false, **options)
+    ReviewDependencyImages::AutomaticSelection.call(run: self, container_host: options[:container_host])
     options = ReviewDependencyImages::Selection.provision_options(self, options)
     networking_policy = nil
     if authority_grants.blank? || authority_grants["grants"].blank?
@@ -3302,23 +3333,25 @@ class AgentRun < ApplicationRecord
   # @return [Containers::Provision::Result] Result with stdout, stderr, exit_code
   # @raise [Containers::Provision::ProvisionError] When container not provisioned
   # @raise [Containers::Provision::TimeoutError] When command times out
-  def execute_in_execution_environment(command, timeout: nil, stream: true, env: {}, preparation: nil)
+  def execute_in_execution_environment(command, timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil)
     if @current_handle
-      return execute_via_runner(command, timeout: timeout, env: env, preparation: preparation)
+      return execute_via_runner(command, timeout: timeout, env: env, preparation: preparation, stdin_data: stdin_data)
     end
 
     ensure_container_service!
-    @container_service.execute(command, timeout: timeout, stream: stream, env: env, preparation: preparation)
+    @container_service.execute(command, timeout: timeout, stream: stream, env: env, preparation: preparation,
+      **(stdin_data.nil? ? {} : { stdin_data: stdin_data }))
   end
 
   # Compatibility shim for legacy container-named callers.
-  def execute_in_container(command, timeout: nil, stream: true, env: {}, preparation: nil)
+  def execute_in_container(command, timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil)
     execute_in_execution_environment(
       command,
       timeout: timeout,
       stream: stream,
       env: env,
-      preparation: preparation
+      preparation: preparation,
+      **(stdin_data.nil? ? {} : { stdin_data: stdin_data })
     )
   end
 
@@ -3368,7 +3401,7 @@ class AgentRun < ApplicationRecord
       return
     end
 
-    if @current_handle
+    cleanup_succeeded = if @current_handle
       cleanup_via_runner(
         force: force,
         expected_container_id: target_container_id,
@@ -3377,24 +3410,27 @@ class AgentRun < ApplicationRecord
       )
     else
       ensure_container_service!
-      @container_service.cleanup(force: force, preserve_workspace_volume: preserve_workspace_volume)
+      cleaned = @container_service.cleanup(force: force, preserve_workspace_volume: preserve_workspace_volume)
+      unless cleaned
+        cleanup_failed!(target_container_id, target_container_host)
+        return finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
+      end
+
       @container_service = nil
       clear_execution_environment_reference_if_unchanged!(target_container_id) if persist
+      true
     end
+    unless cleanup_succeeded
+      cleanup_failed!(target_container_id, target_container_host)
+      return finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
+    end
+
     ExecutionResource.mark_cleaned_for!(agent_run: self) if persist
     record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host) if persist
+    true
   rescue Containers::Provision::Error, ExecutionRunners::Error => e
-    ExecutionResource.record_cleanup_failure_for!(agent_run: self, error: e) if persist
-    # Container may already be gone; clear the reference anyway
-    @container_service = nil
-    @current_handle = nil
-    clear_execution_environment_reference_if_unchanged!(target_container_id, also_clear: { runner_handle: nil }) if persist
-    # The container is gone but the workspace volume may still exist.
-    # Provision#cleanup would normally handle this in its ensure block,
-    # but we never reached it, so clean up the volume directly. Skip it
-    # when preserve_workspace_volume is set (redispatch race): the volume
-    # may already be in use by a container that redispatch just claimed.
-    cleanup_orphaned_workspace_volume unless preserve_workspace_volume
+    cleanup_failed!(target_container_id, target_container_host, error: e)
+    finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
   end
 
   # Compatibility shim for legacy container-named callers.
@@ -3504,8 +3540,11 @@ class AgentRun < ApplicationRecord
   # environment's id out from under the run that is now using it.
   def clear_execution_environment_reference_if_unchanged!(expected_container_id, also_clear: {})
     updates = also_clear.merge(container_id: nil, container_host: nil)
-    self.class.where(id: id, container_id: expected_container_id).update_all(updates)
-    assign_attributes(updates) if container_id == expected_container_id
+    cleared = self.class.where(id: id, container_id: expected_container_id).update_all(updates)
+    if container_id == expected_container_id
+      assign_attributes(updates)
+      clear_attribute_changes(updates.keys) if cleared == 1
+    end
   end
 
   # Persists the id of an execution environment that provisioning created but
@@ -3757,11 +3796,12 @@ class AgentRun < ApplicationRecord
   # either reuses a still-running environment or cleans up a dead/missing one
   # before provisioning fresh (RDR-054).
   # @spec CONTAINER-RUNTIME-016
-  def reuse_or_reconcile_via_runner(**options)
+  # @spec RUNNER-FALLBACK-014
+  def reuse_or_reconcile_via_runner(restart_provisioning_cycle: false, **options)
     handle = ExecutionRunners::RunnerHandle.from_record(self)
     runner = ExecutionRunners.resolve_for(self)
 
-    if handle && runner.running?(handle: handle)
+    if handle && !restart_provisioning_cycle && runner.running?(handle: handle)
       @current_handle = handle
       ExecutionResource.track_environment!(agent_run: self, handle: handle)
       Rails.logger.info(
@@ -3772,17 +3812,9 @@ class AgentRun < ApplicationRecord
       return Containers::Provision::Result.success(container_id: handle.identifier, container_host: handle.host)
     end
 
-    if handle
-      runner.cleanup(handle: handle, force: true)
-      # The stale machine's lifetime must be closed out here, before
-      # clear_runner_reference!/provision_via_runner's restamp moves
-      # provisioning_started_at forward — cleanup_container never runs for
-      # this handle, so this is the only place its usage gets recorded
-      # (EXEC-USAGE-011).
-      record_execution_usage_after_cleanup!(container_id: handle.identifier, container_host: handle.host)
-    end
-    clear_runner_reference!
-    provision_via_runner(**options)
+    return if handle && !reconcile_runner_handle_for_replacement!(runner, handle)
+
+    provision_via_runner(restart_provisioning_cycle: restart_provisioning_cycle, **options)
   end
 
   # Claims a warm container from the pool for this run, if one is
@@ -3806,12 +3838,13 @@ class AgentRun < ApplicationRecord
 
   # Executes a command via the runner interface. Translates
   # ExecutionResult back to Provision::Result for caller compatibility.
-  def execute_via_runner(command, timeout: nil, env: {}, preparation: nil)
+  def execute_via_runner(command, timeout: nil, env: {}, preparation: nil, stdin_data: nil)
     runner = ExecutionRunners.resolve_for(self)
     result = runner.start(
       handle: handle_with_env(env), command: command, timeout: timeout,
       startup_timeout: nil, idle_timeout: nil, abort_patterns: nil,
-      preparation: preparation, heartbeat_path: nil
+      preparation: preparation, heartbeat_path: nil,
+      **(stdin_data.nil? ? {} : { stdin_data: stdin_data })
     )
     Containers::Provision::Result.success(
       stdout: result.stdout, stderr: result.stderr, exit_code: result.exit_code,
@@ -3857,12 +3890,13 @@ class AgentRun < ApplicationRecord
   # different environment out from under it.
   def cleanup_via_runner(force: false, expected_container_id: nil, expected_runner_handle: nil, persist: true)
     runner = ExecutionRunners.resolve_for(self)
-    runner.cleanup(handle: @current_handle, force: force)
-  rescue ExecutionRunners::ProvisionError
-    nil
-  ensure
+    return false if runner.cleanup(handle: @current_handle, force: force) == false
+
     @current_handle = nil
     clear_execution_environment_reference_for_runner_if_unchanged!(expected_container_id, expected_runner_handle) if persist
+    true
+  rescue ExecutionRunners::ProvisionError
+    false
   end
 
   # Clears persisted container reference columns after a stale runner handle is
@@ -3876,6 +3910,51 @@ class AgentRun < ApplicationRecord
     @current_handle = nil
     update_columns(container_id: nil, container_host: nil, runner_handle: nil)
     clear_runtime_image_selection!
+  end
+
+  def reconcile_runner_handle_for_replacement!(runner, handle)
+    ExecutionResource.schedule_cleanup_for!(agent_run: self)
+    return cleanup_failed!(handle.identifier, handle.host) if runner.cleanup(handle: handle, force: true) == false
+
+    # The stale machine's lifetime must be closed out here, before
+    # clear_runner_reference!/provision_via_runner's restamp moves
+    # provisioning_started_at forward — cleanup_container never runs for
+    # this handle, so this is the only place its usage gets recorded
+    # (EXEC-USAGE-011).
+    record_execution_usage_after_cleanup!(container_id: handle.identifier, container_host: handle.host)
+    clear_runner_reference!
+    true
+  rescue ExecutionRunners::ProvisionError => e
+    ExecutionResource.record_cleanup_failure_for!(agent_run: self, error: e)
+    false
+  end
+
+  def reconcile_missing_container!
+    target_container_id = container_id
+    clear_execution_environment_reference_if_unchanged!(target_container_id)
+    clear_runtime_image_selection!
+    true
+  end
+
+  def cleanup_failed!(container_id, container_host, error: nil)
+    error ||= Containers::Provision::ProvisionError.new("Could not confirm cleanup of container #{container_id}")
+    ExecutionResource.record_cleanup_failure_for!(agent_run: self, error: error)
+    Rails.logger.warn(
+      message: "container_manager.cleanup_unconfirmed",
+      agent_run_id: id,
+      container_id: container_id,
+      container_host: container_host,
+      error: error.message.to_s.truncate(500)
+    )
+    false
+  end
+
+  def finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
+    @container_service = nil
+    @current_handle = nil
+    clear_execution_environment_reference_if_unchanged!(target_container_id, also_clear: { runner_handle: nil }) if persist
+    cleanup_orphaned_workspace_volume unless preserve_workspace_volume
+    false
   end
 
   def rehydrate_runner_handle_for_cleanup(target_runner_handle)
@@ -4278,14 +4357,15 @@ class AgentRun < ApplicationRecord
     )
   end
 
-  # Reuses an already-recorded container when it is still alive, making
+  # Reuses a healthy recorded container unless fallback requests a new cycle, making
   # provision_container safe to invoke again on a Temporal retry. A recorded
   # container that has died or been removed is reconciled away before a fresh
   # one is provisioned, so a retry never leaks a duplicate container.
+  # @spec RUNNER-FALLBACK-014
   def reuse_or_reconcile_container(restart_provisioning_cycle: false, **options)
     service = reconnect_recorded_container_for_reuse
 
-    if service&.container_running?
+    if !restart_provisioning_cycle && service&.container_running?
       @container_service = service
       ExecutionResource.track_environment!(agent_run: self)
       Rails.logger.info(
@@ -4296,7 +4376,8 @@ class AgentRun < ApplicationRecord
       return Containers::Provision::Result.success(container_id: container_id, container_host: container_host)
     end
 
-    reconcile_stale_container!(service)
+    return unless reconcile_stale_container!(service)
+
     provision_new_container(restart_provisioning_cycle: restart_provisioning_cycle, **options)
   end
 
@@ -4376,7 +4457,17 @@ class AgentRun < ApplicationRecord
   # IMMUTABLE-IMAGE-002).
   def reconcile_stale_container!(service)
     @container_service = service
-    cleanup_container(force: true)
+    return reconcile_missing_container! unless service
+
+    target_container_id = container_id
+    target_container_host = workspace_volume_host
+    ExecutionResource.schedule_cleanup_for!(agent_run: self)
+    return cleanup_failed!(target_container_id, target_container_host) unless service.cleanup(force: true)
+
+    clear_execution_environment_reference_if_unchanged!(target_container_id)
+    ExecutionResource.mark_cleaned_for!(agent_run: self)
+    record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host)
+    true
   rescue StandardError => e
     Rails.logger.warn(
       message: "container_manager.reconcile_stale_failed",
@@ -4384,10 +4475,9 @@ class AgentRun < ApplicationRecord
       container_id: container_id,
       error: e.message.to_s.truncate(500)
     )
+    false
   ensure
     @container_service = nil
-    update_columns(container_id: nil) if container_id.present?
-    clear_runtime_image_selection!
   end
 
   def self.host_scope_for(container_host)
@@ -4751,6 +4841,7 @@ class AgentRun < ApplicationRecord
     (from_status == "queued") != (to_status == "queued")
   end
 
+  # @spec TEMPORAL-ORCHESTRATION-022
   def broadcast_project_updates
     if previous_changes.key?("status") || previous_changes.key?("issue_id") || previous_changes.key?("agent_type")
       project.broadcast_agent_runs_update
@@ -4790,6 +4881,14 @@ class AgentRun < ApplicationRecord
     end
 
     project.broadcast_agent_run_detail_update(self)
+  rescue StandardError => error
+    Rails.logger.error(
+      message: "agent_run.broadcast_failed",
+      agent_run_id: id,
+      project_id: project_id,
+      error_class: error.class.name,
+      error: error.message
+    )
   end
 
   def invalidate_runner_options_cache_on_change

@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002 CONTAINER-RUNTIME-064
+RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002 CONTAINER-RUNTIME-064 RAILS-CONTROL-PLANE-044
   let(:expected_queue_assignments) do
     {
       default: %w[
@@ -19,11 +19,13 @@ RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002 CONTAINE
         FailureRecoveryDecisionJob
         GithubTokenValidationJob
         HandleExceptionJob
-        HumanFeedbackCollectionJob
+        MainCiReconciliationJob
+        MainCiSweepJob
         ModelsSyncJob
         ProcessRunQueueJob
         ProjectHealthCheckJob
         QdrantCollectionCleanupJob
+        ReassessAutomaticConflictScopeJob
         ReassessConflictRepairScopeJob
         RecomputePartialCloseoutProjectionJob
         RecoverTechnicalEnhancementStopJob
@@ -92,6 +94,7 @@ RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002 CONTAINE
         StaleRunDetectorJob
         StyleGuideEvolutionJob
         TemporalPatchGuardSweepJob
+        TechnicalPrerequisiteValidationSweepJob
         WorktreeOrphanCleanupJob
       ],
       metrics: %w[
@@ -124,6 +127,7 @@ RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002 CONTAINE
         DelayedHumanFeedbackCollectionJob
         LiveDashboardBroadcastJob
         LlmOutputMetricFeedbackCollectionJob
+        HumanFeedbackCollectionJob
         TechnicalPrerequisiteValidationJob
       ],
       shadow_evaluation: %w[

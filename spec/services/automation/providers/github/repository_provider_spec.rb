@@ -326,6 +326,13 @@ RSpec.describe Automation::Providers::Github::RepositoryProvider do
   end
 
   describe "#merge_pull_request" do
+    let(:merge_head) { "a" * 40 }
+
+    before do
+      allow(client).to receive(:file_content).and_raise(GithubClient::NotFoundError)
+      allow(client).to receive_messages(pull_request_ci_context: { head: merge_head, base: "b" * 40, base_ref: "main", default_branch: "main", default_sha: "b" * 40 }, full_verification_runs: [])
+    end
+
     it "forwards the merge method and returns a normalized MergeResult" do
       expect(client).to receive(:merge_pull_request).with(
         "acme/widgets",
@@ -333,17 +340,33 @@ RSpec.describe Automation::Providers::Github::RepositoryProvider do
         merge_method: "squash",
         commit_title: "Title",
         commit_message: "Body",
-        expected_head_sha: "abc123"
+        expected_head_sha: merge_head
       ).and_return(OpenStruct.new(merged: true, sha: "def456", message: "Squashed"))
 
       result = adapter.merge_pull_request(
         repo: "acme/widgets", number: 42, method: :squash,
-        commit_title: "Title", commit_message: "Body", expected_head_sha: "abc123"
+        commit_title: "Title", commit_message: "Body", expected_head_sha: merge_head
       )
 
       expect(result).to be_a(Automation::Providers::Data::MergeResult)
       expect(result.merged).to be true
       expect(result.sha).to eq("def456")
+    end
+
+    # @spec MAIN-CI-009
+    it "accepts case differences in the configured repository name" do
+      allow(client).to receive(:merge_pull_request).and_return({ merged: true, sha: "c" * 40 })
+      result = adapter.merge_pull_request(repo: "ACME/Widgets", number: 42, method: :squash)
+      expect(result.merged).to be(true)
+    end
+
+    # @spec MAIN-CI-009
+    it "rejects a merge for a repository outside its configured project" do
+      allow(client).to receive(:merge_pull_request).and_return({ merged: true, sha: "c" * 40 })
+      expect {
+        adapter.merge_pull_request(repo: "other/widgets", number: 42, method: :squash)
+      }.to raise_error(Automation::Providers::RepositoryProvider::ProviderError, /configured project/)
+      expect(client).not_to have_received(:merge_pull_request)
     end
 
     it "rejects unsupported merge methods" do

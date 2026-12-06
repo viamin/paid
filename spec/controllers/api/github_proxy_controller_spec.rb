@@ -129,7 +129,7 @@ RSpec.describe Api::GithubProxyController, :no_db, type: :controller do
     end
   end
 
-  describe "#find_recent_paid_review" do
+  describe "#find_recent_paid_review" do # @spec REVIEW-PR-010
     let(:match) { { owner: "testowner", repo: "testrepo", number: "10" } }
     let(:token) { "ghs_token" }
     let(:marker) { Api::GithubProxyController::REVIEW_COMMENT_MARKER }
@@ -164,7 +164,8 @@ RSpec.describe Api::GithubProxyController, :no_db, type: :controller do
     it "returns the most recent review whose body includes the Paid marker" do
       stub_list([
         { id: 1, state: "COMMENTED", body: "old", submitted_at: 1.day.ago.iso8601 },
-        { id: 2, state: "COMMENTED", body: "#{marker}\n#{header}\n\nLooks good", submitted_at: Time.current.iso8601 }
+        { id: 2, user: { login: "paid-code-reviewer[bot]" }, state: "COMMENTED",
+          body: "#{marker}\n#{header}\n\nLooks good", submitted_at: Time.current.iso8601 }
       ])
 
       result = controller.send(:find_recent_paid_review, match, token, forwarded_body, raw_body)
@@ -174,7 +175,8 @@ RSpec.describe Api::GithubProxyController, :no_db, type: :controller do
 
     it "skips pending reviews even if their body matches" do
       stub_list([
-        { id: 9, state: "PENDING", body: "#{marker}\n#{header}\n\nLooks good", submitted_at: Time.current.iso8601 }
+        { id: 9, user: { login: "paid-code-reviewer[bot]" }, state: "PENDING",
+          body: "#{marker}\n#{header}\n\nLooks good", submitted_at: Time.current.iso8601 }
       ])
 
       result = controller.send(:find_recent_paid_review, match, token, forwarded_body, raw_body)
@@ -196,7 +198,8 @@ RSpec.describe Api::GithubProxyController, :no_db, type: :controller do
 
     it "matches by raw body when the marker is missing but the body matches within the time window" do
       stub_list([
-        { id: 11, state: "COMMENTED", body: "Looks good", submitted_at: 1.minute.ago.iso8601 }
+        { id: 11, user: { login: "paid-code-reviewer[bot]" }, state: "COMMENTED",
+          body: "Looks good", submitted_at: 1.minute.ago.iso8601 }
       ])
 
       result = controller.send(:find_recent_paid_review, match, token, forwarded_body, raw_body)
@@ -206,7 +209,8 @@ RSpec.describe Api::GithubProxyController, :no_db, type: :controller do
 
     it "ignores body matches whose submitted_at lies outside the recovery window" do
       stub_list([
-        { id: 22, state: "COMMENTED", body: "Looks good", submitted_at: 5.hours.ago.iso8601 }
+        { id: 22, user: { login: "paid-code-reviewer[bot]" }, state: "COMMENTED",
+          body: "Looks good", submitted_at: 5.hours.ago.iso8601 }
       ])
 
       agent_run = instance_double(

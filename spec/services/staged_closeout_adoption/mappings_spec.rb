@@ -22,6 +22,34 @@ RSpec.describe StagedCloseoutAdoption::Mappings do
     } })
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-018
+  it "rejects a pre-merge mapping whose recipe does not run before commits" do
+    recipe.update!(run_before_commit: false)
+
+    expect { described_class.approve(project:, actor: maintainer, issue:, attributes:) }
+      .to raise_error(StagedCloseoutAdoption::Error, /pre-merge.*before commits/)
+    expect(project.staged_closeout_mappings).to be_empty
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-018
+  it "retains acceptance-only recipes for reviewed merged-revision mappings" do
+    recipe.update!(run_before_commit: false)
+    mapping = described_class.approve(project:, actor: maintainer, issue:, attributes: attributes.merge(
+      stage: "merged_revision", phase: "release_deployment", target_shape: "source_pr_merged_revision"
+    ))
+
+    expect(described_class.target_current?(mapping:, project:)).to be(true)
+    expect(mapping).to have_attributes(target_key: recipe.id.to_s, stage: "merged_revision")
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-018
+  it "invalidates a pre-merge recipe even when an opt-out preserves its timestamp" do
+    mapping = described_class.approve(project:, actor: maintainer, issue:, attributes:)
+    recipe.update_column(:run_before_commit, false)
+
+    expect(described_class.target_current?(mapping:, project:)).to be(false)
+  end
+
   it "preserves the legacy digest for the unchanged default native limit" do
     mapping = described_class.approve(project:, actor: maintainer, issue:, attributes:)
 

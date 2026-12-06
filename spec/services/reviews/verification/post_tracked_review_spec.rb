@@ -13,7 +13,7 @@ RSpec.describe Reviews::Verification::PostTrackedReview do
   let(:bot_client) { instance_double(GithubClient) }
   let(:created_review) do
     OpenStruct.new(
-      id: 987_654,
+      id: 987_654, body: "A useful summary.", commit_id: "pinnedsha123", state: "COMMENTED",
       html_url: "https://github.com/#{project.full_name}/pull/42#pullrequestreview-987654"
     )
   end
@@ -23,7 +23,11 @@ RSpec.describe Reviews::Verification::PostTrackedReview do
       instance_double(Github::ReviewBotInstallationToken, fetch: bot_token)
     )
     allow(GithubClient).to receive(:new).with(token: bot_token).and_return(bot_client)
-    allow(bot_client).to receive(:create_pull_request_review_payload).and_return(created_review)
+    allow(bot_client).to receive_messages(
+      create_pull_request_review_payload: created_review,
+      pull_request: OpenStruct.new(head: OpenStruct.new(sha: "pinnedsha123")),
+      pull_request_review_comments: []
+    )
   end
 
   describe ".call" do
@@ -31,6 +35,7 @@ RSpec.describe Reviews::Verification::PostTrackedReview do
 
     # @spec REVIEW-VERIFY-006
     it "posts one COMMENT review under the review-bot token with the Paid marker and pinned commit" do
+      allow(bot_client).to receive(:pull_request_review_comments).and_return([ { id: 81, body: "Fix this.", pull_request_review_id: 987_654 } ])
       result = described_class.call(
         agent_run: agent_run, body: "Found one issue.",
         comments: [ review_comment ], commit_sha: "pinnedsha123"
@@ -56,14 +61,19 @@ RSpec.describe Reviews::Verification::PostTrackedReview do
 
     # @spec REVIEW-VERIFY-006
     it "does not post a second review when the run already posted one" do
-      agent_run.update!(review_posted_at: 5.minutes.ago, review_url: "https://example.com/review/1")
+      publication = Reviews::Publication::ReviewArtifact.provider_result(
+        submission: Reviews::Publication::ReviewArtifact.submission(body: "A useful summary."),
+        review: created_review.to_h, comments: [], current_head_sha: "pinnedsha123"
+      )
+      agent_run.update!(review_posted_at: 5.minutes.ago, review_url: created_review.html_url,
+        review_proxy_diagnostics: { publication: publication.diagnostics })
 
       result = described_class.call(
         agent_run: agent_run, body: "again", comments: [], commit_sha: "sha"
       )
 
       expect(result[:already_posted]).to be true
-      expect(result[:review_url]).to eq("https://example.com/review/1")
+      expect(result[:review_url]).to eq(created_review.html_url)
       expect(bot_client).not_to have_received(:create_pull_request_review_payload)
     end
 
@@ -97,6 +107,87 @@ RSpec.describe Reviews::Verification::PostTrackedReview do
       }.to raise_error(GithubClient::ApiError)
 
       expect(agent_run.reload.review_posted_at).to be_blank
+    end
+
+    context "with publication integrity checks" do
+      let(:created_review) do
+        OpenStruct.new(id: 987_654, html_url: "https://example.com/review/987654",
+          body: "A useful summary.", commit_id: "pinnedsha123")
+      end
+      let(:provider_comments) do
+        [ { id: 81, body: "Fix this.", pull_request_review_id: 987_654 } ]
+      end
+
+      before do
+        allow(bot_client).to receive_messages(
+          pull_request: OpenStruct.new(head: OpenStruct.new(sha: "pinnedsha123")),
+          pull_request_review_comments: provider_comments
+        )
+      end
+
+      # @spec REVIEW-PR-010
+      it "rejects blank inline findings without submitting a review" do
+        expect {
+          described_class.call(agent_run:, body: "Summary", comments: [ review_comment.merge(body: " \n") ], commit_sha: "pinnedsha123")
+        }.to raise_error(/Review publication is incomplete/)
+
+        expect(bot_client).not_to have_received(:create_pull_request_review_payload)
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not record delivery when provider inline content is empty" do
+        provider_comments.first[:body] = ""
+
+        expect {
+          described_class.call(agent_run:, body: "", comments: [ review_comment ], commit_sha: "pinnedsha123")
+        }.to raise_error(/Review publication is incomplete/)
+
+        expect(agent_run.reload.review_posted_at).to be_nil
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not record a summary whose provider commit is stale" do
+        created_review.commit_id = "old-head"
+        allow(bot_client).to receive(:pull_request_review_comments).and_return([])
+
+        expect {
+          described_class.call(agent_run:, body: "Summary", comments: [], commit_sha: "pinnedsha123")
+        }.to raise_error(/Review publication is incomplete/)
+
+        expect(agent_run.reload.review_posted_at).to be_nil
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not mistake failed provider lookup for delivered publication" do
+        allow(bot_client).to receive(:pull_request_review_comments).and_raise(GithubClient::Error, "Unavailable")
+
+        expect {
+          described_class.call(agent_run:, body: "Summary", comments: [], commit_sha: "pinnedsha123")
+        }.to raise_error(/Review publication is provider evidence unavailable/)
+
+        expect(agent_run.reload.review_posted_at).to be_nil
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not submit again after an incomplete callback" do
+        provider_comments.first[:body] = ""
+        2.times do
+          expect {
+            described_class.call(agent_run:, body: "", comments: [ review_comment ], commit_sha: "pinnedsha123")
+          }.to raise_error(/Review publication is incomplete/)
+        end
+
+        expect(bot_client).to have_received(:create_pull_request_review_payload).once
+      end
+
+      # @spec REVIEW-PR-010
+      it "retains meaningful inline-only publication without a summary" do
+        created_review.body = ""
+        result = described_class.call(agent_run:, body: "", comments: [ review_comment ], commit_sha: "pinnedsha123")
+
+        expect(result[:review_id]).to eq(987_654)
+        expect(agent_run.reload.review_posted_at).to be_present
+      end
     end
   end
 end

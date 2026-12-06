@@ -1,15 +1,19 @@
 # frozen_string_literal: true
 
-require "rails_helper"
+require "spec_helper"
+require "pathname"
 require "psych"
 
 class CiDatabaseWorkflowFile < Pathname
 end
 
 RSpec.describe CiDatabaseWorkflowFile, :no_db do
+  let(:repository_root) { Pathname.new(File.expand_path("../..", __dir__)) }
+
   workflow_expectations = {
     ".github/workflows/ci.yml" => {
       "test-shards" => {
+        "runner_temp" => true,
         "db_username" => "paid_runtime",
         "db_password" => "paid_runtime",
         "database_url" => "postgres://paid_runtime:paid_runtime@localhost:5432/paid_test",
@@ -43,8 +47,9 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
     },
     ".github/workflows/test_prof.yml" => {
       "profile" => {
-        "db_username" => "postgres",
-        "db_password" => "postgres",
+        "runner_temp" => true,
+        "db_username" => "paid_runtime",
+        "db_password" => "paid_runtime",
         "creates_application_role" => false
       }
     },
@@ -59,7 +64,7 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
 
   workflow_expectations.each do |workflow_path, jobs|
     context workflow_path do
-      subject(:workflow) { Psych.safe_load_file(Rails.root.join(workflow_path), aliases: true) }
+      subject(:workflow) { Psych.safe_load_file(repository_root.join(workflow_path), aliases: true) }
 
       def expected_test_database_env(expectations)
         {
@@ -72,12 +77,13 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
           "PGPASSWORD" => expectations.fetch("db_password"),
           "DB_USERNAME" => expectations.fetch("db_username"),
           "DB_PASSWORD" => expectations.fetch("db_password"),
-          "TMPDIR" => "${{ github.workspace }}/.tmp-build",
           "YARN_CACHE_FOLDER" => "${{ github.workspace }}/.cache-yarn",
           "XDG_CACHE_HOME" => "${{ github.workspace }}/.cache",
           "npm_config_cache" => "${{ github.workspace }}/.cache/npm",
           "PLAYWRIGHT_BROWSERS_PATH" => "${{ github.workspace }}/.cache/ms-playwright"
-        }
+        }.tap do |env|
+          env["TMPDIR"] = "${{ github.workspace }}/.tmp-build" unless expectations["runner_temp"]
+        end
       end
 
       def expect_database_connection_env!(job, expectations)
@@ -180,7 +186,8 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
           expect(install_step.fetch("run")).to include("yarn install --frozen-lockfile", "bin/yarn-postinstall")
         end
 
-        it "creates workspace-backed temp and cache directories before tool setup for #{job_name}" do
+        # @spec TEST-SUITE-045
+        it "creates runner-backed temp and cache directories before tool setup for #{job_name}" do
           job = workflow.fetch("jobs").fetch(job_name)
           steps = job.fetch("steps")
           prepare_index = steps.index { |step| step["name"] == "Prepare workspace cache directories" }
@@ -188,9 +195,12 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
           node_index = steps.index { |step| step["name"] == "Set up Node" }
 
           expect(prepare_index).not_to be_nil
-          expect(steps.fetch(prepare_index).fetch("run")).to eq(
-            'mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"'
-          )
+          commands = [ 'mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"' ]
+          if expectations["runner_temp"]
+            expect(job.fetch("env")).not_to have_key("TMPDIR")
+            commands.unshift('export TMPDIR="$RUNNER_TEMP/paid-build-tmp"', 'echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"')
+          end
+          expect(steps.fetch(prepare_index).fetch("run").lines.map(&:strip)).to eq(commands)
           expect(prepare_index).to be < ruby_index
           expect(prepare_index).to be < node_index
         end

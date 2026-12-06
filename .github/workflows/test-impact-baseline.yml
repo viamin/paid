@@ -18,11 +18,17 @@ permissions:
 jobs:
   publish:
     if: >-
-      vars.PAID_TIA_SHADOW_ENABLED == 'true'
-      && vars.PAID_TIA_DISABLED != 'true'
-      && (github.event_name == 'workflow_dispatch'
-          || (github.event.workflow_run.event == 'push'
-              && github.event.workflow_run.head_repository.full_name == github.repository))
+      vars.PAID_TIA_DISABLED != 'true'
+      && ((github.event_name == 'workflow_dispatch' && vars.PAID_TIA_SHADOW_ENABLED == 'true')
+          || (github.event_name == 'workflow_run'
+              && github.event.workflow_run.event == 'push'
+              && github.event.workflow_run.head_repository.full_name == github.repository
+              && (vars.PAID_TIA_SHADOW_ENABLED == 'true'
+                  || (vars.PAID_TIA_BOOTSTRAP_SHA != ''
+                      && vars.PAID_TIA_BOOTSTRAP_SHA == github.event.workflow_run.head_sha))))
+    env:
+      BUNDLE_FROZEN: "true"
+      BUNDLE_WITHOUT: temporal
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -33,7 +39,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true

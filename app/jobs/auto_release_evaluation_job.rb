@@ -162,11 +162,16 @@ class AutoReleaseEvaluationJob < ApplicationJob
       return
     end
 
-    # @spec STAGED-CI-003
+    # @spec STAGED-CI-003 MAIN-CI-005
     merge_options = { merge_method: project.merge_method }
-    if Ci::StagePolicy.for_merge(project).active?
+    recovery_policy = MainCi::Policy.current(project)
+    return unless recovery_policy.valid?
+
+    if Ci::StagePolicy.for_merge(project).active? || recovery_policy.enabled?
       pr_data = client.pull_request(project.full_name, result.pr_number)
       return unless Ci::StagePolicy.merge_ready?(project: project, client: client, pr_data: pr_data)
+      return unless MainCi::MergeGate.allowed?(project: project, number: result.pr_number,
+        head_sha: pr_head_sha(pr_data), client: client)
 
       merge_options[:expected_head_sha] = pr_head_sha(pr_data)
     end
