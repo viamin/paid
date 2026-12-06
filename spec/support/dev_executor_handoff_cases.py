@@ -98,6 +98,25 @@ class ExecutorCases(unittest.TestCase):
         self.assertTrue(all(row['supervisor']['pid'] == 130 for row in rows.values()))
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_orphan_discovery_handles_the_generation_command_error_boundary(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        generation_command = self.manager.command
+
+        def invoke(argv, **kwargs):
+            if argv[0] == 'overmind':
+                return generation_command(argv, **kwargs)
+            return command(argv, **kwargs)
+
+        failure = subprocess.CompletedProcess(['overmind'], 1, stdout=b'', stderr=b'socket absent')
+        with patch.object(self.manager, 'command', side_effect=invoke), \
+                patch('dev_worker_generations.subprocess.run', return_value=failure), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            rows = self.executor.primary_rows(self.editing)
+            with self.assertRaisesRegex(HandoffError, 'primary supervisor ownership'):
+                self.executor.primary_rows(self.target)
+        self.assertEqual({name: row['pid'] for name, row in rows.items()}, {'web': 140, 'jobs': 150})
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def test_unknown_or_live_primary_supervision_cannot_use_orphan_discovery(self):
         _proc, command, process = self.orphan_primary_fixture()
         process(160, 1, ['overmind'], 'overmind')
