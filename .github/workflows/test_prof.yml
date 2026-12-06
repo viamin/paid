@@ -242,6 +242,13 @@ jobs:
         if: inputs.profiler != 'impact_pair'
         run: bin/rails db:create db:schema:load
 
+      - name: Validate scheduler migration in the isolated test database
+        if: inputs.profiler != 'impact_pair'
+        run: |
+          bin/rails db:migrate:primary
+          mkdir -p tmp/test_prof
+          cp db/schema.rb tmp/test_prof/generated-schema.rb
+
       - name: Bootstrap test defaults
         if: inputs.profiler != 'impact_pair'
         run: bin/rails ci:bootstrap_test_defaults
