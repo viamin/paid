@@ -1,6 +1,7 @@
 """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-015 DEVELOPMENT-ENVIRONMENT-UPDATE-016 DEVELOPMENT-ENVIRONMENT-UPDATE-017"""
 import json
 import datetime
+import hashlib
 import os
 import re
 from pathlib import Path
@@ -496,13 +497,13 @@ class ExecutorCases(unittest.TestCase):
         with self.assertRaisesRegex(HandoffError, 'separate'):
             self.executor.validate_target(self.editing, self.revision, self.readiness)
 
-    def test_workflow_or_patch_guard_changes_require_separate_replay_qualification(self):
+    def test_workflow_comparison_binds_original_target_and_rejects_unsupported_changes(self):
         state = self.prepared()
         state['old']['agent']['revision'] = 'a' * 40
         with patch.object(self.executor, 'git', return_value='') as git:
             self.executor.verify_workflow_compatibility(state)
             self.assertEqual(git.call_args.args[3:5], ('a' * 40, self.revision))
-        with patch.object(self.executor, 'git', return_value='app/temporal/workflows/agent_execution_workflow.rb'):
+        with patch.object(self.executor, 'git', return_value='app/temporal/workflows/github_poll_workflow.rb'):
             with self.assertRaisesRegex(HandoffError, 'replay source changed'):
                 self.executor.verify_workflow_compatibility(state)
 
@@ -580,6 +581,48 @@ class ExecutorCases(unittest.TestCase):
         with patch.object(self.executor, 'git', return_value='app/temporal/workflows/github_poll_workflow.rb'):
             with self.assertRaises(HandoffError):
                 self.executor.verify_workflow_compatibility(state)
+
+    def preflight_fixture(self):
+        state = self.prepared()
+        state['old']['agent']['service_identity'] = 'same-services'
+        value = {'service_identity': 'same-services', 'unknown_jobs': [], 'active_runs': 0, 'executing_jobs': 0,
+                 'deployment_revision': 'development:' + self.revision + ':' + hashlib.sha256(b'').hexdigest()}
+        return state, value
+
+    def test_changed_workflow_preflight_refuses_missing_live_replay_evidence(self):
+        state, value = self.preflight_fixture()
+        with patch.object(self.executor, 'verify_workflow_compatibility', return_value=True), \
+                patch.object(self.executor, 'environment', return_value={}), \
+                patch.object(self.manager, 'command', side_effect=['complete', 'executor_preflight:' + json.dumps(value)]):
+            with self.assertRaisesRegex(HandoffError, 'replay qualification is unavailable'):
+                self.executor.preflight(state, True)
+        self.assertFalse((self.manager.directory / 'executor-preflight.json').exists())
+
+    def test_changed_workflow_preflight_requires_the_target_live_replay_check(self):
+        state, value = self.preflight_fixture()
+        value['workflow_replay'] = []
+        with patch.object(self.executor, 'verify_workflow_compatibility', return_value=True), \
+                patch.object(self.executor, 'environment', return_value={}), \
+                patch.object(self.manager, 'command', side_effect=['complete', 'executor_preflight:' + json.dumps(value)]) as command:
+            self.assertEqual(self.executor.preflight(state, True), value)
+            self.assertEqual(command.call_args.kwargs['environment']['PAID_EXECUTOR_REPLAY_REQUIRED'], 'true')
+
+    def test_successful_replay_does_not_allow_stopping_active_work(self):
+        state, value = self.preflight_fixture()
+        value.update(workflow_replay=[], active_runs=1)
+        with patch.object(self.executor, 'verify_workflow_compatibility', return_value=True), \
+                patch.object(self.executor, 'environment', return_value={}), \
+                patch.object(self.manager, 'command', side_effect=['complete', 'executor_preflight:' + json.dumps(value)]):
+            with self.assertRaisesRegex(HandoffError, 'admitted work is still active'):
+                self.executor.preflight(state, True)
+
+    def test_unchanged_workflow_preflight_clears_inherited_replay_override(self):
+        state, value = self.preflight_fixture()
+        with patch.object(self.executor, 'verify_workflow_compatibility', return_value=False), \
+                patch.object(self.executor, 'environment', return_value={'PAID_EXECUTOR_REPLAY_REQUIRED': 'true'}), \
+                patch.object(self.manager, 'command', side_effect=['complete', 'executor_preflight:' + json.dumps(value)]) as command:
+            self.assertEqual(self.executor.preflight(state, True), value)
+            self.assertEqual(command.call_args.kwargs['environment']['PAID_EXECUTOR_REPLAY_REQUIRED'], 'false')
 
     def test_verification_requires_private_evidence_independent_of_umask(self):
         workflows, _, command = self.verification_fixture()
