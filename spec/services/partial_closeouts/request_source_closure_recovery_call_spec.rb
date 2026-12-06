@@ -38,4 +38,34 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery, ".call" do
     expect(run.reload).to be_waiting_recovery
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to exist
   end
+
+  # @spec PARTIAL-CLOSEOUT-065
+  it "keeps the accepted delivery when audit SQL fails" do
+    with_persistent_queue do
+      allow(Audit::RecordEvent).to receive(:call) do
+        ActiveRecord::Base.connection.execute("SELECT 1 / 0")
+      end
+
+      result = described_class.call(agent_run: run, actor: user, boundary: "ui")
+
+      expect(result).to be_queued_without_audit
+      expect(pending_recovery_jobs).to exist
+      expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
+      expect(ActiveRecord::Base.connection.select_value("SELECT 1")).to eq(1)
+    end
+  end
+
+  def with_persistent_queue
+    previous_adapter = SourceClosureRecoveryJob.queue_adapter
+    SourceClosureRecoveryJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+    yield
+  ensure
+    SourceClosureRecoveryJob.queue_adapter = previous_adapter
+    pending_recovery_jobs.destroy_all
+  end
+
+  def pending_recovery_jobs
+    GoodJob::Job.unfinished.where(job_class: SourceClosureRecoveryJob.name)
+      .where("serialized_params -> 'arguments' ->> 0 = ?", run.id.to_s)
+  end
 end
