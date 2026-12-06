@@ -7,6 +7,7 @@ module PartialCloseouts
       def queued? = status == :queued
       def queued_without_audit? = status == :queued_without_audit
       def enqueue_failed? = status == :enqueue_failed
+      def not_waiting? = status == :not_waiting
     end
 
     def self.call(...) = new(...).call
@@ -19,10 +20,14 @@ module PartialCloseouts
 
     # @spec PARTIAL-CLOSEOUT-065
     def call
-      job = SourceClosureRecoveryJob.perform_later(agent_run.id, operator_id: actor.id)
-      return Result.new(status: :enqueue_failed, event: nil) unless job && job.successfully_enqueued?
+      agent_run.with_lock do
+        return Result.new(status: :not_waiting, event: nil) unless agent_run.waiting_recovery?
 
-      record_accepted_request(job)
+        job = SourceClosureRecoveryJob.perform_later(agent_run.id, operator_id: actor.id)
+        return Result.new(status: :enqueue_failed, event: nil) unless job && job.successfully_enqueued?
+
+        record_accepted_request(job)
+      end
     end
 
     private
@@ -30,7 +35,8 @@ module PartialCloseouts
     attr_reader :actor, :agent_run, :boundary
 
     def record_accepted_request(job)
-      Result.new(status: :queued, event: record_event(job))
+      event = AccountActivityEvent.transaction(requires_new: true) { record_event(job) }
+      Result.new(status: :queued, event:)
     rescue ActiveRecord::ActiveRecordError => error
       Rails.logger.error(message: "source_closure_recovery.audit_record_failed", agent_run_id: agent_run.id,
         actor_id: actor.id, boundary:, error_class: error.class.name, error_message: error.message)
