@@ -136,6 +136,12 @@
   `spec/migrations/create_configuration_bundles_spec.rb`, and historical spec
   paths in `docs/experiments/pghero-index-rollup-2026-11-29.json`.
 
+- [x] **POSTGRESQL-PERSISTENCE-022** — When a migration removes a PgHero-reported
+  redundant non-unique index, it SHALL preserve the verified covering index
+  and application rows, use concurrent index operations, and recreate the
+  original index definition on rollback.
+  *Tests:* Duplicate-index repair migration specs carrying this ID.
+
 - [x] **POSTGRESQL-PERSISTENCE-028** — Removing redundant quality-metric run
   and prompt-version prefixes SHALL preserve run/type uniqueness, full prompt
   history including unscored metrics, the partial recent-score index, all other
