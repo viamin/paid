@@ -75,6 +75,7 @@ module ReviewDependencyImages
       @build = build
       @backend = backend
       @execution_permit = execution_permit
+      @account = build.account
     end
 
     def call
@@ -126,7 +127,10 @@ module ReviewDependencyImages
 
         # No review credentials were ever materialized in this container.
         @image = commit_container
-        @build.update!(receipt: @build.receipt.merge("local_image_id" => @image.id, "build_exit_code" => 0))
+        @execution_permit&.verify!(@build, @backend)
+        @build.with_lock do
+          @build.update!(receipt: @build.receipt.merge("local_image_id" => @image.id, "build_exit_code" => 0))
+        end
       rescue StandardError => error
         @error = error
         @deferred = error.is_a?(Prepare::DeferredError) && !@creation_requested
@@ -135,25 +139,43 @@ module ReviewDependencyImages
           @error ||= $!
           stop_monitor
           cleanup
-          receipt = @build.receipt.merge("cleanup_verified" => @cleanup_verified == true,
-            "error_class" => @error&.class&.name, "error_message" => (@error && AgentRun::ErrorMessageSanitizer.call(text: @error.message)), "failure" => (@deferred ? "capacity_deferred_before_execution" : (@error ? "preparation_failed" : nil)),
-            "attempt_consumed" => !@deferred)
-          receipt.merge!(error_receipt("monitor_error", @monitor_error))
-          receipt.merge!(error_receipt("monitor_cleanup_error", @monitor_cleanup_error))
-          receipt.merge!(error_receipt("cleanup_error", @cleanup_error))
-          receipt["response_failed_at"] = @response_failed_at.utc.iso8601(6) if @response_failed_at
-          if @deferred
-            receipt["deferrals"] = (Array(receipt["deferrals"]) + [ { "at" => Time.current.utc.iso8601, "reason" => receipt["error_message"] } ]).last(10)
+          if @execution_permit
+            @execution_permit.settle!(@build) { |owner| persist_result(owner) }
+          else
+            @build.with_lock { persist_result }
           end
-          status = @deferred ? "deferred" : (@error || !@cleanup_verified || !@image ? "failed" : "succeeded")
-          @build.update!(status: status, completed_at: Time.current, receipt: receipt)
-          @execution_permit&.settle!(@build)
         end
       end
       @build
     end
 
     private
+
+    def persist_result(owner = nil)
+      return if owner && @build.current_execution_reservation&.id != owner.id
+
+      lost_authority = owner && owner.state != "running"
+      @error ||= ArgumentError.new("Image execution ownership changed before completion") if lost_authority
+      cancelled = owner && (owner.state == "cancelled" || owner.defer_reason == "operator_cancelled")
+      failure = cancelled ? "operator_cancelled" : (@deferred ? "capacity_deferred_before_execution" : (@error ? "preparation_failed" : nil))
+      receipt = @build.receipt.merge("cleanup_verified" => @cleanup_verified == true,
+        "error_class" => @error&.class&.name,
+        "error_message" => (@error && AgentRun::ErrorMessageSanitizer.call(text: @error.message)),
+        "failure" => failure, "attempt_consumed" => !@deferred)
+      if lost_authority && @image
+        receipt.except!("local_image_id", "build_exit_code")
+        receipt["unaccepted_image_id"] = @image.id
+      end
+      receipt.merge!(error_receipt("monitor_error", @monitor_error))
+      receipt.merge!(error_receipt("monitor_cleanup_error", @monitor_cleanup_error))
+      receipt.merge!(error_receipt("cleanup_error", @cleanup_error))
+      receipt["response_failed_at"] = @response_failed_at.utc.iso8601(6) if @response_failed_at
+      if @deferred
+        receipt["deferrals"] = (Array(receipt["deferrals"]) + [ { "at" => Time.current.utc.iso8601, "reason" => receipt["error_message"] } ]).last(10)
+      end
+      status = @deferred ? "deferred" : (@error || !@cleanup_verified || !@image ? "failed" : "succeeded")
+      @build.update!(status: status, completed_at: (owner&.terminal? && @build.completed_at) || Time.current, receipt: receipt)
+    end
 
     def commit_container
       @execution_permit&.verify!(@build, @backend)
@@ -171,6 +193,7 @@ module ReviewDependencyImages
     end
 
     def execute!(script, user:, phase:, env: [])
+      @execution_permit&.verify!(@build, @backend)
       text = +"".b
       digest = Digest::SHA256.new
       bytes = 0
@@ -227,7 +250,10 @@ module ReviewDependencyImages
         break if monitor_stopped?
 
         ActiveRecord::Base.connection_pool.with_connection do
-          Prepare.ensure_controls!(project: @build.project, backend: @backend)
+          TenantContext.with(@account) do
+            Prepare.ensure_controls!(project: @build.project, backend: @backend)
+            @execution_permit&.verify!(ReviewDependencyBuild.find(@build.id), @backend)
+          end
         end
         observation = @backend.backing_storage_observation
         next if valid_storage_observation?(observation)

@@ -59,6 +59,7 @@ module ExecutionAdmission
       @reservation = reservation
       @job_id = job_id
       @nonce = reservation.permit_nonce
+      @generation = reservation.generation
     end
 
     def claim!(build, backend)
@@ -85,12 +86,12 @@ module ExecutionAdmission
     def verify!(build, backend)
       raise ArgumentError, "Image execution permit has not been claimed" unless @deadline
 
-      @reservation.reload
+      current = ExecutionReservation.find(@reservation.id)
       build.reload
-      raise ArgumentError, "Image execution ownership is no longer current" unless @reservation.state == "running" && build.status == "running"
+      raise ArgumentError, "Image execution ownership is no longer current" unless current.state == "running" && build.status == "running"
       raise ArgumentError, "Image execution deadline expired" unless remaining.positive?
 
-      validate!(build, backend)
+      validate!(build, backend, reservation: current)
     end
 
     def verify_create!(build, backend, config)
@@ -117,29 +118,33 @@ module ExecutionAdmission
 
     def settle!(build)
       @reservation.with_lock do
-        return unless @reservation.state == "running"
+        build.with_lock do
+          yield @reservation if block_given?
+          return unless %w[running cleanup_pending].include?(@reservation.state)
 
-        verified = build.reload.receipt["cleanup_verified"] == true
-        attributes = { state: verified ? "released" : "cleanup_pending" }
-        attributes.merge!(completed_at: Time.current, cleanup_verified_at: Time.current) if verified
-        @reservation.update!(attributes)
+          verified = build.receipt["cleanup_verified"] == true
+          terminal = @reservation.defer_reason == "operator_cancelled" ? "cancelled" : "released"
+          attributes = { state: verified ? terminal : "cleanup_pending" }
+          attributes.merge!(completed_at: Time.current, cleanup_verified_at: Time.current) if verified
+          @reservation.update!(attributes)
+        end
       end
     end
 
     private
 
-    def validate!(build, backend, starting: false)
-      unless @reservation.review_dependency_build_id == build.id &&
-          @reservation.dispatch_job_id == @job_id && @reservation.permit_nonce == @nonce &&
-          @reservation.source_identity == build.dependency_key &&
+    def validate!(build, backend, starting: false, reservation: @reservation)
+      unless reservation.review_dependency_build_id == build.id &&
+          reservation.dispatch_job_id == @job_id && reservation.permit_nonce == @nonce && reservation.generation == @generation &&
+          reservation.source_identity == build.dependency_key &&
           ReviewDependencyImages::Manifest.new(build.manifest).key == build.dependency_key &&
           build.manifest.values_at("project_id", "repository", "base_image") ==
             [ build.project_id, build.project.full_name, build.base_image ] &&
           build.manifest["recipe"] == ReviewDependencyImages::Build.recipe_digest &&
           build.receipt["execution_identity"] == build.execution_identity &&
-          @reservation.user_id == build.user_id && @reservation.container_host == backend.identifier &&
-          @reservation.capacity_class == "background" && build.receipt["limits"] == ReviewDependencyBuild::LIMITS &&
-          AdmitImage::PROFILE.all? { |key, value| @reservation.public_send(key) == value }
+          reservation.user_id == build.user_id && reservation.container_host == backend.identifier &&
+          reservation.capacity_class == "background" && build.receipt["limits"] == ReviewDependencyBuild::LIMITS &&
+          AdmitImage::PROFILE.all? { |key, value| reservation.public_send(key) == value }
         raise ArgumentError, "Image execution permit does not match its source and profile"
       end
       raise Pundit::NotAuthorizedError unless build.user && ProjectPolicy.new(build.user, build.project).update?

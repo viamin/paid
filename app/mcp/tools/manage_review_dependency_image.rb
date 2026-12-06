@@ -7,7 +7,7 @@ module Tools
     def self.tool_name = "manage_review_dependency_image"
     def self.write_operation? = true
     def self.mcp_available? = true
-    def self.description = "Prepare a bounded dependency image build, cancel an unstarted scheduler request, reconcile owned cleanup or a lost commit artifact, or register a published artifact for opt-in PR reviews. Requires project administration and explicit confirmation. Does not publish images or start reviews."
+    def self.description = "Prepare or cancel a scheduler-managed dependency image build, reconcile owned cleanup or a lost commit artifact, or register a published artifact for opt-in PR reviews. Requires project administration and explicit confirmation. Cancellation retains ownership until cleanup is verified. Does not publish images or start reviews."
 
     def self.input_schema
       { type: "object", properties: { project_id: { type: "integer" }, action: { type: "string", enum: %w[prepare cancel register reconcile] }, source_revision: { type: "string" }, build_id: { type: "integer" }, local_image_id: { type: "string" }, published_reference: { type: "string" }, confirmed: { type: "boolean" } }, required: %w[project_id action confirmed] }
