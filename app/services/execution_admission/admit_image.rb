@@ -4,6 +4,8 @@ module ExecutionAdmission
   # Admission runs inside the ordinary dispatcher's capacity lock.
   # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
   class AdmitImage
+    class UnavailableRequest < StandardError; end
+
     PROFILE = {
       profile_name: "review_dependency_image", profile_version: 1,
       cpu_quota: 100_000, memory_bytes: ReviewDependencyBuild::MEMORY_BYTES,
@@ -41,27 +43,43 @@ module ExecutionAdmission
       TenantContext.with(reservation.account) { admit(reservation) }
     rescue Pundit::NotAuthorizedError
       TenantContext.with(reservation.account) { cancel_unstarted_request(reservation) }
+    rescue UnavailableRequest => error
+      reason = AgentRun::ErrorMessageSanitizer.call(text: error.message).truncate(255)
+      TenantContext.with(reservation.account) { cancel_unstarted_request(reservation, reason: reason) }
+    rescue ReviewDependencyImages::Prepare::DeferredError => error
+      TenantContext.with(reservation.account) { park_unstarted_request(reservation, error.message) }
     end
 
     private
 
-    def cancel_unstarted_request(reservation)
+    def cancel_unstarted_request(reservation, reason: "request_authorization_revoked")
       reservation.with_lock do
         next unless ExecutionReservation::UNSTARTED_STATES.include?(reservation.state) && reservation.started_at.nil?
 
         build = reservation.review_dependency_build
         build.with_lock do
-          if build.container_id.present? || build.receipt["container_name"].present?
+          unless build.status == "pending_admission" && build.receipt["attempt_consumed"] == false &&
+              build.container_id.nil? && build.receipt["container_name"].blank?
             reservation.update!(defer_reason: "cleanup_unverified")
             next :waiting
           end
           now = Time.current
           reservation.update!(state: "cancelled", completed_at: now,
-            defer_reason: "request_authorization_revoked", cleanup_verified_at: now)
+            defer_reason: reason, cleanup_verified_at: now)
           build.update!(status: "deferred", completed_at: now,
-            receipt: build.receipt.merge("cleanup_verified" => true, "failure" => "request_authorization_revoked"))
+            receipt: build.receipt.merge("cleanup_verified" => true, "failure" => reason))
           :cancelled
         end
+      end
+    end
+
+    def park_unstarted_request(reservation, reason)
+      reservation.with_lock do
+        return unless %w[requested waiting].include?(reservation.state) && reservation.started_at.nil?
+
+        reservation.update!(state: "requested",
+          defer_reason: AgentRun::ErrorMessageSanitizer.call(text: reason).truncate(255))
+        :parked
       end
     end
 
@@ -83,7 +101,11 @@ module ExecutionAdmission
 
         build = reservation.review_dependency_build
         build.with_lock do
-          backend = Containers.backend_for(reservation.container_host)
+          begin
+            backend = Containers.backend_for(reservation.container_host)
+          rescue ArgumentError, KeyError => error
+            raise UnavailableRequest, "Image backend is unavailable: #{error.class.name}"
+          end
           validate_request!(reservation, build, backend)
           reservation.update!(state: "waiting") if reservation.state == "requested"
           begin
@@ -124,6 +146,8 @@ module ExecutionAdmission
 
       ReviewDependencyImages::Prepare.ensure_controls!(project: reservation.project, backend: backend)
       ReviewDependencyImages::Prepare.validate_execution_limits!(backend: backend)
+    rescue ArgumentError, KeyError, TypeError => error
+      raise UnavailableRequest, error.message
     end
   end
 end
