@@ -371,4 +371,12 @@ RSpec.describe ConflictRepairs::AssessScope do
   def response(output)
     instance_double(AgentHarness::Response, success?: true, output:)
   end
+
+  it "preserves a typed timeout category when the harness times out" do # @spec AUTO-MERGE-015
+    allow(AgentHarness.conductor).to receive(:execute_direct).and_raise(AgentHarness::TimeoutError, "provider timeout")
+
+    result = described_class.call(agent_run:, base_comparison:, result_comparison:)
+
+    expect(result).to have_attributes(status: "unavailable", failure_category: "transient_harness_timeout")
+  end
 end

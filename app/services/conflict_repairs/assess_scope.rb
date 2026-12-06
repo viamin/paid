@@ -9,7 +9,7 @@ module ConflictRepairs
   # carries the complete bounded path inventory with mechanically verified base
   # imports separated from paths needing classification, so the validator never
   # demands classification of evidence it did not supply (#5312).
-  # @spec AUTO-MERGE-010 AUTO-MERGE-011 AUTO-MERGE-013
+  # @spec AUTO-MERGE-010 AUTO-MERGE-011 AUTO-MERGE-013 AUTO-MERGE-015
   class AssessScope
     SCOPE_RECOVERY_PROTOCOL = 2
     TIMEOUT = 45
