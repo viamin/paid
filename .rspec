@@ -5,4 +5,4 @@
 --pattern {spec/services/review_dependency_images/reconcile_artifact_spec.rb,spec/services/review_dependency_images/reconcile_spec.rb,spec/lib/paid/temporal_worker_boot_spec.rb,spec/lib/paid/temporal_worker_dependency_boot_spec.rb}
 --seed 5918
 --format json
---out tmp/test_prof/rspec-recovery-red-5918.json
+--out tmp/test_prof/rspec-recovery-green-5918.json
