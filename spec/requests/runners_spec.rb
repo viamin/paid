@@ -522,6 +522,59 @@ RSpec.describe "Runners" do
     end
   end
 
+  describe "GET /runners/:id/edit" do
+    let(:account) { create(:account) }
+    let(:owner_user) { create(:user, :owner, account: account) }
+    let(:runner) { owner_user.runners.find_or_create_by!(runner_key: "claude", auth_type: "subscription") }
+
+    before { sign_in owner_user }
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "identifies the selected managed OAuth connection separately from host-forwarded auth" do
+      credential = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Claude Runner Login", token: "managed-runner-oauth-secret",
+        expires_at: 2.days.from_now)
+
+      get edit_runner_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Runner Login connection", credential.name)
+      expect(response.body).to include("Paid-managed OAuth connection is selected for this runner")
+      expect(response.body).to include(credential.expiry_label)
+      expect(response.body).to include("Host-forwarded credentials stay separate")
+      expect(response.body).to include(new_runner_login_flow_path(return_to: edit_runner_path(runner)))
+      expect(response.body).not_to include(credential.token)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "directs an expired managed OAuth connection to Runner Logins" do
+      credential = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Expired Claude Runner Login", token: "expired-managed-runner-oauth-secret",
+        expires_at: 1.hour.ago)
+
+      get edit_runner_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include(credential.name, "Expired")
+      expect(response.body).to include("Reconnect in Runner Logins")
+      expect(response.body).to include("cannot authenticate until it is reconnected")
+      expect(response.body).not_to include(credential.token)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "does not show another account's managed OAuth connection" do
+      other_account = create(:account)
+      other_user = create(:user, :owner, account: other_account)
+      other_credential = create(:runner_credential, account: other_account, created_by: other_user,
+        runner_key: "claude", name: "Other Account Runner Login", token: "other-account-oauth-secret")
+
+      get edit_runner_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).not_to include(other_credential.name, other_credential.token)
+    end
+  end
+
   describe "PATCH /runners/settings" do
     before do
       sign_in user
