@@ -72,19 +72,27 @@ module Capacity
     end
 
     def warn_about_missing_rates
-      runs_missing_rate.find_each do |run|
-        Rails.logger.warn(
-          message: "capacity.infrastructure_spend_rate_missing",
-          agent_run_id: run.id,
-          container_host: run.workspace_volume_host
-        )
+      overlapping_runs.in_batches do |batch|
+        runs_missing_rate(batch).order(:id).each do |run|
+          Rails.logger.warn(
+            message: "capacity.infrastructure_spend_rate_missing",
+            agent_run_id: run.id,
+            container_host: run.workspace_volume_host
+          )
+        end
       end
     end
 
-    def runs_missing_rate
-      overlapping_runs
-        .where(rate_cents_per_hour_expression.lteq(0))
-        .select(:id, :container_host, :external_metadata)
+    def runs_missing_rate(scope)
+      eligible = scope.select(:id, :container_host, :external_metadata)
+      source = <<~SQL.squish
+        (WITH eligible_runs AS MATERIALIZED (#{eligible.to_sql})
+         SELECT * FROM eligible_runs) AS agent_runs
+      SQL
+      AgentRun.unscoped.from(source).where(rate_cents_per_hour_expression.lteq(0))
+        .select(:id, :container_host, Arel.sql(<<~SQL.squish))
+          jsonb_build_object('planned_container_host', agent_runs.external_metadata->'planned_container_host') AS external_metadata
+        SQL
     end
 
     def spend_cents_sql
