@@ -1045,7 +1045,7 @@ module Activities
       return :skipped if reviews.nil? || unresolved_threads.nil?
 
       reviews = current_tdd_test_review_verdicts(project, issue, reviews, pr_data:)
-      unresolved_threads = current_tdd_unresolved_threads(project, issue, unresolved_threads, pr_data:)
+      unresolved_threads = current_tdd_unresolved_threads(project, issue, unresolved_threads, reviews:, pr_data:)
       last_run = last_completed_run(project, issue)
       status_triggers = check_review_bot_status(reviews, unresolved_threads,
         project: project, last_run: last_run, client: client, issue: issue,
@@ -1085,25 +1085,30 @@ module Activities
       end
     end
 
-    # Drops paid-agent thread comments left by a stale (pre-revision) test
-    # review from each thread's comment list before the thread is evaluated
-    # by check_review_bot_status. GitHub does not resolve review threads
-    # when the review that created them is dismissed (see
-    # Api::GithubProxyController#dismiss_stale_changes_requested_reviews),
-    # so an old paid-agent change-request thread otherwise survives past a
-    # newer clean review and re-triggers "paid-test-changes-requested",
-    # breaking the freshness guarantee in current_tdd_test_review_verdicts.
-    # Non-paid-agent comments in the same thread are left untouched.
-    def current_tdd_unresolved_threads(project, issue, unresolved_threads, pr_data: nil)
+    # GitHub does not resolve threads when their review is dismissed. Drop
+    # paid-agent comments from an older revision, or comments superseded by a
+    # tracked purpose-bound clean review. Preserve other reviewers' comments.
+    # @spec TDD-PR-006 TDD-PR-008
+    def current_tdd_unresolved_threads(project, issue, unresolved_threads, reviews:, pr_data: nil)
       paid_agent_logins = tdd_paid_agent_review_logins
+      clean_review_at = completed_tdd_test_contract_review_at(project, issue, reviews)
 
       unresolved_threads.map do |thread|
         comments = thread[:comments].reject do |comment|
           paid_agent_logins.include?(comment[:author]&.downcase) &&
-            !tdd_thread_comment_current_for_revision?(project, issue, comment, pr_data:)
+            (!tdd_thread_comment_current_for_revision?(project, issue, comment, pr_data:) ||
+              clean_review_at && comment[:created_at] && comment[:created_at] < clean_review_at)
         end
         thread.merge(comments: comments)
       end
+    end
+
+    def completed_tdd_test_contract_review_at(project, issue, reviews)
+      latest = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
+      return unless review_bot_review_status_from(reviews, latest) == :clean
+
+      run = attempted_automatic_review_runs(project, issue).completed.find_by(review_posted_at: latest[:submitted_at])
+      run&.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE ? run.review_posted_at : nil
     end
 
     def tdd_review_current_for_revision?(project, issue, review, pr_data: nil)
