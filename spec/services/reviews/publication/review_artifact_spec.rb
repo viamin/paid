@@ -168,6 +168,16 @@ RSpec.describe Reviews::Publication::ReviewArtifact do
   end
 
   # @spec REVIEW-PR-010
+  it "does not interpret a false provider summary as an absent optional summary" do
+    submission = described_class.submission(body: "", comments: [ { "body" => "Finding" } ])
+    result = described_class.provider_result(
+      submission:, review: review(body: false), comments: [ comment ], current_head_sha: "head-sha"
+    )
+
+    expect(result.status).to eq(:incomplete)
+  end
+
+  # @spec REVIEW-PR-010
   it "rejects a non-string provider inline body" do
     submission = described_class.submission(body: "", comments: [ { "body" => "Finding" } ])
     result = described_class.provider_result(
