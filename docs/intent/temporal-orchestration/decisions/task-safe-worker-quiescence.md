@@ -23,6 +23,14 @@ additional worker registrations. Such a configuration requires its own
 ownership protocol before it can advertise this capability. This constraint
 covers Paid's actual registered workflow scope, not a general SDK guarantee.
 
+Default pool storage is scoped to the workspace, kernel boot ID and PID-namespace
+init start time. All worker generations in one container boot share it; a fresh
+host or container boot cannot reuse inode metadata from the prior boot. Missing
+or malformed boot identity refuses startup. An explicit shared-directory override
+keeps its existing semantics, including fail-closed inode and capacity checks.
+Changing default-directory layout requires a drained update or an unchanged
+explicit override during overlap; it must not create independent live budgets.
+
 A capability is not accepted from a source audit or a file-lock test alone.
 TEMPORAL-ORCHESTRATION-021 remains an open implementation claim until the real
 supported SDK/server matrix below passes with truthful cleanup evidence.

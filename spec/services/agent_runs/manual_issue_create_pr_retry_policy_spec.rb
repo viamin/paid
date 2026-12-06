@@ -57,6 +57,15 @@ RSpec.describe AgentRuns::ManualIssueCreatePrRetryPolicy do
     expect(policy.assess(run)).to have_attributes(eligible?: false, reason: :implementation_work_produced)
   end
 
+  it "preserves recorded main-agent output even when iteration counters are zero" do
+    run = create(:agent_run, :failed, project:, issue:, goal: "create_pr", trigger_type: "manual", auto_pick: false,
+      iterations: 0, runners_attempted: [
+        { "runner" => "codex", "success" => true, "execution_kind" => "main_agent", "output_chars" => 250 }
+      ])
+
+    expect(policy.assess(run)).to have_attributes(eligible?: false, reason: :implementation_work_produced)
+  end
+
   it "refuses a retained unpublished result before its execution counters record work" do
     run = create(:agent_run, :failed, project:, issue:, goal: "create_pr", trigger_type: "manual", auto_pick: false,
       unpublished_result_commit_sha: "b" * 40)
