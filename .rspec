@@ -2,8 +2,3 @@
 --format progress
 --color
 --profile 5
-
---pattern spec/services/review_dependency_images/prepare_spec.rb,spec/models/execution_reservation_spec.rb
---seed 6152
---format json
---out tmp/test_prof/central-admission-requests.json

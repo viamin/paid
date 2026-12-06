@@ -59,6 +59,70 @@ RSpec.describe Capacity::RunAdmission do
     }.to raise_error(ArgumentError, /positive/)
   end
 
+  context "when an image request has a scheduler capacity promise" do
+    let(:build_request) { create(:review_dependency_build, project: project, user: user, status: "pending_admission") }
+    let!(:reservation) { create(:execution_reservation, review_dependency_build: build_request) }
+
+    before do
+      user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 10,
+        max_parallel_agents_per_project: 1)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "does not reserve capacity for an ordinary requested record" do
+      decision = described_class.call(user: user, project: project)
+
+      expect(decision[:allowed]).to be(true)
+      expect(decision[:project_active_count]).to eq(0)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "prevents an agent refill from taking the image's promised project slot" do
+      reservation.update!(state: "waiting")
+
+      decision = described_class.call(user: user, project: project)
+
+      expect(decision[:allowed]).to be(false)
+      expect(decision[:reason]).to eq("project_hard_ceiling")
+      expect(decision[:project_active_count]).to eq(1)
+    end
+
+    # @spec EXECUTION-ADMISSION-003
+    it "releases an unstarted promise when its finite request window expires" do
+      reservation.update!(state: "waiting")
+
+      travel_to(reservation.request_expires_at + 1.second) do
+        decision = described_class.call(user: user, project: project)
+        expect(decision[:allowed]).to be(true)
+        expect(decision[:project_active_count]).to eq(0)
+      end
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "does not count the promise again after the source build owns admission" do
+      reservation.update!(state: "waiting")
+      reservation.update!(state: "admitted", admitted_at: Time.current)
+      build_request.update!(status: "queued")
+
+      decision = described_class.call(user: user, project: project)
+
+      expect(decision[:project_active_count]).to eq(1)
+      expect(decision[:global_active_count]).to eq(1)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "preserves global slots even when the later candidate belongs to another project" do
+      reservation.update!(state: "waiting")
+      allow(Capacity::GlobalLimit).to receive_messages(enabled?: true, max_concurrent_executions: 1)
+      other_project = create(:project, account: account, created_by: user)
+
+      decision = described_class.call(user: user, project: other_project)
+
+      expect(decision[:allowed]).to be(false)
+      expect(decision[:global_active_count]).to eq(1)
+    end
+  end
+
   def admission_for(host:, limit:)
     described_class.call(
       user: user,
