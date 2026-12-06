@@ -8,9 +8,10 @@
 
 - [ ] **TEMPORAL-ORCHESTRATION-033** — While open agent executions contain
   quality-gate, MCP provisioning or pre-clone proxy patch markers, the workflow
-  SHALL preserve their compatibility branches and replay their recorded command
-  sequence. A configured runtime bound SHALL NOT substitute for observing that
-  those executions have closed.
+  SHALL recognize those markers through SDK deprecation while preserving the
+  current activity sequence for newer, unmarked histories. A configured runtime
+  bound SHALL NOT substitute for observing that those executions have closed
+  (#6074).
   *Tests:* `spec/temporal/workflow_replay_fixtures_spec.rb`.
   *Code:* `Workflows::AgentExecutionWorkflow`.
 
