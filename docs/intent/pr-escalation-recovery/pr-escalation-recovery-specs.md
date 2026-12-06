@@ -57,7 +57,8 @@
   from a draft conversion only when provider-neutral timeline history records a
   `converted_to_draft` event by a trusted owner after the current cycle began
   and the live draft PR HEAD equals the HEAD recorded for that cycle. An
-  escalated pull request's cycle begins at its escalation.
+  escalated pull request's cycle begins at its escalation. Concurrent scans
+  SHALL consume that cycle's transition once only.
   The system SHALL fail closed and preserve the escalation, counters, reset
   markers, token allowance, and holds when the PR was already draft, history is
   unavailable, the actor is untrusted, the event is old, or the HEAD changed.

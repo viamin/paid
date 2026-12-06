@@ -1895,10 +1895,12 @@ module Activities
     # @spec PR-ESCALATION-005 @spec PR-ESCALATION-029
     def maybe_restart_draft(project, issue, pr_data)
       return false unless pr_data&.draft
+      expected_identity = draft_restart_identity(issue)
       return false unless authorized_draft_restart?(project, issue, pr_data)
 
       issue.with_lock do
         issue.reload
+        return false unless draft_restart_identity(issue) == expected_identity
         return false unless authorized_draft_restart?(project, issue, pr_data)
 
         had_escalated_label = issue.has_label?(PAID_ESCALATED_LABEL)
@@ -1914,6 +1916,10 @@ module Activities
       logger.info(message: "pr_scanner.phase_restarted", project_id: project.id,
         pr_number: issue.github_number, previous_phase: issue.pr_review_phase_before_last_save)
       true
+    end
+
+    def draft_restart_identity(issue)
+      [ issue.pr_review_phase, *draft_restart_boundary(issue) ]
     end
 
     def restart_non_escalated_draft(issue)
