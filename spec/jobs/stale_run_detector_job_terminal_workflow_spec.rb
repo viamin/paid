@@ -6,7 +6,7 @@ require "temporalio/client"
 RSpec.describe StaleRunDetectorJob do # @spec TEMPORAL-ORCHESTRATION-032
   let(:project) { create(:project) }
   let(:workflow_status) { Temporalio::Client::WorkflowExecutionStatus::FAILED }
-  let(:description) { instance_double(Temporalio::Client::WorkflowExecutionDescription, status: workflow_status) }
+  let(:description) { instance_double(Temporalio::Client::WorkflowExecution::Description, status: workflow_status) }
   let(:handle) { instance_double(Temporalio::Client::WorkflowHandle, describe: description) }
   let(:client) { instance_double(Temporalio::Client, workflow_handle: handle) }
   let!(:run) { cleaned_run("terminal-workflow") }
@@ -85,6 +85,26 @@ RSpec.describe StaleRunDetectorJob do # @spec TEMPORAL-ORCHESTRATION-032
     described_class.perform_now
 
     expect(run.reload.status).to eq("completed")
+  end
+
+  it "pins the stored execution run ID when observing workflow status" do
+    run.update!(temporal_run_id: "recorded-execution")
+
+    described_class.perform_now
+
+    expect(client).to have_received(:workflow_handle).with("terminal-workflow", run_id: "recorded-execution")
+  end
+
+  it "refuses a changed execution run ID after the external read" do
+    allow(handle).to receive(:describe) do
+      run.update!(temporal_run_id: "new-execution")
+      description
+    end
+
+    described_class.perform_now
+
+    expect(run.reload.status).to eq("running")
+    expect(run.temporal_run_id).to eq("new-execution")
   end
 
   it "defers unavailable workflow observations without sending commands" do
