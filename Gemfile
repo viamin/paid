@@ -93,11 +93,10 @@ gem "aws-sdk-s3", require: false
 # correction (#560). 0.46.3 contains the bare-caller-watchdog commit/deadline
 # correction (viamin/agent-harness#563).
 # Temporary CLI text corrections; remove after viamin/agent-harness#585
-# and viamin/agent-harness#590 release. Includes merged Claude limit
-# classification (#595), MiniMax/GLM diagnostics (#597/#601), and Codex
-# stdin transport (#600) without CLI pin changes.
+# and viamin/agent-harness#590 release. Includes the accepted Claude refresh
+# contract (#603) and the operating transport/diagnostic fixes (#595/#597/#600/#601).
 gem "agent-harness", "0.46.3", git: "https://github.com/viamin/agent-harness.git",
-  ref: "b1f091659b2189dcf210b770bf6f710a419acdec"
+  ref: "7454d3cc4c6e6cf2bddc48b5556576335f05a293"
 
 
 # Runtime model registry for canonical model metadata, pricing, and capabilities.
