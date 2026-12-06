@@ -169,3 +169,11 @@
   access, and restore the original single-column index definition on rollback.
   *Tests:* `spec/migrations/remove_redundant_review_dependency_build_project_index_spec.rb`.
   *Code:* `RemoveRedundantReviewDependencyBuildProjectIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-031** — When a valid nonunique PostgreSQL
+  btree index has a redundant single-column prefix index, the persistence layer
+  SHALL remove the redundant index with a reversible concurrent migration while
+  retaining the covering index. Migration coverage SHALL verify removal,
+  rollback, reapplication, and a lookup plan using the retained index.
+  *Tests:* `spec/migrations/remove_redundant_service_container_metrics_index_spec.rb`.
+  *Code:* `RemoveRedundantServiceContainerMetricsIndex`.

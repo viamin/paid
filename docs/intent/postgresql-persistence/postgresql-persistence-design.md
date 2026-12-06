@@ -136,6 +136,11 @@ index. A concurrent migration removes only the redundant run and prompt-version
 prefixes; concurrent rollback restores both. Other indexes, score data, foreign
 keys and tenant policies remain intact.
 
+Prefix-redundant nonunique btree indexes are removed with reversible concurrent
+migrations when a valid retained index has the redundant index's columns as its
+leading key. The migration coverage verifies removal, rollback, reapplication,
+and the retained lookup path before the canonical schema dump is updated.
+
 ## Deferred Work
 
 Scale-triggered follow-ups identified in the RDR remain deferred: partitioning
