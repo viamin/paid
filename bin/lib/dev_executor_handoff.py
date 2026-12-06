@@ -243,7 +243,7 @@ class ExecutorHandoff:
         try:
             output = self.manager.command(['overmind', 'status', '--socket', str(workspace / '.overmind.sock')],
                                           cwd=workspace, timeout=5)
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError, HandoffError):
             if workspace != self.manager.root or not self.manager.primary_socket_absent():
                 raise HandoffError('primary supervisor ownership is unavailable')
             return self.orphan_primary_rows(workspace)

@@ -523,7 +523,8 @@ Use the existing unchanged 120-second exclusive SDK protocol for the complete
 old cohort. Revalidate target source after acknowledgement and before recording
 stop intent. Busy, changing or unknown observations defer before signals.
 
-An absent editing-checkout Overmind socket may use an orphaned primary tmux
+An absent editing-checkout Overmind socket, including a command failure normalized
+by the generation manager, may use an orphaned primary tmux
 binding only after bounded discovery proves one user-owned server and its exact
 service pane chains, with no live primary Overmind or unknown panes. Bind PID
 start times, socket label and pane identities before maintenance. Capture that
