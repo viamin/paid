@@ -100,8 +100,11 @@ invent a terminal database write, assessment or renewed retry allowance.
 The stale-run detector may reconcile missing failure bookkeeping before the
 execution-age timeout only after fresh Temporal evidence reports FAILED for
 the same stored workflow identity, including its execution run ID when recorded.
-The latest owned container, service and
-worktree cleanup phases must have completed and no resource identity may remain.
+The latest owned container, service and worktree cleanup phases must have
+completed, with no container, runner or service-container identity remaining.
+Retained worktree records must be marked cleaned; an archived path must match
+its cleaned record. Preserve these records and service configuration history
+without repeating cleanup. Active or unverified worktree ownership defers recovery.
 Inspect at most five candidates per sweep with five-second, nonretrying status
 reads. Recheck identity, cleanup and running state under the row lock; preserve
 finished runs, withheld verification, human issue decisions and original scope

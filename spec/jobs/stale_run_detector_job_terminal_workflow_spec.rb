@@ -182,6 +182,44 @@ RSpec.describe StaleRunDetectorJob do # @spec TEMPORAL-ORCHESTRATION-032
     expect(client).not_to have_received(:workflow_handle)
   end
 
+  it "preserves cleaned worktree and service history while settling the failed run" do
+    worktree = create(:worktree, :cleaned, project: project, agent_run: run)
+    run.update!(worktree_path: worktree.path, service_environment: { "DATABASE_URL" => "postgresql://test/history" })
+    history = run.attributes.slice("worktree_path", "service_environment")
+    cleaned_at = worktree.reload.cleaned_at
+    expect(Containers::ServiceProvisioner).not_to receive(:new)
+
+    described_class.perform_now
+
+    expect(run.reload.status).to eq("failed")
+    expect(run.attributes.slice(*history.keys)).to eq(history)
+    expect(worktree.reload).to have_attributes(status: "cleaned", cleaned_at: cleaned_at)
+  end
+
+  it "does not observe a workflow while its worktree is active" do
+    worktree = create(:worktree, project: project, agent_run: run)
+    run.update!(worktree_path: worktree.path)
+
+    described_class.perform_now
+
+    expect(run.reload.status).to eq("running")
+    expect(client).not_to have_received(:workflow_handle)
+  end
+
+  it "preserves worktree ownership acquired during the external read" do
+    worktree = create(:worktree, :cleaned, project: project, agent_run: run)
+    run.update!(worktree_path: worktree.path)
+    allow(handle).to receive(:describe) do
+      worktree.update!(status: "active", cleaned_at: nil)
+      description
+    end
+
+    described_class.perform_now
+
+    expect(run.reload.status).to eq("running")
+    expect(worktree.reload.status).to eq("active")
+  end
+
   it "bounds fresh status reads and disables RPC retries" do
     described_class.perform_now
 
