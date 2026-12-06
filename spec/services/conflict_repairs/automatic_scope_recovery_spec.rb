@@ -530,6 +530,8 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
     it "does not retry deterministic truncated comparison evidence" do # @spec AUTO-MERGE-015
       allow(client).to receive(:compare_summary).and_return({ files: Array.new(ConflictRepairs::AssessScope::MAX_COMPARE_FILES) { {} } })
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_call_original
+      expect(Llm::Request).not_to receive(:call)
 
       expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
 
