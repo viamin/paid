@@ -125,11 +125,6 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
     return unless result.evidence&.status == "unavailable"
     return result.reason if result.reason.present?
 
-    explanation = result.evidence.explanation.to_s
-    return "deterministic_incomplete" if explanation.match?(/truncated|incomplete/i)
-    return "authentication_failure" if explanation.match?(/AuthenticationError/)
-    return "transient_harness_timeout" if explanation.match?(/TimeoutError/)
-
     "deterministic_unavailable"
   end
 end

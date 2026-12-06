@@ -102,6 +102,14 @@ RSpec.describe ConflictRepairs::AssessScope do
     expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment was unavailable (AgentHarness::Error)")
   end
 
+  it "preserves a typed timeout category when the harness times out" do # @spec AUTO-MERGE-015
+    allow(AgentHarness.conductor).to receive(:execute_direct).and_raise(AgentHarness::TimeoutError, "provider timeout")
+
+    result = described_class.call(agent_run:, base_comparison:, result_comparison:)
+
+    expect(result).to have_attributes(status: "unavailable", failure_category: "transient_harness_timeout")
+  end
+
   it "bounds the harness request by the supplied enclosing deadline" do # @spec AUTO-MERGE-011
     response = instance_double(AgentHarness::Response, success?: true,
       output: { approved: true, explanation: "ok", base_imported_paths: [ "docs/base.md" ],
