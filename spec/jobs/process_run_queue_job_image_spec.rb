@@ -79,6 +79,35 @@ RSpec.describe ProcessRunQueueJob do
     expect(ExecutionReservation.count).to eq(1)
   end
 
+  # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-006
+  it "settles an expired waiting request without retaining its host promise" do
+    reservation.update!(state: "waiting")
+
+    travel_to(reservation.request_expires_at + 1.second) do
+      described_class.new.perform
+    end
+
+    expect(reservation.reload.state).to eq("expired")
+    expect(reservation.cleanup_verified_at).to be_present
+    expect(build_request.reload.status).to eq("deferred")
+    expect(build_request.receipt["attempt_consumed"]).to be(false)
+    expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+  end
+
+  # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-006
+  it "parks an already waiting request without holding capacity while its account is paused" do
+    reservation.update!(state: "waiting")
+    original_expiry = reservation.request_expires_at
+    account.update!(scheduler_paused_at: Time.current)
+
+    described_class.new.perform
+
+    expect(reservation.reload.state).to eq("requested")
+    expect(reservation.request_expires_at).to eq(original_expiry)
+    expect(build_request.reload.status).to eq("pending_admission")
+    expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+  end
+
   %i[project account].each do |scope|
     # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-009
     it "parks an image request while #{scope} scheduling is paused" do
