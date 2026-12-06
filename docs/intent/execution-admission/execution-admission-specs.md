@@ -1,7 +1,8 @@
 # EARS: Central execution admission
 
-These claims are unchecked. RDR-084 has an exact-revision owner decision;
-its validation and Final LID handoff remain prerequisites to implementation.
+These claims remain unchecked. Final RDR-084 records the exact-revision owner
+decision and completed architecture handoff. Delivery must supply the linked
+failing-first tests, implementation and activation evidence.
 
 - [ ] **EXECUTION-ADMISSION-001** — Paid SHALL route each supported execution request through one durable scheduler-owned admission boundary, preserving source identity, tenant ownership, reviewed profile, canonical capacity domain, finite expiry and idempotency; a GoodJob/Temporal delivery or caller timeout SHALL NOT itself authorize execution or create a replacement attempt.
 - [ ] **EXECUTION-ADMISSION-002** — When approved work is pending, scheduler admission SHALL protect its bounded headroom according to the shared priority/fairness policy, allow running work to finish and other work to use remaining capacity, and preserve other-host eligibility; duplicate delivery or automatic reconciliation SHALL NOT silently renew pending expiry or grant permanent workload-type priority.

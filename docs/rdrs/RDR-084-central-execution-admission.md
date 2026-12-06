@@ -3,11 +3,11 @@
 ## Metadata
 
 - **Date:** 2026-12-06
-- **Status:** Accepted
+- **Status:** Final
 - **Owner decision:** On 2026-12-06 the owner explicitly accepted PR #6153 at
   `597af8865798005a4cbae4dbdda3531638989010` with “i accept that revision”.
-  This records acceptance of that recommendation and linked design; it does
-  not claim implementation, Final handoff or operating activation.
+  The finalization record below completes that decision's LID handoff.
+  Implementation and operating activation remain separate claims.
 - **Prior RDR impact:** Extends RDR-043's agent admission to Paid-owned execution
   types; preserves RDR-083's host/quota distinction and RDR-060's physical
   resource ledger. Chat and maintenance feature-authority gates remain separate.
@@ -52,10 +52,10 @@ execution authority merely by being representable.
 
 | Assumption | Status | Verification/evidence | If wrong |
 | --- | --- | --- | --- |
-| Existing policy/accounting interfaces can remain the authority | Source-supported | `Capacity::RunAdmission`, `RequestedResources`, `AdmissionSnapshot`, backend observations; producer inventory at `4fb188825` | Change the adapter boundary before implementation; do not fork policy |
-| Container creation can be fenced across every Paid producer | Pending decisive proof | Local/remote/Swarm, direct-start, child and CLI conformance cases in the validation plan | Strict-mode rollout cannot be Final/complete with a bypass |
-| Interactive headroom can coexist with bounded background progress | Pending decisive proof | Saturated-host simulation with interactive bursts, pending build and expiry/fairness cases | Revise the lane policy/profile bounds before activation |
-| Existing workflows can adopt permits without unsafe replay changes | Pending per-path proof | Actual legacy-history replay, dispatch-loss and late-delivery tests for each affected workflow | Keep that adapter unavailable until its compatibility path is proven |
+| Existing policy/accounting interfaces can remain the authority | Verified for the design handoff | Existing explicit profile override, accounting source and 51 admission examples in the validation below; interfaces are unchanged through accepted `a933ea9d` | Change the adapter boundary rather than fork policy |
+| Container creation can be fenced across every Paid producer | Feasibility verified; integration coverage remains gated | Experimental checks intercept real local/remote/Swarm create/start boundaries and reject stale or mismatched permits; the inventory identifies direct/CLI paths that need equivalent adapters or an unavailable result | An uncovered producer blocks strict activation; prototype success cannot waive conformance |
+| Interactive headroom can coexist with bounded background progress | Feasible with partitioned budgets; deployment proof remains required | Reference scenarios preserve interactive/control allocations, allow background progress, expire pending promises and protect both memory and the last execution slot | Revise profile bounds before activation if physical resources or served worker slots cannot satisfy them |
+| Existing workflows can adopt permits without unsafe replay changes | Activity/job boundary verified for initial delivery | Existing owner identity reaches provisioning; 17 actual saved-history replay cases and 17 terminal-control examples pass without workflow changes | Any adapter changing workflow commands needs its own patch/replay proof before activation |
 
 ## Prior-RDR impact
 
@@ -101,15 +101,19 @@ legacy history replay and a bounded operating demonstration.
 - LLD: [central execution admission](../intent/execution-admission/execution-admission-design.md).
 - EARS: [EXECUTION-ADMISSION-001–011](../intent/execution-admission/execution-admission-specs.md).
 - Inventory: [current producers and gaps](../intent/execution-admission/producer-inventory.md).
-- Implementation prerequisite: **Blocked by Final RDR-084 and reconciled
-  execution-admission HLD/LLD/EARS claims.** Filing or merging this proposal
-  does not satisfy that prerequisite. #6152 remains open for delivery.
+- Implementation prerequisite: Final RDR-084 and the linked HLD/LLD/EARS
+  are reconciled in this revision. Delivery may begin through ordinary LID
+  controls; implementation PRs retain `Depends on #6153` until this handoff
+  merges. #6152 remains open for the image consumer, and #5520 retains broader
+  acceptance/maintenance delivery. Neither is completed by this record.
 
 ## Finalization record
 
-Not Final. Exact-revision owner acceptance is recorded above. The following
-handoff review resolves the design boundaries; decisive feasibility validation
-remains outstanding. No implementation or operating eligibility is claimed.
+Final for design handoff on 2026-12-06. Exact-revision owner acceptance is
+recorded above; the recommendation and rollout guard are unchanged. The HLD,
+LLD, eleven unchecked EARS claims and implementation issue #6152 are reconciled.
+This establishes ordinary delivery eligibility, not implemented behavior or
+permission to activate an unproven adapter.
 
 - **Contradictions:** Delivery priority cannot reserve physical resources, so
   the LLD requires both protected headroom and served worker slots. Admission
@@ -120,9 +124,19 @@ remains outstanding. No implementation or operating eligibility is claimed.
   resource-profile override establish the reusable policy boundary. The
   isolated feasibility experiment checks backend interception and lane
   accounting alongside complete existing admission and replay files. Its
-  results must include the experimental file itself; discovering a file or
-  passing only the existing tests is insufficient. Reference-model success
-  will not establish application integration or operating coverage.
+  [verified run 47628490734](https://github.com/viamin/paid/actions/runs/47628490734)
+  passed all 103 examples with zero failures, pending examples or outside
+  errors: 18 experimental cases, 51 admission cases, 17 terminal-control cases
+  and 17 actual saved-history replay cases. Downloaded reporter SHA-256 is
+  `586b6644dabb88d8091195eec62e3b86aca902996e03271d77938d58a4d36395`.
+  The [quarantined experiment](https://github.com/viamin/paid/blob/f83d8630e4044125f9bf3483599834aae4ef09c5/.ephemeral-tests/central_admission_feasibility_spec.rb)
+  includes the memory-only counterexample that admits a small agent into the
+  last project slot, then demonstrates the slot-aware promise preserving build
+  eligibility without raising the ceiling. It also exercises missing/stale,
+  wrong-owner, wrong-host, oversized and released permits at backend entry.
+  This resolves feasibility, not application integration or operating coverage;
+  the experimental branch must never merge. Earlier runs with incomplete
+  discovery or setup failure are not part of this proof.
 - **Pairwise reconciliation:** RDR-043 owns capacity observations, guardrails
   and reviewed profiles; RDR-084 extends their consumers without replacing
   them. RDR-083 owns canonical host scope and cross-host quotas; neither is
@@ -145,9 +159,12 @@ remains outstanding. No implementation or operating eligibility is claimed.
   conformance, rollout and operating acceptance remain delivery obligations.
   The first image/agent slice cannot establish universal central control.
 
-The recommendation accepted at `597af886` is unchanged. Pending validation
-checks the feasibility of that decision; it does not substitute narrower
-requirements or mark EXECUTION-ADMISSION claims implemented.
+The recommendation accepted at `597af886` is unchanged. This evidence supports
+that decision without substituting narrower delivery requirements. CPU/disk
+profiles, served worker slots, concurrent admission, tenant fairness, provider
+creation intents, cancellation and cleanup still require implementation and
+per-adapter validation before activation. No EXECUTION-ADMISSION claim is
+marked implemented; no worker adoption or operating acceptance is claimed.
 
 ## Closeout and post-mortem trigger
 

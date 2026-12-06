@@ -5,8 +5,9 @@ prefix: EXECUTION-ADMISSION
 
 # Central execution admission
 
-This is the design under accepted [RDR-084](../../rdrs/RDR-084-central-execution-admission.md).
-Its validation and Final LID handoff remain incomplete.
+This is the delivery design under Final [RDR-084](../../rdrs/RDR-084-central-execution-admission.md).
+Its architecture handoff is complete; implementation and operating acceptance
+remain incomplete.
 No reservation table, adapter, rollout flag or provisioning gate described here
 is implemented by this design change. The [producer inventory](producer-inventory.md)
 records the current gaps.
