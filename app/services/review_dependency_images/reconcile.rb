@@ -19,14 +19,21 @@ module ReviewDependencyImages
       raise ArgumentError, "Scheduler-owned cleanup required" unless reservation
 
       reservation.with_lock do
-        expired = reservation.execution_deadline_at && reservation.execution_deadline_at <= Time.current
-        cancelled = reservation.defer_reason == "operator_cancelled" &&
-          (build.container_id.present? || build.receipt["container_name"].blank?)
-        unless %w[running cleanup_pending].include?(reservation.state) && (expired || cancelled)
+        unless execution_cleanup_ready?(reservation: reservation, build: build)
           raise ArgumentError, "Image execution is not ready for cleanup"
         end
         reconcile_reservation(build: build, user: nil, backend: backend, local_image_id: nil)
       end
+    end
+
+    def self.execution_cleanup_ready?(reservation:, build:, now: Time.current)
+      return false unless %w[running cleanup_pending].include?(reservation.state)
+      return true if reservation.execution_deadline_at && reservation.execution_deadline_at <= now
+      return false unless reservation.state == "cleanup_pending"
+
+      known_creation = build.container_id.present? || build.receipt["container_name"].blank?
+      finished = build.status == "failed" && build.completed_at.present?
+      known_creation && (finished || reservation.defer_reason == "operator_cancelled")
     end
 
     def self.reconcile_reservation(build:, user:, backend:, local_image_id:)

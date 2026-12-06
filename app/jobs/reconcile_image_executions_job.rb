@@ -15,7 +15,7 @@ class ReconcileImageExecutionsJob < ApplicationJob
   def perform
     candidates = TenantContext.with_system_access do
       ExecutionReservation.where(kind: "review_dependency_image", state: %w[running cleanup_pending])
-        .where("execution_deadline_at <= :now OR defer_reason = 'operator_cancelled'", now: Time.current)
+        .where("state = 'cleanup_pending' OR execution_deadline_at <= :now", now: Time.current)
         .joins(:review_dependency_build)
         .where("COALESCE(review_dependency_builds.receipt->'automatic_cleanup_attempts', '0'::jsonb) IN ('0'::jsonb, '1'::jsonb, '2'::jsonb)")
         .includes(:account, :review_dependency_build).order(:execution_deadline_at, :id).limit(100).to_a
@@ -42,10 +42,7 @@ class ReconcileImageExecutionsJob < ApplicationJob
       build.with_lock do
         return false unless build.current_execution_reservation&.id == reservation.id
 
-        expired = reservation.execution_deadline_at && reservation.execution_deadline_at <= Time.current
-        cancelled = reservation.defer_reason == "operator_cancelled" &&
-          (build.container_id.present? || build.receipt["container_name"].blank?)
-        return false unless expired || cancelled
+        return false unless ReviewDependencyImages::Reconcile.execution_cleanup_ready?(reservation: reservation, build: build)
 
         receipt = build.receipt
         count = Integer(receipt.fetch("automatic_cleanup_attempts", 0), exception: false)

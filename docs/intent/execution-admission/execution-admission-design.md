@@ -238,6 +238,9 @@ most three automatic cleanup attempts, at least one minute apart; uncertain
 resources remain charged after exhaustion for explicit reconciliation. The
 maintenance job has a sixty-second ceiling and never starts replacement work.
 Cleanup does not require a deleted request actor's execution authority.
+A failed, completed attempt with a known container can reconcile while its
+original execution clock is still live. A name-only unresolved creation intent
+keeps ownership; an absent observation before that deadline cannot release it.
 
 Status, cancellation, cleanup, resource reconciliation and the admission
 coordinator execute within a documented control-plane envelope with reserved
