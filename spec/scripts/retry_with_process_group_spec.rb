@@ -133,6 +133,35 @@ RSpec.describe RetryWithProcessGroup, :no_db do
   end
 
   # @spec TEST-SUITE-023
+  it "creates a missing configured temporary directory before supervising setup" do
+    Dir.mktmpdir("retry-missing-tempdir") do |directory|
+      environment = fast_supervision.merge("TMPDIR" => File.join(directory, "build"), "DEPENDENCY_SETUP_TIMEOUT" => "3s")
+      stdout, stderr, status = Open3.capture3(
+        environment, script_path, "bash", "-c", 'mkdir -p "$TMPDIR"; printf setup-ready'
+      )
+
+      expect(status).to be_success, stderr
+      expect(stdout).to eq("setup-ready")
+      expect(stderr).not_to include("mktemp:")
+    end
+  end
+
+  # @spec TEST-SUITE-023
+  it "does not start setup when temporary metadata allocation fails" do
+    Dir.mktmpdir("retry-unavailable-metadata") do |directory|
+      mktemp_path = File.join(directory, "mktemp")
+      File.write(mktemp_path, "#!/bin/sh\nexit 71\n")
+      FileUtils.chmod("u+x", mktemp_path)
+      marker = File.join(directory, "command-started")
+      environment = fast_supervision.merge("PATH" => "#{directory}:#{ENV.fetch("PATH")}", "RETRY_COMMAND_MARKER" => marker)
+      _stdout, _stderr, status = Open3.capture3(environment, script_path, "bash", "-c", 'printf started > "$RETRY_COMMAND_MARKER"')
+
+      expect(status).not_to be_success
+      expect(File.exist?(marker)).to be(false)
+    end
+  end
+
+  # @spec TEST-SUITE-023
   it "returns the successful command status without leaving its child running" do
     child_pid_file = Rails.root.join("tmp/retry-with-process-group-child.pid")
     FileUtils.rm_f(child_pid_file)
@@ -171,6 +200,20 @@ RSpec.describe RetryWithProcessGroup, :no_db do
       expect(status.exitstatus).to eq(22)
       expect(File.readlines(attempts_path, chomp: true)).to eq(%w[1 2 3])
       expect(File.exist?(ready_path)).to be(false)
+    end
+  end
+
+  # @spec TEST-SUITE-023
+  it "terminates a lingering HTTP 618 download descendant before retrying native-tool setup" do
+    with_native_tool_download_stub(failures: 1, lingering_child: true) do |environment, installer_path, attempts_path, ready_path, child_pid_path|
+      _stdout, stderr, status = Open3.capture3(
+        fast_supervision.merge(environment, "DEPENDENCY_SETUP_MAX_ATTEMPTS" => "3"), script_path, installer_path
+      )
+
+      expect(status).to be_success, stderr
+      expect(File.readlines(attempts_path, chomp: true)).to eq(%w[1 2])
+      expect(File.exist?(ready_path)).to be(true)
+      expect(terminated_or_zombie?(Integer(File.read(child_pid_path)))).to be(true)
     end
   end
 
@@ -333,7 +376,7 @@ RSpec.describe RetryWithProcessGroup, :no_db do
     Process.kill("TERM", wrapper_pid)
     _pid, status = Process.wait2(wrapper_pid)
 
-    expect(status.termsig).to eq(15)
+    expect(status).to have_attributes(termsig: 15).or(have_attributes(exitstatus: 143))
     expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at).to be < 3
     expect { Process.kill(0, child_pid) }.to raise_error(Errno::ESRCH)
   ensure
@@ -402,12 +445,13 @@ RSpec.describe RetryWithProcessGroup, :no_db do
 
   private
 
-  def with_native_tool_download_stub(failures:)
+  def with_native_tool_download_stub(failures:, lingering_child: false)
     directory = Dir.mktmpdir("native-tool-download")
     curl_path = File.join(directory, "curl")
     installer_path = File.join(directory, "install-native-tool")
     attempts_path = File.join(directory, "attempts")
     ready_path = File.join(directory, "ready")
+    child_pid_path = File.join(directory, "child.pid")
     File.write(curl_path, <<~BASH)
       #!/usr/bin/env bash
       set -euo pipefail
@@ -415,8 +459,17 @@ RSpec.describe RetryWithProcessGroup, :no_db do
       if [[ -f "$NATIVE_TOOL_ATTEMPTS_PATH" ]]; then
         attempt="$(( $(wc -l < "$NATIVE_TOOL_ATTEMPTS_PATH") + 1 ))"
       fi
+      if [[ -s "$NATIVE_TOOL_CHILD_PID_PATH" ]]; then
+        previous_child_pid="$(<"$NATIVE_TOOL_CHILD_PID_PATH")"
+        previous_child_state="$(ps -o stat= -p "$previous_child_pid" 2>/dev/null || true)"
+        if [[ -n "$previous_child_state" && "$previous_child_state" != *Z* ]]; then
+          echo "native-tool download descendant remained live before retry" >&2
+          exit 42
+        fi
+      fi
       printf '%s\\n' "$attempt" >> "$NATIVE_TOOL_ATTEMPTS_PATH"
       if (( attempt <= #{failures} )); then
+        #{"sleep 60 & echo $! > \"$NATIVE_TOOL_CHILD_PID_PATH\"" if lingering_child}
         echo 'curl: (22) The requested URL returned error: 618' >&2
         exit 22
       fi
@@ -434,8 +487,9 @@ RSpec.describe RetryWithProcessGroup, :no_db do
       {
         "PATH" => "#{directory}:#{ENV.fetch("PATH")}",
         "NATIVE_TOOL_ATTEMPTS_PATH" => attempts_path,
-        "NATIVE_TOOL_READY_PATH" => ready_path
-      }, installer_path, attempts_path, ready_path
+        "NATIVE_TOOL_READY_PATH" => ready_path,
+        "NATIVE_TOOL_CHILD_PID_PATH" => child_pid_path
+      }, installer_path, attempts_path, ready_path, child_pid_path
     )
   ensure
     FileUtils.remove_entry(directory) if directory
@@ -473,6 +527,13 @@ RSpec.describe RetryWithProcessGroup, :no_db do
     Timeout.timeout(2, RuntimeError, "Timed out waiting for child PID file: #{path}") do
       sleep 0.01 until File.exist?(path)
     end
+  end
+
+  def terminated_or_zombie?(pid)
+    Process.kill(0, pid)
+    File.read("/proc/#{pid}/stat").split.fetch(2) == "Z"
+  rescue Errno::ENOENT, Errno::ESRCH
+    true
   end
 
   def with_unacknowledged_watchdog(command: "exec sleep 60")

@@ -1,9 +1,21 @@
 # frozen_string_literal: true
 
-# @spec MAIN-CI-001 MAIN-CI-007
+# @spec MAIN-CI-001 MAIN-CI-007 MAIN-CI-011
 class MainCiSweepJob < ApplicationJob
+  include GoodJob::ActiveJobExtensions::Concurrency
+
   queue_as :default
   self.perform_timeout = 60
+
+  good_job_control_concurrency_with(enqueue_limit: 1, key: "main_ci_sweep")
+
+  around_enqueue do |job, enqueue|
+    next enqueue.call unless job.class.queue_adapter.is_a?(GoodJob::Adapter)
+
+    GoodJob::Job.transaction do
+      GoodJob::Job.advisory_lock_key("main_ci_sweep_enqueue", function: "pg_try_advisory_xact_lock") { enqueue.call }
+    end
+  end
 
   def perform
     projects = TenantContext.with_system_access do

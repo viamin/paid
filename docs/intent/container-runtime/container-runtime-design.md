@@ -58,8 +58,19 @@ saturated host. Other hosts remain eligible in the same bounded scheduler pass.
 Global policy denials may still exclude their full owner, account, or deployment
 scope. Preserve atomic admission/reservation under the existing scheduler lock.
 Settings and queue explanations identify per-host hardware limits separately
-from policy quotas. CONTAINER-RUNTIME-059 through CONTAINER-RUNTIME-061 own
-these claims; they remain implementation gaps until regression verification.
+from policy quotas. CONTAINER-RUNTIME-073 through CONTAINER-RUNTIME-075 own
+these claims; broader scheduler and operating verification remains required.
+
+### Bounded Docker requests
+
+Local and remote Docker calls with a remaining budget use it for Excon's total
+request timeout and connect, read and write limits, with retries disabled.
+Excon otherwise retains separate 60-second phase defaults, which can reject a
+longer admitted request before its total deadline. Scoped options preserve TLS
+and connection settings; temporary container connections are restored even when
+the request fails. Calls without a budget retain their original options. The
+caller still owns its monotonic operation deadline; transport configuration
+does not renew an execution allowance or a spent preparation attempt.
 
 ### Isolation and workspace provisioning
 
@@ -1109,6 +1120,9 @@ explicitly reconcile that immutable artifact using its digest. This requires all
 native phases to have completed successfully, fresh proof that the owned container
 is absent, matching build/owner labels, base image and architecture, and an image
 created after the recorded response failure but within the original attempt budget.
+Phase receipts must retain a SHA-256 output digest and an integer byte count within
+the phase output budget. The committed layer chain must extend the admitted base,
+and its entrypoint must remain unchanged.
 Retain the original failed status, receipt and completion time in the recovery
 record and audit the confirming actor. Reconciliation creates no container and
 does not renew the consumed attempt. Only this verified completed artifact may
@@ -1208,6 +1222,99 @@ concurrent/exhausted preparation. A cleanup failure leaves the attempt failed
 and prevents selection even if an image was partially produced. Historical
 reviews and canonical acceptance attempt histories remain intact.
 
+## Dev/test Compose identity isolation (#5941)
+
+The devcontainer (`.devcontainer/compose.yaml`) is Paid's only operating
+environment: an explicit Compose project name `paid` and, because its
+`rails-app` service declares no `image:`, an implicit build-image tag
+`paid-rails-app:latest`. The root `docker-compose.yml` is a separate dev/test
+stack that builds the same `.devcontainer/Dockerfile` for its own `web` and
+`worker` services, documented in `CONTRIBUTING.md`/`README.md` as an
+alternative to the devcontainer. It declares no Compose project name of its
+own, so Docker Compose falls back to the checkout directory's basename —
+which the documented clone command (`git clone ... && cd paid`) makes `paid`
+by default. Nothing before this fix stopped a dev/test invocation of that
+stack from resolving to the operating project name, letting a build, tag,
+recreate, or cleanup action land on the devcontainer's project, containers,
+or volumes instead of its own.
+
+`.devcontainer/ensure-networks-and-qdrant.sh` already runs
+`docker compose -f docker-compose.yml up -d qdrant` without a project-name
+override, and intentionally shares the `paid` project so its Compose labels
+match the devcontainer's. That script reads network labels off the already-
+created `paid_internal` network rather than asserting a literal project name,
+so it stays correct regardless of what project name a separate invocation of
+`docker-compose.yml` resolves to. It is the normal devcontainer startup path
+and is unchanged by this fix.
+
+**This PR (implemented).** `bin/dev-compose` wraps
+`docker compose -f docker-compose.yml` for the dev/test stack. It resolves
+the Compose project name from, in order, the last explicit
+`-p`, attached `-pNAME`, or `--project-name` option in Docker Compose's
+global-option prefix (matching Docker Compose),
+the effective `COMPOSE_PROJECT_NAME` (the process environment, then selected
+`--env-file` values or the project `.env`), or a deterministic checkout-scoped default formed from
+the checkout root's SHA-256 digest. Before
+building the `docker compose` invocation, it rejects a resolved name matching
+the operating devcontainer's project (`paid`) or implicit build image
+(`paid-rails-app`), exiting non-zero without ever invoking `docker`. An
+accepted explicit name is forwarded as-is (no duplicate `--project-name`
+flag); an accepted default or environment-sourced name is passed through
+`--project-name` so the dev/test stack's containers, build-image tags, and
+named volumes (e.g. `postgres-data`) are scoped under a project distinct from
+the devcontainer's and other worktrees, while repeated calls from one checkout
+retain the same stack. `docker-compose.yml` itself is left unchanged so
+`ensure-networks-and-qdrant.sh`'s shared-labels behavior keeps working.
+
+### Decisions and alternatives
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Guard script resolves and rejects before invoking `docker` | Add a `name:` key to `docker-compose.yml` | A static YAML default can still be overridden by an ambient `COMPOSE_PROJECT_NAME`/`.env`/`-p`; it also changes the project name `ensure-networks-and-qdrant.sh` relies on for the shared `paid` project |
+| One small wrapper script (`bin/dev-compose`) | A new build-orchestration framework/Makefile | The collision is a single resolved identity; a guard at the existing `docker compose` call site is sufficient |
+| Reject matching reserved names, not auto-rename | Silently substitute a safe name when a reserved one is requested | An explicit rejection surfaces the mistake instead of masking it with a different stack than the caller asked for |
+
+## Automatic prepared review admission
+
+The default-off `automatic_prepared_review_dependencies` project flag authorizes
+normal automatic PR reviews to select registered prepared images. It is separate
+from explicit pilot selection and build authorization. The initial scope remains
+the public viamin/paid repository in the development local Docker environment.
+Enabling it does not build,
+publish or register an image or change either pilot flag. Existing explicit
+selections, manual reviews and already-provisioned environments retain their paths.
+
+Before provisioning, read the current PR head through uncached refs and collect its
+bounded dependency hashes without executing repository code. Cache only immutable,
+project-scoped input hashes. Match the complete manifest key against a successful,
+cleaned-up registered build on the admitted local host, including the base image,
+recipe, project/account, Ruby version/ABI, platform and architecture. Snapshot the
+exact selected identity once; existing revocation, host, image-content and fresh
+nonroot checkout checks remain mandatory. A head race that changes dependencies
+fails the existing checkout verifier. Selection I/O has a finite 60-second bound.
+
+No compatible image or failed verification produces a typed unavailable outcome
+before provider execution, with a sanitized reason and known head identity on the
+run. No installation, new build, retry allowance or source acceptance is implied.
+The scanner honors the latest review run's recorded unavailable state for that
+head even without a posted review or marker. A newer review supersedes the state;
+a changed known head permits normal admission. Unknown-head failures remain held
+until an explicit normal review retry supplies new evidence or verified prepared
+capability is available for the now-known current head. With automatic prepared
+reviews enabled, recovery checks the uncached head and exact manifest, active
+registered image, and immutable local content within the existing 60-second
+selection bound. It requests a normal review only when that PR/head has not
+already attempted the image; the selected image/head metadata persists before
+provider execution and prevents repeating an unavailable capability. When the
+latest automatic run verified the same checked-out head and image before a
+provider failure and posted no review, retain the normal bounded provider retry
+path. An older limited-review marker cannot mask successful preparation. A newer
+attempt or recorded unavailable outcome supersedes that verification. Finished-
+attempt and failure budgets and active-run exclusion still apply. Neither the typed
+stop nor a limited-review marker grants clean-review credit. A failed probe
+retains the stop. Recovery does not build images, change pilot flags, reset
+history or classify arbitrary review prose.
+
 ## References
 
 - `app/services/containers/provision.rb`
@@ -1246,6 +1353,8 @@ reviews and canonical acceptance attempt histories remain intact.
 - `spec/services/containers/backend_scheduler_spec.rb`
 - `spec/requests/agent_runs_spec.rb`
 - `spec/jobs/process_run_queue_job_spec.rb`
+- `bin/dev-compose`
+- `spec/lib/dev_compose_spec.rb`
 
 Stopped host-scoped service runtimes retain their `runtime_host` for administrative
 cleanup and reconciliation even when their active container ownership is cleared.
@@ -1272,3 +1381,12 @@ Watchdog threads queue stop and polling events in memory. The execution thread
 persists them after watchdog teardown, preserving tenant context and keeping
 database logging outside the stop path. A stop completion interrupted by teardown
 remains unobserved.
+
+## Central execution admission
+
+The [execution-admission design](../execution-admission/execution-admission-design.md)
+and Final [RDR-084](../../rdrs/RDR-084-central-execution-admission.md) govern extending
+shared scheduling to every Paid-owned execution producer, with protected
+interactive capacity and fenced provisioning. These unchecked delivery claims
+are not a replacement for the current admission or cleanup contracts and do
+not authorize off-cycle resources or a runtime rollout.

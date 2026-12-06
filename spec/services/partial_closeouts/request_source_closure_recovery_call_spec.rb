@@ -21,7 +21,7 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery, ".call" do
     allow(SourceClosureRecoveryJob).to receive(:perform_later) do |*arguments, **options|
       lock_error = Thread.new do
         ActiveRecord::Base.connection_pool.with_connection do
-          TenantContext.with_system_access do
+          TenantContext.with(account) do
             competing_run.with_lock("FOR UPDATE NOWAIT") { competing_run.update!(status: "completed") }
           end
         rescue ActiveRecord::LockWaitTimeout => error
