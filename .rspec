@@ -1,4 +1,7 @@
 --require spec_helper
+--require ./.ephemeral-tests/generate_audit_schema.rb
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/audit-migrations.json
+--seed 5892
+--pattern spec/migrations/exclude_project_audit_timestamp_changes_spec.rb,spec/migrations/exclude_user_settings_operational_audit_changes_spec.rb,spec/migrations/optimize_logidze_business_row_conversions_spec.rb
