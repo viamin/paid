@@ -7,8 +7,9 @@ module FacetConfidence
     # linked collection/measurement cycle.
     # @spec FACET-CONFIDENCE-024
     class ReferenceCollection
-      Result = Data.define(:success, :error, :evaluation, :resumed, :collection_issue) do
+      Result = Data.define(:success, :error, :evaluation, :resumed, :collection_issue, :outcome) do
         def success? = success
+        def no_target? = outcome == :no_target
       end
 
       def self.call(...) = new(...).call
@@ -22,11 +23,11 @@ module FacetConfidence
         return failure("the originating work item must belong to this project") unless issue.project_id == project.id
 
         target = collection_issue
-        return failure("no typed reference-collection prerequisite is owned by an open native child") unless target
+        return no_target unless target
 
         result = Start.call(project:, issue:, actor:, status: status, collection_issue: target)
         Result.new(success: result.success?, error: result.error, evaluation: result.evaluation,
-          resumed: result.resumed, collection_issue: target)
+          resumed: result.resumed, collection_issue: target, outcome: :target_found)
       end
 
       private
@@ -54,7 +55,12 @@ module FacetConfidence
       end
 
       def failure(error)
-        Result.new(success: false, error:, evaluation: nil, resumed: false, collection_issue: nil)
+        Result.new(success: false, error:, evaluation: nil, resumed: false, collection_issue: nil, outcome: :failure)
+      end
+
+      def no_target
+        Result.new(success: false, error: "no typed reference-collection prerequisite is owned by an open native child",
+          evaluation: nil, resumed: false, collection_issue: nil, outcome: :no_target)
       end
     end
   end

@@ -32,7 +32,7 @@ module Projects
 
       issue = @project.issues.find(params[:issue_id])
       result = FacetConfidence::CloseoutEvaluation::ReferenceCollection.call(project: @project, issue: issue, actor: current_user)
-      result = FacetConfidence::CloseoutEvaluation::Start.call(project: @project, issue: issue, actor: current_user) unless result.success? || result.error != "no typed reference-collection prerequisite is owned by an open native child"
+      result = FacetConfidence::CloseoutEvaluation::Start.call(project: @project, issue: issue, actor: current_user) if result.no_target?
       if result.success?
         redirect_to evaluation_path(result.evaluation),
           notice: result.resumed ? "Resumed the existing evaluation for this closeout." : "Evaluation started. Record the blinded reference judgments, then freeze the reference set."

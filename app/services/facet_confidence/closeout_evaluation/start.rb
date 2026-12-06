@@ -42,7 +42,7 @@ module FacetConfidence
         identity = corpus.identity
         digest = corpus.content_digest
         existing = FacetConfidenceEvaluation.find_by(issue: @issue, corpus_digest: digest, source_revision: revision)
-        return Result.new(success: true, error: nil, evaluation: existing, resumed: true) if existing
+        return resume(existing) if existing
 
         evaluation = FacetConfidenceEvaluation.create!(
           project: @project,
@@ -73,7 +73,7 @@ module FacetConfidence
         winner = FacetConfidenceEvaluation.find_by(issue: @issue, corpus_digest: digest, source_revision: revision)
         return failure("an evaluation for this evidence generation already exists; start again to resume it") if winner.nil?
 
-        Result.new(success: true, error: nil, evaluation: winner, resumed: true)
+        resume(winner)
       end
 
       private
@@ -133,6 +133,24 @@ module FacetConfidence
       def valid_collection_issue?
         collection_issue.nil? || (collection_issue.project_id == project.id && !collection_issue.is_pull_request? &&
           collection_issue.parent_issue_id == issue.id && collection_issue.github_state == "open")
+      end
+
+      def resume(evaluation)
+        evaluation.with_lock do
+          return failure("this evaluation generation belongs to a different reference collection work item") if different_collection_owner?(evaluation)
+          return failure("this evaluation generation already has collection activity and cannot be assigned to a collection work item") if unsafe_to_bind?(evaluation)
+
+          evaluation.update!(collection_issue:) if collection_issue && evaluation.collection_issue_id.nil?
+        end
+        Result.new(success: true, error: nil, evaluation:, resumed: true)
+      end
+
+      def different_collection_owner?(evaluation)
+        collection_issue && evaluation.collection_issue_id && evaluation.collection_issue_id != collection_issue.id
+      end
+
+      def unsafe_to_bind?(evaluation)
+        collection_issue && evaluation.collection_issue_id.nil? && (!evaluation.labeling? || evaluation.labels.exists?)
       end
 
       # The typed escalation is cleared by this exact evaluation. It must not

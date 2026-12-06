@@ -10,7 +10,7 @@ require "rails_helper"
 RSpec.describe FacetConfidence::CloseoutEvaluation::Start do
   let(:account) { create(:account) }
   let(:owner) { create(:user, :owner, account: account) }
-  let(:project) { create(:project, account: account, created_by: owner) }
+  let(:project) { create(:project, account: account, created_by: owner, active: false) }
   let(:issue) { create(:issue, project: project, github_number: 4323) }
   let(:corpus_path) { FacetConfidence::CloseoutEvaluationPacket::MANIFEST_PATH }
   let(:corpus_digest) { FacetConfidence::Corpus.new(path: corpus_path).content_digest }
@@ -54,6 +54,31 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::Start do
     expect(second.resumed).to be(true)
     expect(second.evaluation.id).to eq(first.evaluation.id)
     expect(issue.facet_confidence_evaluations.count).to eq(1)
+  end
+
+  it "does not retrospectively bind a generation after judgments were recorded" do
+    existing = described_class.call(project: project, issue: issue, actor: owner, status: ready_status).evaluation
+    FacetConfidenceEvaluationLabel.create!(facet_confidence_evaluation: existing, recorded_by: owner,
+      case_id: existing.corpus_case_ids.first, state: "skipped", recorded_at: Time.current)
+    collection_issue = create(:issue, project:, parent_issue: issue)
+
+    result = described_class.call(project:, issue:, actor: owner, status: ready_status, collection_issue:)
+
+    expect(result).not_to be_success
+    expect(result.error).to include("already has collection activity")
+    expect(existing.reload.collection_issue).to be_nil
+  end
+
+  it "does not retrospectively bind a frozen generation" do
+    existing = described_class.call(project: project, issue: issue, actor: owner, status: ready_status).evaluation
+    existing.update!(status: "frozen", labels_frozen_at: Time.current)
+    collection_issue = create(:issue, project:, parent_issue: issue)
+
+    result = described_class.call(project:, issue:, actor: owner, status: ready_status, collection_issue:)
+
+    expect(result).not_to be_success
+    expect(result.error).to include("cannot be assigned to a collection work item")
+    expect(existing.reload.collection_issue).to be_nil
   end
 
   it "resumes an already-frozen evaluation while its recorded revision has not moved" do
@@ -144,7 +169,7 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::Start do
   end
 
   it "refuses an originating work item outside the project" do
-    other_issue = create(:issue, project: create(:project, account: account), github_number: 99)
+    other_issue = create(:issue, project: create(:project, account: account, active: false), github_number: 99)
 
     result = described_class.call(project: project, issue: other_issue, actor: owner, status: ready_status)
 

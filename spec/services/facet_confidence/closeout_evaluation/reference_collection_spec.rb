@@ -6,7 +6,7 @@ require "rails_helper"
 RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
   let(:account) { create(:account) }
   let(:owner) { create(:user, :owner, account:) }
-  let(:project) { create(:project, account:, created_by: owner) }
+  let(:project) { create(:project, account:, created_by: owner, active: false) }
   let(:parent) { create(:issue, project:, github_number: 4323) }
   let(:collection) { create(:issue, project:, parent_issue: parent, github_number: 4662) }
   let!(:measurement) { create(:issue, project:, parent_issue: parent, github_number: 4661) }
@@ -43,6 +43,49 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
     expect(result.collection_issue).to eq(collection)
     expect(result.evaluation).to have_attributes(issue: parent, collection_issue: collection, created_by: owner)
     expect(measurement.reload.github_state).to eq("open")
+  end
+
+  it "binds a pristine existing generation to its collection owner before resuming" do
+    existing = FacetConfidence::CloseoutEvaluation::Start.call(
+      project:, issue: parent, actor: owner, status: ready_status
+    ).evaluation
+    typed_notification
+    allow(Issues::CloseoutStatus).to receive(:call).with(parent).and_return(circular_parent_status)
+    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(ready_status)
+
+    result = described_class.call(project:, issue: parent, actor: owner)
+
+    expect(result).to be_success
+    expect(result.resumed).to be(true)
+    expect(result.evaluation).to eq(existing)
+    expect(existing.reload.collection_issue).to eq(collection)
+  end
+
+  it "refuses to resume a generation bound to a different collection owner" do
+    old_collection = create(:issue, project:, parent_issue: parent, github_number: 4660)
+    old_notification = create(:notification, :error, account:, subject: old_collection,
+      source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, blocking: true,
+      metadata: { "prerequisites" => [ { "workflow" => FacetConfidence::CloseoutEvaluation::InboxEscalation::WORKFLOW,
+        "source_issue_number" => parent.github_number } ] })
+    allow(Issues::CloseoutStatus).to receive(:call).with(parent).and_return(ready_status)
+    allow(Issues::CloseoutStatus).to receive(:call).with(old_collection).and_return(ready_status)
+    existing = described_class.call(project:, issue: parent, actor: owner).evaluation
+    old_notification.update!(resolved_at: Time.current)
+    typed_notification
+    allow(Issues::CloseoutStatus).to receive(:call).with(parent).and_return(circular_parent_status)
+    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(ready_status)
+
+    result = described_class.call(project:, issue: parent, actor: owner)
+
+    expect(result).not_to be_success
+    expect(result.error).to include("different reference collection work item")
+    expect(existing.reload.collection_issue).to eq(old_collection)
+  end
+
+  it "reports the absence of a typed collection target as structured state" do
+    result = described_class.call(project:, issue: parent, actor: owner)
+
+    expect(result).to be_no_target
   end
 
   it "keeps an unrelated blocker on the parent closeout" do
