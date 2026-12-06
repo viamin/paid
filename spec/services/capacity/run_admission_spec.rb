@@ -127,7 +127,8 @@ RSpec.describe Capacity::RunAdmission do
       reservation.update!(state: "waiting")
 
       decision = described_class.call(user: user, project: project, selected_host: "local",
-        execution_reservation: reservation, requested_resources: reservation.requested_resources)
+        execution_reservation: reservation, requested_resources: reservation.requested_resources,
+        docker_snapshot: docker_snapshot)
 
       expect(decision[:allowed]).to be(true)
       expect(decision[:project_active_count]).to eq(0)

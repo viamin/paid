@@ -3,8 +3,9 @@
 require "rails_helper"
 
 RSpec.describe ProcessRunQueueJob do
-  let(:project) { create(:project) }
-  let(:user) { project.effective_owner }
+  let(:account) { create(:account) }
+  let(:user) { create(:user, :owner, account: account) }
+  let(:project) { create(:project, account: account, created_by: user) }
   let(:backend) { Containers::Backends::LocalDocker.new }
   let(:available_bytes) { 10.gigabytes }
   let(:build_request) do
@@ -76,5 +77,96 @@ RSpec.describe ProcessRunQueueJob do
     expect(BuildReviewDependencyImageJob).to have_been_enqueued.with(build_request.id, reservation.id, reservation.generation).once
     expect(ReviewDependencyBuild.count).to eq(1)
     expect(ExecutionReservation.count).to eq(1)
+  end
+
+  %i[project account].each do |scope|
+    # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-009
+    it "parks an image request while #{scope} scheduling is paused" do
+      public_send(scope).update!(scheduler_paused_at: Time.current)
+
+      described_class.new.perform
+
+      expect(reservation.reload.state).to eq("requested")
+      expect(build_request.reload.status).to eq("pending_admission")
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    end
+  end
+
+  # @spec EXECUTION-ADMISSION-006
+  it "settles an unstarted request after its actor is deleted without using a replacement owner" do
+    create(:user, :owner, account: account)
+    user.destroy!
+
+    expect { described_class.new.perform }.not_to raise_error
+
+    expect(reservation.reload.state).to eq("cancelled")
+    expect(reservation.user_id).to be_nil
+    expect(reservation.completed_at).to be_present
+    expect(build_request.reload.receipt["attempt_consumed"]).to be(false)
+    expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+  end
+
+  context "when an agent and an image compete" do
+    before do
+      allow(Containers::BackendScheduler).to receive(:call).and_return(
+        Containers::BackendScheduler::Result.new(candidate_hosts: [ "local" ],
+          fallback_policy: "disabled", selection_source: "default", requested_host: "local",
+          requirements_error: nil, compatibility_failures: {}, health_failures: {}))
+    end
+
+    def native_candidate(created_at:)
+      create(:agent_run, project: project, initiating_user: user, synthetic: true,
+        agent_type: "internal_agent", goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL,
+        trigger_type: "manual", base_commit_sha: "a" * 40, created_at: created_at,
+        external_metadata: {
+          "requested_resources" => { "cpu_quota" => 100_000, "memory_bytes" => 1.gigabyte, "disk_bytes" => 1.gigabyte },
+          TechnicalPrerequisites::RECIPE_KEY => {
+            "source_kind" => "project_revision", "source_run_id" => nil,
+            "command" => "true", "commit_sha" => "a" * 40
+          }
+        })
+    end
+
+    # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-009
+    it "serves the older image before a newer agent in the same manual priority band" do
+      user.settings.update!(max_parallel_agents_per_project: 1)
+      agent = native_candidate(created_at: reservation.requested_at + 1.second)
+
+      described_class.new.perform
+
+      expect(reservation.reload.state).to eq("admitted")
+      expect(agent.reload.status).to eq("queued")
+      expect(TechnicalPrerequisiteValidationJob).not_to have_been_enqueued
+      expect(BuildReviewDependencyImageJob).to have_been_enqueued.once
+    end
+
+    context "when only the smaller agent currently fits" do
+      let(:available_bytes) { 2.gigabytes }
+
+      # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+      it "accumulates the older image's headroom instead of refilling with the newer agent" do
+        agent = native_candidate(created_at: reservation.requested_at + 1.second)
+
+        described_class.new.perform
+
+        expect(reservation.reload.state).to eq("waiting")
+        expect(agent.reload.status).to eq("queued")
+        expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+        expect(TechnicalPrerequisiteValidationJob).not_to have_been_enqueued
+      end
+    end
+
+    # @spec EXECUTION-ADMISSION-002
+    it "does not grant images a permanent priority over an older agent" do
+      user.settings.update!(max_parallel_agents_per_project: 1)
+      agent = native_candidate(created_at: reservation.requested_at - 1.minute)
+
+      described_class.new.perform
+
+      expect(agent.reload.status).to eq("running")
+      expect(build_request.reload.status).to eq("pending_admission")
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+      expect(TechnicalPrerequisiteValidationJob).to have_been_enqueued.once
+    end
   end
 end
