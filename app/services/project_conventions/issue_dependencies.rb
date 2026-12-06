@@ -4,8 +4,14 @@ module ProjectConventions
   module IssueDependencies
     module_function
 
-    def depends_on_line(project:, github_number:, resolved: nil)
-      "#{convention_value(project, resolved:).fetch("depends_on_prefix")} ##{github_number}"
+    def depends_on_line(project:, github_number:, repo: nil, resolved: nil)
+      reference = repo.present? ? "#{repo}##{github_number}" : "##{github_number}"
+      "#{convention_value(project, resolved:).fetch("depends_on_prefix")} #{reference}"
+    end
+
+    def deployment_line(project:, github_number:, repo: nil, resolved: nil)
+      reference = repo.present? ? "#{repo}##{github_number}" : "##{github_number}"
+      "#{convention_value(project, resolved:).fetch("blocked_by_prefix")} deployment of #{reference}"
     end
 
     def blocked_by_line(project:, repo:, github_number:, resolved: nil)
@@ -18,8 +24,8 @@ module ProjectConventions
 
     # Appends only missing dependency lines and preserves any content after a
     # mid-body dependency heading.
-    def append_dependency_lines(project:, github_numbers:, body:, resolved: nil)
-      lines = new_dependency_lines(project:, github_numbers:, body:, resolved:)
+    def append_dependency_lines(project:, github_numbers: [], dependency_references: [], body:, resolved: nil) # @spec DEPENDENCY-DECLARATIONS-013
+      lines = new_dependency_lines(project:, github_numbers:, dependency_references:, body:, resolved:)
       return body if lines.empty?
 
       dependency_heading = heading(project:, resolved:)
@@ -32,11 +38,25 @@ module ProjectConventions
       resolved || AutomationProfile.for(project:).value("issue_dependency_format")
     end
 
-    def new_dependency_lines(project:, github_numbers:, body:, resolved:)
-      github_numbers.filter_map do |github_number|
-        line = depends_on_line(project:, github_number:, resolved:)
-        "- #{line}" unless body.match?(/\b#{Regexp.escape(line)}\b/)
+    def new_dependency_lines(project:, github_numbers:, dependency_references:, body:, resolved:)
+      qualified = dependency_references.map do |reference|
+        [ reference[0], reference[1].downcase, reference.fetch(2, false) ]
       end
+      references = github_numbers.map { |number| [ number, nil, false ] } + qualified
+      references.uniq.filter_map do |github_number, repo, requires_deployment|
+        line = if requires_deployment
+          deployment_line(project:, github_number:, repo:, resolved:)
+        else
+          depends_on_line(project:, github_number:, repo:, resolved:)
+        end
+        "- #{line}" unless dependency_line_present?(body:, line:, repo:)
+      end
+    end
+
+    def dependency_line_present?(body:, line:, repo:)
+      pattern = Regexp.escape(line)
+      pattern.sub!(Regexp.escape(repo), "(?i:#{Regexp.escape(repo)})") if repo
+      body.match?(/\b#{pattern}\b/)
     end
 
     def insert_under_heading(body:, heading:, lines:)
@@ -47,6 +67,6 @@ module ProjectConventions
       [ body[0...heading_start].rstrip, heading, updated_section, trailing.to_s.lstrip ]
         .reject(&:blank?).join("\n\n")
     end
-    private_class_method :new_dependency_lines, :insert_under_heading
+    private_class_method :new_dependency_lines, :dependency_line_present?, :insert_under_heading
   end
 end

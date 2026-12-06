@@ -46,7 +46,39 @@ RSpec.describe ProjectConventions::IssueDependencies do
     expect(
       described_class.blocked_by_line(project: first_project, repo: "acme/repo", github_number: 34, resolved:)
     ).to eq("Awaits acme/repo#34")
+    expect(
+      described_class.deployment_line(project: first_project, github_number: 12, resolved:)
+    ).to eq("Awaits deployment of #12")
+    expect(
+      described_class.deployment_line(project: first_project, repo: "acme/repo", github_number: 34, resolved:)
+    ).to eq("Awaits deployment of acme/repo#34")
     expect(described_class.heading(project: first_project, resolved:)).to eq("## Blockers")
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013
+  it "does not append a qualified declaration with equivalent repository casing" do
+    body = "## Blockers\n\n- Requires viamin/crystalball#34"
+
+    result = described_class.append_dependency_lines(
+      project: first_project,
+      dependency_references: [ [ 34, "ViAmin/CrystalBall" ] ],
+      body:,
+      resolved:
+    )
+
+    expect(result).to eq(body)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013
+  it "normalizes qualified repository casing when appending a declaration" do
+    result = described_class.append_dependency_lines(
+      project: first_project,
+      dependency_references: [ [ 34, "ViAmin/CrystalBall" ] ],
+      body: "",
+      resolved:
+    )
+
+    expect(result).to eq("## Blockers\n\n- Requires viamin/crystalball#34")
   end
 
   it "falls back to defaults when convention lookup hits an Active Record error" do
