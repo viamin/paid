@@ -24,6 +24,13 @@ RSpec.describe GoodJob::Process, :scope_consumer_readiness do
     expect(process.reload.state["paid_scope_recovery_consumer"]).to be_nil
   end
 
+  it "does not advertise retry-budget support from a loaded single-attempt job" do
+    stub_const("ReassessAutomaticConflictScopeJob::SCOPE_RECOVERY_PROTOCOL", 1)
+    process = described_class.create!(id: GoodJob.capsule.tracker.process_id, state:)
+
+    expect(process.reload.state["paid_scope_recovery_consumer"]).to be_nil
+  end
+
   it "does not stamp another process with the observer's capabilities" do
     process = described_class.create!(id: GoodJob.capsule.tracker.process_id, state: state.merge("pid" => Process.pid + 10_000))
 

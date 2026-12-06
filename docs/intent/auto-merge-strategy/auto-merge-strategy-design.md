@@ -173,6 +173,11 @@ minutes of admission. Transient harness, timeout, and transport failures consume
 that finite attempt and cost budget, then schedule the next attempt with bounded
 backoff and jitter. Incomplete comparison evidence, authentication or configuration
 failures, and valid decisions are terminal and actionable rather than retryable.
+Queued deliveries admitted before the retry-budget upgrade retain their original
+single execution allowance. Derive any missing deadline from the original
+admission time; never restart the window or discard consumed attempt history.
+Expanded retry admission requires protocol-2 consumer advertisements proving
+loaded bounded-attempt accounting, in addition to timeout and replacement support.
 Execution rechecks
 current authority before external work and immutable publication, fences the
 admitted provider range, and has a 45-second ceiling with no assessment retry. A
