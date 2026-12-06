@@ -22,7 +22,7 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
     retry_or_stop(run, "transient_harness_timeout", "perform_timeout") if run
   rescue AgentHarness::TimeoutError
     retry_or_stop(run, "transient_harness_timeout", "agent_harness_timeout") if run
-  rescue Faraday::Error
+  rescue Faraday::TimeoutError, Faraday::ConnectionFailed
     retry_or_stop(run, "transient_transport", "provider_transport_failure") if run
   rescue StandardError => error
     update_request(run, "failed", reason: error.class.name) if run
@@ -124,11 +124,6 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
   def failure_category(result)
     return unless result.evidence&.status == "unavailable"
     return result.reason if result.reason.present?
-
-    explanation = result.evidence.explanation.to_s
-    return "deterministic_incomplete" if explanation.match?(/truncated|incomplete/i)
-    return "authentication_failure" if explanation.match?(/AuthenticationError/)
-    return "transient_harness_timeout" if explanation.match?(/TimeoutError/)
 
     "deterministic_unavailable"
   end

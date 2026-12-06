@@ -97,7 +97,7 @@ module ConflictRepairs
         return Result.new(:accepted, record("unavailable", "Provider base or head changed during scope reassessment", nil, nil, current.head.sha, current.base.sha), nil)
       end
 
-      Result.new(:accepted, record(decision.status, decision.explanation, decision.base_imported_paths, decision.repair_authored_paths, current.head.sha, pr.base.sha), nil)
+      Result.new(:accepted, record(decision.status, decision.explanation, decision.base_imported_paths, decision.repair_authored_paths, current.head.sha, pr.base.sha), decision.failure_category)
     end
 
     def unavailable(message, provider_head)

@@ -9,12 +9,13 @@ module ConflictRepairs
       "protocol" => PROTOCOL,
       "timeout_artifacts" => true,
       "replacement_ranges" => true,
-      "bounded_attempts" => true
+      "bounded_attempts" => true,
+      "typed_failures" => true
     }.freeze
     MAX_AGE = 1.minute
 
     def self.capability
-      components = [ ReassessAutomaticConflictScopeJob, AutomaticScopeReassessment, ReassessScope ]
+      components = [ ReassessAutomaticConflictScopeJob, AutomaticScopeReassessment, ReassessScope, AssessScope ]
       return unless components.all? do |component|
         component.const_defined?(:SCOPE_RECOVERY_PROTOCOL, false) &&
           component.const_get(:SCOPE_RECOVERY_PROTOCOL, false) == PROTOCOL
