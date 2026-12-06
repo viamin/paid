@@ -210,7 +210,7 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-064
       expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
     end
 
-    # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-011
+    # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-010
     it "keeps a converted project on the scheduler path after the flag is disabled" do
       first = described_class.call(project: project, user: owner, revision: revision, backend: backend)
       expiry = first.execution_reservations.sole.request_expires_at

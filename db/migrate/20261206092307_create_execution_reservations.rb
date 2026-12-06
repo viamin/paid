@@ -53,8 +53,8 @@ class CreateExecutionReservations < ActiveRecord::Migration[8.1]
         where: "review_dependency_build_id IS NOT NULL", name: "idx_execution_reservations_image_generation"
       add_index :execution_reservations, [:container_host, :capacity_class], unique: true,
         where: "state = 'waiting'", name: "idx_execution_reservations_waiting_claim"
-      add_index :execution_reservations, [:container_host, :state, :priority, :requested_at, :id],
-        name: "idx_execution_reservations_pending_order"
+      add_index :execution_reservations, [:container_host, :priority, :requested_at],
+        where: "state IN ('requested', 'waiting')", name: "idx_execution_reservations_pending_order"
       add_index :execution_reservations, [:state, :request_expires_at],
         name: "idx_execution_reservations_expiry"
 
