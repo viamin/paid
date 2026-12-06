@@ -77,9 +77,32 @@ module Capacity
       else
         manual_result(mode: mode)
       end
+      protect_waiting_headroom!(decision) unless mode == UserSetting::RUN_CONCURRENCY_MODE_AUTO
 
       decorate_capacity_state(decision)
       apply_infrastructure_safety_rails(decision, spend_guard_preview: spend_guard_preview)
+    end
+
+    def protect_waiting_headroom!(decision)
+      return decision unless decision[:allowed]
+
+      promised = execution_promises.requested_resources(container_host: selected_host_scope)[:memory_bytes]
+      return decision if promised.zero?
+
+      snapshot = docker_snapshot || DockerSnapshot.fetch(backend: selected_backend)
+      reserved = snapshot[:available] ? active_selected_host_agent_reserved_bytes : 0
+      available = if snapshot[:available]
+        [ snapshot[:effective_agent_budget_bytes].to_i - additional_selected_host_agent_headroom_bytes(snapshot, reserved) - promised, 0 ].max
+      else
+        0
+      end
+      decision.merge!(snapshot_available: snapshot[:available] == true, snapshot_at: snapshot[:snapshot_at],
+        available_memory_bytes: available, reserved_agent_memory_bytes: reserved,
+        available_slots: [ decision[:available_slots], available / candidate_memory_bytes ].min)
+      if available < candidate_memory_bytes
+        decision.merge!(allowed: false, reason: "insufficient_docker_capacity", docker_reason: snapshot[:reason])
+      end
+      decision
     end
 
     def owner_missing_result

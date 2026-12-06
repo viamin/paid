@@ -159,6 +159,28 @@ RSpec.describe Capacity::RunAdmission do
         expect(decision[:reason]).to eq("insufficient_docker_capacity")
         expect(decision[:available_memory_bytes]).to eq(1.gigabyte)
       end
+
+      # @spec EXECUTION-ADMISSION-003
+      it "retains another tenant's unobserved growth when protecting promises in #{mode} mode" do
+        reservation.update!(state: "waiting")
+        user.settings.update!(run_concurrency_mode: mode, max_parallel_agents_per_project: 10)
+        other_project = create(:project, account: create(:account))
+        create(:agent_run, :running, project: other_project, container_host: "local",
+          external_metadata: { "requested_resources" => {
+            "cpu_quota" => 100_000, "memory_bytes" => 4.gigabytes, "disk_bytes" => 1.gigabyte
+          } })
+        allow(Capacity::GlobalLimit).to receive_messages(enabled?: true, max_concurrent_executions: 99)
+
+        decision = TenantContext.with(account) do
+          described_class.call(user: user, project: project,
+            docker_snapshot: docker_snapshot.merge(effective_agent_budget_bytes: 5.gigabytes, agent_memory_bytes: 1.gigabyte),
+            requested_resources: { cpu_quota: 100_000, memory_bytes: 1.gigabyte, disk_bytes: 1.gigabyte })
+        end
+
+        expect(decision[:allowed]).to be(false)
+        expect(decision[:reason]).to eq("insufficient_docker_capacity")
+        expect(decision[:available_memory_bytes]).to eq(0)
+      end
     end
   end
 

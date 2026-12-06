@@ -9,6 +9,8 @@ module ReviewDependencyImages
       raise ArgumentError, "Build backend changed" unless backend.is_a?(Containers::Backends::LocalDocker) && backend.identifier == build.container_host
 
       build.with_lock do
+        raise ArgumentError, "Pending dependency requests are managed by the scheduler" if build.status == "pending_admission"
+
         return recover_artifact!(build, user, backend, local_image_id) if local_image_id
 
         deferred = build.status == "deferred"
