@@ -3,11 +3,11 @@
 ## Metadata
 
 - **Date:** 2026-12-06
-- **Status:** Proposed
-- **Owner decision:** Pending review of this exact revision. The owner requested
-  central control of Paid-owned jobs/containers, extensible reservations and a
-  protected interactive lane; that direction is not acceptance of an unwritten
-  implementation or this later revision.
+- **Status:** Accepted
+- **Owner decision:** On 2026-12-06 the owner explicitly accepted PR #6153 at
+  `597af8865798005a4cbae4dbdda3531638989010` with “i accept that revision”.
+  This records acceptance of that recommendation and linked design; it does
+  not claim implementation, Final handoff or operating activation.
 - **Prior RDR impact:** Extends RDR-043's agent admission to Paid-owned execution
   types; preserves RDR-083's host/quota distinction and RDR-060's physical
   resource ledger. Chat and maintenance feature-authority gates remain separate.
@@ -107,9 +107,9 @@ legacy history replay and a bounded operating demonstration.
 
 ## Finalization record
 
-Not Final. Exact-revision owner acceptance, decisive assumptions, the completed
-LID handoff and implementation eligibility remain unproven. No operating
-acceptance or worker adoption is claimed.
+Not Final. Exact-revision owner acceptance is recorded above. Decisive
+assumptions, the completed LID handoff and implementation eligibility remain
+unproven. No operating acceptance or worker adoption is claimed.
 
 ## Closeout and post-mortem trigger
 
