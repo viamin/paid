@@ -85,6 +85,8 @@ module Workflows
     PRE_RUNNER_INFRA_PATTERNS = AgentRun::PRE_RUNNER_INFRA_KEYWORDS
 
     def execute(input)
+      inherited_error = $!
+      cleanup_after_outcome = Temporalio::Workflow.patched("cleanup-after-workflow-outcome-v1")
       project_id = input[:project_id]
       issue_id = input[:issue_id]
       agent_type = input[:agent_type]
@@ -699,6 +701,11 @@ module Workflows
         raise
 
       ensure
+        # SDK task interruptions must fail the activation without yielding cleanup commands.
+        pending_error = $!
+        task_interrupted = pending_error && !pending_error.is_a?(StandardError) && !pending_error.equal?(inherited_error)
+        cleanup_permitted = !cleanup_after_outcome || !task_interrupted
+        cleanup_ownership = {}
         # Cleanup container (including workspace directory) and worktree DB records.
         # Each cleanup retries transient Docker failures (up to 5 attempts with exponential
         # backoff). Per-attempt timeout is 120s; schedule_to_close_timeout caps total wall
@@ -715,7 +722,7 @@ module Workflows
         #
         # Skip cleanup activities when agent_run_id is not present — calling
         # AgentRun.find(nil) would raise and waste retry budget on a known no-op.
-        if agent_run_id.present?
+        if agent_run_id.present? && cleanup_permitted
           cleanup_ownership = resolve_cleanup_ownership(agent_run_id)
           retain = should_retain_container?(agent_step_succeeded, workflow_error)
 
@@ -832,7 +839,7 @@ module Workflows
         # failures) instead of leaving the run permanently failed. Containers
         # have already been cleaned up at this point, so the re-queued run will
         # provision fresh infrastructure on retry.
-        if agent_run_id.present? && workflow_error && !runner_step_reached
+        if cleanup_permitted && agent_run_id.present? && workflow_error && !runner_step_reached
           error_msg = unwrap_error_message(workflow_error)
           if pre_runner_infra_error?(error_msg)
             begin
