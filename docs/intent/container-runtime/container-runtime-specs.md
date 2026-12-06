@@ -1282,7 +1282,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
-- [ ] **CONTAINER-RUNTIME-082** — When a local or remote Docker operation
+- [x] **CONTAINER-RUNTIME-082** — When a local or remote Docker operation
   receives a remaining transport budget, Paid SHALL apply that budget to the
   total HTTP request and its connect, read and write limits, with transport
   retries disabled. An inherited phase limit SHALL NOT prematurely terminate
