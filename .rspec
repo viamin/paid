@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/config/rspec_impact_workflow_spec.rb,spec/paid/rspec_impact/baseline_spec.rb,spec/paid/rspec_impact/github_spec.rb,spec/paid/rspec_impact/policy_spec.rb,spec/paid/rspec_impact/profile_spec.rb,spec/paid/rspec_impact_cli_spec.rb,spec/paid/rspec_impact_collection_policy_spec.rb,spec/paid/rspec_impact_collection_spec.rb,spec/paid/rspec_impact_execution_spec.rb,spec/paid/rspec_impact_results_spec.rb,spec/paid/rspec_impact_spec.rb,spec/paid/rspec_impact_workflow_spec.rb
+--seed 6142
+--format json
+--out tmp/test_prof/tia-main-refresh.json
