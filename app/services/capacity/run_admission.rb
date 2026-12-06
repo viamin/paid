@@ -27,7 +27,8 @@ module Capacity
     end
 
     def initialize(user:, project: nil, goal: nil, agent_run: nil, docker_snapshot: nil, reserved_agent_memory_bytes: nil, mode: nil,
-      selected_host: nil, selected_host_limit: nil, admission_snapshot: nil, now: Time.current, requested_resources: nil)
+      selected_host: nil, selected_host_limit: nil, admission_snapshot: nil, now: Time.current, requested_resources: nil,
+      execution_reservation: nil)
       @user = user
       @project = project
       @goal = goal
@@ -50,6 +51,8 @@ module Capacity
         end
         @requested_resource_override = values
       end
+      @execution_reservation = execution_reservation
+      validate_candidate_reservation! if execution_reservation
     end
 
     def call
@@ -138,7 +141,8 @@ module Capacity
       estimated_memory_per_run_bytes = candidate_memory_bytes
       reserved_agent_memory_bytes = active_selected_host_agent_reserved_bytes
       available_memory_bytes = [
-        snapshot[:effective_agent_budget_bytes].to_i - additional_selected_host_agent_headroom_bytes(snapshot, reserved_agent_memory_bytes), 0
+        snapshot[:effective_agent_budget_bytes].to_i - additional_selected_host_agent_headroom_bytes(snapshot, reserved_agent_memory_bytes) -
+          execution_promises.requested_resources(container_host: selected_host_scope)[:memory_bytes], 0
       ].max
       remaining_memory_slots = available_memory_bytes / estimated_memory_per_run_bytes
       effective_max_concurrent_runs = [
@@ -497,13 +501,15 @@ module Capacity
 
     def user_active_count
       @user_active_count ||= AgentRun.active_count_for_user(user, container_host: selected_host) +
-        ReviewDependencyBuild.active_count(user_id: user.id, container_host: selected_host_scope)
+        ReviewDependencyBuild.active_count(user_id: user.id, container_host: selected_host_scope) +
+        execution_promises.count(user_id: user.id, container_host: selected_host_scope)
     end
 
     def project_active_count
       @project_active_count ||= if project
         AgentRun.active_count_for_project(project, container_host: selected_host) +
-          ReviewDependencyBuild.active_count(project_id: project.id, container_host: selected_host_scope)
+          ReviewDependencyBuild.active_count(project_id: project.id, container_host: selected_host_scope) +
+          execution_promises.count(project_id: project.id, container_host: selected_host_scope)
       end
     end
 
@@ -518,7 +524,8 @@ module Capacity
     def host_active_count
       return nil unless selected_host_limit
 
-      @host_active_count ||= AgentRun.active_count_for_host(selected_host) + ReviewDependencyBuild.active_count(container_host: selected_host_scope)
+      @host_active_count ||= AgentRun.active_count_for_host(selected_host) + ReviewDependencyBuild.active_count(container_host: selected_host_scope) +
+        execution_promises.count(container_host: selected_host_scope)
     end
 
     def host_available_slots
@@ -540,7 +547,7 @@ module Capacity
     end
 
     def global_active_count
-      @global_active_count ||= AgentRun.active_count_global + ReviewDependencyBuild.active_count
+      @global_active_count ||= AgentRun.active_count_global + ReviewDependencyBuild.active_count + execution_promises.count
     end
 
     def global_limit
@@ -558,7 +565,8 @@ module Capacity
     end
 
     def tenant_user_active_count
-      @tenant_user_active_count ||= AgentRun.active_count_for_user(user) + ReviewDependencyBuild.active_count(user_id: user.id)
+      @tenant_user_active_count ||= AgentRun.active_count_for_user(user) + ReviewDependencyBuild.active_count(user_id: user.id) +
+        execution_promises.count(user_id: user.id)
     end
 
     def tenant_user_hard_ceiling
@@ -629,11 +637,30 @@ module Capacity
     def current_host_requested_disk_bytes = host_requested_resources[:disk_bytes] + host_build_resources[:disk_bytes]
 
     def build_resources
-      @build_resources ||= ReviewDependencyBuild.requested_resources
+      @build_resources ||= ReviewDependencyBuild.requested_resources.merge(execution_promises.requested_resources) { |_key, active, waiting| active + waiting }
     end
 
     def host_build_resources
-      @host_build_resources ||= selected_host.present? ? ReviewDependencyBuild.requested_resources(container_host: selected_host_scope) : Capacity::RequestedResources.zero
+      @host_build_resources ||= if selected_host.present?
+        ReviewDependencyBuild.requested_resources(container_host: selected_host_scope)
+          .merge(execution_promises.requested_resources(container_host: selected_host_scope)) { |_key, active, waiting| active + waiting }
+      else
+        Capacity::RequestedResources.zero
+      end
+    end
+
+    def execution_promises
+      @execution_promises ||= (admission_snapshot&.execution_promises || ExecutionPromises.capture(now: now)).excluding(@execution_reservation)
+    end
+
+    def validate_candidate_reservation!
+      reservation = @execution_reservation
+      valid = reservation.is_a?(ExecutionReservation) && reservation.persisted? &&
+        reservation.state == "waiting" && !reservation.request_expired?(now: now) &&
+        reservation.account_id == user&.account_id && reservation.user_id == user&.id &&
+        reservation.project_id == project&.id && selected_host_scope.include?(reservation.container_host) &&
+        reservation.requested_resources == @requested_resource_override
+      raise ArgumentError, "Candidate must match its unexpired waiting reservation" unless valid
     end
 
     def infrastructure_limits

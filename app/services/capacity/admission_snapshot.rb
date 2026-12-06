@@ -26,7 +26,16 @@ module Capacity
         now: now
       )
       @global_requested_resources = Capacity::RequestedResources.sum_runs(@inflight_runs)
+      refresh_execution_promises!
       self
+    end
+
+    def execution_promises
+      @execution_promises ||= ExecutionPromises.capture(now: now)
+    end
+
+    def refresh_execution_promises!
+      @execution_promises = ExecutionPromises.capture(now: now)
     end
 
     def global_requested_resources

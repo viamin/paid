@@ -121,6 +121,45 @@ RSpec.describe Capacity::RunAdmission do
       expect(decision[:allowed]).to be(false)
       expect(decision[:global_active_count]).to eq(1)
     end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "excludes only the matching candidate's own waiting claim" do
+      reservation.update!(state: "waiting")
+
+      decision = described_class.call(user: user, project: project, selected_host: "local",
+        execution_reservation: reservation, requested_resources: reservation.requested_resources)
+
+      expect(decision[:allowed]).to be(true)
+      expect(decision[:project_active_count]).to eq(0)
+      expect(decision[:current_global_requested_memory_bytes]).to eq(0)
+    end
+
+    # @spec EXECUTION-ADMISSION-003
+    it "refuses an exclusion that does not match the candidate's declared resources" do
+      reservation.update!(state: "waiting")
+
+      expect {
+        described_class.call(user: user, project: project, selected_host: "local",
+          execution_reservation: reservation,
+          requested_resources: reservation.requested_resources.merge(memory_bytes: 1.gigabyte))
+      }.to raise_error(ArgumentError, /match/)
+    end
+
+    %w[manual auto].each do |mode|
+      # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+      it "protects promised memory against a #{mode} agent that fits the remaining quota slots" do
+        reservation.update!(state: "waiting")
+        user.settings.update!(run_concurrency_mode: mode, max_parallel_agents_per_project: 10)
+
+        decision = described_class.call(user: user, project: project,
+          docker_snapshot: docker_snapshot.merge(effective_agent_budget_bytes: 4.gigabytes),
+          requested_resources: { cpu_quota: 100_000, memory_bytes: 2.gigabytes, disk_bytes: 1.gigabyte })
+
+        expect(decision[:allowed]).to be(false)
+        expect(decision[:reason]).to eq("insufficient_docker_capacity")
+        expect(decision[:available_memory_bytes]).to eq(1.gigabyte)
+      end
+    end
   end
 
   def admission_for(host:, limit:)
