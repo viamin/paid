@@ -15,12 +15,23 @@ module Inbox
     ].freeze
     ENHANCEMENT_ROUND_LIMIT_REASON = /\APaid (?:has )?reached the configured limit of \d+ enhancement re-evaluation rounds for this issue\.\z/
 
-    Recovery = Data.define(:kind, :dependency, :scanner_attempt) do
+    CREATE_PR_RELEASE_CONDITION = "Complete a recovery run and verify the current draft head before marking the pull request ready."
+    CREATE_PR_REASON_PREFIX = "Draft PR #%<number>s stopped before review readiness:"
+    RECOVERY_DEFAULTS = { dependency: nil, scanner_attempt: nil, pull_request: nil,
+      agent_run: nil, active_run: nil, release_condition: nil }.freeze
+
+    Recovery = Data.define(:kind, :dependency, :scanner_attempt, :pull_request, :agent_run, :active_run,
+      :release_condition) do
       def enhancement? = kind == :enhancement
       def reopen_review? = kind == :reopen_review
       def dependency? = kind == :dependency
       def scanner? = kind == :scanner
+      def create_pr? = kind == :create_pr
       def unknown? = kind == :unknown
+      def current_run = active_run || agent_run
+      def stop_reason
+        AgentRun::ErrorMessageSanitizer.call(text: agent_run&.error_message).presence || "No stop reason was recorded."
+      end
 
       # Only a scanner-confirmed recurrence (`verification_failed`) is an
       # operator decision to authorize new remediation; `verification_blocked`
@@ -31,22 +42,78 @@ module Inbox
 
     def self.call(...) = new(...).call
 
+    def self.create_pr_reason(number:, error:)
+      "#{format(CREATE_PR_REASON_PREFIX, number:)} #{error}".truncate(500)
+    end
+
+    def self.create_pr_reason?(issue:, pull_request:)
+      issue.manual_review_reason.to_s.start_with?(format(CREATE_PR_REASON_PREFIX, number: pull_request.github_number))
+    end
+
     def initialize(issue:)
       @issue = issue
     end
 
     def call
-      return Recovery.new(kind: :reopen_review, dependency: nil, scanner_attempt: nil) if issue.reopen_review_pending?
-      return Recovery.new(kind: :dependency, dependency: blocking_dependency, scanner_attempt: nil) if blocking_dependency
-      return Recovery.new(kind: :scanner, dependency: nil, scanner_attempt: scanner_attempt) if scanner_recurrence?
-      return Recovery.new(kind: :enhancement, dependency: nil, scanner_attempt: nil) if enhancement_hold?
+      return recovery(kind: :reopen_review) if issue.reopen_review_pending?
+      return recovery(kind: :dependency, dependency: blocking_dependency) if blocking_dependency
+      return recovery(kind: :scanner, scanner_attempt:) if scanner_recurrence?
+      return recovery(kind: :enhancement) if enhancement_hold?
+      return create_pr_recovery if failed_create_pr_run && draft_pull_request
 
-      Recovery.new(kind: :unknown, dependency: nil, scanner_attempt: nil)
+      recovery(kind: :unknown)
     end
 
     private
 
     attr_reader :issue
+
+    def recovery(kind:, **attributes)
+      Recovery.new(**RECOVERY_DEFAULTS.merge(kind:, **attributes))
+    end
+
+    def create_pr_recovery
+      recovery(kind: :create_pr, pull_request: draft_pull_request, agent_run: failed_create_pr_run,
+        active_run: active_replacement_run, release_condition: CREATE_PR_RELEASE_CONDITION)
+    end
+
+    def draft_pull_request
+      return @draft_pull_request if defined?(@draft_pull_request)
+      return @draft_pull_request = nil unless failed_create_pr_run
+
+      @draft_pull_request = issue.project.issues.find_by(
+        is_pull_request: true, github_state: "open", pr_review_phase: Issue::DRAFT_PHASES,
+        github_number: failed_create_pr_run.pull_request_number
+      )
+    end
+
+    def failed_create_pr_run
+      return @failed_create_pr_run if defined?(@failed_create_pr_run)
+
+      @failed_create_pr_run = latest_failed_create_pr_run
+    end
+
+    def latest_failed_create_pr_run
+      draft_numbers = issue.project.issues
+        .where(is_pull_request: true, github_state: "open", pr_review_phase: Issue::DRAFT_PHASES)
+        .select(:github_number)
+      issue.agent_runs
+        .where(goal: "create_pr", pull_request_number: draft_numbers,
+          status: AgentRun::TERMINAL_FAILURE_STATUSES + [ "retried" ])
+        .order(completed_at: :desc, id: :desc)
+        .first
+    end
+
+    def active_replacement_run
+      return @active_replacement_run if defined?(@active_replacement_run)
+      return @active_replacement_run = nil unless failed_create_pr_run
+
+      @active_replacement_run = issue.agent_runs
+        .where(goal: "create_pr", status: AgentRun::UNFINISHED_STATUSES)
+        .where("agent_runs.id > ?", failed_create_pr_run.id)
+        .order(id: :desc)
+        .first
+    end
 
     def blocking_dependency
       issue.blocking_issues.first || deployment_dependency_issue || issue.blocking_external_dependencies.first

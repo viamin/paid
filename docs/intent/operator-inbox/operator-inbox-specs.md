@@ -141,9 +141,10 @@
   stale configured manual reviewer approval (#4519). With automatic merge
   inactive, guidance SHALL direct the operator to review the current changes
   and make the manual merge decision on GitHub; re-approval alone SHALL NOT
-  be described as triggering a Paid merge or clearing the Inbox item. A prior
-  failed execution SHALL NOT replace manual-merge guidance after a PR reaches
-  `ready` with a current policy assessment. With automatic merge active, it
+  be described as triggering a Paid merge or clearing the Inbox item. A draft
+  execution failure SHALL route through its technical-recovery owner, never
+  this lane, and a prior failed execution SHALL NOT replace manual-merge
+  guidance after a PR reaches `ready` with a current policy assessment. With automatic merge active, it
   SHALL say that current-revision approval causes a later scan to reevaluate
   subject to remaining checks and policy, not promise a merge. The web
   detail, API, chat context, and displayed blocker next actions SHALL use
@@ -158,6 +159,29 @@
   *Test:* `spec/services/inbox/queue_spec.rb`, `spec/services/inbox/count_spec.rb`,
   `spec/services/inbox/availability_spec.rb`, `spec/requests/inbox_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **OPERATOR-INBOX-002M** — When a terminal `create_pr` run leaves its
+  source issue with a matching open draft pull request, failure finalization
+  SHALL park the source issue in `manual_review` instead of the retryable
+  `failed` state. The existing manual-review Inbox entry SHALL identify the
+  draft pull request and current recorded head, show the sanitized run stop
+  reason and the release condition for review readiness, and link to the
+  failed run as the bounded recovery action. When a replacement recovery run
+  is queued or running, the entry SHALL retain the terminal stop evidence and
+  expose that active run instead of becoming an unknown hold. The draft pull
+  request SHALL NOT
+  also appear as a `merge_approval` decision. A structured
+  `paid-hold-review` on that pull request remains an independent human-only
+  decision and SHALL remain visible. When GitHub later reports that pull
+  request ready or closed, reconciliation SHALL clear only this source
+  recovery hold while retaining its failed-run history.
+  *Code:* `app/temporal/activities/mark_agent_run_failed_activity.rb`,
+  `app/services/inbox/manual_review_recovery.rb`,
+  `app/services/inbox/reconcile_manual_review_recovery.rb`,
+  `app/services/inbox/queue.rb`.
+  *Test:* `spec/temporal/activities/mark_agent_run_failed_activity_spec.rb`,
+  `spec/services/inbox/queue_spec.rb`, `spec/services/inbox/count_spec.rb`,
+  `spec/requests/api/v1/inbox_spec.rb`.
 
 - [x] **OPERATOR-INBOX-024** — When an operator selects a supported pull-request
   Inbox entry (`merge_approval`, `escalated_pr`, or `test_review_pending`), the
