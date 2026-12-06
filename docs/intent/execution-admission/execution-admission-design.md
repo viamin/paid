@@ -162,6 +162,11 @@ priority. Within a band, preserve queue age and deterministic identity order.
 Once the scheduler selects a fitting-profile request that needs capacity to
 drain, its bounded pending claim protects the required headroom from later
 same-or-lower-priority starts on that host. Other work may use the remainder.
+The earmark protects the required logical execution slot in each applicable
+user/project/account/global context as well as physical resources. A later
+small agent must not consume the last project slot merely because it fits the
+remaining memory. These promises do not raise a concurrency ceiling and are
+excluded only for their own candidate at final admission.
 Running work is not preempted. Another physical host remains eligible.
 
 Persisted requests do not all earmark memory immediately. The coordinator
