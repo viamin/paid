@@ -1903,9 +1903,17 @@ class GithubClient
   # @param number [Integer] Pull request number
   # @param per_page [Integer, nil] When set, fetches a single page of this size
   #   (no auto-pagination). When nil, auto-paginates all comments.
+  # @param review_id [Integer, nil] Fetch complete, bounded evidence for this review only.
   # @return [Array<Hash>] Comments with :id, :user_login, :body, :created_at, :path, :pull_request_review_id keys
-  def pull_request_review_comments(repo, number, per_page: nil)
+  # @spec REVIEW-PR-010
+  def pull_request_review_comments(repo, number, per_page: nil, review_id: nil)
     handle_errors do
+      if review_id
+        raise IncompleteReviewsError, "Review publication requires complete comment evidence" if per_page
+
+        next bounded_review_publication_comments(repo, number, review_id)
+      end
+
       comments = if per_page
         client.pull_request_comments(repo, number, per_page: per_page)
       else
@@ -2132,6 +2140,50 @@ class GithubClient
   }.freeze
 
   private
+
+  def bounded_review_publication_comments(repo, number, review_id)
+    unless review_id.to_s.match?(/\A[1-9]\d*\z/)
+      raise IncompleteReviewsError, "Review comment identity is unavailable"
+    end
+
+    path = "#{Octokit::Repository.path(repo)}/pulls/#{number}/reviews/#{review_id}/comments"
+    records = []
+    bytes = 0
+    REVIEW_THREAD_MAX_PAGES.times do |index|
+      page = client.get(path, per_page: 100, page: index + 1)
+      unless page.is_a?(Array) && page.all? { |comment| comment.respond_to?(:to_h) && comment.to_h.is_a?(Hash) }
+        raise IncompleteReviewsError, "Review comment page is malformed"
+      end
+
+      page_records = page.map { |comment| comment.to_h.deep_symbolize_keys }
+      records.concat(page_records)
+      bytes += page_records.to_json.bytesize
+      if records.size > REVIEW_THREAD_MAX_COMMENTS || bytes > REVIEW_THREAD_MAX_BYTES
+        raise IncompleteReviewsError, "Review comments exceed the evidence budget"
+      end
+      response = client.last_response
+      raise IncompleteReviewsError, "Review comment pagination is unavailable" unless response
+      next if response.rels[:next].present?
+
+      return records.map { |record| normalize_review_publication_comment(record, review_id) }
+    end
+    raise IncompleteReviewsError, "Review comments remain incomplete at the page budget"
+  end
+
+  def normalize_review_publication_comment(record, review_id)
+    unless record[:id].to_s.match?(/\A[1-9]\d*\z/) && record[:pull_request_review_id].to_s == review_id.to_s
+      raise IncompleteReviewsError, "Review comment lineage is unavailable"
+    end
+
+    {
+      id: record[:id],
+      user_login: record[:user].is_a?(Hash) ? record[:user][:login] : nil,
+      body: record[:body],
+      created_at: parse_timestamp(record[:created_at]),
+      path: record[:path],
+      pull_request_review_id: record[:pull_request_review_id]
+    }
+  end
 
   def issue_comments_batch_query(repo, owner, name, issue_numbers)
     nodes_subquery = issue_numbers.map do |number|

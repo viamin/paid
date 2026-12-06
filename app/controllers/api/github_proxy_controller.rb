@@ -76,6 +76,10 @@ module Api
       end
 
       forwarded_body = maybe_prepend_review_header(path, request.raw_post)
+      unless valid_review_publication_request?(path, forwarded_body)
+        render json: { error: "Review publication is incomplete" }, status: :unprocessable_content
+        return
+      end
       authorization_token = github_authorization_token(path)
       planning_label_preexisting = planning_label_preexisting?(path, authorization_token)
       response = forward_with_idempotent_recovery(path, authorization_token, forwarded_body, match: match)
@@ -90,7 +94,7 @@ module Api
       if response.status >= 200 && response.status < 300
         track_issue_creation(path, response)
         track_agent_planning_hold(path, response, label_preexisting: planning_label_preexisting)
-        track_review_creation(path, response)
+        track_review_creation(path, response, authorization_token:, forwarded_body:)
         track_tdd_return_to_test_review(path, response)
       elsif response.status >= 400
         log_github_error_response(path, response)
@@ -276,6 +280,7 @@ module Api
         "html_url" => review["html_url"] ||
           review_url_for(match[:number], review["id"]),
         "body" => review["body"],
+        "commit_id" => review["commit_id"],
         "submitted_at" => review["submitted_at"],
         "user" => review["user"]
       }.compact.to_json
@@ -442,21 +447,27 @@ module Api
       request.headers["X-Paid-Planning-Hold"].present?
     end
 
-    def track_review_creation(path, response)
+    def track_review_creation(path, response, authorization_token:, forwarded_body:)
       return unless @agent_run
       return unless request.method == "POST"
       return unless @agent_run.review_goal?
 
-      match = %r{\Arepos/[^/]+/[^/]+/pulls/(?<number>\d+)/reviews\z}.match(path)
+      match = %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\d+)/reviews\z}.match(path)
       return unless match
 
       # Only track reviews posted on the run's target PR, not unrelated PRs.
       return unless @agent_run.source_pull_request_number == match[:number].to_i
 
       body = parse_response_body(response.body)
-      return unless body.is_a?(Hash) && body["id"].present?
-
-      record_review_proxy_diagnostic(outcome: "succeeded")
+      publication = published_review_artifact(match, body, authorization_token)
+      diagnostics = publication.diagnostics
+      forwarded_summary = parse_request_body(forwarded_body)["body"]
+      diagnostics = diagnostics.merge(forwarded_summary_length: forwarded_summary.length) if forwarded_summary.is_a?(String)
+      record_review_proxy_diagnostic(
+        outcome: publication.delivered? ? "succeeded" : publication.status.to_s,
+        publication: diagnostics
+      )
+      return unless publication.delivered?
 
       if @agent_run.review_posted_at.blank? || @agent_run.review_url.blank?
         review_url = body["html_url"].presence || review_url_for(match[:number], body["id"])
@@ -474,6 +485,28 @@ module Api
       dismiss_stale_changes_requested_reviews(match, body)
     rescue => e
       log_error("github_proxy.track_review_failed", e.message)
+    end
+
+    def valid_review_publication_request?(path, raw_body)
+      return true unless review_creation_request?(path)
+
+      publication = Reviews::Publication::ReviewArtifact.submission(**parse_request_body(raw_body).slice("body", "comments", "event").symbolize_keys)
+      return true unless publication.status == :incomplete
+
+      record_review_proxy_diagnostic(outcome: "publication_incomplete", publication: publication.diagnostics)
+      false
+    end
+
+    def published_review_artifact(path_match, review, authorization_token)
+      request_publication = Reviews::Publication::ReviewArtifact.submission(
+        **parse_request_body(request.raw_post).slice("body", "comments", "event").symbolize_keys
+      )
+
+      Reviews::Publication::VerifyDelivery.call(
+        client: GithubClient.new(token: authorization_token),
+        repo: "#{path_match[:owner]}/#{path_match[:repo]}", number: path_match[:number].to_i,
+        review:, submission: request_publication
+      )
     end
 
     def track_tdd_return_to_test_review(path, response)
@@ -511,7 +544,7 @@ module Api
     # failure without digging through raw logs (#2779). Each call overwrites
     # the prior snapshot — only the most recent outcome matters for
     # diagnosing why a run finished without a tracked review.
-    def record_review_proxy_diagnostic(outcome:, http_status: nil, error_class: nil, error_message: nil)
+    def record_review_proxy_diagnostic(outcome:, http_status: nil, error_class: nil, error_message: nil, publication: nil)
       return unless @agent_run
 
       @agent_run.update_columns(review_proxy_diagnostics: {
@@ -519,7 +552,8 @@ module Api
         "http_status" => http_status,
         "error_class" => error_class,
         "error_message" => error_message.presence&.to_s&.truncate(GITHUB_ERROR_BODY_LOG_LIMIT),
-        "recorded_at" => Time.current.iso8601
+        "recorded_at" => Time.current.iso8601,
+        "publication" => publication
       }.compact)
     rescue => e
       log_error("github_proxy.review_diagnostic_record_failed", e.message)
@@ -766,11 +800,7 @@ module Api
       )
     end
 
-    # List PR reviews and pick one that looks like the review this run was
-    # trying to post: the Paid marker is present, or the actor matches the
-    # authenticated GitHub user, or the review body matches the body the
-    # proxy was about to send. Time-windowing against the agent run keeps us
-    # from claiming a stale review posted by a previous attempt.
+    # Recover only the configured review bot's recent matching review.
     def find_recent_paid_review(match, authorization_token, forwarded_body, raw_body)
       list_path = "repos/#{match[:owner]}/#{match[:repo]}/pulls/#{match[:number]}/reviews?per_page=100"
       response = github_api_call(:get, list_path, authorization_token, nil)
@@ -796,23 +826,19 @@ module Api
     end
 
     def recovery_match?(review, forwarded_marker_body, raw_body)
+      return false unless recovery_author_match?(review)
       return false if review["state"].to_s.casecmp("PENDING").zero?
       return false unless within_recovery_window?(review)
 
-      # Marker match (strong): the GitHub-stored review body includes the Paid
-      # marker, which the proxy always prepends to review-goal POST bodies. If
-      # the stored body includes it, this review was posted by the proxy.
-      return true if recovery_marker_match?(review)
+      recovery_marker_match?(review) || recovery_body_match?(review, forwarded_marker_body) ||
+        recovery_body_match?(review, raw_body)
+    end
 
-      # Body match against the forwarded body (also strong, catches the case
-      # where the agent happens to include the marker in their submitted body
-      # and the proxy didn't need to prepend).
-      return true if recovery_body_match?(review, forwarded_marker_body)
+    def recovery_author_match?(review)
+      user = review["user"]
+      return false unless user.is_a?(Hash) && user["login"].is_a?(String)
 
-      # Body match against the original raw body (weaker; useful when the
-      # review was posted without the marker — e.g., directly from the runner
-      # bypassing the proxy).
-      recovery_body_match?(review, raw_body)
+      Github::ReviewBotInstallationToken.bot_logins.include?(user["login"].downcase)
     end
 
     def within_recovery_window?(review)

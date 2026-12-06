@@ -9,6 +9,14 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
   let(:issue) { create(:issue, project:) }
   let(:reviewed_retry_policy) { { "max_attempts" => 3 } }
   let(:criterion) { "Retryable live observation" }
+  let(:assessment_run) do
+    create(:agent_run, :completed, project:, issue:, goal: "analyze_issue", result_commit_sha: nil,
+      reconciliation: { "assessment" => {
+        "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+        "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+        "criteria" => [ { "criterion" => criterion, "state" => "unmet" } ], "gaps" => []
+      } })
+  end
 
   around do |example|
     previous = ENV["PAID_DEPLOYED_REVISION"]
@@ -23,12 +31,7 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
     FeatureFlags.enable!(:automation_phases, project:)
     Automation::PhaseSettings::Update.call(project:, user: owner, params: { "phases" => { "operations" => true } })
     StagedCloseoutAdoption::Enroll.call(project:, actor: owner, enabled: true)
-    create(:agent_run, :completed, project:, issue:, goal: "analyze_issue", result_commit_sha: nil,
-      reconciliation: { "assessment" => {
-        "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
-        "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
-        "criteria" => [ { "criterion" => criterion, "state" => "unmet" } ], "gaps" => []
-      } })
+    assessment_run
     StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
       criterion_key: criterion, stage: "live_environment", phase: "operations", target_shape: "live_signal",
       execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
@@ -178,12 +181,12 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
 
   # @spec STAGED-CLOSEOUT-ADOPTION-015
   it "bounds queued delivery to one unfinished job per observed mapping across repeated sweeps" do
+    previous_adapter = CloseoutVerificationJob.queue_adapter
     mappings = 7.times.map { |index| approve_live_mapping("Additional live observation #{index}") }
     runs = mappings.map do |mapping|
       CloseoutVerifications::AdmitLiveTarget.call(project:, mapping_ids: [ mapping.id ]).runs.sole
     end
     ActiveJob::Base.queue_adapter.enqueued_jobs.clear
-    previous_adapter = CloseoutVerificationJob.queue_adapter
     CloseoutVerificationJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
 
     expect { CloseoutVerificationRetrySweepJob.perform_now }

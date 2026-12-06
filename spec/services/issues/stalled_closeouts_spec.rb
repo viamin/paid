@@ -138,6 +138,19 @@ RSpec.describe Issues::StalledCloseouts do # @spec PARTIAL-CLOSEOUT-002
   end
 
   describe ".candidates_for" do
+    # @spec PARTIAL-CLOSEOUT-068
+    it "includes run evidence across requested projects without admitting another project" do
+      merged_pr_row(number: 91, html_url: "https://github.com/acme/alpha/pull/91")
+      completed_create_pr_run(number: 91, url: "https://github.com/acme/alpha/pull/91")
+      other_project = create(:project, account: account)
+      other_issue = create(:issue, project: other_project, no_code_required_at: Time.current)
+      excluded_issue = create(:issue, no_code_required_at: Time.current)
+
+      expect(described_class.candidates_for([ project, other_project ]).pluck(:id))
+        .to contain_exactly(issue.id, other_issue.id)
+      expect(described_class.candidates_for(project).pluck(:id)).not_to include(excluded_issue.id, other_issue.id)
+    end
+
     it "matches a parent-linked merged PR via the parent_issue_id prefilter" do
       create(
         :issue,
