@@ -42,6 +42,15 @@ class CreateExecutionReservations < ActiveRecord::Migration[8.1]
         t.string :defer_reason
         t.timestamp :cleanup_verified_at
         t.timestamps
+        t.foreign_key :projects,
+          column: [:project_id, :account_id], primary_key: [:id, :account_id],
+          name: "fk_execution_reservations_project_scope", on_delete: :restrict
+        t.foreign_key :agent_runs,
+          column: [:agent_run_id, :project_id], primary_key: [:id, :project_id],
+          name: "fk_execution_reservations_agent_scope", on_delete: :restrict
+        t.foreign_key :review_dependency_builds,
+          column: [:review_dependency_build_id, :project_id, :account_id], primary_key: [:id, :project_id, :account_id],
+          name: "fk_execution_reservations_image_scope", on_delete: :restrict
       end
 
       add_index :execution_reservations, :public_id, unique: true
@@ -57,16 +66,6 @@ class CreateExecutionReservations < ActiveRecord::Migration[8.1]
         where: "state IN ('requested', 'waiting')", name: "idx_execution_reservations_pending_order"
       add_index :execution_reservations, [:state, :request_expires_at],
         name: "idx_execution_reservations_expiry"
-
-      add_foreign_key :execution_reservations, :projects,
-        column: [:project_id, :account_id], primary_key: [:id, :account_id],
-        name: "fk_execution_reservations_project_scope", on_delete: :restrict
-      add_foreign_key :execution_reservations, :agent_runs,
-        column: [:agent_run_id, :project_id], primary_key: [:id, :project_id],
-        name: "fk_execution_reservations_agent_scope", on_delete: :restrict
-      add_foreign_key :execution_reservations, :review_dependency_builds,
-        column: [:review_dependency_build_id, :project_id, :account_id], primary_key: [:id, :project_id, :account_id],
-        name: "fk_execution_reservations_image_scope", on_delete: :restrict
 
       add_check_constraint :execution_reservations, <<~SQL.squish, name: "execution_reservations_typed_owner"
         (kind = 'agent_run' AND agent_run_id IS NOT NULL AND review_dependency_build_id IS NULL) OR
