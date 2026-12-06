@@ -2,3 +2,9 @@
 --format progress
 --color
 --profile 5
+
+--require ./.ephemeral-tests/host_settings_environment.rb
+--pattern spec/requests/user_settings_spec.rb
+--seed 5916
+--format json
+--out tmp/test_prof/host-settings-5916.json
