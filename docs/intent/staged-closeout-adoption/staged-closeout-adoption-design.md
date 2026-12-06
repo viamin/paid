@@ -221,8 +221,11 @@ receipt. A bounded periodic retry sweep recovers missed retry observations. It
 reconciles each observed run's mapping identity rather than re-admitting every
 mapping of its source PR once per candidate. A queued live-target identity has
 at most one unfinished delivery; a finished or lost delivery may be replaced
-without creating a generation or changing its attempt allowance. Native queued
-identities continue through the shared queue wake-up and claim path.
+without creating a generation or changing its attempt allowance.
+Waiting, claimed and performing deliveries count toward the same unfinished
+limit, including both advisory and persisted process ownership. A concurrent
+sweep cannot append a waiting delivery behind a currently performing one.
+Native queued identities continue through the shared queue wake-up and claim path.
 Closed source issues cannot admit checks, retries or automatic acceptance audits.
 An explicit source-issue pause also blocks new admissions and defers queued
 verification claims without collecting evidence or consuming the attempt. The

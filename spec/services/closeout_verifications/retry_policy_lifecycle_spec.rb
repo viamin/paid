@@ -59,6 +59,18 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
     stub_request(:delete, "#{url}/paid-paused").to_return(status: 204)
   end
 
+  def with_delivery_ownership(delivery, ownership)
+    if ownership == "advisory"
+      delivery.advisory_lock do
+        expect(delivery).to be_advisory_locked
+        yield
+      end
+    else
+      delivery.update!(locked_by_process: GoodJob::Process.create!(state: {}))
+      yield
+    end
+  end
+
   context "with a one-attempt policy" do
     let(:reviewed_retry_policy) { {} }
 
@@ -201,6 +213,32 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
   ensure
     CloseoutVerificationJob.queue_adapter = previous_adapter
     GoodJob::Job.where(job_class: CloseoutVerificationJob.name).delete_all
+  end
+
+  %w[advisory claimed].each do |ownership|
+    it "retains one unfinished delivery while #{ownership} ownership is active" do
+      previous_adapter = CloseoutVerificationJob.queue_adapter
+      run = admit.sole
+      ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+      CloseoutVerificationJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+      job = CloseoutVerificationJob.perform_later(run.id)
+      delivery = GoodJob::Job.find_by!(active_job_id: job.job_id)
+      delivery.update!(performed_at: Time.current)
+
+      with_delivery_ownership(delivery, ownership) do
+        expect { CloseoutVerificationRetrySweepJob.perform_now }
+          .not_to change { GoodJob::Job.unfinished.where(job_class: CloseoutVerificationJob.name).count }
+      end
+
+      delivery.update!(finished_at: Time.current, locked_by_id: nil)
+      expect { CloseoutVerificationRetrySweepJob.perform_now }
+        .to change { GoodJob::Job.unfinished.where(job_class: CloseoutVerificationJob.name).count }.by(1)
+      expect(AgentRun.where(issue:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).pluck(:id)).to eq([ run.id ])
+      expect(run.reload.status).to eq("queued")
+    ensure
+      CloseoutVerificationJob.queue_adapter = previous_adapter
+      GoodJob::Job.where(job_class: CloseoutVerificationJob.name).delete_all
+    end
   end
 
   it "refuses an unbounded reviewed allowance" do
