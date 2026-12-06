@@ -174,6 +174,11 @@ code. The readiness facts remain evidence about worker adoption
 only and do not attest
 application-level behavior.
 
+The worker validates CLI and environment modes before Rails boot and publishes
+the resolved mode to `TEMPORAL_WORKER_MODE`. CLI-only role launches therefore
+use the same distinct readiness files as environment-configured launches;
+conflicting modes fail before application initialization.
+
 ## Temporal Worker Quiescence Before Restart
 
 Activity-body counts are observability only: a Temporal task can already be
@@ -264,6 +269,16 @@ the caller's generation; pre-stop abort reopens only unchanged workers.
 - `spec/lib/dev_update_spec.rb`
 - `spec/temporal/activities/trigger_dev_environment_update_activity_spec.rb`
 - `spec/lib/paid/worker_readiness_spec.rb`
+
+### Overmind status compatibility
+
+The installed Overmind Ruby wrapper prints the absolute tmux executable path
+before its native status table. Accept that single known preamble in both
+supervisor validation and process discovery; retain strict table and process
+identity checks. Unknown output remains unavailable. Report discovery failures
+separately from unsupported admission capability so a failed status read does
+not misclassify capable workers as legacy. Dirty or changed worker source still
+requires task-safe drained bootstrap before immutable rolling generations.
 
 ## Migrations After Pull
 
@@ -375,6 +390,99 @@ notes. Keep them in the primary checkout and declare their exclusion in the
 snapshot receipt. Continue binding the original primary fingerprint, including
 those notes, so concurrent edits remain detectable. Tracked documentation and
 other untracked source retain normal capture and hooks.
+
+## Development signing configuration
+
+Immutable worker snapshots share the primary Rails development fallback secret
+through an ignored `tmp/local_secret.txt` link created before either role starts.
+A separate generated key breaks worker-signed credential delivery to the primary
+web application. Parallel first boots can also read Rails' fallback file while
+it is still empty. The updater neither generates a replacement primary key nor
+copies secret values into Git, launch arguments, metadata or logs.
+
+The primary web application boots under Overmind, so the running supervisor's
+environment decides which key the primary resolves. If that environment cannot
+be observed, defer before sharing configuration or starting a replacement.
+The replacement worker
+resolves the key with the same environment variables, and the updater compares a
+digest of the key both workspaces resolve before either role starts. A worker
+that resolves another source signs credentials the primary cannot verify, so a
+differing digest defers without changing running workers.
+
+Rails resolves the key from `SECRET_KEY_BASE`, then the encrypted credentials,
+then the local fallback file. The application never reads dotenv files, so the
+updater reads no dotenv file when it resolves the key either. A secret exported
+only in the shell that runs the updater is not the primary's secret and is not
+inherited by the replacement worker.
+
+When no fallback file exists, the updater accepts only verified explicit
+`SECRET_KEY_BASE` or encrypted-credential configuration. Empty primary files,
+conflicting snapshot files and unsafe temporary directories defer without
+changing running workers. Rails writes a new fallback key when its file is
+missing. Symlinked primary fallback files or primary temporary directories
+defer rather than sharing an externally mutable input. The updater re-verifies
+the shared link immediately before either role launches and refuses to start
+when the primary's file has gone.
+The generation records the verified key digest. Immediately before launch,
+both workspaces must still resolve that digest, including explicit environment
+and encrypted-credential sources; changed signing inputs defer.
+A started generation's signing configuration is never rewritten. Signing-key
+rotation requires coordinated web/worker adoption.
+
+## Pinned compatible local source
+
+An unrelated incompatible edit in the primary workspace must not require
+reverting that edit or weakening compatibility checks to adopt a reviewed worker
+repair. `bin/dev-update --snapshot-revision COMMIT_SHA` selects a committed full
+SHA descending from every current immutable local worker source and from the
+current primary HEAD. It is available only after immutable local generation
+ownership exists, and a request against a recorded bootstrap or a drained
+maintenance defers instead of resuming or consuming that recorded work. The
+primary checkout runs web and GoodJob, so a worker source behind the primary
+HEAD would run older code than the services that hand it work; requiring that
+ancestry keeps the replacement source aligned with the checkout those services
+run. The existing cumulative change classifier still rejects workflow, schema,
+dependency and configuration changes that require coordinated maintenance.
+Standby readiness, shared budgets, SDK draining, instance-bound retirement,
+rollback and pinned recovery are unchanged.
+
+The selected worktree must remain clean after checkout hooks, and the primary
+source fingerprint must remain unchanged during capture. No pending primary
+edits enter the selected tree. Receipts identify the selected commit and excluded
+primary paths, retaining the observed primary fingerprint for audit only. Their
+`primary_deployment_revision` is null: an explicit subset cannot certify adoption
+of the entire dirty workspace. Automatic updates continue to use ordinary capture;
+they do not choose a partial revision on the operator's behalf.
+
+## GoodJob Source Adoption
+
+The dedicated development GoodJob worker consumes the same committed generation
+as the Temporal workers. An adopted Temporal handoff alone does not establish
+GoodJob adoption. Before updating mutable primary source, the updater requires
+a fresh process-bound GoodJob readiness receipt for the target source.
+
+The worker observes the owned generation journal at `adopted` or `active`,
+validates its exact clean committed source, and boots a non-fetching preflight
+against the current database and unchanged queue/thread configuration. It then
+uses GoodJob's public `Capsule#shutdown(timeout: nil)` to stop fetching and cron
+without interrupting admitted work. It replaces its own process image only
+after `Capsule#shutdown?` acknowledges completion and source is revalidated.
+The existing supervisor retains ownership; there is no second fetching worker,
+job rewrite, retry reset, additional concurrency, or timed signal escalation.
+A pending drain remains pending across updater observation timeouts.
+
+The pinned worker captures source identity before Rails boot and verifies it
+before polling, including after replacement. Database identity and queue/thread
+configuration must match the preflight receipt. Unknown or changed source,
+failed preflight, stale readiness, and workers lacking this protocol defer
+adoption. Legacy workers require a separately safe bootstrap; the updater does
+not signal an active legacy worker to install the protocol. Web adoption remains
+separate, and no receipt attests the dirty primary checkout as deployed.
+
+A pending GoodJob adoption does not fence an already serving local Temporal
+generation or prevent another compatible pinned Temporal update. The updater
+continues to report pending GoodJob adoption separately. Mutable primary source
+updates still wait for GoodJob to leave that source.
 
 ## Accepted executor workspaces
 

@@ -116,6 +116,7 @@ module Activities
     def execute(input)
       @pr_progress_states = {}
       @live_pr_states = {}
+      @review_environment_recoveries = {}
       @label_applied_at_cache = {}
       # Per-scan caches must be reset each execute: bin/temporal_worker builds
       # activity instances once at boot and the temporalio SDK invokes execute
@@ -642,6 +643,8 @@ module Activities
       return :skipped if pr_data.nil?
 
       head_sha = pr_head_sha(pr_data)
+      return :skipped if head_sha.blank?
+
       head_updated_at = pr_head_commit_timestamp(client, project, issue, pr_data)
       live_pr_states[issue.id] = {
         draft: pr_data.draft == true,
@@ -651,6 +654,12 @@ module Activities
       }
       # @spec CONTAINER-RUNTIME-081
       if ReviewDependencyImages::AutomaticSelection.blocked?(project: project, pr_number: issue.github_number, head_sha: head_sha)
+        recovered = restored_review_environment_triggers(project, issue, client)
+        if recovered.any?
+          return { issue_id: issue.id, pr_number: issue.github_number, phase: issue.pr_review_phase,
+                   focus: "review_feedback", triggers: recovered }
+        end
+
         return { issue_id: issue.id, pr_number: issue.github_number, phase: issue.pr_review_phase,
                  focus: "review_feedback", triggers: [ { type: "review_environment_unavailable", details: "Recorded review environment unavailable" } ] }
       end
@@ -740,7 +749,7 @@ module Activities
       independent = ci_failure_triggers_with_retry(fetch_check_runs(client, project, pr_data) || [],
         client: client, project: project, issue: issue)
       independent.concat(check_merge_conflicts(project, issue, pr_data))
-      independent.concat(check_conversation_comments(client, project, issue, last_completed_run(project, issue)))
+      independent.concat(check_conversation_comments(client, project, issue, last_completed_run(project, issue), pr_data:))
       independent.concat(check_actionable_labels(project, issue))
       return result.merge(triggers: independent, focus: focus_for(project, independent)) if independent.any?
 
@@ -909,7 +918,7 @@ module Activities
 
       # Look for actionable comments even when the only signal is a limited review.
       if !skip_comment_signals && environment_only_stop
-        all_triggers.concat(check_conversation_comments(client, project, issue, last_run))
+        all_triggers.concat(check_conversation_comments(client, project, issue, last_run, pr_data:))
 
         # Fall back to review bodies when no actionable signal was found.
         if all_triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
@@ -1797,7 +1806,7 @@ module Activities
       triggers.concat(check_non_enabled_bot_reviews(reviews, unresolved_threads,
         project: project, last_run: last_run, client: client, issue: issue))
       triggers.concat(human_review_thread_triggers(project, unresolved_threads))
-      triggers.concat(check_conversation_comments(client, project, issue, last_run))
+      triggers.concat(check_conversation_comments(client, project, issue, last_run, pr_data:))
       triggers.concat(standalone_review_feedback_from_reviews(project, reviews, last_run, issue: issue, client: client))
       triggers.concat(changes_requested_from_reviews(project, reviews, last_run))
       triggers.concat(check_actionable_labels(project, issue))
@@ -2534,7 +2543,7 @@ module Activities
         project: project, last_run: focused_run, client: client, issue: issue))
       triggers.concat(standalone_review_feedback_from_reviews(project, reviews, focused_run, issue: issue, client: client))
       triggers.concat(changes_requested_from_reviews(project, reviews, focused_run))
-      triggers.concat(check_conversation_comments(client, project, issue, focused_run))
+      triggers.concat(check_conversation_comments(client, project, issue, focused_run, pr_data:))
       triggers.concat(non_bot_review_gate_triggers(project, issue, pr_data, reviews, checks))
 
       { "focus_resolved" => triggers.empty? ? 1.0 : 0.0 }
@@ -2548,7 +2557,10 @@ module Activities
     end
 
     def conversation_resolution_scores(project, client, issue, focused_run)
-      triggers = check_conversation_comments(client, project, issue, focused_run)
+      pr_data = fetch_pr_data(client, project, issue)
+      return nil if pr_data.nil?
+
+      triggers = check_conversation_comments(client, project, issue, focused_run, pr_data:)
       { "focus_resolved" => triggers.empty? ? 1.0 : 0.0 }
     end
 
@@ -2570,7 +2582,7 @@ module Activities
         human_review_thread_triggers(project, unresolved_threads).empty? &&
         standalone_review_feedback_from_reviews(project, reviews, focused_run, issue: issue, client: client).empty? &&
         changes_requested_from_reviews(project, reviews, focused_run).empty? &&
-        check_conversation_comments(client, project, issue, focused_run).empty? &&
+        check_conversation_comments(client, project, issue, focused_run, pr_data:).empty? &&
         check_actionable_labels(project, issue).empty? &&
         check_merge_conflicts(project, issue, pr_data).empty?
 
@@ -2867,9 +2879,12 @@ module Activities
       paid_agent_limit_reached_for_latest_review =
         paid_agent_review_limit_reached_for_review?(project, reviews, latest, issue)
 
-      # A limited Case C review is terminal and must not be masked by a newer
-      # body-only clean comment, which would otherwise allow auto-merge.
+      # A body-only clean comment cannot waive a limited review. Only verified
+      # prepared capability can request another review, without clean credit.
       if paid_agent_limited_review?(latest)
+        recovered = restored_review_environment_triggers(project, issue, client)
+        return recovered if recovered.any?
+
         return [ { type: "review_environment_unavailable", details: "Review environment unavailable" } ]
       end
 
@@ -2979,6 +2994,23 @@ module Activities
     MAX_REVIEW_GOAL_RETRIES = 3
     REVIEW_GOAL_RETRYABLE_FAILURE_STATUSES = Reviews::AutomaticRunHistory::RETRYABLE_FAILURE_STATUSES
 
+    # @spec CONTAINER-RUNTIME-081
+    def restored_review_environment_triggers(project, issue, client)
+      return [] unless project && issue && project.review_enabled? && project.review_method_enabled?("paid_agent")
+      return [] if issue.escalated_phase?
+
+      head_sha = live_pr_states.dig(issue.id, :head_sha)
+      key = [ issue.id, head_sha ]
+      unless @review_environment_recoveries.key?(key)
+        @review_environment_recoveries[key] = ReviewDependencyImages::AutomaticSelection.recovery_available?(
+          project: project, pr_number: issue.github_number, head_sha: head_sha, input_client: client
+        )
+      end
+      return [] unless @review_environment_recoveries[key]
+
+      check_paid_agent_review_status(project, issue, environment_recovered: true)
+    end
+
     # Returns a paid_agent_review_pending trigger when no up-to-date completed
     # automatic paid_agent review-goal run exists and the max_review_rounds
     # limit has not been reached. Unfinished automatic review runs keep
@@ -2992,7 +3024,7 @@ module Activities
     # Returns [] when the retry limit is reached so no more review-goal runs
     # are queued (#1002). Callers separately decide whether that exhaustion
     # should escalate the PR or let another enabled bot continue review gating.
-    def check_paid_agent_review_status(project, issue, progress_state: nil)
+    def check_paid_agent_review_status(project, issue, progress_state: nil, environment_recovered: false)
       return [] unless issue
 
       progress_state ||= pr_progress_state(project, issue)
@@ -3024,6 +3056,10 @@ module Activities
 
       if max_rounds.present? && finished_count >= max_rounds.to_i
         return []
+      end
+
+      if environment_recovered
+        return [ { type: "paid_agent_review_pending", details: "Compatible prepared review environment restored" } ]
       end
 
       # When review-goal runs finish without a usable review, re-emit the trigger so the
@@ -3400,10 +3436,18 @@ module Activities
       [ pending, *thread_triggers ]
     end
 
-    def check_conversation_comments(client, project, issue, last_run) # @spec FOCUSED-RUN-010
+    # @spec FOCUSED-RUN-016
+    def check_conversation_comments(client, project, issue, last_run, pr_data: nil) # @spec FOCUSED-RUN-010
+      pr_data ||= fetch_pr_data(client, project, issue)
+      revision = pr_head_sha(pr_data)
+      return [] if revision.blank?
+
       cutoff = conversation_feedback_cutoff(project, issue, last_run)
       comments = pull_request_collector(project, client:)
         .fetch_recent_issue_comments(issue:, cutoff:) || []
+      return [] if comments.empty?
+
+      receipts = PullRequests::RecordOperatorAcceptanceReport.recorded_identities(pull_request: issue, revision:)
 
       relevant = comments.select do |c|
         login = c.user&.login
@@ -3413,6 +3457,7 @@ module Activities
         next false if cutoff && c.created_at && c.created_at <= cutoff
         next false if system_generated_comment?(c.body)
         next false if c.body.to_s.strip.length < MIN_COMMENT_LENGTH
+        next false if receipts.include?(PullRequests::RecordOperatorAcceptanceReport.identity_for(pull_request: issue, comment: c, revision:))
 
         true
       end
@@ -3558,7 +3603,7 @@ module Activities
         project: project, last_run: last_run, client: client, issue: issue).any?
       return false if standalone_review_feedback_from_reviews(project, reviews, last_run, issue: issue, client: client).any?
       return false if changes_requested_from_reviews(project, reviews, last_run).any?
-      return false if check_conversation_comments(client, project, issue, last_run).any?
+      return false if check_conversation_comments(client, project, issue, last_run, pr_data:).any?
       effective_checks = checks || []
       if checks.nil?
         logger.debug(

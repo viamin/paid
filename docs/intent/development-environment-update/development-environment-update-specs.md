@@ -102,6 +102,9 @@
   publish readiness or poll when source changed across that startup boundary.
   The real development and production worker entrypoints SHALL capture the
   initial identity before Rails or Active Support is loaded.
+  CLI-only `--mode=poll` and `--mode=agent` launches SHALL bind the validated
+  mode before readiness resolves its role-specific file; conflicting CLI and
+  environment modes SHALL fail before Rails boot.
   *Code:* `app/models/worker_readiness_observation.rb`,
   `lib/paid/worker_readiness/heartbeat.rb`,
   `lib/paid/worker_readiness/startup_identity.rb`,
@@ -166,6 +169,17 @@
   *Planned code:* reconciliation service and operator projection.
   *Planned test:* service and devcontainer acceptance evidence.
 
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-009** — When Overmind status includes its
+  Ruby wrapper's single absolute tmux-path preamble, supervisor validation and
+  worker discovery SHALL accept the following strict status table. Unknown or
+  repeated preambles, malformed rows and unverified worker identities SHALL
+  remain unavailable. Discovery failure SHALL retain its diagnostic without
+  asserting that the worker lacks admission capability.
+  *Code:* `bin/lib/worker_admission_cohort.py`, `bin/lib/dev_supervisor.sh`,
+  `bin/lib/dev_worker_admission.sh`, `bin/dev-update`.
+  *Tests:* `spec/support/worker_admission_cohort_cases.py`,
+  `spec/lib/paid/dev_supervisor_status_spec.rb`, `spec/lib/dev_update_spec.rb`.
+
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-007** — When a successful pull brings
   migration files into the live checkout, the updater SHALL apply migrations
   before post-pull worker admission can defer either a full update or a
@@ -217,7 +231,9 @@
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-012** — When immutable local snapshots
   already own workers, compatible local snapshots SHALL reuse rolling handoff
-  and rollback without changing the primary checkout or other services.
+  and rollback without changing the primary checkout or web service; GoodJob
+  SHALL adopt the same committed source through
+  DEVELOPMENT-ENVIRONMENT-UPDATE-016.
   Incompatible changes and uncaptured upstream updates SHALL defer explicitly;
   local snapshot operations SHALL NOT invoke setup or database pruning.
   *Tests:* `spec/support/dev_worker_generations_cases.py`,
@@ -230,3 +246,64 @@
   authorized cleanup.
   *Code:* `bin/dev-update`.
   *Test:* `spec/lib/dev_update_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-014** — Before starting either role in a
+  worker snapshot, Paid SHALL link the existing nonempty primary development
+  fallback signing file into the ignored snapshot configuration. The replacement
+  worker SHALL resolve the same signing key as the primary application: the
+  worker environment SHALL mirror the running primary supervisor's signing
+  variables. An unobservable primary supervisor environment SHALL defer before
+  sharing configuration and again before launch. No dotenv file SHALL contribute
+  a key, and a differing resolved key
+  digest SHALL defer. Explicit environment or encrypted-credential signing
+  configuration SHALL remain supported without generating a fallback.
+  Symlinked primary fallback files or primary temporary directories SHALL defer.
+  Empty/unavailable fallback files, conflicting snapshot files and external
+  temporary-directory links SHALL defer before launch, and the shared link
+  SHALL be re-verified immediately before the launch so a worker boot cannot
+  regenerate the primary's key. The verified digest SHALL be retained in the
+  generation state; re-resolving either workspace's key immediately before launch
+  SHALL match it, including explicit and encrypted-credential configuration.
+  Changed signing inputs SHALL defer. Recovery SHALL NOT rewrite signing configuration
+  in a started generation. Secret values SHALL NOT enter Git, launch arguments
+  or diagnostics.
+  *Code:* `bin/lib/dev_worker_generations.py`.
+  *Test:* `spec/support/dev_worker_generations_cases.py`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-020** — When an explicit committed local
+  worker revision is requested, Paid SHALL require a full commit SHA descending
+  from every active immutable local worker revision and from the current primary
+  HEAD, then retain cumulative compatibility, readiness, shared-budget,
+  admission, retirement and rollback checks. Bootstrap, unpinned inputs and
+  drained maintenance SHALL defer. The primary HEAD, index, pending edits and
+  other services SHALL remain unchanged; GoodJob adoption SHALL follow
+  DEVELOPMENT-ENVIRONMENT-UPDATE-016. Checkout mutation or source races SHALL
+  defer before admission. Pending handoffs SHALL retain their existing pinned
+  target. Receipts SHALL identify excluded primary changes and SHALL NOT
+  authorize an adoption claim for the whole dirty primary source. Ordinary
+  full-workspace snapshots SHALL retain their existing contract.
+  *Code:* `bin/dev-update`, `bin/lib/dev_worker_snapshot.py`,
+  `bin/lib/dev_worker_generations.py`.
+  *Tests:* `spec/support/dev_worker_snapshot_cases.py`,
+  `spec/support/dev_worker_generations_cases.py`, `spec/lib/dev_update_spec.rb`.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-021** — When an adopted or active committed
+  development worker generation changes, the dedicated GoodJob worker SHALL
+  validate its clean pinned source and a non-fetching preflight with matching
+  database identity and queue/thread configuration before stopping admission.
+  It SHALL use nonblocking public capsule shutdown, preserve all admitted jobs
+  until complete shutdown acknowledgement, revalidate source, and replace its
+  process image without overlapping fetching workers or signal watchdogs.
+  Startup SHALL verify source identity across Rails boot and preserve preflight
+  database and queue/thread identity before fetching. The updater SHALL verify
+  fresh, process-bound target GoodJob readiness before updating primary source
+  or declaring adoption complete. Timeout, legacy workers, malformed state,
+  stale identity and failed preflight SHALL remain pending without stopping
+  owners, altering jobs or increasing limits. Recovery SHALL observe the same
+  recorded target and drain rather than create another worker.
+  *Code:* `bin/jobs`, `lib/paid/good_job_worker/source_adoption.rb`,
+  `bin/lib/dev_worker_generations.py`.
+  *Tests:* `spec/lib/paid/good_job_worker/source_adoption_spec.rb`,
+  `spec/support/dev_worker_generations_cases.py`.
+
+Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viamin/paid/issues/6101).

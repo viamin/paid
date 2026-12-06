@@ -767,7 +767,7 @@
   Browser submissions SHALL display that response
   rather than discard it through a redirect-only Turbo submission.
   Every editable setup input SHALL have an associated label. Docker hosts SHALL be
-  discoverable through Operations on desktop and mobile. Setup and inventory
+  discoverable as Docker Hosts through Operations on desktop and mobile. Setup and inventory
   SHALL fit phone viewports while retaining access to overflowing table columns.
   *Tests:* `spec/requests/docker_hosts_spec.rb`,
   `spec/requests/navigation_spec.rb`, `spec/system/docker_hosts_management_spec.rb`.
@@ -1163,6 +1163,21 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/services/review_dependency_images/register_spec.rb`,
   `spec/services/review_dependency_images/selection_spec.rb`.
 
+- [x] **CONTAINER-RUNTIME-072** — The root `docker-compose.yml` dev/test stack
+  SHALL be launched only through a guard that resolves its Compose project
+  name from the last explicit `-p`, attached `-pNAME`, or `--project-name`
+  option in Docker Compose's global-option prefix, else
+  the effective `COMPOSE_PROJECT_NAME` (the process environment, then selected
+  `--env-file` values or the project `.env`), else a deterministic checkout-scoped default distinct
+  from the operating devcontainer and other checkouts. Before invoking Docker
+  Compose, the guard SHALL reject a
+  resolved name that matches the operating devcontainer's Compose project
+  (`paid`) or its implicit rails-app build image (`paid-rails-app`), without
+  starting a build, tag, recreate, or cleanup action. An accepted non-default
+  name SHALL be forwarded without duplicating the project-name flag.
+  *Tests:* `spec/lib/dev_compose_spec.rb`.
+  *Code:* `bin/dev-compose`.
+
 - [ ] **CONTAINER-RUNTIME-073** — When admitting work to a selected backend,
   Paid SHALL apply user manual concurrency and project parallelism to that
   backend's agent and dependency-build reservations only, including its declared
@@ -1198,16 +1213,6 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   Publication, registration and review selection SHALL retain their separate gates.
   *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
 
-- [x] **CONTAINER-RUNTIME-078** — Exit-137 and timeout diagnostics SHALL capture
-  container identity, observation time, available lifecycle timestamps, state and
-  memory limit before cleanup. Paid watchdog stop requests and their outcomes
-  SHALL retain the container identity. Inspection failure SHALL be explicit;
-  absence of OOM evidence SHALL NOT identify an external killer or prove OOM.
-  Watchdog events SHALL be persisted by the execution thread so database logging
-  cannot block container termination or change another thread's tenant context.
-  *Code:* `Containers::Provision`.
-  *Test:* `spec/services/containers/provision_spec.rb`.
-
 - [x] **CONTAINER-RUNTIME-077** — Before executing a container command, Paid
   SHALL record argument and exec-environment override counts, total byte sizes
   including string terminators, and largest entry sizes without retaining their
@@ -1219,6 +1224,15 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/containers/provision_spec.rb`,
   `spec/temporal/activities/run_agent_activity_spec.rb`.
 
+- [x] **CONTAINER-RUNTIME-078** — Exit-137 and timeout diagnostics SHALL capture
+  container identity, observation time, available lifecycle timestamps, state and
+  memory limit before cleanup. Paid watchdog stop requests and their outcomes
+  SHALL retain the container identity. Inspection failure SHALL be explicit;
+  absence of OOM evidence SHALL NOT identify an external killer or prove OOM.
+  Watchdog events SHALL be persisted by the execution thread so database logging
+  cannot block container termination or change another thread's tenant context.
+  *Code:* `Containers::Provision`.
+  *Test:* `spec/services/containers/provision_spec.rb`.
 - [x] **CONTAINER-RUNTIME-079** — When an owner explicitly confirms an image
   already recorded by a failed build, reconciliation MAY recognize its completed
   artifact only after verifying successful complete native phases and commit,
@@ -1250,7 +1264,18 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   latest review run's recorded environment failure for its bound head without
   requiring review prose or a marker, scheduling coding or granting clean-review
   credit. A newer review or changed known head SHALL preserve normal admission;
-  an unknown-head failure SHALL remain unavailable until an explicit normal retry.
+  an unknown-head failure SHALL remain unavailable until an explicit normal retry
+  or verified current-head prepared-image recovery. When automatic prepared reviews
+  are enabled, the scanner MAY request a review after verifying a compatible active
+  image, immutable local content, and uncached current head, only if that PR/head
+  has not already attempted the image. Recovery SHALL preserve existing review
+  budgets and active-run exclusion, SHALL NOT grant clean-review/merge credit,
+  and SHALL NOT repeat an unchanged unavailable capability. A failed automatic
+  review whose current head and selected image passed capability verification
+  without posting a review SHALL retain its existing bounded provider retry path;
+  an older limited-review marker SHALL NOT suppress that retry. A newer attempt
+  or unavailable outcome SHALL supersede that evidence. Unavailable or failed
+  probes SHALL retain the stop without writing runs or changing pilot/build flags.
   *Code:* `ReviewDependencyImages::AutomaticSelection`,
   `Activities::ProvisionContainerActivity`, `Activities::CloneRepoActivity`,
   `Activities::ScanPaidPrsActivity`.
