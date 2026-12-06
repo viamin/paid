@@ -109,12 +109,35 @@ RSpec.describe StaleRunDetectorJob do # @spec TEMPORAL-ORCHESTRATION-032
 
   it "defers unavailable workflow observations without sending commands" do
     allow(handle).to receive(:describe).and_raise(Temporalio::Error::RPCError.new(
-      "unavailable", code: Temporalio::Error::RPCError::Code::UNAVAILABLE))
+      "unavailable", code: Temporalio::Error::RPCError::Code::UNAVAILABLE, raw_grpc_status: nil))
 
     described_class.perform_now
 
     expect(run.reload.status).to eq("running")
     expect(run.completed_at).to be_nil
+  end
+
+  it "retains resource ownership acquired during the workflow observation" do
+    allow(handle).to receive(:describe) do
+      run.update!(container_id: "new-container")
+      description
+    end
+
+    described_class.perform_now
+
+    expect(run.reload.status).to eq("running")
+    expect(run.container_id).to eq("new-container")
+  end
+
+  it "rechecks the latest cleanup outcome after observing the workflow" do
+    allow(handle).to receive(:describe) do
+      create(:agent_run_phase, agent_run: run, phase_key: "cleanup_services", status: "failed")
+      description
+    end
+
+    described_class.perform_now
+
+    expect(run.reload.status).to eq("running")
   end
 
   [
