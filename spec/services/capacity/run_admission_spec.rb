@@ -34,12 +34,29 @@ RSpec.describe Capacity::RunAdmission do
   end
 
   before do
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
     user.settings.update!(
       run_concurrency_mode: "auto",
       max_concurrent_runs: nil,
       container_memory_bytes: 6.gigabytes
     )
     allow(Capacity::InfrastructureLimits).to receive(:current).and_return(infra_limits)
+  end
+
+  # @spec CONTAINER-RUNTIME-064
+  it "admits the explicit build request rather than the user's agent default" do
+    infra_limits[:max_execution_memory_bytes_limit] = 2.gigabytes
+    decision = described_class.call(user: user, project: project, docker_snapshot: docker_snapshot,
+      requested_resources: { cpu_quota: 100_000, memory_bytes: 2.gigabytes, disk_bytes: 3.gigabytes })
+    expect(decision[:allowed]).to be(true)
+  end
+
+  # @spec CONTAINER-RUNTIME-064
+  it "rejects nonpositive resource overrides before admission" do
+    expect {
+      described_class.call(user: user, requested_resources: { cpu_quota: -1, memory_bytes: 1, disk_bytes: 1 })
+    }.to raise_error(ArgumentError, /positive/)
   end
 
   def admission_for(host:, limit:)
@@ -113,6 +130,8 @@ RSpec.describe Capacity::RunAdmission do
     lambda do |*, payload|
       sql = payload[:sql]
       return unless sql.include?('FROM "agent_runs"') && sql.include?("COALESCE(NULLIF(container_host")
+
+      return if sql.include?('JOIN "projects"') || sql.include?('"agent_runs"."project_id"')
 
       states << TenantContext.bypass_enabled?
     end
@@ -457,7 +476,8 @@ RSpec.describe Capacity::RunAdmission do
       end
     end
 
-    it "still enforces user guardrails across all hosts" do
+    # @spec CONTAINER-RUNTIME-073
+    it "applies the user hardware limit independently on another host" do
       user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 2)
       create(:agent_run, :running, project: project, container_host: "local")
       create(:agent_run, :running, project: project, container_host: "aws-runner-1")
@@ -469,9 +489,75 @@ RSpec.describe Capacity::RunAdmission do
         selected_host_limit: 4
       )
 
-      expect(result[:allowed]).to be false
-      expect(result[:reason]).to eq("user_hard_ceiling")
-      expect(result[:host_active_count]).to eq(0)
+      expect(result).to include(allowed: true, user_active_count: 0,
+        project_active_count: 0, host_active_count: 0, selected_host: "elguapo")
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "keeps a saturated local project from consuming remote project slots" do
+      user.settings.update!(max_parallel_agents_per_project: 1)
+      create(:agent_run, :running, project: project, container_host: "local")
+
+      expect(admission_for(host: "local", limit: 4)).to include(
+        allowed: false, reason: "project_hard_ceiling", project_active_count: 1)
+      expect(admission_for(host: "elguapo", limit: 4)).to include(
+        allowed: true, project_active_count: 0, user_active_count: 0)
+    end
+
+    # @spec CONTAINER-RUNTIME-074
+    it "retains the tenant owner quota across hosts" do
+      account.tenant_setting!.update!(max_concurrent_runs: 1)
+      user.settings.update!(max_concurrent_runs: 4)
+      create(:agent_run, :running, project: project, container_host: "local")
+
+      expect(admission_for(host: "elguapo", limit: 4)).to include(
+        allowed: false, reason: "tenant_user_hard_ceiling", user_active_count: 0,
+        tenant_user_active_count: 1, tenant_user_max_concurrent_runs: 1)
+    end
+
+    # @spec CONTAINER-RUNTIME-074
+    it "retains the account create-PR quota across hosts" do
+      account.tenant_setting!.update!(max_concurrent_create_pr_runs: 1)
+      create(:agent_run, :running, project: project, container_host: "local", goal: "create_pr")
+
+      result = described_class.call(user: user, project: project, goal: "create_pr",
+        selected_host: "elguapo", selected_host_limit: 4, docker_snapshot: docker_snapshot)
+
+      expect(result).to include(allowed: false, reason: "create_pr_hard_ceiling", create_pr_active_count: 1)
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "charges planned-host reservations to remote hardware before provisioning" do
+      user.settings.update!(max_parallel_agents_per_project: 1)
+      create(:agent_run, :queued, project: project, temporal_workflow_id: "claimed",
+        container_host: nil, external_metadata: { "planned_container_host" => "elguapo" })
+
+      expect(admission_for(host: "elguapo", limit: 4)).to include(
+        allowed: false, reason: "project_hard_ceiling", project_active_count: 1)
+      expect(admission_for(host: "local", limit: 4)).to include(allowed: true, project_active_count: 0)
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "keeps legacy unassigned work in the local hardware bucket" do
+      user.settings.update!(max_parallel_agents_per_project: 1)
+      create(:agent_run, :running, project: project, container_host: nil)
+
+      expect(admission_for(host: "local", limit: 4)).to include(
+        allowed: false, reason: "project_hard_ceiling")
+      expect(admission_for(host: "elguapo", limit: 4)).to include(allowed: true, project_active_count: 0)
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "counts declared backend aliases in one project hardware bucket" do
+      user.settings.update!(max_parallel_agents_per_project: 1)
+      backend = instance_double(Containers::Backends::Base, all_host_identifiers: %w[elguapo elguapo-old],
+        remote?: true, backing_storage_observation: { reason: "backing_storage_unsupported" })
+      allow(Containers).to receive(:backend_for).and_call_original
+      allow(Containers).to receive(:backend_for).with("elguapo").and_return(backend)
+      create(:agent_run, :running, project: project, container_host: "elguapo-old")
+
+      expect(admission_for(host: "elguapo", limit: 4)).to include(
+        allowed: false, reason: "project_hard_ceiling", project_active_count: 1)
     end
 
     it "uses account tenant caps when the user has no explicit manual limit" do

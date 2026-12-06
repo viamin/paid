@@ -62,7 +62,13 @@ module Automation
         sha = pr_data.head.sha
         checks = client.check_runs_for_ref(providers.repo, sha)
         workflow_runs = client.workflow_runs_for_sha(providers.repo, sha)
+        checks = Ci::CheckRuns.current(checks: checks, workflow_runs: workflow_runs, head_sha: sha)
 
+        # @spec STAGED-CI-001
+        policy = Ci::StagePolicy.new(providers.project.review_settings)
+        if pr_data.draft != true && !policy.ready?(checks: checks, head_sha: sha, workflow_runs: workflow_runs)
+          checks = checks + [ { name: "Ready CI validation required", status: "pending", conclusion: nil, ci_stage_policy: true } ]
+        end
         checks + workflow_runs.map { |run| workflow_run_check(run) }
       rescue GithubClient::AuthenticationError
         raise

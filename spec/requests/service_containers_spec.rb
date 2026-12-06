@@ -193,6 +193,20 @@ RSpec.describe "ServiceContainers" do
         expect(response).to redirect_to(service_containers_path)
         expect(flash[:notice]).to include("successfully deleted")
       end
+
+      # @spec CONTAINER-RUNTIME-058
+      it "explains why a configured service with host runtimes cannot be deleted" do
+        source = create(:service_container, account: account)
+        create(:service_container, account: account,
+          source_service_container_id: source.id, runtime_host: "remote")
+
+        expect do
+          delete service_container_path(source)
+        end.not_to change(ServiceContainer, :count)
+
+        expect(response).to redirect_to(source)
+        expect(flash[:alert]).to be_present
+      end
     end
 
     context "when user is admin (not owner)" do

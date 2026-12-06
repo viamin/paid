@@ -18,9 +18,10 @@ module CloseoutVerifications
       new(agent_run:).record_exception!(error)
     end
 
-    def initialize(agent_run:, validation_executor: TechnicalPrerequisites::ValidateExecution)
+    def initialize(agent_run:, validation_executor: TechnicalPrerequisites::ValidateExecution, dispatch_id: nil)
       @agent_run = agent_run
       @validation_executor = validation_executor
+      @dispatch_id = dispatch_id
     end
 
     def call
@@ -42,7 +43,7 @@ module CloseoutVerifications
 
     private
 
-    attr_reader :agent_run, :validation_executor
+    attr_reader :agent_run, :validation_executor, :dispatch_id
 
     # @spec PARTIAL-CLOSEOUT-059
     def native_execution_options(requirement)
@@ -52,19 +53,22 @@ module CloseoutVerifications
 
     def claim!
       agent_run.with_lock do
-        # Claim exactly once: with_lock reloads the row under a database lock,
-        # so only a delivery that observes `queued` may start execution. A
-        # duplicate delivery against a running attempt must not relaunch the
-        # reviewed command or race the evidence write.
-        return unless agent_run.status == "queued"
+        queued = agent_run.status == "queued"
+        return unless queued || TechnicalPrerequisites::ExecutionAdmission.claimable?(agent_run:, dispatch_id:)
 
         claim = admitted_requirement
         unless claim.ready?
           record_terminal!("stale", error: claim.reason) if claim.terminal?
+          TechnicalPrerequisites::ExecutionAdmission.defer(agent_run:, dispatch_id:, reason: claim.reason) unless claim.terminal?
           return
         end
 
-        agent_run.update!(status: "running", started_at: Time.current)
+        if queued
+          TechnicalPrerequisites::ExecutionAdmission.wake_queue(agent_run:)
+          return
+        end
+
+        return unless TechnicalPrerequisites::ExecutionAdmission.claim(agent_run:, dispatch_id:)
         claim.requirement
       end
     end

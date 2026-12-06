@@ -25,6 +25,11 @@ class GithubClient
   DEFAULT_CHECK_RUNS_MAX_PAGES = 10
   PULL_REQUEST_REVIEWS_MAX_PAGES = 10
   WORKFLOW_RUNS_PER_PAGE = 100
+  OPTIONAL_SCREENSHOT_WORKFLOW_PATHS = %w[
+    .github/workflows/pr-screenshots.yml
+    .github/workflows/pr-screenshots-publish.yml
+  ].freeze
+  private_constant :OPTIONAL_SCREENSHOT_WORKFLOW_PATHS
   RETRY_MAX = 3
   RETRY_INTERVAL = 0.5
   RETRY_INTERVAL_RANDOMNESS = 0.5
@@ -354,6 +359,14 @@ class GithubClient
 
   def actions_run(repo, run_id)
     handle_errors { client.get("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}") }
+  end
+
+  # @spec MAIN-CI-003 MAIN-CI-006
+  def rerun_workflow_run(repo, run_id)
+    handle_errors do
+      client.post("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}/rerun")
+      true
+    end
   end
 
   # Re-runs only the failed jobs in a GitHub Actions workflow run.
@@ -756,11 +769,14 @@ class GithubClient
       all_check_runs.map do |cr|
         {
           id: cr.id,
+          head_sha: cr[:head_sha],
+          app_slug: cr[:app]&.[](:slug),
           name: cr.name,
           status: cr.status,
           conclusion: cr.conclusion,
           html_url: cr.html_url,
           details_url: cr.details_url,
+          workflow_run_id: actions_run_id_from_url(repo, cr.details_url),
           job_id: actions_job_id_from_url(cr.details_url),
           output_text: check_run_output_text(cr)
         }
@@ -783,26 +799,90 @@ class GithubClient
     end
   end
 
+  # @spec MAIN-CI-001 MAIN-CI-006
+  def default_branch_head(repo)
+    handle_errors do
+      branch = client.repository(repo).default_branch
+      { branch: branch, sha: client.ref(repo, "heads/#{branch}").object.sha }
+    end
+  end
+
+  # Exact-SHA proofs reject truncation; branch history is bounded discovery only.
+  # @spec MAIN-CI-002 MAIN-CI-006
+  def full_verification_runs(repo, sha: nil, branch:, event: "push")
+    handle_errors do
+      options = { head_sha: sha, event: event, branch: (branch if event == "push"), per_page: WORKFLOW_RUNS_PER_PAGE,
+        headers: { "Cache-Control" => "no-cache" } }.compact
+      response = client.repository_workflow_runs(repo, **options)
+      raise Error, "Full verification workflow results are truncated" if sha && (response.total_count != response.workflow_runs.size || response.total_count > WORKFLOW_RUNS_PER_PAGE)
+
+      response.workflow_runs.map do |run|
+        { id: run.id, run_attempt: run.run_attempt, path: run.path, event: run.event, head_branch: run.head_branch,
+          head_sha: run.head_sha, status: run.status, conclusion: run.conclusion, html_url: run.html_url }
+      end
+    end
+  end
+
+  # @spec MAIN-CI-009
+  def workflow_attempt_jobs(repo, run_id:, attempt:)
+    handle_errors do
+      raise Error, "Invalid workflow identity" unless Integer(run_id).positive? && Integer(attempt).positive?
+
+      response = client.get("repos/#{repo}/actions/runs/#{Integer(run_id)}/attempts/#{Integer(attempt)}/jobs", per_page: 100)
+      raise Error, "Workflow job evidence is truncated" unless response.total_count == response.jobs.size && response.jobs.size <= 100
+
+      response.jobs.map do |job|
+        { id: job.id, run_id: job.run_id, head_sha: job.head_sha, name: job.name,
+          status: job.status, conclusion: job.conclusion,
+          steps: Array(job.steps).map { |step| { name: step.name, status: step.status, conclusion: step.conclusion } } }
+      end
+    end
+  end
+
+  # A POST binds default-branch policy and PR refs without the shared GET cache.
+  # @spec MAIN-CI-009
+  def pull_request_ci_context(repo, number)
+    owner, name = repo.split("/", 2)
+    query = <<~GRAPHQL
+      query($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          defaultBranchRef { name target { oid } }
+          pullRequest(number: $number) { baseRefOid headRefOid baseRefName merged mergeCommit { oid } }
+        }
+      }
+    GRAPHQL
+    data = graphql_request(query, owner: owner, name: name, number: number)
+    raise_graphql_errors(data, context: "reading CI refs for #{repo}##{number}")
+    repository = data.dig("data", "repository") || {}
+    pr = repository["pullRequest"] || {}
+    { base: pr["baseRefOid"], head: pr["headRefOid"], base_ref: pr["baseRefName"],
+      default_branch: repository.dig("defaultBranchRef", "name"), default_sha: repository.dig("defaultBranchRef", "target", "oid"),
+      merged: pr["merged"], merge_sha: pr.dig("mergeCommit", "oid") }
+  end
+
   # Lists GitHub Actions workflow runs for a specific commit SHA, deduped to
   # the latest run per workflow file. Used as a fallback CI verifier when
   # callers cannot read the Checks API (e.g., fine-grained tokens, which
   # expose +Actions: Read+ but no Checks permission).
   #
-  # Deduping is required because "Re-run all jobs" creates a new workflow_run
-  # sharing the same head_sha, leaving the original (failed) run in place;
-  # without deduping, a stale failure would block a now-green merge. GitHub
-  # returns runs newest-first by created_at, so keeping the first occurrence
-  # per workflow_id wins.
+  # Keep the highest run ID for each workflow, independent of response order.
+  # Only a complete inventory can prove which exact-head runs it supersedes.
+  # In viamin/paid, .github/workflows/pr-screenshots.yml and
+  # .github/workflows/pr-screenshots-publish.yml are optional. Completed startup
+  # failures are omitted only after an additional uncached read proves matching
+  # workflow identity, canonical path and disabled_manually state. GitHub @ref
+  # suffixes are normalized; optional lookup outages retain every run. Global
+  # credential-refresh and rate-limit handling remain unchanged.
   #
   # @param repo [String] Repository in "owner/name" format
   # @param sha [String] Commit SHA
   # @return [Array<Hash>] Workflow runs with :id, :workflow_id, :name, :status,
-  #   :conclusion, :head_sha, and :html_url keys
+  #   :conclusion, :head_sha, :superseded_run_ids, and :html_url keys
   def workflow_runs_for_sha(repo, sha)
     handle_errors do
       response = client.repository_workflow_runs(repo, head_sha: sha, per_page: WORKFLOW_RUNS_PER_PAGE)
 
-      truncated = response.total_count > WORKFLOW_RUNS_PER_PAGE
+      truncated = !response.total_count.is_a?(Integer) || response.total_count != response.workflow_runs.size || response.total_count > WORKFLOW_RUNS_PER_PAGE
 
       if truncated
         Rails.logger.warn(
@@ -814,12 +894,18 @@ class GithubClient
         )
       end
 
-      latest_per_workflow = {}
-      response.workflow_runs.each do |wr|
-        latest_per_workflow[wr.workflow_id] ||= wr
-      end
+      latest_per_workflow = response.workflow_runs.group_by(&:workflow_id)
+        .transform_values { |workflow| workflow.max_by { |run| run.id.to_i } }
 
-      runs = latest_per_workflow.values.map do |wr|
+      applicable = latest_per_workflow.values.reject do |run|
+        !truncated && disabled_optional_startup?(repo, sha, run)
+      end
+      runs = applicable.map do |wr|
+        superseded = unless truncated || wr.head_sha != sha || !wr.workflow_id.is_a?(Integer) || !wr.id.is_a?(Integer)
+          response.workflow_runs.filter_map do |older|
+            older.id if older.workflow_id == wr.workflow_id && older.head_sha == sha && older.id.is_a?(Integer) && older.id.positive? && older.id < wr.id
+          end
+        end
         {
           id: wr.id,
           workflow_id: wr.workflow_id,
@@ -827,6 +913,7 @@ class GithubClient
           status: wr.status,
           conclusion: wr.conclusion,
           head_sha: wr.head_sha,
+          superseded_run_ids: superseded || [],
           html_url: wr.html_url
         }
       end
@@ -2305,6 +2392,11 @@ class GithubClient
     url.to_s[%r{/actions/runs/\d+/job/(\d+)}, 1]
   end
 
+  def actions_run_id_from_url(repo, url)
+    match = url.to_s.match(%r{\Ahttps://github\.com/#{Regexp.escape(repo)}/actions/runs/([1-9]\d{0,19})/job/[1-9]\d{0,19}(?:[?#].*)?\z}i)
+    match[1].to_i if match
+  end
+
   # Octokit follows cross-host redirects by replacing Authorization with a
   # literal dummy header. Actions log locations are already signed, and Azure
   # Blob rejects that dummy header. Keep authentication on the GitHub API hop
@@ -2592,6 +2684,37 @@ class GithubClient
       health_endpoint: health_endpoint,
       error: e.message
     )
+    false
+  end
+
+  # @spec AUTO-MERGE-016
+  def disabled_optional_startup?(repo, sha, run)
+    return false unless repo == "viamin/paid"
+    return false unless sha.is_a?(String) && !sha.empty? && run.head_sha == sha &&
+      run.id.is_a?(Integer) && run.id.positive? && run.workflow_id.is_a?(Integer) && run.workflow_id.positive? &&
+      run.status == "completed" && run.conclusion == "startup_failure"
+
+    path = run[:path]
+    return false unless path.is_a?(String)
+
+    path = path.split("@", 2).first
+    return false unless OPTIONAL_SCREENSHOT_WORKFLOW_PATHS.include?(path)
+
+    workflow = client.get("repos/#{repo}/actions/workflows/#{run.workflow_id}", headers: { "Cache-Control" => "no-cache" })
+    return false unless workflow.is_a?(Hash) || workflow.is_a?(Sawyer::Resource)
+    return false unless workflow[:id].is_a?(Integer) && workflow[:id] == run.workflow_id &&
+      workflow[:path] == path && workflow[:state] == "disabled_manually"
+
+    Rails.logger.info(message: "github_client.optional_workflow_disabled", repo: repo, sha: sha,
+      workflow_id: run.workflow_id, run_id: run.id, path: path, conclusion: run.conclusion)
+    true
+  rescue Octokit::Error, Faraday::Error => error
+    raise if error.is_a?(Octokit::Unauthorized) || error.is_a?(Octokit::TooManyRequests) ||
+      (error.is_a?(Octokit::Error) && error.response_status == 429) ||
+      (error.is_a?(Octokit::Forbidden) && error.message.include?("rate limit"))
+
+    Rails.logger.warn(message: "github_client.optional_workflow_state_unavailable", repo: repo, sha: sha,
+      workflow_id: run.workflow_id, run_id: run.id, path: path, error_class: error.class.name)
     false
   end
 

@@ -47,6 +47,7 @@ module Containers
           raise EOFError("isolated text input ended before the declared length")
 
       environment = os.environ.copy()
+      material = {}
       if "PAID_CREDENTIAL_IDENTITY" in os.environ:
           request = urllib.request.Request(
               os.environ["PAID_CREDENTIAL_URL"],
@@ -61,6 +62,9 @@ module Containers
       for write in header.get("preparation", []):
           mode = write["mode"] if write.get("mode") is not None else 0o600
           write_file(write["path"], write["content"], [pathlib.Path("/home/agent"), pathlib.Path("/tmp")], mode)
+      receipt = material.get("materialization_receipt")
+      if receipt:
+          write_file(receipt["path"], receipt["content"], [pathlib.Path("/home/agent")])
 
       command = header["command"]
       limit = int(os.environ["PAID_MAX_OUTPUT_BYTES"])
@@ -117,7 +121,12 @@ module Containers
       timeout = bounded_timeout(timeout)
       raise AgentHarness::TimeoutError, "Isolated text request timed out" unless timeout.positive?
 
-      with_managed_credential_lease(timeout: execution_credential_lease_timeout(timeout)) do
+      if runner.runner_key == "codex"
+        @codex_execution_credential = rotating_subscription_credential
+        @codex_materialization_id = SecureRandom.uuid
+      end
+
+      with_execution_credential_lease(timeout: execution_credential_lease_timeout(timeout)) do
         execution_env = materialized_env(env)
         timeout = bounded_timeout(timeout)
         raise AgentHarness::TimeoutError, "Isolated text request timed out" unless timeout.positive?
@@ -197,10 +206,12 @@ module Containers
       wrapped = env.except(*credential_keys).compact.merge(
         "PAID_MAX_OUTPUT_BYTES" => MAX_OUTPUT_BYTES.to_s
       )
+      identity_options = { account: account, runner: runner, expires_in: credential_expires_in, env_keys: credential_keys }
+      identity_options[:credential] = @codex_execution_credential if @codex_execution_credential
+      identity_options[:materialization_id] = @codex_materialization_id if @codex_execution_credential
       wrapped.merge(
         "PAID_CREDENTIAL_URL" => "#{Containers::ProxyUrl.resolve(backend: Containers.backend, restricted: false)}/api/proxy/standalone-text-credential",
-        "PAID_CREDENTIAL_IDENTITY" => StandaloneTextCredential.issue(account: account, runner: runner,
-          expires_in: credential_expires_in, env_keys: credential_keys)
+        "PAID_CREDENTIAL_IDENTITY" => StandaloneTextCredential.issue(**identity_options)
       )
     end
 
@@ -212,8 +223,16 @@ module Containers
       (provider.api_key_env_var_names + env.select { |_, value| value == runner.effective_api_secret }.keys).uniq
     end
 
+    # Codex authenticates through the credential endpoint before its CLI starts.
+    # Its refresh row lease never spans command execution.
+    def with_execution_credential_lease(timeout: nil)
+      return yield if runner.runner_key == "codex"
+
+      with_managed_credential_lease(timeout: timeout) { yield }
+    end
+
     def with_managed_credential_lease(timeout: nil)
-      credential = rotating_subscription_credential
+      credential = runner.runner_key == "codex" ? @codex_execution_credential : rotating_subscription_credential
       return yield unless credential
 
       Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: runner.runner_key,
@@ -231,10 +250,17 @@ module Containers
     end
 
     def harvest_managed_credential # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
-      credential = rotating_subscription_credential
+      credential = runner.runner_key == "codex" ? @codex_execution_credential : rotating_subscription_credential
       return unless credential
 
       with_managed_credential_lease(timeout: managed_credential_lease_timeout) do |lease|
+        generation = materialized_credential_generation(credential)
+        if runner.runner_key == "codex" && !generation
+          log_harvest(Runners::ManagedCredentialLifecycle::Result.new(supported: true,
+            performed: false, reason: "materialization_unverified"), credential)
+          next
+        end
+
         raw = read_managed_credential_rotation
         unless raw
           log_harvest(Runners::ManagedCredentialLifecycle::Result.new(supported: true,
@@ -242,13 +268,29 @@ module Containers
           next
         end
 
-        persist_captured_rotation(credential, raw, lease)
+        persist_captured_rotation(credential, raw, lease, expected_updated_at: generation)
       end
     rescue DeadlineExceeded
       defer_credential_harvest!(credential)
     rescue Docker::Error::DockerError, SystemCallError
       log_harvest(Runners::ManagedCredentialLifecycle::Result.new(supported: true,
         performed: false, reason: "harvest_failed"), credential)
+    end
+
+    def materialized_credential_generation(credential)
+      return unless runner.runner_key == "codex"
+
+      stdout, _stderr, status = Containers.backend.exec_in_container(@container,
+        [ "sh", "-lc", "cat #{StandaloneTextCredential::MATERIALIZATION_PATH}" ], user: "agent", **backend_deadline)
+      return unless status.to_i.zero?
+
+      receipt = StandaloneTextCredential.verify_materialization(Array(stdout).join)
+      return unless receipt && receipt.values_at(:account_id, :runner_id, :credential_id, :materialization_id) ==
+        [ account.id, runner.id, credential.id, @codex_materialization_id ]
+
+      Time.iso8601(receipt.fetch(:credential_generation))
+    rescue ArgumentError, KeyError
+      nil
     end
 
     def read_managed_credential_rotation
@@ -263,13 +305,13 @@ module Containers
     # The request thread never interrupts a database write. It transfers the
     # captured rotation and its lockfile lease to a recovery thread, waits only
     # through the candidate deadline, and leaves recovery a fixed write budget.
-    def persist_captured_rotation(credential, raw, lease)
-      return persist_rotation(credential, raw) unless @deadline
+    def persist_captured_rotation(credential, raw, lease, expected_updated_at: nil)
+      return persist_rotation(credential, raw, expected_updated_at: expected_updated_at) unless @deadline
 
       lease.transfer!
       thread = begin
         Thread.new do
-          persist_rotation(credential, raw, timeout: ROTATION_PERSISTENCE_TIMEOUT)
+          persist_rotation(credential, raw, timeout: ROTATION_PERSISTENCE_TIMEOUT, expected_updated_at: expected_updated_at)
         ensure
           lease.release!
         end
@@ -281,10 +323,11 @@ module Containers
       defer_credential_harvest!(credential) if thread.alive?
     end
 
-    def persist_rotation(credential, raw, timeout: nil)
+    def persist_rotation(credential, raw, timeout: nil, expected_updated_at: nil)
       result = TenantContext.with(account) do
         Runners::ManagedCredentialLifecycle.persist_rotation!(credential,
-          runner_key: runner.runner_key, raw: raw, timeout: timeout)
+          runner_key: runner.runner_key, raw: raw, timeout: timeout,
+          expected_updated_at: expected_updated_at)
       end
       log_harvest(result, credential)
     rescue StandardError
@@ -311,13 +354,9 @@ module Containers
       NetworkPolicy.ensure_network!(network: NetworkPolicy::INFRA_NETWORK_NAME, backend: Containers.backend, **backend_deadline)
       @container = Containers.backend.create_container(container_config, **backend_deadline)
       Containers.backend.start_container(@container, **backend_deadline)
-      result = Containers.backend.exec_in_container(@container,
-        [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ],
-        user: "root", **backend_deadline)
-      status = Array(result).last
-      raise AgentHarness::Error, "Isolated text home preparation exit status unavailable" if status.nil?
-      raise AgentHarness::ConfigurationError, "Unable to prepare isolated text home" unless status == 0
-
+      result = Containers::ExecTrustedSetup.call(container: @container,
+        command: [ "sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ],
+        backend: Containers.backend, timeout: [ 30, backend_deadline.fetch(:deadline, 30) ].min)
       owner = Array(Array(result).first).join.match(/\A(\d+):(\d+)\s*\z/)
       raise AgentHarness::Error, "Isolated text home ownership unavailable" unless owner
 
@@ -466,9 +505,10 @@ module Containers
     def container_config
       {
         "Image" => DEFAULTS[:image], "name" => "paid-text-#{account.id}-#{SecureRandom.hex(4)}",
-        "User" => "agent", "ReadonlyRootfs" => true, "CapDrop" => [ "ALL" ],
-        "SecurityOpt" => [ "no-new-privileges:true" ], "WorkingDir" => "/home/agent",
+        "User" => "agent", "WorkingDir" => "/home/agent",
         "HostConfig" => {
+          "ReadonlyRootfs" => true, "CapDrop" => [ "ALL" ],
+          "SecurityOpt" => [ "no-new-privileges:true" ],
           "Memory" => DEFAULTS[:memory_bytes], "MemorySwap" => DEFAULTS[:memory_bytes],
           "CpuPeriod" => 100_000, "CpuQuota" => DEFAULTS[:cpu_quota], "PidsLimit" => DEFAULTS[:pids_limit],
           "Tmpfs" => { "/tmp" => "exec,size=#{64 * 1024 * 1024},mode=1777", "/home/agent" => "size=#{256 * 1024 * 1024},mode=0700,uid=1000,gid=1000" },

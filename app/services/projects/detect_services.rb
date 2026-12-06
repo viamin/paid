@@ -155,7 +155,7 @@ module Projects
     # to image-pattern matching so containers named "Screenshot Postgres" or
     # "Dev Redis" are still matched to their canonical service.
     def matching_containers(detected_names)
-      account_scope = ServiceContainer.where(account_id: project.account_id)
+      account_scope = ServiceContainer.configured_services.where(account_id: project.account_id)
       by_name = account_scope.where(name: detected_names).index_by(&:name)
       remaining = detected_names.reject { |n| by_name.key?(n) }
       return by_name if remaining.empty?

@@ -2343,6 +2343,24 @@ RSpec.describe "Projects" do
         expect(doc.css("option[value='thorough']")).not_to be_empty
       end
 
+      # @spec MAIN-CI-007
+      it "renders main CI recovery controls with the configured policy" do
+        project = create(:project, account: account, github_token: github_token, review_settings: {
+          "main_ci_recovery" => {
+            "enabled" => true,
+            "required_workflows" => [ ".github/workflows/ci.yml" ],
+            "executor_revision" => "e" * 40
+          }
+        })
+
+        get edit_project_path(project)
+
+        doc = Nokogiri::HTML(response.body)
+        expect(doc.at_css("#project_main_ci_recovery_enabled")["checked"]).to eq("checked")
+        expect(doc.at_css("#project_main_ci_recovery_required_workflows").text).to include(".github/workflows/ci.yml")
+        expect(doc.at_css("#project_main_ci_recovery_executor_revision")["value"]).to eq("e" * 40)
+      end
+
       it "shows screenshot settings preview and repo conflicts" do
         project = create(:project, account: account, github_token: github_token, screenshot_settings: {
           "enabled" => true,
@@ -3282,6 +3300,23 @@ RSpec.describe "Projects" do
                                                  quality_threshold: "", timeout_minutes: "" } } } }
         end
 
+        # @spec STAGED-CI-006
+        it "accepts explicit staged CI settings through the project settings endpoint" do
+          policy = { "ready_checks" => [ "Ready CI" ], "deferred_checks" => [ "fuzz" ] }
+          patch project_path(project), params: { project: { review_settings: valid_review_params.merge(ci_stages: policy) } }
+          expect(response).to redirect_to(project)
+          expect(project.reload.review_settings["ci_stages"]).to eq(policy)
+        end
+
+        # @spec STAGED-CI-006
+        it "preserves staged CI policy when editing ordinary review settings" do
+          policy = { "ready_checks" => [ "Ready CI" ], "deferred_checks" => [ "fuzz" ] }
+          project.update!(review_settings: { "ci_stages" => policy })
+          patch project_path(project), params: { project: { review_settings: valid_review_params } }
+          expect(response).to redirect_to(project)
+          expect(project.reload.review_settings["ci_stages"]).to eq(policy)
+        end
+
         it "persists review_settings with correct JSON types" do
           patch project_path(project), params: { project: { review_settings: valid_review_params } }
 
@@ -3360,6 +3395,56 @@ RSpec.describe "Projects" do
 
           expect(response).to redirect_to(project_path(project))
           expect(project.reload.review_settings).to include("address_all_bot_reviews" => true)
+        end
+
+        # @spec MAIN-CI-007
+        it "allows an owner to enable main CI recovery with required workflow paths" do
+          params = {
+            enabled: "0",
+            main_ci_recovery: {
+              enabled: "1",
+              required_workflows_text: ".github/workflows/ci.yml\n.github/workflows/security.yaml",
+              executor_revision: "e" * 40
+            }
+          }
+
+          patch project_path(project), params: { project: { review_settings: params } }
+
+          expect(response).to redirect_to(project_path(project))
+          expect(project.reload.review_settings.fetch("main_ci_recovery")).to eq(
+            "enabled" => true,
+            "required_workflows" => [ ".github/workflows/ci.yml", ".github/workflows/security.yaml" ],
+            "executor_revision" => "e" * 40
+          )
+        end
+
+        # @spec MAIN-CI-007
+        it "rejects an enabled main CI recovery policy without required workflow paths" do
+          params = {
+            enabled: "0",
+            main_ci_recovery: { enabled: "1", required_workflows_text: "", executor_revision: "e" * 40 }
+          }
+
+          patch project_path(project), params: { project: { review_settings: params } }
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(project.reload.review_settings).to eq({})
+          expect(response.body).to include("has invalid main CI recovery policy")
+        end
+
+        # @spec MAIN-CI-007
+        it "preserves main CI recovery when other review settings are updated" do
+          recovery = {
+            "enabled" => true,
+            "required_workflows" => [ ".github/workflows/ci.yml" ],
+            "executor_revision" => "e" * 40
+          }
+          project.update!(review_settings: { "main_ci_recovery" => recovery })
+
+          patch project_path(project), params: { project: { review_settings: { enabled: "0" } } }
+
+          expect(response).to redirect_to(project_path(project))
+          expect(project.reload.review_settings.fetch("main_ci_recovery")).to eq(recovery)
         end
       end
 

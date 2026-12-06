@@ -30,7 +30,70 @@ matches the implementation rather than the older worktree-first design text.
 
 ## Runtime Contract
 
+### Hardware concurrency and policy quotas
+
+[RDR-083](../../rdrs/RDR-083-host-scoped-hardware-concurrency.md) separates
+hardware admission from cross-host quotas. User manual concurrency and project
+parallelism count only capacity-inflight work attributed to the selected backend.
+A backend's declared host identifiers share one capacity bucket. Recorded host
+wins over planned host; legacy rows without either remain in the local bucket.
+Owner and project counts retain tenant and orphaned-owner rules. Dependency
+preparation reservations consume the host where they execute, including queued
+builds and failed builds whose physical resources remain unreconciled.
+
+Tenant-imposed owner concurrency, account create-PR limits, deployment limits,
+requested-resource budgets, rate limits, and spend checks retain their current
+policy scopes. Compare host counts to hardware limits and cross-host counts to
+policy limits independently. Admission evidence names both scopes and their
+counts. Fairness ordering continues using cross-host workload counts.
+
+Resolve a target host before evaluating hardware admission. Queue dispatch uses
+its selected candidate; existing advisory and Temporal checks use explicit or
+preferred selection when supplied and the configured default otherwise. Absence
+of placement never disables hardware checks. Remote physical observations must
+come from the selected backend; local capacity is not evidence of remote space.
+
+Host-local user/project/memory denials exclude only work constrained to that
+saturated host. Other hosts remain eligible in the same bounded scheduler pass.
+Global policy denials may still exclude their full owner, account, or deployment
+scope. Preserve atomic admission/reservation under the existing scheduler lock.
+Settings and queue explanations identify per-host hardware limits separately
+from policy quotas. CONTAINER-RUNTIME-073 through CONTAINER-RUNTIME-075 own
+these claims; broader scheduler and operating verification remains required.
+
+### Bounded Docker requests
+
+Local and remote Docker calls with a remaining budget use it for Excon's total
+request timeout and connect, read and write limits, with retries disabled.
+Excon otherwise retains separate 60-second phase defaults, which can reject a
+longer admitted request before its total deadline. Scoped options preserve TLS
+and connection settings; temporary container connections are restored even when
+the request fails. Calls without a budget retain their original options. The
+caller still owns its monotonic operation deadline; transport configuration
+does not renew an execution allowance or a spent preparation attempt.
+
 ### Isolation and workspace provisioning
+
+Docker isolation settings belong in `HostConfig`: a read-only root filesystem,
+all capabilities dropped except `NET_RAW`, and `no-new-privileges`. The agent
+continues to run as its configured non-root user. Runtime inspection, rather
+than the presence of keys in a create request, establishes these settings.
+OMP home state (`~/.omp`) uses a bounded 256 MiB tmpfs, alongside its existing
+XDG config and data mounts. Batched and fallback setup establish agent ownership
+before CLI execution.
+Set `CLAUDE_CONFIG_DIR=/home/agent/.claude` so Claude's global configuration,
+including atomic replacement files, shares its private writable tmpfs. Keep the
+rest of the home directory and root filesystem read-only.
+
+Ownership initialization, credential-directory preparation, report-only sealing,
+and firewall installation are trusted control-plane setup operations. They use
+bounded root execs with temporary privileges, absolute trusted executables, and
+an environment rebuilt from a fresh inspection with inherited values cleared.
+Setup executes image-owned tools and fixed control-plane commands, never checkout
+programs. Agent commands never receive these exec options. Setup failures remain explicit;
+an unavailable or failed restricted remote firewall prevents execution even when
+the control plane runs in development. Explicit subscription and direct-outbound
+network intents retain their existing behavior.
 
 `Containers::Provision` owns the normal agent-run container lifecycle. It:
 
@@ -120,6 +183,29 @@ with cleanup's in-memory assignments and observes any concurrent persisted
 state; normal cancellation remains idempotent, and callers that already made a
 terminal lifecycle decision may request cleanup without another status update.
 
+Successful conditional cleanup marks only the persisted reference fields clean
+on the current instance, so host-auth reprovisioning can acquire its normal row
+lock. Unrelated pending changes remain dirty, and a concurrent replacement's
+persisted references remain untouched.
+
+### Remote setup probes
+
+Remote setup callback and dry-run probes retain their containers until Paid has
+read the exit status, then explicitly remove them on success or failure. Only a
+reported zero exit status verifies the step; a missing container or exit status
+is a failure. Docker JSON error envelopes are reduced to their message text for
+setup feedback and recorded failure details, while ordinary errors remain readable.
+Setup helper feedback appears in the originating control section, with redirects
+targeting that message so an operator submitting a lower-page action sees the
+result. Messages use accessible success/error roles and escape external text.
+Callback checks use `/up` when given a base URL and preserve explicit health
+paths. They require HTTP 200 within a bounded request rather than testing the
+UI root or accepting a login redirect. Network creation is repeatable and still
+rejects an incompatible existing network. Operations links expose the host
+inventory on desktop and mobile; setup controls have associated labels.
+One-time server keys are excluded from Turbo history snapshots so browser Back
+cannot redisplay them after leaving the response.
+
 ### Service-container orchestration
 
 PostgreSQL service bootstrap credentials remain with provisioning. Agent
@@ -143,10 +229,25 @@ backend/network as the agent run. It records `service_container_ids` on the run
 before startup so concurrent cleanup can count the run, reuses healthy running
 containers when possible, generates per-service environment variables, and only
 stops containers when no in-flight runs still reference them.
+Reference counting follows recorded run IDs within the service's account,
+including consumers whose project configuration link was subsequently removed.
 
 The backend decision for service containers follows the selected run backend or
 the persisted service-container host so reuse, metrics, reconciliation, and
 cleanup stay routed to the daemon that actually owns the container.
+
+A service already running on another host is not a reusable endpoint for the
+selected run. Paid creates a host-scoped runtime record from the configured
+service instead, retaining the source service and its consumers. Runtime
+identity (`source_service_container_id`, `runtime_host`) survives stop/start;
+`container_host` continues to record current Docker ownership. Runs reference
+the actual runtime IDs for database isolation and cleanup. Runtime records use
+opaque internal names, independent of configured service names. Declarations and
+environment keys retain the configured service name. Configuration changes
+require draining and recreating a differing runtime, rather than silently
+replacing its stateful container.
+Account teardown removes runtime children before configured services so the
+source-deletion restriction does not block deleting the whole account.
 
 Reconciliation treats a container image mismatch or an old PostgreSQL default
 as observable configuration drift, not permission to replace a stateful
@@ -221,6 +322,12 @@ metrics remain valid observations. Docker API and Excon transport failures use
 only exception types supplied by the pinned client libraries; unexpected
 collection failures follow the same cached/degraded fallback without replacing
 the original failure with rescue-time constant resolution.
+
+A failed sample can be excluded when a separate inspection confirms that exact
+container is absent or stopped. The inspection shares the existing sampling
+deadline and list timeout; an unavailable or still-running state stays degraded.
+The normal final inventory check still rejects newly started containers,
+including an excluded container that restarts before that check.
 
 For a local Unix-socket Docker daemon, Linux `MemAvailable` additionally caps
 the sampled free-memory budget when `/proc/meminfo` reports the same total
@@ -447,6 +554,9 @@ Workspace storage is expressed as a provider-neutral `WorkspaceStrategy` on
 `RunSpec`, isolating workspace assumptions from Docker volumes and bind mounts
 so a future remote runner (Fly, Cloud Run) can substitute object storage or
 ephemeral disk without changing orchestration code.
+The persisted `/workspace` working directory identifies the container's clone,
+not a control-plane bind mount. Queue and provision capability checks derive
+the same workspace strategy, while distinct host paths retain bind requirements.
 
 **This PR (implemented).** Volume and bind translation; volume-name isolation;
 orphan-cleanup delegation.
@@ -892,6 +1002,316 @@ model-backed; without a provider key in the container a run fails loudly
 rather than reporting clean code, which is why the matching pre-commit
 requirement defaults to warn mode.
 
+## Prepared Ruby review dependency images
+
+A prepared image supplies a project's locked Ruby dependencies to an explicitly
+selected review run. The first pilot targets Paid's public repository and one
+reviewed dependency identity. It starts disabled, does not replace the global
+agent image, and does not select environments for coding, automatic reviews or
+acceptance verification. Expanding that scope requires its own intent update.
+
+Preparation/registration and review selection have separate default-off guards.
+`prepared_review_dependency_builds` authorizes confirmed finite preparation for
+the named project; it does not permit selecting the result for a review.
+`prepared_review_dependencies` permits explicit review selection only after
+successful build, cleanup, fresh native/boot checks and exact publication.
+One authorized current-head pilot review completes the rollout evidence before
+broader use. The operating project owns its real build record; private diagnostic
+records from another project/database are not imported as operating successes.
+
+### Identity and lifecycle
+
+Reuse the tenant-scoped `AgentImage` registry and its active/deprecated/blocked
+lifecycle. Do not create a parallel image catalog. Add a versioned dependency
+manifest to its existing provenance. It binds the project ID and repository,
+base image content identity, Ruby version/ABI, architecture,
+Gemfile and lockfile hashes, every repository-local dependency input, the build
+recipe hash and the retained terminal build receipt. Repository-local inputs
+include Paid's vendored Ferrum gem. Unsupported external path dependencies are
+an explicit preparation refusal rather than an incomplete identity.
+
+The prepared bundle lives at `/opt/paid-review-dependencies/bundle`, outside the
+review container's `/tmp` tmpfs and mounted workspace. Selected reviews receive
+that Bundler path while retaining the normal writable per-run Bundler config;
+ordinary runs retain `/tmp/bundle`. The image-backed bundle remains read-only
+during reviews. The pilot passes read-only root, capability and no-new-privileges
+settings in Docker HostConfig; top-level copies are not enforcement. The
+bounding set retains CHOWN, DAC_OVERRIDE and FOWNER for Paid's trusted root
+execs that initialize writable mount ownership and seed files, plus the existing
+NET_RAW allowance. The nonroot agent has zero effective capabilities and
+no-new-privileges; the image-backed bundle stays read-only.
+
+The build record separately retains the exact source revision, so matching
+dependency inputs can be reused for a source-only head change without losing
+build provenance. An image's build receipt records the one attempt, assigned limits, actual
+start/end time, terminal exit, immutable artifact identity and cleanup result.
+A successful build and `bundle check` do not claim native tests passed. Mutable
+provenance is copied into the run's audited selection snapshot; alteration or
+revocation before provisioning invalidates selection instead of rewriting that
+snapshot. New dependency inputs produce a new image identity and review choice.
+Actor deletion nullifies the historical user reference without deleting build
+receipts. Deliberate project deletion removes terminal receipts; active or
+unreconciled owned work must finish or be reconciled first.
+A source-only PR update may reuse a matching dependency identity, but its new
+head still requires an ordinary current-head review.
+
+### Independent bounded preparation
+
+Preparation is a separately admitted operator action, not an automatic retry
+inside a review. A confirmed project-authorized tool exposes preparation and
+its receipt through the same service as the operator command. After enqueueing,
+the service reloads the persisted status and receipt so completed inline or fast
+worker execution is reported instead of the initial queued snapshot. Admission uses
+existing capacity/spend policy and the selected backend's measured storage,
+including the 5 GiB backing-store reserve. Unknown or stale capacity defers the
+build. Preparation acquires an exclusive project/dependency claim before any
+resource creation; concurrent requests cannot each spend a build attempt.
+
+The owner-approved ceiling is one CPU, 3 GiB RAM, 128 PIDs and 2,700 seconds
+wall time for the entire preparation, with no automatic retry. Admission must
+reserve that memory in addition to existing work and preserve the physical
+backing-store reserve throughout preparation. An insufficient ceiling ends as
+unavailable; it does not silently expand. These are independent preparation
+limits, not additions to a review's idle, retry or spend allowance. Each phase
+has a 2 MiB output ceiling enforced during streaming, before Docker accumulates
+the full output in Paid. Exhaustion terminates owned work; transport failures
+retain partial output hashes, byte counts and sanitized diagnostics.
+
+The revised ceiling authorizes one fresh pilot attempt after the 900-second
+and 1,800-second attempts were exhausted. Its limits change the recipe identity;
+prior receipts, deadlines and consumed attempts remain unchanged.
+Memory reservation accounting reads each receipt's admitted ceiling, with the
+configured ceiling as a fallback when historical limits are unavailable.
+
+Public inputs and repository installation code run only inside the isolated
+build container. The confirmed administrator action records the existing
+`explicit_internet` networking intent for public package/source downloads and
+uses its supported Docker network contract, without provider authentication. No provider credential, Docker socket or host source mount is
+passed into it. Before repository code runs, the trusted setup installs a
+namespace-local default-deny firewall: loopback/Docker DNS and public IPv4
+HTTP/HTTPS are allowed; private/reserved destinations are denied and IPv6 is
+disabled through the container sysctl. A failed enforcement command prevents
+repository execution. NET_ADMIN is available only to trusted root setup execs;
+repository installation runs as UID 1001 with zero effective capabilities and
+no-new-privileges. The build never uses host networking or a privileged container.
+The container fetches the exact public source revision and
+verifies dependency hashes before executing repository installation code. Native package
+preparation is separated from nonroot gem installation. A timed-out client must
+terminate the owned build workload, retain its real terminal state, and verify
+owned-container cleanup; killing the client alone is insufficient. Failed or
+incomplete builds publish no selectable image. Retained images contain reusable
+dependencies and provenance, never review credentials or another run's state.
+
+The storage monitor is part of this terminal lifecycle: a monitor or its
+forced-delete cleanup cannot prevent final receipt and status persistence. A
+cleanup delete that races with another deletion is idempotent only after an
+independent container lookup proves absence. The receipt retains sanitized
+primary monitor and secondary cleanup failures separately; it preserves the
+original execution receipt and consumed attempt without retrying or renewing
+the build budget.
+
+Scoped Docker calls, including image commit, use their remaining budget for both
+the read timeout and monotonic request deadline. A shorter inherited read timeout
+must not interrupt an otherwise valid operation; shared connection defaults remain
+unchanged (CONTAINER-RUNTIME-064).
+
+A Docker commit can finish after its client loses the response. An owner may
+explicitly reconcile that immutable artifact using its digest. This requires all
+native phases to have completed successfully, fresh proof that the owned container
+is absent, matching build/owner labels, base image and architecture, and an image
+created after the recorded response failure but within the original attempt budget.
+Retain the original failed status, receipt and completion time in the recovery
+record and audit the confirming actor. Reconciliation creates no container and
+does not renew the consumed attempt. Only this verified completed artifact may
+become successful; ordinary failed or incomplete attempts remain failed.
+Publication, registration and per-review selection still require their normal
+independent confirmations (CONTAINER-RUNTIME-076).
+
+An image whose digest was already recorded before cleanup failed may also be
+explicitly reconciled. Require the original successful phases and commit result,
+the same recorded immutable digest, no monitoring failure, matching image
+provenance, creation before the original terminal time and within its budget,
+and fresh independent container absence. Preserve the failed receipt and actor
+in the recovery record; no compilation or attempt renewal occurs
+(CONTAINER-RUNTIME-079).
+
+The first implementation supports only the measured local Docker backend at a
+configured infrastructure rate of zero. Billed backends refuse preparation until
+build usage participates in infrastructure spend accounting. Builds reserve
+concurrency, CPU, memory and estimated disk through normal admission; only one
+preparation may be active across the pilot. Preparation uses the `low_priority`
+queue, leaving default workers available for admission and control tasks.
+Build admission acquires the normal
+queue admission lock nonblockingly while recording its reservation. Queued work
+also reserves its provisioning-rate permit until execution or release, without
+recording a false execution start. A queued build owns its reservation
+until verified cleanup is recorded, including failed builds whose owned work
+may still exist. Before resource creation, the worker
+rechecks the verified backing store and authoritative local-VM available memory
+against all queued/running reservations; it does not admit its own reservation
+as a second candidate. Unknown physical memory remains a deferral. A capacity
+deferral before resource creation releases the reservation and retains its
+receipt without consuming the native attempt. Only a new confirmed preparation
+request may requeue that deferred identity. Enqueue failures also release the
+unspent reservation; reconciliation uses the latest confirmed queue time and
+does not mistake cleanup from an earlier deferral for current completion.
+Failed or exhausted executions are
+never requeued. Build-only Git, Bundler and compiler environment variables are
+passed to execution, not baked into the reusable image.
+Unsupported backends refuse this explicit preparation/selection rather than
+falling back to a different backend or mutable tag. A locally built image ID
+remains diagnostic evidence, not an OCI registry manifest digest. Normal review
+selection requires the published OCI identity and an active `AgentImage` row;
+registry publication is a separate confirmed action after inspecting the built
+artifact. Diagnostic container tests may use the exact local image ID before
+publication. Multi-host rollout remains outside the pilot.
+
+### Explicit run selection and verification
+
+`trigger_agent_run` accepts an optional prepared-image record ID only for a
+confirmed PR review. Authorization scopes both project and image to the tenant;
+the manifest must additionally name that project/repository. The normal
+confirmation, continuation-policy, source-PR identity and admission checks
+remain mandatory. The tool lists eligible identities and their limitations;
+`get_agent_run` exposes the selected snapshot and capability outcome. Selection
+does not enable a project-wide default or dispatch another review implicitly.
+
+Provisioning uses the selected exact image through the existing image option
+and backend path. Pool acquisition must match that image, never the base image.
+Reconnection retains the actual provisioned image identity. A revoked identity,
+wrong host/architecture or absent image ends with an actionable unavailable
+outcome before provider execution, with no build-on-demand retry.
+
+After cloning the actual PR head and before repository validation commands,
+Paid compares all dependency input hashes and the actual runtime ABI/platform
+with the snapshot. It verifies the image's real content identity and runs a
+bounded `bundle check` inside that fresh nonroot container. Any mismatch or
+failed check prevents use as a prepared environment; it does not silently
+substitute another bundle, install again or claim local test coverage. The
+existing review policy governs whether an honest limited review is possible.
+The review's single visible 120-second preparation allowance is unchanged.
+Each review writes only into its own container/workspace, never a shared
+writable dependency cache.
+
+### Decisions and alternatives
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Reuse `AgentImage` and existing provisioning | Separate dependency image registry and scheduler | Preserve tenant/lifecycle auditing and avoid competing placement paths |
+| Explicit per-review selection | Project-wide automatic selection | Bound the pilot and make identity choice inspectable before execution |
+| Immutable dependency image with isolated writes | Shared writable bundle cache | Prevent one review from altering another review's dependency state |
+| Separately admitted finite build | Longer/repeated review installation | Keep review limits and account for preparation as real work |
+| Verify inputs after actual checkout | Trust the PR's earlier cached head | Detect head races and repository-local dependency changes |
+
+### Design probe and verification plan
+
+The decisive pilot is the exact dependency identity used by PR #5899, followed
+by a fresh nonroot checkout, `bundle check`, native worker lifecycle/boot tests
+and one separately authorized current-head review. Record the actual revision,
+image, platform, commands, limits, terminal results and cleanup in the
+available devcontainer; no production environment is implied.
+
+Before enabling selection, test a source-only head change, changed Gemfile or
+vendored input, other-project/account image, revocation between confirmation
+and provisioning, pool image mismatch, reconnect, missing image/tools, wrong
+ABI/platform, silent setup, terminal failure, timeout, cleanup failure and
+concurrent/exhausted preparation. A cleanup failure leaves the attempt failed
+and prevents selection even if an image was partially produced. Historical
+reviews and canonical acceptance attempt histories remain intact.
+
+## Dev/test Compose identity isolation (#5941)
+
+The devcontainer (`.devcontainer/compose.yaml`) is Paid's only operating
+environment: an explicit Compose project name `paid` and, because its
+`rails-app` service declares no `image:`, an implicit build-image tag
+`paid-rails-app:latest`. The root `docker-compose.yml` is a separate dev/test
+stack that builds the same `.devcontainer/Dockerfile` for its own `web` and
+`worker` services, documented in `CONTRIBUTING.md`/`README.md` as an
+alternative to the devcontainer. It declares no Compose project name of its
+own, so Docker Compose falls back to the checkout directory's basename —
+which the documented clone command (`git clone ... && cd paid`) makes `paid`
+by default. Nothing before this fix stopped a dev/test invocation of that
+stack from resolving to the operating project name, letting a build, tag,
+recreate, or cleanup action land on the devcontainer's project, containers,
+or volumes instead of its own.
+
+`.devcontainer/ensure-networks-and-qdrant.sh` already runs
+`docker compose -f docker-compose.yml up -d qdrant` without a project-name
+override, and intentionally shares the `paid` project so its Compose labels
+match the devcontainer's. That script reads network labels off the already-
+created `paid_internal` network rather than asserting a literal project name,
+so it stays correct regardless of what project name a separate invocation of
+`docker-compose.yml` resolves to. It is the normal devcontainer startup path
+and is unchanged by this fix.
+
+**This PR (implemented).** `bin/dev-compose` wraps
+`docker compose -f docker-compose.yml` for the dev/test stack. It resolves
+the Compose project name from, in order, the last explicit
+`-p`, attached `-pNAME`, or `--project-name` option in Docker Compose's
+global-option prefix (matching Docker Compose),
+the effective `COMPOSE_PROJECT_NAME` (the process environment, then selected
+`--env-file` values or the project `.env`), or a deterministic checkout-scoped default formed from
+the checkout root's SHA-256 digest. Before
+building the `docker compose` invocation, it rejects a resolved name matching
+the operating devcontainer's project (`paid`) or implicit build image
+(`paid-rails-app`), exiting non-zero without ever invoking `docker`. An
+accepted explicit name is forwarded as-is (no duplicate `--project-name`
+flag); an accepted default or environment-sourced name is passed through
+`--project-name` so the dev/test stack's containers, build-image tags, and
+named volumes (e.g. `postgres-data`) are scoped under a project distinct from
+the devcontainer's and other worktrees, while repeated calls from one checkout
+retain the same stack. `docker-compose.yml` itself is left unchanged so
+`ensure-networks-and-qdrant.sh`'s shared-labels behavior keeps working.
+
+### Decisions and alternatives
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Guard script resolves and rejects before invoking `docker` | Add a `name:` key to `docker-compose.yml` | A static YAML default can still be overridden by an ambient `COMPOSE_PROJECT_NAME`/`.env`/`-p`; it also changes the project name `ensure-networks-and-qdrant.sh` relies on for the shared `paid` project |
+| One small wrapper script (`bin/dev-compose`) | A new build-orchestration framework/Makefile | The collision is a single resolved identity; a guard at the existing `docker compose` call site is sufficient |
+| Reject matching reserved names, not auto-rename | Silently substitute a safe name when a reserved one is requested | An explicit rejection surfaces the mistake instead of masking it with a different stack than the caller asked for |
+
+## Automatic prepared review admission
+
+The default-off `automatic_prepared_review_dependencies` project flag authorizes
+normal automatic PR reviews to select registered prepared images. It is separate
+from explicit pilot selection and build authorization. The initial scope remains
+the public viamin/paid repository in the development local Docker environment.
+Enabling it does not build,
+publish or register an image or change either pilot flag. Existing explicit
+selections, manual reviews and already-provisioned environments retain their paths.
+
+Before provisioning, read the current PR head through uncached refs and collect its
+bounded dependency hashes without executing repository code. Cache only immutable,
+project-scoped input hashes. Match the complete manifest key against a successful,
+cleaned-up registered build on the admitted local host, including the base image,
+recipe, project/account, Ruby version/ABI, platform and architecture. Snapshot the
+exact selected identity once; existing revocation, host, image-content and fresh
+nonroot checkout checks remain mandatory. A head race that changes dependencies
+fails the existing checkout verifier. Selection I/O has a finite 60-second bound.
+
+No compatible image or failed verification produces a typed unavailable outcome
+before provider execution, with a sanitized reason and known head identity on the
+run. No installation, new build, retry allowance or source acceptance is implied.
+The scanner honors the latest review run's recorded unavailable state for that
+head even without a posted review or marker. A newer review supersedes the state;
+a changed known head permits normal admission. Unknown-head failures remain held
+until an explicit normal review retry supplies new evidence or verified prepared
+capability is available for the now-known current head. With automatic prepared
+reviews enabled, recovery checks the uncached head and exact manifest, active
+registered image, and immutable local content within the existing 60-second
+selection bound. It requests a normal review only when that PR/head has not
+already attempted the image; the selected image/head metadata persists before
+provider execution and prevents repeating an unavailable capability. When the
+latest automatic run verified the same checked-out head and image before a
+provider failure and posted no review, retain the normal bounded provider retry
+path. An older limited-review marker cannot mask successful preparation. A newer
+attempt or recorded unavailable outcome supersedes that verification. Finished-
+attempt and failure budgets and active-run exclusion still apply. Neither the typed
+stop nor a limited-review marker grants clean-review credit. A failed probe
+retains the stop. Recovery does not build images, change pilot flags, reset
+history or classify arbitrary review prose.
+
 ## References
 
 - `app/services/containers/provision.rb`
@@ -930,3 +1350,31 @@ requirement defaults to warn mode.
 - `spec/services/containers/backend_scheduler_spec.rb`
 - `spec/requests/agent_runs_spec.rb`
 - `spec/jobs/process_run_queue_job_spec.rb`
+- `bin/dev-compose`
+- `spec/lib/dev_compose_spec.rb`
+
+Stopped host-scoped service runtimes retain their `runtime_host` for administrative
+cleanup and reconciliation even when their active container ownership is cleared.
+
+The [remote runner provider trial guide](../../guides/remote-runner-provider-trial.md)
+owns the operator walkthrough. The [trial acceptance record](../../experiments/remote-runner-trial-acceptance-2026-11-29.md)
+tracks exercised behavior and remaining live checks.
+
+Failure inspection captures container identity, observation time, lifecycle
+timestamps and memory limits before cleanup. Watchdog stop requests/outcomes
+identify the affected container. Missing inspection is unknown evidence;
+exit 137 alone does not prove OOM or identify who stopped the container.
+
+### Command input diagnostics
+
+The execution boundary records argv and exec-environment override counts, byte
+sizes including terminators, and largest entry sizes. These facts accompany
+failed results and runner attempts without retaining argument or environment
+values. Override sizes do not measure inherited container environment or prove a
+platform's aggregate kernel limit. Provider-owned prompt transport remains in
+agent-harness; Paid preserves content and does not truncate prompts to fit argv.
+
+Watchdog threads queue stop and polling events in memory. The execution thread
+persists them after watchdog teardown, preserving tenant context and keeping
+database logging outside the stop path. A stop completion interrupted by teardown
+remains unobserved.

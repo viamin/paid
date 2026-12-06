@@ -29,6 +29,27 @@ class FeatureFlags
 
   # @spec SETTINGS-COPY-001
   DEFINITIONS = {
+    prepared_review_dependency_builds: Definition.new(
+      name: :prepared_review_dependency_builds,
+      owner: "container-runtime",
+      intent: "Authorize confirmed isolated dependency preparation and artifact registration without enabling review selection.",
+      rollout_plan: "Default-off. Enable for a named project and finite build approval; keep prepared_review_dependencies off until build, native/boot and publication preflight passes.",
+      cleanup_criteria: "Remove after preparation and review selection have completed their separate operating gates."
+    ),
+    automatic_prepared_review_dependencies: Definition.new(
+      name: :automatic_prepared_review_dependencies,
+      owner: "container-runtime",
+      intent: "Select compatible registered dependency images for ordinary automatic PR reviews.",
+      rollout_plan: "Default-off. Enable per project after exact-input selection, fresh checkout verification and recorded environment-stop acceptance; explicit TIA pilot and build flags remain independent.",
+      cleanup_criteria: "Remove after automatic prepared review admission is accepted as the supported default."
+    ),
+    prepared_review_dependencies: Definition.new(
+      name: :prepared_review_dependencies,
+      owner: "container-runtime",
+      intent: "Opt individual Paid PR reviews into prepared locked dependency images.",
+      rollout_plan: "Default-off. Enable a named pilot review only after successful build, fresh native/boot checks, cleanup and exact artifact publication; broader use requires its current-head review result.",
+      cleanup_criteria: "Remove after the prepared-image pilot is accepted as a supported default."
+    ),
     operational_supervisor: Definition.new(
       name: :operational_supervisor,
       owner: "operational-supervisor",
