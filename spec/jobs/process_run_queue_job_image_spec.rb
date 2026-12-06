@@ -264,6 +264,32 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-009
+    it "hands an unstarted waiting claim to the image selected by shared fairness" do
+      reservation.update!(state: "waiting")
+      original_expiry = reservation.reload.request_expires_at
+      native_candidate(created_at: 2.minutes.ago).update!(status: "running")
+      other_account = create(:account)
+      other_user = create(:user, :owner, account: other_account)
+      other_project = create(:project, account: other_account, created_by: other_user)
+      other_user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 4,
+        max_parallel_agents_per_project: 2)
+      newer_build = create(:review_dependency_build, project: other_project, user: other_user,
+        status: "pending_admission", receipt: { "limits" => ReviewDependencyBuild::LIMITS,
+          "attempt_consumed" => false })
+      newer_build.update!(dependency_key: ReviewDependencyImages::Manifest.new(newer_build.manifest).key)
+      newer = create(:execution_reservation, review_dependency_build: newer_build,
+        requested_at: Time.current, request_expires_at: 59.minutes.from_now)
+      newer_expiry = newer.reload.request_expires_at
+
+      expect { described_class.new.perform }.not_to raise_error
+
+      expect(newer.reload).to have_attributes(state: "admitted", request_expires_at: newer_expiry)
+      expect(reservation.reload).to have_attributes(state: "requested", request_expires_at: original_expiry, started_at: nil)
+      expect(BuildReviewDependencyImageJob).to have_been_enqueued
+        .with(newer_build.id, newer.id, newer.generation).once
+    end
+
+    # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-009
     it "includes an active image in agent-only fair-share ordering" do
       stub_const("ProcessRunQueueJob::MAX_STARTS_PER_PERFORM", 1)
       build_request.update!(status: "running")
