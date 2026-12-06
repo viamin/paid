@@ -275,9 +275,7 @@ module PartialCloseouts
 
     def next_action
       return { "kind" => "fresh_audit", "explanation" => "The recorded assessment is stale; request a bounded acceptance audit before treating work as complete." } if stale?
-      unless self.class.input_complete?(assessment)
-        return { "kind" => "supply_evidence", "explanation" => "The audit input was truncated or omitted; narrow the source issue or delivery evidence before requesting another audit." }
-      end
+      return incomplete_input_action unless self.class.input_complete?(assessment)
 
       # Defense-in-depth: a non-Hash `next_action` value would NoMethodError
       # on `String#to_h` and crash every Inbox render that touches the
@@ -288,6 +286,39 @@ module PartialCloseouts
 
       persisted = persisted.deep_stringify_keys
       return persisted if persisted["kind"].present? && persisted["explanation"].present?
+
+      inferred_next_action
+    end
+
+    # @spec PARTIAL-CLOSEOUT-069
+    def incomplete_input_action
+      coverage = assessment["input_coverage"]
+      components = Array(coverage.is_a?(Hash) ? coverage["components"] : nil).filter_map do |component|
+        component.deep_stringify_keys if component.is_a?(Hash)
+      end
+      pr_bodies = components.select do |component|
+        component["kind"] == "merged_pr_body" && component["status"] == "truncated"
+      end
+      return generic_incomplete_input_action if pr_bodies.empty?
+
+      numbers = pr_bodies.filter_map { |component| component["pr_number"] }.map { |number| "##{number}" }.join(", ")
+      {
+        "kind" => "refresh_merged_pr_evidence",
+        "explanation" => "Paid must retrieve the complete merged PR description for #{numbers} in bounded chunks before another acceptance audit.",
+        "recovery_owner" => "paid",
+        "affected_components" => pr_bodies,
+        "after_recovery" => substantive_next_action
+      }
+    end
+
+    def generic_incomplete_input_action
+      { "kind" => "supply_evidence", "explanation" => "The audit input is incomplete; provide the identified missing evidence before requesting another audit.",
+        "after_recovery" => substantive_next_action }
+    end
+
+    def substantive_next_action
+      persisted = assessment["next_action"]
+      return persisted.deep_stringify_keys if persisted.is_a?(Hash) && persisted["kind"].present? && persisted["explanation"].present?
 
       inferred_next_action
     end

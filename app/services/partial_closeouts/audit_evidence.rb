@@ -9,6 +9,7 @@ module PartialCloseouts
     MAX_SOURCE_BODY = 16_000
     MAX_MERGED_PRS = 8
     MAX_PR_BODY = 6_000
+    MAX_PR_BODY_CHUNKS = 12
     MAX_RUN_SUMMARY = 3_000
     MAX_VERIFICATION_SUMMARY = 1_000
 
@@ -85,6 +86,7 @@ module PartialCloseouts
 
     private
 
+    # @spec PARTIAL-CLOSEOUT-069
     def coverage_for(source, delivery, current, omitted)
       reasons = []
       reasons << "source_issue_body_truncated" if source[:body_truncated]
@@ -96,7 +98,8 @@ module PartialCloseouts
       warnings << "merged_run_summary_truncated" if delivery.any? { |pr| pr[:run_summary_truncated] }
       warnings << "verification_summary_truncated" if delivery.any? { |pr| pr[:verification_summary_truncated] }
       warnings << "current_run_summary_truncated" if current && current[:truncated]
-      { "complete" => reasons.empty?, "reasons" => reasons, "warnings" => warnings }
+      { "complete" => reasons.empty?, "reasons" => reasons, "warnings" => warnings,
+        "components" => incomplete_components(delivery) }
     end
 
     def source_issue
@@ -119,6 +122,7 @@ module PartialCloseouts
       digest == @source_digest ? [] : [ "source_issue_changed_during_audit" ]
     end
 
+    # @spec PARTIAL-CLOSEOUT-069
     def merged_pr(pr, run, body)
       summary = run&.agent_summary_with_stderr_fallback(limit: 200).to_s
       body = body.to_s
@@ -127,9 +131,11 @@ module PartialCloseouts
       {
         number: pr.number,
         url: pr.url,
+        body_digest: pr.body_digest,
         body: body.first(MAX_PR_BODY),
+        body_chunks: body_chunks(body),
         body_missing: body.empty?,
-        body_truncated: body.length > MAX_PR_BODY,
+        body_truncated: body.length > maximum_pr_body_length,
         body_changed_during_audit: Digest::SHA256.hexdigest(body) != pr.body_digest,
         originating_run_id: run&.id,
         run_status: run&.status,
@@ -142,6 +148,25 @@ module PartialCloseouts
         verification_missing: verification.empty?,
         verification_summary_truncated: verification_summary.length > MAX_VERIFICATION_SUMMARY
       }
+    end
+
+    def body_chunks(body)
+      body.first(maximum_pr_body_length).scan(/.{1,#{MAX_PR_BODY}}/m).each_with_index.map do |text, index|
+        { index:, text: }
+      end
+    end
+
+    def maximum_pr_body_length
+      MAX_PR_BODY * MAX_PR_BODY_CHUNKS
+    end
+
+    def incomplete_components(delivery)
+      delivery.filter_map do |pr|
+        next unless pr[:body_truncated]
+
+        { "kind" => "merged_pr_body", "status" => "truncated", "pr_number" => pr[:number],
+          "url" => pr[:url], "recovery_owner" => "paid" }
+      end
     end
 
     def current_run_summary

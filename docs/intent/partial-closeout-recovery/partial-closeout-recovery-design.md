@@ -136,18 +136,22 @@ its selected PRs.
 
 The closeout assessor receives the current source issue's title and bounded body
 as acceptance intent. Its delivery packet lists only authoritatively linked
-merged PRs from `Issues::CloseoutEvidence`, with each PR's URL and bounded
-description plus the linked implementation run's bounded summary, commit, and
-recorded verification outcome when available. The packet labels source text,
-PR descriptions, and agent reports as untrusted claims, identifies omitted or
-truncated material, and does not count merge status or an agent report alone as
-criterion satisfaction. Missing evidence remains unknown. Omitted or truncated
-source intent or merged PR descriptions are recorded on the assessment and
-cannot authorize source closure. Shortened run summaries remain labeled in the
-packet for semantic evaluation without automatically blocking a complete
-source and PR description. If source intent or a PR description changes after
-the audit reads it, the input is incomplete and cannot authorize closure. The
-Inbox names the need to narrow or complete the evidence before another audit.
+merged PRs from `Issues::CloseoutEvidence`, with each PR's URL and complete
+description retrieved in a finite sequence of bounded chunks plus the linked
+implementation run's bounded summary, commit, and recorded verification outcome
+when available. The packet labels source text, PR descriptions, and agent
+reports as untrusted claims, identifies omitted or truncated material, and does
+not count merge status or an agent report alone as criterion satisfaction.
+Missing evidence remains unknown. An exhausted PR-body chunk budget records the
+affected PR identity and a Paid-owned retrieval recovery action; it does not ask
+an operator to shorten approved source acceptance criteria. Omitted or
+truncated source intent or merged PR descriptions cannot authorize source
+closure. Shortened run summaries remain labeled in the packet for semantic
+evaluation without automatically blocking a complete source and PR description.
+If source intent or a PR description changes after the audit reads it, the input
+is incomplete and cannot authorize closure. The recovery action retains the
+assessor's substantive next work as the action to resume after evidence is
+complete.
 The existing intent and outcome-generation revisions bind the assessment to
 the supplied source, terminal outcomes, and current PR descriptions. The audit
 snapshots the revisions read before the LLM call, so a concurrent edit makes

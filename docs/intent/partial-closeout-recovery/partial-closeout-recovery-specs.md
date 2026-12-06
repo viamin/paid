@@ -726,6 +726,21 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `app/services/partial_closeouts/source_closure_disposition.rb`.
   *Test:* `spec/services/llm/analyze_partial_closeout_spec.rb`.
 
+- [x] **PARTIAL-CLOSEOUT-069** — When a trusted merged PR description exceeds
+  one audit-packet chunk, Paid SHALL retrieve and supply its complete current
+  text through a finite ordered chunk sequence while retaining the PR identity,
+  body digest, tenant/project scope, and current revision check. If the finite
+  retrieval budget is exhausted, the assessment SHALL remain incomplete and
+  SHALL name the affected merged PR body and Paid-owned retrieval recovery;
+  it SHALL retain the assessor's substantive next action for resumption after
+  evidence recovery. Incomplete PR evidence SHALL not support acceptance or
+  closure, reset audit allowances, rerun native checks, or rewrite a prior
+  verdict.
+  *Code:* `app/services/partial_closeouts/audit_evidence.rb`,
+  `app/services/partial_closeouts/assessment.rb`.
+  *Test:* `spec/services/partial_closeouts/audit_evidence_spec.rb`,
+  `spec/services/partial_closeouts/assessment_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-028** — When a trusted, open non-PR issue has merged
   closeout evidence and is held in `manual_review`, the bounded legacy
   reconciler SHALL perform at most one durable criterion assessment and reuse
