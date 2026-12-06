@@ -285,14 +285,14 @@ class ExecutorHandoff:
             expected.add(match[1])
         if not {'web', 'jobs'} <= expected or len(expected) > 32:
             raise HandoffError('primary process inventory is unavailable')
-        template = '#{session_name}\t#{window_name}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_current_path}'
+        template = '#{session_name}\t#{window_name}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_current_path}\towned-pane'
         output = self.manager.command(command + ['list-panes', '-a', '-F', template], cwd=workspace, timeout=5)
         if len(output.encode()) > 65536:
             raise HandoffError('primary pane inventory exceeds its bound')
         rows, panes = {}, set()
         for line in output.splitlines():
             fields = line.split('\t')
-            if (len(fields) != 6 or fields[0] != workspace.name or fields[1] not in expected or
+            if (len(fields) != 7 or fields[6] != 'owned-pane' or fields[0] != workspace.name or fields[1] not in expected or
                     fields[1] in rows or not re.fullmatch(r'%[0-9]+', fields[2]) or fields[2] in panes or
                     not fields[3].isdigit() or int(fields[3]) <= 0 or fields[4] not in ('0', '1')):
                 raise HandoffError('primary pane ownership is unknown')
