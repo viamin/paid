@@ -12,9 +12,10 @@ module CloseoutVerifications
 
     def self.call(...) = new(...).call
 
-    def initialize(source_pr:, merge_commit_sha:)
+    def initialize(source_pr:, merge_commit_sha:, mapping_ids: nil)
       @source_pr = source_pr
       @merge_commit_sha = merge_commit_sha.to_s
+      @mapping_ids = mapping_ids
     end
 
     def call
@@ -32,7 +33,7 @@ module CloseoutVerifications
 
     private
 
-    attr_reader :merge_commit_sha, :source_pr
+    attr_reader :mapping_ids, :merge_commit_sha, :source_pr
 
     def project = source_pr.project
 
@@ -50,8 +51,11 @@ module CloseoutVerifications
       project.paused? || project.scheduler_paused? || project.quality_paused? || project.account.scheduler_paused?
     end
 
+    # @spec STAGED-CLOSEOUT-ADOPTION-015
     def merged_revision_mappings
-      project.staged_closeout_mappings.where(issue: source_issue).approved.where(stage: "merged_revision").order(:id)
+      mappings = project.staged_closeout_mappings.where(issue: source_issue).approved.where(stage: "merged_revision")
+      mappings = mappings.where(id: mapping_ids) unless mapping_ids.nil?
+      mappings.order(:id)
     end
 
     def eligible(mapping)
