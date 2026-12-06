@@ -16,7 +16,8 @@ RSpec.describe Activities::FetchIssuesActivity do
       issue_comments_batch: {},
       "rate_limit_remaining!": 100,
       pull_requests: [],
-      pull_request: OpenStruct.new(merged_at: nil, merged: false)
+      pull_request: OpenStruct.new(merged_at: nil, merged: false),
+      pull_request_closing_issue_references: []
     )
     allow(github_client).to receive(:add_comment)
     allow(github_client).to receive(:add_labels_to_issue)
