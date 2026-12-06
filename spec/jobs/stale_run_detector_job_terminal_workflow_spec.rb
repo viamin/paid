@@ -186,7 +186,7 @@ RSpec.describe StaleRunDetectorJob do # @spec TEMPORAL-ORCHESTRATION-032
     worktree = create(:worktree, :cleaned, project: project, agent_run: run)
     run.update!(worktree_path: worktree.path, service_environment: { "DATABASE_URL" => "postgresql://test/history" })
     history = run.attributes.slice("worktree_path", "service_environment")
-    cleaned_at = worktree.cleaned_at
+    cleaned_at = worktree.reload.cleaned_at
     expect(Containers::ServiceProvisioner).not_to receive(:new)
 
     described_class.perform_now
@@ -210,7 +210,7 @@ RSpec.describe StaleRunDetectorJob do # @spec TEMPORAL-ORCHESTRATION-032
     worktree = create(:worktree, :cleaned, project: project, agent_run: run)
     run.update!(worktree_path: worktree.path)
     allow(handle).to receive(:describe) do
-      worktree.update!(status: "active")
+      worktree.update!(status: "active", cleaned_at: nil)
       description
     end
 
