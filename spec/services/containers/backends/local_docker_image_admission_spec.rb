@@ -14,7 +14,7 @@ RSpec.describe Containers::Backends::LocalDocker do
       "dev.paid.review-dependency-owner" => image_build.receipt.fetch("ownership_token") }
   end
   let(:container) do
-    instance_double(Docker::Container, id: image_build.container_id,
+    instance_double(Docker::Container, id: "owned-image-container",
       info: { "Name" => "/owned-image-build", "Config" => { "Labels" => labels } })
   end
   let(:config) { { "Image" => image_build.base_image, "name" => "owned-image-build", "Labels" => labels } }
@@ -57,5 +57,55 @@ RSpec.describe Containers::Backends::LocalDocker do
     backend.start_container(review_container)
 
     expect(review_container).to have_received(:start).once
+  end
+
+  context "with a valid active permit" do
+    let(:image_build) do
+      record = build(:review_dependency_build, receipt: { "limits" => ReviewDependencyBuild::LIMITS, "attempt_consumed" => false })
+      record.dependency_key = ReviewDependencyImages::Manifest.new(record.manifest).key
+      record.tap(&:save!)
+    end
+    let(:permit) do
+      reservation = image_build.current_execution_reservation
+      reservation.update!(state: "waiting")
+      reservation.update!(state: "admitted", admitted_at: Time.current, dispatch_job_id: "admitted-image-job")
+      ExecutionAdmission::ImagePermit.for_delivery(build: image_build, reservation_id: reservation.id,
+        generation: reservation.generation, job_id: reservation.dispatch_job_id)
+    end
+    let(:config) do
+      { "Image" => image_build.base_image, "name" => "owned-image-build", "Labels" => labels,
+       "User" => "0", "Env" => [ "HOME=/home/agent" ],
+       "Cmd" => [ "ruby", "-e", "sleep [Float(ARGV.fetch(0)) - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max",
+         (Process.clock_gettime(Process::CLOCK_MONOTONIC) + 60).to_s ],
+       "HostConfig" => { "NetworkMode" => NetworkPolicy.contract_for_policy(ExecutionRunners::NetworkingPolicy.explicit_internet).network,
+        "Memory" => 3.gigabytes, "CpuPeriod" => 100_000, "CpuQuota" => 100_000, "PidsLimit" => 128,
+        "SecurityOpt" => [ "no-new-privileges:true" ], "CapDrop" => [ "ALL" ],
+        "CapAdd" => %w[CHOWN DAC_OVERRIDE FOWNER SETUID SETGID NET_ADMIN],
+        "Sysctls" => { "net.ipv6.conf.all.disable_ipv6" => "1" } } }
+    end
+
+    before do
+      FeatureFlags.enable!(:central_execution_admission, project: image_build.project)
+      FeatureFlags.enable!(:prepared_review_dependency_builds, project: image_build.project)
+      image_build.update!(receipt: image_build.receipt.merge("execution_identity" => image_build.execution_identity))
+      permit.claim!(image_build, backend)
+      image_build.update!(receipt: image_build.receipt.merge("container_name" => "owned-image-build", "attempt_consumed" => true))
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-010
+    it "allows the approved profile through the real backend wrapper" do
+      expect(backend.create_container(config, execution_permit: permit)).to eq(container)
+
+      expect(Docker::Container).to have_received(:create).once
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-010
+    it "does not enlarge a permit's memory envelope" do
+      config.fetch("HostConfig")["Memory"] = 4.gigabytes
+
+      expect { backend.create_container(config, execution_permit: permit) }
+        .to raise_error(ArgumentError, /profile|envelope/i)
+      expect(Docker::Container).not_to have_received(:create)
+    end
   end
 end
