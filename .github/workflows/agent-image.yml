@@ -8,6 +8,8 @@ on:
       - docs/lid/**
       - docker/agent/**
       - Gemfile.lock
+      - Gemfile
+      - bin/install-temporal-build-tools
       - scripts/build-agent-image.sh
       - scripts/extract-runner-install-contract.rb
       - scripts/lib/install_contract_helpers.rb
@@ -95,7 +97,9 @@ jobs:
                 .github/workflows/agent-image.yml|\
                 bin/coherence-check.mjs|\
                 docs/lid/**|\
+                Gemfile|\
                 docker/agent/*|\
+                bin/install-temporal-build-tools|\
                 scripts/build-agent-image.sh|\
                 scripts/extract-runner-install-contract.rb|\
                 scripts/lib/install_contract_helpers.rb|\

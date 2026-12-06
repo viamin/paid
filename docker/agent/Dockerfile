@@ -33,7 +33,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libyaml-dev \
     libffi-dev \
     libgdbm-dev \
-    rustc \
+    libclang-dev \
+    unzip \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Ruby (pinned version for reproducible builds)
@@ -52,15 +53,32 @@ RUN RUBY_VERSION=3.4.13 \
     && cd .. \
     && rm -rf "ruby-${RUBY_VERSION}" "${TARBALL}"
 
-# Remove some build-only dependencies to reduce image size and attack surface.
+# Remove build-only dependencies to reduce image size and attack surface.
 # We intentionally keep the corresponding *-dev packages (libssl-dev, libreadline-dev, zlib1g-dev,
 # libyaml-dev, libffi-dev, libgdbm-dev, libpq-dev) so native extensions (e.g., Ruby gems like pg)
 # can be compiled inside this agent image. We also keep postgresql-client-16 for schema dumps.
 RUN apt-get update && apt-get purge -y --auto-remove \
     autoconf \
     bison \
-    rustc \
     && rm -rf /var/lib/apt/lists/*
+
+# The git-pinned Temporal SDK builds a native extension during `bundle install`.
+# Install its checked-in toolchain recipe while the image is built, rather than
+# asking a coding run to discover/install an arbitrary Cargo version. Rustup's
+# toolchain is immutable in the image; Cargo's writable registry stays in the
+# existing executable /tmp mount at runtime.
+COPY bin/install-temporal-build-tools /usr/local/bin/install-temporal-build-tools
+RUN PAID_TEMPORAL_BUILD_TOOLS=/opt/paid-temporal-build /usr/local/bin/install-temporal-build-tools \
+    && RUSTUP_HOME=/opt/paid-temporal-build/rustup \
+       CARGO_HOME=/tmp/paid-temporal-cargo \
+       PATH=/opt/paid-temporal-build/cargo/bin:/opt/paid-temporal-build/protoc/bin:$PATH \
+       cargo --version \
+    && /opt/paid-temporal-build/protoc/bin/protoc --version
+ENV RUSTUP_HOME=/opt/paid-temporal-build/rustup \
+    CARGO_HOME=/tmp/paid-temporal-cargo \
+    PROTOC=/opt/paid-temporal-build/protoc/bin/protoc \
+    PROTOC_INCLUDE=/opt/paid-temporal-build/protoc/include \
+    PATH=/opt/paid-temporal-build/cargo/bin:/opt/paid-temporal-build/protoc/bin:$PATH
 
 # Install Node.js 24.18.0 (pinned version for reproducible builds)
 # Using direct download with pinned checksum verification for supply-chain security
