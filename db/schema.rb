@@ -1759,20 +1759,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_092307) do
     t.index ["account_id", "idempotency_key"], name: "idx_execution_reservations_idempotency", unique: true
     t.index ["agent_run_id", "generation"], name: "idx_execution_reservations_agent_generation", unique: true, where: "(agent_run_id IS NOT NULL)"
     t.index ["container_host", "capacity_class"], name: "idx_execution_reservations_waiting_claim", unique: true, where: "((state)::text = 'waiting'::text)"
-    t.index ["container_host", "priority", "requested_at"], name: "idx_execution_reservations_pending_order", where: "((state)::text = ANY ((ARRAY['requested'::character varying, 'waiting'::character varying])::text[]))"
+    t.index ["container_host", "priority", "requested_at"], name: "idx_execution_reservations_pending_order", where: "((state)::text = ANY (ARRAY[('requested'::character varying)::text, ('waiting'::character varying)::text]))"
     t.index ["project_id"], name: "index_execution_reservations_on_project_id"
     t.index ["public_id"], name: "index_execution_reservations_on_public_id", unique: true
     t.index ["review_dependency_build_id", "generation"], name: "idx_execution_reservations_image_generation", unique: true, where: "(review_dependency_build_id IS NOT NULL)"
     t.index ["state", "request_expires_at"], name: "idx_execution_reservations_expiry"
     t.index ["user_id"], name: "index_execution_reservations_on_user_id"
-    t.check_constraint "(state::text <> ALL (ARRAY['released'::character varying, 'expired'::character varying, 'cancelled'::character varying]::text[])) OR completed_at IS NOT NULL", name: "execution_reservations_terminal_time"
-    t.check_constraint "capacity_class::text = ANY (ARRAY['control_plane'::character varying, 'interactive'::character varying, 'background'::character varying]::text[])", name: "execution_reservations_capacity_class"
+    t.check_constraint "(state::text <> ALL (ARRAY['released'::character varying::text, 'expired'::character varying::text, 'cancelled'::character varying::text])) OR completed_at IS NOT NULL", name: "execution_reservations_terminal_time"
+    t.check_constraint "capacity_class::text = ANY (ARRAY['control_plane'::character varying::text, 'interactive'::character varying::text, 'background'::character varying::text])", name: "execution_reservations_capacity_class"
     t.check_constraint "cpu_quota > 0 AND memory_bytes > 0 AND disk_bytes > 0 AND concurrency_units > 0 AND pids_limit > 0 AND execution_timeout_seconds > 0 AND profile_version > 0 AND generation > 0", name: "execution_reservations_positive_profile"
     t.check_constraint "kind::text <> 'review_dependency_image'::text OR request_expires_at <= (requested_at + 'PT1H'::interval)", name: "execution_reservations_image_queue_bound"
     t.check_constraint "kind::text = 'agent_run'::text AND agent_run_id IS NOT NULL AND review_dependency_build_id IS NULL OR kind::text = 'review_dependency_image'::text AND review_dependency_build_id IS NOT NULL AND agent_run_id IS NULL", name: "execution_reservations_typed_owner"
     t.check_constraint "request_expires_at > requested_at", name: "execution_reservations_finite_request"
     t.check_constraint "state::text <> 'running'::text OR started_at IS NOT NULL AND execution_deadline_at IS NOT NULL AND execution_deadline_at > started_at", name: "execution_reservations_running_deadline"
-    t.check_constraint "state::text = ANY (ARRAY['requested'::character varying, 'waiting'::character varying, 'admitted'::character varying, 'running'::character varying, 'cleanup_pending'::character varying, 'released'::character varying, 'expired'::character varying, 'cancelled'::character varying]::text[])", name: "execution_reservations_state"
+    t.check_constraint "state::text = ANY (ARRAY['requested'::character varying::text, 'waiting'::character varying::text, 'admitted'::character varying::text, 'running'::character varying::text, 'cleanup_pending'::character varying::text, 'released'::character varying::text, 'expired'::character varying::text, 'cancelled'::character varying::text])", name: "execution_reservations_state"
   end
 
   create_table "execution_resource_cleanups", comment: "Durable retry queue for cleanup of runner-managed external execution resources.", force: :cascade do |t|
@@ -5969,9 +5969,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_092307) do
        RETURNS trigger
        LANGUAGE plpgsql
       AS $function$
-        -- version: 5
+        -- version: 6
         DECLARE
           changes jsonb;
+          new_row record;
+          old_row record;
+          new_json jsonb;
+          old_json jsonb;
           version jsonb;
           full_snapshot boolean;
           log_data jsonb;
@@ -6055,8 +6059,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_092307) do
 
           ELSE
 
-            IF TG_OP = 'UPDATE' AND (to_jsonb(NEW.*) = to_jsonb(OLD.*)) THEN
-              RETURN NEW; -- pass
+            -- The journal is managed separately; do not serialize it as a business value.
+            IF detached_loggable_type IS NULL THEN
+              new_row := jsonb_populate_record(NEW, '{"log_data":null}'::jsonb);
+            ELSE
+              new_row := NEW;
+            END IF;
+            new_json := to_jsonb(new_row);
+            IF TG_OP = 'UPDATE' THEN
+              IF detached_loggable_type IS NULL THEN
+                old_row := jsonb_populate_record(OLD, '{"log_data":null}'::jsonb);
+              ELSE
+                old_row := OLD;
+              END IF;
+              old_json := to_jsonb(old_row);
+              IF new_json = old_json THEN
+                IF detached_loggable_type IS NOT NULL THEN
+                  RETURN NEW;
+                END IF;
+                IF NEW.log_data IS NOT DISTINCT FROM OLD.log_data THEN
+                  RETURN NEW;
+                END IF;
+              END IF;
             END IF;
 
             history_limit := NULLIF(TG_ARGV[0], 'null');
@@ -6074,12 +6098,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_092307) do
             IF ts_column IS NULL THEN
               ts := statement_timestamp();
             ELSEIF TG_OP = 'UPDATE' THEN
-              ts := (to_jsonb(NEW.*) ->> ts_column)::timestamp with time zone;
-              IF ts IS NULL OR ts = (to_jsonb(OLD.*) ->> ts_column)::timestamp with time zone THEN
+              ts := (new_json ->> ts_column)::timestamp with time zone;
+              IF ts IS NULL OR ts = (old_json ->> ts_column)::timestamp with time zone THEN
                 ts := statement_timestamp();
               END IF;
             ELSEIF TG_OP = 'INSERT' THEN
-              ts := (to_jsonb(NEW.*) ->> ts_column)::timestamp with time zone;
+              ts := (new_json ->> ts_column)::timestamp with time zone;
 
               IF detached_loggable_type IS NULL
               THEN
@@ -6114,10 +6138,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_092307) do
 
             IF full_snapshot THEN
               BEGIN
-                changes = hstore_to_jsonb_loose(hstore(NEW.*));
+                changes = hstore_to_jsonb_loose(hstore(new_row));
               EXCEPTION
                 WHEN NUMERIC_VALUE_OUT_OF_RANGE THEN
-                  changes = row_to_json(NEW.*)::jsonb;
+                  changes = row_to_json(new_row)::jsonb;
                   FOR k IN (SELECT key FROM jsonb_each(changes))
                   LOOP
                     IF jsonb_typeof(changes->k) = 'object' THEN
@@ -6128,15 +6152,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_092307) do
             ELSE
               BEGIN
                 changes = hstore_to_jsonb_loose(
-                      hstore(NEW.*) - hstore(OLD.*)
+                      hstore(new_row) - hstore(old_row)
                   );
               EXCEPTION
                 WHEN NUMERIC_VALUE_OUT_OF_RANGE THEN
                   changes = (SELECT
                     COALESCE(json_object_agg(key, value), '{}')::jsonb
                     FROM
-                    jsonb_each(row_to_json(NEW.*)::jsonb)
-                    WHERE NOT jsonb_build_object(key, value) <@ row_to_json(OLD.*)::jsonb);
+                    jsonb_each(row_to_json(new_row)::jsonb)
+                    WHERE NOT jsonb_build_object(key, value) <@ row_to_json(old_row)::jsonb);
                   FOR k IN (SELECT key FROM jsonb_each(changes))
                   LOOP
                     IF jsonb_typeof(changes->k) = 'object' THEN
@@ -7118,7 +7142,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_092307) do
   SQL
 
   create_trigger :logidze_on_projects, sql_definition: <<-SQL
-      CREATE TRIGGER logidze_on_projects BEFORE INSERT OR UPDATE ON public.projects FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at', '{last_polled_at,last_agent_run_at,last_github_activity_at,last_issue_sync_at,total_cost_cents,total_tokens_used}')
+      CREATE TRIGGER logidze_on_projects BEFORE INSERT OR UPDATE ON public.projects FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at', '{last_polled_at,last_agent_run_at,last_github_activity_at,last_issue_sync_at,total_cost_cents,total_tokens_used,updated_at}')
   SQL
 
   create_trigger :logidze_on_prompts, sql_definition: <<-SQL
@@ -7182,7 +7206,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_092307) do
   SQL
 
   create_trigger :logidze_on_user_settings, sql_definition: <<-SQL
-      CREATE TRIGGER logidze_on_user_settings BEFORE INSERT OR UPDATE ON public.user_settings FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
+      CREATE TRIGGER logidze_on_user_settings BEFORE INSERT OR UPDATE ON public.user_settings FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at', '{runner_round_robin_state,updated_at}')
   SQL
 
   create_trigger :logidze_on_users, sql_definition: <<-SQL
