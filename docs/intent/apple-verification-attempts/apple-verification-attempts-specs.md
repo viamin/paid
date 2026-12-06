@@ -101,13 +101,15 @@
   `AppleVerification::SourceLane::Build`
 
 - [x] **APPLE-ATTEMPT-009** — Each terminal attempt SHALL classify its failure
-  within the closed taxonomy of `project_configuration`, `compile_or_link`,
+  within the closed taxonomy of `project_configuration`, `project_generation`, `compile_or_link`,
   `test_assertion`, `launch_or_ui_flow`, `required_capture`,
   `network_policy`, `unsupported_capability`, `capacity_or_quota`,
   `worker_infrastructure`, and `cancellation_or_timeout`, and SHALL reject
   classifications outside it.
-  *Tests:* `spec/services/apple_verification_attempts/failure_classification_spec.rb`
-  *Code:* `AppleVerificationAttempts::FailureClassification`
+  *Tests:* `spec/services/apple_verification_attempts/failure_classification_spec.rb`,
+  `spec/services/apple_verification_attempts/guest_result_spec.rb`
+  *Code:* `AppleVerificationAttempts::FailureClassification`,
+  `AppleVerificationAttempts::GuestResult`
 
 - [x] **APPLE-ATTEMPT-010** — The system MAY retry safe infrastructure
   failures within policy and SHALL NOT silently retry deterministic project

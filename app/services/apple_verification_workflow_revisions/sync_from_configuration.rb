@@ -9,6 +9,7 @@ module AppleVerificationWorkflowRevisions
   # version constraint, and simulator constraint. Never touches an approved
   # revision; a functional change always lands in a new or updated draft.
   # @spec APPLE-WORKER-013
+  # @spec APPLE-WORKER-014
   class SyncFromConfiguration
     NoCompatibleWorkerProfileError = Class.new(StandardError)
 
@@ -63,12 +64,13 @@ module AppleVerificationWorkflowRevisions
       profile = @project.account.apple_worker_profiles.where(status: "active").find do |candidate|
         supports_platforms?(candidate, platforms) &&
           supports_xcode?(candidate, xcode_constraints) &&
-          supports_simulators?(candidate, simulators)
+          supports_simulators?(candidate, simulators) &&
+          supports_capabilities?(candidate, configuration.required_capabilities)
       end
 
       return profile if profile
 
-      raise NoCompatibleWorkerProfileError, unsupported_profile_diagnostic(platforms:, xcode_constraints:, simulators:)
+      raise NoCompatibleWorkerProfileError, unsupported_profile_diagnostic(platforms:, xcode_constraints:, simulators:, capabilities: configuration.required_capabilities)
     end
 
     def supports_platforms?(candidate, platforms)
@@ -90,6 +92,10 @@ module AppleVerificationWorkflowRevisions
       (simulators - Array(candidate.constraints["simulator_runtimes"]).map(&:to_s)).empty?
     end
 
+    def supports_capabilities?(candidate, capabilities)
+      (capabilities - Array(candidate.capabilities["capabilities"]).map(&:to_s)).empty?
+    end
+
     def parse_requirement(constraint)
       return nil if constraint.blank?
 
@@ -98,11 +104,12 @@ module AppleVerificationWorkflowRevisions
       nil
     end
 
-    def unsupported_profile_diagnostic(platforms:, xcode_constraints:, simulators:)
+    def unsupported_profile_diagnostic(platforms:, xcode_constraints:, simulators:, capabilities:)
       requirements = [
         "platforms: #{platforms.join(', ')}",
         *xcode_constraints.map { |constraint| "worker.xcode: #{constraint}" },
-        *simulators.map { |simulator| "worker.simulator: #{simulator}" }
+        *simulators.map { |simulator| "worker.simulator: #{simulator}" },
+        *capabilities.map { |capability| "capability: #{capability}" }
       ]
       "no active worker profile supports #{requirements.join('; ')}"
     end

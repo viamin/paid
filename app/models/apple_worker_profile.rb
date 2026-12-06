@@ -2,6 +2,7 @@
 
 # Immutable, provider-neutral description of an Apple verification guest.
 # @spec APPLE-WORKER-001
+# @spec APPLE-WORKER-014
 class AppleWorkerProfile < ApplicationRecord
   include SecretSafeMetadata
 
@@ -20,6 +21,7 @@ class AppleWorkerProfile < ApplicationRecord
   validate :capabilities_are_safe
   validate :constraints_are_safe
   validate :supported_profile_contract
+  validate :xcodegen_image_is_pinned
   validate :immutable_contract, on: :update
 
   def active?
@@ -67,6 +69,14 @@ class AppleWorkerProfile < ApplicationRecord
     )
   rescue AppleVerificationWorkers::UnsupportedCapability, ArgumentError => error
     errors.add(:base, error.message)
+  end
+
+  def xcodegen_image_is_pinned
+    return unless capabilities.is_a?(Hash)
+    return unless Array(capabilities["capabilities"]).map(&:to_s).include?("xcodegen")
+
+    image = AppleVerificationImage.find_by(account_id:, digest: image_digest)
+    errors.add(:image_digest, "must reference an image with a pinned XcodeGen version") if image&.toolchain&.fetch("xcodegen_version", nil).blank?
   end
 
   def validate_safe_object(value, attribute)
