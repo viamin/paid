@@ -1198,8 +1198,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   project in the same bounded scheduler pass, while preserving fairness,
   scope-wide policy exclusions, and atomic host reservations. Settings and
   queue explanations SHALL identify the scope of the binding limit.
-  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
-  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/requests/user_settings_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`, `UserSettingsController`.
 
 - [x] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
   image digest after a commit-response timeout, reconciliation MAY recognize the
@@ -1281,3 +1282,16 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `Activities::ScanPaidPrsActivity`.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-082** — When a local or remote Docker operation
+  receives a remaining transport budget, Paid SHALL apply that budget to the
+  total HTTP request and its connect, read and write limits, with transport
+  retries disabled. An inherited phase limit SHALL NOT prematurely terminate
+  an otherwise admitted request. Scoped options SHALL preserve connection and
+  TLS settings without mutating the original connection; calls without a
+  supplied budget SHALL preserve their existing transport options. Temporary
+  container connections SHALL be restored after success or failure. No caller
+  deadline, execution allowance or spent attempt SHALL be renewed (#6150).
+  *Tests:* `spec/services/containers/backends/local_docker_spec.rb`,
+  `spec/services/containers/backends/remote_docker_spec.rb`.
+  *Code:* `Containers::Backends::LocalDocker`, `Containers::Backends::RemoteDocker`.

@@ -91,6 +91,18 @@ class StaleRunDetectorJob < ApplicationJob
       )
     end
 
+    stale_native_dispatches(claimed_threshold).find_each do |agent_run|
+      case TechnicalPrerequisites::ExecutionAdmission.recover_stale_dispatch(agent_run:, before: claimed_threshold)
+      when :requeued
+        unclaimed += 1
+      when :exhausted
+        resolved += 1
+      end
+    rescue => e
+      Rails.logger.error(message: "stale_run_detector.native_dispatch_recovery_failed",
+        agent_run_id: agent_run.id, error: e.message)
+    end
+
     stale_paused_runs(paused_threshold).find_each do |agent_run|
       case requeue_stale_paused_run(agent_run)
       when :requeued
@@ -249,6 +261,15 @@ class StaleRunDetectorJob < ApplicationJob
   # that never reached real agent execution.
   def stale_claimed_runs(threshold)
     AgentRun.stale_claimed.where("updated_at < ?", threshold)
+  end
+
+  # Native dispatches have no Temporal claim; the execution job consumes their token.
+  # @spec PARTIAL-CLOSEOUT-067
+  def stale_native_dispatches(threshold)
+    AgentRun.running.where(synthetic: true, started_at: nil, temporal_workflow_id: nil)
+      .where(goal: [ AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, AgentRun::CLOSEOUT_VERIFICATION_GOAL ])
+      .where("provisioning_started_at < ?", threshold)
+      .where("external_metadata -> 'native_queue_dispatch' ->> 'state' = ?", "queued")
   end
 
   # Runs stuck in "paused" whose pause timestamp is before the threshold.

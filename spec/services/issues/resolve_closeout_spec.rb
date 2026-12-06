@@ -33,6 +33,7 @@ RSpec.describe Issues::ResolveCloseout do # @spec PARTIAL-CLOSEOUT-006
   def accepted_audit
     run = create(:agent_run, :completed, project:, issue:)
     run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, {
+      "criterion_inventory" => [ { "id" => "the-work", "criterion" => "the work" } ],
       "criteria" => [ { "criterion" => "the work", "state" => "satisfied" } ], "gaps" => []
     }) })
   end
