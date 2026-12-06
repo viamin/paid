@@ -791,6 +791,21 @@ RSpec.describe "Api::GithubProxy" do
       expect(agent_run.review_proxy_diagnostics["outcome"]).to eq("provider_evidence_unavailable")
     end
 
+    [ { body: "Summary without identity" }, [ "malformed review" ] ].each do |provider_response|
+      # @spec REVIEW-PR-010
+      it "records unavailable evidence for a provider #{provider_response.class} without review identity" do
+        stub_request(:post, target_url)
+          .to_return(status: 200, body: provider_response.to_json, headers: { "Content-Type" => "application/json" })
+
+        post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+          params: { body: "A useful summary", event: "COMMENT" }.to_json, headers: valid_headers
+
+        expect(agent_run.reload.review_posted_at).to be_nil
+        expect(agent_run.review_proxy_diagnostics.dig("publication", "publication_status"))
+          .to eq("provider_evidence_unavailable")
+      end
+    end
+
     it "does not track review_posted_at when PR number does not match" do
       mismatched_url = "https://api.github.com/repos/testowner/testrepo/pulls/99/reviews"
       stub_request(:post, mismatched_url)
