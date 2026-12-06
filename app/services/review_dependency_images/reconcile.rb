@@ -8,6 +8,21 @@ module ReviewDependencyImages
       raise Pundit::NotAuthorizedError unless ProjectPolicy.new(user, build.project).update?
       raise ArgumentError, "Build backend changed" unless backend.is_a?(Containers::Backends::LocalDocker) && backend.identifier == build.container_host
 
+      reservation = build.current_execution_reservation
+      return reconcile_owned(build: build, user: user, backend: backend, local_image_id: local_image_id) unless reservation
+
+      reservation.with_lock do
+        result = reconcile_owned(build: build, user: user, backend: backend, local_image_id: local_image_id)
+        if result.receipt["cleanup_verified"] == true && !reservation.terminal?
+          now = Time.current
+          state = reservation.started_at.present? || reservation.state == "cleanup_pending" ? "released" : "cancelled"
+          reservation.update!(state: state, completed_at: now, cleanup_verified_at: now)
+        end
+        result
+      end
+    end
+
+    def self.reconcile_owned(build:, user:, backend:, local_image_id:)
       build.with_lock do
         raise ArgumentError, "Pending dependency requests are managed by the scheduler" if build.status == "pending_admission"
 
@@ -42,6 +57,7 @@ module ReviewDependencyImages
         build
       end
     end
+    private_class_method :reconcile_owned
 
     def self.recover_artifact!(build, user, backend, image_id)
       raise ArgumentError, "Prepared dependency pilot is development-only" if Rails.env.production?

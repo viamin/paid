@@ -29,6 +29,14 @@ class ReviewDependencyBuild < ApplicationRecord
       source_revision, dependency_key, base_image, container_host ]))
   end
 
+  def current_execution_reservation
+    if association(:execution_reservations).loaded?
+      execution_reservations.max_by(&:generation)
+    else
+      execution_reservations.order(generation: :desc).first
+    end
+  end
+
   # Capacity observes builds across tenants on the selected physical backend.
   def self.reserved_memory_for(host, observed_builds: {})
     builds = TenantContext.with_system_access { active.where(container_host: host).pluck(:id, :status, :container_id, :receipt) }

@@ -16,6 +16,10 @@ class ExecutionReservation < ApplicationRecord
     "cleanup_pending" => %w[released expired cancelled]
   }.freeze
   RESOURCE_FIELDS = %i[cpu_quota memory_bytes disk_bytes concurrency_units pids_limit execution_timeout_seconds].freeze
+  PUBLIC_STATUS_FIELDS = (%w[public_id kind state account_id project_id user_id source_identity
+    capacity_class profile_name profile_version generation priority container_host requested_at
+    request_expires_at admitted_at started_at execution_deadline_at completed_at cleanup_verified_at
+    defer_reason] + RESOURCE_FIELDS.map(&:to_s)).freeze
 
   belongs_to :account
   belongs_to :project
@@ -55,6 +59,10 @@ class ExecutionReservation < ApplicationRecord
 
   def requested_resources
     { cpu_quota: cpu_quota, memory_bytes: memory_bytes, disk_bytes: disk_bytes }
+  end
+
+  def public_status
+    attributes.slice(*PUBLIC_STATUS_FIELDS).symbolize_keys
   end
 
   def terminal?
