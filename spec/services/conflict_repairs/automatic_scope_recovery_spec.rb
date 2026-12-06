@@ -14,7 +14,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     GoodJob::Process.create!(state: {
       "hostname" => "scope-consumer", "pid" => Process.pid + 10_000,
       "schedulers" => [ { "queues" => "default", "max_threads" => 2 } ],
-      "paid_scope_recovery_consumer" => { "protocol" => 1, "timeout_artifacts" => true, "replacement_ranges" => true }
+      "paid_scope_recovery_consumer" => ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.deep_dup
     })
   end
   let(:run) do
@@ -68,8 +68,9 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
     [ [ "capability is missing", nil ],
       [ "the protocol is older", { "protocol" => 0, "timeout_artifacts" => true, "replacement_ranges" => true } ],
-      [ "timeout artifacts are unsupported", { "protocol" => 1, "timeout_artifacts" => false, "replacement_ranges" => true } ],
-      [ "replacement ranges are unsupported", { "protocol" => 1, "timeout_artifacts" => true, "replacement_ranges" => false } ]
+      [ "timeout artifacts are unsupported", ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.merge("timeout_artifacts" => false) ],
+      [ "replacement ranges are unsupported", ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.merge("replacement_ranges" => false) ],
+      [ "bounded attempts are unsupported", ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.merge("bounded_attempts" => false) ]
     ].each do |reason, capability|
       it "does not reserve an allowance when #{reason}" do
         consumer.update!(state: consumer.state.merge("paid_scope_recovery_consumer" => capability))

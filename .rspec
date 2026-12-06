@@ -5,4 +5,4 @@
 --pattern {spec/services/conflict_repairs/automatic_scope_recovery_spec.rb,spec/services/conflict_repairs/reassess_scope_spec.rb,spec/services/conflict_repairs/reassess_scope_concurrency_spec.rb,spec/services/conflict_repairs/assess_scope_spec.rb,spec/services/conflict_repairs/scope_evidence_spec.rb,spec/services/pull_requests/conflict_repair_scope_gate_spec.rb,spec/jobs/reassess_conflict_repair_scope_job_spec.rb,spec/mcp/tools/reassess_conflict_repair_scope_spec.rb,spec/requests/projects/conflict_repair_scope_reassessment_spec.rb,spec/models/good_job/process_scope_consumer_spec.rb}
 --seed 6121
 --format json
---out tmp/test_prof/rspec-scope-retries-compat-red.json
+--out tmp/test_prof/rspec-scope-retries-compat-green.json

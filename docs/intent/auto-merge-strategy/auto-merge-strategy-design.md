@@ -179,8 +179,9 @@ admission time; never restart the window or discard consumed attempt history.
 Expanded retry admission requires protocol-2 consumer advertisements proving
 loaded bounded-attempt accounting, in addition to timeout and replacement support.
 Execution rechecks
-current authority before external work and immutable publication, fences the
-admitted provider range, and has a 45-second ceiling with no assessment retry. A
+current authority before external work and immutable publication, and fences the
+admitted provider range. Each execution retains its 45-second ceiling; retries
+are separately reserved deliveries. A
 delivery that ended with `ActiveJob::UnknownJobClassError` before the request
 started may receive one replacement delivery through the existing transactional
 enqueue path. Recovery retains the failed job record, charged allowance and

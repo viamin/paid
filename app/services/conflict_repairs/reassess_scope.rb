@@ -5,7 +5,7 @@ module ConflictRepairs
   # It performs no coding and never rewrites the producer's history.
   # @spec AUTO-MERGE-011
   class ReassessScope
-    SCOPE_RECOVERY_PROTOCOL = 1
+    SCOPE_RECOVERY_PROTOCOL = 2
     RequestingActorUnauthorized = Class.new(StandardError)
 
     Result = Data.define(:status, :evidence, :reason) do
