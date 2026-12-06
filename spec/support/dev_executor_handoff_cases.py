@@ -105,6 +105,85 @@ class ExecutorCases(unittest.TestCase):
             with self.assertRaises((HandoffError, subprocess.CalledProcessError)):
                 self.executor.primary_rows(self.target)
 
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_orphan_primary_capture_includes_server_and_all_service_descendants(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        old = {role: {'workspace': self.state['source'], 'revision': self.state['target']}
+               for role in ('poll', 'agent')}
+        snapshot = {pid: {'parent': parent, 'start_ticks': pid * 10}
+                    for pid, parent in ((130, 1), (140, 130), (150, 130), (141, 140), (151, 150))}
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True), \
+                patch.object(self.manager, 'controller') as controller, \
+                patch('dev_executor_handoff.source_check'), patch('dev_executor_handoff.cohort_check'), \
+                patch('dev_executor_handoff.process_snapshot', return_value=snapshot):
+            controller.return_value.snapshot.return_value = old
+            _old, captured = self.executor.operating_snapshot()
+        self.assertEqual(set(captured), {'130', '140', '150', '141', '151'})
+        self.assertEqual(captured['130']['supervisor']['socket_label'], 'overmind-editing-fixture')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_unknown_primary_pane_is_not_ignored(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        def extra_pane(argv, **kwargs):
+            result = command(argv, **kwargs)
+            return result + '\nediting\tforeign\t%3\t160\t1\t' if 'list-panes' in argv else result
+        with patch.object(self.manager, 'command', side_effect=extra_pane), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'pane ownership'):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_another_tmux_socket_owner_cannot_supply_primary_rows(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        def other_owner(argv, **kwargs):
+            return '999' if 'display-message' in argv else command(argv, **kwargs)
+        with patch.object(self.manager, 'command', side_effect=other_owner), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'socket owner'):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_changed_pane_parent_cannot_be_bound_to_the_primary(self):
+        proc, command, _process = self.orphan_primary_fixture()
+        path = proc / '150/stat'
+        path.write_text(path.read_text().replace(' S 130 ', ' S 999 '))
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'pane process'):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_changed_server_boot_during_discovery_is_rejected(self):
+        proc, command, _process = self.orphan_primary_fixture()
+        def changed_boot(argv, **kwargs):
+            result = command(argv, **kwargs)
+            if 'list-panes' in argv:
+                path = proc / '130/stat'
+                path.write_text(path.read_text().replace('1300', '1301'))
+            return result
+        with patch.object(self.manager, 'command', side_effect=changed_boot), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'supervisor changed'):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_reused_pane_pid_before_capture_is_rejected(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        old = {role: {'workspace': self.state['source'], 'revision': self.state['target']}
+               for role in ('poll', 'agent')}
+        snapshot = {pid: {'parent': parent, 'start_ticks': pid * 10}
+                    for pid, parent in ((130, 1), (140, 130), (150, 130))}
+        snapshot[150]['start_ticks'] += 1
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True), \
+                patch.object(self.manager, 'controller') as controller, \
+                patch('dev_executor_handoff.source_check'), patch('dev_executor_handoff.cohort_check'), \
+                patch('dev_executor_handoff.process_snapshot', return_value=snapshot):
+            controller.return_value.snapshot.return_value = old
+            with self.assertRaisesRegex(HandoffError, 'pane changed'):
+                self.executor.operating_snapshot()
+
     def test_prepare_binds_the_exact_target_without_changing_editing_source(self):
         original = self.editing / 'preview.rb'
         original.write_text('preview bytes')
