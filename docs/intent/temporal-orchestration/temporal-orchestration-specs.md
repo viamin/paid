@@ -490,3 +490,20 @@
   *Tests:* `spec/lib/paid/worker_admission_pool_directory_spec.rb`,
   `spec/lib/paid/worker_admission/slot_pool_spec.rb`.
   *Code:* `Paid::WorkerAdmission.slot_pool_directory`, `bin/temporal_worker`.
+
+- [x] **TEMPORAL-ORCHESTRATION-032** — When failure bookkeeping did not settle
+  a running run, the stale-run detector MAY record failure before the normal
+  execution-age cutoff only after a fresh FAILED observation for its exact
+  stored workflow identity (including a recorded execution run ID), completed
+  latest owned cleanup phases and no remaining container, runner or service
+  container identities. Retained worktree records SHALL be marked cleaned;
+  their paths and service configuration history SHALL be preserved without
+  repeating cleanup. It SHALL inspect at most five candidates per
+  sweep using nonretrying status reads bounded to five seconds each, then
+  recheck running state, identity and cleanup under lock. It SHALL preserve
+  finished runs, withheld verification, human issue decisions, original scope
+  evidence and retry counters; unknown or live workflows SHALL retain existing
+  recovery. It SHALL send no workflow command or renew execution authority.
+  *Tests:* `spec/jobs/stale_run_detector_job_terminal_workflow_spec.rb`,
+  `spec/jobs/stale_run_detector_job_spec.rb`.
+  *Code:* `StaleRunDetectorJob`.

@@ -1,7 +1,9 @@
 """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-015 DEVELOPMENT-ENVIRONMENT-UPDATE-016 DEVELOPMENT-ENVIRONMENT-UPDATE-017"""
 import json
 import datetime
+import hashlib
 import os
+import re
 from pathlib import Path
 import subprocess
 import socket
@@ -46,6 +48,160 @@ class ExecutorCases(unittest.TestCase):
                  'primary_processes': {'web': {'pid': 103}}}
         write_json(self.executor.path, state)
         return state
+
+    def orphan_primary_fixture(self):
+        proc = self.root / 'proc'
+        proc.mkdir()
+        executable = self.root / 'tmux'
+        executable.write_text('fixture executable')
+        label = 'overmind-editing-fixture'
+        def process(pid, parent, args, comm='sh', ticks=None):
+            directory = proc / str(pid)
+            directory.mkdir(exist_ok=True)
+            fields = ['0'] * 20
+            fields[0], fields[1], fields[19] = 'S', str(parent), str(ticks or pid * 10)
+            (directory / 'stat').write_text(str(pid) + ' (' + comm + ') ' + ' '.join(fields))
+            (directory / 'cmdline').write_bytes(b'\0'.join(value.encode() for value in args) + b'\0')
+            (directory / 'comm').write_text(comm)
+            (directory / 'cwd').symlink_to(self.editing)
+            (directory / 'exe').symlink_to(executable if comm == 'tmux: server' else '/bin/sh')
+        process(130, 1, ['tmux', '-L', label], 'tmux: server')
+        process(140, 130, ['sh', '/tmp/overmind-fixture/web'])
+        process(150, 130, ['sh', '/tmp/overmind-fixture/jobs'])
+        (self.editing / 'Procfile.dev').write_text('web: bin/dev-web\njobs: bin/jobs\n')
+        self.executor.proc_root = proc
+        self.orphan_panes = [('web', '%1', 140, '0', str(self.editing)),
+                             ('jobs', '%2', 150, '0', str(self.editing))]
+        def command(argv, **_kwargs):
+            if argv[0] == 'overmind':
+                raise subprocess.CalledProcessError(1, argv, stderr='socket absent')
+            if argv == ['tmux', '-L', label, 'display-message', '-p', '#{pid}']:
+                return '130'
+            if argv[:4] == ['tmux', '-L', label, 'list-panes']:
+                lines = []
+                for role, pane, pid, dead, cwd in self.orphan_panes:
+                    values = {'session_name': 'editing', 'window_name': role, 'pane_id': pane,
+                              'pane_pid': str(pid), 'pane_dead': dead, 'pane_current_path': cwd}
+                    lines.append(re.sub(r'#\{([^}]+)\}', lambda match: values[match[1]], argv[-1]))
+                return '\n'.join(lines).strip()
+            raise AssertionError(argv)
+        return proc, command, process
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_verified_orphan_primary_rows_bind_both_service_panes(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            rows = self.executor.primary_rows(self.editing)
+        self.assertEqual({name: row['pid'] for name, row in rows.items()}, {'web': 140, 'jobs': 150})
+        self.assertTrue(all(row['status'] == 'running' for row in rows.values()))
+        self.assertTrue(all(row['supervisor']['pid'] == 130 for row in rows.values()))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_unknown_or_live_primary_supervision_cannot_use_orphan_discovery(self):
+        _proc, command, process = self.orphan_primary_fixture()
+        process(160, 1, ['overmind'], 'overmind')
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaises((HandoffError, subprocess.CalledProcessError)):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-017
+    def test_target_health_never_accepts_an_orphan_primary_fallback(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaises((HandoffError, subprocess.CalledProcessError)):
+                self.executor.primary_rows(self.target)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_orphan_primary_capture_includes_server_and_all_service_descendants(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        old = {role: {'workspace': self.state['source'], 'revision': self.state['target']}
+               for role in ('poll', 'agent')}
+        snapshot = {pid: {'parent': parent, 'start_ticks': pid * 10}
+                    for pid, parent in ((130, 1), (140, 130), (150, 130), (141, 140), (151, 150))}
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True), \
+                patch.object(self.manager, 'controller') as controller, \
+                patch('dev_executor_handoff.source_check'), patch('dev_executor_handoff.cohort_check'), \
+                patch('dev_executor_handoff.process_snapshot', return_value=snapshot):
+            controller.return_value.snapshot.return_value = old
+            _old, captured = self.executor.operating_snapshot()
+        self.assertEqual(set(captured), {'130', '140', '150', '141', '151'})
+        self.assertEqual(captured['130']['supervisor']['socket_label'], 'overmind-editing-fixture')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_unknown_primary_pane_is_not_ignored(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        self.orphan_panes.append(('foreign', '%3', 160, '1', ''))
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'pane ownership'):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_dead_retired_worker_panes_preserve_empty_paths_after_command_trimming(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        with (self.editing / 'Procfile.dev').open('a') as stream:
+            stream.write('worker_poll: bin/dev-temporal-worker --mode=poll\n')
+        self.orphan_panes.append(('worker_poll', '%3', 160, '1', ''))
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            rows = self.executor.primary_rows(self.editing)
+        self.assertEqual(rows['worker_poll']['status'], 'dead')
+        self.assertIsNone(rows['worker_poll']['start_ticks'])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_another_tmux_socket_owner_cannot_supply_primary_rows(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        def other_owner(argv, **kwargs):
+            return '999' if 'display-message' in argv else command(argv, **kwargs)
+        with patch.object(self.manager, 'command', side_effect=other_owner), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'socket owner'):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_changed_pane_parent_cannot_be_bound_to_the_primary(self):
+        proc, command, _process = self.orphan_primary_fixture()
+        path = proc / '150/stat'
+        path.write_text(path.read_text().replace(' S 130 ', ' S 999 '))
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'pane process'):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_changed_server_boot_during_discovery_is_rejected(self):
+        proc, command, _process = self.orphan_primary_fixture()
+        def changed_boot(argv, **kwargs):
+            result = command(argv, **kwargs)
+            if 'list-panes' in argv:
+                path = proc / '130/stat'
+                path.write_text(path.read_text().replace('1300', '1301'))
+            return result
+        with patch.object(self.manager, 'command', side_effect=changed_boot), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'supervisor changed'):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_reused_pane_pid_before_capture_is_rejected(self):
+        _proc, command, _process = self.orphan_primary_fixture()
+        old = {role: {'workspace': self.state['source'], 'revision': self.state['target']}
+               for role in ('poll', 'agent')}
+        snapshot = {pid: {'parent': parent, 'start_ticks': pid * 10}
+                    for pid, parent in ((130, 1), (140, 130), (150, 130))}
+        snapshot[150]['start_ticks'] += 1
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True), \
+                patch.object(self.manager, 'controller') as controller, \
+                patch('dev_executor_handoff.source_check'), patch('dev_executor_handoff.cohort_check'), \
+                patch('dev_executor_handoff.process_snapshot', return_value=snapshot):
+            controller.return_value.snapshot.return_value = old
+            with self.assertRaisesRegex(HandoffError, 'pane changed'):
+                self.executor.operating_snapshot()
 
     def test_prepare_binds_the_exact_target_without_changing_editing_source(self):
         original = self.editing / 'preview.rb'
@@ -341,13 +497,13 @@ class ExecutorCases(unittest.TestCase):
         with self.assertRaisesRegex(HandoffError, 'separate'):
             self.executor.validate_target(self.editing, self.revision, self.readiness)
 
-    def test_workflow_or_patch_guard_changes_require_separate_replay_qualification(self):
+    def test_workflow_comparison_binds_original_target_and_rejects_unsupported_changes(self):
         state = self.prepared()
         state['old']['agent']['revision'] = 'a' * 40
         with patch.object(self.executor, 'git', return_value='') as git:
             self.executor.verify_workflow_compatibility(state)
             self.assertEqual(git.call_args.args[3:5], ('a' * 40, self.revision))
-        with patch.object(self.executor, 'git', return_value='app/temporal/workflows/agent_execution_workflow.rb'):
+        with patch.object(self.executor, 'git', return_value='app/temporal/workflows/github_poll_workflow.rb'):
             with self.assertRaisesRegex(HandoffError, 'replay source changed'):
                 self.executor.verify_workflow_compatibility(state)
 
@@ -406,6 +562,81 @@ class ExecutorCases(unittest.TestCase):
                 return json.dumps({'total_count': 1, 'workflow_runs': [run]})
             return json.dumps(actual[endpoint.rsplit('/', 1)[-1]])
         return workflows, actual, command
+
+    def test_changed_agent_workflow_requires_live_replay_instead_of_blanket_refusal(self):
+        state = self.prepared()
+        state['old']['agent']['revision'] = 'a' * 40
+        with patch.object(self.executor, 'git', return_value='app/temporal/workflows/agent_execution_workflow.rb\nconfig/temporal_patch_guards.yml'):
+            self.assertTrue(self.executor.verify_workflow_compatibility(state))
+
+    def test_unchanged_workflows_do_not_request_replay(self):
+        state = self.prepared()
+        state['old']['agent']['revision'] = 'a' * 40
+        with patch.object(self.executor, 'git', return_value=''):
+            self.assertFalse(self.executor.verify_workflow_compatibility(state))
+
+    def test_other_workflow_changes_still_require_separate_qualification(self):
+        state = self.prepared()
+        state['old']['agent']['revision'] = 'a' * 40
+        with patch.object(self.executor, 'git', return_value='app/temporal/workflows/github_poll_workflow.rb'):
+            with self.assertRaises(HandoffError):
+                self.executor.verify_workflow_compatibility(state)
+
+    def preflight_fixture(self):
+        state = self.prepared()
+        state['old']['agent']['service_identity'] = 'same-services'
+        state['old']['agent']['revision'] = 'a' * 40
+        patcher = patch.object(self.executor, 'git', side_effect=lambda target, *args:
+                               '13' if args[0] == 'cat-file' else 'workflows: {}')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        value = {'service_identity': 'same-services', 'unknown_jobs': [], 'active_runs': 0, 'executing_jobs': 0,
+                 'deployment_revision': 'development:' + self.revision + ':' + hashlib.sha256(b'').hexdigest()}
+        return state, value
+
+    def test_changed_workflow_preflight_refuses_missing_live_replay_evidence(self):
+        state, value = self.preflight_fixture()
+        with patch.object(self.executor, 'verify_workflow_compatibility', return_value=True), \
+                patch.object(self.executor, 'environment', return_value={}), \
+                patch.object(self.manager, 'command', side_effect=['complete', 'executor_preflight:' + json.dumps(value)]):
+            with self.assertRaisesRegex(HandoffError, 'replay qualification is unavailable'):
+                self.executor.preflight(state, True)
+        self.assertFalse((self.manager.directory / 'executor-preflight.json').exists())
+
+    def test_changed_workflow_preflight_requires_the_target_live_replay_check(self):
+        state, value = self.preflight_fixture()
+        value['workflow_replay'] = []
+        with patch.object(self.executor, 'verify_workflow_compatibility', return_value=True), \
+                patch.object(self.executor, 'environment', return_value={}), \
+                patch.object(self.manager, 'command', side_effect=['complete', 'executor_preflight:' + json.dumps(value)]) as command:
+            self.assertEqual(self.executor.preflight(state, True), value)
+            self.assertEqual(command.call_args.kwargs['environment']['PAID_EXECUTOR_REPLAY_REQUIRED'], 'true')
+            self.assertEqual(command.call_args.kwargs['environment']['PAID_EXECUTOR_PREVIOUS_PATCH_GUARDS'], 'workflows: {}')
+            self.executor.git.assert_any_call(state['target'], 'show', 'a' * 40 + ':config/temporal_patch_guards.yml')
+
+    def test_oversized_previous_registry_is_rejected_before_reading_its_blob(self):
+        state, _ = self.preflight_fixture()
+        with patch.object(self.executor, 'git', return_value='65537') as git:
+            with self.assertRaisesRegex(HandoffError, 'registry exceeds'):
+                self.executor.previous_workflow_registry(state)
+            git.assert_called_once_with(state['target'], 'cat-file', '-s', 'a' * 40 + ':config/temporal_patch_guards.yml')
+
+    def test_successful_replay_does_not_allow_stopping_active_work(self):
+        state, value = self.preflight_fixture()
+        value.update(workflow_replay=[], active_runs=1)
+        with patch.object(self.executor, 'verify_workflow_compatibility', return_value=True), \
+                patch.object(self.executor, 'environment', return_value={}), \
+                patch.object(self.manager, 'command', side_effect=['complete', 'executor_preflight:' + json.dumps(value)]):
+            with self.assertRaisesRegex(HandoffError, 'admitted work is still active'):
+                self.executor.preflight(state, True)
+
+    def test_unchanged_workflow_preflight_clears_inherited_replay_override(self):
+        state, value = self.preflight_fixture()
+        with patch.object(self.executor, 'verify_workflow_compatibility', return_value=False), \
+                patch.object(self.executor, 'environment', return_value={'PAID_EXECUTOR_REPLAY_REQUIRED': 'true'}), \
+                patch.object(self.manager, 'command', side_effect=['complete', 'executor_preflight:' + json.dumps(value)]) as command:
+            self.assertEqual(self.executor.preflight(state, True), value)
+            self.assertEqual(command.call_args.kwargs['environment']['PAID_EXECUTOR_REPLAY_REQUIRED'], 'false')
 
     def test_verification_requires_private_evidence_independent_of_umask(self):
         workflows, _, command = self.verification_fixture()

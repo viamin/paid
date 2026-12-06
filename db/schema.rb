@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_092307) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -426,6 +426,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
     t.index ["execution_origin"], name: "index_agent_runs_on_execution_origin"
     t.index ["focus"], name: "index_agent_runs_on_focus"
     t.index ["guardrail_violation_type"], name: "index_agent_runs_on_guardrail_violation_type", where: "(guardrail_violation_type IS NOT NULL)"
+    t.index ["id", "project_id"], name: "idx_agent_runs_execution_owner_identity", unique: true
     t.index ["initiating_user_id"], name: "index_agent_runs_on_initiating_user_id"
     t.index ["issue_id"], name: "index_agent_runs_on_issue_id"
     t.index ["originating_audit_run_id"], name: "index_agent_runs_on_originating_audit_run_id"
@@ -1717,6 +1718,61 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
     t.index ["runner_id"], name: "index_execution_controls_on_runner_id"
     t.index ["scope"], name: "idx_execution_controls_global_scope_singleton", unique: true, where: "((scope)::text = 'global'::text)"
     t.index ["scope"], name: "index_execution_controls_on_scope"
+  end
+
+  create_table "execution_reservations", comment: "Scheduler-owned capacity promises and fenced admission; physical resource ownership remains separate.", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.datetime "admitted_at", precision: nil
+    t.bigint "agent_run_id"
+    t.string "capacity_class", default: "background", null: false
+    t.datetime "cleanup_verified_at", precision: nil
+    t.datetime "completed_at", precision: nil
+    t.integer "concurrency_units", default: 1, null: false
+    t.string "container_host", null: false
+    t.bigint "cpu_quota", null: false
+    t.datetime "created_at", null: false
+    t.string "defer_reason"
+    t.bigint "disk_bytes", null: false
+    t.string "dispatch_job_id"
+    t.datetime "execution_deadline_at", precision: nil
+    t.integer "execution_timeout_seconds", null: false
+    t.integer "generation", null: false
+    t.string "idempotency_key", null: false
+    t.string "kind", null: false
+    t.datetime "last_dispatched_at", precision: nil
+    t.bigint "memory_bytes", null: false
+    t.uuid "permit_nonce", default: -> { "gen_random_uuid()" }, null: false
+    t.integer "pids_limit", null: false
+    t.integer "priority", null: false, comment: "Comparable tier assigned by the existing scheduler policy, never by an arbitrary workload payload."
+    t.string "profile_name", null: false
+    t.integer "profile_version", null: false
+    t.bigint "project_id", null: false
+    t.uuid "public_id", default: -> { "gen_random_uuid()" }, null: false
+    t.datetime "request_expires_at", precision: nil, null: false
+    t.datetime "requested_at", precision: nil, null: false
+    t.bigint "review_dependency_build_id"
+    t.string "source_identity", null: false
+    t.datetime "started_at", precision: nil
+    t.string "state", default: "requested", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "user_id"
+    t.index ["account_id", "idempotency_key"], name: "idx_execution_reservations_idempotency", unique: true
+    t.index ["agent_run_id", "generation"], name: "idx_execution_reservations_agent_generation", unique: true, where: "(agent_run_id IS NOT NULL)"
+    t.index ["container_host", "capacity_class"], name: "idx_execution_reservations_waiting_claim", unique: true, where: "((state)::text = 'waiting'::text)"
+    t.index ["container_host", "priority", "requested_at"], name: "idx_execution_reservations_pending_order", where: "((state)::text = ANY (ARRAY[('requested'::character varying)::text, ('waiting'::character varying)::text]))"
+    t.index ["project_id"], name: "index_execution_reservations_on_project_id"
+    t.index ["public_id"], name: "index_execution_reservations_on_public_id", unique: true
+    t.index ["review_dependency_build_id", "generation"], name: "idx_execution_reservations_image_generation", unique: true, where: "(review_dependency_build_id IS NOT NULL)"
+    t.index ["state", "request_expires_at"], name: "idx_execution_reservations_expiry"
+    t.index ["user_id"], name: "index_execution_reservations_on_user_id"
+    t.check_constraint "(state::text <> ALL (ARRAY['released'::character varying::text, 'expired'::character varying::text, 'cancelled'::character varying::text])) OR completed_at IS NOT NULL", name: "execution_reservations_terminal_time"
+    t.check_constraint "capacity_class::text = ANY (ARRAY['control_plane'::character varying::text, 'interactive'::character varying::text, 'background'::character varying::text])", name: "execution_reservations_capacity_class"
+    t.check_constraint "cpu_quota > 0 AND memory_bytes > 0 AND disk_bytes > 0 AND concurrency_units > 0 AND pids_limit > 0 AND execution_timeout_seconds > 0 AND profile_version > 0 AND generation > 0", name: "execution_reservations_positive_profile"
+    t.check_constraint "kind::text <> 'review_dependency_image'::text OR request_expires_at <= (requested_at + 'PT1H'::interval)", name: "execution_reservations_image_queue_bound"
+    t.check_constraint "kind::text = 'agent_run'::text AND agent_run_id IS NOT NULL AND review_dependency_build_id IS NULL OR kind::text = 'review_dependency_image'::text AND review_dependency_build_id IS NOT NULL AND agent_run_id IS NULL", name: "execution_reservations_typed_owner"
+    t.check_constraint "request_expires_at > requested_at", name: "execution_reservations_finite_request"
+    t.check_constraint "state::text <> 'running'::text OR started_at IS NOT NULL AND execution_deadline_at IS NOT NULL AND execution_deadline_at > started_at", name: "execution_reservations_running_deadline"
+    t.check_constraint "state::text = ANY (ARRAY['requested'::character varying::text, 'waiting'::character varying::text, 'admitted'::character varying::text, 'running'::character varying::text, 'cleanup_pending'::character varying::text, 'released'::character varying::text, 'expired'::character varying::text, 'cancelled'::character varying::text])", name: "execution_reservations_state"
   end
 
   create_table "execution_resource_cleanups", comment: "Durable retry queue for cleanup of runner-managed external execution resources.", force: :cascade do |t|
@@ -3948,6 +4004,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
     t.index ["git_push_fallback_token_id"], name: "index_projects_on_git_push_fallback_token_id"
     t.index ["github_installation_id"], name: "index_projects_on_github_installation_id"
     t.index ["github_token_id"], name: "index_projects_on_github_token_id"
+    t.index ["id", "account_id"], name: "idx_projects_execution_owner_identity", unique: true
     t.index ["lid_mode"], name: "index_projects_on_lid_mode"
     t.index ["owner", "repo"], name: "index_projects_on_owner_and_repo"
     t.index ["quality_paused_at"], name: "index_projects_on_quality_paused_at", where: "(quality_paused_at IS NOT NULL)"
@@ -4211,6 +4268,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
     t.bigint "user_id"
     t.index ["account_id"], name: "index_review_dependency_builds_on_account_id"
     t.index ["agent_image_id"], name: "index_review_dependency_builds_on_agent_image_id"
+    t.index ["id", "project_id", "account_id"], name: "idx_review_dependency_builds_execution_owner_identity", unique: true
     t.index ["project_id", "dependency_key"], name: "idx_review_dependency_build_identity", unique: true
     t.index ["user_id"], name: "index_review_dependency_builds_on_user_id"
   end
@@ -5417,6 +5475,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
   add_foreign_key "execution_controls", "docker_hosts"
   add_foreign_key "execution_controls", "projects"
   add_foreign_key "execution_controls", "runners"
+  add_foreign_key "execution_reservations", "accounts"
+  add_foreign_key "execution_reservations", "agent_runs", column: ["agent_run_id", "project_id"], primary_key: ["id", "project_id"], name: "fk_execution_reservations_agent_scope", on_delete: :restrict
+  add_foreign_key "execution_reservations", "projects", column: ["project_id", "account_id"], primary_key: ["id", "account_id"], name: "fk_execution_reservations_project_scope", on_delete: :restrict
+  add_foreign_key "execution_reservations", "review_dependency_builds", column: ["review_dependency_build_id", "project_id", "account_id"], primary_key: ["id", "project_id", "account_id"], name: "fk_execution_reservations_image_scope", on_delete: :restrict
+  add_foreign_key "execution_reservations", "users", on_delete: :nullify
   add_foreign_key "execution_resource_cleanups", "accounts", on_delete: :nullify
   add_foreign_key "execution_resource_cleanups", "agent_runs", on_delete: :nullify
   add_foreign_key "execution_resource_cleanups", "projects", on_delete: :nullify
@@ -5904,9 +5967,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
        RETURNS trigger
        LANGUAGE plpgsql
       AS $function$
-        -- version: 5
+        -- version: 6
         DECLARE
           changes jsonb;
+          new_row record;
+          old_row record;
+          new_json jsonb;
+          old_json jsonb;
           version jsonb;
           full_snapshot boolean;
           log_data jsonb;
@@ -5990,8 +6057,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
 
           ELSE
 
-            IF TG_OP = 'UPDATE' AND (to_jsonb(NEW.*) = to_jsonb(OLD.*)) THEN
-              RETURN NEW; -- pass
+            -- The journal is managed separately; do not serialize it as a business value.
+            IF detached_loggable_type IS NULL THEN
+              new_row := jsonb_populate_record(NEW, '{"log_data":null}'::jsonb);
+            ELSE
+              new_row := NEW;
+            END IF;
+            new_json := to_jsonb(new_row);
+            IF TG_OP = 'UPDATE' THEN
+              IF detached_loggable_type IS NULL THEN
+                old_row := jsonb_populate_record(OLD, '{"log_data":null}'::jsonb);
+              ELSE
+                old_row := OLD;
+              END IF;
+              old_json := to_jsonb(old_row);
+              IF new_json = old_json THEN
+                IF detached_loggable_type IS NOT NULL THEN
+                  RETURN NEW;
+                END IF;
+                IF NEW.log_data IS NOT DISTINCT FROM OLD.log_data THEN
+                  RETURN NEW;
+                END IF;
+              END IF;
             END IF;
 
             history_limit := NULLIF(TG_ARGV[0], 'null');
@@ -6009,12 +6096,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
             IF ts_column IS NULL THEN
               ts := statement_timestamp();
             ELSEIF TG_OP = 'UPDATE' THEN
-              ts := (to_jsonb(NEW.*) ->> ts_column)::timestamp with time zone;
-              IF ts IS NULL OR ts = (to_jsonb(OLD.*) ->> ts_column)::timestamp with time zone THEN
+              ts := (new_json ->> ts_column)::timestamp with time zone;
+              IF ts IS NULL OR ts = (old_json ->> ts_column)::timestamp with time zone THEN
                 ts := statement_timestamp();
               END IF;
             ELSEIF TG_OP = 'INSERT' THEN
-              ts := (to_jsonb(NEW.*) ->> ts_column)::timestamp with time zone;
+              ts := (new_json ->> ts_column)::timestamp with time zone;
 
               IF detached_loggable_type IS NULL
               THEN
@@ -6049,10 +6136,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
 
             IF full_snapshot THEN
               BEGIN
-                changes = hstore_to_jsonb_loose(hstore(NEW.*));
+                changes = hstore_to_jsonb_loose(hstore(new_row));
               EXCEPTION
                 WHEN NUMERIC_VALUE_OUT_OF_RANGE THEN
-                  changes = row_to_json(NEW.*)::jsonb;
+                  changes = row_to_json(new_row)::jsonb;
                   FOR k IN (SELECT key FROM jsonb_each(changes))
                   LOOP
                     IF jsonb_typeof(changes->k) = 'object' THEN
@@ -6063,15 +6150,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
             ELSE
               BEGIN
                 changes = hstore_to_jsonb_loose(
-                      hstore(NEW.*) - hstore(OLD.*)
+                      hstore(new_row) - hstore(old_row)
                   );
               EXCEPTION
                 WHEN NUMERIC_VALUE_OUT_OF_RANGE THEN
                   changes = (SELECT
                     COALESCE(json_object_agg(key, value), '{}')::jsonb
                     FROM
-                    jsonb_each(row_to_json(NEW.*)::jsonb)
-                    WHERE NOT jsonb_build_object(key, value) <@ row_to_json(OLD.*)::jsonb);
+                    jsonb_each(row_to_json(new_row)::jsonb)
+                    WHERE NOT jsonb_build_object(key, value) <@ row_to_json(old_row)::jsonb);
                   FOR k IN (SELECT key FROM jsonb_each(changes))
                   LOOP
                     IF jsonb_typeof(changes->k) = 'object' THEN
@@ -7053,7 +7140,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
   SQL
 
   create_trigger :logidze_on_projects, sql_definition: <<-SQL
-      CREATE TRIGGER logidze_on_projects BEFORE INSERT OR UPDATE ON public.projects FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at', '{last_polled_at,last_agent_run_at,last_github_activity_at,last_issue_sync_at,total_cost_cents,total_tokens_used}')
+      CREATE TRIGGER logidze_on_projects BEFORE INSERT OR UPDATE ON public.projects FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at', '{last_polled_at,last_agent_run_at,last_github_activity_at,last_issue_sync_at,total_cost_cents,total_tokens_used,updated_at}')
   SQL
 
   create_trigger :logidze_on_prompts, sql_definition: <<-SQL
@@ -7117,7 +7204,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
   SQL
 
   create_trigger :logidze_on_user_settings, sql_definition: <<-SQL
-      CREATE TRIGGER logidze_on_user_settings BEFORE INSERT OR UPDATE ON public.user_settings FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
+      CREATE TRIGGER logidze_on_user_settings BEFORE INSERT OR UPDATE ON public.user_settings FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at', '{runner_round_robin_state,updated_at}')
   SQL
 
   create_trigger :logidze_on_users, sql_definition: <<-SQL
@@ -7469,6 +7556,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
   execute <<~SQL
     ALTER TABLE "public"."execution_controls" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."execution_controls" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
+    ALTER TABLE "public"."execution_reservations" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."execution_reservations" FORCE ROW LEVEL SECURITY;
   SQL
 
   execute <<~SQL
@@ -9176,6 +9268,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
   WHERE ((runners.id = execution_controls.runner_id) AND (users.account_id = paid_current_account_id()))))) OR ((account_id IS NULL) AND (docker_host_id IS NOT NULL) AND (EXISTS ( SELECT 1
    FROM docker_hosts
   WHERE ((docker_hosts.id = execution_controls.docker_host_id) AND (docker_hosts.account_id = paid_current_account_id())))))))));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."execution_reservations"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
+      WITH CHECK (((paid_tenant_bypass() OR (account_id = paid_current_account_id())) AND (EXISTS ( SELECT 1
+   FROM projects p
+  WHERE ((p.id = execution_reservations.project_id) AND (p.account_id = execution_reservations.account_id)))) AND ((user_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM users u
+  WHERE ((u.id = execution_reservations.user_id) AND (u.account_id = execution_reservations.account_id))))) AND ((((kind)::text = 'agent_run'::text) AND (EXISTS ( SELECT 1
+   FROM agent_runs a
+  WHERE ((a.id = execution_reservations.agent_run_id) AND (a.project_id = execution_reservations.project_id))))) OR (((kind)::text = 'review_dependency_image'::text) AND (EXISTS ( SELECT 1
+   FROM review_dependency_builds b
+  WHERE ((b.id = execution_reservations.review_dependency_build_id) AND (b.project_id = execution_reservations.project_id) AND (b.account_id = execution_reservations.account_id))))))));
   SQL
 
   execute <<~SQL

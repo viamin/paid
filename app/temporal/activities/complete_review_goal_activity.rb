@@ -16,9 +16,14 @@ module Activities
       return result(agent_run) if agent_run.finished?
 
       track_phase(agent_run_id: agent_run_id, phase_key: "complete_review_goal", phase_group: "post", agent_run: agent_run) do
-        reconciliation = agent_run.review_posted_at.blank? ? reconcile_posted_review(agent_run) : default_reconciliation_result
+        fail_incomplete_publication!(agent_run) if incomplete_publication?(agent_run)
 
-        if agent_run.review_posted_at.blank?
+        reconciliation = verified_publication?(agent_run) ? default_reconciliation_result : reconcile_posted_review(agent_run)
+
+        unless verified_publication?(agent_run)
+          if agent_run.review_posted_at.present? && reconciliation[:reconciliation_error].nil?
+            reconciliation[:reconciliation_error] = ReviewVerificationUnavailable.new("the stored timestamp has no verified publication receipt")
+          end
           fail_missing_review!(agent_run, **reconciliation)
 
           raise Temporalio::Error::ApplicationError.new(
@@ -57,6 +62,28 @@ module Activities
       { agent_run_id: agent_run.id, success: agent_run.successful? }
     end
 
+    def incomplete_publication?(agent_run)
+      agent_run.review_proxy_diagnostics.dig("publication", "publication_status").in?(
+        %w[incomplete provider_evidence_unavailable]
+      )
+    end
+
+    def verified_publication?(agent_run)
+      agent_run.review_posted_at.present? && Reviews::Publication::ReviewArtifact.verified_receipt?(
+        agent_run.review_proxy_diagnostics["publication"]
+      )
+    end
+
+    def fail_incomplete_publication!(agent_run)
+      status = agent_run.review_proxy_diagnostics.dig("publication", "publication_status")
+      agent_run.fail!(error: "Tracked review publication is #{status.tr('_', ' ')}; it was not treated as delivered.")
+      raise Temporalio::Error::ApplicationError.new(
+        agent_run.error_message,
+        type: "ReviewPublication#{status.camelize}",
+        non_retryable: true
+      )
+    end
+
     # Returns the reviews found on GitHub during the run's window that were
     # NOT recognized as Paid-tracked (no marker, no logged review id). A
     # non-empty result after this method runs means a review does exist on
@@ -68,6 +95,16 @@ module Activities
       review = matches.max_by { |review| review[:submitted_at] }
 
       if review
+        publication = Reviews::Publication::VerifyDelivery.call(
+          client: agent_run.project.client, repo: agent_run.project.full_name,
+          number: agent_run.source_pull_request_number, review:
+        )
+        agent_run.update!(review_proxy_diagnostics: {
+          "outcome" => publication.delivered? ? "succeeded" : publication.status.to_s,
+          "publication" => publication.diagnostics.deep_stringify_keys,
+          "recorded_at" => Time.current.iso8601
+        })
+        fail_incomplete_publication!(agent_run) unless publication.delivered?
         agent_run.update!(
           review_posted_at: review.fetch(:submitted_at),
           review_url: review_url(agent_run, review)
