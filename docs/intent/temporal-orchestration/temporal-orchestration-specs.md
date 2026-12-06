@@ -467,3 +467,13 @@
   finite retry policy SHALL remain unchanged.
   *Tests:* `spec/temporal/activities/clone_repo_activity_spec.rb`.
   *Code:* `Activities::CloneRepoActivity`.
+
+- [ ] **TEMPORAL-ORCHESTRATION-031** — Default slot-pool storage SHALL share
+  one identity across worker generations in the same workspace and container
+  boot, and use a different directory after a host or container restart.
+  Individual worker PIDs SHALL NOT partition that budget. Unknown boot identity
+  SHALL fail closed; explicit shared-directory overrides SHALL remain unchanged.
+  Existing pool replacement and capacity checks SHALL remain authoritative.
+  *Tests:* `spec/lib/paid/worker_admission_pool_directory_spec.rb`,
+  `spec/lib/paid/worker_admission/slot_pool_spec.rb`.
+  *Code:* `Paid::WorkerAdmission.slot_pool_directory`, `bin/temporal_worker`.
