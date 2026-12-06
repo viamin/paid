@@ -826,5 +826,28 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       expect(client).not_to receive(:pull_request)
       execute
     end
+
+    it "retries only a typed harness timeout category" do # @spec AUTO-MERGE-015
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
+        ConflictRepairs::AssessScope::Result.new(status: "unavailable",
+          explanation: "Scope assessment was unavailable (TimeoutError)", base_imported_paths: [], repair_authored_paths: [],
+          failure_category: "transient_harness_timeout"))
+
+      expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "queued", "failure_category" => "transient_harness_timeout")
+    end
+
+    it "does not retry an untyped timeout explanation" do # @spec AUTO-MERGE-015
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
+        ConflictRepairs::AssessScope::Result.new(status: "unavailable",
+          explanation: "Scope assessment was unavailable (TimeoutError)", base_imported_paths: [], repair_authored_paths: []))
+
+      expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "unavailable", "failure_category" => "deterministic_unavailable")
+    end
   end
 end
