@@ -238,6 +238,10 @@ execution: both boundaries use the shared request service and the existing
 `agent_run.source_closure_recovery_requested` against the original AgentRun.
 The event retains the actor, original run, pinned branch and result/source
 commit identities, request phase and boundary, and the accepted queue job ID.
+The shared service holds the original run row lock while rechecking its waiting
+state and accepting the enqueue/audit decision, so a competing state transition
+cannot create a fictitious accepted request. The audit write uses its own
+savepoint so an audit SQL failure cannot roll back the accepted queue delivery.
 An enqueue refusal records no accepted-request event. If the job was accepted
 but the audit write fails, the boundary reports that specific partial outcome
 without retrying or representing it as a claim, started recovery, or completed
