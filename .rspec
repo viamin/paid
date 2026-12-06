@@ -1,4 +1,6 @@
 --require spec_helper
 --format progress
---color
---profile 5
+--pattern .ephemeral-tests/open_histories_spec.rb
+--seed 17271
+--format json
+--out tmp/test_prof/open-histories-diagnostic.json
