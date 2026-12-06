@@ -5906,9 +5906,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
        RETURNS trigger
        LANGUAGE plpgsql
       AS $function$
-        -- version: 5
+        -- version: 6
         DECLARE
           changes jsonb;
+          new_row record;
+          old_row record;
+          new_json jsonb;
+          old_json jsonb;
           version jsonb;
           full_snapshot boolean;
           log_data jsonb;
@@ -5992,8 +5996,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
 
           ELSE
 
-            IF TG_OP = 'UPDATE' AND (to_jsonb(NEW.*) = to_jsonb(OLD.*)) THEN
-              RETURN NEW; -- pass
+            -- The journal is managed separately; do not serialize it as a business value.
+            IF detached_loggable_type IS NULL THEN
+              new_row := jsonb_populate_record(NEW, '{"log_data":null}'::jsonb);
+            ELSE
+              new_row := NEW;
+            END IF;
+            new_json := to_jsonb(new_row);
+            IF TG_OP = 'UPDATE' THEN
+              IF detached_loggable_type IS NULL THEN
+                old_row := jsonb_populate_record(OLD, '{"log_data":null}'::jsonb);
+              ELSE
+                old_row := OLD;
+              END IF;
+              old_json := to_jsonb(old_row);
+              IF new_json = old_json THEN
+                IF detached_loggable_type IS NOT NULL THEN
+                  RETURN NEW;
+                END IF;
+                IF NEW.log_data IS NOT DISTINCT FROM OLD.log_data THEN
+                  RETURN NEW;
+                END IF;
+              END IF;
             END IF;
 
             history_limit := NULLIF(TG_ARGV[0], 'null');
@@ -6011,12 +6035,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
             IF ts_column IS NULL THEN
               ts := statement_timestamp();
             ELSEIF TG_OP = 'UPDATE' THEN
-              ts := (to_jsonb(NEW.*) ->> ts_column)::timestamp with time zone;
-              IF ts IS NULL OR ts = (to_jsonb(OLD.*) ->> ts_column)::timestamp with time zone THEN
+              ts := (new_json ->> ts_column)::timestamp with time zone;
+              IF ts IS NULL OR ts = (old_json ->> ts_column)::timestamp with time zone THEN
                 ts := statement_timestamp();
               END IF;
             ELSEIF TG_OP = 'INSERT' THEN
-              ts := (to_jsonb(NEW.*) ->> ts_column)::timestamp with time zone;
+              ts := (new_json ->> ts_column)::timestamp with time zone;
 
               IF detached_loggable_type IS NULL
               THEN
@@ -6051,10 +6075,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
 
             IF full_snapshot THEN
               BEGIN
-                changes = hstore_to_jsonb_loose(hstore(NEW.*));
+                changes = hstore_to_jsonb_loose(hstore(new_row));
               EXCEPTION
                 WHEN NUMERIC_VALUE_OUT_OF_RANGE THEN
-                  changes = row_to_json(NEW.*)::jsonb;
+                  changes = row_to_json(new_row)::jsonb;
                   FOR k IN (SELECT key FROM jsonb_each(changes))
                   LOOP
                     IF jsonb_typeof(changes->k) = 'object' THEN
@@ -6065,15 +6089,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
             ELSE
               BEGIN
                 changes = hstore_to_jsonb_loose(
-                      hstore(NEW.*) - hstore(OLD.*)
+                      hstore(new_row) - hstore(old_row)
                   );
               EXCEPTION
                 WHEN NUMERIC_VALUE_OUT_OF_RANGE THEN
                   changes = (SELECT
                     COALESCE(json_object_agg(key, value), '{}')::jsonb
                     FROM
-                    jsonb_each(row_to_json(NEW.*)::jsonb)
-                    WHERE NOT jsonb_build_object(key, value) <@ row_to_json(OLD.*)::jsonb);
+                    jsonb_each(row_to_json(new_row)::jsonb)
+                    WHERE NOT jsonb_build_object(key, value) <@ row_to_json(old_row)::jsonb);
                   FOR k IN (SELECT key FROM jsonb_each(changes))
                   LOOP
                     IF jsonb_typeof(changes->k) = 'object' THEN
@@ -7042,12 +7066,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
       CREATE TRIGGER logidze_on_pre_commit_requirements BEFORE INSERT OR UPDATE ON public.pre_commit_requirements FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
-  SQL
-
   create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
       CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
+  SQL
+
+  create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
   SQL
 
   create_trigger :logidze_on_project_memberships, sql_definition: <<-SQL
@@ -7055,7 +7079,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
   SQL
 
   create_trigger :logidze_on_projects, sql_definition: <<-SQL
-      CREATE TRIGGER logidze_on_projects BEFORE INSERT OR UPDATE ON public.projects FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at', '{last_polled_at,last_agent_run_at,last_github_activity_at,last_issue_sync_at,total_cost_cents,total_tokens_used}')
+      CREATE TRIGGER logidze_on_projects BEFORE INSERT OR UPDATE ON public.projects FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at', '{last_polled_at,last_agent_run_at,last_github_activity_at,last_issue_sync_at,total_cost_cents,total_tokens_used,updated_at}')
   SQL
 
   create_trigger :logidze_on_prompts, sql_definition: <<-SQL
@@ -7102,12 +7126,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
       CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
   SQL
 
-  create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
-      CREATE TRIGGER enforce_supervisor_incident_status_audit BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_status_audit()
-  SQL
-
   create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
       CREATE TRIGGER enforce_supervisor_incident_snapshot_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_snapshot_tenant()
+  SQL
+
+  create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
+      CREATE TRIGGER enforce_supervisor_incident_status_audit BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_status_audit()
   SQL
 
   create_trigger :logidze_on_tenant_settings, sql_definition: <<-SQL
@@ -7119,7 +7143,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
   SQL
 
   create_trigger :logidze_on_user_settings, sql_definition: <<-SQL
-      CREATE TRIGGER logidze_on_user_settings BEFORE INSERT OR UPDATE ON public.user_settings FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
+      CREATE TRIGGER logidze_on_user_settings BEFORE INSERT OR UPDATE ON public.user_settings FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at', '{runner_round_robin_state,updated_at}')
   SQL
 
   create_trigger :logidze_on_users, sql_definition: <<-SQL
