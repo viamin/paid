@@ -217,6 +217,36 @@ RSpec.describe ProcessRunQueueJob do
         })
     end
 
+    # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-006
+    it "rejects changed image source without aborting admission of another eligible agent" do
+      build_request.update!(manifest: build_request.manifest.merge("recipe" => "b" * 64))
+      agent = native_candidate(created_at: reservation.requested_at + 1.second)
+
+      expect { described_class.new.perform }.not_to raise_error
+
+      expect(reservation.reload.state).to eq("cancelled")
+      expect(reservation.cleanup_verified_at).to be_present
+      expect(agent.reload.status).to eq("running")
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    end
+
+    # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-006
+    it "releases a controlled image's waiting promise without blocking another project" do
+      reservation.update!(state: "waiting")
+      original_expiry = reservation.request_expires_at
+      create(:execution_control, scope: "project", project: project, enabled: true)
+      other_project = create(:project, account: account, created_by: user)
+      agent = native_candidate(created_at: reservation.requested_at + 1.second,
+        candidate_project: other_project)
+
+      expect { described_class.new.perform }.not_to raise_error
+
+      expect(reservation.reload).to have_attributes(state: "requested", request_expires_at: original_expiry)
+      expect(reservation.defer_reason).to include("execution control")
+      expect(agent.reload.status).to eq("running")
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    end
+
     # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-009
     it "includes an active image in agent-only fair-share ordering" do
       stub_const("ProcessRunQueueJob::MAX_STARTS_PER_PERFORM", 1)
