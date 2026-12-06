@@ -562,6 +562,25 @@ class ExecutorCases(unittest.TestCase):
             return json.dumps(actual[endpoint.rsplit('/', 1)[-1]])
         return workflows, actual, command
 
+    def test_changed_agent_workflow_requires_live_replay_instead_of_blanket_refusal(self):
+        state = self.prepared()
+        state['old']['agent']['revision'] = 'a' * 40
+        with patch.object(self.executor, 'git', return_value='app/temporal/workflows/agent_execution_workflow.rb\nconfig/temporal_patch_guards.yml'):
+            self.assertTrue(self.executor.verify_workflow_compatibility(state))
+
+    def test_unchanged_workflows_do_not_request_replay(self):
+        state = self.prepared()
+        state['old']['agent']['revision'] = 'a' * 40
+        with patch.object(self.executor, 'git', return_value=''):
+            self.assertFalse(self.executor.verify_workflow_compatibility(state))
+
+    def test_other_workflow_changes_still_require_separate_qualification(self):
+        state = self.prepared()
+        state['old']['agent']['revision'] = 'a' * 40
+        with patch.object(self.executor, 'git', return_value='app/temporal/workflows/github_poll_workflow.rb'):
+            with self.assertRaises(HandoffError):
+                self.executor.verify_workflow_compatibility(state)
+
     def test_verification_requires_private_evidence_independent_of_umask(self):
         workflows, _, command = self.verification_fixture()
         with patch.object(self.executor, 'git', return_value=json.dumps({'required_workflows': workflows, 'max_age_seconds': 604800})), \

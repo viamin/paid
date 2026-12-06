@@ -499,8 +499,14 @@ validate that the worktree belongs to the same repository, is distinct from the
 editing checkout, has clean committed source and has the requested revision.
 Verify frozen dependencies, database and queued-work compatibility, operating
 service identity, shared slot budgets and the required ignored configuration.
-Workflow bodies and the patch-guard registry must match the old cohort; this
-coordinator defers replay-sensitive source changes for separate qualification.
+Workflow bodies and the patch-guard registry normally match the old cohort.
+For an AgentExecutionWorkflow-only transition, preflight must replay every open
+execution against the target code before allowing a stop. Bound visibility to
+32 executions, each history to 10,000 events, all histories to 64 MiB and the
+check to 45 seconds. Recheck the execution inventory after replay. Failed,
+incomplete, changing or unavailable evidence defers; no workflow commands or
+activities may be sent. Other workflow-source changes still require separate
+qualification. Repeat this read-only check during the final idle preflight.
 Preserve existing signing material through the supported configuration path;
 do not generate replacement credentials during adoption. The executor revision
 assertion must match the target actually started. Main-CI recovery configuration
