@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
 module CloseoutVerifications
-  # Admits immutable merge-bound verification work. It deliberately does not
-  # enqueue ProcessRunQueueJob: execution has a dedicated successor contract.
+  # Admits immutable merge-bound verification work for the main scheduler.
   # @spec STAGED-CLOSEOUT-ADOPTION-009 STAGED-CLOSEOUT-ADOPTION-010
   class Admit
     IDENTITY_INDEX = "index_agent_runs_closeout_verification_attempt_identity".freeze
@@ -99,7 +98,7 @@ module CloseoutVerifications
     def persist_admission(mapping, generation)
       AgentRun.transaction do
         run = AgentRun.create!(run_attributes(mapping).merge(closeout_verification_generation: generation))
-        CloseoutVerificationJob.perform_later(run.id)
+        ProcessRunQueueJob.perform_later
         run
       end
     end
@@ -114,7 +113,7 @@ module CloseoutVerifications
       run = identity_scope(mapping).order(closeout_verification_generation: :desc).first
       return unless run
 
-      CloseoutVerificationJob.perform_later(run.id) if run.status == "queued"
+      ProcessRunQueueJob.perform_later if run.status == "queued"
       @existing_reason = run.status == "completed" ? "already_current_result" : "already_admitted"
       run
     end

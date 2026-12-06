@@ -4,7 +4,7 @@ require "digest"
 
 module Inbox
   # Resolves a finding only from targeted, current, successful acceptance evidence.
-  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
   class ResolveVerifiedLayeredVerificationFinding
     class StaleRevisionError < StandardError; end
     class InvalidEvidenceError < StandardError; end

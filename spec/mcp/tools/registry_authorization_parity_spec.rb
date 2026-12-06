@@ -1179,7 +1179,7 @@ RSpec.describe Tools::Registry do
   end
 
   describe "authorization parity" do
-    # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028
+    # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
     it "covers every registered tool" do
       expect(scenarios.map { |scenario| scenario[:tool_name] })
         .to match_array(described_class.all.map(&:tool_name))

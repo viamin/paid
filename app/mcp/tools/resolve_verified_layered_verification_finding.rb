@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Tools
-  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
   class ResolveVerifiedLayeredVerificationFinding < BaseTool
     authorize :manage_issues?, ->(args) { project_for(args.fetch(:project_id)) }, policy_class: ProjectPolicy
 

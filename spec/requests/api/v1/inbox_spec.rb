@@ -119,7 +119,7 @@ RSpec.describe "Mobile inbox API" do
     expect(response.parsed_body.dig("entry", "supported_actions")).to eq([ "defer" ])
   end
 
-  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028 MOBILE-API-021
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029 MOBILE-API-021
   it "resolves a finding through the scoped API only with current successful evidence and removes it from the count" do
     detail = layered_verification_finding
     source = "PAYMENTS-42 requires one settlement."
@@ -145,7 +145,7 @@ RSpec.describe "Mobile inbox API" do
     expect(Inbox::Count.call(user:)).to eq(0)
   end
 
-  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028 MOBILE-API-021
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029 MOBILE-API-021
   it "rejects stale code scope without resolving the finding or changing the count" do
     detail = layered_verification_finding
     acceptance_result = create(:layered_verification_check_result, obligation: detail[:finding].obligation,

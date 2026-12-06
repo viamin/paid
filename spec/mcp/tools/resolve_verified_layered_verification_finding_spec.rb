@@ -4,7 +4,7 @@ require "rails_helper"
 require "ostruct"
 
 RSpec.describe Tools::ResolveVerifiedLayeredVerificationFinding do
-  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
   it "uses the shared confirmed resolution command and enforces project authorization" do
     account = create(:account)
     owner = create(:user, :owner, account:)

@@ -115,6 +115,15 @@ the legacy cleanup set. Unpatched histories retain their recorded cleanup
 commands. Only this metadata read moves to control capacity; expensive
 cleanup commands and long-running AI work remain on the agent queue (#5266).
 
+Workflow-task interruptions are not application outcomes. For new histories,
+select `cleanup-after-workflow-outcome-v1` before scheduling the first activity.
+An interruption outside Ruby's `StandardError` application-error hierarchy must
+escape without cleanup or terminal-state commands. Otherwise cleanup can yield,
+commit a partial task, and leave a history whose cleanup marker is absent on
+ordinary replay. Success, application failures, and cancellation retain their
+existing cleanup paths. Unpatched histories retain legacy ordering; the guard
+does not repair an already contaminated history (#6148).
+
 Post-push source-closure parking is also short control-plane state publication
 (#5268). New `AgentExecutionWorkflow` and `SourceClosureRecoveryWorkflow`
 histories route only `ParkSourceClosureRecovery` to the existing poll queue,
@@ -196,7 +205,10 @@ queued row and re-enqueues that same processor; it never creates a replacement
 row or consumes another admission allocation. Before a new admission, the
 activity checks that migrations are current. A pending migration declines new
 work rather than relying on a Rails health endpoint that may be unavailable
-while a newly loaded execution path lacks its schema.
+while a newly loaded execution path lacks its schema. Readiness inspection
+covers every configured migration database through a connection-preserving
+Rails API. It must retain the caller's tenant-bound connection and active
+transaction, including deduplication and rollout locks.
 
 ## Human-input pauses and stale recovery
 
@@ -388,7 +400,37 @@ A durable handoff journal owns drain requests and the pool until completion
 or rollback, so a later handoff cannot strand an earlier generation. A timeout leaves the old
 workers draining and the replacement serving; repeating the command resumes
 that handoff. Rollback drains the replacement before reopening old admission.
-The controller revalidates the cohort during recovery and before retirement.
+The controller validates every victim gate before waiting on any gate or
+reopening replacement admission, and revalidates gate identities and the
+cohort before retirement. A replaced private regular victim gate blocks retirement. During forward drain,
+the replacement may continue serving only after revalidating original boot and
+process identities, both immutable sources, unchanged shared pool manifests and
+lease identities, owned old fences, replacement readiness and the complete
+cohort. The journal retains the gate blocker and pool ownership while the gate
+stays replaced; old workers remain fenced and alive. Restoring the original
+gate file clears the recorded blocker and resumes the ordinary drain. Shared
+leases continue to bound both generations.
+An unsafe gate, changed source, pool or owner still fences both generations.
+Serving recovery alone does not authorize termination. Linux retirement recovery
+additionally holds every current victim gate exclusively, verifies unchanged
+boot/source/pool/process identities and owned fences, and reads every live
+victim descriptor's kernel lock records with a visible shared-lock control in
+the same PID and mount namespace. It repeats complete observations until the
+numeric descriptor inventory is stable, so a permit that opens an unlinked
+original gate after an initial inventory cannot authorize retirement. Any shared
+FLOCK blocks retirement, including
+locks on renamed or deleted gates. An unreadable, malformed or oversized record
+or incomplete process visibility leaves retirement unavailable while a verified
+replacement keeps serving. Descriptor enumeration follows Linux's numeric FD
+cursor; an active permit retains its File until SDK release. Persistent fences
+and exclusive current gates prevent newly assigned permits during observation.
+The proof never substitutes an empty descriptor list or global /proc/locks scan
+for lock visibility, changes a recorded gate identity, or authorizes a new
+cohort. Retirement repeats all source/cohort checks and retains the existing
+pidfd-bound, once-only termination intent across controller interruption.
+Kernel contracts: [descriptor enumeration and fdinfo](https://github.com/torvalds/linux/blob/master/fs/proc/fd.c),
+[per-file lock reporting](https://github.com/torvalds/linux/blob/master/fs/locks.c).
+
 It records termination intent before signalling and never blindly repeats TERM.
 Unknown process state, another controller's requests, changed source, changed
 budgets or unsupported workers fail closed. Web and GoodJob updates remain

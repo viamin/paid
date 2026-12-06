@@ -84,7 +84,7 @@ module Api
         render json: { issue_id: issue.id, status: issue.reload.paid_state }
       end
 
-      # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028 MOBILE-API-021
+      # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029 MOBILE-API-021
       def resolve_verified_layered_verification_finding
         authorize :inbox, policy_class: InboxPolicy
         entry = entry_for_mutation

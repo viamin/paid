@@ -4,7 +4,7 @@ require "rails_helper"
 require "ostruct"
 
 RSpec.describe Inbox::ResolveVerifiedLayeredVerificationFinding do
-  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-028
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
   it "records revision-bound successful acceptance evidence without altering retained observations" do
     finding, result, user = finding_with_current_evidence
     retained_observations = finding.observations.deep_dup
@@ -31,7 +31,7 @@ RSpec.describe Inbox::ResolveVerifiedLayeredVerificationFinding do
     expect(finding.decision).not_to have_key("verified_repair_resolutions")
   end
 
-  # @spec LAYERED-VERIFY-033 LAYERED-VERIFY-017 OPERATOR-INBOX-028
+  # @spec LAYERED-VERIFY-033 LAYERED-VERIFY-017 OPERATOR-INBOX-029
   it "appends a recurrence resolution while retaining the earlier repair receipt" do
     finding, first_result, user = finding_with_current_evidence
     resolve_verified_repair(finding:, user:, result_id: first_result.id, reason: "First verified repair.")
