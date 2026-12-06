@@ -1,6 +1,116 @@
 #!/usr/bin/env ruby
-require_relative "../config/boot"
-require "bundler/audit/cli"
+# frozen_string_literal: true
 
-ARGV.concat %w[ --config config/bundler-audit.yml ] if ARGV.empty? || ARGV.include?("check")
-Bundler::Audit::CLI.start
+# @spec REPO-DEPENDENCY-AUDIT-010
+#
+# Runs Bundler audit and reports the outcome through the audit failure
+# contract shared by every audit component. See
+# docs/intent/repo-dependency-audit/repo-dependency-audit-design.md.
+#
+#   0  the audit completed and found nothing
+#   1  the audit completed and found vulnerable gems
+#   2  the audit did not complete, for example because the advisory
+#      database could not be fetched
+#   3  a deterministic configuration or policy error
+#   4  an unclassified failure
+#
+# The audit report is written to a file, so a completed audit is
+# distinguishable from an audit that never produced a report.
+
+module Security
+  # Raised when the audit cannot run because of its configuration.
+  class AuditConfigurationError < StandardError
+    attr_reader :status
+
+    def initialize(message)
+      @status = BundlerAuditCheck::CONFIGURATION
+      super(message)
+    end
+  end
+
+  module BundlerAuditCheck
+    PASS = 0
+    FINDINGS = 1
+    INCOMPLETE = 2
+    CONFIGURATION = 3
+    UNKNOWN = 4
+
+    CONFIG_PATH = "config/bundler-audit.yml"
+
+    module_function
+
+    def run
+      ENV["BUNDLE_GEMFILE"] ||= File.expand_path("../Gemfile", __dir__)
+      require "bundler/setup"
+      require "bundler/audit/cli"
+      require "tmpdir"
+
+      ARGV.concat %w[--config config/bundler-audit.yml] if ARGV.empty? || ARGV.include?("check")
+      verify_inputs!
+
+      Dir.mktmpdir("bundler-audit") do |dir|
+        report_path, own_report = report_path_for(dir)
+        status = run_audit
+        print_report(report_path) if own_report
+        classify(status, report_path)
+      end
+    rescue AuditConfigurationError => e
+      warn "Bundler audit failed: #{e.message}"
+      e.status
+    rescue StandardError => e
+      warn "Bundler audit failed: #{e.class}: #{e.message}"
+      UNKNOWN
+    end
+
+    def verify_inputs!
+      lockfile = File.join(Dir.pwd, "Gemfile.lock")
+      unless File.file?(lockfile)
+        raise AuditConfigurationError, "Gemfile.lock was not found in #{Dir.pwd}."
+      end
+
+      return unless File.exist?(CONFIG_PATH)
+
+      Bundler::Audit::Configuration.load(CONFIG_PATH)
+    rescue Bundler::Audit::Configuration::InvalidConfigurationError => e
+      raise AuditConfigurationError, "the Bundler audit configuration is invalid: #{e.message}"
+    rescue Psych::SyntaxError => e
+      raise AuditConfigurationError, "the Bundler audit configuration is not valid YAML: #{e.message}"
+    end
+
+    def report_path_for(dir)
+      index = ARGV.index { |argument| argument == "--output" || argument == "-o" }
+      return [ ARGV[index + 1], false ] if index
+
+      path = File.join(dir, "report.txt")
+      ARGV.concat([ "--output", path ])
+      [ path, true ]
+    end
+
+    def run_audit
+      Bundler::Audit::CLI.start
+      PASS
+    rescue SystemExit => e
+      e.status
+    end
+
+    def print_report(report_path)
+      return unless File.exist?(report_path)
+
+      print File.read(report_path)
+    end
+
+    def classify(status, report_path)
+      return PASS if status.zero?
+      return FINDINGS if completed_report?(report_path)
+      return INCOMPLETE if status == 1
+
+      UNKNOWN
+    end
+
+    def completed_report?(report_path)
+      File.exist?(report_path) && !File.size(report_path).zero?
+    end
+  end
+end
+
+exit Security::BundlerAuditCheck.run
