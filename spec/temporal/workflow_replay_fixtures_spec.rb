@@ -67,6 +67,21 @@ RSpec.describe WorkflowReplayFixtures, :no_db do
     expect(result.replay_failure).to be_nil
   end
 
+  # @spec TEMPORAL-ORCHESTRATION-033
+  it "replays an open history containing retired startup patch markers" do
+    history = Temporalio::WorkflowHistory.from_history_json(
+      Rails.root.join("spec/fixtures/temporal/agent_execution_retired_patch_history.json").read
+    )
+    result = Temporalio::Worker::WorkflowReplayer.new(
+      workflows: [ Workflows::AgentExecutionWorkflow ],
+      data_converter: Paid::TemporalDataConverter.new,
+      logger: Logger.new(nil),
+      workflow_failure_exception_types: [ Exception ]
+    ).replay_workflow(history, raise_on_replay_failure: false)
+
+    expect(result.replay_failure).to be_nil
+  end
+
   described_class.workflow_classes.each do |workflow_class|
     it "replays #{workflow_class.name.demodulize} from its saved history" do
       history = Temporalio::WorkflowHistory.from_history_json(

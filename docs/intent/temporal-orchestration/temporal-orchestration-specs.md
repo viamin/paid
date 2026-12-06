@@ -6,6 +6,14 @@
 
 ## Client and Queue Topology
 
+- [ ] **TEMPORAL-ORCHESTRATION-033** — While open agent executions contain
+  quality-gate, MCP provisioning or pre-clone proxy patch markers, the workflow
+  SHALL preserve their compatibility branches and replay their recorded command
+  sequence. A configured runtime bound SHALL NOT substitute for observing that
+  those executions have closed.
+  *Tests:* `spec/temporal/workflow_replay_fixtures_spec.rb`.
+  *Code:* `Workflows::AgentExecutionWorkflow`.
+
 - [x] **TEMPORAL-ORCHESTRATION-001** — The orchestration layer SHALL connect to
   Temporal through the official Ruby SDK and SHALL expose separate poll and
   agent task queues so polling workflows are isolated from agent-execution
