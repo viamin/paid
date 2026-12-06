@@ -88,6 +88,13 @@ RSpec.describe Containers::Backends::LocalDocker do
     end
 
     before do
+      allow(backend).to receive_messages(
+        system_info: { "MemTotal" => 32.gigabytes, "NCPU" => 8, "PaidHostMemAvailable" => 16.gigabytes },
+        list_containers: []
+      )
+      allow(backend).to receive(:backing_storage_observation) do
+        { scope: "verified", available_bytes: 20.gigabytes, observed_at: Time.current }
+      end
       FeatureFlags.enable!(:central_execution_admission, project: image_build.project)
       FeatureFlags.enable!(:prepared_review_dependency_builds, project: image_build.project)
       image_build.update!(receipt: image_build.receipt.merge("execution_identity" => image_build.execution_identity))
