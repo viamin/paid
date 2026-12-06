@@ -93,7 +93,10 @@ secret-free status, and expiry, with reconnect and available management
 navigation, including revoked and expired records. They never copy native OAuth
 payloads into `IntegrationCredential` or expose their contents. This keeps a
 safe return to the provider settings page from implying that a completed runner
-login did not persist.
+login did not persist. Runner Settings identifies the selected managed OAuth
+connection separately from setup tokens and links reconnect recovery to Runner
+Logins. It also explains that host-forwarded credentials are a separate
+fallback source: neither a host refresh nor a managed login updates the other.
 
 The runner login UI is now registry-driven. A single Connect Runner surface
 enumerates only the registered flows, then delegates to the existing Claude

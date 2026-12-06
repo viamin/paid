@@ -59,6 +59,7 @@ class RunnersController < ApplicationController
   end
   before_action :set_runner, only: [ :edit, :update, :destroy, :test_agent, :toggle_agent_runs, :toggle_fallback ]
   before_action :load_runner_options, only: [ :new, :create, :edit, :update ]
+  before_action :load_managed_runner_oauth_connection, only: [ :edit, :update ]
 
   def index
     authorize resource_model_class
@@ -354,6 +355,15 @@ class RunnersController < ApplicationController
       .for_runner_id(@runner.id)
       .recent
       .limit(20)
+  end
+
+  # @spec SUBSCRIPTION-RUNNER-AUTH-017
+  def load_managed_runner_oauth_connection
+    @managed_runner_oauth_connection = policy_scope(RunnerCredential)
+      .for_runner(@runner.runner_key)
+      .where(auth_kind: "oauth_token")
+      .order(created_at: :desc, id: :desc)
+      .first
   end
 
   def validate_runner_key_enabled!
