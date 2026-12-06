@@ -105,6 +105,25 @@ RSpec.describe ProcessRunQueueJob do
     expect(ReviewDependencyImages::Build).not_to have_received(:call)
   end
 
+  # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-006
+  it "stops lost-delivery recovery at its fixed retry bound without renewing approval" do
+    described_class.new.perform
+    original_expiry = reservation.reload.request_expires_at
+
+    4.times do
+      travel 6.minutes
+      described_class.new.perform
+    end
+
+    expect(reservation.reload).to have_attributes(state: "cancelled",
+      defer_reason: "dispatch_delivery_exhausted", request_expires_at: original_expiry,
+      started_at: nil, execution_deadline_at: nil)
+    expect(build_request.reload.status).to eq("deferred")
+    expect(build_request.receipt.fetch("dispatch_recoveries").size).to eq(3)
+    expect(build_request.receipt["attempt_consumed"]).to be(false)
+    expect(BuildReviewDependencyImageJob).to have_been_enqueued.exactly(4).times
+  end
+
   # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-006
   it "does not recover an unstarted delivery over an unresolved container creation intent" do
     described_class.new.perform

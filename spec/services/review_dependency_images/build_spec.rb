@@ -48,6 +48,20 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
       expect(backend).to have_received(:create_container).once
     end
 
+    # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-006
+    it "returns a pre-start capacity deferral to the original unspent request" do
+      original_expiry = reservation.reload.request_expires_at
+      allow(backend).to receive(:backing_storage_observation).and_return({ reason: "unverified" })
+
+      described_class.call(build: record, backend: backend, execution_permit: permit)
+
+      expect(reservation.reload).to have_attributes(state: "requested", started_at: nil,
+        execution_deadline_at: nil, dispatch_job_id: nil, request_expires_at: original_expiry)
+      expect(record.reload).to have_attributes(status: "pending_admission", started_at: nil)
+      expect(record.receipt["attempt_consumed"]).to be(false)
+      expect(backend).not_to have_received(:create_container)
+    end
+
     # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-006
     it "retains scheduler ownership when container cleanup is uncertain" do
       allow(backend).to receive(:delete_container).and_raise(Docker::Error::ServerError.new("unavailable"))
