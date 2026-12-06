@@ -2,3 +2,8 @@
 --format progress
 --color
 --profile 5
+
+--pattern {spec/jobs/closeout_verification_job_live_acceptance_spec.rb,spec/jobs/closeout_verification_job_live_target_spec.rb,spec/jobs/closeout_verification_job_spec.rb,spec/jobs/closeout_verification_reconciliation_sweep_job_spec.rb,spec/jobs/live_target_closeout_verification_sweep_job_spec.rb,spec/services/closeout_verifications/admit_live_target_spec.rb,spec/services/closeout_verifications/admit_spec.rb,spec/services/closeout_verifications/execute_spec.rb,spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb,spec/services/issues/auto_resolve_closeout_staged_retry_spec.rb}
+--seed 33056
+--format json
+--out tmp/test_prof/rspec-closeout-retry-6164.json
