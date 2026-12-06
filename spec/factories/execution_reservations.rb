@@ -2,7 +2,7 @@
 
 FactoryBot.define do
   factory :execution_reservation do
-    review_dependency_build
+    association :review_dependency_build, status: "pending_admission"
     account { review_dependency_build.account }
     project { review_dependency_build.project }
     user { review_dependency_build.user }

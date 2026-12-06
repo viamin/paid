@@ -6,6 +6,20 @@ RSpec.describe ReviewDependencyImages::Reconcile do # @spec CONTAINER-RUNTIME-06
   let(:record) { create(:review_dependency_build, status: "running", started_at: 50.minutes.ago, container_id: "owned-expired-build") }
   let(:backend) { Containers::Backends::LocalDocker.new }
 
+  # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-006 EXECUTION-ADMISSION-009
+  it "does not exhaust an unstarted scheduler request through legacy reconciliation" do
+    pending = create(:review_dependency_build, status: "pending_admission",
+      receipt: { "attempt_consumed" => false, "limits" => ReviewDependencyBuild::LIMITS })
+    create(:execution_reservation, review_dependency_build: pending)
+    before = pending.attributes
+    expect(backend).not_to receive(:get_container)
+
+    expect {
+      described_class.call(build: pending, user: pending.user, backend: backend)
+    }.to raise_error(ArgumentError, /scheduler/)
+    expect(pending.reload.attributes).to eq(before)
+  end
+
   it "preserves a cleaned-up unspent deferral without querying the daemon" do
     record.update!(status: "deferred", receipt: record.receipt.merge("cleanup_verified" => true, "attempt_consumed" => false, "failure" => "enqueue_failed"))
     expect(backend).not_to receive(:get_container)

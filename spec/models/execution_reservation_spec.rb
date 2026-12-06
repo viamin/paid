@@ -77,4 +77,45 @@ RSpec.describe ExecutionReservation do
 
     expect(reservation.update(execution_deadline_at: 2.hours.from_now)).to be(false)
   end
+
+  # @spec EXECUTION-ADMISSION-001
+  it "hides another tenant's reservation through database row security" do
+    reservation = described_class.create!(attributes)
+    other_account = create(:account)
+
+    TenantContext.with(other_account) do
+      expect(described_class.where(id: reservation.id)).not_to exist
+    end
+  end
+
+  # @spec EXECUTION-ADMISSION-001
+  it "rejects a cross-tenant owner even when model validation is bypassed" do
+    other_account = create(:account)
+    reservation = described_class.new(attributes.merge(account: other_account))
+
+    expect {
+      described_class.transaction(requires_new: true) { reservation.save!(validate: false) }
+    }.to raise_error(ActiveRecord::StatementInvalid, /row-level security/)
+  end
+
+  # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-006
+  it "prevents reassignment of a source that already owns admission history" do
+    described_class.create!(attributes)
+    other_project = create(:project, account: source.account)
+
+    expect {
+      source.class.transaction(requires_new: true) { source.update_columns(project_id: other_project.id) }
+    }.to raise_error(ActiveRecord::InvalidForeignKey)
+  end
+
+  # @spec EXECUTION-ADMISSION-002
+  it "allows only one waiting claim per physical host and capacity class" do
+    first = described_class.create!(attributes)
+    first.update!(state: "waiting")
+    second = create(:execution_reservation)
+
+    expect {
+      described_class.transaction(requires_new: true) { second.update!(state: "waiting") }
+    }.to raise_error(ActiveRecord::RecordNotUnique)
+  end
 end
