@@ -1537,7 +1537,7 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/staged_closeout_adoption/mappings_spec.rb`,
   `spec/services/closeout_verifications/execute_spec.rb`.
 
-- [ ] **PARTIAL-CLOSEOUT-067** — Native prerequisite validations and
+- [x] **PARTIAL-CLOSEOUT-067** — Native prerequisite validations and
   merged-revision native closeout checks SHALL enter ordinary
   `ProcessRunQueueJob` candidate selection and its account fairness, priority,
   pause/control and compatible-host policies. Unrelated synthetic operations,
