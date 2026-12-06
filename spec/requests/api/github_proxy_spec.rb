@@ -498,6 +498,7 @@ RSpec.describe "Api::GithubProxy" do
     let(:review_response_body) do
       {
         id: 999,
+        commit_id: "head-sha",
         body: "Review summary",
         html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-999",
         state: "commented"
@@ -505,6 +506,7 @@ RSpec.describe "Api::GithubProxy" do
     end
 
     before do
+      stub_finding_evidence(comments: [])
       stub_request(:post, target_url)
         .to_return(status: 200, body: review_response_body, headers: { "Content-Type" => "application/json" })
       allow(Rails.logger).to receive(:warn).and_call_original
@@ -560,6 +562,7 @@ RSpec.describe "Api::GithubProxy" do
     def clean_review_response_body
       {
         id: 999,
+        commit_id: "head-sha",
         body: "Generated no new comments. The PR looks ready as-is. <!-- paid-review-clean -->",
         html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-999",
         state: "commented",
@@ -590,7 +593,7 @@ RSpec.describe "Api::GithubProxy" do
         params: { body: "Looks good", event: "COMMENT" }.to_json,
         headers: valid_headers
 
-      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.last.body)
+      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.reverse.find { |request| request.method == :post && request.uri.to_s == target_url }.body)
       expect(sent_body["body"]).to start_with("<!-- paid:code-review -->\n## Code Review\n\n")
       expect(sent_body["body"]).to end_with("Looks good")
     end
@@ -600,7 +603,7 @@ RSpec.describe "Api::GithubProxy" do
         params: { body: "<!-- paid:code-review -->\n## Code Review\n\nAlready has header", event: "COMMENT" }.to_json,
         headers: valid_headers
 
-      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.last.body)
+      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.reverse.find { |request| request.method == :post && request.uri.to_s == target_url }.body)
       expect(sent_body["body"]).to eq("<!-- paid:code-review -->\n## Code Review\n\nAlready has header")
     end
 
@@ -616,7 +619,7 @@ RSpec.describe "Api::GithubProxy" do
           "X-Proxy-Token" => non_review_run.proxy_token
         }
 
-      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.last.body)
+      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.reverse.find { |request| request.method == :post && request.uri.to_s == target_url }.body)
       expect(sent_body["body"]).to eq("Looks good")
     end
 
@@ -920,6 +923,7 @@ RSpec.describe "Api::GithubProxy" do
     it "logs a warning when body-only review lacks the paid clean marker" do
       no_marker_response = {
         id: 999,
+        commit_id: "head-sha",
         body: "Generated no new comments",
         html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-999",
         state: "commented"
@@ -939,6 +943,7 @@ RSpec.describe "Api::GithubProxy" do
     it "does not log a warning for approved body-only reviews" do
       approved_response = {
         id: 999,
+        commit_id: "head-sha",
         body: "Looks good to me",
         html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-999",
         state: "APPROVED"
@@ -958,6 +963,7 @@ RSpec.describe "Api::GithubProxy" do
     it "does not log a warning when review body includes the clean marker" do
       clean_review_response = {
         id: 999,
+        commit_id: "head-sha",
         body: "Generated no new comments. <!-- paid-review-clean -->",
         html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-999",
         state: "commented"

@@ -108,6 +108,7 @@
   IDs, counts, and lengths from both submission and provider diagnostics, and leave incomplete or unavailable
   attempts for the existing finite retry/deduplication route.
   *Code:* `app/services/reviews/publication/review_artifact.rb`,
+  `app/services/reviews/publication/verify_delivery.rb`,
   `app/controllers/api/github_proxy_controller.rb`,
   `app/services/github_client.rb`,
   `app/services/reviews/verification/post_tracked_review.rb`,

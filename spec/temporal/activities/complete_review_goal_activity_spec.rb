@@ -9,6 +9,10 @@ RSpec.describe Activities::CompleteReviewGoalActivity do
   let(:github_client) { instance_double(GithubClient) }
 
   def stub_review_lookup(agent_run, enabled_bot_logins: Set["paid-code-reviewer[bot]"])
+    allow(github_client).to receive_messages(
+      pull_request: OpenStruct.new(head: OpenStruct.new(sha: "head-sha")),
+      pull_request_review_comments: []
+    )
     allow(AgentRun).to receive(:find).and_call_original
     allow(AgentRun).to receive(:find).with(agent_run.id).and_return(agent_run)
     allow(agent_run.project).to receive_messages(
@@ -19,6 +23,19 @@ RSpec.describe Activities::CompleteReviewGoalActivity do
 
   describe "#execute" do
     context "when a review was posted" do
+      before do
+        allow(AgentRun).to receive(:find).and_wrap_original do |original, id|
+          run = original.call(id)
+          publication = Reviews::Publication::ReviewArtifact.provider_result(
+            submission: Reviews::Publication::ReviewArtifact.submission(body: "A useful summary."),
+            review: { id: 123, body: "A useful summary.", commit_id: "head-sha", state: "COMMENTED" },
+            comments: [], current_head_sha: "head-sha"
+          )
+          run.update!(review_proxy_diagnostics: { publication: publication.diagnostics }) unless run.finished?
+          run
+        end
+      end
+
       it "marks the agent run as completed" do
         agent_run = create(:agent_run, :running, :review_goal, project: project,
           review_posted_at: 1.minute.ago)
@@ -355,6 +372,7 @@ RSpec.describe Activities::CompleteReviewGoalActivity do
       id: id,
       user_login: user_login,
       state: "COMMENTED",
+      commit_id: "head-sha",
       body: body,
       submitted_at: Time.current
     }

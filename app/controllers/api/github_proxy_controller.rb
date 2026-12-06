@@ -13,8 +13,6 @@ module Api
     PENDING_REVIEW_ERROR_PATTERN = /one pending review per pull request/i
     GITHUB_ERROR_BODY_LOG_LIMIT = 2_000
     REVIEW_RECOVERY_WINDOW = 30.minutes
-    REVIEW_COMMENTS_PER_PAGE = 100
-    REVIEW_COMMENTS_MAX_PAGES = 10
     PlanningHoldCaptureError = Class.new(StandardError)
 
     # Allowlisted GitHub API endpoints (regex with named captures for owner/repo).
@@ -96,7 +94,7 @@ module Api
       if response.status >= 200 && response.status < 300
         track_issue_creation(path, response)
         track_agent_planning_hold(path, response, label_preexisting: planning_label_preexisting)
-        track_review_creation(path, response, authorization_token:)
+        track_review_creation(path, response, authorization_token:, forwarded_body:)
         track_tdd_return_to_test_review(path, response)
       elsif response.status >= 400
         log_github_error_response(path, response)
@@ -449,7 +447,7 @@ module Api
       request.headers["X-Paid-Planning-Hold"].present?
     end
 
-    def track_review_creation(path, response, authorization_token:)
+    def track_review_creation(path, response, authorization_token:, forwarded_body:)
       return unless @agent_run
       return unless request.method == "POST"
       return unless @agent_run.review_goal?
@@ -464,11 +462,14 @@ module Api
       return unless body.is_a?(Hash) && body["id"].present?
 
       publication = published_review_artifact(match, body, authorization_token)
+      diagnostics = publication.diagnostics
+      forwarded_summary = parse_request_body(forwarded_body)["body"]
+      diagnostics = diagnostics.merge(forwarded_summary_length: forwarded_summary.length) if forwarded_summary.is_a?(String)
       record_review_proxy_diagnostic(
-        outcome: publication.status == :clean || publication.status == :contentful_findings || publication.status == :summary ? "succeeded" : publication.status.to_s,
-        publication: publication.diagnostics
+        outcome: publication.delivered? ? "succeeded" : publication.status.to_s,
+        publication: diagnostics
       )
-      return unless publication_delivered?(publication)
+      return unless publication.delivered?
 
       if @agent_run.review_posted_at.blank? || @agent_run.review_url.blank?
         review_url = body["html_url"].presence || review_url_for(match[:number], body["id"])
@@ -491,7 +492,7 @@ module Api
     def valid_review_publication_request?(path, raw_body)
       return true unless review_creation_request?(path)
 
-      publication = Reviews::Publication::ReviewArtifact.submission(**parse_request_body(raw_body).slice("body", "comments").symbolize_keys)
+      publication = Reviews::Publication::ReviewArtifact.submission(**parse_request_body(raw_body).slice("body", "comments", "event").symbolize_keys)
       return true unless publication.status == :incomplete
 
       record_review_proxy_diagnostic(outcome: "publication_incomplete", publication: publication.diagnostics)
@@ -500,64 +501,14 @@ module Api
 
     def published_review_artifact(path_match, review, authorization_token)
       request_publication = Reviews::Publication::ReviewArtifact.submission(
-        **parse_request_body(request.raw_post).slice("body", "comments").symbolize_keys
+        **parse_request_body(request.raw_post).slice("body", "comments", "event").symbolize_keys
       )
-      return request_publication unless request_publication.status == :contentful_findings
 
-      head_response = github_get("repos/#{path_match[:owner]}/#{path_match[:repo]}/pulls/#{path_match[:number]}", authorization_token)
-      provider_comments = provider_review_comments(path_match, review["id"], authorization_token)
-      current_head_sha = parse_response_body(head_response.body)&.dig("head", "sha") if head_response.status.between?(200, 299)
-
-      Reviews::Publication::ReviewArtifact.provider_result(
-        submission: request_publication, review:, comments: provider_comments, current_head_sha:
+      Reviews::Publication::VerifyDelivery.call(
+        client: GithubClient.new(token: authorization_token),
+        repo: "#{path_match[:owner]}/#{path_match[:repo]}", number: path_match[:number].to_i,
+        review:, submission: request_publication
       )
-    rescue Faraday::Error
-      Reviews::Publication::ReviewArtifact.provider_result(
-        submission: request_publication, review:, comments: nil, current_head_sha: nil
-      )
-    end
-
-    # Fetch every provider comment for the created review, not only the first
-    # page, so a review whose comments continue past the first provider page
-    # is not undercounted and rejected as incomplete. Page following is
-    # bounded; any failed page returns nil so the publication is classified
-    # as unavailable provider evidence rather than delivered.
-    def provider_review_comments(path_match, review_id, authorization_token)
-      comments = []
-      REVIEW_COMMENTS_MAX_PAGES.times do |index|
-        response = github_get(review_comments_path(path_match, review_id, index + 1), authorization_token)
-        return nil unless response.status.between?(200, 299)
-
-        page_comments = parse_response_body(response.body)
-        return nil unless page_comments.is_a?(Array)
-
-        comments.concat(page_comments)
-        return comments unless next_comment_page?(response)
-      end
-      log_review_comments_truncated(review_id)
-      comments
-    end
-
-    def review_comments_path(path_match, review_id, page)
-      "repos/#{path_match[:owner]}/#{path_match[:repo]}/pulls/#{path_match[:number]}/reviews/#{review_id}/comments" \
-        "?per_page=#{REVIEW_COMMENTS_PER_PAGE}&page=#{page}"
-    end
-
-    def next_comment_page?(response)
-      response.headers["link"].to_s.include?('rel="next"')
-    end
-
-    def log_review_comments_truncated(review_id)
-      Rails.logger.warn(
-        message: "github_proxy.review_comments_pagination_truncated",
-        agent_run_id: @agent_run&.id,
-        review_id: review_id,
-        max_pages: REVIEW_COMMENTS_MAX_PAGES
-      )
-    end
-
-    def publication_delivered?(publication)
-      publication.status.in?([ :clean, :contentful_findings, :summary ])
     end
 
     def track_tdd_return_to_test_review(path, response)

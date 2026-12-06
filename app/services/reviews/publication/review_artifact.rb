@@ -9,22 +9,44 @@ module Reviews
     #
     # @spec REVIEW-PR-010
     class ReviewArtifact
-      Result = Data.define(:status, :diagnostics)
+      DELIVERED_STATUSES = %w[clean contentful_findings summary].freeze
+      Result = Data.define(:status, :diagnostics) do
+        def delivered?
+          DELIVERED_STATUSES.include?(status.to_s)
+        end
+      end
+
+      class Error < StandardError
+        def initialize(status)
+          super("Review publication is #{status.to_s.tr('_', ' ')}")
+        end
+      end
 
       CLEAN_MARKER = Github::ReviewMarker::CLEAN_REVIEW_MARKER
       REVIEW_MARKER = Github::ReviewMarker::PAID_REVIEW_MARKER
       REVIEW_HEADER = Github::ReviewMarker::REVIEW_HEADER
 
-      def self.submission(body: nil, comments: nil)
-        new(body:, comments:).submission
+      def self.submission(body: nil, comments: nil, event: nil)
+        new(body:, comments:, event:).submission
       end
 
       def self.provider_result(submission:, review:, comments:, current_head_sha:)
         new(body: nil, comments: nil).provider_result(submission:, review:, comments:, current_head_sha:)
       end
 
-      def initialize(body:, comments:)
+      def self.verified_receipt?(diagnostics)
+        return false unless diagnostics.is_a?(Hash)
+
+        data = diagnostics.stringify_keys
+        data["verification_protocol"] == 1 && DELIVERED_STATUSES.include?(data["publication_status"]) &&
+          data["head_matches_review"] == true && data["review_id"].to_s.match?(/\A[1-9]\d*\z/) &&
+          data["current_head_sha"].present? && data["review_commit_id"] == data["current_head_sha"]
+      end
+
+      def initialize(body:, comments:, event: nil)
         @body = body.to_s
+        @summary_length = body.length if body.is_a?(String)
+        @event = event.to_s.upcase
         @comments = comments.is_a?(Array) ? comments : []
         @malformed = (!body.nil? && !body.is_a?(String)) ||
           (!comments.nil? && !comments.is_a?(Array)) ||
@@ -35,7 +57,7 @@ module Reviews
         return result(:incomplete) if @malformed
         return result(:incomplete) if comment_bodies.any?(&:blank?)
         return result(:contentful_findings) if @comments.any?
-        return result(:clean) if explicit_clean?(@body)
+        return result(:clean) if @event == "APPROVE" || explicit_clean?(@body)
         return result(:summary) if review_text.present?
 
         result(:incomplete)
@@ -46,8 +68,11 @@ module Reviews
         @review = review
         @provider_comments = comments_for_review(comments, review_id) unless comments.nil?
         @current_head_sha = current_head_sha
-        return unavailable_result(submission) if provider_evidence_unavailable?(submission, review, comments, current_head_sha)
+        return unavailable_result(submission) if provider_evidence_unavailable?(review, comments, current_head_sha)
         return result(:incomplete, submission.diagnostics) unless head_matches_review?
+        return result(:incomplete, submission.diagnostics) if review_value("state").to_s.casecmp("PENDING").zero?
+        return result(:incomplete, submission.diagnostics) unless @provider_comments.size == submission.diagnostics[:submitted_comment_count]
+        return result(:incomplete, submission.diagnostics) unless review_value("body").nil? || review_value("body").is_a?(String)
 
         return provider_result_for_findings(submission) if submission.status == :contentful_findings
         return provider_result_for_clean(submission) if submission.status == :clean
@@ -59,14 +84,18 @@ module Reviews
       private
 
       def provider_result_for_findings(submission)
-        return result(:incomplete, submission.diagnostics) unless @provider_comments.size == submission.diagnostics[:submitted_comment_count]
-        return result(:incomplete, submission.diagnostics) if provider_comment_bodies.any?(&:blank?)
+        invalid_bodies = @provider_comments.any? do |comment|
+          !value(comment, "body").is_a?(String) || value(comment, "body").blank?
+        end
+        return result(:incomplete, submission.diagnostics) if invalid_bodies
 
         result(:contentful_findings, submission.diagnostics)
       end
 
       def provider_result_for_clean(submission)
-        return result(:incomplete, submission.diagnostics) unless explicit_clean?(review_body)
+        approved = review_value("state").to_s.casecmp("APPROVED").zero?
+        clean = submission.diagnostics[:submitted_event] == "APPROVE" ? approved : approved || explicit_clean?(review_body)
+        return result(:incomplete, submission.diagnostics) unless clean
 
         result(:clean, submission.diagnostics)
       end
@@ -77,9 +106,9 @@ module Reviews
         result(:summary, submission.diagnostics)
       end
 
-      def provider_evidence_unavailable?(submission, review, comments, current_head_sha)
+      def provider_evidence_unavailable?(review, comments, current_head_sha)
         review.blank? || review_id.blank? || current_head_sha.blank? ||
-          (submission.status == :contentful_findings && comments.nil?)
+          !comments.is_a?(Array) || comments.any? { |comment| !comment.is_a?(Hash) }
       end
 
       def unavailable_result(submission)
@@ -101,12 +130,16 @@ module Reviews
           provider_comment_ids: @provider_comments&.map { |comment| value(comment, "id") },
           provider_body_lengths: provider_comment_bodies&.map(&:length)
         }.compact
+        diagnostics[:verification_protocol] = 1 if @provider_mode
+        diagnostics[:provider_summary_length] = review_value("body").length if review_value("body").is_a?(String)
         return diagnostics if @provider_mode
 
         diagnostics.merge(
           submitted_comment_count: @comments.size,
-          submitted_body_lengths: comment_bodies.map(&:length)
-        )
+          submitted_body_lengths: comment_bodies.map(&:length),
+          submitted_summary_length: @summary_length,
+          submitted_event: @event.presence_in(%w[COMMENT APPROVE REQUEST_CHANGES])
+        ).compact
       end
 
       def comment_bodies
@@ -124,7 +157,8 @@ module Reviews
       end
 
       def review_id
-        review_value("id")
+        id = review_value("id")
+        id if id.to_s.match?(/\A[1-9]\d*\z/)
       end
 
       def review_value(key)
@@ -138,7 +172,7 @@ module Reviews
       end
 
       def head_matches_review?
-        @current_head_sha.present? && review_value("commit_id").to_s == @current_head_sha.to_s
+        @current_head_sha.is_a?(String) && @current_head_sha.present? && review_value("commit_id") == @current_head_sha
       end
 
       def review_body
