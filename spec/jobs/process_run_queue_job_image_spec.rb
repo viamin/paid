@@ -97,7 +97,7 @@ RSpec.describe ProcessRunQueueJob do
   # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-006
   it "parks an already waiting request without holding capacity while its account is paused" do
     reservation.update!(state: "waiting")
-    original_expiry = reservation.request_expires_at
+    original_expiry = reservation.reload.request_expires_at
     account.update!(scheduler_paused_at: Time.current)
 
     described_class.new.perform
@@ -178,7 +178,9 @@ RSpec.describe ProcessRunQueueJob do
       described_class.new.perform
 
       expect(reservation.reload.state).to eq("admitted")
-      expect(agent.reload.status).to eq("queued")
+      expect(agent.reload.status).to eq("rate_limited")
+      expect(agent.external_metadata["capacity_park_reason"]).to eq("project_provisioning_rate_limit")
+      expect(agent.rate_limited_until).to be > Time.current
       expect(BuildReviewDependencyImageJob).to have_been_enqueued.once
       expect(TechnicalPrerequisiteValidationJob).not_to have_been_enqueued
     end

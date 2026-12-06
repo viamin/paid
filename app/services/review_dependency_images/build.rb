@@ -93,7 +93,8 @@ module ReviewDependencyImages
         raise Pundit::NotAuthorizedError unless ProjectPolicy.new(@build.user, @build.project).update?
         raise ArgumentError, "Preparation disabled" unless FeatureFlags.enabled?(:prepared_review_dependency_builds, project: @build.project)
 
-        Prepare.ensure_capacity!(project: @build.project, user: @build.user, backend: @backend, already_admitted: true)
+        Prepare.ensure_capacity!(project: @build.project, user: @build.user, backend: @backend,
+          already_admitted: true, execution_reservation: @execution_permit&.reservation)
         @execution_permit&.verify!(@build, @backend)
         @network = NetworkPolicy.contract_for_policy(ExecutionRunners::NetworkingPolicy.explicit_internet)
         NetworkPolicy.ensure_network!(network: @network.network, backend: @backend, deadline: remaining)

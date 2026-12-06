@@ -2,7 +2,7 @@
 
 module Capacity
   class RunAdmission
-    DEFAULT_ESTIMATED_MEMORY_BYTES = 4 * 1024 * 1024 * 1024
+    DEFAULT_ESTIMATED_MEMORY_BYTES = AgentMemoryReservation::DEFAULT_ESTIMATED_MEMORY_BYTES
     HOST_LOCAL_DENIAL_REASONS = %w[host_hard_ceiling user_hard_ceiling project_hard_ceiling insufficient_docker_capacity].freeze
     DOCKER_SAMPLING_TIMEOUT_REASON = "docker_sampling_budget_exceeded".freeze
     BACKING_STORAGE_RESERVE_BYTES = 5.gigabytes
@@ -714,19 +714,7 @@ module Capacity
     def active_selected_host_agent_reserved_bytes
       return reserved_agent_memory_bytes unless reserved_agent_memory_bytes.nil?
 
-      # Physical host headroom includes other tenants' unobserved growth.
-      TenantContext.with_system_access do
-        inflight_runs = AgentRun.capacity_inflight
-          .where(
-            "COALESCE(NULLIF(container_host, ''), COALESCE(external_metadata->>'planned_container_host', '')) IN (:scope)",
-            scope: selected_host_scope
-          )
-          .includes(project: [ :account, { created_by: :user_setting } ])
-          .to_a
-
-        latest_limits_by_run_id = latest_metric_limits_by_run_id(inflight_runs)
-        inflight_runs.sum { |run| reserved_memory_bytes_for(run, latest_limits_by_run_id[run.id]) }
-      end
+      AgentMemoryReservation.call(host: selected_host)
     end
 
     def selected_backend
@@ -740,29 +728,6 @@ module Capacity
       end
     rescue Containers::Backends::Resolver::UnknownBackendError
       [ selected_host.to_s ]
-    end
-
-    def latest_metric_limits_by_run_id(inflight_runs)
-      return {} if inflight_runs.empty?
-
-      ContainerMetric
-        .where(agent_run_id: inflight_runs.map(&:id))
-        .select("DISTINCT ON (agent_run_id) agent_run_id, memory_limit_bytes")
-        .order(:agent_run_id, recorded_at: :desc, id: :desc)
-        .pluck(:agent_run_id, :memory_limit_bytes)
-        .to_h
-    end
-
-    def reserved_memory_bytes_for(run, latest_limit)
-      resources = Capacity::RequestedResources.for_agent_run(run)
-      reviewed = run.external_metadata.to_h["requested_resources"].is_a?(Hash) &&
-        resources.values_at(:cpu_quota, :memory_bytes, :disk_bytes).all? { |amount| amount.is_a?(Integer) && amount.positive? }
-      reserved = if reviewed
-        resources.fetch(:memory_bytes)
-      else
-        [ run.project&.effective_owner&.settings&.container_memory_bytes.to_i, DEFAULT_ESTIMATED_MEMORY_BYTES ].max
-      end
-      [ latest_limit.to_i, reserved, run.peak_memory_bytes.to_i ].max
     end
   end
 end

@@ -68,7 +68,12 @@ module ReviewDependencyImages
     def self.ensure_capacity!(project:, user:, backend:, already_admitted: false, execution_reservation: nil)
       ensure_controls!(project: project, backend: backend)
       validate_execution_limits!(backend: backend)
-      return ensure_reserved_headroom!(backend: backend) if already_admitted
+      if already_admitted
+        return ensure_scheduled_headroom!(project: project, user: user, backend: backend,
+          reservation: execution_reservation) if execution_reservation
+
+        return ensure_reserved_headroom!(backend: backend)
+      end
 
       snapshot = Capacity::DockerSnapshot.call(backend: backend, force_refresh: true)
       raise ArgumentError, "Billed backends are outside this pilot" if Capacity::InfrastructureLimits.rate_cents_per_hour(host: backend.identifier).positive?
@@ -83,6 +88,32 @@ module ReviewDependencyImages
       raise DeferredError, "Build deferred: memory headroom (#{snapshot.available_memory_bytes} available, #{required} required after reservations)" unless snapshot.available_memory_bytes >= required
 
       decision
+    end
+
+    def self.ensure_scheduled_headroom!(project:, user:, backend:, reservation:)
+      reservation.reload
+      unless reservation.kind == "review_dependency_image" && %w[admitted running].include?(reservation.state) &&
+          reservation.project_id == project.id && reservation.account_id == project.account_id &&
+          reservation.user_id == user.id && reservation.container_host == backend.identifier &&
+          reservation.review_dependency_build&.status.in?(%w[queued running])
+        raise ArgumentError, "A current image admission is required"
+      end
+      raise ArgumentError, "Billed backends are outside this pilot" if Capacity::InfrastructureLimits.rate_cents_per_hour(host: backend.identifier).positive?
+
+      snapshot = Capacity::DockerSnapshot.call(backend: backend, force_refresh: true)
+      unless snapshot.fresh? && !snapshot.degraded?
+        raise DeferredError, "Build deferred: stale or degraded capacity sample"
+      end
+      unless snapshot.backing_storage_available? && snapshot.backing_storage_available_bytes >= 8.gigabytes
+        raise DeferredError, "Build deferred: physical backing storage reserve unavailable"
+      end
+      observed = snapshot.to_run_admission_h.fetch(:agent_memory_bytes).to_i
+      growth = [ Capacity::AgentMemoryReservation.call(host: backend.identifier) - observed, 0 ].max
+      promised = Capacity::ExecutionPromises.capture.requested_resources(container_host: backend.all_host_identifiers)[:memory_bytes]
+      required = growth + promised + 256.megabytes
+      if snapshot.available_memory_bytes < required
+        raise DeferredError, "Build deferred: authoritative remaining memory headroom unavailable"
+      end
     end
     # The queued build already owns capacity. Recheck authoritative physical
     # headroom without treating it as a second candidate allocation.

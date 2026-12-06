@@ -4,6 +4,8 @@ module ExecutionAdmission
   # The persisted delivery identity is checked again at each external boundary.
   # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-006 EXECUTION-ADMISSION-009
   class ImagePermit
+    attr_reader :reservation
+
     def self.for_delivery(build:, reservation_id:, generation:, job_id:)
       reservation = build.execution_reservations.find_by(id: reservation_id,
         kind: "review_dependency_image", state: "admitted", generation: generation,
