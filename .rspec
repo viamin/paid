@@ -2,3 +2,10 @@
 --format progress
 --color
 --profile 5
+
+--pattern spec/services/capacity/run_admission_spec.rb,spec/temporal/workflows/agent_execution_workflow_terminal_control_spec.rb
+spec
+./.ephemeral-tests/central_admission_feasibility_spec.rb
+--seed 6153
+--format json
+--out tmp/test_prof/central-admission-feasibility.json
