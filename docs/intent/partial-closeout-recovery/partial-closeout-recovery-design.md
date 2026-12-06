@@ -1126,6 +1126,12 @@ native work. Delayed execution rechecks the original authorization and pause
 policy, and cancellation or a terminal result cannot be overwritten. The
 running reservation counts against shared capacity while the execution job
 waits; `started_at` marks actual native execution rather than queue admission.
+A dispatch that remains unstarted beyond the stale-claim threshold is rechecked
+under the run lock and released through the existing deferral path. It retains
+its inputs and execution allowance, consumes the existing bounded stale-requeue
+budget, and wakes ordinary queue selection. Exhaustion leaves it terminal.
+An executing dispatch or a run with provisioned resources is not unclaimed;
+late deliveries cannot consume an expired dispatch identity.
 The executor
 reloads that lifecycle state around provisioning and before command execution,
 so cancellation stops work at the next external-operation boundary; its ensure

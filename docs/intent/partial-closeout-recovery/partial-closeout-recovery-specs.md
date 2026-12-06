@@ -1537,7 +1537,7 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/staged_closeout_adoption/mappings_spec.rb`,
   `spec/services/closeout_verifications/execute_spec.rb`.
 
-- [x] **PARTIAL-CLOSEOUT-067** — Native prerequisite validations and
+- [ ] **PARTIAL-CLOSEOUT-067** — Native prerequisite validations and
   merged-revision native closeout checks SHALL enter ordinary
   `ProcessRunQueueJob` candidate selection and its account fairness, priority,
   pause/control and compatible-host policies. Unrelated synthetic operations,
@@ -1555,8 +1555,15 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   runner or agent Temporal workflow. Reservation and job persistence SHALL be
   atomic; failed handoff SHALL leave the same run queued. Duplicate or legacy
   execution-job deliveries SHALL NOT bypass main queue selection, and each
-  dispatch identity SHALL permit at most one execution. Admission SHALL reserve
-  capacity before the execution worker starts, while `started_at` SHALL reflect
+  dispatch identity SHALL permit at most one execution.
+  Unstarted dispatch reservations older than the stale-claim threshold SHALL
+  be rechecked under the run lock, released without replacing the run or renewing
+  execution allowance, and returned to ordinary queue selection. Recovery SHALL
+  consume the existing bounded stale-requeue budget; exhaustion SHALL terminate
+  the reservation. Executing dispatches and provisioned resources SHALL remain
+  owned, and an expired delivery identity SHALL NOT claim a later reservation.
+  Admission SHALL reserve capacity before the execution worker starts, while
+  `started_at` SHALL reflect
   actual native execution. Each execution claim
   SHALL recheck existing authorization and performance-pause policy; duplicate
   delivery and cancellation SHALL NOT execute another command. Execution SHALL
@@ -1573,7 +1580,7 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   synthetic validation run. Other run kinds, mismatched issue/project scope,
   or an ambiguous source-run identity SHALL NOT use this projection fallback.
   *Code:* `ProcessRunQueueJob`, `AgentRun`, `TechnicalPrerequisiteValidationJob`,
-  `TechnicalPrerequisiteValidationSweepJob`,
+  `TechnicalPrerequisiteValidationSweepJob`, `StaleRunDetectorJob`,
   `TechnicalPrerequisites::ExecutionAdmission`,
   `TechnicalPrerequisites::StartProjectValidation`,
   `TechnicalPrerequisites::Evidence`,
@@ -1582,6 +1589,7 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/jobs/technical_prerequisite_validation_job_spec.rb`,
   `spec/services/technical_prerequisites/start_project_validation_spec.rb`,
   `spec/services/technical_prerequisites/execution_admission_spec.rb`,
+  `spec/jobs/stale_run_detector_job_native_dispatch_spec.rb`,
   `spec/services/technical_prerequisites/evidence_spec.rb`,
   `spec/jobs/technical_prerequisite_validation_sweep_job_spec.rb`,
   `spec/services/technical_prerequisites/validate_execution_spec.rb`.

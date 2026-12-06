@@ -66,6 +66,32 @@ module TechnicalPrerequisites
         container_host: nil, external_metadata: metadata)
     end
 
+    # A lost delivery must release its reservation without renewing execution authority.
+    # @spec PARTIAL-CLOSEOUT-067
+    def self.recover_stale_dispatch(agent_run:, before:)
+      agent_run.with_lock do
+        identifier = agent_run.external_metadata.dig(DISPATCH_KEY, "id")
+        return :skip unless claimable?(agent_run:, dispatch_id: identifier) && agent_run.started_at.nil? &&
+          agent_run.temporal_workflow_id.nil? && agent_run.provisioning_started_at.present? &&
+          agent_run.provisioning_started_at < before &&
+          agent_run.container_id.blank? && agent_run.service_container_ids.blank? && agent_run.service_environment.blank?
+
+        if agent_run.stale_requeue_count >= AgentRun::MAX_STALE_REQUEUES
+          metadata = agent_run.external_metadata.except(DISPATCH_KEY, "planned_container_host", capacity_key(agent_run))
+          agent_run.update!(status: "timeout", completed_at: Time.current, provisioning_started_at: nil,
+            container_host: nil, external_metadata: metadata,
+            error_message: "#{AgentRun::STALE_DETECTOR_ERROR_PREFIX}: native dispatch retry limit reached")
+          agent_run.log!("system", "Unstarted native dispatch exhausted its stale requeue budget")
+          return :exhausted
+        end
+
+        defer(agent_run:, dispatch_id: identifier, reason: "unstarted native dispatch expired")
+        agent_run.update!(stale_requeue_count: agent_run.stale_requeue_count + 1, stale_skip_count: 0)
+        agent_run.log!("system", "Unstarted native dispatch released by stale run detector")
+        :requeued
+      end
+    end
+
     def self.record_deferral(agent_run:, reason:, host: nil)
       agent_run.with_lock do
         return unless agent_run.status == "queued"
