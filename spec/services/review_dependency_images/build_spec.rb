@@ -216,6 +216,8 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
     allow(backend).to receive(:backing_storage_observation).and_return({ reason: "unverified" })
     described_class.call(build: record, backend: backend)
     expect(record.reload.status).to eq("deferred")
+    expect(record.receipt).to include("cleanup_verified" => true, "attempt_consumed" => false)
+    expect(backend).not_to have_received(:get_container)
     expect(backend).not_to have_received(:create_container)
   end
 

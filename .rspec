@@ -6,4 +6,4 @@
 --pattern spec/services/execution_admission/cancel_image_spec.rb,spec/services/review_dependency_images/prepare_spec.rb,spec/models/execution_reservation_spec.rb,spec/services/capacity/run_admission_spec.rb,spec/services/review_dependency_images/reconcile_spec.rb,spec/jobs/process_run_queue_job_image_spec.rb,spec/jobs/build_review_dependency_image_job_spec.rb,spec/services/review_dependency_images/build_spec.rb,spec/mcp/tools/manage_review_dependency_image_spec.rb,spec/services/containers/backends/local_docker_image_admission_spec.rb,spec/services/containers/backends/local_docker_spec.rb,spec/services/containers/backends/local_docker_transport_spec.rb
 --seed 6152
 --format json
---out tmp/test_prof/central-admission-running-cancel-green.json
+--out tmp/test_prof/central-admission-precreate-cleanup-red.json
