@@ -14,7 +14,7 @@ RSpec.describe GoodJob::Process, :scope_consumer_readiness do
     process = described_class.create!(id: GoodJob.capsule.tracker.process_id, state:)
 
     expect(process.reload.state["paid_scope_recovery_consumer"]).to eq(
-      "protocol" => 1, "timeout_artifacts" => true, "replacement_ranges" => true)
+      "protocol" => 2, "timeout_artifacts" => true, "replacement_ranges" => true, "bounded_attempts" => true)
   end
 
   it "does not advertise compatible support when a loaded component is older" do

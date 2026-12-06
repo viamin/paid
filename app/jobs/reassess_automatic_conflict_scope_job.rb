@@ -3,7 +3,7 @@
 # Inheritance retains the existing run tenant resolution and concurrency key.
 # @spec AUTO-MERGE-015
 class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
-  SCOPE_RECOVERY_PROTOCOL = 1
+  SCOPE_RECOVERY_PROTOCOL = 2
   self.enqueue_after_transaction_commit = false
   self.perform_timeout = 45
   self.max_attempts = 1
@@ -35,6 +35,7 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
     run.with_lock do
       request = run.external_metadata.fetch(ConflictRepairs::AutomaticScopeRecovery::METADATA_KEY)
       return unless request["job_id"] == job_id && request["status"] == "queued"
+      request = legacy_execution_budget(request)
       return stop_request(run, request, "transient_retry_exhausted", "execution_window_elapsed") if execution_window_elapsed?(request)
       return stop_request(run, request, "transient_retry_exhausted", "execution_budget_exhausted") if attempts_exhausted?(request)
 
@@ -45,6 +46,17 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
       run.update!(external_metadata: run.external_metadata.merge(ConflictRepairs::AutomaticScopeRecovery::METADATA_KEY => request))
       request
     end
+  end
+
+  def legacy_execution_budget(request)
+    return request if request.key?("deadline_at")
+
+    request.merge(
+      "deadline_at" => (Time.iso8601(request.fetch("admitted_at")) + ConflictRepairs::AutomaticScopeRecovery::EXECUTION_WINDOW).iso8601,
+      "max_execution_attempts" => [ request.fetch("max_execution_attempts", 1), 1 ].min,
+      "attempts_consumed" => request.fetch("attempts_consumed", 0),
+      "attempts" => request.fetch("attempts", [])
+    )
   end
 
   def finish_result(run, result)

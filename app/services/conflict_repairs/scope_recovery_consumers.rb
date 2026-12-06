@@ -4,8 +4,13 @@ module ConflictRepairs
   # @spec AUTO-MERGE-015
   class ScopeRecoveryConsumers
     CAPABILITY_KEY = "paid_scope_recovery_consumer"
-    PROTOCOL = 1
-    CAPABILITY = { "protocol" => PROTOCOL, "timeout_artifacts" => true, "replacement_ranges" => true }.freeze
+    PROTOCOL = 2
+    CAPABILITY = {
+      "protocol" => PROTOCOL,
+      "timeout_artifacts" => true,
+      "replacement_ranges" => true,
+      "bounded_attempts" => true
+    }.freeze
     MAX_AGE = 1.minute
 
     def self.capability
