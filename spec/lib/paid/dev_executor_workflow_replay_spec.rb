@@ -9,6 +9,8 @@ require "temporalio/worker/workflow_replayer"
 require "temporalio/workflow_history"
 require Rails.root.join("lib/paid/dev_executor_workflow_replay")
 
+Rails.application.eager_load!
+
 RSpec.describe Paid::DevExecutorWorkflowReplay, :no_db do
   let(:client) { instance_double(Temporalio::Client) }
   let(:handle) { instance_double(Temporalio::Client::WorkflowHandle) }
@@ -208,5 +210,25 @@ RSpec.describe Paid::DevExecutorWorkflowReplay, :no_db do
     output, status = run_preflight_with_registry(previous.to_yaml)
     expect(status.exitstatus).to eq(1), output
     expect(output).to include("Paid::DevExecutorWorkflowReplay::Unavailable", "registry")
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "allows AgentExecutionWorkflow-only registry changes at the production preflight boundary" do
+    previous = YAML.safe_load(Rails.root.join("config/temporal_patch_guards.yml").read, aliases: false)
+    previous.fetch("workflows").fetch("Workflows::AgentExecutionWorkflow").values.first["introduced_on"] = "1900-01-01"
+
+    output, status = run_preflight_with_registry(previous.to_yaml)
+    expect(status.success?).to be(true), output
+    expect(output).to include('"workflow_replay":[]')
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "rejects malformed or oversized registry input before replay" do
+    current = Rails.root.join("config/temporal_patch_guards.yml").read
+
+    [ "not a registry", "x" * 65_537, "workflows: [invalid" ].each do |previous|
+      expect { described_class.verify_registry!(previous, current) }
+        .to raise_error(described_class::Unavailable, /registry/)
+    end
   end
 end

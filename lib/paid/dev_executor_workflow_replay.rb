@@ -2,6 +2,7 @@
 
 require "digest"
 require "timeout"
+require "yaml"
 require "temporalio/client"
 require "temporalio/worker"
 require "temporalio/worker/workflow_replayer"
@@ -17,6 +18,24 @@ module Paid
     MAX_EVENTS = 10_000
     MAX_HISTORY_BYTES = 16 * 1024 * 1024
     MAX_TOTAL_BYTES = 64 * 1024 * 1024
+
+    def self.verify_registry!(previous, current)
+      outside_agent = [ previous, current ].map do |source|
+        raise Unavailable, "Workflow registry exceeds its qualification bound" unless source.is_a?(String) && source.bytesize <= 65_536
+
+        data = YAML.safe_load(source, aliases: false)
+        unless data.is_a?(Hash) && data["workflows"].is_a?(Hash) &&
+            data["workflows"]["Workflows::AgentExecutionWorkflow"].is_a?(Hash)
+          raise Unavailable, "Workflow registry shape is unsupported"
+        end
+        [ data.except("workflows"), data.fetch("workflows").except("Workflows::AgentExecutionWorkflow") ]
+      end
+      raise Unavailable, "Workflow registry changed outside AgentExecutionWorkflow" unless outside_agent.first == outside_agent.last
+
+      true
+    rescue Psych::Exception
+      raise Unavailable, "Workflow registry is invalid"
+    end
 
     def initialize(client: Paid.temporal_client, replayer: nil)
       @client = client

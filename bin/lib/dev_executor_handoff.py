@@ -55,6 +55,10 @@ result = ActiveRecord::Base.transaction do
 end
 if ENV.fetch("PAID_EXECUTOR_REPLAY_REQUIRED", "false") == "true"
   require Rails.root.join("lib/paid/dev_executor_workflow_replay")
+  Paid::DevExecutorWorkflowReplay.verify_registry!(
+    ENV.fetch("PAID_EXECUTOR_PREVIOUS_PATCH_GUARDS"),
+    Rails.root.join("config/temporal_patch_guards.yml").read(65_537)
+  )
   result[:workflow_replay] = Paid::DevExecutorWorkflowReplay.new.call
 end
 puts "executor_preflight:" + JSON.generate(result)
@@ -400,6 +404,10 @@ class ExecutorHandoff:
         environment.update(BUNDLE_FROZEN='true', GOOD_JOB_EXECUTION_MODE='external',
                            GOOD_JOB_ENABLE_CRON='false', GOOD_JOB_BOOTSTRAP_ON_START='false',
                            PAID_EXECUTOR_REPLAY_REQUIRED='true' if replay_required else 'false')
+        if replay_required:
+            environment['PAID_EXECUTOR_PREVIOUS_PATCH_GUARDS'] = self.previous_workflow_registry(state)
+        else:
+            environment.pop('PAID_EXECUTOR_PREVIOUS_PATCH_GUARDS', None)
         self.manager.command(['bundle', 'check'], cwd=Path(state['target']), environment=environment, timeout=60)
         output = self.manager.command(['bin/rails', 'runner', PREFLIGHT], cwd=Path(state['target']),
                                       environment=environment, timeout=60)
@@ -414,6 +422,16 @@ class ExecutorHandoff:
             raise HandoffError('executor service or queued-job compatibility is unavailable')
         if idle and (value['active_runs'] != 0 or value['executing_jobs'] != 0):
             raise HandoffError('admitted work is still active; preserve its owners')
+        return value
+
+    def previous_workflow_registry(self, state):
+        original = state['old']['agent']['revision'] + ':config/temporal_patch_guards.yml'
+        size = self.git(state['target'], 'cat-file', '-s', original)
+        if not size.isdigit() or int(size) > 65536:
+            raise HandoffError('previous workflow registry exceeds its qualification bound')
+        value = self.git(state['target'], 'show', original)
+        if len(value.encode()) > 65536:
+            raise HandoffError('previous workflow registry exceeds its qualification bound')
         return value
 
     def verify_workflow_compatibility(self, state):

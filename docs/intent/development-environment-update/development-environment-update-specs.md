@@ -18,6 +18,9 @@
   inventory. Unknown changes, replay failures, incomplete histories, unavailable
   observations and exhausted bounds SHALL defer before signals. Qualification
   SHALL NOT schedule activities, reset histories or change workflow state.
+  Patch-registry changes outside the AgentExecutionWorkflow section SHALL defer;
+  both registry inputs SHALL remain bounded to 64 KiB and bound to the compared
+  old and target revisions.
   *Code:* `bin/lib/dev_executor_handoff.py`, `lib/paid/dev_executor_workflow_replay.rb`.
   *Tests:* `spec/lib/paid/dev_executor_handoff_spec.rb`,
   `spec/support/dev_executor_handoff_cases.py`,

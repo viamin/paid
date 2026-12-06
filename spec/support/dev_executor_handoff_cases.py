@@ -585,6 +585,11 @@ class ExecutorCases(unittest.TestCase):
     def preflight_fixture(self):
         state = self.prepared()
         state['old']['agent']['service_identity'] = 'same-services'
+        state['old']['agent']['revision'] = 'a' * 40
+        patcher = patch.object(self.executor, 'git', side_effect=lambda target, *args:
+                               '13' if args[0] == 'cat-file' else 'workflows: {}')
+        patcher.start()
+        self.addCleanup(patcher.stop)
         value = {'service_identity': 'same-services', 'unknown_jobs': [], 'active_runs': 0, 'executing_jobs': 0,
                  'deployment_revision': 'development:' + self.revision + ':' + hashlib.sha256(b'').hexdigest()}
         return state, value
@@ -606,6 +611,15 @@ class ExecutorCases(unittest.TestCase):
                 patch.object(self.manager, 'command', side_effect=['complete', 'executor_preflight:' + json.dumps(value)]) as command:
             self.assertEqual(self.executor.preflight(state, True), value)
             self.assertEqual(command.call_args.kwargs['environment']['PAID_EXECUTOR_REPLAY_REQUIRED'], 'true')
+            self.assertEqual(command.call_args.kwargs['environment']['PAID_EXECUTOR_PREVIOUS_PATCH_GUARDS'], 'workflows: {}')
+            self.executor.git.assert_any_call(state['target'], 'show', 'a' * 40 + ':config/temporal_patch_guards.yml')
+
+    def test_oversized_previous_registry_is_rejected_before_reading_its_blob(self):
+        state, _ = self.preflight_fixture()
+        with patch.object(self.executor, 'git', return_value='65537') as git:
+            with self.assertRaisesRegex(HandoffError, 'registry exceeds'):
+                self.executor.previous_workflow_registry(state)
+            git.assert_called_once_with(state['target'], 'cat-file', '-s', 'a' * 40 + ':config/temporal_patch_guards.yml')
 
     def test_successful_replay_does_not_allow_stopping_active_work(self):
         state, value = self.preflight_fixture()
