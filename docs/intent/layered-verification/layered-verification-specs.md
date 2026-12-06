@@ -370,6 +370,29 @@
   *Tests:* `spec/requests/inbox_spec.rb`
   *Code:* `app/controllers/inbox_controller.rb` (#4433, #4434)
 
+- [x] **LAYERED-VERIFY-033** — An authorized operator MAY resolve a retained
+  `LayeredVerificationFinding` only through the shared Inbox/API/MCP
+  verified-repair command, supplying a rationale, the current code revision,
+  the obligation source revision, and targeted new acceptance-result IDs. The
+  command SHALL immediately revalidate the current default-branch revision and
+  canonical source content; every targeted result SHALL belong to the finding's
+  obligation, bind both revisions, and be `completed` with `supported`
+  coverage. It SHALL append each receipt (actor, rationale, revisions, and
+  evidence IDs) to the finding's append-only resolution history while
+  preserving the original finding, observations, check limitations, and
+  detecting results. Failed, incomplete, unavailable, stale, or mismatched
+  checks SHALL keep the finding open. This implementation-repair resolution
+  SHALL NOT approve or alter canonical intent, and a later distinct
+  contradictory observation SHALL reopen the same finding per
+  `LAYERED-VERIFY-017`; resolving that recurrence SHALL append a further
+  receipt rather than replace earlier repair history.
+  *Tests:* `spec/services/inbox/resolve_verified_layered_verification_finding_spec.rb`,
+  `spec/requests/inbox_spec.rb`, `spec/requests/api/v1/inbox_spec.rb`,
+  `spec/mcp/tools/resolve_verified_layered_verification_finding_spec.rb`
+  *Code:* `app/services/inbox/resolve_verified_layered_verification_finding.rb`,
+  `app/controllers/inbox_controller.rb`, `app/controllers/api/v1/inbox_controller.rb`,
+  `app/mcp/tools/resolve_verified_layered_verification_finding.rb` (#5990)
+
 ## Change impact, interruption, and cancellation
 
 - [x] **LAYERED-VERIFY-019** — A change to an obligation's source, its
