@@ -45,6 +45,23 @@ RSpec.describe Activities::EnhanceIssueActivity do
   end
 
   # @spec AUTOMATION-PHASES-008
+  # @spec EXCEPTION-NOTIFY-005
+  it "records an incident repair target in the source issue before implementation" do
+    create(:exception_incident, account: project.account, project: project,
+      github_issue_number: issue.github_number, github_issue_url: "#{project.github_url}/issues/#{issue.github_number}")
+    issue.update!(body: "#{ExceptionHandler::RepairTarget::HEADING}\n#{ExceptionHandler::RepairTarget::PENDING}")
+    allow(client).to receive(:issue).and_return(OpenStruct.new(body: issue.body))
+    allow(client).to receive(:update_issue)
+    log_agent_stdout({ sufficient_context: true, comment_body: structured_comment_body,
+      repair_target: "Collector provisioning retries are bounded and the timeout is reported for assessment." }.to_json)
+
+    activity.execute(agent_run_id: agent_run.id)
+
+    expect(issue.reload.body).to include("Collector provisioning retries are bounded")
+    expect(client).to have_received(:update_issue).with(project.full_name, issue.github_number,
+      body: a_string_including("Collector provisioning retries are bounded"))
+  end
+
   it "completes an issue-preparation continuation grant when enhancement finishes" do
     grant = create(:work_item_continuation_grant, project:, issue:,
       start_phase: "issue_preparation", endpoint: "issue_preparation")

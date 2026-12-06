@@ -34,3 +34,23 @@
   `HandleExceptionJob`.
   *Code:* `config/initializers/exception_notification.rb`.
   *Test:* `spec/integration/exception_notification/rack_spec.rb`.
+
+- [x] **EXCEPTION-NOTIFY-005** — When Paid files an allowlisted exception
+  incident as an issue, it SHALL require the trusted issue-analysis and
+  enhancement path to record a revision-bound, assessable repair target before
+  implementation. The target SHALL be grounded by the agent in incident and
+  owning-intent context; when that context is insufficient it SHALL instead be
+  a specific clarification or technical investigation with an owner and
+  release condition. Legacy merged incident issues MAY receive a bounded target
+  only through normal closeout assessment using preserved incident provenance;
+  that reconciliation SHALL preserve the incident, producer, merged revision,
+  and assessment history and SHALL NOT claim live recovery or start a coding
+  run.
+  *Code:* `app/services/exception_handler/issue_filer.rb`,
+  `app/services/exception_handler/repair_target.rb`,
+  `app/temporal/activities/analyze_issue_activity.rb`,
+  `app/temporal/activities/enhance_issue_activity.rb`,
+  `app/services/partial_closeouts/audit_evidence.rb`.
+  *Tests:* `spec/services/exception_handler/issue_filer_spec.rb`,
+  `spec/temporal/activities/analyze_issue_activity_spec.rb`,
+  `spec/temporal/activities/enhance_issue_activity_spec.rb`.
