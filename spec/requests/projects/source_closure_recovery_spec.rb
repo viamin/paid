@@ -51,6 +51,22 @@ RSpec.describe "Source-closure recovery" do
   end
 
   # @spec PARTIAL-CLOSEOUT-065
+  it "reports a state transition before shared request acceptance" do
+    sign_in user
+    allow(PartialCloseouts::RequestSourceClosureRecovery).to receive(:call).and_wrap_original do |original, **arguments|
+      AgentRun.find(arguments.fetch(:agent_run).id).update!(status: "completed")
+      original.call(**arguments)
+    end
+
+    expect {
+      post retry_source_closure_project_agent_run_path(project, run)
+    }.not_to have_enqueued_job(SourceClosureRecoveryJob)
+
+    expect(flash[:alert]).to include("not waiting")
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
+  end
+
+  # @spec PARTIAL-CLOSEOUT-065
   it "reports a queued but unaudited request without a duplicate enqueue" do
     sign_in user
     allow(Audit::RecordEvent).to receive(:call).and_raise(ActiveRecord::RecordInvalid.new(AccountActivityEvent.new))

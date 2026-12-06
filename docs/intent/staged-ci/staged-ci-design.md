@@ -51,7 +51,9 @@ project-settings interface after the corresponding remote gates are available:
 
 Required-gate workflows must not have workflow-level path filters: the gate must
 report even on unrelated ready PRs. Gate expensive jobs internally and let the
-aggregate accept skips only with explicit irrelevant-change evidence. This
+aggregate accept skips only with explicit irrelevant-change evidence for that
+job; missing detector output and failed or unrun selected work remain failing
+evidence. This
 supersedes workflow-level filtering for the mutation workflow. Specialized CI's
 lint outputs can justify skipping unrelated benchmarks or fuzzing.
 

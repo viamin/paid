@@ -49,6 +49,18 @@ RSpec.describe Tools::RetrySourceClosure do
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 
+  # @spec PARTIAL-CLOSEOUT-065
+  it "refuses a state transition before shared request acceptance" do
+    allow(PartialCloseouts::RequestSourceClosureRecovery).to receive(:call).and_wrap_original do |original, **arguments|
+      AgentRun.find(arguments.fetch(:agent_run).id).update!(status: "completed")
+      original.call(**arguments)
+    end
+
+    expect { tool.call(agent_run_id: run.id, confirmed: true) }.to raise_error(ArgumentError, /not waiting/)
+    expect(SourceClosureRecoveryJob).not_to have_been_enqueued
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
+  end
+
   it "rejects a run outside the user's tenant" do
     foreign_run = create(:agent_run, status: "waiting_recovery")
     expect { tool.call(agent_run_id: foreign_run.id, confirmed: true) }.to raise_error(ActiveRecord::RecordNotFound)

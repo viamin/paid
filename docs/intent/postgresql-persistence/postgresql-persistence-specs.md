@@ -129,6 +129,32 @@
   *Code:* `RestoreNonrecursiveStrategyTenantPolicies`, strategy reference `fx`
   functions and triggers.
 
+- [x] **POSTGRESQL-PERSISTENCE-044** — Project audit history SHALL ignore
+  timestamp-only touches and the existing excluded operational fields, including
+  when those writes change `updated_at`. Business attributes and agent run counts
+  SHALL remain audited with version timestamp metadata. Updating or rolling back
+  the trigger SHALL preserve existing history; rollback SHALL restore the prior
+  audit behavior.
+  *Tests:* `spec/migrations/exclude_project_audit_timestamp_changes_spec.rb`.
+  *Code:* `ExcludeProjectAuditTimestampChanges`, `logidze_on_projects_v03.sql`.
+
+- [x] **POSTGRESQL-PERSISTENCE-046** — For inline audit updates, business-row
+  JSON and hstore conversion SHALL exclude the journal payload. Typed changes,
+  timestamp metadata, include/exclude filters, overflow fallback, compaction,
+  debounce, manual history changes and detached logging SHALL preserve existing
+  behavior. A reversible function update SHALL preserve existing histories.
+  *Tests:* `spec/migrations/optimize_logidze_business_row_conversions_spec.rb`.
+  *Code:* `OptimizeLogidzeBusinessRowConversions`, `logidze_logger_v06.sql`.
+
+- [x] **POSTGRESQL-PERSISTENCE-047** — User-settings audit history SHALL ignore
+  round-robin scheduling cursor changes and timestamp-only touches while
+  persisting those fields normally. Preference changes SHALL remain audited
+  with version timestamp metadata. Trigger updates and rollback SHALL preserve
+  existing history; rollback SHALL restore auditing of cursor changes.
+  *Tests:* `spec/migrations/exclude_user_settings_operational_audit_changes_spec.rb`.
+  *Code:* `ExcludeUserSettingsOperationalAuditChanges`,
+  `logidze_on_user_settings_v02.sql`.
+
 - [x] **POSTGRESQL-PERSISTENCE-045** — Ordinary Project reads, including locked
   reloads, SHALL omit audit history while retaining business attributes. Explicit
   `with_log_data` and `reload_log_data` access SHALL retain complete history and

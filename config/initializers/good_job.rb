@@ -113,6 +113,12 @@ Rails.application.configure do
       cron: "1-59/5 * * * *",
       class: "PollWorkflowHealthCheckJob"
     },
+    reconcile_image_executions: {
+      cron: "1-59/5 * * * *",
+      class: "ReconcileImageExecutionsJob",
+      queue: "maintenance",
+      description: "Reconcile expired scheduler-owned review image resources"
+    },
     stale_run_detector: {
       cron: "2-59/5 * * * *",
       class: "StaleRunDetectorJob"
