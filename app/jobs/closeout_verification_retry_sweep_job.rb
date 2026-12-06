@@ -45,7 +45,8 @@ class CloseoutVerificationRetrySweepJob < ApplicationJob
     else
       source_pr = run.project.issues.pull_requests_only.find_by(github_number: run.source_pull_request_number,
         pr_review_phase: "merged", merged_commit_sha: run.base_commit_sha)
-      CloseoutVerifications::Admit.call(source_pr:, merge_commit_sha: run.base_commit_sha) if source_pr
+      CloseoutVerifications::Admit.call(source_pr:, merge_commit_sha: run.base_commit_sha,
+        mapping_ids: [ run.closeout_mapping_id ]) if source_pr
     end
   end
 end

@@ -26,7 +26,16 @@ module Capacity
         now: now
       )
       @global_requested_resources = Capacity::RequestedResources.sum_runs(@inflight_runs)
+      refresh_execution_promises!
       self
+    end
+
+    def execution_promises
+      @execution_promises ||= ExecutionPromises.capture(now: now)
+    end
+
+    def refresh_execution_promises!
+      @execution_promises = ExecutionPromises.capture(now: now)
     end
 
     def global_requested_resources
@@ -70,6 +79,14 @@ module Capacity
         account_id: agent_run.project&.account_id,
         project_id: agent_run.project_id,
         started_at: started_at.in_time_zone
+      }
+    end
+
+    def record_admitted_image(reservation)
+      @recent_starts << {
+        account_id: reservation.account_id,
+        project_id: reservation.project_id,
+        reserved_at: reservation.admitted_at
       }
     end
 
