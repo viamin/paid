@@ -2,3 +2,9 @@
 --format progress
 --color
 --profile 5
+
+--require ./.ephemeral-tests/workflow_task_environment.rb
+--pattern spec/temporal/workflows/agent_execution_workflow_terminal_control_spec.rb
+--seed 6148
+--format json
+--out tmp/test_prof/workflow-task-6148.json
