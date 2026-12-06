@@ -468,7 +468,7 @@
   *Tests:* `spec/temporal/activities/clone_repo_activity_spec.rb`.
   *Code:* `Activities::CloneRepoActivity`.
 
-- [ ] **TEMPORAL-ORCHESTRATION-030** — When an SDK workflow-task interruption
+- [x] **TEMPORAL-ORCHESTRATION-030** — When an SDK workflow-task interruption
   escapes `AgentExecutionWorkflow` without an application outcome, new histories
   SHALL propagate the same interruption without scheduling cleanup, janitor,
   failure-publication, or infrastructure-requeue activities. Successful outcomes,

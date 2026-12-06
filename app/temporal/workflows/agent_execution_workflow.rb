@@ -84,6 +84,7 @@ module Workflows
     # instead of staying permanently failed.
     PRE_RUNNER_INFRA_PATTERNS = AgentRun::PRE_RUNNER_INFRA_KEYWORDS
 
+    # @spec TEMPORAL-ORCHESTRATION-030
     def execute(input)
       inherited_error = $!
       cleanup_after_outcome = Temporalio::Workflow.patched("cleanup-after-workflow-outcome-v1")
