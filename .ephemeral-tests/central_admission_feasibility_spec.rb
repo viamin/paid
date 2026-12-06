@@ -42,8 +42,10 @@ module Rdr084Feasibility
   class LaneModel
     attr_reader :running, :claim
 
-    def initialize
+    def initialize(protect_pending_slots: true)
       @limits = { control: 2.gigabytes, interactive: 2.gigabytes, background: 8.gigabytes }
+      @slot_limits = { control: 2, interactive: 1, background: 2 }
+      @protect_pending_slots = protect_pending_slots
       @running = {}
       @claim = nil
     end
@@ -59,7 +61,8 @@ module Rdr084Feasibility
 
       @claim = nil if claim && claim.fetch(:expires_at) <= now
       held = lane == :background && claim && claim.fetch(:id) != id ? claim.fetch(:bytes) : 0
-      return false if bytes > available(lane) - held
+      held_slots = @protect_pending_slots && held.positive? ? 1 : 0
+      return false if bytes > available(lane) - held || available_slots(lane) < held_slots + 1
 
       running[id] = { lane: lane, bytes: bytes }
       @claim = nil if claim && claim.fetch(:id) == id
@@ -68,6 +71,10 @@ module Rdr084Feasibility
 
     def finish(id)
       running.delete(id)
+    end
+
+    def available_slots(lane)
+      @slot_limits.fetch(lane) - running.values.count { |entry| entry.fetch(:lane) == lane }
     end
 
     def available(lane)
@@ -161,6 +168,22 @@ RSpec.describe "RDR-084 admission feasibility" do
     expect(lanes.start(id: :image, lane: :background, bytes: 3.gigabytes)).to be(true)
     expect(lanes.claim).to be_nil
     expect(lanes.available(:background)).to eq(1.gigabyte)
+  end
+
+  it "protects a project slot even when a later small agent would fit the remaining memory" do
+    memory_only = Rdr084Feasibility::LaneModel.new(protect_pending_slots: false)
+    [ memory_only, lanes ].each do |model|
+      expect(model.start(id: :agent_a, lane: :background, bytes: 4.gigabytes)).to be(true)
+      expect(model.start(id: :agent_b, lane: :background, bytes: 4.gigabytes)).to be(true)
+      model.request_image(id: :image, expires_at: 1.hour.from_now)
+      model.finish(:agent_a)
+    end
+
+    expect(memory_only.start(id: :later_agent, lane: :background, bytes: 1.gigabyte)).to be(true)
+    expect(memory_only.start(id: :image, lane: :background, bytes: 3.gigabytes)).to be(false)
+    expect(lanes.start(id: :later_agent, lane: :background, bytes: 1.gigabyte)).to be(false)
+    expect(lanes.start(id: :image, lane: :background, bytes: 3.gigabytes)).to be(true)
+    expect(lanes.available_slots(:background)).to eq(0)
   end
 
   it "preserves interactive and control-plane capacity while background is full" do
