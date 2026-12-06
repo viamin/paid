@@ -79,6 +79,48 @@ RSpec.describe ProcessRunQueueJob do
     expect(ExecutionReservation.count).to eq(1)
   end
 
+  # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-006
+  it "recovers a lost unstarted delivery without renewing the request or accepting its old job" do
+    described_class.new.perform
+    reservation.reload
+    original_job_id = reservation.dispatch_job_id
+    original_expiry = reservation.request_expires_at
+
+    travel 6.minutes do
+      described_class.new.perform
+    end
+
+    expect(reservation.reload.state).to eq("admitted")
+    expect(reservation.dispatch_job_id).not_to eq(original_job_id)
+    expect(reservation.request_expires_at).to eq(original_expiry)
+    expect(reservation.started_at).to be_nil
+    expect(build_request.reload.receipt["attempt_consumed"]).to be(false)
+    expect(BuildReviewDependencyImageJob).to have_been_enqueued.exactly(2).times
+
+    allow(ReviewDependencyImages::Build).to receive(:call)
+    old_delivery = BuildReviewDependencyImageJob.new(build_request.id, reservation.id, reservation.generation)
+    old_delivery.job_id = original_job_id
+    old_delivery.perform(*old_delivery.arguments)
+
+    expect(ReviewDependencyImages::Build).not_to have_received(:call)
+  end
+
+  # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-006
+  it "does not recover an unstarted delivery over an unresolved container creation intent" do
+    described_class.new.perform
+    original_job_id = reservation.reload.dispatch_job_id
+    build_request.reload.update!(receipt: build_request.receipt.merge("container_name" => "possibly-created-image"))
+
+    travel 6.minutes do
+      described_class.new.perform
+    end
+
+    expect(reservation.reload.state).to eq("admitted")
+    expect(reservation.dispatch_job_id).to eq(original_job_id)
+    expect(ReviewDependencyBuild.active).to include(build_request)
+    expect(BuildReviewDependencyImageJob).to have_been_enqueued.once
+  end
+
   # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-006
   it "settles an expired waiting request without retaining its host promise" do
     reservation.update!(state: "waiting")
@@ -143,8 +185,8 @@ RSpec.describe ProcessRunQueueJob do
           requirements_error: nil, compatibility_failures: {}, health_failures: {}))
     end
 
-    def native_candidate(created_at:)
-      create(:agent_run, project: project, initiating_user: user, synthetic: true,
+    def native_candidate(created_at:, candidate_project: project, candidate_user: user)
+      create(:agent_run, project: candidate_project, initiating_user: candidate_user, synthetic: true,
         agent_type: "internal_agent", goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL,
         trigger_type: "manual", base_commit_sha: "a" * 40, created_at: created_at,
         external_metadata: {
@@ -154,6 +196,31 @@ RSpec.describe ProcessRunQueueJob do
             "command" => "true", "commit_sha" => "a" * 40
           }
         })
+    end
+
+    # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-009
+    it "includes an active image in agent-only fair-share ordering" do
+      stub_const("ProcessRunQueueJob::MAX_STARTS_PER_PERFORM", 1)
+      build_request.update!(status: "running")
+      other_account = create(:account)
+      other_user = create(:user, :owner, account: other_account)
+      other_project = create(:project, account: other_account, created_by: other_user)
+      other_user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 4,
+        max_parallel_agents_per_project: 2)
+      [ account, other_account ].each do |candidate_account|
+        setting = candidate_account.tenant_setting || candidate_account.build_tenant_setting
+        setting.update!(queue_fairness_mode: "fair_share")
+      end
+      older = native_candidate(created_at: 2.minutes.ago)
+      newer = native_candidate(created_at: 1.minute.ago,
+        candidate_project: other_project, candidate_user: other_user)
+
+      described_class.new.perform
+
+      expect(newer.reload.status).to eq("running")
+      expect(older.reload.status).to eq("queued")
+      expect(build_request.reload.status).to eq("running")
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
     end
 
     # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-009

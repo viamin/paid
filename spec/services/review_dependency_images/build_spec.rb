@@ -69,6 +69,37 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
       expect(backend).not_to have_received(:create_container)
       expect(reservation.reload.started_at).to be_nil
     end
+
+    # @spec EXECUTION-ADMISSION-006 EXECUTION-ADMISSION-010
+    it "preserves an active permit when new image admissions are disabled" do
+      allow(backend).to receive(:exec_in_container) do |*_arguments, **_options, &output|
+        FeatureFlags.disable!(:central_execution_admission, project: project)
+        FeatureFlags.disable!(:prepared_review_dependency_builds, project: project)
+        output.call(:stdout, "complete")
+        [ "complete", "", 0 ]
+      end
+
+      described_class.call(build: record, backend: backend, execution_permit: permit)
+
+      expect(record.reload.status).to eq("succeeded"), record.receipt.inspect
+      expect(reservation.reload.state).to eq("released")
+      expect(backend).to have_received(:commit_container).once
+    end
+
+    # @spec EXECUTION-ADMISSION-006 EXECUTION-ADMISSION-010
+    it "lets an active image finish when its account pauses new scheduling" do
+      allow(backend).to receive(:exec_in_container) do |*_arguments, **_options, &output|
+        record.account.update!(scheduler_paused_at: Time.current)
+        output.call(:stdout, "complete")
+        [ "complete", "", 0 ]
+      end
+
+      described_class.call(build: record, backend: backend, execution_permit: permit)
+
+      expect(record.reload.status).to eq("succeeded"), record.receipt.inspect
+      expect(reservation.reload.state).to eq("released")
+      expect(backend).to have_received(:commit_container).once
+    end
   end
 
   it "binds the approved resource limits to the recipe identity" do
