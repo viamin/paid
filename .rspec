@@ -1,4 +1,6 @@
 --require spec_helper
 --format progress
---color
---profile 5
+--pattern spec/temporal/workflow_replay_fixtures_spec.rb
+--seed 17271
+--format json
+--out tmp/test_prof/legacy-startup-red.json
