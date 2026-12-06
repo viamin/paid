@@ -352,7 +352,15 @@
   trusted unpaused work, cost and PR token limits SHALL remain enforced at
   admission and execution, with authorization checked again before evidence
   publication. Reassessment SHALL use the existing harness scope assessor,
-  fence both provider revisions, and have a 45-second ceiling and no assessment retry.
+  fence both provider revisions, and have a 45-second ceiling. A completed
+  assessment allowance SHALL be consumed only by a valid approved or rejected
+  decision. Before each external execution, recovery SHALL durably reserve one
+  attempt from a finite default budget of three attempts within fifteen minutes
+  of admission; timeout and classified transient provider or transport failures
+  consume an attempt and actual cost, then use bounded backoff with jitter for a
+  successor delivery. Deterministic incomplete or truncated comparison evidence,
+  invalid configuration or authentication failures, and valid approval or rejection
+  SHALL record an actionable terminal category and SHALL NOT repeat inference.
   A queued request whose delivery failed before class instantiation with
   `ActiveJob::UnknownJobClassError` MAY be redelivered once through the existing
   job framework. Recovery SHALL retain its failed job record, consumed allowance and

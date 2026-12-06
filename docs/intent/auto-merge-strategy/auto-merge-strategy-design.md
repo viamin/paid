@@ -165,7 +165,15 @@ scanning may admit one artifact-only reassessment per producer. Admission requir
 current automatic conflict repair and continuation authority, an authorized actor,
 trusted unpaused work, and remaining cost, token and follow-up budgets. It reserves
 one existing PR follow-up allowance and atomically records its job and exact range.
-Repeated scans or failed jobs do not renew this allowance. Execution rechecks
+Repeated scans or failed jobs do not renew this allowance. A completed assessment
+means only a valid approved or rejected decision; unavailable evidence does not
+spend that decision allowance. Recovery instead reserves each external execution
+attempt before work begins and may use at most three attempts within fifteen
+minutes of admission. Transient harness, timeout, and transport failures consume
+that finite attempt and cost budget, then schedule the next attempt with bounded
+backoff and jitter. Incomplete comparison evidence, authentication or configuration
+failures, and valid decisions are terminal and actionable rather than retryable.
+Execution rechecks
 current authority before external work and immutable publication, fences the
 admitted provider range, and has a 45-second ceiling with no assessment retry. A
 delivery that ended with `ActiveJob::UnknownJobClassError` before the request
