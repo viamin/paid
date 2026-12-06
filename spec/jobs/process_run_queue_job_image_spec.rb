@@ -233,6 +233,22 @@ RSpec.describe ProcessRunQueueJob do
         })
     end
 
+    def image_request_for_other_account
+      other_account = create(:account)
+      other_user = create(:user, :owner, account: other_account)
+      other_project = create(:project, account: other_account, created_by: other_user)
+      other_user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 4,
+        max_parallel_agents_per_project: 2)
+      FeatureFlags.enable!(:central_execution_admission, project: other_project)
+      FeatureFlags.enable!(:prepared_review_dependency_builds, project: other_project)
+      newer_build = create(:review_dependency_build, project: other_project, user: other_user,
+        status: "pending_admission", receipt: { "limits" => ReviewDependencyBuild::LIMITS,
+          "attempt_consumed" => false })
+      newer_build.update!(dependency_key: ReviewDependencyImages::Manifest.new(newer_build.manifest).key)
+      [ newer_build, create(:execution_reservation, review_dependency_build: newer_build,
+        requested_at: Time.current, request_expires_at: 59.minutes.from_now) ]
+    end
+
     # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-006
     it "rejects changed image source without aborting admission of another eligible agent" do
       build_request.update!(manifest: build_request.manifest.merge("recipe" => "b" * 64))
@@ -268,17 +284,7 @@ RSpec.describe ProcessRunQueueJob do
       reservation.update!(state: "waiting")
       original_expiry = reservation.reload.request_expires_at
       native_candidate(created_at: 2.minutes.ago).update!(status: "running")
-      other_account = create(:account)
-      other_user = create(:user, :owner, account: other_account)
-      other_project = create(:project, account: other_account, created_by: other_user)
-      other_user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 4,
-        max_parallel_agents_per_project: 2)
-      newer_build = create(:review_dependency_build, project: other_project, user: other_user,
-        status: "pending_admission", receipt: { "limits" => ReviewDependencyBuild::LIMITS,
-          "attempt_consumed" => false })
-      newer_build.update!(dependency_key: ReviewDependencyImages::Manifest.new(newer_build.manifest).key)
-      newer = create(:execution_reservation, review_dependency_build: newer_build,
-        requested_at: Time.current, request_expires_at: 59.minutes.from_now)
+      newer_build, newer = image_request_for_other_account
       newer_expiry = newer.reload.request_expires_at
 
       expect { described_class.new.perform }.not_to raise_error
