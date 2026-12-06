@@ -1,30 +1,261 @@
-#!/usr/bin/env bash
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
 # @spec REPO-DEPENDENCY-AUDIT-001, REPO-DEPENDENCY-AUDIT-002,
-# @spec REPO-DEPENDENCY-AUDIT-006
-set -euo pipefail
+# @spec REPO-DEPENDENCY-AUDIT-006, REPO-DEPENDENCY-AUDIT-009,
+# @spec REPO-DEPENDENCY-AUDIT-010, REPO-DEPENDENCY-AUDIT-011,
+# @spec REPO-DEPENDENCY-AUDIT-012, REPO-DEPENDENCY-AUDIT-013,
+# @spec REPO-DEPENDENCY-AUDIT-014, REPO-DEPENDENCY-AUDIT-015
+#
+# Runs the repository security audit phases and applies the audit failure
+# contract shared by every audit component. See
+# docs/intent/repo-dependency-audit/repo-dependency-audit-design.md.
+#
+# Component exit statuses:
+#
+#   0  the scan completed and found nothing blocking
+#   1  the scan completed and found blocking findings
+#   2  the scan did not complete (transient)
+#   3  a deterministic configuration or policy error
+#   4  an unclassified failure
+#
+# A completed finding and a configuration error stop the run on the first
+# attempt. Only a phase that did not complete is retried, and only that
+# phase is retried: the phases that already completed are not repeated.
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo_root="$(cd "${script_dir}/.." && pwd)"
+require "digest"
+require "open3"
 
-export PATH="${script_dir}:${PATH}"
+module Security
+  PASS = 0
+  FINDINGS = 1
+  INCOMPLETE = 2
+  CONFIGURATION = 3
+  UNKNOWN = 4
 
-cd "${repo_root}"
+  STATUS_LABELS = {
+    PASS => "passed",
+    FINDINGS => "completed findings",
+    INCOMPLETE => "incomplete scan",
+    CONFIGURATION => "configuration error",
+    UNKNOWN => "unclassified failure"
+  }.freeze
 
-echo "== Security: Secret scan =="
-bin/secret-scan --repo
+  AuditOutcome = Struct.new(:status, :reason, keyword_init: true)
 
-echo "== Security: Brakeman =="
-bin/brakeman --quiet --no-pager --exit-on-warn --exit-on-error
+  # Runs one audit component and classifies the status it exits with.
+  class AuditCommand
+    def initialize(repo_root:)
+      @repo_root = repo_root
+      @child_pid = nil
+      install_signal_handlers
+    end
 
-echo "== Security: Gem audit =="
-bin/bundler-audit
+    def run(command)
+      pid = Process.spawn(*command, chdir: @repo_root, pgroup: true)
+      @child_pid = pid
+      _pid, status = Process.waitpid2(pid)
+      @child_pid = nil
+      classify(status)
+    rescue Errno::ENOENT, Errno::EACCES => e
+      AuditOutcome.new(status: CONFIGURATION, reason: "could not be started (#{e.message})")
+    end
 
-echo "== Security: Yarn audit =="
-# yarn audit exit codes are not enough on their own: yarn exits 0 on a
-# clean audit but also on registry/network/parse failures, and exits
-# non-zero on advisory findings. The wrapper classifies scanner failures
-# vs findings, enforces the allowlist at config/security/yarn-audit-allowlist.yml,
-# and prints a structured summary that CI logs and humans can both read.
-bin/yarn-audit-check "$@"
+    private
 
-echo "All security checks passed."
+    def classify(status)
+      exit_status = status.exitstatus || (128 + status.termsig.to_i)
+
+      case exit_status
+      when PASS then AuditOutcome.new(status: PASS, reason: nil)
+      when FINDINGS then AuditOutcome.new(status: FINDINGS, reason: "reported findings")
+      when INCOMPLETE then AuditOutcome.new(status: INCOMPLETE, reason: "did not complete")
+      when CONFIGURATION then AuditOutcome.new(status: CONFIGURATION, reason: "reported a configuration error")
+      else AuditOutcome.new(status: UNKNOWN, reason: "failed with an unclassified status (#{exit_status})")
+      end
+    end
+
+    def install_signal_handlers
+      Signal.trap("INT") { cancel(2) }
+      Signal.trap("TERM") { cancel(15) }
+    end
+
+    def cancel(signal_number)
+      terminate_child
+      warn "Security audit cancelled by SIG#{signal_number == 2 ? 'INT' : 'TERM'}."
+      exit(128 + signal_number)
+    end
+
+    def terminate_child
+      return unless @child_pid
+
+      Process.kill("TERM", -@child_pid)
+    rescue Errno::ESRCH, Errno::EPERM
+      nil
+    end
+  end
+
+  # Runs the audit phases in order and applies the audit failure contract.
+  class AuditRunner
+    DEFAULT_MAX_ATTEMPTS = 3
+    DEFAULT_RETRY_DELAY_SECONDS = 10
+    DEFAULT_MAX_ELAPSED_SECONDS = 600
+
+    PHASES = [
+      { label: "Secret scan", command: %w[bin/secret-scan --repo] },
+      { label: "Brakeman", command: %w[bin/brakeman --quiet --no-pager --exit-on-warn --exit-on-error] },
+      { label: "Gem audit", command: %w[bin/bundler-audit] },
+      { label: "Yarn audit", command: %w[bin/yarn-audit-check] }
+    ].freeze
+
+    def initialize(repo_root:, arguments: [], env: ENV)
+      @repo_root = repo_root
+      @arguments = arguments
+      @env = env
+      @started_at = monotonic_time
+      @command = AuditCommand.new(repo_root: repo_root)
+    end
+
+    def run
+      fingerprint = working_tree_fingerprint
+
+      phases.each do |phase|
+        outcome = run_phase(phase, fingerprint)
+        return outcome.status unless outcome.status == PASS
+      end
+
+      puts "All security checks passed."
+      PASS
+    end
+
+    private
+
+    def phases
+      yarn = PHASES.last
+      [*PHASES[0..-2], yarn.merge(command: yarn[:command] + @arguments)]
+    end
+
+    def run_phase(phase, fingerprint)
+      attempt = 1
+
+      loop do
+        announce(phase, attempt)
+        outcome = @command.run(phase[:command])
+        return outcome if outcome.status == PASS
+
+        reason = outcome.status == INCOMPLETE ? stop_reason(attempt, fingerprint) : :stop
+        if reason.nil?
+          warn "#{phase[:label]} did not complete; retrying (attempt #{attempt}/#{max_attempts})."
+          sleep(backoff(attempt))
+          attempt += 1
+          next
+        end
+
+        outcome = stop_outcome(outcome, attempt, reason)
+        report_failure(phase, outcome)
+        return outcome
+      end
+    end
+
+    # A phase is retried only while it did not complete, the attempt and
+    # time budgets allow another try, and the inputs it read are unchanged.
+    def stop_reason(attempt, fingerprint)
+      return :attempts_exhausted if attempt >= max_attempts
+      return :time_budget_exhausted if elapsed + backoff(attempt) > max_elapsed_seconds
+      return :inputs_changed if fingerprint && working_tree_fingerprint != fingerprint
+
+      nil
+    end
+
+    def stop_outcome(outcome, attempt, reason)
+      case reason
+      when :inputs_changed
+        AuditOutcome.new(
+          status: UNKNOWN,
+          reason: "the working tree changed during the audit, so the completed phases no longer apply"
+        )
+      when :time_budget_exhausted
+        AuditOutcome.new(status: INCOMPLETE, reason: "did not complete within the audit time budget")
+      when :attempts_exhausted
+        AuditOutcome.new(
+          status: INCOMPLETE,
+          reason: "did not complete after #{attempt} #{attempt == 1 ? 'attempt' : 'attempts'}"
+        )
+      else
+        outcome
+      end
+    end
+
+    def report_failure(phase, outcome)
+      warn "Security audit failed: #{phase[:label]} #{outcome.reason}."
+      warn "  audit status: #{outcome.status} (#{STATUS_LABELS.fetch(outcome.status)})"
+    end
+
+    def announce(phase, attempt)
+      suffix = attempt > 1 ? " (attempt #{attempt}/#{max_attempts})" : ""
+      puts "== Security: #{phase[:label]}#{suffix} =="
+    end
+
+    # The fingerprint covers the committed revision and the tracked working
+    # tree, so a phase result is only reused while its inputs are unchanged.
+    def working_tree_fingerprint
+      head = git_output("rev-parse", "HEAD")
+      return nil unless head
+
+      Digest::SHA256.hexdigest([head, git_output("ls-files", "-s"), git_output("diff")].join("\n"))
+    end
+
+    def git_output(*arguments)
+      output, status = Open3.capture2("git", *arguments, chdir: @repo_root)
+      status.success? ? output : nil
+    end
+
+    def max_attempts
+      integer_setting("SECURITY_AUDIT_MAX_ATTEMPTS", DEFAULT_MAX_ATTEMPTS)
+    end
+
+    def retry_delay_seconds
+      float_setting("SECURITY_AUDIT_RETRY_DELAY_SECONDS", DEFAULT_RETRY_DELAY_SECONDS)
+    end
+
+    def max_elapsed_seconds
+      float_setting("SECURITY_AUDIT_MAX_ELAPSED_SECONDS", DEFAULT_MAX_ELAPSED_SECONDS)
+    end
+
+    def integer_setting(name, fallback)
+      value = Integer(@env[name], exception: false)
+      value&.positive? ? value : fallback
+    end
+
+    def float_setting(name, fallback)
+      value = Float(@env[name], exception: false)
+      value&.finite? && value >= 0 ? value : fallback
+    end
+
+    def backoff(attempt)
+      retry_delay_seconds * attempt
+    end
+
+    def elapsed
+      monotonic_time - @started_at
+    end
+
+    def monotonic_time
+      Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    end
+  end
+end
+
+script_dir = File.dirname(File.expand_path(__FILE__))
+repo_root = File.expand_path("..", script_dir)
+
+ENV["PATH"] = "#{script_dir}:#{ENV.fetch('PATH')}"
+
+status = begin
+  Security::AuditRunner.new(repo_root: repo_root, arguments: ARGV).run
+rescue StandardError => e
+  warn "Security audit failed: #{e.class}: #{e.message}"
+  Security::UNKNOWN
+end
+
+exit status

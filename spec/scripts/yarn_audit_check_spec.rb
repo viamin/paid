@@ -271,20 +271,35 @@ RSpec.describe "bin/yarn-audit-check" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
-  it "retries a transient scanner failure before accepting a complete audit report" do
-    # @spec REPO-DEPENDENCY-AUDIT-002
+  it "reports a scanner failure as an incomplete scan without repeating the audit" do
+    # @spec REPO-DEPENDENCY-AUDIT-002, REPO-DEPENDENCY-AUDIT-010
     Dir.mktmpdir("yarn-audit-check-spec", exec_tmpdir) do |dir|
       prepare_transient_failure_workspace(dir)
 
-      stdout, stderr, status = Open3.capture3(env(dir), script_path(dir), chdir: dir)
+      _stdout, stderr, status = Open3.capture3(env(dir), script_path(dir), chdir: dir)
 
-      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
-      expect(stdout).to include("advisories reported: 0")
-      expect(stderr).to include("retrying")
+      expect(status.exitstatus).to eq(2)
+      expect(stderr).to include("yarn audit scanner failed")
       expect(File.read(File.join(dir, "yarn-invocations.log")).lines.map(&:chomp)).to eq([
-        "audit --json",
         "audit --json"
       ])
+    end
+  end
+
+  it "fails with an unclassified status when the wrapper cannot write its report" do
+    # @spec REPO-DEPENDENCY-AUDIT-010
+    Dir.mktmpdir("yarn-audit-check-spec", exec_tmpdir) do |dir|
+      prepare_workspace(dir, allowlist: empty_allowlist, yarn_output: empty_yarn_output)
+      report_path = File.join(dir, "missing-directory", "accepted.json")
+
+      _stdout, stderr, status = Open3.capture3(
+        env(dir).merge("YARN_AUDIT_ACCEPTED_REPORT" => report_path),
+        script_path(dir),
+        chdir: dir
+      )
+
+      expect(status.exitstatus).to eq(4)
+      expect(stderr).to include("yarn-audit-check failed")
     end
   end
 
@@ -308,26 +323,25 @@ RSpec.describe "bin/yarn-audit-check" do # rubocop:disable RSpec/DescribeClass
   end
 
   it "fails the run when yarn emits unparseable JSON instead of advisories" do
-    # @spec REPO-DEPENDENCY-AUDIT-002
+    # @spec REPO-DEPENDENCY-AUDIT-002, REPO-DEPENDENCY-AUDIT-010
     Dir.mktmpdir("yarn-audit-check-spec", exec_tmpdir) do |dir|
       prepare_workspace(dir, allowlist: empty_allowlist, yarn_output: "{broken-json")
 
       _stdout, stderr, status = Open3.capture3(env(dir), script_path(dir), chdir: dir)
 
-      expect(status.exitstatus).to eq(2)
+      expect(status.exitstatus).to eq(4)
       expect(stderr).to include("could not parse yarn audit JSON output")
     end
   end
 
   it "fails the run when yarn exits zero after returning a plain-text invalid response" do
-    # @spec REPO-DEPENDENCY-AUDIT-002
+    # @spec REPO-DEPENDENCY-AUDIT-002, REPO-DEPENDENCY-AUDIT-010
     Dir.mktmpdir("yarn-audit-check-spec", exec_tmpdir) do |dir|
       prepare_workspace(dir, allowlist: empty_allowlist, yarn_output: "<html>registry unavailable</html>")
 
       _stdout, stderr, status = Open3.capture3(env(dir), script_path(dir), chdir: dir)
 
-      expect(status.exitstatus).to eq(2)
-      expect(stderr).to include("yarn audit scanner failed")
+      expect(status.exitstatus).to eq(4)
       expect(stderr).to include("expected a JSON event")
     end
   end
@@ -344,8 +358,8 @@ RSpec.describe "bin/yarn-audit-check" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
-  it "fails the run as a scanner failure when the yarn binary cannot be executed" do
-    # @spec REPO-DEPENDENCY-AUDIT-002
+  it "fails the run as a configuration error when the yarn binary cannot be executed" do
+    # @spec REPO-DEPENDENCY-AUDIT-002, REPO-DEPENDENCY-AUDIT-010
     Dir.mktmpdir("yarn-audit-check-spec", exec_tmpdir) do |dir|
       prepare_workspace(dir, allowlist: empty_allowlist, yarn_output: empty_yarn_output)
       # A broken interpreter makes execve fail (ENOENT) without the PATH
@@ -354,9 +368,8 @@ RSpec.describe "bin/yarn-audit-check" do # rubocop:disable RSpec/DescribeClass
 
       _stdout, stderr, status = Open3.capture3(env(dir), script_path(dir), chdir: dir)
 
-      expect(status.exitstatus).to eq(2)
-      expect(stderr).to include("yarn audit scanner failed")
-      expect(stderr).to include("could not run yarn audit")
+      expect(status.exitstatus).to eq(3)
+      expect(stderr).to include("yarn audit could not be started")
     end
   end
 
@@ -452,8 +465,7 @@ RSpec.describe "bin/yarn-audit-check" do # rubocop:disable RSpec/DescribeClass
 
   def env(dir)
     {
-      "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
-      "YARN_AUDIT_RETRY_DELAY_SECONDS" => "0"
+      "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}"
     }
   end
 
