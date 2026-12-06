@@ -45,17 +45,19 @@ RSpec.describe SpecializedCiGating, :no_db do
     end
   end
 
-  # @spec SPECIALIZED-CI-001
+  # @spec SPECIALIZED-CI-001 SPECIALIZED-CI-005
   {
     "docs/guide.md" => %w[false false false],
     "spec/models/project_spec.rb" => %w[false false false],
     "app/models/project.rb" => %w[true false true],
     "app/views/projects/show.html.erb" => %w[true false true],
-    "db/migrate/example.rb" => %w[true true true],
+    "lib/runtime.rb" => %w[true false true],
+    "db/migrate/example.rb" => %w[false true true],
     "config/routes.rb" => %w[true true true],
-    "lib/runtime.rb" => %w[true true true],
     "Gemfile.lock" => %w[true true true],
-    "package.json" => %w[true true true],
+    "Gemfile" => %w[true true true],
+    "package.json" => %w[false false false],
+    "yarn.lock" => %w[false false false],
     ".github/workflows/ci.yml" => %w[true true true],
     "docs/api/openapi.yaml" => %w[true false false],
     "docs/api/pacts/example.json" => %w[true false false],
@@ -92,24 +94,24 @@ RSpec.describe SpecializedCiGating, :no_db do
     expect(output).to eq("contracts_changed=false\nmigrations_changed=false\nperformance_changed=false\n")
   end
 
-  # @spec SPECIALIZED-CI-003
+  # @spec SPECIALIZED-CI-003 SPECIALIZED-CI-005
   it "selects migration checks when a migration is deleted" do
     output, success = classify([]) do |directory|
       git!(directory, "rm", "db/migrate/base.rb")
       git!(directory, "-c", "user.name=CI", "-c", "user.email=ci@example.test", "commit", "-qm", "delete")
     end
     expect(success).to be(true)
-    expect(output).to include("migrations_changed=true")
+    expect(output).to eq("contracts_changed=false\nmigrations_changed=true\nperformance_changed=true\n")
   end
 
-  # @spec SPECIALIZED-CI-003
+  # @spec SPECIALIZED-CI-003 SPECIALIZED-CI-005
   it "includes the old side of a rename out of a selected directory" do
     output, success = classify([]) do |directory|
       git!(directory, "mv", "db/migrate/base.rb", "renamed.rb")
       git!(directory, "-c", "user.name=CI", "-c", "user.email=ci@example.test", "commit", "-qm", "rename")
     end
     expect(success).to be(true)
-    expect(output).to include("migrations_changed=true")
+    expect(output).to eq("contracts_changed=false\nmigrations_changed=true\nperformance_changed=true\n")
   end
 
   # @spec SPECIALIZED-CI-003
@@ -123,7 +125,7 @@ RSpec.describe SpecializedCiGating, :no_db do
     expect(output).to include("migrations_changed=true")
   end
 
-  # @spec SPECIALIZED-CI-004
+  # @spec SPECIALIZED-CI-004 STAGED-CI-012
   it "gates specialized services on lint outputs while retaining the trusted-author gate" do
     %w[pact-provider-verification schemathesis migrations performance].each do |name|
       job = workflow.fetch("jobs").fetch(name)

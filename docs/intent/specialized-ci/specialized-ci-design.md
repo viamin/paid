@@ -18,14 +18,33 @@ is added. A lint failure stops dependent setup and remains a failing CI check.
 
 ## Included inputs
 
-- Config, libraries, database files, Ruby/JavaScript dependencies, toolchain pins,
-  executable scripts, and the CI workflow select every specialized check.
-- Application files select API contracts and performance benchmarks. Migration
-  replay is selected by database or shared runtime inputs; an application-only
-  change introduces no migration to replay.
-- API schemas/Pacts and Schemathesis constraints select API contracts.
-- Benchmark scripts, performance specs, and baseline documents select performance.
-- Documentation outside those input directories and unrelated specs select none.
+The detector writes one explicit Boolean per capability. Pact provider
+verification and Schemathesis share the API-contract Boolean because both boot
+and exercise the documented provider, while migration replay and benchmarks
+have their own Boolean. A JavaScript package manifest or lockfile alone is not
+an input to any of these Ruby-provider, persistence, or benchmark jobs.
+
+- Shared boot configuration, Ruby runtime dependencies (`Gemfile` and
+  `Gemfile.lock`), toolchain pins, executable scripts, Docker boot files, and
+  CI workflow changes select every specialized check. These are cross-cutting
+  inputs whose effect cannot be safely partitioned further.
+- Application and library runtime files select API-contract verification and
+  performance benchmarks. They do not select migration replay by themselves.
+- Database files select migration replay and performance benchmarks; migrations
+  are persistence changes and may change the benchmarked database shape.
+- API schemas, Pacts, and Schemathesis constraints select API-contract
+  verification only. Benchmark scripts, performance specs, and baseline
+  documents select performance only.
+- Documentation outside those input directories, unrelated specs, and narrow
+  JavaScript dependency manifests select none. Renames and deletions are
+  evaluated as paths on both sides, so removing an affected input retains its
+  applicable check.
+
+The ready gate accepts a skipped specialist only when its corresponding
+detector output is explicitly `false`; a missing output, selected check that
+failed, or selected check that did not run fails the gate. This preserves the
+distinction between an intentional irrelevant-job skip and unavailable change
+evidence.
 
 These conservative runtime groups avoid maintaining a call graph in YAML. They
 can select more work than necessary, but do not narrow runtime dependencies to
