@@ -6,7 +6,7 @@
 
 ## Client and Queue Topology
 
-- [ ] **TEMPORAL-ORCHESTRATION-033** — While open agent executions contain
+- [x] **TEMPORAL-ORCHESTRATION-033** — While open agent executions contain
   quality-gate, MCP provisioning or pre-clone proxy patch markers, the workflow
   SHALL recognize those markers through SDK deprecation while preserving the
   current activity sequence for newer, unmarked histories. A configured runtime
