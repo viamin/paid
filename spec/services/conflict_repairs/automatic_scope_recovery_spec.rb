@@ -518,6 +518,70 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
     end
 
+    [
+      [ GithubClient::NotFoundError.new, "provider_not_found" ],
+      [ GithubClient::ApiError.new("Unprocessable request", status: 422), "provider_request_rejected" ],
+      [ GithubClient::ApiError.new("Forbidden", status: 403), "provider_request_rejected" ],
+      [ GithubClient::ApiError.new("Unclassified provider failure"), "provider_request_rejected" ],
+      [ GithubClient::Error.new("Unclassified error"), "deterministic_provider" ],
+      [ GithubClient::IncompleteTreeError.new("Incomplete tree"), "deterministic_incomplete" ]
+    ].each do |error, category|
+      it "does not retry #{error.class} #{error.message}" do # @spec AUTO-MERGE-015
+        allow(client).to receive(:pull_request).and_raise(error)
+        expect(ConflictRepairs::AssessScope).not_to receive(:call)
+
+        expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+        expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+          "status" => "unavailable", "failure_category" => category, "attempts_consumed" => 1)
+        expect(issue.reload.pr_followup_count).to eq(1)
+      end
+    end
+
+    [
+      GithubClient::RateLimitError.new,
+      GithubClient::ApiError.new("Temporary timeout", status: 408),
+      GithubClient::ApiError.new("Temporary rate limit", status: 429),
+      GithubClient::ApiError.new("Temporary server failure", status: 503)
+    ].each do |error|
+      it "retries classified temporary provider failure #{error.message}" do # @spec AUTO-MERGE-015
+        allow(client).to receive(:pull_request).and_raise(error)
+
+        expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+
+        expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+          "status" => "queued", "failure_category" => "transient_provider", "attempts_consumed" => 1)
+        expect(issue.reload.pr_followup_count).to eq(1)
+      end
+    end
+
+    it "does not infer a retry from an unclassified semantic explanation" do # @spec AUTO-MERGE-015
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
+        ConflictRepairs::AssessScope::Result.new(status: "unavailable",
+          explanation: "Provider comparison evidence was unavailable", base_imported_paths: [], repair_authored_paths: []))
+
+      expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "unavailable", "failure_category" => "deterministic_unavailable")
+    end
+
+    it "retries a wrapped typed transport failure" do # @spec AUTO-MERGE-015
+      allow(client).to receive(:pull_request).and_raise(wrapped_transport_error)
+
+      expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "queued", "failure_category" => "transient_transport", "attempts_consumed" => 1)
+    end
+
+    def wrapped_transport_error
+      cause = Faraday::ConnectionFailed.new("Connection failed")
+      raise GithubClient::ApiError, "Provider request failed", cause:
+    rescue GithubClient::ApiError => error
+      error
+    end
+
     it "records a timeout as a retryable unavailable attempt" do
       allow(ConflictRepairs::AssessScope).to receive(:call).and_raise(ApplicationJob::PerformTimeoutError)
       execute
@@ -574,11 +638,10 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
     it "refuses a successor for transient unavailable evidence after bounded-attempt support is revoked" do
       original = run.reload.external_metadata.fetch("automatic_scope_recovery").deep_dup
-      allow(ConflictRepairs::AssessScope).to receive(:call) do
+      allow(client).to receive(:compare_summary) do
         consumer.update!(state: consumer.state.merge("paid_scope_recovery_consumer" =>
           ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.merge("bounded_attempts" => false)))
-        ConflictRepairs::AssessScope::Result.new(status: "unavailable",
-          explanation: "Provider comparison evidence was unavailable", base_imported_paths: [], repair_authored_paths: [])
+        raise GithubClient::RateLimitError
       end
 
       expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)

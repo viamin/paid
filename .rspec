@@ -1,4 +1,6 @@
 --require spec_helper
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/provider-errors-red.json
+--seed 6162
+--pattern spec/services/conflict_repairs/automatic_scope_recovery_spec.rb
