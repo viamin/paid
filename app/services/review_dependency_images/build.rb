@@ -8,6 +8,7 @@ module ReviewDependencyImages
   class Build
     MAX_OUTPUT_BYTES = 2.megabytes
     MONITOR_INTERVAL_SECONDS = 2
+    SUPERVISOR = "sleep [Float(ARGV.fetch(0)) - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max"
     class OutputLimitError < StandardError; end
 
     # The supervisor's lifetime bounds work even if the API client disappears.
@@ -62,6 +63,14 @@ module ReviewDependencyImages
       new(build, backend, execution_permit: execution_permit).call
     end
 
+    def self.host_config(network:)
+      { "NetworkMode" => network, "Memory" => ReviewDependencyBuild::MEMORY_BYTES,
+       "CpuPeriod" => 100_000, "CpuQuota" => 100_000, "PidsLimit" => 128,
+       "SecurityOpt" => [ "no-new-privileges:true" ], "CapDrop" => [ "ALL" ],
+       "CapAdd" => %w[CHOWN DAC_OVERRIDE FOWNER SETUID SETGID NET_ADMIN],
+       "Sysctls" => { "net.ipv6.conf.all.disable_ipv6" => "1" } }
+    end
+
     def initialize(build, backend, execution_permit: nil)
       @build = build
       @backend = backend
@@ -86,8 +95,7 @@ module ReviewDependencyImages
             claimed = true
           end
         end
-        allowance = @execution_permit ? @execution_permit.remaining : ReviewDependencyBuild::TIMEOUT_SECONDS
-        @deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + allowance
+        @deadline = @execution_permit ? @execution_permit.deadline : Process.clock_gettime(Process::CLOCK_MONOTONIC) + ReviewDependencyBuild::TIMEOUT_SECONDS
         raise ArgumentError, "Build backend changed" unless @backend.is_a?(Containers::Backends::LocalDocker) && @backend.identifier == @build.container_host
         raise ArgumentError, "Recipe changed; this attempt cannot run" unless @build.manifest.fetch("recipe") == self.class.recipe_digest
         raise Pundit::NotAuthorizedError unless ProjectPolicy.new(@build.user, @build.project).update?
@@ -104,10 +112,11 @@ module ReviewDependencyImages
         @build.update!(receipt: @build.receipt.merge("container_name" => name, "attempt_consumed" => true))
         @execution_permit&.verify!(@build, @backend)
         @creation_requested = true
-        @container = @backend.create_container(container_config.merge("name" => name), deadline: remaining)
+        permit_options = @execution_permit ? { execution_permit: @execution_permit } : {}
+        @container = @backend.create_container(container_config.merge("name" => name), deadline: remaining, **permit_options)
         @build.update!(container_id: @container.id)
         @execution_permit&.verify!(@build, @backend)
-        @backend.start_container(@container, deadline: remaining)
+        @backend.start_container(@container, deadline: remaining, **permit_options)
         monitor_storage
         execute!(SETUP, user: "0", phase: "native_tools", env: [ "DEBIAN_FRONTEND=noninteractive" ])
         execute!(NETWORK_SETUP, user: "0", phase: "network_isolation")
@@ -155,11 +164,10 @@ module ReviewDependencyImages
     end
 
     def container_config
-      { "Image" => @build.base_image, "Cmd" => [ "ruby", "-e", "sleep [Float(ARGV.fetch(0)) - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max", @deadline.to_s ],
+      { "Image" => @build.base_image, "Cmd" => [ "ruby", "-e", SUPERVISOR, @deadline.to_s ],
        "User" => "0", "Env" => [ "HOME=/home/agent" ],
        "Labels" => { "dev.paid.review-dependency-build" => @build.id.to_s, "dev.paid.review-dependency-owner" => @build.receipt.fetch("ownership_token") },
-       "HostConfig" => { "NetworkMode" => @network.network, "Memory" => ReviewDependencyBuild::MEMORY_BYTES, "CpuPeriod" => 100_000, "CpuQuota" => 100_000,
-                        "PidsLimit" => 128, "SecurityOpt" => [ "no-new-privileges:true" ], "CapDrop" => [ "ALL" ], "CapAdd" => %w[CHOWN DAC_OVERRIDE FOWNER SETUID SETGID NET_ADMIN], "Sysctls" => { "net.ipv6.conf.all.disable_ipv6" => "1" } } }
+       "HostConfig" => self.class.host_config(network: @network.network) }
     end
 
     def execute!(script, user:, phase:, env: [])
