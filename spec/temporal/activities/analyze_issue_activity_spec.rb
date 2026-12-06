@@ -74,6 +74,18 @@ RSpec.describe Activities::AnalyzeIssueActivity do
   end
 
   describe "#execute" do
+    # @spec EXCEPTION-NOTIFY-005
+    it "routes a filed incident without a repair target through trusted enhancement" do
+      create(:exception_incident, account: project.account, project: project,
+        github_issue_number: issue.github_number, github_issue_url: "#{project.github_url}/issues/#{issue.github_number}")
+      issue.update!(body: "#{ExceptionHandler::RepairTarget::HEADING}\n#{ExceptionHandler::RepairTarget::PENDING}")
+
+      result = activity.execute(agent_run_id: agent_run.id)
+
+      expect(result).to include(sufficient_context: false)
+      expect(result.fetch(:missing_context_areas)).to include("incident repair acceptance target")
+    end
+
     it "analyzes an assigned non-GitHub work item without fetching GitHub content" do
       # @spec UNIFIED-WORK-ITEMS-005
       account = project.account

@@ -121,7 +121,24 @@ module PartialCloseouts
         body: body.first(MAX_SOURCE_BODY),
         digest: Digest::SHA256.hexdigest([ @issue.title, body ].join("\0")),
         body_truncated: body.length > MAX_SOURCE_BODY,
-        intent_revision: Assessment.intent_revision_for(@issue)
+        intent_revision: Assessment.intent_revision_for(@issue),
+        exception_incident: exception_incident
+      }
+    end
+
+    # Incident data is provenance for semantic assessment, never delivery
+    # evidence. It lets legacy automatically-filed issues receive a bounded
+    # repair target without rewriting their original incident report.
+    def exception_incident
+      incident = ExceptionHandler::RepairTarget.incident_for(@issue)
+      return unless incident
+
+      {
+        exception_class: incident.exception_class,
+        message: AgentRun::ErrorMessageSanitizer.call(text: incident.message).to_s.truncate(2_000),
+        subsystem: incident.subsystem,
+        context_keys: incident.context.to_h.keys.map(&:to_s).first(20),
+        first_seen_at: incident.created_at&.iso8601
       }
     end
 
