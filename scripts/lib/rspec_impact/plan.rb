@@ -3,6 +3,7 @@
 require_relative "baseline"
 require_relative "ruby_inputs"
 require_relative "execution"
+require_relative "document_inputs"
 
 module Paid
   module RspecImpact
@@ -11,7 +12,7 @@ module Paid
         @root, @client, @candidate, @context = root, client, RspecImpact.revision(candidate), context
       end
 
-      # @spec TEST-SUITE-034 TEST-SUITE-035 TEST-SUITE-036 TEST-SUITE-038
+      # @spec TEST-SUITE-034 TEST-SUITE-035 TEST-SUITE-036 TEST-SUITE-038 TEST-SUITE-054 TEST-SUITE-056
       def call
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         @scope = RspecImpact.inventory(@root, @candidate)
@@ -29,15 +30,17 @@ module Paid
 
         result = Dir.mktmpdir("paid-impact-baseline") do |directory|
           baseline = Baseline.new(root: @root, client: @client, policy: @policy, policy_sha: @policy_sha)
-          manifest, paths = baseline.fetch(directory: directory)
+          manifest, paths = baseline.fetch(directory: directory, candidate: @candidate)
           @baseline_sha = manifest.fetch("source_sha")
-          RspecImpact.git(@root, "merge-base", "--is-ancestor", @baseline_sha, @candidate)
           evidence = baseline.validate_maps(manifest, paths).except(:source_sha)
+          changed = RspecImpact.git(@root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", @baseline_sha, @candidate, "--").split("\0")
+          known_inputs = DocumentInputs.call(root: @root, revisions: [ @baseline_sha, @candidate ], paths: changed)
           require "crystalball/ci"
           prediction = Crystalball::CI::Prediction.call(repository: @root, baseline_sha: @baseline_sha,
-            candidate_sha: @candidate, evidence: evidence.merge(map_paths: paths, max_age_seconds: @policy.age))
+            candidate_sha: @candidate, evidence: evidence.merge(map_paths: paths, max_age_seconds: @policy.age, known_inputs: known_inputs))
           @raw = prediction.transform_keys(&:to_s)
-          return fallback("conservative_input", @raw) if @policy.conservative?(prediction.fetch(:changed_paths))
+          @raw["known_document_inputs"] = known_inputs
+          return fallback("conservative_input", @raw) if @policy.conservative?(prediction.fetch(:changed_paths), known_inputs: known_inputs)
           return fallback(prediction.fetch(:reasons).first || "prediction_unavailable", @raw) unless prediction.fetch(:status) == "selected"
           ruby_reason = RubyInputs.fallback_reason(root: @root, revisions: [ @baseline_sha, @candidate ], paths: prediction.fetch(:changed_paths))
           return fallback(ruby_reason, @raw) if ruby_reason

@@ -42,7 +42,10 @@ RSpec.describe Paid::RspecImpact::Baseline do
       api.define_singleton_method(:runs) { |_source| runs }
       api.define_singleton_method(:jobs) { |run| [ { "name" => run.fetch("id") == 41 ? "test" : "system", "status" => "completed", "conclusion" => "success" } ] }
       api.define_singleton_method(:artifacts) { |_id| artifacts }
-      api.define_singleton_method(:download) { |artifact, destination| FileUtils.cp(artifact.fetch("fixture"), destination) }
+      api.define_singleton_method(:download) do |artifact, destination, max_bytes: Paid::RspecImpact::LIMIT|
+        Paid::RspecImpact.check(File.size(artifact.fetch("fixture")) <= max_bytes, "artifact_too_large")
+        FileUtils.cp(artifact.fetch("fixture"), destination)
+      end
       api
   end
 
@@ -104,13 +107,236 @@ RSpec.describe Paid::RspecImpact::Baseline do
     files = Dir[File.join(published_directory, "*.json")].to_h { |path| [ File.basename(path), File.read(path) ] }
     archive = File.join(directory, "baseline.zip")
     zip(archive, files)
-    artifact = { "id" => 99, "name" => "rspec-impact-baseline", "expired" => false, "size_in_bytes" => File.size(archive), "fixture" => archive }
+    artifact = { "id" => 99, "name" => "rspec-impact-baseline", "expired" => false, "size_in_bytes" => File.size(archive),
+      "fixture" => archive, "workflow_run" => { "id" => 100 } }
     client.define_singleton_method(:artifacts) { |_id| [ artifact ] }
+    client.define_singleton_method(:baseline_artifacts) { [ artifact ] }
     client.define_singleton_method(:publishers) do
       [ { "id" => 100, "run_attempt" => 1, "path" => Paid::RspecImpact::PUBLISHER, "event" => "workflow_run", "head_branch" => "main",
         "status" => "completed", "conclusion" => "success", "repository" => { "full_name" => "viamin/paid" } } ]
     end
     client
+  end
+
+  def prepend_baseline(api, source: sha, fingerprint: recipe)
+    previous_runs = api.publishers
+    previous_artifacts = api.method(:artifacts)
+    previous_baselines = api.baseline_artifacts
+    files = Dir[File.join(directory, "published", "*.json")].to_h { |path| [ File.basename(path), File.read(path) ] }
+    manifest = JSON.parse(files.fetch("manifest.json"))
+    manifest.merge!("source_sha" => source, "recipe" => fingerprint, "publisher" => { "id" => 101, "run_attempt" => 1 })
+    files["manifest.json"] = JSON.generate(manifest)
+    archive = File.join(directory, "newer-baseline.zip")
+    zip(archive, files)
+    artifact = { "id" => 102, "name" => "rspec-impact-baseline", "expired" => false,
+      "size_in_bytes" => File.size(archive), "fixture" => archive, "workflow_run" => { "id" => 101 } }
+    newer = previous_runs.first.merge("id" => 101)
+    api.define_singleton_method(:publishers) { [ newer, *previous_runs ] }
+    api.define_singleton_method(:artifacts) { |id| id == 101 ? [ artifact ] : previous_artifacts.call(id) }
+    api.define_singleton_method(:baseline_artifacts) { [ artifact, *previous_baselines ] }
+  end
+
+  # @spec TEST-SUITE-054
+  it "avoids per-publisher artifact requests when the repository index identifies eligible runs" do
+    api = published_client
+    previous_runs = api.publishers
+    empty_runs = (101..260).map { |id| previous_runs.first.merge("id" => id) }
+    api.define_singleton_method(:publishers) { [ *empty_runs, *previous_runs ] }
+    expect(api).not_to receive(:artifacts)
+
+    manifest, = described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha)
+    expect(manifest.fetch("baseline_artifact_id")).to eq(99)
+  end
+
+  # @spec TEST-SUITE-054
+  it "avoids publisher discovery when the repository index is empty" do
+    api = published_client
+    api.define_singleton_method(:baseline_artifacts) { [] }
+    expect(api).not_to receive(:publishers)
+
+    expect { described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha) }
+      .to raise_error(Paid::RspecImpact::Unavailable, "baseline_unavailable")
+  end
+
+  # @spec TEST-SUITE-054
+  it "searches indexed baseline artifacts in their newest-first order" do
+    api = published_client
+    prepend_baseline(api, fingerprint: "f" * 64)
+    newer, older = api.baseline_artifacts
+    newer_run = api.publishers.first
+    older_run = api.publishers.last
+    api.define_singleton_method(:publishers) { [ older_run, newer_run ] }
+    api.define_singleton_method(:baseline_artifacts) { [ newer, older ] }
+
+    manifest, = described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha)
+
+    expect(manifest).to include("baseline_artifact_id" => 99, "skipped_baselines" => [ {
+      "publisher_run_id" => 101, "source_sha" => sha, "reason" => "incompatible_recipe"
+    } ])
+  end
+
+  # @spec TEST-SUITE-054
+  it "bounds the baseline candidate count before downloading another archive" do
+    api = published_client
+    previous_runs = api.publishers
+    artifact = api.baseline_artifacts.first
+    invalid_runs = (101..103).map { |id| previous_runs.first.merge("id" => id) }
+    indexed = invalid_runs.map { |run| artifact.merge("id" => run.fetch("id") + 1000, "workflow_run" => run.slice("id")) }
+    api.define_singleton_method(:publishers) { [ *invalid_runs, *previous_runs ] }
+    api.define_singleton_method(:baseline_artifacts) { [ *indexed, artifact ] }
+    stub_const("Paid::RspecImpact::Baseline::MAX_CANDIDATES", 2)
+    allow(api).to receive(:download).and_call_original
+
+    expect { described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha) }
+      .to raise_error(Paid::RspecImpact::Unavailable, "baseline_search_budget_exceeded")
+    expect(api).to have_received(:download).exactly(2).times
+  end
+
+  # @spec TEST-SUITE-054
+  it "charges actual archive bytes rather than the declared metadata size" do
+    api = published_client
+    prepend_baseline(api, fingerprint: "f" * 64)
+    newer, older = api.baseline_artifacts
+    budget = File.size(newer.fetch("fixture")) + File.size(older.fetch("fixture")) - 1
+    newer["size_in_bytes"] = 1
+    stub_const("Paid::RspecImpact::Baseline::MAX_SEARCH_BYTES", budget)
+    allow(api).to receive(:download).and_call_original
+
+    expect { described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha) }
+      .to raise_error(Paid::RspecImpact::Unavailable, "baseline_search_budget_exceeded")
+    expect(api).to have_received(:download).once
+  end
+
+  # @spec TEST-SUITE-054 TEST-SUITE-033
+  it "retains full fallback after an incomplete archive transfer" do
+    api = published_client
+    prepend_baseline(api, fingerprint: "f" * 64)
+    allow(api).to receive(:download).and_wrap_original do |method, artifact, destination, **options|
+      raise Paid::RspecImpact::Unavailable, "github_unavailable" if artifact.fetch("id") == 102
+
+      method.call(artifact, destination, **options)
+    end
+
+    expect { described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha) }
+      .to raise_error(Paid::RspecImpact::Unavailable, "github_unavailable")
+    expect(api).to have_received(:download).once
+  end
+
+  # @spec TEST-SUITE-054
+  it "finds an older compatible baseline when the newest artifact uses another recipe" do
+    api = published_client
+    prepend_baseline(api, fingerprint: "f" * 64)
+    manifest, = described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha)
+
+    expect(manifest).to include("source_sha" => sha, "baseline_artifact_id" => 99)
+    expect(manifest.fetch("skipped_baselines")).to include(include("reason" => "incompatible_recipe", "publisher_run_id" => 101))
+  end
+
+  # @spec TEST-SUITE-054
+  it "skips a newer baseline outside the candidate ancestry without calling it missing history" do
+    api = published_client
+    write("app/b.rb", "# newer main\n")
+    git("add", "--", "app/b.rb")
+    git("commit", "-qm", "advance producer")
+    prepend_baseline(api, source: git("rev-parse", "HEAD"))
+    manifest, = described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha)
+
+    expect(manifest.fetch("baseline_artifact_id")).to eq(99)
+    expect(manifest.fetch("skipped_baselines")).to include(include("reason" => "baseline_not_ancestor"))
+  end
+
+  # @spec TEST-SUITE-055
+  it "publishes a verified main ancestor with the same recipe after main advances" do
+    write("app/b.rb", "# advanced main\n")
+    git("add", "--", "app/b.rb")
+    git("commit", "-qm", "advance main")
+    current = git("rev-parse", "HEAD")
+    api = client
+    api.define_singleton_method(:head) { |_branch| current }
+    manifest = described_class.new(root:, client: api, policy:, policy_sha: current)
+      .publish(sha:, directory: File.join(directory, "published"), publisher: { "id" => 100, "run_attempt" => 1 })
+
+    expect(manifest).to include("source_sha" => sha, "recipe" => recipe)
+  end
+
+  # @spec TEST-SUITE-055
+  it "retains an immutable full proof when main advances during publication" do
+    api = client
+    write("app/b.rb", "# later main\n")
+    git("add", "--", "app/b.rb")
+    git("commit", "-qm", "later main")
+    current = git("rev-parse", "HEAD")
+    reads = 0
+    original = sha
+    api.define_singleton_method(:head) { |_branch| (reads += 1) == 1 ? original : current }
+    manifest = baseline.publish(sha:, directory: File.join(directory, "published"), publisher: { "id" => 100, "run_attempt" => 1 })
+
+    expect(manifest.fetch("source_sha")).to eq(sha)
+  end
+
+  # @spec TEST-SUITE-054
+  it "prefers the newest compatible trusted ancestor" do
+    api = published_client
+    prepend_baseline(api)
+    manifest, = described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha)
+
+    expect(manifest).to include("baseline_artifact_id" => 102, "skipped_baselines" => [])
+  end
+
+  # @spec TEST-SUITE-054 TEST-SUITE-033
+  it "rejects corrupt newer maps and independently verifies an older baseline" do
+    api = published_client
+    prepend_baseline(api)
+    files = Dir[File.join(directory, "published", "*.json")].to_h { |path| [ File.basename(path), File.read(path) ] }
+    manifest = JSON.parse(files.fetch("manifest.json"))
+    manifest["publisher"] = { "id" => 101, "run_attempt" => 1 }
+    files["manifest.json"] = JSON.generate(manifest)
+    files["map-0.json"] = "{}"
+    zip(api.artifacts(101).first.fetch("fixture"), files)
+
+    manifest, = described_class.new(root:, client: api, policy:, policy_sha: sha)
+      .fetch(directory: File.join(directory, "consumer"), candidate: sha)
+    expect(manifest.fetch("baseline_artifact_id")).to eq(99)
+    expect(manifest.fetch("skipped_baselines")).to include(include("reason" => "artifact_digest_mismatch"))
+  end
+
+  # @spec TEST-SUITE-054 TEST-SUITE-032
+  it "rejects an unverified newer producer and independently verifies an older baseline" do
+    api = published_client
+    write("app/b.rb", "# not yet fully verified main\n")
+    git("add", "--", "app/b.rb")
+    git("commit", "-qm", "newer producer")
+    candidate = git("rev-parse", "HEAD")
+    prepend_baseline(api, source: candidate)
+    manifest, = described_class.new(root:, client: api, policy:, policy_sha: candidate)
+      .fetch(directory: File.join(directory, "consumer"), candidate:)
+
+    expect(manifest.fetch("baseline_artifact_id")).to eq(99)
+    expect(manifest.fetch("skipped_baselines")).to include(include("reason" => "full_workflow_unverified"))
+  end
+
+  # @spec TEST-SUITE-055
+  it "does not publish an older producer under a changed collection recipe" do
+    api = client
+    write(".github/workflows/ci.yml", "# changed collection recipe\n")
+    git("add", "--", ".github/workflows/ci.yml")
+    git("commit", "-qm", "change recipe")
+    current = git("rev-parse", "HEAD")
+    api.define_singleton_method(:head) { |_branch| current }
+
+    expect { described_class.new(root:, client: api, policy:, policy_sha: current)
+      .publish(sha:, directory: File.join(directory, "unverified"), publisher: { "id" => 100, "run_attempt" => 1 }) }
+      .to raise_error(Paid::RspecImpact::Unavailable, "incompatible_recipe")
+    expect(File).not_to exist(File.join(directory, "unverified", "manifest.json"))
   end
 
   # @spec TEST-SUITE-042 TEST-SUITE-034
@@ -307,6 +533,111 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(plan.fetch("raw_prediction")).to be_a(Hash)
   end
 
+  # @spec TEST-SUITE-056
+  it "selects mapped Ruby changes with their audited intent documents and structural contracts" do
+    api = published_client
+    write("app/a.rb", "# implementation change\n")
+    write("docs/intent/example/example-specs.md", "# Updated intent\n")
+    git("add", "--", "app/a.rb", "docs/intent/example/example-specs.md")
+    git("commit", "-qm", "implementation and intent")
+    plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+    expect(plan).to include("status" => "selected", "spec_files" => %w[spec/a_spec.rb spec/config/structure_spec.rb])
+    expect(plan.fetch("changed_paths")).to include("docs/intent/example/example-specs.md")
+    expect(plan.fetch("known_document_inputs")).to eq([ "docs/intent/example/example-specs.md" ])
+  end
+
+  # @spec TEST-SUITE-056
+  it "keeps structural contracts for an intent-only change" do
+    api = published_client
+    write("docs/intent/example/example-design.md", "# Design\n")
+    git("add", "--", "docs/intent/example/example-design.md")
+    git("commit", "-qm", "intent change")
+    plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+    expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ])
+  end
+
+  [ "docs/intent/example/plan with spaces.md", "docs/intent/example/plan[abc].md" ].each do |path|
+    # @spec TEST-SUITE-056 TEST-SUITE-034
+    it "preserves a literal intent document path: #{path}" do
+      api = published_client
+      write(path, "# Intent\n")
+      git("add", "--", path)
+      git("commit", "-qm", "literal document path")
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ],
+        "known_document_inputs" => [ path ])
+    end
+  end
+
+  # @spec TEST-SUITE-056
+  it "keeps structural contracts when an audited intent document is deleted" do
+    write("docs/intent/example/example-specs.md", "# Previous intent\n")
+    git("add", "--", "docs/intent/example/example-specs.md")
+    git("commit", "-qm", "document baseline")
+    fixture_state[:sha] = git("rev-parse", "HEAD")
+    api = published_client
+    git("rm", "--", "docs/intent/example/example-specs.md")
+    git("commit", "-qm", "remove document")
+    plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+    expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ])
+  end
+
+  %w[docs/intent/example/settings.yml docs/api/schema.md config/settings.yml].each do |path|
+    # @spec TEST-SUITE-056
+    it "retains full scope for unreviewed document or configuration inputs: #{path}" do
+      api = published_client
+      write(path, "unknown input\n")
+      git("add", "--", path)
+      git("commit", "-qm", "unknown input")
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "fallback", "execution_scope" => "full", "reasons" => [ "conservative_input" ])
+    end
+  end
+
+  %w[executable oversized binary nul symlink].each do |kind|
+    # @spec TEST-SUITE-056
+    it "retains full scope for an unsafe intent document: #{kind}" do
+      api = published_client
+      path = "docs/intent/example/example-specs.md"
+      content = { "oversized" => "x" * (1024 * 1024 + 1), "binary" => "\xFF", "nul" => "#\0" }.fetch(kind, "# Intent\n")
+      write(path, content)
+      if kind == "symlink"
+        File.unlink(File.join(root, path))
+        File.symlink("../../../outside", File.join(root, path))
+      end
+      git("add", "--", path)
+      git("update-index", "--chmod=+x", path) if kind == "executable"
+      git("commit", "-qm", "unsafe document")
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "fallback", "execution_scope" => "full", "reasons" => [ "conservative_input" ])
+    end
+  end
+
+  # @spec TEST-SUITE-056
+  it "retains full scope when a baseline intent document was redirected" do
+    path = "docs/intent/example/example-specs.md"
+    write(path, "# placeholder\n")
+    File.unlink(File.join(root, path))
+    File.symlink("../../../outside", File.join(root, path))
+    git("add", "--", path)
+    git("commit", "-qm", "redirected baseline input")
+    fixture_state[:sha] = git("rev-parse", "HEAD")
+    api = published_client
+    File.unlink(File.join(root, path))
+    write(path, "# ordinary document\n")
+    git("add", "--", path)
+    git("commit", "-qm", "replace redirected document")
+    plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+    expect(plan).to include("status" => "fallback", "reasons" => [ "conservative_input" ])
+  end
+
   # @spec TEST-SUITE-035
   it "uses full scope for constant-defining Ruby inputs despite a narrower coverage proposal" do
     api = published_client
@@ -454,11 +785,11 @@ RSpec.describe Paid::RspecImpact::Baseline do
   end
 
   # @spec TEST-SUITE-032
-  it "does not publish after main moves during verification" do
-    moved = "b" * 40
+  it "does not publish after main diverges from the trusted evaluator" do
+    moved = git("commit-tree", "#{sha}^{tree}", "-m", "unrelated main")
     client.define_singleton_method(:head) { |_branch| moved }
     expect { baseline.publish(sha: sha, directory: File.join(directory, "unverified"), publisher: { "id" => 100, "run_attempt" => 1 }) }
-      .to raise_error(Paid::RspecImpact::Unavailable, "main_moved")
+      .to raise_error(Paid::RspecImpact::Unavailable, "producer_not_on_main")
     expect(File).not_to exist(File.join(directory, "unverified", "manifest.json"))
   end
 

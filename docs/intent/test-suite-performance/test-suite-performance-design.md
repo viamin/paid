@@ -336,7 +336,10 @@ Publication requires the exact repository, default branch, source SHA, producing
 CI run/attempt and every required full-verification workflow to be complete and
 successful. Missing, skipped, neutral, unavailable and truncated evidence are
 unverified. A newer attempt supersedes older success. Recheck the default-branch
-head and attempts immediately before publication and abort on observed movement.
+ancestry and attempts immediately before publication. A verified producer may remain
+usable after main advances when it is an ancestor of the trusted evaluator and
+the collection recipes match. Recheck that the producer and evaluator remain
+ancestors of current main; divergent history or changed verification prevents publication.
 The manifest identifies the verified revision; it does not assert that revision
 is still the current head after publication. An incomplete or failed publication leaves the prior baseline available.
 
@@ -356,6 +359,18 @@ workflows retain their required full application and native verification.
 
 Consumers discover baselines by the reviewed publisher workflow identity and
 successful default-branch run provenance, then verify artifact IDs and digests.
+Search newest first for a recipe-compatible ancestor of the tested candidate.
+Discover named artifacts through the repository index and bind their workflow-run
+IDs to trusted publishers; do not list artifacts once per publisher. Search at
+most eight candidate archives and accept at most 64 MiB of compressed archive
+data in total. Exhausting either budget requires full fallback with
+`baseline_search_budget_exceeded`; a small declared size cannot expand the
+remaining download allowance. Per-archive decompression limits still apply.
+An interrupted transfer cannot restore its byte allowance; retain full fallback
+instead of starting another archive download.
+Record skipped recipe and ancestry mismatches instead of interpreting them as
+missing Git history. A malformed artifact or superseded producer proof remains
+untrusted; searching cannot convert it into valid coverage.
 Revalidate the producing workflows' latest attempts and terminal results before
 trusting the manifest; unavailable or superseded proof causes full fallback.
 An artifact name or producer-supplied success flag alone establishes no trust.
@@ -401,7 +416,8 @@ identities leave missed-failure evidence unknown.
 
 Use full fallback for schema/migrations, dependencies and lockfiles,
 configuration, CI/build/collector scripts, shared test support/factories,
-JavaScript/assets/templates, passive data/document inputs, and any unmapped,
+JavaScript/assets/templates, passive data/document inputs outside the audited
+intent-Markdown class, and any unmapped,
 invalid or unsupported path. Ruby line traces do not establish dependencies for
 native code, subprocesses, external data or file-content inspection. Preserve
 an explicitly reviewed always-run inventory for structural/source-inspection
@@ -487,8 +503,8 @@ without enabling automatic collection for subsequent revisions. The existing
 preflight supplies one collection decision to normal and recovered shards;
 both kill switches take precedence. PRs, other branches and manual rehearsals
 cannot use the bootstrap. The baseline publisher accepts only the matching
-trusted main-push producer and retains all complete-green, current-main and
-recipe checks. Clear the SHA after retaining the verified baseline receipt.
+trusted main-push producer and retains all complete-green, verified-main
+ancestry and recipe checks. Clear the SHA after retaining the verified baseline receipt.
 This opt-in grants no selective-execution or merge authority.
 
 Revalidate PR and default-branch identity in the final gate. A compatible older
@@ -768,3 +784,17 @@ their own mutation boundaries. Do not restore a suite-wide prepared-statement
 opt-out to mask a local fixture problem. Existing complete DATABASE_URL routing,
 transactional fixtures, callbacks, RLS roles and the aggregate coverage gate
 remain authoritative.
+
+### Audited intent-document inputs
+
+Markdown under `docs/intent/` accompanies LID-linked changes. The reviewed
+source-input audit identifies its local readers and retains their structural
+contracts in the always-run set. The local Markdown reader in the operations
+contract catalog is covered by its existing always-run spec; config, script,
+library and Paid structural contracts also remain always-run. API schemas,
+corpus manifests and operator guides outside this namespace retain full scope.
+Declare these paths to the predictor as known
+inputs, preserving any recorded document-to-spec dependencies. This declaration
+does not remove a document from the committed delta or omit a mapped consumer.
+Other document roots, data formats, executables, symlinks and unknown inputs
+remain conservative. Source-reader changes require renewing this audit.
