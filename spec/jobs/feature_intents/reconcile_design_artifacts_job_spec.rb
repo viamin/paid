@@ -6,7 +6,8 @@ require "ostruct"
 # @spec DESIGN-RECONCILIATION-001
 RSpec.describe FeatureIntents::ReconcileDesignArtifactsJob do
   before { configure_llm_routing(project: project)
-response = instance_double(AgentHarness::Response, success?: false, output: nil)
+response = instance_double(AgentHarness::Response, success?: true,
+      output: '{"issue_identity":null,"explanation":"No candidate covers this artifact."}')
     allow(AgentHarness.conductor).to receive(:execute_direct).and_return(response)
    }
 
@@ -308,6 +309,33 @@ response = instance_double(AgentHarness::Response, success?: false, output: nil)
 
     expect(queries.grep(/SELECT .* FROM "issues"/)).to be_empty
     expect(DesignArtifactFinding.count).to eq(0)
+  end
+
+  it "keeps the RDR-083 implementation-prerequisite owner as unavailable coverage when semantic assessment fails" do
+    artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(
+      path: "docs/rdrs/RDR-083-host-scoped-hardware-concurrency.md", revision: "18f006d31c3ddfc8ff370ef72aad723511319ecd",
+      body: "## Implementation prerequisite\nImplementation is tracked in [#5913](https://github.com/viamin/paid/issues/5913)."
+    )
+    owner = create(:issue, project:, github_number: 5913, github_state: "open")
+    allow(FeatureIntents::DiscoverRdrArtifacts).to receive(:call)
+      .with(project:, after_path: nil, limit: described_class::ARTIFACT_BATCH_SIZE, revision: nil).and_return(discovery([ artifact ]))
+    allow(AgentHarness.conductor).to receive(:execute_direct).and_raise(AgentHarness::Error, "provider timeout")
+
+    described_class.perform_now(project.id)
+
+    finding = DesignArtifactFinding.sole
+    expect(finding).to have_attributes(
+      revision: artifact.revision, state: "unverifiable", status: "open",
+      evidence: [ "No explicit qualified issue links were found", "Semantic assessment was unavailable" ]
+    )
+    expect(DesignArtifactAssociation.where(issue_identity: "acme/widget#5913")).to be_empty
+
+    DesignArtifactFindings::Resolve.call(
+      finding:, user: project.created_by, state: "assigned", reason: "Existing implementation owner #5913.",
+      revision: artifact.revision, issue: owner
+    )
+
+    expect(finding.reload).to have_attributes(status: "assigned", resolution_issue: owner)
   end
 
   # @spec DESIGN-RECONCILIATION-003
