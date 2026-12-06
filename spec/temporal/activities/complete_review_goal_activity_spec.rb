@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "ostruct"
 
 RSpec.describe Activities::CompleteReviewGoalActivity do
   let(:activity) { described_class.new }
@@ -69,6 +70,73 @@ RSpec.describe Activities::CompleteReviewGoalActivity do
         expect(result[:success]).to be false
         expect(agent_run.reload.status).to eq("cancelled")
         expect(issue.reload.review_goal_retry_count).to eq(2)
+      end
+    end
+
+    context "when validating recovered publication" do
+      let(:recovery_issue) { create(:issue, project:, review_goal_retry_count: 2) }
+      let(:recovery_run) { create(:agent_run, :running, :review_goal, project:, issue: recovery_issue) }
+      let(:provider_review) do
+        review_payload(id: 456, body: "#{described_class::PAID_REVIEW_MARKER}\n## Code Review\n\n")
+          .merge(commit_id: "head-sha")
+      end
+
+      before do
+        stub_review_lookup(recovery_run)
+        allow(github_client).to receive_messages(
+          pull_request_reviews: [ provider_review ],
+          pull_request: OpenStruct.new(head: OpenStruct.new(sha: "head-sha")),
+          pull_request_review_comments: []
+        )
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not recover a marker-only review as delivered" do
+        expect {
+          activity.execute(agent_run_id: recovery_run.id)
+        }.to raise_error(Temporalio::Error::ApplicationError, /publication is incomplete/)
+
+        expect(recovery_run.reload).to have_attributes(status: "failed", review_posted_at: nil)
+        expect(recovery_issue.reload.review_goal_retry_count).to eq(2)
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not use a preexisting timestamp as proof of content delivery" do
+        recorded_at = 1.minute.ago
+        recovery_run.update!(review_posted_at: recorded_at, review_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-456")
+
+        expect {
+          activity.execute(agent_run_id: recovery_run.id)
+        }.to raise_error(Temporalio::Error::ApplicationError, /publication is incomplete/)
+
+        expect(recovery_run.reload.status).to eq("failed")
+        expect(recovery_run.review_posted_at).to be_within(0.001).of(recorded_at)
+        expect(recovery_issue.reload.review_goal_retry_count).to eq(2)
+      end
+
+      # @spec REVIEW-PR-010
+      it "retains an unavailable provider-evidence outcome during reconciliation" do
+        provider_review[:body] += "A useful summary."
+        allow(github_client).to receive(:pull_request_review_comments).and_raise(GithubClient::Error, "Unavailable")
+
+        expect {
+          activity.execute(agent_run_id: recovery_run.id)
+        }.to raise_error(Temporalio::Error::ApplicationError, /publication is provider evidence unavailable/)
+
+        expect(recovery_run.reload.review_proxy_diagnostics.dig("publication", "publication_status"))
+          .to eq("provider_evidence_unavailable")
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not reconcile a review from a stale commit" do
+        provider_review[:body] += "A useful summary."
+        provider_review[:commit_id] = "old-head"
+
+        expect {
+          activity.execute(agent_run_id: recovery_run.id)
+        }.to raise_error(Temporalio::Error::ApplicationError, /publication is incomplete/)
+
+        expect(recovery_run.reload.status).to eq("failed")
       end
     end
 

@@ -712,6 +712,82 @@ RSpec.describe "Api::GithubProxy" do
       expect(WebMock).to have_requested(:get, "#{comments_url}?per_page=100&page=2")
     end
 
+    # @spec REVIEW-PR-010
+    it "does not track a summary whose provider body became marker-only" do
+      published = JSON.parse(review_response_body).merge(
+        "commit_id" => "head-sha", "body" => "<!-- paid:code-review -->\n## Code Review\n\n"
+      )
+      stub_request(:post, target_url)
+        .to_return(status: 200, body: published.to_json, headers: { "Content-Type" => "application/json" })
+      stub_finding_evidence(comments: [])
+
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+        params: { body: "A useful summary.", event: "COMMENT", commit_id: "head-sha" }.to_json,
+        headers: valid_headers
+
+      expect(response).to have_http_status(:ok)
+      expect(agent_run.reload.review_posted_at).to be_nil
+      expect(agent_run.review_proxy_diagnostics["outcome"]).to eq("incomplete")
+    end
+
+    # @spec REVIEW-PR-010
+    it "does not track a clean submission whose provider body lost the clean outcome" do
+      published = JSON.parse(review_response_body).merge("commit_id" => "head-sha", "body" => "")
+      stub_request(:post, target_url)
+        .to_return(status: 200, body: published.to_json, headers: { "Content-Type" => "application/json" })
+      stub_finding_evidence(comments: [])
+      stub_reviews_listing
+
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+        params: { body: "Generated no new comments. <!-- paid-review-clean -->",
+                  event: "COMMENT", commit_id: "head-sha" }.to_json,
+        headers: valid_headers
+
+      expect(response).to have_http_status(:ok)
+      expect(agent_run.reload.review_posted_at).to be_nil
+      expect(agent_run.review_proxy_diagnostics["outcome"]).to eq("incomplete")
+    end
+
+    # @spec REVIEW-PR-010
+    it "does not track a summary after the pull request head moves" do
+      published = JSON.parse(review_response_body).merge("commit_id" => "old-head")
+      stub_request(:post, target_url)
+        .to_return(status: 200, body: published.to_json, headers: { "Content-Type" => "application/json" })
+      stub_finding_evidence(comments: [], head_sha: "new-head")
+
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+        params: { body: "A useful summary.", event: "COMMENT", commit_id: "old-head" }.to_json,
+        headers: valid_headers
+
+      expect(agent_run.reload.review_posted_at).to be_nil
+      expect(agent_run.review_proxy_diagnostics["outcome"]).to eq("incomplete")
+    end
+
+    # @spec REVIEW-PR-010
+    it "does not treat the page budget as a complete provider comment listing" do
+      published = JSON.parse(review_response_body).merge("commit_id" => "head-sha")
+      stub_request(:post, target_url)
+        .to_return(status: 200, body: published.to_json, headers: { "Content-Type" => "application/json" })
+      comments_url = "https://api.github.com/repos/testowner/testrepo/pulls/10/reviews/999/comments"
+      stub_finding_evidence(comments: [ { id: 1, pull_request_review_id: 999, body: "Finding 1." } ],
+        next_page_url: "#{comments_url}?per_page=100&page=2")
+      submitted = (1..10).map { |id| { path: "app/a.rb", line: id, side: "RIGHT", body: "Finding #{id}." } }
+      (2..10).each do |page|
+        comments = [ { id: page, pull_request_review_id: 999, body: "Finding #{page}." } ]
+        stub_request(:get, "#{comments_url}?per_page=100&page=#{page}")
+          .to_return(status: 200, body: comments.to_json,
+                     headers: { "Content-Type" => "application/json",
+                                "Link" => %(<#{comments_url}?per_page=100&page=#{page + 1}>; rel="next") })
+      end
+
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+        params: { body: "", event: "COMMENT", commit_id: "head-sha", comments: submitted }.to_json,
+        headers: valid_headers
+
+      expect(agent_run.reload.review_posted_at).to be_nil
+      expect(agent_run.review_proxy_diagnostics["outcome"]).to eq("provider_evidence_unavailable")
+    end
+
     it "does not track review_posted_at when PR number does not match" do
       mismatched_url = "https://api.github.com/repos/testowner/testrepo/pulls/99/reviews"
       stub_request(:post, mismatched_url)

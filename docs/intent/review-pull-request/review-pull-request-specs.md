@@ -108,9 +108,15 @@
   IDs, counts, and lengths from both submission and provider diagnostics, and leave incomplete or unavailable
   attempts for the existing finite retry/deduplication route.
   *Code:* `app/services/reviews/publication/review_artifact.rb`,
-  `app/controllers/api/github_proxy_controller.rb`.
+  `app/controllers/api/github_proxy_controller.rb`,
+  `app/services/github_client.rb`,
+  `app/services/reviews/verification/post_tracked_review.rb`,
+  `app/temporal/activities/complete_review_goal_activity.rb`.
   *Tests:* `spec/services/reviews/publication/review_artifact_spec.rb`,
-  `spec/requests/api/github_proxy_spec.rb`.
+  `spec/requests/api/github_proxy_spec.rb`,
+  `spec/services/github_client_review_publication_comments_spec.rb`,
+  `spec/services/reviews/verification/post_tracked_review_spec.rb`,
+  `spec/temporal/activities/complete_review_goal_activity_spec.rb`.
 
 ## Dependency capability and truthful limited review (#5398)
 

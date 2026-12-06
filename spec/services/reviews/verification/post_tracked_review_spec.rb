@@ -98,5 +98,86 @@ RSpec.describe Reviews::Verification::PostTrackedReview do
 
       expect(agent_run.reload.review_posted_at).to be_blank
     end
+
+    context "with publication integrity checks" do
+      let(:created_review) do
+        OpenStruct.new(id: 987_654, html_url: "https://example.com/review/987654",
+          body: "A useful summary.", commit_id: "pinnedsha123")
+      end
+      let(:provider_comments) do
+        [ { id: 81, body: "Fix this.", pull_request_review_id: 987_654 } ]
+      end
+
+      before do
+        allow(bot_client).to receive_messages(
+          pull_request: OpenStruct.new(head: OpenStruct.new(sha: "pinnedsha123")),
+          pull_request_review_comments: provider_comments
+        )
+      end
+
+      # @spec REVIEW-PR-010
+      it "rejects blank inline findings without submitting a review" do
+        expect {
+          described_class.call(agent_run:, body: "Summary", comments: [ review_comment.merge(body: " \n") ], commit_sha: "pinnedsha123")
+        }.to raise_error(/Review publication is incomplete/)
+
+        expect(bot_client).not_to have_received(:create_pull_request_review_payload)
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not record delivery when provider inline content is empty" do
+        provider_comments.first[:body] = ""
+
+        expect {
+          described_class.call(agent_run:, body: "", comments: [ review_comment ], commit_sha: "pinnedsha123")
+        }.to raise_error(/Review publication is incomplete/)
+
+        expect(agent_run.reload.review_posted_at).to be_nil
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not record a summary whose provider commit is stale" do
+        created_review.commit_id = "old-head"
+        allow(bot_client).to receive(:pull_request_review_comments).and_return([])
+
+        expect {
+          described_class.call(agent_run:, body: "Summary", comments: [], commit_sha: "pinnedsha123")
+        }.to raise_error(/Review publication is incomplete/)
+
+        expect(agent_run.reload.review_posted_at).to be_nil
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not mistake failed provider lookup for delivered publication" do
+        allow(bot_client).to receive(:pull_request_review_comments).and_raise(GithubClient::Error, "Unavailable")
+
+        expect {
+          described_class.call(agent_run:, body: "Summary", comments: [], commit_sha: "pinnedsha123")
+        }.to raise_error(/Review publication is provider evidence unavailable/)
+
+        expect(agent_run.reload.review_posted_at).to be_nil
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not submit again after an incomplete callback" do
+        provider_comments.first[:body] = ""
+        2.times do
+          expect {
+            described_class.call(agent_run:, body: "", comments: [ review_comment ], commit_sha: "pinnedsha123")
+          }.to raise_error(/Review publication is incomplete/)
+        end
+
+        expect(bot_client).to have_received(:create_pull_request_review_payload).once
+      end
+
+      # @spec REVIEW-PR-010
+      it "retains meaningful inline-only publication without a summary" do
+        created_review.body = ""
+        result = described_class.call(agent_run:, body: "", comments: [ review_comment ], commit_sha: "pinnedsha123")
+
+        expect(result[:review_id]).to eq(987_654)
+        expect(agent_run.reload.review_posted_at).to be_present
+      end
+    end
   end
 end

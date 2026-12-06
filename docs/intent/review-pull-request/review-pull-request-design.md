@@ -180,6 +180,19 @@ existing finite review-goal retry and deduplication policy can recover it
 without deleting an existing review, resetting a cap, fabricating a clean
 marker, or interrupting an active owner.
 
+Explicit APPROVE submissions remain supported without an optional summary;
+the provider must actually report the approved outcome. Pending reviews are not
+delivered publication.
+
+All tracked publishers and recovered-review reconciliation consume the same
+structural delivery result. A timestamp alone is not proof of content delivery.
+Per-review provider comment reads use the existing review page, comment and byte
+budgets; a failed page or exhausted budget is unavailable evidence, never a
+complete partial result. Completed run history remains unchanged. Running legacy
+receipts without verified content must pass the normal provider check before
+completion; malformed delivery preserves prior reviews, timestamps and retry
+history for the existing finite recovery route.
+
 ## Dependency capability and limited review
 
 Review containers start from a locked checkout but do not imply that its
