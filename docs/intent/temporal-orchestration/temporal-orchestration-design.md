@@ -181,9 +181,10 @@ failure-marking and diagnostic-retention paths. No workflow-history structure
 changes, so in-flight runs replay unchanged, and no completion-path work
 moves to the bounded poll/control queue.
 
-Startup patch retirement must retain the quality-gate, MCP provisioning and
-pre-clone proxy compatibility branches while open histories still contain those
-markers. Runtime limits do not prove that the Temporal executions have closed.
+Startup patch retirement must retain SDK deprecation markers for quality-gate,
+MCP provisioning and pre-clone proxy checks while open histories still contain
+their original markers. Preserve the current activity sequence for newer,
+unmarked histories. Runtime limits do not prove that Temporal executions closed.
 Qualify retirement against actual open histories and preserve sanitized replay
 fixtures for observed legacy command sequences.
 

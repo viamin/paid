@@ -64,7 +64,7 @@ RSpec.describe WorkflowReplayFixtures, :no_db do
       workflow_failure_exception_types: [ Exception ]
     ).replay_workflow(history, raise_on_replay_failure: false)
 
-    expect(result.replay_failure).to be_nil
+    expect(result.replay_failure).to be_nil, result.replay_failure&.message
   end
 
   # @spec TEMPORAL-ORCHESTRATION-033
@@ -79,7 +79,7 @@ RSpec.describe WorkflowReplayFixtures, :no_db do
       workflow_failure_exception_types: [ Exception ]
     ).replay_workflow(history, raise_on_replay_failure: false)
 
-    expect(result.replay_failure).to be_nil
+    expect(result.replay_failure).to be_nil, result.replay_failure&.message
   end
 
   described_class.workflow_classes.each do |workflow_class|
