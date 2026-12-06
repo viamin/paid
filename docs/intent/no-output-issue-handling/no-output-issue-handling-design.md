@@ -173,8 +173,11 @@ as a blocking Inbox remediation item, not a clarifying question, and never
 suggests a retry before that release condition changes.
 
 Reconciliation does not replace an explicit pause, human hold, retry limit,
-or active ownership. A persisted assessment is reused only while its source
-revision remains current; a later revision receives a fresh assessment.
+or active ownership. A persisted assessment is bound to a digest of its
+semantic inputs: issue title and body plus bounded run output. Paid-owned label
+and comment synchronization does not invalidate that digest; changed intent or
+evidence receives a fresh assessment. Current continuation authority is still
+validated before a persisted `continue` disposition can be reused.
 
 ## Retry and deduplication
 

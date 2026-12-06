@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "digest"
+
 module Llm
   # Semantic boundary for a completed issue run that has no delivery artifact.
   class AssessNoOutputDisposition
@@ -36,6 +38,12 @@ module Llm
     end
 
     def self.call(...) = new(...).call
+
+    def self.input_revision(issue:, diagnostic_output:)
+      Digest::SHA256.hexdigest(
+        [ issue.title.to_s, issue.body.to_s.truncate(10_000), diagnostic_output.to_s.truncate(20_000) ].to_json
+      )
+    end
 
     def self.valid_disposition?(result, continuation_authorized: false)
       result.is_a?(Hash) && valid_keys?(result) &&

@@ -213,19 +213,20 @@ module Activities
     def no_output_disposition_for(agent_run, diagnostic_output) # @spec NO-OUTPUT-ISSUE-010 NO-OUTPUT-ISSUE-011 NO-OUTPUT-ISSUE-012
       persisted = agent_run.reconciliation.to_h["no_output_disposition"]
       continuation_authorized = continuation_authorized?(agent_run)
+      revision = no_output_disposition_revision(agent_run.issue, diagnostic_output)
       return persisted if valid_no_output_disposition?(persisted, continuation_authorized:) &&
-        agent_run.reconciliation.to_h["no_output_disposition_revision"] == no_output_disposition_revision(agent_run.issue)
+        agent_run.reconciliation.to_h["no_output_disposition_revision"] == revision
 
       assessment = Llm::AssessNoOutputDisposition.call(
         agent_run:, diagnostic_output:, continuation_authorized:
       )
       agent_run.update!(reconciliation: agent_run.reconciliation.merge(
         "no_output_disposition" => assessment,
-        "no_output_disposition_revision" => no_output_disposition_revision(agent_run.issue)
+        "no_output_disposition_revision" => revision
       ))
       assessment
     rescue Llm::AssessNoOutputDisposition::DispositionFailure, AgentHarness::ConfigurationError
-      fallback_no_output_disposition(agent_run)
+      fallback_no_output_disposition(agent_run, diagnostic_output)
     end
 
     def valid_no_output_disposition?(assessment, continuation_authorized:)
@@ -248,7 +249,7 @@ module Activities
         ).present?
     end
 
-    def fallback_no_output_disposition(agent_run)
+    def fallback_no_output_disposition(agent_run, diagnostic_output)
       assessment = {
         "disposition" => "needs_input",
         "rationale" => "Paid could not validate whether this no-PR run resolved the issue.",
@@ -256,13 +257,13 @@ module Activities
       }
       agent_run.update!(reconciliation: agent_run.reconciliation.merge(
         "no_output_disposition" => assessment,
-        "no_output_disposition_revision" => no_output_disposition_revision(agent_run.issue)
+        "no_output_disposition_revision" => no_output_disposition_revision(agent_run.issue, diagnostic_output)
       ))
       assessment
     end
 
-    def no_output_disposition_revision(issue)
-      (issue.github_updated_at || issue.updated_at).iso8601
+    def no_output_disposition_revision(issue, diagnostic_output)
+      Llm::AssessNoOutputDisposition.input_revision(issue:, diagnostic_output:)
     end
 
     def no_output_next_action(agent_run)

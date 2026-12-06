@@ -446,12 +446,15 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
       end
 
       # @spec NO-OUTPUT-ISSUE-012
-      it "reassesses a stale persisted disposition against the current issue revision" do
+      it "reassesses a persisted disposition after the issue intent changes" do
         issue = create(:issue, :in_progress, project: project)
         agent_run = create(:agent_run, :running, project:, issue:, iterations: 3, cost_cents: 100,
           reconciliation: { "no_output_disposition" => {
             "disposition" => "needs_input", "rationale" => "Old question.", "next_action" => "Answer the old question."
-          }, "no_output_disposition_revision" => 1.hour.ago.iso8601 })
+          }, "no_output_disposition_revision" => Llm::AssessNoOutputDisposition.input_revision(
+            issue:, diagnostic_output: ""
+          ) })
+        issue.update!(body: "Current delivery evidence identifies the completed work.")
         allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(
           { "disposition" => "delivered", "rationale" => "Current evidence identifies the delivery.",
             "next_action" => "Review current acceptance evidence." }
@@ -460,6 +463,22 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
         expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("delivered")
         expect(Llm::AssessNoOutputDisposition).to have_received(:call).once
         expect(issue.reload.paid_state).to eq("recommend_close")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-012
+      it "reuses a delivered disposition after its own label advances the GitHub revision" do
+        issue = create(:issue, :in_progress, project: project)
+        agent_run = create(:agent_run, :running, project:, issue:, iterations: 3, cost_cents: 100)
+        allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(
+          { "disposition" => "delivered", "rationale" => "Current evidence identifies the delivery.",
+            "next_action" => "Review current acceptance evidence." }
+        )
+
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+        issue.update!(github_updated_at: 1.minute.from_now)
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(Llm::AssessNoOutputDisposition).to have_received(:call).once
       end
 
       # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-028

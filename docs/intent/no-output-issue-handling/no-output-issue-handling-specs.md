@@ -126,12 +126,13 @@
 - [x] **NO-OUTPUT-ISSUE-012** — When durable no-output evidence identifies
   delivered work, an existing owner, or an external prerequisite, the system
   SHALL obtain and persist a schema-validated disposition through
-  `agent_harness`, bound to the assessed source revision. Delivered work SHALL
+  `agent_harness`, bound to a digest of the assessed issue intent, bounded run
+  evidence that excludes Paid-owned label and comment churn. Delivered work SHALL
   reconcile to the existing acceptance/closure path without asserting that
   agent prose, a pull request, or a merge itself proves acceptance. Existing
   owners and external prerequisites SHALL surface a blocking Inbox remediation
   item naming the prerequisite and release condition, without creating a
-  clarifying question or retry invitation. A stale source revision SHALL be
+  clarifying question or retry invitation. Changed semantic inputs SHALL be
   reassessed; pauses, human holds, retry limits, and active ownership SHALL
   remain authoritative.
   *Tests:* `spec/services/llm/assess_no_output_disposition_spec.rb`,
