@@ -61,7 +61,10 @@ RSpec.describe Containers::Backends::LocalDocker do
 
   context "with a valid active permit" do
     let(:image_build) do
-      record = build(:review_dependency_build, receipt: { "limits" => ReviewDependencyBuild::LIMITS, "attempt_consumed" => false })
+      project = create(:project)
+      record = build(:review_dependency_build, project: project,
+        user: create(:user, :owner, account: project.account),
+        receipt: { "limits" => ReviewDependencyBuild::LIMITS, "attempt_consumed" => false })
       record.dependency_key = ReviewDependencyImages::Manifest.new(record.manifest).key
       record.tap(&:save!)
     end
