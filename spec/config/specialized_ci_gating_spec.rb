@@ -51,8 +51,13 @@ RSpec.describe SpecializedCiGating, :no_db do
     "spec/models/project_spec.rb" => %w[false false false],
     "app/models/project.rb" => %w[true false true],
     "app/views/projects/show.html.erb" => %w[true false true],
-    "lib/runtime.rb" => %w[true false true],
-    "db/migrate/example.rb" => %w[false true true],
+    "lib/runtime.rb" => %w[true true true],
+    "lib/runner_support.rb" => %w[true true true],
+    "lib/paid/json_log_formatter.rb" => %w[true true true],
+    "lib/tasks/database.rake" => %w[true true true],
+    "db/migrate/example.rb" => %w[true true true],
+    "db/schema.rb" => %w[true true true],
+    "db/functions/query_example_v01.sql" => %w[true true true],
     "config/routes.rb" => %w[true true true],
     "Gemfile.lock" => %w[true true true],
     "Gemfile" => %w[true true true],
@@ -101,7 +106,7 @@ RSpec.describe SpecializedCiGating, :no_db do
       git!(directory, "-c", "user.name=CI", "-c", "user.email=ci@example.test", "commit", "-qm", "delete")
     end
     expect(success).to be(true)
-    expect(output).to eq("contracts_changed=false\nmigrations_changed=true\nperformance_changed=true\n")
+    expect(output).to eq("contracts_changed=true\nmigrations_changed=true\nperformance_changed=true\n")
   end
 
   # @spec SPECIALIZED-CI-003 SPECIALIZED-CI-005
@@ -111,7 +116,7 @@ RSpec.describe SpecializedCiGating, :no_db do
       git!(directory, "-c", "user.name=CI", "-c", "user.email=ci@example.test", "commit", "-qm", "rename")
     end
     expect(success).to be(true)
-    expect(output).to eq("contracts_changed=false\nmigrations_changed=true\nperformance_changed=true\n")
+    expect(output).to eq("contracts_changed=true\nmigrations_changed=true\nperformance_changed=true\n")
   end
 
   # @spec SPECIALIZED-CI-003

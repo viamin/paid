@@ -28,10 +28,12 @@ an input to any of these Ruby-provider, persistence, or benchmark jobs.
   `Gemfile.lock`), toolchain pins, executable scripts, Docker boot files, and
   CI workflow changes select every specialized check. These are cross-cutting
   inputs whose effect cannot be safely partitioned further.
-- Application and library runtime files select API-contract verification and
-  performance benchmarks. They do not select migration replay by themselves.
-- Database files select migration replay and performance benchmarks; migrations
-  are persistence changes and may change the benchmarked database shape.
+- Library files retain every specialized check: initializers load shared Ruby
+  helpers during migration boot, and rake tasks can alter replay behavior.
+- Database files retain every specialized check. Provider checks load the schema,
+  so database changes can affect API contracts as well as replay and benchmarks.
+- Application runtime files select API-contract verification and performance
+  benchmarks.
 - API schemas, Pacts, and Schemathesis constraints select API-contract
   verification only. Benchmark scripts, performance specs, and baseline
   documents select performance only.
