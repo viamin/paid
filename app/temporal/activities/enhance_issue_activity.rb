@@ -113,6 +113,7 @@ module Activities
       max_rounds_reached = !parsed[:sufficient_context] && max_rounds_reached?(project, issue, agent_run)
       parsed = stop_after_max_rounds(parsed, project, issue, agent_run)
       draft = build_change_intent_draft(agent_run, project, issue, parsed)
+      establish_incident_repair_target(agent_run, issue, client, parsed)
       comment_body = comment_body_for(issue, parsed, draft)
       reconcile_structured_questions!(agent_run, parsed, comment_body)
       questions = needs_input_questions(parsed, comment_body)
@@ -307,6 +308,16 @@ module Activities
         parsed[:sufficient_context].in?([ true, false ]) &&
         parsed[:comment_body].is_a?(String) &&
         parsed[:comment_body].present?
+    end
+
+    # @spec EXCEPTION-NOTIFY-005
+    def establish_incident_repair_target(agent_run, issue, client, parsed)
+      return unless ExceptionHandler::RepairTarget.pending?(issue)
+
+      target = parsed[:repair_target]
+      raise_parse_error!(agent_run, "incident repair target is missing") if target.to_s.strip.blank?
+
+      ExceptionHandler::RepairTarget.call(issue:, client:, target:)
     end
 
     # Fail loudly rather than posting garbled agent output as an enhancement

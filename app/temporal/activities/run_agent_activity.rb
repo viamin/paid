@@ -4414,6 +4414,7 @@ module Activities
       {
         "sufficient_context": true or false,
         "comment_body": "Markdown comment with implementation context or concise numbered questions",
+        "repair_target": "Concrete, assessable repair criterion when the issue contains a pending repair acceptance target",
         "questions": [
           {
             "question": "One short standalone question?",
@@ -4435,6 +4436,13 @@ module Activities
       ## Implementation context
       ### Relevant files and symbols
       - ...
+
+      When the issue contains `## Repair acceptance target` followed by `Pending trusted incident analysis.`,
+      include a non-empty `repair_target`. Ground it in the recorded incident and the owning
+      codebase intent. It must be a concrete criterion that an acceptance audit can assess;
+      do not claim that the incident has recovered. If the incident lacks enough context,
+      make the target a specific clarification or technical investigation with an owner and
+      a release condition. Do not add this field for ordinary issues.
       ### Architecture notes
       - ...
       ### Suggested approach
