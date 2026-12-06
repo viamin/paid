@@ -239,7 +239,8 @@ module Activities
 
     # @spec TEMPORAL-ORCHESTRATION-022
     def schema_ready?(project)
-      ActiveRecord::Migration.check_all_pending!
+      # Keep the admission connection and its tenant transaction in place.
+      ActiveRecord::Migration.check_pending_migrations
       true
     rescue ActiveRecord::PendingMigrationError => error
       logger.error(

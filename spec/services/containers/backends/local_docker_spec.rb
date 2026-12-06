@@ -10,6 +10,31 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
   let(:volume) { instance_double(Docker::Volume) }
 
   # @spec CONTAINER-RUNTIME-049
+  # @spec CONTAINER-RUNTIME-082
+  it_behaves_like "bounded Docker HTTP transport" do
+    it "commits an image using the admitted HTTP budget and restores the connection" do
+      actual_container = backend.get_container(transport_fixture_id)
+      connection = actual_container.connection
+      before = connection.options.dup
+      image_id = "sha256:#{'a' * 64}"
+      mock_docker_response(:post, "/commit") do
+        { status: 201, body: JSON.generate("Id" => image_id) }
+      end
+
+      image = backend.commit_container(actual_container, deadline: 500)
+
+      expect(image.id).to eq(image_id)
+      expect(scoped_connection_options).to include(
+        timeout: 500, connect_timeout: 500, read_timeout: 500,
+        write_timeout: 500, retry_limit: 0
+      )
+      expect(actual_container.connection).to equal(connection)
+      expect(connection.options).to eq(before)
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-049
+
   describe "local host memory evidence" do
     before do
       allow(Docker).to receive_messages(info: { "MemTotal" => 16_384 }, url: "unix:///var/run/docker.sock")
@@ -322,7 +347,7 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
     timed_connection = instance_double(Docker::Connection)
     allow(Docker).to receive(:connection).and_return(connection)
     allow(Docker::Connection).to receive(:new)
-      .with("unix:///var/run/docker.sock", { read_timeout: 0.1, timeout: 0.1, retry_limit: 0 })
+      .with("unix:///var/run/docker.sock", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
       .and_return(timed_connection)
     allow(Docker::Container).to receive(:create).and_return(container)
 
@@ -337,7 +362,7 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
     timed_connection = instance_double(Docker::Connection)
     allow(Docker).to receive(:connection).and_return(connection)
     allow(Docker::Connection).to receive(:new)
-      .with("unix:///var/run/docker.sock", { read_timeout: 0.1, timeout: 0.1, retry_limit: 0 })
+      .with("unix:///var/run/docker.sock", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
       .and_return(timed_connection)
     allow(Docker::Container).to receive(:get).and_return(container)
 
@@ -383,7 +408,7 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
     timed_connection = instance_double(Docker::Connection)
     allow(Docker).to receive(:connection).and_return(connection)
     allow(Docker::Connection).to receive(:new)
-      .with("unix:///var/run/docker.sock", { read_timeout: 0.1, timeout: 0.1, retry_limit: 0 })
+      .with("unix:///var/run/docker.sock", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
       .and_return(timed_connection)
     allow(Docker::Network).to receive_messages(get: network, create: network)
 

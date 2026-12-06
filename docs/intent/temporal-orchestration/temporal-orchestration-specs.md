@@ -210,7 +210,9 @@
   the existing queue processor without creating a replacement run or consuming
   another admission allocation. Before admitting a new run, the activity SHALL
   decline admission while database migrations are pending so newly loaded
-  execution paths do not receive work against a known-unready schema.
+  execution paths do not receive work against a known-unready schema. The
+  inspection SHALL cover every configured migration database without replacing
+  the caller's active connection, losing tenant context, or ending its transaction.
   *Tests:* `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
   `spec/models/agent_run_spec.rb`.
   *Code:* `Activities::QueueAgentRunActivity#execute`,
@@ -467,3 +469,14 @@
   finite retry policy SHALL remain unchanged.
   *Tests:* `spec/temporal/activities/clone_repo_activity_spec.rb`.
   *Code:* `Activities::CloneRepoActivity`.
+
+- [x] **TEMPORAL-ORCHESTRATION-030** — When an SDK workflow-task interruption
+  escapes `AgentExecutionWorkflow` without an application outcome, new histories
+  SHALL propagate the same interruption without scheduling cleanup, janitor,
+  failure-publication, or infrastructure-requeue activities. Successful outcomes,
+  application failures, and cancellation SHALL retain their existing bounded
+  cleanup. A patch selected before the first activity SHALL preserve legacy
+  command ordering for unpatched histories; it SHALL not claim to repair histories
+  already contaminated by interruption-time cleanup (#6148).
+  *Tests:* `spec/temporal/workflows/agent_execution_workflow_terminal_control_spec.rb`.
+  *Code:* `Workflows::AgentExecutionWorkflow#execute`.

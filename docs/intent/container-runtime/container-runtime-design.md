@@ -58,8 +58,19 @@ saturated host. Other hosts remain eligible in the same bounded scheduler pass.
 Global policy denials may still exclude their full owner, account, or deployment
 scope. Preserve atomic admission/reservation under the existing scheduler lock.
 Settings and queue explanations identify per-host hardware limits separately
-from policy quotas. CONTAINER-RUNTIME-059 through CONTAINER-RUNTIME-061 own
-these claims; they remain implementation gaps until regression verification.
+from policy quotas. CONTAINER-RUNTIME-073 through CONTAINER-RUNTIME-075 own
+these claims; broader scheduler and operating verification remains required.
+
+### Bounded Docker requests
+
+Local and remote Docker calls with a remaining budget use it for Excon's total
+request timeout and connect, read and write limits, with retries disabled.
+Excon otherwise retains separate 60-second phase defaults, which can reject a
+longer admitted request before its total deadline. Scoped options preserve TLS
+and connection settings; temporary container connections are restored even when
+the request fails. Calls without a budget retain their original options. The
+caller still owns its monotonic operation deadline; transport configuration
+does not renew an execution allowance or a spent preparation attempt.
 
 ### Isolation and workspace provisioning
 

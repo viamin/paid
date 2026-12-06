@@ -21,6 +21,8 @@ workflows:
     github-poll-activity-heartbeats-v1:
       introduced_on: "2026-07-08"
   Workflows::AgentExecutionWorkflow:
+    cleanup-after-workflow-outcome-v1:
+      introduced_on: "2026-12-06"
     source-closure-cli-budget-v1:
       introduced_on: "2026-11-29"
     evidence-backed-followup-review-resolution-v1:
