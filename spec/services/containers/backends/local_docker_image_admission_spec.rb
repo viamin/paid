@@ -14,14 +14,14 @@ RSpec.describe Containers::Backends::LocalDocker do
       "dev.paid.review-dependency-owner" => image_build.receipt.fetch("ownership_token") }
   end
   let(:container) do
-    instance_double(Docker::Container, id: "owned-image-container",
-      info: { "Name" => "/owned-image-build", "Config" => { "Labels" => labels } })
+    instance_double(Docker::Container, id: "owned-image-container")
   end
   let(:config) { { "Image" => image_build.base_image, "name" => "owned-image-build", "Labels" => labels } }
 
   before do
     create(:execution_reservation, review_dependency_build: image_build)
     allow(Docker::Container).to receive(:create).and_return(container)
+    allow(container).to receive(:info) { { "Name" => "/owned-image-build", "Config" => { "Labels" => labels } } }
     allow(container).to receive(:start)
   end
 
