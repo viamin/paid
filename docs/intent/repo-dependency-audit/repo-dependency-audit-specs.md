@@ -1,7 +1,8 @@
 # EARS Specs: Repo Dependency Audit
 
 > Testable claims for Paid's own JavaScript dependency audit (Yarn audit
-> inside `bin/audit`). Status markers: `[x]` implemented · `[ ]` active gap
+> inside `bin/audit`) and for the failure contract shared by the audit
+> components. Status markers: `[x]` implemented · `[ ]` active gap
 > · `[D]` deferred. Each ID is a grep target across specs, tests, and
 > code (`grep -r REPO-DEPENDENCY-AUDIT-001`).
 
@@ -17,12 +18,14 @@
   *Code:* `bin/audit`, `bin/yarn-audit-check`.
 
 - [x] **REPO-DEPENDENCY-AUDIT-002** — When `bin/audit` runs `yarn audit`
-  and Yarn itself fails to complete (registry error, network error,
-  invalid response, or any other non-zero exit that is not a clean
-  advisory report), the wrapper SHALL retry the audit up to three total
-  attempts with bounded increasing delays, then exit non-zero with a message
-  that distinguishes the scanner failure from a vulnerability finding. A
-  scanner failure SHALL NOT be reported as "All security checks passed."
+  and Yarn itself fails to complete (registry error, network error, or any
+  other non-zero exit that is not a clean advisory report), the wrapper
+  SHALL report the failure as an incomplete scan that is distinct from a
+  vulnerability finding, and the phase runner SHALL retry that phase with
+  bounded attempts and bounded delays before the run fails. Scanner output
+  that cannot be interpreted SHALL fail visibly as an unclassified failure
+  instead of being retried. A scanner failure SHALL NOT be reported as
+  "All security checks passed."
   *Tests:* `spec/scripts/audit_spec.rb`, `spec/scripts/yarn_audit_check_spec.rb`.
   *Code:* `bin/audit`, `bin/yarn-audit-check`.
 
@@ -66,12 +69,13 @@
   *Code:* `.github/workflows/security.yml`.
 
 - [x] **REPO-DEPENDENCY-AUDIT-009** — When the Security workflow's audit
-  command fails transiently on a CI runner, the workflow SHALL retry the full
-  audit up to three total attempts with bounded delays. The workflow SHALL
-  still fail when all attempts fail, so persistent scanner errors and security
-  findings remain blocking.
-  *Tests:* `spec/config/security_workflow_file_spec.rb`.
-  *Code:* `.github/workflows/security.yml`.
+  command fails, the workflow SHALL run the audit command once and SHALL
+  NOT repeat the whole suite. A completed finding, a configuration error,
+  and an unclassified failure SHALL fail the job on the first attempt; only
+  a phase the runner classified as an incomplete scan SHALL be retried, and
+  the retry SHALL re-run that phase alone.
+  *Tests:* `spec/config/security_workflow_file_spec.rb`, `spec/scripts/audit_spec.rb`.
+  *Code:* `.github/workflows/security.yml`, `bin/audit`.
 
 ## Output Handling
 
@@ -91,3 +95,57 @@
   (`yarn audit`) as its JavaScript package manager and audit tool; this
   segment does not migrate the audit to `npm audit` or any other tool.
   *Code:* `bin/audit`, `package.json`.
+
+## Component Failure Contract
+
+- [x] **REPO-DEPENDENCY-AUDIT-010** — Every audit component invoked by
+  `bin/audit` SHALL report its outcome through the same exit-status
+  contract: `0` the scan completed with nothing blocking, `1` the scan
+  completed with blocking findings, `2` the scan did not complete,
+  `3` a deterministic configuration or policy error, and `4` an
+  unclassified failure. A component SHALL NOT decide its outcome by
+  matching the prose it prints.
+  *Tests:* `spec/scripts/audit_spec.rb`, `spec/scripts/secret_scan_spec.rb`,
+  `spec/scripts/yarn_audit_check_spec.rb`.
+  *Code:* `bin/audit`, `bin/secret-scan`, `bin/brakeman`,
+  `bin/bundler-audit`, `bin/yarn-audit-check`.
+
+- [x] **REPO-DEPENDENCY-AUDIT-011** — When a phase of `bin/audit` reports
+  a completed finding or a configuration error, the runner SHALL stop
+  immediately, SHALL NOT run the later phases, SHALL NOT retry the phase,
+  and SHALL exit with the phase's failing status so the run stays red with
+  its diagnostics intact.
+  *Tests:* `spec/scripts/audit_spec.rb`.
+  *Code:* `bin/audit`.
+
+- [x] **REPO-DEPENDENCY-AUDIT-012** — When a phase of `bin/audit` reports
+  that its scan did not complete, the runner SHALL retry that phase alone
+  with a bounded number of attempts, a growing delay between attempts, and
+  a bounded total run time; the phases that already completed SHALL NOT be
+  repeated. When the bounds are exhausted the runner SHALL exit non-zero
+  and SHALL NOT report success.
+  *Tests:* `spec/scripts/audit_spec.rb`.
+  *Code:* `bin/audit`.
+
+- [x] **REPO-DEPENDENCY-AUDIT-013** — When a phase of `bin/audit` fails
+  with a status the failure contract does not classify, the runner SHALL
+  fail visibly without retrying the phase and SHALL NOT report the run as
+  passed.
+  *Tests:* `spec/scripts/audit_spec.rb`.
+  *Code:* `bin/audit`.
+
+- [x] **REPO-DEPENDENCY-AUDIT-014** — When `bin/audit` reuses the result
+  of a phase that already completed, the reuse SHALL be bound to the same
+  execution and to unchanged relevant inputs: the runner SHALL compare a
+  working-tree fingerprint before each retry and SHALL NOT reuse a result
+  when the inputs changed. The runner SHALL NOT carry a security result
+  across runs, so a later invocation re-runs every phase.
+  *Tests:* `spec/scripts/audit_spec.rb`.
+  *Code:* `bin/audit`.
+
+- [x] **REPO-DEPENDENCY-AUDIT-015** — When `bin/audit` is cancelled with
+  `SIGINT` or `SIGTERM`, the runner SHALL forward the signal to the
+  running scanner, SHALL exit with the conventional signal status, and
+  SHALL NOT report the audit as passed.
+  *Tests:* `spec/scripts/audit_spec.rb`.
+  *Code:* `bin/audit`.

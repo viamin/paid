@@ -1,8 +1,3 @@
----
-parent: PAID
-prefix: REPO-SECRET-SCAN
----
-
 # Low-Level Design: Repo Secret Scan
 
 > Companion to the high-level design (`docs/high-level-design.md`). This
@@ -28,6 +23,29 @@ The wrapper exposes two mechanical scan modes:
   secret lands in local history
 - repository contents for the security audit path, so every PR and `main`
   push re-runs the scan in CI
+
+## Failure Classification
+
+The wrapper reports its outcome through the audit failure contract shared by
+every audit component: `0` the scan completed with no secrets, `1` the scan
+completed and found secrets, `2` the scan did not complete, `3` the scanner
+or its configuration is unavailable, and `4` the scanner failed in a way the
+contract does not classify.
+
+The classification comes from structural evidence, not from the scanner's
+prose. Gitleaks writes a JSON report for every scan it starts:
+
+- a report with findings is a completed scan with findings
+- an empty report with a non-zero scanner status is a scan that did not
+  complete
+- a missing or unreadable report is an unclassified failure
+- a scanner binary that cannot be installed or executed is a configuration
+  error
+
+The report is requested with `--redact`, and only the rule, file, and line of
+each finding are printed, so a detected credential never reaches the build
+log. The report file and the scanned copy of the repository live in a
+temporary directory that is removed when the scan ends.
 
 ## Provisioning
 
