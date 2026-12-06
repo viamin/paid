@@ -35,7 +35,8 @@ module PartialCloseouts
     attr_reader :actor, :agent_run, :boundary
 
     def record_accepted_request(job)
-      Result.new(status: :queued, event: record_event(job))
+      event = AccountActivityEvent.transaction(requires_new: true) { record_event(job) }
+      Result.new(status: :queued, event:)
     rescue ActiveRecord::ActiveRecordError => error
       Rails.logger.error(message: "source_closure_recovery.audit_record_failed", agent_run_id: agent_run.id,
         actor_id: actor.id, boundary:, error_class: error.class.name, error_message: error.message)
