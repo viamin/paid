@@ -31,8 +31,6 @@ module ReviewDependencyImages
        "local_image_id" => build.receipt.fetch("local_image_id"), "host" => build.container_host, "manifest" => manifest.data }
     end
 
-    private_class_method :snapshot
-
     def self.current!(run)
       snapshot = run.external_metadata.to_h[KEY]
       return unless snapshot

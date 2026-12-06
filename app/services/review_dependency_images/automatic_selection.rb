@@ -141,19 +141,10 @@ module ReviewDependencyImages
     end
 
     def expected_manifest(base)
-      inputs = Rails.cache.fetch([ "review-dependency-inputs-v1", @project.account_id, @project.id, @state.fetch("head_sha") ], expires_in: 1.hour) do
-        ReadInputs.call(project: @project, revision: @state.fetch("head_sha"), client: @client)
-      end
       architecture = base.info.fetch("Architecture")
-      raise ArgumentError, "Unsupported prepared review architecture" unless %w[arm64 amd64].include?(architecture)
+      raise ArgumentError, "Unsupported prepared review architecture" unless Requirements::SUPPORTED_ARCHITECTURES.include?(architecture)
 
-      Manifest.new(
-        "version" => 1, "project_id" => @project.id, "repository" => @project.full_name,
-        "inputs" => inputs, "base_image" => base.id, "ruby_version" => RUBY_VERSION,
-        "ruby_abi" => RbConfig::CONFIG.fetch("ruby_version"),
-        "platform" => (architecture == "arm64" ? "aarch64-linux" : "x86_64-linux"),
-        "architecture" => architecture, "recipe" => Build.recipe_digest
-      )
+      Requirements.call(project: @project, revision: @state.fetch("head_sha"), backend: @backend, client: @client, base: base)
     end
   end
 end
