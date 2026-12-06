@@ -105,6 +105,95 @@ RSpec.describe ConflictRepairs::ReassessScope do
     expect(described_class.call(agent_run: run, requested_by: requester)).to have_attributes(status: :refused, reason: "producer_is_not_an_immutable_failed_repair")
   end
 
+  context "when bookkeeping times out after a completed repair push" do
+    let(:phase_origin) { 5.minutes.ago }
+
+    before do
+      run.update!(status: "timeout", completed_at: phase_origin + 120,
+        error_message: "Stale run detected: completion did not finish",
+        external_metadata: run.external_metadata.merge("conflict_repair_scope_assessment" => {
+          "status" => "unavailable", "base_sha" => "pre-sha",
+          "integration_base_sha" => "base-sha", "head_sha" => "result-sha"
+        }))
+      AgentRunPhase.record!(agent_run: run, phase_key: "run_agent", phase_group: "agent",
+        started_at: phase_origin, finished_at: phase_origin + 60)
+      AgentRunPhase.record!(agent_run: run, phase_key: "push_branch", phase_group: "post",
+        started_at: phase_origin + 65, finished_at: phase_origin + 70)
+      AgentRunPhase.record!(agent_run: run, phase_key: "complete_existing_pr_run", phase_group: "post",
+        started_at: phase_origin + 75, finished_at: phase_origin + 100, status: "failed",
+        metadata: { "scope_assessment_status" => "unavailable" })
+    end
+
+    it "records artifact-only evidence without changing the timed-out producer" do
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
+        ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair", base_imported_paths: [], repair_authored_paths: []))
+      original = run.attributes.slice("status", "error_message", "result_commit_sha", "runners_attempted", "external_metadata")
+
+      result = nil
+      expect { result = described_class.call(agent_run: run, requested_by: requester) }.not_to change(AgentRun, :count)
+
+      expect(result).to be_accepted
+      expect(result.evidence).to have_attributes(status: "approved", result_sha: "result-sha", pre_run_sha: "pre-sha")
+      expect(run.reload.attributes.slice(*original.keys)).to eq(original)
+    end
+
+    it "retains an existing rejected decision without another assessment" do
+      rejected = ConflictRepairScopeEvidence.create!(agent_run: run, account: project.account, project:, issue:, requested_by: requester,
+        pre_run_sha: "pre-sha", integration_base_sha: "base-sha", result_sha: "result-sha", provider_head_sha: "result-sha",
+        status: "rejected", explanation: "unrelated change", base_imported_paths: [], repair_authored_paths: [ "Gemfile" ])
+      expect(ConflictRepairs::AssessScope).not_to receive(:call)
+
+      expect(described_class.call(agent_run: run, requested_by: requester).evidence).to eq(rejected)
+      expect(run.reload.status).to eq("timeout")
+    end
+
+    it "preserves an earlier timeout when the failed completion was recorded later" do
+      timed_out_at = phase_origin + 90
+      run.update!(completed_at: timed_out_at)
+      timed_out_at = AgentRun.where(id: run.id).pick(:completed_at)
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
+        ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair", base_imported_paths: [], repair_authored_paths: []))
+
+      expect(described_class.call(agent_run: run, requested_by: requester)).to be_accepted
+      expect(run.reload).to have_attributes(status: "timeout", completed_at: timed_out_at)
+    end
+
+    it "refuses a timeout without a completed push before external work" do
+      run.agent_run_phases.find_by!(phase_key: "push_branch").destroy!
+      expect(client).not_to receive(:pull_request)
+      expect(ConflictRepairs::AssessScope).not_to receive(:call)
+
+      expect(described_class.call(agent_run: run, requested_by: requester).status).to eq(:refused)
+    end
+
+    it "refuses a newer failed push instead of trusting an older completed phase" do
+      AgentRunPhase.record!(agent_run: run, phase_key: "push_branch", phase_group: "post",
+        started_at: phase_origin + 105, finished_at: phase_origin + 110, status: "failed")
+      expect(client).not_to receive(:pull_request)
+      expect(ConflictRepairs::AssessScope).not_to receive(:call)
+
+      expect(described_class.call(agent_run: run, requested_by: requester).status).to eq(:refused)
+    end
+
+    it "refuses a push that predates the completed coding phase" do
+      run.agent_run_phases.find_by!(phase_key: "push_branch").update!(started_at: phase_origin + 55)
+      expect(client).not_to receive(:pull_request)
+      expect(ConflictRepairs::AssessScope).not_to receive(:call)
+
+      expect(described_class.call(agent_run: run, requested_by: requester).status).to eq(:refused)
+    end
+
+    it "refuses scope evidence bound to a different result" do
+      metadata = run.external_metadata.deep_dup
+      metadata.fetch("conflict_repair_scope_assessment")["head_sha"] = "other-result"
+      run.update!(external_metadata: metadata)
+      expect(client).not_to receive(:pull_request)
+      expect(ConflictRepairs::AssessScope).not_to receive(:call)
+
+      expect(described_class.call(agent_run: run, requested_by: requester).status).to eq(:refused)
+    end
+  end
+
   it "refuses a manual producer without provider or harness I/O" do
     run.update!(trigger_type: "manual")
     expect(client).not_to receive(:pull_request)

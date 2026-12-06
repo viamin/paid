@@ -131,21 +131,35 @@ class InboxController < ApplicationController
       return
     end
 
-    @inbox_entries = inbox_queue.call
-    load_inbox_presentations(entries: @inbox_entries)
+    load_inbox_entries
+    load_inbox_presentations(entries: @inbox_page ? nil : @inbox_entries,
+      kind_project_counts: @inbox_page ? { Inbox::Queue::CLARIFYING_QUESTIONS_KIND => @inbox_page.project_counts } : {})
     redirect_for_empty_filtered_combination
+  end
+
+  # @spec OPERATOR-INBOX-028
+  def load_inbox_entries
+    return @inbox_entries = inbox_queue.call unless paginated_clarifying_question_list?
+
+    @inbox_page_number = inbox_page_number
+    @inbox_page = Inbox::ClarifyingQuestionPage.call(
+      user: current_user, projects: @scoped_projects, sort: @selected_sort,
+      scope: @selected_scope, query: @inbox_query, page: @inbox_page_number
+    )
+    @inbox_entries = @inbox_page.entries
   end
 
   # Filters, counts, and the project list a list rendering needs. The unfiltered
   # index passes its already-built entries so counts match the list exactly; a
   # single-entry render derives the matrix so the filter dialog still offers
   # every project with items.
-  def load_inbox_presentations(entries: nil)
+  def load_inbox_presentations(entries: nil, kind_project_counts: {})
     if entries && @scoped_projects.empty? && @selected_kinds.empty? && @inbox_query.empty? && @selected_scope == Inbox::Queue::ACTIONABLE_SCOPE
       @inbox_availability = Inbox::Availability.call(user: current_user, entries:)
     else
       @inbox_availability = Inbox::Availability.call(
-        user: current_user, projects: @scoped_projects, kinds: @selected_kinds, scope: @selected_scope
+        user: current_user, projects: @scoped_projects, kinds: @selected_kinds, scope: @selected_scope,
+        kind_project_counts:
       )
     end
     @inbox_projects = @inbox_availability.available_projects
@@ -232,6 +246,10 @@ class InboxController < ApplicationController
   # the fully unfiltered view (keeping only `sort`) rather than guessing at
   # the "nearest" non-empty combination (#4276).
   def redirect_for_empty_filtered_combination
+    if @inbox_page && @inbox_entries.empty? && @inbox_page_number > 1
+      redirect_to inbox_path(**inbox_redirect_params.merge(page: @inbox_page.last_page || 1)), status: :see_other
+      return
+    end
     return if @inbox_entries.present?
     return if @selected_kinds.empty? && @scoped_projects.empty? && @inbox_query.empty?
     return if @inbox_availability.total_count.zero?
@@ -274,8 +292,18 @@ class InboxController < ApplicationController
       kind: params[:kind],
       q: @inbox_query.presence,
       sort: params[:sort].presence,
+      page: params[:page].presence,
       scope: @selected_scope == Inbox::Queue::ACTIONABLE_SCOPE ? nil : @selected_scope
     }.compact
+  end
+
+  def paginated_clarifying_question_list?
+    action_name == "index" && @selected_kinds == [ Inbox::Queue::CLARIFYING_QUESTIONS_KIND ]
+  end
+
+  def inbox_page_number
+    value = Integer(params[:page], exception: false)
+    value&.positive? ? value : 1
   end
 
   def resolve_selected_entry(entries)

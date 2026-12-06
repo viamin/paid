@@ -358,6 +358,7 @@ class DependabotAutoMergeJob < ApplicationJob
 
     # @spec STAGED-CI-003
     return false unless Ci::StagePolicy.merge_ready?(project: project, client: client, pr_data: pr_data)
+    return false unless MainCi::MergeGate.allowed?(project: project, number: pr_number, head_sha: head_sha, client: client)
 
     primary_merge_client(client).merge_pull_request(
       project.full_name, pr_number,

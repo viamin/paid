@@ -65,7 +65,9 @@ Temporal's temporary source dependency uses Rust 1.100.1 and protoc 34.0 from
 SDK build prerequisites are deliberate migration pins, outside automatic pin
 updates. Remove their bootstrap and CI steps when a released native gem
 replaces the source dependency; the Temporal orchestration segment owns that
-release condition.
+release condition. Downloads retry bounded transient transport failures before
+their pinned checksums are verified, so a one-off release-host error does not
+prevent dependency installation.
 
 ## Consistency Groups
 
@@ -80,6 +82,11 @@ than being rediscovered by each caller. The registry is what `bin/update`
 rewrites and what the test suite asserts against, so a Dockerfile reworded past
 its own registry pattern is caught by a failing test instead of by a silent
 no-op update months later.
+
+The PR artifact check requires `BUNDLED WITH` in the Ruby lockfile and compares
+its version with Bundler's checksum entry when present. An absent optional
+checksum entry is valid; it must not fail the strict-shell check before that
+case is handled. A missing required version or a mismatch remains blocking.
 
 ## PostgreSQL Version Coupling
 

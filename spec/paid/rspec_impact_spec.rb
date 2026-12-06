@@ -70,7 +70,7 @@ RSpec.describe Paid::RspecImpact do
   # @spec TEST-SUITE-037
   it "reports missed failing files and treats absent full results as unknown" do
     plan = { "status" => "selected", "spec_files" => [ "spec/a_spec.rb" ], "scope" => [ "spec/a_spec.rb", "spec/b_spec.rb" ] }
-    report = { "examples" => [ { "file_path" => "./spec/b_spec.rb", "status" => "failed" } ],
+    report = { "examples" => [ { "id" => "./spec/b_spec.rb[1:1]", "file_path" => "./spec/b_spec.rb", "status" => "failed" } ],
       "summary" => { "duration" => 5, "example_count" => 1, "failure_count" => 1, "errors_outside_of_examples_count" => 0 } }
     result = described_class.report(plan, [ report ], expected_count: 1)
     expect(result).to include("missed_failing_files" => [ "spec/b_spec.rb" ], "failure_evidence" => "observed")
@@ -79,5 +79,31 @@ RSpec.describe Paid::RspecImpact do
     expect(result.fetch("missed_failing_file_fraction")).to eq(1.0)
     incomplete = report.merge("summary" => report.fetch("summary").merge("example_count" => 2))
     expect(described_class.report(plan, [ incomplete ], expected_count: 1)).to include("failure_evidence" => "unknown", "missed_failing_file_fraction" => nil)
+  end
+
+  # @spec TEST-SUITE-037
+  it "attributes shared-example failures to their originating selected spec" do
+    plan = { "spec_files" => [ "spec/a_spec.rb" ], "scope" => [ "spec/a_spec.rb", "spec/b_spec.rb" ] }
+    report = { "examples" => [ { "id" => "./spec/a_spec.rb[1:2]",
+      "file_path" => "./spec/support/shared_examples/contract.rb", "status" => "failed" } ],
+      "summary" => { "duration" => 1, "example_count" => 1, "failure_count" => 1, "errors_outside_of_examples_count" => 0 } }
+
+    expect(described_class.report(plan, [ report ], expected_count: 1)).to include(
+      "observed_failing_files" => [ "spec/a_spec.rb" ], "missed_failing_files" => [],
+      "missed_failing_file_fraction" => 0.0, "failure_evidence" => "observed"
+    )
+  end
+
+  # @spec TEST-SUITE-037
+  it "keeps missing, malformed and out-of-scope example identities unknown" do
+    plan = { "spec_files" => [ "spec/a_spec.rb" ], "scope" => [ "spec/a_spec.rb" ] }
+    [ nil, 17, "./spec/a_spec.rb", "./spec/a_spec.rb[0]", "./spec/other_spec.rb[1:1]" ].each do |id|
+      report = { "examples" => [ { "id" => id, "file_path" => "./spec/a_spec.rb", "status" => "failed" } ],
+        "summary" => { "duration" => 1, "example_count" => 1, "failure_count" => 1, "errors_outside_of_examples_count" => 0 } }
+
+      expect(described_class.report(plan, [ report ], expected_count: 1)).to include(
+        "failure_evidence" => "unknown", "missed_failing_file_fraction" => nil
+      )
+    end
   end
 end

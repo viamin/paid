@@ -338,6 +338,48 @@ Next, complete the real runtime network-isolation checks and review the draft
 PR. Remote Codex refresh/rotation acceptance, DigitalOcean acceptance, merged-PR
 measurement, and the month-long comparison remain open.
 
+### Native subscription login checks
+
+A working devcontainer login does not verify Paid's managed login flow. For
+Claude Code, use Operations → Runner Logins → Claude Code, click **Open Claude
+sign-in**, and submit the returned code through Paid. **Copy URL** is available
+when a different browser is needed. After submitting the code, Paid shows confirmation progress and automatically
+returns to Credentials or the originating page on completion. Confirm the stored
+managed credential before testing managed authentication. Never paste the code into an
+issue or an acceptance report. If a session failed before installing a login fix,
+start a fresh session; its live process and OAuth state cannot be reused.
+
+The browser flow requires an upgraded two-way Docker exec stream. Its finite
+session deadline and final exit status must cover code submission and credential
+capture. Native Claude expiry uses milliseconds and must be interpreted correctly
+before the captured credential is classified or refreshed.
+
+Credential capture is not an execution test. The agent container must own its
+private `.claude` directory (mode `0700`), and a failed credential-file write must
+stop provisioning. Upgrade the provisioning fix and safely reload the agent
+worker before testing a newly captured credential; do not repair a running
+container manually or record credential contents. The first managed remote trial
+failed before model execution; the ownership/write-status correction is tracked
+in #5912. A later trial authenticated and completed coding, then failed during
+closeout assessment. Full workflow completion remains required.
+
+If coding succeeds but closeout reports an authentication failure, inspect the
+failure category before reconnecting the credential. `AuthMismatchError` can
+mean an API-key text transport was selected for a subscription. The CLI text
+transport correction is tracked in viamin/agent-harness#590. Preserve the pushed
+commit and use supported post-processing recovery; do not rerun coding or edit
+run status to hide the failure. The source-closure recovery action currently
+accepts only runs in `waiting_recovery`.
+
+Hardware user and project limits are intended to apply independently per
+execution host; tenant quotas and other policy gates retain their cross-host
+scopes. RDR-083 and #5913 track that change. Do not raise a shared limit to bypass
+local pressure. Verify scheduler adoption and a normal host-specific admission
+result before relying on the new scope.
+
+Track Claude flow acceptance and the remaining Codex remote gate in the
+[subscription acceptance record](../experiments/subscription-runner-acceptance-2026-11-29.md).
+
 ## 7. Measure for 30 days
 
 Alternate comparable eligible tasks between hosts. Keep concurrency, image,

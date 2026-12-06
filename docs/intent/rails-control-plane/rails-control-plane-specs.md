@@ -479,6 +479,26 @@ failures when no tmux socket responds.
   *Code:* `Development::PgHeroOverview::Scan`.
   *Design:* `rails-control-plane-design.md`, Scheduling and concurrency.
 
+- [x] **RAILS-CONTROL-PLANE-042** — Between repairs, PgHero publication SHALL stop at 25
+  repair changes or its elapsed-time budget and report unfinished work. Completed
+  observation and repair checkpoints SHALL survive a later publication failure.
+  For projects already started, a bounded, coalesced continuation SHALL publish
+  existing repair owners from persisted evidence without collection, inference, new issue creation, or
+  advancing persistence counters. Trust, category-coverage safety, per-project
+  scan exclusion and dry-run rollback SHALL remain enforced. Exhausted
+  continuation limits SHALL surface a failure rather than a clean scan.
+  Retries SHALL retain per-project progress: completed projects SHALL NOT be
+  recollected, interrupted publication SHALL resume, and unvisited projects
+  SHALL still collect. An interrupted advisory-lock acquisition SHALL discard
+  its connection so an uncertain lock cannot return to the pool.
+  Publication-only completion SHALL NOT claim fresh clean collection.
+  *Tests:* `spec/services/development/pg_hero_overview/scan_concurrency_spec.rb`,
+  `spec/services/development/pg_hero_overview/scan_spec.rb`,
+  `spec/services/development/pg_hero_overview/issue_filer_spec.rb`,
+  `spec/jobs/pg_hero_overview_scan_job_spec.rb`.
+  *Code:* `Development::PgHeroOverview::Scan`,
+  `Development::PgHeroOverview::IssueFiler`, `PgHeroOverviewScanJob`.
+
 - [x] **RAILS-CONTROL-PLANE-040** — Duplicate- and unused-index assessment SHALL receive
   definitions, validity and uniqueness for every catalog index on the same schema
   and table, including partial or invalid alternatives as untrusted evidence.
@@ -493,3 +513,16 @@ failures when no tmux socket responds.
   *Code:* `Development::PgHeroOverview::Collect`,
   `Development::PgHeroOverview::PlanRepairs`.
   *Design:* `rails-control-plane-design.md`, Repair assessment and ownership.
+
+- [x] **RAILS-CONTROL-PLANE-044** — Queued agent dispatch SHALL retain the
+  default queue with native priority ahead of ordinary priority-0 jobs.
+  Deferred human-feedback collection SHALL use the existing low-priority pool,
+  including delayed sweep children. This SHALL NOT increase the thread budget
+  or bypass dispatcher admission, singleton, locking or bounded-loop controls.
+  Persisted-job corrections SHALL be limited to unperformed, unlocked work and
+  preserve identity, arguments, attempts and schedule; changing class defaults
+  alone SHALL NOT be claimed as adoption of already queued work.
+  *Tests:* `spec/config/application_job_queue_priority_spec.rb`,
+  `spec/jobs/delayed_human_feedback_collection_job_spec.rb`,
+  `spec/jobs/process_run_queue_job_priority_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `HumanFeedbackCollectionJob`.

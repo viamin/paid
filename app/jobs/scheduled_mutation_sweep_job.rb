@@ -30,7 +30,7 @@ class ScheduledMutationSweepJob < ApplicationJob
   def eligible_projects
     Project
       .joins(:pre_commit_requirements)
-      .merge(PreCommitRequirement.enabled.where(check_type: "mutation_test"))
+      .merge(PreCommitRequirement.enabled.where(check_type: "mutation_test", run_before_commit: true))
       .distinct
       .order(:id)
   end

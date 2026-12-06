@@ -11,23 +11,29 @@ module Development
       FINGERPRINT_MARKER = "pghero-overview-fingerprint"
       DEFAULT_CAP = Policy::MAX_NEW_ISSUES_PER_RUN
       BODY_TEXT_LIMIT = 1_500
+      PUBLICATION_LIMIT = 25
 
       Result = Data.define(:created, :updated, :reopened, :closed, :deferred, :deferred_keys,
-        :planning_error, :repair_plans, :assessed_keys)
+        :planning_error, :repair_plans, :assessed_keys, :pending_repairs) do
+        def initialize(pending_repairs: 0, **attributes)
+          super(**attributes, pending_repairs: pending_repairs)
+        end
+      end
 
-      def initialize(project:, client:, dashboard_base_url: nil, cap: DEFAULT_CAP, now: -> { Time.current }, dry_run: false)
+      def initialize(project:, client:, dashboard_base_url: nil, cap: DEFAULT_CAP, now: -> { Time.current }, dry_run: false,
+        publication_limit: PUBLICATION_LIMIT, publication_deadline: nil, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
         @dry_run = dry_run
         @project = project
         @client = client
         @dashboard_base_url = dashboard_base_url || ENV.fetch("PAID_PGHERO_BASE_URL", "http://localhost:3000")
         @cap = cap
         @now = now
+        @publication_limit = publication_limit
+        @publication_deadline = publication_deadline
+        @clock = clock
       end
 
       def sync(observed_findings:, actionable_findings:, rows:, collected_categories:)
-        @snapshot = WorkSnapshot.new(project: @project, client: @client)
-        @counts = { created: 0, updated: 0, reopened: 0, closed: 0 }
-        @plans = []
         @actionable_identities = actionable_findings.map(&:identity).to_set
         observed = observed_findings.index_by(&:identity)
         observed_findings.each do |finding|
@@ -37,8 +43,17 @@ module Development
             first_seen_at: row.first_seen_at || @now.call, last_seen_at: @now.call,
             consecutive_observations: [ row.consecutive_observations.to_i, 1 ].max, resolved_at: nil)
         end
-        recover_owners
-        import_pr_coverage
+        findings_scope.find_each do |row|
+          next if observed.key?("#{row.database}/#{row.finding_key}") || row.resolved_at.present?
+          next unless collected_categories.include?(Policy.category_for(row.finding_type.to_sym))
+
+          row.update!(resolved_at: @now.call)
+        end
+        prepare_publication
+        PgHeroOverviewRepair.transaction do
+          recover_owners
+          import_pr_coverage
+        end
         pending = actionable_findings.select do |finding|
           row = rows.fetch(finding.key).reload
           repair = row.repair
@@ -60,31 +75,61 @@ module Development
                 owner_issue_number: repair.github_issue_number, owner_pr_number: repair.github_pr_number,
                 finding_keys: repair.finding_identities, observations: repair.findings.map(&:observation) }
             end).call
-          assessment.fetch("repairs").each { |plan| assign_plan(plan) }
+          PgHeroOverviewRepair.transaction do
+            assessment.fetch("repairs").each { |plan| assign_plan(plan) }
+            record_assessment(assessment, observed)
+          end
           assessed_keys = assessment.fetch("assessed_finding_keys")
-          record_assessment(assessment, observed)
           @plans.concat(assessment.fetch("deferred").map { |entry| entry.merge("action" => "defer") })
         rescue PlanRepairs::InvalidAssessment, AgentHarness::Error => error
           planning_error = error.is_a?(PlanRepairs::InvalidAssessment) ? error.reason : error.class.name
           Rails.logger.warn(message: "pghero_overview.assessment_deferred", project_id: @project.id,
             error_class: error.class.name, reason: planning_error)
         end
-        findings_scope.find_each do |row|
-          next if observed.key?("#{row.database}/#{row.finding_key}") || row.resolved_at.present?
-          next unless collected_categories.include?(Policy.category_for(row.finding_type.to_sym))
-
-          row.update!(resolved_at: @now.call)
-        end
-        repairs_scope.includes(:findings).find_each { |repair| maintain_repair(repair) }
+        pending_repairs = maintain_repairs(repairs_scope)
         deferred = actionable_findings.filter_map do |finding|
           row = rows.fetch(finding.key).reload
           finding.key unless row.repair && (row.repair.github_issue_number || row.repair.github_pr_number)
         end
         Result.new(**@counts, deferred: deferred.size, deferred_keys: deferred,
-          planning_error: planning_error, repair_plans: @plans, assessed_keys: assessed_keys)
+          planning_error: planning_error, repair_plans: @plans, assessed_keys: assessed_keys, pending_repairs: pending_repairs)
+      end
+
+      # Continuations publish saved evidence without advancing observation rounds
+      # or bypassing the full scan's new-issue cap.
+      # @spec RAILS-CONTROL-PLANE-042
+      def resume
+        prepare_publication
+        PgHeroOverviewRepair.transaction { recover_owners }
+        @actionable_identities = findings_scope.where(resolved_at: nil).filter_map do |row|
+          next if row.last_seen_at.nil? || row.last_seen_at < @now.call - PgHeroOverviewFinding::STALE_AFTER
+          next if row.observation.fetch("persistence_required", true) && row.consecutive_observations < Policy::PERSISTENCE_ROUNDS
+
+          "#{row.database}/#{row.finding_key}"
+        end.to_set
+        pending = maintain_repairs(repairs_scope.where.not(github_issue_number: nil))
+        Result.new(**@counts, deferred: 0, deferred_keys: [], planning_error: nil,
+          repair_plans: [], assessed_keys: [], pending_repairs: pending)
       end
 
       private
+
+      def prepare_publication
+        @snapshot = WorkSnapshot.new(project: @project, client: @client)
+        @counts = { created: 0, updated: 0, reopened: 0, closed: 0 }
+        @plans = []
+      end
+
+      def maintain_repairs(scope)
+        repairs = scope.includes(:findings).order(Arel.sql("issue_last_updated_at ASC NULLS FIRST"), :id).to_a
+        repairs.each_with_index do |repair, index|
+          return repairs.size - index if @counts.values.sum >= @publication_limit ||
+            (@publication_deadline && @clock.call >= @publication_deadline)
+
+          maintain_repair(repair)
+        end
+        0
+      end
 
       # @spec RAILS-CONTROL-PLANE-036
       def record_assessment(assessment, observed)
@@ -229,8 +274,10 @@ module Development
             @client.create_issue(@project.full_name, title: "[pghero] #{repair.title}".truncate(255),
               body: body, labels: issue_labels).number
           end
-          repair.update!(github_issue_number: number, issue_last_updated_at: @now.call)
-          members.each { |row| row.update!(github_issue_number: number) if row.github_issue_number.nil? }
+          repair.class.transaction do
+            repair.update!(github_issue_number: number, issue_last_updated_at: @now.call)
+            members.each { |row| row.update!(github_issue_number: number) if row.github_issue_number.nil? }
+          end
           @counts[:created] += 1
           return
         end

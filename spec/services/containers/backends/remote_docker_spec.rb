@@ -29,6 +29,10 @@ RSpec.describe Containers::Backends::RemoteDocker, :no_db do
     allow(Docker::Connection).to receive(:new).and_return(connection)
   end
 
+  # @spec CONTAINER-RUNTIME-082
+  it_behaves_like "bounded Docker HTTP transport"
+
+
   it "reports a remote backend identifier" do
     expect(backend.identifier).to eq("worker-1")
     expect(backend).to be_remote
@@ -117,7 +121,7 @@ RSpec.describe Containers::Backends::RemoteDocker, :no_db do
     timed_connection = instance_double(Docker::Connection)
     allow(connection).to receive_messages(url: "tcp://worker-1.internal:2376", options: { read_timeout: 60 })
     allow(Docker::Connection).to receive(:new)
-      .with("tcp://worker-1.internal:2376", { read_timeout: 60, timeout: 0.1, retry_limit: 0 })
+      .with("tcp://worker-1.internal:2376", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
       .and_return(timed_connection)
     allow(Docker::Network).to receive_messages(get: network, create: network)
 
@@ -133,7 +137,7 @@ RSpec.describe Containers::Backends::RemoteDocker, :no_db do
     timed_connection = instance_double(Docker::Connection)
     allow(connection).to receive_messages(url: "tcp://worker-1.internal:2376", options: { read_timeout: 60 })
     allow(Docker::Connection).to receive(:new)
-      .with("tcp://worker-1.internal:2376", { read_timeout: 60, timeout: 0.1, retry_limit: 0 })
+      .with("tcp://worker-1.internal:2376", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
       .and_return(timed_connection)
     allow(Docker::Container).to receive(:get).and_return(container)
 

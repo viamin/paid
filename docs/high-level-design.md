@@ -543,3 +543,15 @@ procedures to their owning design and operational documents; see
 - `db/schema.rb` — canonical database schema with table and column comments
 - `docs/rdrs/` — architectural decision records
 - `CLAUDE.md` (canonical; `AGENTS.md` is a symlink) — operating workflow for agents
+
+## Central execution admission
+
+[RDR-084](rdrs/RDR-084-central-execution-admission.md) records the Final decision for one admission
+boundary for Paid-owned executions, including agents, image builds,
+interactive work, acceptance environments and maintenance. Its
+[LLD](intent/execution-admission/execution-admission-design.md) separates
+control-plane safety, protected interactive capacity and background work;
+[EARS](intent/execution-admission/execution-admission-specs.md) and the
+[producer inventory](intent/execution-admission/producer-inventory.md) retain
+explicit unimplemented coverage. The Final handoff permits ordinary delivery;
+it does not establish runtime implementation or change feature authority.

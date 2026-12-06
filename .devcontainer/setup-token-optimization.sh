@@ -21,7 +21,7 @@ rtk_init_for_selector() {
   fi
 }
 
-for selector in "" "--codex" "--gemini" "--opencode"; do
+for selector in "" "--codex" "--gemini"; do
   if rtk_init_for_selector "$selector" 2>/dev/null; then
     echo "  rtk initialized for: ${selector:-claude/copilot (default)}"
   else

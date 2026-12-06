@@ -14,34 +14,74 @@ class PgHeroOverviewScanJob < ApplicationJob
 
   queue_as :maintenance
   self.perform_timeout = 300
+  MAX_CONTINUATIONS = 10
+  class PublicationIncomplete < StandardError; end
 
   # One scan at a time: state rows and GitHub issue writes are idempotent,
   # but overlapping scans double the GitHub traffic and race the persistence
   # counters.
   good_job_control_concurrency_with(
-    total_limit: 1,
+    perform_limit: 1,
     enqueue_limit: 1,
     key: "pghero_overview_scan"
   )
 
   retry_on GithubClient::Error, wait: :polynomially_longer, attempts: 4
 
-  def perform(dry_run: false)
+  # @spec RAILS-CONTROL-PLANE-042
+  def perform(dry_run: false, publication_only: false, continuation_attempt: 0, project_progress: {})
     return unless Rails.env.development?
 
     results = []
     TenantContext.with_system_access do
       Account.find_each do |account|
-        project = TenantContext.with(account) { self_repo_project(account) }
-        next unless project
+        TenantContext.with(account) do
+          project = self_repo_project(account)
+          next unless project
+          key = project.id.to_s
+          next if project_progress[key] == "complete"
 
-        results << Development::PgHeroOverview::Scan.new(project: project, dry_run: dry_run).call
+          scanner = Development::PgHeroOverview::Scan.new(project: project, dry_run: dry_run)
+          resume = publication_only || project_progress[key] == "publication"
+          project_progress[key] = "publication"
+          result = resume ? scanner.call(publication_only: true) : scanner.call
+          results << result
+          project_progress[key] = "complete" if result.pending_repairs.zero?
+        end
       end
     end
+    if !dry_run && results.any? { |result| result.pending_repairs.positive? }
+      continue_publication(continuation_attempt, publication_only: publication_only, project_progress: project_progress)
+    end
     results
+  rescue => error
+    if error.is_a?(GithubClient::Error) && !dry_run
+      # Recollection would count a single observation twice after publication failed.
+      self.arguments = [ Hash.ruby2_keywords_hash(publication_only: publication_only,
+        continuation_attempt: continuation_attempt, project_progress: project_progress) ]
+    elsif perform_timeout?(error) && !dry_run && continuation_attempt < MAX_CONTINUATIONS
+      continue_publication(continuation_attempt, publication_only: publication_only, project_progress: project_progress)
+    end
+    raise
   end
 
   private
+
+  def perform_timeout?(error)
+    while error
+      return true if error.is_a?(ApplicationJob::PerformTimeoutError)
+
+      error = error.cause
+    end
+    false
+  end
+
+  def continue_publication(attempt, publication_only:, project_progress:)
+    raise PublicationIncomplete, "PgHero publication continuation limit reached" if attempt >= MAX_CONTINUATIONS
+
+    self.class.set(wait: 1.minute).perform_later(publication_only: publication_only,
+      continuation_attempt: attempt + 1, project_progress: project_progress)
+  end
 
   def self_repo_project(account)
     repo_full_name = account.tenant_setting&.self_repo_full_name.presence || ENV["PAID_REPO_FULL_NAME"]

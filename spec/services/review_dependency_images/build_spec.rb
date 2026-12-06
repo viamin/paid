@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-065
+RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CONTAINER-RUNTIME-065 CONTAINER-RUNTIME-076
   let(:project) { create(:project) }
   let(:record) { create(:review_dependency_build, project: project) }
   let(:backend) { Containers::Backends::LocalDocker.new }
@@ -19,6 +19,101 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
     allow(backend).to receive(:exec_in_container).and_yield(:stdout, "complete").and_return([ "complete", "", 0 ])
     allow(backend).to receive(:backing_storage_observation) { { scope: "verified", available_bytes: 20.gigabytes, observed_at: Time.current } }
     allow(backend).to receive(:get_container).and_raise(Docker::Error::NotFoundError.new("gone"))
+  end
+
+  context "with scheduler-owned admission" do
+    let(:reservation) { create(:execution_reservation, review_dependency_build: record) }
+    let(:delivery_id) { SecureRandom.uuid }
+    let(:permit) do
+      ExecutionAdmission::ImagePermit.for_delivery(build: record, reservation_id: reservation.id,
+        generation: reservation.generation, job_id: delivery_id)
+    end
+
+    before do
+      FeatureFlags.enable!(:central_execution_admission, project: project)
+      record.update!(dependency_key: ReviewDependencyImages::Manifest.new(record.manifest).key)
+      record.update!(receipt: record.receipt.merge("execution_identity" => record.execution_identity, "attempt_consumed" => false))
+      reservation.update!(state: "waiting")
+      reservation.update!(state: "admitted", admitted_at: Time.current, dispatch_job_id: delivery_id)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-006
+    it "executes one admitted delivery and releases only after verified cleanup" do
+      described_class.call(build: record, backend: backend, execution_permit: permit)
+
+      expect(record.reload.status).to eq("succeeded"), record.receipt.inspect
+      expect(reservation.reload.state).to eq("released")
+      expect(reservation.execution_deadline_at).to eq(reservation.started_at + 2700.seconds)
+      expect(reservation.cleanup_verified_at).to be_present
+      expect(backend).to have_received(:create_container).once
+    end
+
+    # @spec EXECUTION-ADMISSION-002 EXECUTION-ADMISSION-006
+    it "returns a pre-start capacity deferral to the original unspent request" do
+      original_expiry = reservation.reload.request_expires_at
+      allow(backend).to receive(:backing_storage_observation).and_return({ reason: "unverified" })
+
+      described_class.call(build: record, backend: backend, execution_permit: permit)
+
+      expect(reservation.reload).to have_attributes(state: "requested", started_at: nil,
+        execution_deadline_at: nil, dispatch_job_id: nil, request_expires_at: original_expiry)
+      expect(record.reload).to have_attributes(status: "pending_admission", started_at: nil)
+      expect(record.receipt["attempt_consumed"]).to be(false)
+      expect(backend).not_to have_received(:create_container)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-006
+    it "retains scheduler ownership when container cleanup is uncertain" do
+      allow(backend).to receive(:delete_container).and_raise(Docker::Error::ServerError.new("unavailable"))
+      allow(backend).to receive(:get_container).and_return(container)
+
+      described_class.call(build: record, backend: backend, execution_permit: permit)
+
+      expect(reservation.reload.state).to eq("cleanup_pending")
+      expect(reservation.cleanup_verified_at).to be_nil
+      expect(record.reload.receipt["cleanup_verified"]).to be(false)
+      expect(ReviewDependencyBuild.active).to include(record)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-006
+    it "rejects direct execution without a scheduler permit" do
+      expect { described_class.call(build: record, backend: backend) }
+        .to raise_error(ArgumentError, "Scheduler-owned images require an execution permit")
+
+      expect(backend).not_to have_received(:create_container)
+      expect(reservation.reload.started_at).to be_nil
+    end
+
+    # @spec EXECUTION-ADMISSION-006 EXECUTION-ADMISSION-010
+    it "preserves an active permit when new image admissions are disabled" do
+      allow(backend).to receive(:exec_in_container) do |*_arguments, **_options, &output|
+        FeatureFlags.disable!(:central_execution_admission, project: project)
+        FeatureFlags.disable!(:prepared_review_dependency_builds, project: project)
+        output.call(:stdout, "complete")
+        [ "complete", "", 0 ]
+      end
+
+      described_class.call(build: record, backend: backend, execution_permit: permit)
+
+      expect(record.reload.status).to eq("succeeded"), record.receipt.inspect
+      expect(reservation.reload.state).to eq("released")
+      expect(backend).to have_received(:commit_container).once
+    end
+
+    # @spec EXECUTION-ADMISSION-006 EXECUTION-ADMISSION-010
+    it "lets an active image finish when its account pauses new scheduling" do
+      allow(backend).to receive(:exec_in_container) do |*_arguments, **_options, &output|
+        record.account.update!(scheduler_paused_at: Time.current)
+        output.call(:stdout, "complete")
+        [ "complete", "", 0 ]
+      end
+
+      described_class.call(build: record, backend: backend, execution_permit: permit)
+
+      expect(record.reload.status).to eq("succeeded"), record.receipt.inspect
+      expect(reservation.reload.state).to eq("released")
+      expect(backend).to have_received(:commit_container).once
+    end
   end
 
   it "binds the approved resource limits to the recipe identity" do
@@ -67,11 +162,54 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
     expect(backend).to have_received(:delete_container).with(container, force: true, deadline: 10)
   end
 
+  # @spec CONTAINER-RUNTIME-076
+  it "records the commit response failure before cleanup" do
+    allow(backend).to receive(:commit_container).and_raise(Docker::Error::TimeoutError.new("response deadline"))
+
+    described_class.call(build: record, backend: backend)
+
+    expect(record.reload.receipt.fetch("response_failed_at")).to be_present
+  end
+
   it "does not accept an artifact when cleanup fails" do
     allow(backend).to receive(:delete_container).and_raise(Docker::Error::ServerError.new("cleanup unavailable"))
+    allow(backend).to receive(:get_container).and_return(container)
     described_class.call(build: record, backend: backend)
     expect(record.reload.status).to eq("failed")
-    expect(record.receipt["cleanup_verified"]).to be(false)
+    expect(record.receipt).to include("cleanup_verified" => false,
+      "cleanup_error_class" => "Docker::Error::ServerError")
+  end
+
+  it "finalizes a monitor failure while retaining its concurrent cleanup failure" do
+    build = described_class.new(record, backend)
+    allow(build).to receive(:monitor_storage) do
+      build.instance_variable_set(:@monitor_error, Docker::Error::ServerError.new("monitor unavailable"))
+      build.instance_variable_set(:@monitor_cleanup_error, Docker::Error::ConflictError.new("already deleting"))
+      build.instance_variable_set(:@storage_failure, "Preparation monitoring failed or execution was disabled")
+    end
+    allow(backend).to receive(:delete_container).and_raise(Docker::Error::ConflictError.new("already deleting"))
+    allow(backend).to receive(:get_container).and_raise(Docker::Error::NotFoundError.new("gone"))
+
+    expect { build.call }.not_to raise_error
+
+    receipt = record.reload.receipt
+    expect(record.status).to eq("failed")
+    expect(receipt).to include("attempt_consumed" => true, "cleanup_verified" => true,
+      "monitor_error_class" => "Docker::Error::ServerError",
+      "monitor_cleanup_error_class" => "Docker::Error::ConflictError")
+    expect(receipt.fetch("phases")).not_to be_empty
+  end
+
+  it "verifies cleanup after a concurrent deletion conflict" do
+    allow(backend).to receive(:delete_container).and_raise(Docker::Error::ConflictError.new("already deleting"))
+    allow(backend).to receive(:get_container).and_raise(Docker::Error::NotFoundError.new("gone"))
+
+    described_class.call(build: record, backend: backend)
+
+    expect(record.reload).to have_attributes(status: "succeeded")
+    expect(record.receipt).to include("cleanup_verified" => true,
+      "cleanup_error_class" => "Docker::Error::ConflictError")
+    expect(backend).to have_received(:get_container).with(container.id)
   end
 
   it "records failure while propagating interruption" do
@@ -92,6 +230,8 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
     allow(backend).to receive(:backing_storage_observation).and_return({ reason: "unverified" })
     described_class.call(build: record, backend: backend)
     expect(record.reload.status).to eq("deferred")
+    expect(record.receipt).to include("cleanup_verified" => true, "attempt_consumed" => false)
+    expect(backend).not_to have_received(:get_container)
     expect(backend).not_to have_received(:create_container)
   end
 

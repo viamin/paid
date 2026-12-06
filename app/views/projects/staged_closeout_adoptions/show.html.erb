@@ -4,6 +4,7 @@
   <%= link_to "Back to project settings", edit_project_path(@project), class: "text-indigo-600 underline" %>
   <h1 class="text-2xl font-semibold">Acceptance checks</h1>
   <p>Choose which existing checks may verify an issue's acceptance criteria. Enabling checks does not approve a mapping, start work, or authorize release.</p>
+  <%= link_to "Manage available checks", project_pre_commit_requirements_path(@project), class: "text-sm text-indigo-600 underline" %>
   <% if @review_error %>
     <p role="alert" class="rounded border border-red-300 bg-red-50 p-4"><%= @review_error %></p>
   <% end %>

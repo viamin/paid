@@ -62,6 +62,106 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
     end
   end
 
+  # @spec RAILS-CONTROL-PLANE-042
+  context "with saved publication work" do
+    let(:publication_now) { Time.utc(2026, 11, 30) }
+    let!(:publication_issues) do
+      3.times.map do |index|
+        item = finding(key: "invalid_index/public/batch_#{index}")
+        repair = PgHeroOverviewRepair.create!(project: project, database: "primary",
+          repair_key: "batch_#{index}", title: "Batch #{index}", managed_issue: true, github_issue_number: 100 + index)
+        row_for(item, repair: repair, github_issue_number: 100 + index,
+          observation: item.to_h.as_json, resolved_at: publication_now, last_seen_at: publication_now)
+        github_issue(number: 100 + index, body: "<!-- pghero-overview-repair: batch_#{index} -->")
+      end
+    end
+
+    before do
+      allow(client).to receive(:all_issues) { publication_issues }
+      allow(client).to receive(:update_issue) do |_, number, **attributes|
+        issue = publication_issues.find { |record| record.number == number }
+        attributes.each { |key, value| issue.public_send("#{key}=", value) }
+        issue
+      end
+    end
+
+    def publisher(**options)
+      described_class.new(project: project, client: client, now: -> { publication_now }, **options)
+    end
+
+    it "closes bounded batches and resumes without advancing observation continuity" do
+      original = PgHeroOverviewFinding.where(project: project).pluck(:id, :consecutive_observations, :last_seen_at)
+      expect(Llm::Request).not_to receive(:call)
+
+      first = publisher(publication_limit: 1).resume
+      expect(first.closed).to eq(1)
+      expect(first.pending_repairs).to eq(2)
+      expect(publisher(publication_limit: 1).resume.closed).to eq(1)
+      last = publisher(publication_limit: 1).resume
+      expect(last.closed).to eq(1)
+      expect(last.pending_repairs).to eq(0)
+      expect(publication_issues.map(&:state)).to all(eq("closed"))
+      expect(PgHeroOverviewFinding.where(project: project).pluck(:id, :consecutive_observations, :last_seen_at)).to eq(original)
+      expect(client).not_to have_received(:create_issue)
+    end
+
+    it "stops before publishing when its elapsed-time budget expires" do
+      result = publisher(publication_deadline: 10, clock: -> { 10 }).resume
+
+      expect(result.pending_repairs).to eq(3)
+      expect(client).not_to have_received(:update_issue)
+    end
+
+    it "stops between repairs when publication consumes the remaining time budget" do
+      ticks = [ 0, 10 ]
+      result = publisher(publication_deadline: 10, clock: -> { ticks.shift || 10 }).resume
+
+      expect(result.closed).to eq(1)
+      expect(result.pending_repairs).to eq(2)
+    end
+
+    it "rotates updates ahead of a recently updated owner" do
+      PgHeroOverviewFinding.where(project: project).update_all(resolved_at: nil)
+      publisher(publication_limit: 1).resume
+      first = PgHeroOverviewFinding.find_by!(project: project, github_issue_number: 100)
+      first.update!(observation: first.observation.merge("observed" => { "changed" => true }))
+
+      publisher(publication_limit: 1).resume
+
+      expect(client).to have_received(:update_issue).with(anything, 100, body: anything).once
+      expect(client).to have_received(:update_issue).with(anything, 101, body: anything).once
+    end
+
+    it "retains trust checks when publishing saved resolutions" do
+      publication_issues.first.user.login = "untrusted-user"
+
+      publisher.resume
+
+      expect(publication_issues.first.state).to eq("open")
+      expect(client).not_to have_received(:update_issue).with(anything, 100, anything)
+    end
+
+    it "retains a completed repair when a later GitHub write fails" do
+      allow(client).to receive(:update_issue).with(anything, 101, state: "closed").and_raise(GithubClient::Error, "later failure")
+
+      expect { publisher.resume }.to raise_error(GithubClient::Error, "later failure")
+      expect(PgHeroOverviewRepair.find_by!(project: project, github_issue_number: 100).resolved_at).to be_present
+      expect(PgHeroOverviewRepair.find_by!(project: project, github_issue_number: 101).resolved_at).to be_nil
+    end
+
+    it "does not reopen a transient finding before its persistence gate" do
+      row = PgHeroOverviewFinding.find_by!(project: project, github_issue_number: 100)
+      row.update!(resolved_at: nil, consecutive_observations: 1,
+        observation: row.observation.merge("persistence_required" => true))
+      publication_issues.first.state = "closed"
+
+      publisher.resume
+
+      expect(publication_issues.first.state).to eq("closed")
+      expect(row.reload.consecutive_observations).to eq(1)
+    end
+  end
+
   # @spec RAILS-CONTROL-PLANE-027
   it "creates one labeled issue per independently assessed repair in the self repo" do
     structural = finding(observed: { table: "public.issues", index: "idx_broken", valid: "f" })
@@ -189,7 +289,7 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
   end
 
   # @spec RAILS-CONTROL-PLANE-027 RAILS-CONTROL-PLANE-029
-  it "aborts before any write when the GitHub lookup fails" do
+  it "retains the observation checkpoint without publishing when GitHub lookup fails" do
     allow(client).to receive(:all_issues).and_raise(GithubClient::Error.new("lookup failed"))
 
     expect {
@@ -198,7 +298,8 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
     }.to raise_error(GithubClient::Error)
     expect(client).not_to have_received(:create_issue)
     expect(PgHeroOverviewFinding.exists?(project: project, github_issue_number: nil,
-      finding_key: "invalid_index/public/idx_broken")).to be(false)
+      finding_key: "invalid_index/public/idx_broken")).to be(true)
+    expect(client).not_to have_received(:update_issue)
   end
 
   # @spec RAILS-CONTROL-PLANE-027

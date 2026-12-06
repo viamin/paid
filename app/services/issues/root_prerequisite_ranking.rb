@@ -70,7 +70,7 @@ module Issues
 
     def recursive_ancestor_sql
       <<~SQL.squish
-        WITH RECURSIVE blocking_edges(issue_id, depends_on_issue_id) AS NOT MATERIALIZED (
+        WITH RECURSIVE blocking_edges(issue_id, depends_on_issue_id) AS MATERIALIZED (
           #{local_dependency_edge_scope.select(:issue_id, :depends_on_issue_id).to_sql}
           UNION ALL
           #{resolved_external_dependency_edge_scope.select(:issue_id, "ext_issue.id AS depends_on_issue_id").to_sql}
