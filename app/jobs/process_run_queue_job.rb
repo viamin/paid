@@ -35,11 +35,12 @@ class ProcessRunQueueJob < ApplicationJob
   MAX_ITERATIONS_PER_PERFORM = 100
 
   # Temporal priority keys default to the server-configured range 1..5.
-  # Keep Paid's richer 10-tier dequeue ordering internal, then compress it
+  # Keep Paid's richer 11-tier dequeue ordering internal, then compress it
   # onto 5 wire priorities when starting workflows.
   TEMPORAL_PRIORITY_KEYS = {
     manual: 1,
     operator_coding: 2,
+    dependency_bottleneck: 2,
     pr_p1: 3,
     pr_p2: 3,
     pr_p3: 3,
@@ -101,6 +102,7 @@ class ProcessRunQueueJob < ApplicationJob
       admission_snapshot = Capacity::AdmissionSnapshot.capture(
         window_seconds: Capacity::InfrastructureLimits.current[:provisioning_rate_window_seconds]
       )
+      AgentRuns::RefreshDependencyBottleneckPriority.call
 
       loop do
         iterations += 1
@@ -209,6 +211,12 @@ class ProcessRunQueueJob < ApplicationJob
           # per-user optimization layered on top: it short-circuits this
           # owner's remaining queued runs so a deep backlog for a single
           # user cannot burn the iteration budget one row at a time.
+          ExecutionAuditEvents::Lifecycle.record(
+            event_name: "execution.rejected",
+            actor_id: "process_run_queue",
+            agent_run: next_run,
+            metadata: { reason: "insufficient_docker_capacity" }
+          )
           log_capacity_blocked(user, policy_decision)
           blocked_user_ids.add(user.id)
           next

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_053542) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_232912) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -328,6 +328,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_053542) do
     t.string "created_issue_url", limit: 500
     t.jsonb "cross_repo_issues", default: []
     t.text "custom_prompt"
+    t.datetime "dependency_bottleneck_priority_requested_at", comment: "Current synced dependency evidence that this fresh coding run unblocks active delivery; cleared when the evidence is stale."
     t.string "diagnosis_issue_url", limit: 500
     t.string "diagnosis_status", limit: 50
     t.integer "duration_seconds"
@@ -435,6 +436,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_053542) do
     t.index ["project_id", "goal"], name: "index_agent_runs_on_project_and_maintenance_goal", where: "((goal)::text = 'maintenance'::text)"
     t.index ["project_id", "issue_id", "closeout_criterion_key", "closeout_recipe_version", "closeout_environment", "closeout_target_revision", "closeout_verification_generation"], name: "index_agent_runs_live_closeout_verification_attempt_identity", unique: true, where: "(((goal)::text = 'closeout_verification'::text) AND (closeout_target_revision IS NOT NULL))"
     t.index ["project_id", "issue_id", "goal"], name: "idx_agent_runs_unique_active_issue", unique: true, where: "((issue_id IS NOT NULL) AND ((status)::text = ANY (ARRAY[('queued'::character varying)::text, ('pending'::character varying)::text, ('running'::character varying)::text, ('paused'::character varying)::text, ('waiting_recovery'::character varying)::text])) AND ((goal)::text <> 'closeout_verification'::text))"
+    t.index ["project_id", "issue_id", "id"], name: "idx_agent_runs_dependency_bottleneck_candidates", where: "(((status)::text = 'queued'::text) AND (temporal_workflow_id IS NULL) AND (synthetic = false) AND ((trigger_type)::text = 'automatic'::text) AND ((goal)::text = 'create_pr'::text) AND (auto_pick = true) AND (source_pull_request_number IS NULL) AND (continuation_request_id IS NULL) AND (issue_id IS NOT NULL))"
     t.index ["project_id", "issue_id", "source_pull_request_number", "base_commit_sha", "closeout_mapping_id", "closeout_verification_generation"], name: "index_agent_runs_closeout_verification_attempt_identity", unique: true, where: "((goal)::text = 'closeout_verification'::text)"
     t.index ["project_id", "source_pull_request_number", "goal"], name: "idx_agent_runs_unique_active_pr", unique: true, where: "((source_pull_request_number IS NOT NULL) AND ((status)::text = ANY (ARRAY[('queued'::character varying)::text, ('pending'::character varying)::text, ('running'::character varying)::text, ('paused'::character varying)::text, ('waiting_recovery'::character varying)::text])) AND ((goal)::text <> 'closeout_verification'::text))"
     t.index ["project_id", "source_pull_request_number", "status"], name: "idx_agent_runs_review_feedback_lookup"

@@ -2928,7 +2928,7 @@ RSpec.describe ProcessRunQueueJob do
         expect(queued_run.reload.status).to eq("queued")
       end
 
-      it "denies admission when Docker memory is exhausted even with run-count headroom" do
+      it "records a denial when Docker memory is exhausted even with run-count headroom" do # @spec QUEUE-TIER-012
         # RDR-043: a healthy local user with max_concurrent_runs = 5 must not
         # dispatch when available_memory_bytes is 0, even though the count
         # limit still has room. The policy's docker_memory_exhausted reason
@@ -2943,6 +2943,11 @@ RSpec.describe ProcessRunQueueJob do
         described_class.new.perform
 
         expect(queued_run.reload.status).to eq("queued")
+        event = ExecutionAuditEvent.for_agent_run(queued_run).by_event_name("execution.rejected").last
+        expect(event.metadata).to include("reason" => "insufficient_docker_capacity")
+        expect(queued_run.queue_admission_explanation[:admission]).to include(
+          state: "denied", reason: "insufficient_docker_capacity"
+        )
       end
 
       it "logs the capacity block reason when admission is denied" do
