@@ -800,11 +800,7 @@ module Api
       )
     end
 
-    # List PR reviews and pick one that looks like the review this run was
-    # trying to post: the Paid marker is present, or the actor matches the
-    # authenticated GitHub user, or the review body matches the body the
-    # proxy was about to send. Time-windowing against the agent run keeps us
-    # from claiming a stale review posted by a previous attempt.
+    # Recover only the configured review bot's recent matching review.
     def find_recent_paid_review(match, authorization_token, forwarded_body, raw_body)
       list_path = "repos/#{match[:owner]}/#{match[:repo]}/pulls/#{match[:number]}/reviews?per_page=100"
       response = github_api_call(:get, list_path, authorization_token, nil)
@@ -830,23 +826,19 @@ module Api
     end
 
     def recovery_match?(review, forwarded_marker_body, raw_body)
+      return false unless recovery_author_match?(review)
       return false if review["state"].to_s.casecmp("PENDING").zero?
       return false unless within_recovery_window?(review)
 
-      # Marker match (strong): the GitHub-stored review body includes the Paid
-      # marker, which the proxy always prepends to review-goal POST bodies. If
-      # the stored body includes it, this review was posted by the proxy.
-      return true if recovery_marker_match?(review)
+      recovery_marker_match?(review) || recovery_body_match?(review, forwarded_marker_body) ||
+        recovery_body_match?(review, raw_body)
+    end
 
-      # Body match against the forwarded body (also strong, catches the case
-      # where the agent happens to include the marker in their submitted body
-      # and the proxy didn't need to prepend).
-      return true if recovery_body_match?(review, forwarded_marker_body)
+    def recovery_author_match?(review)
+      user = review["user"]
+      return false unless user.is_a?(Hash) && user["login"].is_a?(String)
 
-      # Body match against the original raw body (weaker; useful when the
-      # review was posted without the marker — e.g., directly from the runner
-      # bypassing the proxy).
-      recovery_body_match?(review, raw_body)
+      Github::ReviewBotInstallationToken.bot_logins.include?(user["login"].downcase)
     end
 
     def within_recovery_window?(review)

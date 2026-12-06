@@ -2,6 +2,7 @@
 
 module Reviews
   module Publication
+    # Verifies content after an authenticated POST or author-filtered recovery.
     # @spec REVIEW-PR-010
     class VerifyDelivery
       def self.call(client:, repo:, number:, review:, submission: nil)
