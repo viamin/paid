@@ -290,7 +290,10 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
   known cause and recovery action, never claiming implementation or a work
   tree is missing — and SHALL NOT be hidden by a disabled project phase.
   Semantic candidate assessment SHALL use `agent_harness`
-  only after structural evidence is exhausted and be cached by assessed revisions;
+  only after structural evidence is exhausted and be cached by assessed revisions. A completed
+  no-match MAY establish a missing-tree finding; unavailable, incomplete, or malformed semantic
+  assessment SHALL remain `unverifiable` with its factual recovery reason and be retried by bounded
+  reconciliation.
   the existing daily sweep remains the bounded fallback for unchanged inputs.
   Issue coverage SHALL load shared project records separately from issue rows,
   so project audit history is not duplicated for every synchronized issue.

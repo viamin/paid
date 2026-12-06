@@ -124,9 +124,11 @@ when their structural status form explicitly says so. External identities are
 read only from account-authorized project coverage; missing or inaccessible
 coverage is unknown, never evidence that local implementation work is missing.
 A weak semantic candidate is not linked
-until an `agent_harness` assessment confirms it. The existing daily sweep is a bounded
-fallback; sync and design events prompt reassessment, while unchanged assessed inputs
-do not cause repeated semantic work.
+until an `agent_harness` assessment confirms it. A completed no-match may establish a
+missing-tree finding, while an unavailable, incomplete, or malformed assessment remains
+unverifiable with its recovery reason. The existing daily sweep is a bounded fallback; sync
+and design events prompt reassessment, while unchanged completed assessed inputs do not cause
+repeated semantic work.
 Discovery first resolves the default branch to an immutable revision and then
 uses a complete, non-truncated repository tree at that revision to establish
 whether the configured directory is absent, empty, or has no matching files.
