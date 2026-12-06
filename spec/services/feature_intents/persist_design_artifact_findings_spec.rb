@@ -163,6 +163,31 @@ RSpec.describe FeatureIntents::PersistDesignArtifactFindings do
     expect(project.design_artifact_findings.open_findings.pluck(:state)).to contain_exactly("missing_tree", "unverifiable")
   end
 
+  it "preserves revision-bound operator ownership while unavailable coverage is retried and clears it only after a repaired assessment" do
+    unavailable = instance_double(FeatureIntents::AssessDesignArtifactCandidates::Result, covered?: false, complete?: false, evidence: "Semantic assessment was unavailable")
+    covered = instance_double(FeatureIntents::AssessDesignArtifactCandidates::Result, covered?: true, complete?: true, identity: "acme/widget#10", evidence: "Candidate covers the artifact")
+    allow(FeatureIntents::AssessDesignArtifactCandidates).to receive(:call).and_return(unavailable, unavailable, covered)
+    issue = create(:issue, project:, github_number: 10)
+    semantic_artifact = artifact.merge(body: "Implementation prerequisite: #10")
+    described_class.call(project:, revision:, artifacts: [ semantic_artifact ], issues: [ { repository: "acme/widget", number: 10, state: "open" } ])
+    finding = DesignArtifactFinding.sole
+    finding.update!(status: "assigned", resolution_state: "assigned", resolution_issue: issue, resolution_reason: "Owned by #10")
+    described_class.call(project:, revision:, artifacts: [ semantic_artifact ], issues: [ { repository: "acme/widget", number: 10, state: "open" } ])
+
+    expect(DesignArtifactFinding.sole).to have_attributes(
+      revision:, state: "unverifiable", status: "assigned", resolution_issue: issue
+    )
+    described_class.call(
+      project:, revision: "b" * 40, artifacts: [ semantic_artifact ],
+      issues: [ { repository: "acme/widget", number: 10, state: "open", revision: "issue-revision" } ]
+    )
+
+    expect(finding.reload).to have_attributes(status: "resolved", resolution_issue: issue)
+    expect(DesignArtifactAssociation.sole).to have_attributes(
+      artifact_revision: "b" * 40, issue_identity: "acme/widget#10"
+    )
+  end
+
   # @spec OPERATOR-INBOX-018 DESIGN-RECONCILIATION-001
   it "carries a deferred decision across an unrelated artifact revision" do
     described_class.call(project:, revision:, artifacts: [ artifact ], issues: [])

@@ -54,6 +54,7 @@ allow(Rails).to receive(:cache).and_return(cache)
     second = described_class.call(project:, artifact: artifact.merge(revision: "b" * 40), issues:)
 
     expect(first).not_to be_covered
+    expect(first).to be_complete
     expect(second).to have_attributes(identity: "acme/widget#10", evidence: "The revised artifact is covered.")
     expect(AgentHarness.conductor).to have_received(:execute_direct).twice
   end
@@ -92,6 +93,7 @@ allow(Rails).to receive(:cache).and_return(cache)
     retry_result = described_class.call(project:, artifact:, issues:)
 
     expect(invalid).to have_attributes(identity: nil, evidence: "Semantic assessment returned an invalid response")
+    expect(invalid).not_to be_complete
     expect(retry_result).to have_attributes(identity: "acme/widget#10", evidence: "It implements the RDR scope.")
     expect(AgentHarness.conductor).to have_received(:execute_direct).twice
   end
@@ -111,6 +113,7 @@ allow(Rails).to receive(:cache).and_return(cache)
     retry_result = described_class.call(project:, artifact:, issues:)
 
     expect(unavailable).to have_attributes(identity: nil, evidence: "Semantic assessment was unavailable")
+    expect(unavailable).not_to be_complete
     expect(retry_result).to have_attributes(identity: "acme/widget#10", evidence: "It implements the RDR scope.")
     expect(AgentHarness.conductor).to have_received(:execute_direct).twice
   end
@@ -125,7 +128,20 @@ allow(Rails).to receive(:cache).and_return(cache)
     retry_result = described_class.call(project:, artifact:, issues:)
 
     expect(incomplete).to have_attributes(identity: nil, evidence: "Semantic assessment did not complete")
+    expect(incomplete).not_to be_complete
     expect(retry_result).to have_attributes(identity: "acme/widget#10", evidence: "It implements the RDR scope.")
     expect(AgentHarness.conductor).to have_received(:execute_direct).twice
+  end
+
+  it "keeps a completed no-match distinct from unavailable semantic coverage" do
+    response = instance_double(AgentHarness::Response, success?: true,
+      output: '{"issue_identity":null,"explanation":"No candidate implements this revision."}')
+    allow(AgentHarness.conductor).to receive(:execute_direct).and_return(response)
+
+    result = described_class.call(project:, artifact:, issues:)
+
+    expect(result).to have_attributes(identity: nil, evidence: "No candidate implements this revision.")
+    expect(result).to be_complete
+    expect(AgentHarness.conductor).to have_received(:execute_direct).once
   end
 end
