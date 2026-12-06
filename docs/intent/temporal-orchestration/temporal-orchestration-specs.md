@@ -480,3 +480,13 @@
   already contaminated by interruption-time cleanup (#6148).
   *Tests:* `spec/temporal/workflows/agent_execution_workflow_terminal_control_spec.rb`.
   *Code:* `Workflows::AgentExecutionWorkflow#execute`.
+
+- [x] **TEMPORAL-ORCHESTRATION-031** — Default slot-pool storage SHALL share
+  one identity across worker generations in the same workspace and container
+  boot, and use a different directory after a host or container restart.
+  Individual worker PIDs SHALL NOT partition that budget. Unknown boot identity
+  SHALL fail closed; explicit shared-directory overrides SHALL remain unchanged.
+  Existing pool replacement and capacity checks SHALL remain authoritative.
+  *Tests:* `spec/lib/paid/worker_admission_pool_directory_spec.rb`,
+  `spec/lib/paid/worker_admission/slot_pool_spec.rb`.
+  *Code:* `Paid::WorkerAdmission.slot_pool_directory`, `bin/temporal_worker`.
