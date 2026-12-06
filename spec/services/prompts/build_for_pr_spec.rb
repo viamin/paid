@@ -1630,8 +1630,9 @@ RSpec.describe Prompts::BuildForPr do
   end
 
   describe "focused prompt scoping without a database", :no_db do
+    let(:pr_issues) { class_double(Issue, find_by: nil) }
     let(:project) do
-      OpenStruct.new(full_name: "owner/repo", service_containers: [], detected_language: "ruby").tap do |proj|
+      OpenStruct.new(full_name: "owner/repo", service_containers: [], detected_language: "ruby", issues: pr_issues).tap do |proj|
         proj.define_singleton_method(:trusted_github_user?) { |login| login == "trusteduser" }
       end
     end
@@ -1645,6 +1646,7 @@ RSpec.describe Prompts::BuildForPr do
     end
 
     before do
+      allow(pr_issues).to receive(:pull_requests_only).and_return(pr_issues)
       allow(StyleGuides::InjectIntoPrompt).to receive(:call) { |prompt:, project:, **| prompt }
       allow(ProjectConventions::InjectIntoPrompt).to receive(:call) { |prompt:, project:| prompt }
       allow(Prompts::Render).to receive(:call) do |slug:, project:, variables:, fallback:|

@@ -76,3 +76,53 @@ for container-authenticated traffic.
 - `app/services/runners/harness_execution_plan.rb`
 - `app/services/containers/harness_executor.rb`
 - `app/services/models/meta_agent_selector.rb`
+
+## Protocol-specific runtime bases
+
+MiniMax OpenCode uses an Anthropic SDK base ending in `/anthropic/v1`.
+The harness Messages transport appends `v1/messages`, so its `chat_base_url`
+uses the `/anthropic` API root. The provider catalog declares both bases;
+Paid passes configuration while agent-harness owns requests and classification.
+A public preflight HTTP fixture verifies the composed path and unchanged CLI
+base without calling a live provider.
+
+## Explicit stdin transport
+
+Paid preserves optional `stdin_data` from the public harness plan, including
+when review flags or authentication wrappers transform the command. The last
+command argument remains provider-owned; it must not be replaced with the
+original prompt. Smoke execution uses the same transport as coding execution.
+
+Docker's upgraded attachment remains open while output streams. Coding execs
+therefore read the declared byte length in a bounded Python launcher, then
+send those exact bytes through a child pipe that closes at EOF. Prompt content
+never becomes an argument or environment entry. The existing container
+watchdog, output handling, preparation cleanup and authentication boundaries
+still apply. Standalone text execution retains its existing framed launcher.
+
+GLM preflight results distinguish performed checks from skipped unsupported
+runtimes. Paid records only allowlisted stage/status/operation diagnostics;
+a skipped check does not establish successful provider connectivity.
+
+## GLM provider diagnostics
+
+OpenCode runtimes for z.ai pass their provider identity, catalog API endpoint
+and configured model through the public harness runtime. The diagnostic
+credential is pinned to the selected runtime key; unrelated ambient GLM keys
+cannot override it. The coding-plan
+provider uses `zai-coding-plan`; the standard API uses `zai`. The harness owns
+model-prefix normalization, requests and error classification. These diagnostic
+fields do not replace the CLI's built-in provider configuration or add proxy
+credentials. MiniMax retains its distinct Messages endpoint.
+
+Enabling API probes also preserves application cooldown behavior: normalized
+public rate-limit codes enter Paid's existing rate-limit path with their
+retry-after and subscription evidence, rather than becoming CLI failures.
+
+## Optional startup optimizations
+
+RTK remains enabled only for supported runner integrations. Paid does not install
+its OpenCode local plugin: OpenCode waits for config-directory dependency installs
+when local plugins exist, blocking cold container startup before provider execution.
+Re-enabling this optimization requires bounded cold-start acceptance with the pinned
+OpenCode version. CodeGraph setup and provider-owned planning remain independent.

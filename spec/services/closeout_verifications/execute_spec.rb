@@ -3,6 +3,7 @@
 require "rails_helper"
 
 RSpec.describe CloseoutVerifications::Execute do
+  include NativeQueueSpecHelpers
   # @spec PARTIAL-CLOSEOUT-059
   let(:agent_run) do
     create(:agent_run, :queued, project:, issue:, agent_type: "internal_agent", goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
@@ -18,7 +19,6 @@ RSpec.describe CloseoutVerifications::Execute do
   let(:project) { create(:project) }
 
   before do
-    allow(Capacity::RunAdmission).to receive(:call).and_return(allowed: true)
     allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(
       TechnicalPrerequisites::CapabilityInspection::Result.new(host: "local", compatible_hosts: [ "local" ],
         failures: {}, requirements_error: nil, tool_sidecars_enabled: false, setup_action: nil))
@@ -38,91 +38,48 @@ RSpec.describe CloseoutVerifications::Execute do
       .with(agent_run:, native_command: recipe.command, native_timeout_seconds: 600)
       .and_return(validation_result("completed"))
 
-    described_class.call(agent_run:)
+    execute_verification(agent_run:)
   end
 
-  # @spec STAGED-CLOSEOUT-ADOPTION-019
-  context "with native capacity admission" do
+  # @spec PARTIAL-CLOSEOUT-067 STAGED-CLOSEOUT-ADOPTION-019
+  context "with main-queue native dispatch" do
     before do
-      allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(
-        TechnicalPrerequisites::CapabilityInspection::Result.new(host: "local", compatible_hosts: [ "local" ],
-          failures: {}, requirements_error: nil, tool_sidecars_enabled: false, setup_action: nil))
-      allow(Capacity::RunAdmission).to receive(:call).and_return(allowed: false, reason: "project_hard_ceiling")
       allow(TechnicalPrerequisites::ValidateExecution).to receive(:call).and_return(validation_result("completed"))
     end
 
-    it "reserves the remote host only after shared admission permits the queued candidate" do
-      allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(
-        TechnicalPrerequisites::CapabilityInspection::Result.new(host: "remote", compatible_hosts: [ "remote" ],
-          failures: {}, requirements_error: nil, tool_sidecars_enabled: false, setup_action: nil))
-      allow(Capacity::RunAdmission).to receive(:call) do |**arguments|
-        expect(arguments).to include(agent_run:, project:, selected_host: "remote")
-        expect(agent_run.reload.status).to eq("queued")
-        { allowed: true }
-      end
+    it "leaves a legacy delivery queued and wakes the main scheduler" do
+      expect { described_class.call(agent_run:) }.to have_enqueued_job(ProcessRunQueueJob)
+
+      expect(agent_run.reload).to have_attributes(status: "queued", started_at: nil)
+      expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
+    end
+
+    it "executes only on the host reserved by the scheduler" do
       allow(TechnicalPrerequisites::ValidateExecution).to receive(:call) do
         expect(AgentRun.capacity_inflight_for_host("remote").where(id: agent_run.id)).to exist
         expect(AgentRun.capacity_inflight_for_host("local").where(id: agent_run.id)).not_to exist
         validation_result("completed")
       end
-      expect(agent_run.container_host).to eq("local")
 
-      described_class.call(agent_run:)
+      execute_verification(agent_run:, host: "remote")
 
-      expect(Capacity::RunAdmission).to have_received(:call)
-      expect(agent_run.reload.workspace_volume_host).to eq("remote")
-      expect(agent_run.external_metadata.dig("closeout_capacity", "host")).to eq("remote")
-      expect(agent_run.provisioning_started_at).to be_present
+      expect(agent_run.reload.external_metadata.dig("closeout_capacity", "host")).to eq("remote")
       expect(TechnicalPrerequisites::ValidateExecution).to have_received(:call).once
     end
 
-    it "defers without provisioning while the ordinary scheduler holds its admission lock" do
-      with_foreign_scheduler_lock do |backend|
-        expect(backend).not_to eq(ActiveRecord::Base.connection.raw_connection.backend_pid)
-        described_class.call(agent_run:)
-
-        expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
-        expect(agent_run.reload.status).to eq("queued")
-        expect(agent_run.external_metadata.dig("closeout_capacity", "reason")).to eq("scheduler_busy")
-      end
-    end
-
-    it "retains the same queued attempt without executing the reviewed command" do
-      run = agent_run
-      described_class.call(agent_run: run)
-
+    it "does not consume a current dispatch when an old delivery presents another identity" do
+      dispatch_id = native_dispatch_id(agent_run)
+      described_class.call(agent_run:, dispatch_id: "superseded")
       expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
-      expect(run.reload.status).to eq("queued")
-      expect(run.started_at).to be_nil
-      expect(run.external_metadata.dig("closeout_capacity", "reason")).to eq("project_hard_ceiling")
-      expect(AgentRun.where(issue:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).pluck(:id)).to eq([ run.id ])
+
+      described_class.call(agent_run:, dispatch_id:)
+      described_class.call(agent_run:, dispatch_id:)
+      expect(TechnicalPrerequisites::ValidateExecution).to have_received(:call).once
     end
   end
 
-  def with_foreign_scheduler_lock
-    locked = Queue.new
-    release = Queue.new
-    parameters = ActiveRecord::Base.connection.raw_connection.conninfo_hash.symbolize_keys
-      .slice(:host, :port, :dbname, :user, :password).merge(connect_timeout: 5)
-    raise "Test connection endpoint is missing" if parameters[:host].blank? || parameters[:dbname].blank?
-    holder = Thread.new do
-      connection = PG.connect(parameters)
-      acquired = connection.exec("SELECT pg_try_advisory_lock(#{ProcessRunQueueJob::ADVISORY_LOCK_KEY})").getvalue(0, 0)
-      raise "Test scheduler lock was already held" unless acquired == "t"
-      locked << connection.backend_pid
-      release.pop
-    rescue StandardError => error
-      locked << error
-    ensure
-      connection&.exec("SELECT pg_advisory_unlock(#{ProcessRunQueueJob::ADVISORY_LOCK_KEY})")
-      connection&.finish
-    end
-    backend = locked.pop
-    raise backend if backend.is_a?(Exception)
-    yield backend
-  ensure
-    release << true
-    holder&.join
+  def execute_verification(agent_run:, host: "local")
+    described_class.call(agent_run:, dispatch_id: native_dispatch_id(agent_run, host:))
   end
 
   def approve_mapping
@@ -143,7 +100,7 @@ RSpec.describe CloseoutVerifications::Execute do
       .and_return(validation_result("completed", { "native" => { "exit_code" => 0 }, "cleanup" => { "completed" => true } }))
     allow(PartialCloseouts::AutoAudit).to receive(:call).and_call_original
 
-    described_class.call(agent_run:)
+    execute_verification(agent_run:)
 
     expect(PartialCloseouts::AutoAudit).to have_received(:call).with(issue:).once
   end
@@ -154,7 +111,7 @@ RSpec.describe CloseoutVerifications::Execute do
       .and_return(validation_result("failed", { "native" => { "exit_code" => 1 }, "cleanup" => { "completed" => true } }))
     allow(PartialCloseouts::AutoAudit).to receive(:call)
 
-    described_class.call(agent_run:)
+    execute_verification(agent_run:)
 
     expect(PartialCloseouts::AutoAudit).to have_received(:call).with(issue:).once
   end
@@ -165,7 +122,7 @@ RSpec.describe CloseoutVerifications::Execute do
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
     allow(PartialCloseouts::AutoAudit).to receive(:call)
 
-    described_class.call(agent_run:)
+    execute_verification(agent_run:)
 
     expect(PartialCloseouts::AutoAudit).not_to have_received(:call)
   end
@@ -176,7 +133,7 @@ RSpec.describe CloseoutVerifications::Execute do
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
     allow(PartialCloseouts::AutoAudit).to receive(:call)
 
-    described_class.call(agent_run:)
+    execute_verification(agent_run:)
 
     expect(agent_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("stale")
     expect(PartialCloseouts::AutoAudit).not_to have_received(:call)
@@ -188,7 +145,7 @@ RSpec.describe CloseoutVerifications::Execute do
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
     allow(PartialCloseouts::AutoAudit).to receive(:call)
 
-    described_class.call(agent_run:)
+    execute_verification(agent_run:)
 
     expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
     expect(PartialCloseouts::AutoAudit).not_to have_received(:call)
@@ -209,7 +166,7 @@ RSpec.describe CloseoutVerifications::Execute do
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
       .and_return(validation_result("completed", { "native" => { "exit_code" => 0 }, "cleanup" => { "completed" => true } }))
 
-    expect { described_class.call(agent_run:) }.not_to change { AgentRun.where(goal: "create_pr").count }
+    expect { execute_verification(agent_run:) }.not_to change { AgentRun.where(goal: "create_pr").count }
   end
 
   # @spec PARTIAL-CLOSEOUT-057
@@ -220,7 +177,7 @@ RSpec.describe CloseoutVerifications::Execute do
     end
     allow(PartialCloseouts::AutoAudit).to receive(:call)
 
-    described_class.call(agent_run:)
+    execute_verification(agent_run:)
 
     expect(PartialCloseouts::AutoAudit).not_to have_received(:call)
   end
@@ -233,7 +190,7 @@ RSpec.describe CloseoutVerifications::Execute do
     end
     allow(PartialCloseouts::AutoAudit).to receive(:call)
 
-    described_class.call(agent_run:)
+    execute_verification(agent_run:)
 
     expect(PartialCloseouts::AutoAudit).not_to have_received(:call)
   end
@@ -254,7 +211,7 @@ RSpec.describe CloseoutVerifications::Execute do
       allow(TechnicalPrerequisites::ValidateExecution).to receive(:call).and_return(
         validation_result(result_status, { "native" => { "exit_code" => result_status == "completed" ? 0 : 1 } }))
 
-      described_class.call(agent_run:)
+      execute_verification(agent_run:)
       2.times { PartialCloseouts::AutoAudit.call(issue:) }
 
       audits = IssueContinuationRequest.where(issue:).where("evidence->>'continuation_mode' = ?", "acceptance_audit")

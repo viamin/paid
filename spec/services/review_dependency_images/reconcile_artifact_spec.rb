@@ -41,6 +41,60 @@ RSpec.describe ReviewDependencyImages::Reconcile do
     described_class.call(build: record, user: user, backend: backend, local_image_id: local_image_id)
   end
 
+  context "when commit succeeded before cleanup timed out" do
+    before do
+      record.update!(receipt: record.receipt.except("response_failed_at").merge(
+        "local_image_id" => local_image_id, "build_exit_code" => 0,
+        "cleanup_verified" => false, "cleanup_error_class" => "Docker::Error::TimeoutError"))
+      info["Created"] = (record.started_at + 40.seconds).utc.iso8601(9)
+    end
+
+    # @spec CONTAINER-RUNTIME-079
+    it "recovers the recorded image only after fresh cleanup proof" do
+      original = record.receipt.deep_dup
+      expect(backend).not_to receive(:commit_container)
+
+      expect { recover }.not_to change(ReviewDependencyBuild, :count)
+
+      expect(record.reload.status).to eq("succeeded")
+      expect(record.receipt).to include("cleanup_verified" => true, "attempt_consumed" => true)
+      expect(record.receipt.fetch("artifact_recovery")).to include(
+        "original_receipt" => original, "actor_id" => record.user_id, "kind" => "committed_cleanup")
+    end
+
+    # @spec CONTAINER-RUNTIME-079
+    it "refuses an unverified cleanup response" do
+      allow(Docker::Container).to receive(:get).and_raise(Docker::Error::TimeoutError.new("unavailable"))
+
+      expect { recover }.to raise_error(Docker::Error::TimeoutError)
+      expect(record.reload.status).to eq("failed")
+    end
+
+    {
+      "a different recorded digest" => { "local_image_id" => "sha256:#{'d' * 64}" },
+      "a failed commit" => { "build_exit_code" => 1 },
+      "a monitor failure" => { "monitor_error_class" => "ArgumentError" },
+      "a monitor cleanup failure" => { "monitor_cleanup_error_class" => "Docker::Error::TimeoutError" },
+      "an unrelated terminal failure" => { "error_class" => "ArgumentError" }
+    }.each do |description, change|
+      # @spec CONTAINER-RUNTIME-079
+      it "refuses #{description}" do
+        record.update!(receipt: record.receipt.merge(change))
+
+        expect { recover }.to raise_error(ArgumentError)
+        expect(record.reload.status).to eq("failed")
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-079
+    it "refuses an image created after the original terminal receipt" do
+      info["Created"] = (record.completed_at + 1.second).utc.iso8601(9)
+
+      expect { recover }.to raise_error(ArgumentError)
+      expect(record.reload.status).to eq("failed")
+    end
+  end
+
   # @spec CONTAINER-RUNTIME-076
   it "recovers the owned late commit without a new native attempt" do
     original_receipt = record.receipt.deep_dup
