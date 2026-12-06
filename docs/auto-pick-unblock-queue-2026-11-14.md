@@ -1,6 +1,6 @@
 # Paid PR closeout and auto-pick unblock queue
 
-Snapshot: 2026-12-06 17:43 UTC. Refresh GitHub and Paid state before acting; this checklist
+Snapshot: 2026-12-06 18:43 UTC. Refresh GitHub and Paid state before acting; this checklist
 is a navigation aid, not merge authorization or current runtime evidence.
 
 ## Priority
@@ -22,9 +22,11 @@ Tracking: [#6154](https://github.com/viamin/paid/issues/6154).
 
 At this snapshot the manually updated checkout is at `0564507a`, with nine
 remaining modified paths belonging to [#6162](https://github.com/viamin/paid/pull/6162).
-They match published `5b316524`. Paid's completed follow-up is retained;
+They match the scope-feature files at published `33e7531f`, which retained
+the prior `5b316524` implementation while importing accepted main. The prior
 full CI passed 33,037 examples with zero failures and five existing pending
-examples. Its normal independent review is running. There are no
+examples. Review found a provider-error retry-classification bug; its correction
+passed 159 examples and is being composed with the retained imports. There are no
 unbound modified paths in the verified inventory. Do not remove retained work
 or claim the checkout is clean.
 
@@ -32,8 +34,9 @@ or claim the checkout is clean.
 focused examples and full CI passed. #6092 remains open for its original
 operating acceptance. [#6172](https://github.com/viamin/paid/pull/6172) merged as
 `2749c5b3`; its source delivery does not establish operating scheduler adoption.
-[#5892](https://github.com/viamin/paid/pull/5892) is Ready at `8376263a`, with 814
-model/migration examples passing; full PR CI and review remain pending.
+[#5892](https://github.com/viamin/paid/pull/5892) merged as `aa521d34` after
+814 model/migration examples, full CI and a clean independent review passed.
+Issue #5891 remains open for operating migration, latency and collector acceptance.
 
 Keep preimages and reconcile the manually controlled checkout without removing
 foreign work. Do not claim auto-update is unblocked until its supported
