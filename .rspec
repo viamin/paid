@@ -1,4 +1,6 @@
 --require spec_helper
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/specialist-input-green.json
+--seed 6173
+--pattern spec/config/specialized_ci_gating_spec.rb,spec/config/staged_ci_workflow_spec.rb
