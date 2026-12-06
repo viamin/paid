@@ -343,7 +343,7 @@
   *Test:* `spec/jobs/auto_release_evaluation_job_spec.rb`,
   `spec/services/automation/signals/pull_request_collector_spec.rb`.
 
-- [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
+- [ ] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
   artifact-only scope reassessment per failed automatic conflict-repair producer,
   or timed-out producer satisfying AUTO-MERGE-011, when the current exact range
   has unavailable evidence. Admission SHALL reserve
@@ -358,7 +358,9 @@
   attempt from a finite default budget of three attempts within fifteen minutes
   of admission; timeout and classified transient provider or transport failures
   consume an attempt and actual cost, then use bounded backoff with jitter for a
-  successor delivery. Deterministic incomplete or truncated comparison evidence,
+  successor delivery. Legacy queued deliveries SHALL retain their original
+  admission time, single execution allowance and consumed attempt history;
+  adding budget fields SHALL NOT restart their window. Deterministic incomplete or truncated comparison evidence,
   invalid configuration or authentication failures, and valid approval or rejection
   SHALL record an actionable terminal category and SHALL NOT repeat inference.
   A queued request whose delivery failed before class instantiation with
@@ -371,7 +373,8 @@
   delivery failures SHALL NOT be retried through this exception.
   Before initial reservation or replacement delivery, admission SHALL verify
   fresh compatible GoodJob consumer advertisements and an available scheduler
-  for the recovery queue. Missing, mixed-version, stale or partial capability
+  for the recovery queue. Expanded retries SHALL require loaded protocol-2
+  bounded-attempt support. Missing, mixed-version, stale or partial capability
   evidence SHALL enqueue no job and consume no new allowance. Advertisements
   SHALL originate from the consumer process and prove loaded timeout-artifact
   and replacement-range support; another process SHALL NOT stamp that identity.
