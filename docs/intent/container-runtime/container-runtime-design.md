@@ -1208,6 +1208,58 @@ concurrent/exhausted preparation. A cleanup failure leaves the attempt failed
 and prevents selection even if an image was partially produced. Historical
 reviews and canonical acceptance attempt histories remain intact.
 
+## Dev/test Compose identity isolation (#5941)
+
+The devcontainer (`.devcontainer/compose.yaml`) is Paid's only operating
+environment: an explicit Compose project name `paid` and, because its
+`rails-app` service declares no `image:`, an implicit build-image tag
+`paid-rails-app:latest`. The root `docker-compose.yml` is a separate dev/test
+stack that builds the same `.devcontainer/Dockerfile` for its own `web` and
+`worker` services, documented in `CONTRIBUTING.md`/`README.md` as an
+alternative to the devcontainer. It declares no Compose project name of its
+own, so Docker Compose falls back to the checkout directory's basename —
+which the documented clone command (`git clone ... && cd paid`) makes `paid`
+by default. Nothing before this fix stopped a dev/test invocation of that
+stack from resolving to the operating project name, letting a build, tag,
+recreate, or cleanup action land on the devcontainer's project, containers,
+or volumes instead of its own.
+
+`.devcontainer/ensure-networks-and-qdrant.sh` already runs
+`docker compose -f docker-compose.yml up -d qdrant` without a project-name
+override, and intentionally shares the `paid` project so its Compose labels
+match the devcontainer's. That script reads network labels off the already-
+created `paid_internal` network rather than asserting a literal project name,
+so it stays correct regardless of what project name a separate invocation of
+`docker-compose.yml` resolves to. It is the normal devcontainer startup path
+and is unchanged by this fix.
+
+**This PR (implemented).** `bin/dev-compose` wraps
+`docker compose -f docker-compose.yml` for the dev/test stack. It resolves
+the Compose project name from, in order, the last explicit
+`-p`, attached `-pNAME`, or `--project-name` option in Docker Compose's
+global-option prefix (matching Docker Compose),
+the effective `COMPOSE_PROJECT_NAME` (the process environment, then selected
+`--env-file` values or the project `.env`), or a deterministic checkout-scoped default formed from
+the checkout root's SHA-256 digest. Before
+building the `docker compose` invocation, it rejects a resolved name matching
+the operating devcontainer's project (`paid`) or implicit build image
+(`paid-rails-app`), exiting non-zero without ever invoking `docker`. An
+accepted explicit name is forwarded as-is (no duplicate `--project-name`
+flag); an accepted default or environment-sourced name is passed through
+`--project-name` so the dev/test stack's containers, build-image tags, and
+named volumes (e.g. `postgres-data`) are scoped under a project distinct from
+the devcontainer's and other worktrees, while repeated calls from one checkout
+retain the same stack. `docker-compose.yml` itself is left unchanged so
+`ensure-networks-and-qdrant.sh`'s shared-labels behavior keeps working.
+
+### Decisions and alternatives
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Guard script resolves and rejects before invoking `docker` | Add a `name:` key to `docker-compose.yml` | A static YAML default can still be overridden by an ambient `COMPOSE_PROJECT_NAME`/`.env`/`-p`; it also changes the project name `ensure-networks-and-qdrant.sh` relies on for the shared `paid` project |
+| One small wrapper script (`bin/dev-compose`) | A new build-orchestration framework/Makefile | The collision is a single resolved identity; a guard at the existing `docker compose` call site is sufficient |
+| Reject matching reserved names, not auto-rename | Silently substitute a safe name when a reserved one is requested | An explicit rejection surfaces the mistake instead of masking it with a different stack than the caller asked for |
+
 ## Automatic prepared review admission
 
 The default-off `automatic_prepared_review_dependencies` project flag authorizes
@@ -1287,6 +1339,8 @@ history or classify arbitrary review prose.
 - `spec/services/containers/backend_scheduler_spec.rb`
 - `spec/requests/agent_runs_spec.rb`
 - `spec/jobs/process_run_queue_job_spec.rb`
+- `bin/dev-compose`
+- `spec/lib/dev_compose_spec.rb`
 
 Stopped host-scoped service runtimes retain their `runtime_host` for administrative
 cleanup and reconciliation even when their active container ownership is cleared.
