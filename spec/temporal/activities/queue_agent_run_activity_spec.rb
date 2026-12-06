@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "tmpdir"
 
 RSpec.describe Activities::QueueAgentRunActivity do
   include ActiveJob::TestHelper
@@ -69,6 +70,87 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(result).to eq(queued: false, skipped: true, reason: "schema_not_ready")
       expect(AgentRun.where(project: project, issue: issue)).to be_empty
       expect(ProcessRunQueueJob).not_to have_been_enqueued
+    end
+
+    context "with multiple migration configurations" do
+      self.use_transactional_tests = false
+
+      # A replaced primary pool must not destroy RSpec's pinned fixture transaction.
+      around do |example|
+        ActiveRecord::Base.transaction(requires_new: true) do
+          example.run
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-012 TEMPORAL-ORCHESTRATION-022 POSTGRESQL-PERSISTENCE-006
+      it "queues once without replacing the caller's connection, transaction, or tenant" do
+        input = { project_id: project.id, issue_id: issue.id }
+        stub_secondary_migration_database
+
+        TenantContext.with(user.account) do
+          before = admission_connection_state
+          expect(before).to include(account_id: user.account_id.to_s, bypass: "false")
+          expect(before[:transaction_depth]).to be_positive
+
+          result = activity.execute(input)
+
+          expect(admission_connection_state).to eq(before)
+          expect(result).to include(queued: true)
+          expect(AgentRun.where(project: project, issue: issue).pluck(:id)).to eq([ result[:agent_run_id] ])
+          expect(activity.execute(input)[:agent_run_id]).to eq(result[:agent_run_id])
+          expect(admission_connection_state).to eq(before)
+          expect(ProcessRunQueueJob).to have_been_enqueued
+        end
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-022 POSTGRESQL-PERSISTENCE-006
+      it "declines a pending secondary migration without losing the caller's tenant or transaction" do
+        input = { project_id: project.id, issue_id: issue.id }
+        Dir.mktmpdir("admission-pending-migration") do |directory|
+          version = Time.current.utc.strftime("%Y%m%d%H%M%S")
+          File.write(File.join(directory, "#{version}_pending_queue_admission.rb"), <<~RUBY)
+            class PendingQueueAdmission < ActiveRecord::Migration[8.1]
+              def change
+              end
+            end
+          RUBY
+          stub_secondary_migration_database(migrations_paths: [ directory ])
+
+          TenantContext.with(user.account) do
+            before = admission_connection_state
+            result = activity.execute(input)
+
+            expect(admission_connection_state).to eq(before)
+            expect(result).to eq(queued: false, skipped: true, reason: "schema_not_ready")
+            expect(AgentRun.where(project: project, issue: issue)).to be_empty
+            expect(ProcessRunQueueJob).not_to have_been_enqueued
+          end
+        end
+      end
+
+      def stub_secondary_migration_database(migrations_paths: ActiveRecord::Migrator.migrations_paths)
+        primary = ActiveRecord::Base.connection_db_config
+        secondary = ActiveRecord::DatabaseConfigurations::HashConfig.new(
+          Rails.env,
+          "admission_secondary",
+          primary.configuration_hash.merge(application_name: "paid_admission_readiness", migrations_paths: migrations_paths)
+        )
+        configurations = ActiveRecord::Base.configurations
+        allow(configurations).to receive(:configs_for).and_call_original
+        allow(configurations).to receive(:configs_for).with(env_name: Rails.env).and_return([ primary, secondary ])
+        allow(configurations).to receive(:configs_for).with(env_name: Rails.env, name: nil).and_return([ primary, secondary ])
+      end
+
+      def admission_connection_state
+        connection = ActiveRecord::Base.connection
+        {
+          backend_pid: connection.raw_connection.backend_pid,
+          transaction_depth: connection.open_transactions,
+          account_id: connection.select_value("SELECT current_setting('paid.current_account_id', true)"),
+          bypass: connection.select_value("SELECT current_setting('paid.bypass_tenant_rls', true)")
+        }
+      end
     end
 
     it "accepts a custom agent_type" do

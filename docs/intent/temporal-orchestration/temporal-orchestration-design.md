@@ -196,7 +196,10 @@ queued row and re-enqueues that same processor; it never creates a replacement
 row or consumes another admission allocation. Before a new admission, the
 activity checks that migrations are current. A pending migration declines new
 work rather than relying on a Rails health endpoint that may be unavailable
-while a newly loaded execution path lacks its schema.
+while a newly loaded execution path lacks its schema. Readiness inspection
+covers every configured migration database through a connection-preserving
+Rails API. It must retain the caller's tenant-bound connection and active
+transaction, including deduplication and rollout locks.
 
 ## Human-input pauses and stale recovery
 

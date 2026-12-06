@@ -210,7 +210,9 @@
   the existing queue processor without creating a replacement run or consuming
   another admission allocation. Before admitting a new run, the activity SHALL
   decline admission while database migrations are pending so newly loaded
-  execution paths do not receive work against a known-unready schema.
+  execution paths do not receive work against a known-unready schema. The
+  inspection SHALL cover every configured migration database without replacing
+  the caller's active connection, losing tenant context, or ending its transaction.
   *Tests:* `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
   `spec/models/agent_run_spec.rb`.
   *Code:* `Activities::QueueAgentRunActivity#execute`,
