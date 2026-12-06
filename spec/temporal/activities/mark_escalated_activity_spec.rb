@@ -112,6 +112,28 @@ RSpec.describe Activities::MarkEscalatedActivity do
     allow(github_client).to receive(:recent_issue_comments).and_return([])
   end
 
+  describe "#failure_streak_still_holds?", :no_db do
+    let(:project) { instance_double(Project, pr_escalation_limits_suspended?: false, max_pr_followup_runs: 3) }
+    let(:issue) { instance_double(Issue, pr_review_phase: "ready") }
+
+    # @spec PR-ESCALATION-032
+    it "does not restore a stale escalation after progress resets its streak" do
+      progress = instance_double(PullRequests::ProgressState::Result,
+        consecutive_unsuccessful_automatic_runs: 0)
+      allow(PullRequests::ProgressState).to receive(:call).with(project:, issue:).and_return(progress)
+
+      expect(activity.send(:failure_streak_still_holds?, project, issue)).to be(false)
+    end
+
+    it "keeps the escalation when the current streak remains at the limit" do
+      progress = instance_double(PullRequests::ProgressState::Result,
+        consecutive_unsuccessful_automatic_runs: 3)
+      allow(PullRequests::ProgressState).to receive(:call).with(project:, issue:).and_return(progress)
+
+      expect(activity.send(:failure_streak_still_holds?, project, issue)).to be(true)
+    end
+  end
+
   describe "#default_reason", :no_db do
     let(:project) { double(max_draft_review_rounds: 4, max_pr_followup_runs: 3) }
 

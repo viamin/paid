@@ -1932,13 +1932,21 @@ module Activities
       true
     end
 
+    # @spec PR-ESCALATION-008 @spec PR-ESCALATION-032
     def escalation_dismissal_details(issue, progress_state:)
       return unless issue.escalated_phase?
       return "Owner dismissed escalation by removing paid-escalated" if escalation_label_removed_by_owner?(issue)
-      return unless issue.pr_escalation_reason == Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
-      return unless progress_state.consecutive_operational_failures.zero?
 
-      "Operational escalation auto-dismissed after failure signals recovered"
+      case issue.pr_escalation_reason
+      when Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
+        return unless progress_state.consecutive_operational_failures.zero?
+
+        "Operational escalation auto-dismissed after failure signals recovered"
+      when Issue::PR_ESCALATION_REASON_FAILURE_STREAK
+        return unless failure_streak_recovered?(progress_state)
+
+        "Failure-streak escalation auto-dismissed after current-head progress recovered"
+      end
     end
 
     # Strips the paid-escalated label on GitHub when a PR leaves the escalated
@@ -1950,14 +1958,26 @@ module Activities
       pull_request_collector(project).remove_label(issue:, label: PAID_ESCALATED_LABEL)
     end
 
+    # @spec PR-ESCALATION-008 @spec PR-ESCALATION-032
     def escalation_dismissed?(issue)
       return false unless issue.escalated_phase?
       return false if escalation_transition_pending?(issue)
       return true if escalation_label_removed_by_owner?(issue)
       return false unless issue.has_label?(PAID_ESCALATED_LABEL)
-      return false unless issue.pr_escalation_reason == Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
+      progress_state = pr_progress_state(issue.project, issue)
+      case issue.pr_escalation_reason
+      when Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
+        progress_state.consecutive_operational_failures.zero?
+      when Issue::PR_ESCALATION_REASON_FAILURE_STREAK
+        failure_streak_recovered?(progress_state)
+      else
+        false
+      end
+    end
 
-      pr_progress_state(issue.project, issue).consecutive_operational_failures.zero?
+    def failure_streak_recovered?(progress_state)
+      progress_state.consecutive_unsuccessful_automatic_runs.zero? &&
+        progress_state.last_meaningful_progress_at.present?
     end
 
     # The dismissal signal is a trusted user's *removal event*, not the label's

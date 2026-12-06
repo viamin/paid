@@ -10290,6 +10290,82 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "when a failure-streak escalation has current-head review progress" do
+      let!(:recovered_issue) do
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation", "paid-escalated" ],
+          pr_review_phase: "escalated",
+          pr_escalation_reason: "failure_streak",
+          draft_review_count: 3,
+          pr_followup_count: 8,
+          review_goal_retry_count: 2,
+          stuck_confirmation_count: 2,
+          paid_state: "completed")
+      end
+
+      before do
+        create_stale_review_runs!(recovered_issue, statuses: %w[failed failed failed])
+        create(:agent_run, :automatic,
+          project: project,
+          issue: recovered_issue,
+          source_pull_request_number: 42,
+          goal: "review",
+          status: "completed",
+          base_commit_sha: "abc123",
+          created_at: 1.minute.ago,
+          started_at: 1.minute.ago,
+          completed_at: 1.minute.ago)
+        stub_github_for_pr(head_sha: "abc123")
+      end
+
+      # @spec PR-ESCALATION-032
+      it "emits a system dismissal without granting a new failure budget" do
+        result = activity.execute(project_id: project.id)
+
+        trigger = automation_scan_results(result).fetch(0)
+        expect(trigger[:triggers]).to include(
+          hash_including(type: "dismiss_escalation", owner_initiated: false)
+        )
+        expect(recovered_issue.reload).to have_attributes(
+          pr_review_phase: "escalated",
+          draft_review_count: 3,
+          pr_followup_count: 8,
+          review_goal_retry_count: 2,
+          stuck_confirmation_count: 2
+        )
+      end
+    end
+
+    context "when a failure-streak escalation has only old-head review evidence" do
+      before do
+        issue = create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation", "paid-escalated" ],
+          pr_review_phase: "escalated",
+          pr_escalation_reason: "failure_streak",
+          paid_state: "completed")
+        create(:agent_run, :automatic,
+          project: project,
+          issue: issue,
+          source_pull_request_number: 42,
+          goal: "review",
+          status: "completed",
+          base_commit_sha: "old-head",
+          created_at: 1.minute.ago,
+          started_at: 1.minute.ago,
+          completed_at: 1.minute.ago)
+        stub_github_for_pr(head_sha: "abc123")
+      end
+
+      # @spec PR-ESCALATION-032
+      it "does not manufacture recovery" do
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+      end
+    end
+
     context "when an operationally escalated PR still has a pending operational failure" do
       before do
         issue = create(:issue, :pull_request,

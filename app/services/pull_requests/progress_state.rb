@@ -279,8 +279,12 @@ module PullRequests
       run.result_commit_sha == current_head_sha
     end
 
+    # @spec PR-ESCALATION-032
     def review_progress?(run)
-      run.goal == "review" && (run.status == "completed" || run.review_posted_at.present?)
+      return false unless run.goal == "review" && (run.status == "completed" || run.review_posted_at.present?)
+      return true if current_head_sha.blank?
+
+      run.base_commit_sha == current_head_sha
     end
 
     def progress_timestamp(run)

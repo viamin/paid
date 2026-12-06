@@ -275,6 +275,26 @@ RSpec.describe PullRequests::ProgressState, :no_db do
     expect(result.last_meaningful_progress_at).to eq(now - 5.minutes)
   end
 
+  # @spec PR-ESCALATION-032
+  it "does not treat a review for an old head as recovery for the current head" do
+    now = Time.zone.parse("2026-05-15 12:00:00")
+    runs = [
+      build_run(goal: "review", status: "completed", at: now - 5.minutes, base_commit_sha: "old-head"),
+      build_run(goal: "create_pr", status: "failed", at: now - 10.minutes)
+    ]
+
+    result = described_class.call(
+      project: project,
+      issue: issue,
+      runs: runs,
+      current_head_sha: "current-head",
+      current_head_updated_at: now - 15.minutes
+    )
+
+    expect(result.consecutive_unsuccessful_automatic_runs).to eq(2)
+    expect(result.last_meaningful_progress_at).to be_nil
+  end
+
   it "resets the unified streak after a successful manual review run" do
     now = Time.zone.parse("2026-05-15 12:00:00")
     runs = [
