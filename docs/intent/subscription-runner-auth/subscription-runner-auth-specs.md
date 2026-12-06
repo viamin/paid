@@ -259,3 +259,15 @@
   `spec/system/runner_oauth_connections_spec.rb`.
   *Code:* `ClaudeLoginSessionsController`, `CodexLoginSessionsController`,
   `IntegrationCredentialsController`, `integration_credentials/index`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-018** — The pinned `agent-harness` release's
+  `AgentHarness::Authentication.exchange_refresh_token_supported?` SHALL be the
+  single source of truth for whether a rotating runner key can reach
+  `:refreshable` readiness; Paid's own `ManagedCredentialLifecycle::ROTATING_RUNNER_KEYS`
+  listing a runner key SHALL NOT by itself imply the harness can exchange its
+  refresh token. The cross-flow renewal-coverage matrix (every OAuth entry
+  point, subscription or integration, and its verified renewal mechanism)
+  SHALL be kept current in `oauth-renewal-coverage-audit-2026-12-01.md` and
+  revised whenever a provider's verified harness capability changes.
+  *Tests:* `spec/services/runners/managed_credential_lifecycle_spec.rb`.
+  *Code:* `Runners::ManagedCredentialLifecycle`, `AgentHarness::Authentication`.
