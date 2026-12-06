@@ -2,7 +2,7 @@
 
 require "temporalio/client"
 
-# Detects agent runs stuck in "running", claimed-queued, or "paused" status
+# Reconciles cleaned failed workflows and detects stuck agent runs
 # beyond the configured timeout thresholds.
 #
 # Running runs use adaptive goal-aware thresholds derived from recent healthy
@@ -170,10 +170,14 @@ class StaleRunDetectorJob < ApplicationJob
     candidates = AgentRun.running
       .where.not(temporal_workflow_id: [ nil, "", AgentRun::CLAIMED_SENTINEL ])
       .where.not(id: AgentRun.awaiting_completion_verification.select(:id))
-      .where(container_id: nil, worktree_path: nil, runner_handle: nil)
+      .where(container_id: nil, runner_handle: nil)
       .where("COALESCE(service_container_ids, '[]'::jsonb) = '[]'::jsonb")
-      .where("COALESCE(service_environment, '{}'::jsonb) = '{}'::jsonb")
-      .where.not(id: Worktree.where.not(agent_run_id: nil).select(:agent_run_id))
+      .where.not(id: Worktree.where.not(agent_run_id: nil).where.not(status: "cleaned").select(:agent_run_id))
+      .where(<<~SQL.squish)
+        COALESCE(worktree_path, '') = '' OR EXISTS (
+          SELECT 1 FROM worktrees WHERE worktrees.agent_run_id = agent_runs.id
+          AND worktrees.status = 'cleaned' AND worktrees.path = agent_runs.worktree_path)
+      SQL
     TERMINAL_CLEANUP_PHASES.each do |key|
       candidates = candidates.where(<<~SQL.squish, key)
         (SELECT status FROM agent_run_phases
@@ -198,9 +202,10 @@ class StaleRunDetectorJob < ApplicationJob
   def terminal_cleanup_complete?(agent_run)
     return false unless agent_run.status == "running"
     return false if agent_run.external_metadata[AgentRun::COMPLETION_VERIFICATION_WITHHELD_METADATA_KEY]
-    return false if agent_run.container_id.present? || agent_run.runner_handle.present? || agent_run.worktree_path.present?
-    return false if agent_run.service_container_ids.present? || agent_run.service_environment.present?
-    return false if Worktree.exists?(agent_run_id: agent_run.id)
+    return false if agent_run.container_id.present? || agent_run.runner_handle.present? || agent_run.service_container_ids.present?
+    worktrees = Worktree.where(agent_run_id: agent_run.id)
+    return false if worktrees.where.not(status: "cleaned").exists?
+    return false if agent_run.worktree_path.present? && !worktrees.where(path: agent_run.worktree_path, status: "cleaned").exists?
 
     TERMINAL_CLEANUP_PHASES.all? do |key|
       agent_run.agent_run_phases.where(phase_key: key).reorder(started_at: :desc, id: :desc).pick(:status) == "completed"
@@ -493,7 +498,7 @@ class StaleRunDetectorJob < ApplicationJob
       )
     end
 
-    cleanup_docker_resources_by_id(agent_run, old_resources)
+    cleanup_docker_resources_by_id(agent_run, old_resources) unless failed_workflow_identity
 
     :requeued
   end
