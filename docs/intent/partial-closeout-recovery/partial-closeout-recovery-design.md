@@ -452,20 +452,26 @@ The projection revalidates the underlying recipe, requires the authoritative
 merge target, and checks mapping/criterion identity. Run IDs and bounded
 command/native results provide primary provenance. Packet omissions and
 truncation make audit coverage incomplete; an omission digest still changes
-the source revision when hidden evidence changes. Superseded terminal records
-remain visible within the bound and are marked stale; older records beyond
-the cap are accounted for by omission count and digest, rather than silently
-discarded before bounding. Current evidence also requires an authoritative
+the source revision when hidden evidence changes. The packet reserves its
+bounded current-criterion capacity before it admits bounded stale retry
+history, so every current distinct criterion reaches the assessor together
+instead of being displaced by retries. A current set larger than that explicit
+capacity is a resumable incomplete-evidence condition: the projection names a
+bounded prefix and digests omitted criteria, admission defers, and no omission is interpreted
+as proof. Superseded terminal records remain visible within the history bound
+and are marked stale; older records beyond the cap are accounted for by
+omission count and digest, rather than silently discarded before bounding.
+Current evidence also requires an authoritative
 completion timestamp within the reviewed freshness period. The packet exposes
 its absolute expiry; expiration changes the source revision once, invalidating
 a cached acceptance verdict without clock-driven churn on already-stale
 history.
 
 Native stdout and stderr use the executor's 20,000-byte bound per stream,
-rather than the independent 2,000-byte trusted-measurement result bound. Up to
-eight records therefore contribute at most 320,000 native-output bytes before
-JSON escaping (at most 1,920,000 bytes for escaped ASCII control characters).
-The existing record, command, error, and measurement bounds remain independent.
+rather than the independent 2,000-byte trusted-measurement result bound. The
+explicit current-criterion and historical capacities bound aggregate native
+output before JSON escaping. The existing record, command, error, and
+measurement bounds remain independent.
 Complete retained native output passes through unchanged; a digest or success
 summary cannot replace missing primary evidence. Capture records an explicit
 output-truncation boolean before clipping, and projection propagates it into
