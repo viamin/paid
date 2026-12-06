@@ -2,7 +2,7 @@
 --format progress
 --color
 --profile 5
---pattern spec/lib/paid/{dev_executor_handoff,dev_worker_generations,worker_admission_cohort,dev_executor_workflow_replay}_spec.rb
+--pattern spec/lib/paid/dev_executor_workflow_replay_spec.rb
 --seed 17271
 --format json
---out tmp/test_prof/executor-replay-green.json
+--out tmp/test_prof/executor-registry-red.json

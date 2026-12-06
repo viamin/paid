@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "open3"
+require "yaml"
 require "temporalio/client"
 require "temporalio/worker"
 require "temporalio/worker/workflow_replayer"
@@ -159,5 +161,52 @@ RSpec.describe Paid::DevExecutorWorkflowReplay, :no_db do
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
   it "uses the real SDK replayer for the saved legacy failure and cleanup history" do
     expect(described_class.new(client:).call.first).to include(events: history.events.length)
+  end
+
+  def run_preflight_with_registry(previous)
+    code, status = Open3.capture2(
+      { "PYTHONPATH" => Rails.root.join("bin/lib").to_s, "PYTHONDONTWRITEBYTECODE" => "1" },
+      "python3", "-c", "from dev_executor_handoff import PREFLIGHT; print(PREFLIGHT)"
+    )
+    raise "Preflight source unavailable" unless status.success?
+
+    script = <<~RUBY
+      require #{Rails.root.join("config/environment").to_s.inspect}
+      require "temporalio/client"
+      ActiveRecord::Base.connection_pool.with_connection { |connection| connection.execute("SELECT 1") }
+      Rails.define_singleton_method(:env) { ActiveSupport::EnvironmentInquirer.new("development") }
+      client = Object.new
+      client.define_singleton_method(:list_workflow_page) do |*args, **options|
+        Temporalio::Client::ListWorkflowPage.new(executions: [], next_page_token: "")
+      end
+      Paid.define_singleton_method(:temporal_client) { client }
+      #{code}
+    RUBY
+    Open3.capture2e(
+      { "RAILS_ENV" => "test", "GOOD_JOB_EXECUTION_MODE" => "external", "GOOD_JOB_ENABLE_CRON" => "false",
+        "GOOD_JOB_BOOTSTRAP_ON_START" => "false", "PAID_EXECUTOR_REPLAY_REQUIRED" => "true",
+        "PAID_EXECUTOR_PREVIOUS_PATCH_GUARDS" => previous },
+      "bundle", "exec", "ruby", "-e", script
+    )
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "rejects another workflow's registry change at the production preflight boundary" do
+    previous = YAML.safe_load(Rails.root.join("config/temporal_patch_guards.yml").read, aliases: false)
+    previous.fetch("workflows").fetch("Workflows::GitHubPollWorkflow").values.first["introduced_on"] = "1900-01-01"
+
+    output, status = run_preflight_with_registry(previous.to_yaml)
+    expect(status.exitstatus).to eq(1), output
+    expect(output).to include("Paid::DevExecutorWorkflowReplay::Unavailable", "registry")
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "rejects unrelated top-level registry changes at the production preflight boundary" do
+    previous = YAML.safe_load(Rails.root.join("config/temporal_patch_guards.yml").read, aliases: false)
+    previous["unrecognized_metadata"] = "old value"
+
+    output, status = run_preflight_with_registry(previous.to_yaml)
+    expect(status.exitstatus).to eq(1), output
+    expect(output).to include("Paid::DevExecutorWorkflowReplay::Unavailable", "registry")
   end
 end
