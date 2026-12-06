@@ -10,9 +10,10 @@ import time
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
-from rolling_worker_handoff import Handoff, HandoffError
+from rolling_worker_handoff import Handoff, HandoffError, descriptor_locks, kernel_gate_quiescent
 
 
 def fixture_pool(directory, role):
@@ -204,23 +205,197 @@ class HandoffCases(unittest.TestCase):
                 self.handoff.run(2)
         self.assertEqual(self.signals, [])
 
-    def test_recovery_checks_all_gates_before_reopening_replacement(self):
+    def replace_old_poll_gate(self):
+        gate = Path(str(self.old['poll']) + '.admission.lock')
+        gate.rename(str(gate) + '.held')
+        gate.touch(mode=0o600)
+
+    def restore_old_poll_gate(self):
+        gate = Path(str(self.old['poll']) + '.admission.lock')
+        Path(str(gate) + '.held').rename(str(gate))
+
+    def test_changed_gate_preserves_old_owner_and_restores_verified_replacement(self):
         with self.active(self.old):
             self.handoff.run(.02)
-            gate = Path(str(self.old['poll']) + '.admission.lock')
-            gate.rename(str(gate) + '.held')
-            gate.touch(mode=0o600)
+            self.replace_old_poll_gate()
+            before = json.loads(self.handoff.journal.read_text())
             resumed = self.make(RecordingHandoff)
-            with self.assertRaisesRegex(HandoffError, 'worker admission lock was replaced'):
-                resumed.run(.02)
-            # Replacement admission is released only after every gate validates.
-            self.assertEqual(resumed.releases, 0)
-            generation = json.loads(resumed.journal.read_text())['generation']
-            for paths in (self.old, self.new):
-                for path in paths.values():
-                    fence = json.loads(Path(str(path) + '.admission.request').read_text())
-                    self.assertEqual(fence, {'generation': generation, 'kind': 'rolling'})
+            self.assertEqual(resumed.run(2), 'draining')
+            after = json.loads(resumed.journal.read_text())
+            self.assertEqual(after['retirement_blocker'], {'reason': 'admission_gate_changed', 'roles': ['poll']})
+            self.assertEqual(after['old'], before['old'])
+            self.assertEqual(after['new'], before['new'])
+            self.assertEqual(after['generation'], before['generation'])
+            # Replacement admission is released only after serving recovery validates.
+            self.assertEqual(resumed.releases, 1)
+            for path in self.new.values():
+                self.assertFalse(Path(str(path) + '.admission.request').exists())
+            for path in self.old.values():
+                fence = json.loads(Path(str(path) + '.admission.request').read_text())
+                self.assertEqual(fence, {'generation': after['generation'], 'kind': 'rolling'})
             self.assertEqual(self.signals, [])
+            self.assertEqual(self.make().run(2), 'draining')
+            self.assertTrue((self.root / 'rolling-handoff.json').exists())
+
+    def test_restored_gate_clears_the_recorded_retirement_blocker(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+            self.replace_old_poll_gate()
+            self.assertEqual(self.make().run(2), 'draining')
+            self.assertEqual(json.loads(self.handoff.journal.read_text())['retirement_blocker']['roles'], ['poll'])
+            self.restore_old_poll_gate()
+            self.assertEqual(self.make().run(.02), 'draining')
+            self.assertNotIn('retirement_blocker', json.loads(self.handoff.journal.read_text()))
+            self.assertEqual(self.signals, [])
+
+    def test_changed_gate_with_changed_boot_fences_replacement(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+            self.replace_old_poll_gate()
+            self.mutate(self.old['poll'], lambda value: value.update(boot_id=str(uuid.uuid4())))
+            with self.assertRaises(HandoffError):
+                self.make().run(2)
+            self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
+            self.assertEqual(self.signals, [])
+
+    def test_changed_gate_with_replaced_shared_lease_fences_replacement(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+            self.replace_old_poll_gate()
+            lease = self.root / 'poll-activity-0.lock'
+            lease.rename(str(lease) + '.held')
+            lease.touch(mode=0o600)
+            with self.assertRaises(HandoffError):
+                self.make().run(2)
+            self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
+            self.assertEqual(self.signals, [])
+
+    def test_changed_gate_with_dead_original_fences_replacement(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+            self.replace_old_poll_gate()
+            del self.identities[100]
+            with self.assertRaises(HandoffError):
+                self.make().run(2)
+            self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
+            self.assertEqual(self.signals, [])
+
+    def test_changed_gate_with_changed_original_source_fences_replacement(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+            self.replace_old_poll_gate()
+            recovery = self.make()
+            def check_source(snapshot, **_options):
+                if snapshot['workspace'] == 'old':
+                    raise HandoffError('original source changed')
+            recovery.check_source = check_source
+            with self.assertRaisesRegex(HandoffError, 'original source changed'):
+                recovery.run(2)
+            self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
+            self.assertEqual(self.signals, [])
+
+    def test_changed_gate_cannot_resume_serving_after_retirement_began(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+            self.replace_old_poll_gate()
+            state = json.loads(self.handoff.journal.read_text())
+            self.handoff.save(state, 'retiring')
+            with self.assertRaises(HandoffError):
+                self.make().run(2)
+            self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
+            self.assertEqual(self.signals, [])
+
+    def test_unsafe_changed_gate_never_resumes_serving(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+            self.replace_old_poll_gate()
+            Path(str(self.old['poll']) + '.admission.lock').chmod(0o644)
+            with self.assertRaisesRegex(HandoffError, 'unsafe'):
+                self.make().run(2)
+            self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
+            self.assertEqual(self.signals, [])
+
+    def test_replaced_gate_retires_only_after_kernel_lock_quiescence(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+        self.replace_old_poll_gate()
+        before = json.loads(self.handoff.journal.read_text())
+        recovery = self.make()
+        clock = [time.monotonic()]
+        def busy(snapshot, **_options):
+            clock[0] += 3
+            return False
+        recovery.check_gate_quiescence = busy
+        with patch('rolling_worker_handoff.time.monotonic', side_effect=lambda: clock[0]):
+            self.assertEqual(recovery.run(2), 'draining')
+        self.assertEqual(self.signals, [])
+        recovery.check_gate_quiescence = lambda snapshot, **_options: True
+        self.assertEqual(recovery.run(2), 'complete')
+        after = json.loads(self.handoff.journal.read_text())
+        self.assertEqual(after['old'], before['old'])
+        self.assertEqual(after['gate_recovery']['method'], 'linux_fdinfo_flocks')
+        self.assertEqual(set(self.signals), {100, 101})
+        self.assertFalse((self.root / 'rolling-handoff.json').exists())
+
+    def test_unavailable_kernel_visibility_preserves_serving_without_retirement(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+        self.replace_old_poll_gate()
+        recovery = self.make()
+        def unavailable(snapshot, **_options):
+            raise HandoffError('kernel lock visibility is unavailable')
+        recovery.check_gate_quiescence = unavailable
+        self.assertEqual(recovery.run(2), 'draining')
+        self.assertEqual(self.signals, [])
+        for path in self.new.values():
+            self.assertFalse(Path(str(path) + '.admission.request').exists())
+        self.assertEqual(json.loads(recovery.journal.read_text())['retirement_blocker']['quiescence'], 'unavailable')
+
+    def test_kernel_proved_retirement_resumes_without_repeating_stop(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+        self.replace_old_poll_gate()
+        recovery = self.make()
+        recovery.check_gate_quiescence = lambda snapshot, **_options: True
+        def interrupted(snapshot):
+            self.stop(snapshot)
+            raise HandoffError('controller interrupted')
+        recovery.stop_process = interrupted
+        with self.assertRaisesRegex(HandoffError, 'controller interrupted'):
+            recovery.run(2)
+        self.assertEqual(self.signals, [101])
+        recovery = self.make()
+        recovery.check_gate_quiescence = lambda snapshot, **_options: True
+        self.assertEqual(recovery.run(2), 'complete')
+        self.assertEqual(self.signals, [101, 100])
+
+    def test_recovery_rejects_gate_replacement_during_kernel_observation(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+        self.replace_old_poll_gate()
+        recovery = self.make()
+        def replaced(snapshot, **_options):
+            path = Path(str(self.old['poll']) + '.admission.lock')
+            path.rename(str(path) + '.again')
+            path.touch(mode=0o600)
+            return True
+        recovery.check_gate_quiescence = replaced
+        with self.assertRaises(HandoffError):
+            recovery.run(2)
+        self.assertEqual(self.signals, [])
+
+    def test_recovery_rechecks_boot_after_kernel_observation(self):
+        with self.active(self.old):
+            self.handoff.run(.02)
+        self.replace_old_poll_gate()
+        recovery = self.make()
+        def replaced(snapshot, **_options):
+            self.mutate(self.old['poll'], lambda value: value.update(boot_id=str(uuid.uuid4())))
+            return True
+        recovery.check_gate_quiescence = replaced
+        with self.assertRaisesRegex(HandoffError, 'boot metadata'):
+            recovery.run(2)
+        self.assertEqual(self.signals, [])
 
     def test_retirement_revalidates_gate_identity_after_drain(self):
         with self.active(self.old):
@@ -380,6 +555,79 @@ class HandoffCases(unittest.TestCase):
         self.assertFalse(Path(str(self.new['agent']) + '.admission.request').exists())
 
 
+class KernelLockObservation(unittest.TestCase):
+    # @spec TEMPORAL-ORCHESTRATION-028
+    def test_descriptor_inventory_must_stabilize_before_quiescence(self):
+        descriptor = Path('/proc') / str(os.getpid()) / 'fdinfo' / '42'
+        observations = [(), (descriptor,), (descriptor,)]
+
+        def locks(path):
+            if str(path).startswith('/proc/self/fdinfo/'):
+                info = os.fstat(int(path.name))
+                return [{'kind': 'FLOCK', 'mode': 'READ', 'pid': os.getpid(),
+                         'device': info.st_dev, 'inode': info.st_ino}]
+            if path.name == '42':
+                return [{'kind': 'FLOCK', 'mode': 'READ'}]
+            return []
+
+        with patch('rolling_worker_handoff.descriptor_inventory', side_effect=observations), \
+                patch('rolling_worker_handoff.descriptor_locks', side_effect=locks):
+            self.assertFalse(kernel_gate_quiescent({'pid': os.getpid()}, deadline=time.monotonic() + 1))
+
+    def test_positive_control_reports_a_shared_lock_even_after_unlink(self):
+        with tempfile.TemporaryFile() as stream:
+            fcntl.flock(stream, fcntl.LOCK_SH)
+            info = os.fstat(stream.fileno())
+            self.assertEqual(descriptor_locks(Path('/proc/self/fdinfo') / str(stream.fileno())),
+                             [{'kind': 'FLOCK', 'mode': 'READ', 'pid': os.getpid(), 'device': info.st_dev, 'inode': info.st_ino}])
+
+    def test_absent_control_cannot_authorize_quiescence(self):
+        with patch('rolling_worker_handoff.descriptor_locks', return_value=[]):
+            with self.assertRaisesRegex(HandoffError, 'control'):
+                kernel_gate_quiescent({'pid': os.getpid()}, deadline=time.monotonic() + 1)
+
+    def test_native_thread_lock_blocks_until_its_file_is_released(self):
+        program = """
+import sys,tempfile,threading,fcntl
+ready=threading.Event()
+release=threading.Event()
+def hold():
+ with tempfile.TemporaryFile() as stream:
+  fcntl.flock(stream,fcntl.LOCK_SH)
+  ready.set()
+  release.wait()
+thread=threading.Thread(target=hold)
+thread.start()
+ready.wait()
+print('ready',flush=True)
+sys.stdin.readline()
+release.set()
+thread.join()
+print('released',flush=True)
+sys.stdin.readline()
+"""
+        with subprocess.Popen([sys.executable, '-c', program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+            try:
+                self.assertEqual(process.stdout.readline().strip(), 'ready')
+                self.assertFalse(kernel_gate_quiescent({'pid': process.pid}, deadline=time.monotonic() + 1))
+                process.stdin.write('release\n')
+                process.stdin.flush()
+                self.assertEqual(process.stdout.readline().strip(), 'released')
+                self.assertTrue(kernel_gate_quiescent({'pid': process.pid}, deadline=time.monotonic() + 1))
+            finally:
+                process.stdin.close()
+                process.wait(timeout=5)
+
+    def test_malformed_and_incomplete_records_cannot_authorize_quiescence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'fdinfo'
+            for text in ('', 'pos: 0\n', 'pos: 0\nflags: 2\nmnt_id: 1\nino: 42\nlock: 1: FLOCK invalid\n'):
+                with self.subTest(text=text):
+                    path.write_text(text)
+                    with self.assertRaises(HandoffError):
+                        descriptor_locks(path)
+
+
 class SourceBinding(unittest.TestCase):
     def test_clean_tree_cannot_attest_code_loaded_from_a_dirty_boot(self):
         from rolling_worker_handoff import source_check
@@ -403,6 +651,15 @@ class SourceBinding(unittest.TestCase):
 
 class RealProcessHandoff(unittest.TestCase):
     def test_real_admission_lock_preserves_owner_and_pidfd_retires_exact_processes(self):
+        self.real_handoff(False)
+
+    def test_real_changed_gate_keeps_old_process_and_lease_while_replacement_serves(self):
+        self.real_handoff(True)
+
+    def test_real_deleted_gate_retirement_waits_for_kernel_shared_lock_release(self):
+        self.real_handoff(True, recover_gate=True)
+
+    def real_handoff(self, replace_gate, recover_gate=False):
         from rolling_worker_handoff import inspect_process, stop_process
         from worker_admission import read_json
         program = r"""
@@ -415,7 +672,7 @@ root=Path.cwd()
 marker=Path(os.environ['MARKER'])
 lock=open(str(marker)+'.admission.lock','a+')
 os.chmod(str(marker)+'.admission.lock',0o600)
-if os.environ['GENERATION']=='old' and role=='agent':
+if os.environ['GENERATION']=='old' and (role=='agent' or os.environ.get('RECOVER_GATE')=='1'):
  fcntl.flock(lock,fcntl.LOCK_SH)
 profile={'workflow_slots':2,'activity_slots':2,'local_activity_slots':2,'workflow_task_polls':2,'activity_task_polls':2}
 a={'protocol':1,'scope':'paid-workflow-and-remote-activity','workspace':str(root),'revision':'a'*40,
@@ -423,11 +680,14 @@ a={'protocol':1,'scope':'paid-workflow-and-remote-activity','workspace':str(root
    'boot_id':str(uuid.uuid4()),'process_start_ticks':process_start_ticks(os.getpid()),
    'profiles':{role:profile},'slot_pool':fixture_pool(Path(os.environ['POOL']),role),
    'admission_gate':{'readiness_file':str(marker),'device':os.fstat(lock.fileno()).st_dev,'inode':os.fstat(lock.fileno()).st_ino}}
+lease=open(Path(os.environ['POOL'])/(role+'-activity-0.lock'),'r+')
+if os.environ['GENERATION']=='old' and role=='agent':
+ fcntl.flock(lease,fcntl.LOCK_EX)
 if os.environ['GENERATION']=='new':
  write_json(Path(str(marker)+'.admission.request'),{'kind':'standby','boot_id':a['boot_id']})
 write_json(marker,{'pid':os.getpid(),'revision':'a'*40,'admission':a})
 while True:
- if (root/'release').exists():
+ if (root/'release').exists() or (role=='agent' and (root/'release-agent').exists()):
   fcntl.flock(lock,fcntl.LOCK_UN)
  time.sleep(.01)
 """
@@ -446,7 +706,7 @@ while True:
                         marker = root / (generation + '-' + role)
                         paths[generation][role] = marker
                         env = dict(os.environ, PYTHONPATH=os.environ['PYTHONPATH'] + os.pathsep + str(Path(__file__).parent), MARKER=str(marker), POOL=str(root), GENERATION=generation,
-                                   TEMPORAL_WORKER_MODE=role)
+                                   TEMPORAL_WORKER_MODE=role, RECOVER_GATE='1' if recover_gate else '0')
                         processes.append(subprocess.Popen([sys.executable, 'bin/temporal_worker'], cwd=workspace, env=env))
                 deadline = time.monotonic() + 5
                 while not all(path.exists() for cohort in paths.values() for path in cohort.values()):
@@ -458,6 +718,33 @@ while True:
                                   check_services=lambda old,new: None)
                 self.assertEqual(handoff.run(2), 'draining')
                 self.assertTrue(all(process.poll() is None for process in processes))
+                if replace_gate:
+                    gate = Path(str(paths['old']['poll']) + '.admission.lock')
+                    gate.rename(str(gate) + '.held')
+                    gate.touch(mode=0o600)
+                    before = read_json(root / 'state/handoff.json')
+                    self.assertEqual(handoff.run(3), 'draining')
+                    self.assertTrue(all(process.poll() is None for process in processes))
+                    for path in paths['new'].values():
+                        self.assertFalse(Path(str(path) + '.admission.request').exists())
+                    with (root / 'agent-activity-0.lock').open('r+') as lease:
+                        with self.assertRaises(BlockingIOError):
+                            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    after = read_json(root / 'state/handoff.json')
+                    self.assertEqual(after['old'], before['old'])
+                    self.assertEqual(after['phase'], 'draining')
+                    if recover_gate:
+                        Path(str(gate) + '.held').unlink()
+                        (root / 'old/release-agent').touch()
+                        poll = after['old']['poll']
+                        self.assertFalse(kernel_gate_quiescent(poll, deadline=time.monotonic() + 1))
+                        self.assertEqual(handoff.run(2), 'draining')
+                        self.assertTrue(all(process.poll() is None for process in processes))
+                        (root / 'old/release').touch()
+                        self.assertEqual(handoff.run(3), 'complete')
+                        self.assertTrue(all(process.poll() is not None for process in processes[:2]))
+                        self.assertTrue(all(process.poll() is None for process in processes[2:]))
+                    return
                 (root / 'old/release').touch()
                 self.assertEqual(handoff.run(3), 'complete')
                 self.assertTrue(all(process.poll() is not None for process in processes[:2]))

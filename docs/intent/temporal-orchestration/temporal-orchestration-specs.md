@@ -210,7 +210,9 @@
   the existing queue processor without creating a replacement run or consuming
   another admission allocation. Before admitting a new run, the activity SHALL
   decline admission while database migrations are pending so newly loaded
-  execution paths do not receive work against a known-unready schema.
+  execution paths do not receive work against a known-unready schema. The
+  inspection SHALL cover every configured migration database without replacing
+  the caller's active connection, losing tenant context, or ending its transaction.
   *Tests:* `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
   `spec/models/agent_run_spec.rb`.
   *Code:* `Activities::QueueAgentRunActivity#execute`,
@@ -426,9 +428,29 @@
   compatibility before fencing old admission. Readiness SHALL bind to the
   actual gate path and inode; recovery and retirement SHALL revalidate the
   complete cohort. Before reopening replacement admission, the controller SHALL
-validate every victim gate without waiting for another gate to drain. A changed
-gate SHALL defer with both generations fenced and no termination signal. Gate
-identities SHALL be revalidated before retirement. It SHALL retire only quiescent
+  validate every victim gate without waiting for another gate to drain. A changed
+  private regular victim gate SHALL block retirement without a termination
+  signal. During forward drain, replacement admission MAY resume only after
+  revalidating original boot/process identities, both sources, the complete
+  cohort, replacement readiness, unchanged shared pool manifests and leases,
+  and owned old fences. The journal SHALL retain the blocker and pool ownership
+  while the gate stays replaced; original workers SHALL remain fenced and alive.
+  A restored original gate SHALL clear the recorded blocker. Other validation failures
+  SHALL fence both generations. Serving recovery SHALL NOT authorize gate
+  rebinding, retirement, completion or another generation. Linux retirement
+  recovery MAY retire an original process only while all current victim gates
+  are exclusive, original boot/source/pool/process identities and fences remain
+  verified, and complete per-descriptor kernel lock observations establish no
+  shared FLOCK with a visible positive control in the same PID/mount namespace.
+  The controller SHALL repeat observations until the descriptor inventory is
+  stable; a descriptor that appears during an observation SHALL prevent that
+  observation from authorizing retirement.
+  Renamed or deleted gate locks SHALL block retirement. Incomplete visibility
+  SHALL leave retirement unavailable without stopping a verified replacement.
+  Empty descriptor lists and global lock scans SHALL NOT authorize retirement.
+  Recorded original gate identities and once-only signal intent SHALL persist
+  across interruption. Gate
+  identities SHALL be revalidated before retirement. It SHALL retire only quiescent
   original process instances. Drain timeout and controller interruption SHALL
   preserve admitted work and a resumable journal, with durable per-pool ownership
   until the handoff ends. Termination intent SHALL prevent repeated signals
@@ -436,7 +458,8 @@ identities SHALL be revalidated before retirement. It SHALL retire only quiescen
   replacement before reopening old admission. Unknown identities, legacy
   capabilities, source changes or foreign requests SHALL defer without
   cancellation, forced exit, queue changes or increased concurrency.
-  *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`.
+  *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`,
+  `spec/lib/paid/worker_admission_native_spec.rb`.
   *Code:* `bin/dev-roll-workers`, `bin/lib/rolling_worker_handoff.py`.
 
 - [x] **TEMPORAL-ORCHESTRATION-029** — While CloneRepo performs bounded
@@ -446,3 +469,14 @@ identities SHALL be revalidated before retirement. It SHALL retire only quiescen
   finite retry policy SHALL remain unchanged.
   *Tests:* `spec/temporal/activities/clone_repo_activity_spec.rb`.
   *Code:* `Activities::CloneRepoActivity`.
+
+- [x] **TEMPORAL-ORCHESTRATION-030** — When an SDK workflow-task interruption
+  escapes `AgentExecutionWorkflow` without an application outcome, new histories
+  SHALL propagate the same interruption without scheduling cleanup, janitor,
+  failure-publication, or infrastructure-requeue activities. Successful outcomes,
+  application failures, and cancellation SHALL retain their existing bounded
+  cleanup. A patch selected before the first activity SHALL preserve legacy
+  command ordering for unpatched histories; it SHALL not claim to repair histories
+  already contaminated by interruption-time cleanup (#6148).
+  *Tests:* `spec/temporal/workflows/agent_execution_workflow_terminal_control_spec.rb`.
+  *Code:* `Workflows::AgentExecutionWorkflow#execute`.

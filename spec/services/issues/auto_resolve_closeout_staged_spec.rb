@@ -44,7 +44,7 @@ RSpec.describe Issues::AutoResolveCloseout do
     mapping
   end
 
-  def assessment(state, criterion_key: criterion)
+  def assessment(state, criterion_key: criterion, source_criterion: criterion)
     request = create(:issue_continuation_request, :consumed, project:, issue:, requested_by: owner,
       evidence: { "continuation_mode" => "acceptance_audit",
         "closeout_policy_signature" => Issues::AutoResolveCloseout.authority_signature(issue),
@@ -52,7 +52,11 @@ RSpec.describe Issues::AutoResolveCloseout do
         "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue) })
     audit = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue", continuation_request: request,
       pull_request_number: nil, pull_request_url: nil, result_commit_sha: nil)
+    inventory = [ { "id" => PartialCloseouts::Assessment.inventory_id(issue:,
+      intent_revision: PartialCloseouts::Assessment.intent_revision_for(issue), criterion: source_criterion),
+      "criterion" => source_criterion } ]
     audit.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(audit, {
+      "criterion_inventory" => inventory,
       "criteria" => [ { "criterion" => criterion_key, "state" => state,
         "evidence" => [ { "label" => "Simulated unit audit", "url" => source_pr.github_html_url } ] } ],
       "gaps" => [], "input_coverage" => { "complete" => true, "reasons" => [] }
@@ -174,7 +178,7 @@ RSpec.describe Issues::AutoResolveCloseout do
     it "does not impose a historical removed criterion on newly assessed changed intent" do
       receipt
       issue.update!(body: "## Acceptance\n- A replacement criterion")
-      assessment("satisfied", criterion_key: "A replacement criterion")
+      assessment("satisfied", criterion_key: "A replacement criterion", source_criterion: "A replacement criterion")
       expect(closeout).to eq(:closed)
       expect(client).to have_received(:update_issue).once
     end

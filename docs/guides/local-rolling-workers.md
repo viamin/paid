@@ -134,6 +134,17 @@ silently readmitting work. Pool and gate identities also reject files replaced
 by cleanup or copied from another generation; repair them only after the
 affected generations have safely stopped.
 
+A replaced victim admission gate also leaves the handoff pending at exit 2.
+The old generation stays fenced and alive, `handoff.json` records
+`retirement_blocker: admission_gate_changed`, and the replacement keeps serving
+once the controller revalidates both generations, both sources, the shared pool
+manifests and the owned fences. Retirement then completes only when complete
+kernel lock evidence shows no victim descriptor retains a shared admission
+lock; restoring the original gate file instead clears the recorded blocker and
+resumes the ordinary drain. The controller never rebinds a gate identity and
+never signals a fenced worker. Any other validation failure fences both
+generations again.
+
 A `retiring` result does not authorize another termination signal. The journal
 records signal intent before sending TERM: a repeated TERM would trigger the
 worker's force-exit branch. If retirement remains pending beyond the normal

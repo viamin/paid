@@ -1163,6 +1163,21 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/services/review_dependency_images/register_spec.rb`,
   `spec/services/review_dependency_images/selection_spec.rb`.
 
+- [x] **CONTAINER-RUNTIME-072** — The root `docker-compose.yml` dev/test stack
+  SHALL be launched only through a guard that resolves its Compose project
+  name from the last explicit `-p`, attached `-pNAME`, or `--project-name`
+  option in Docker Compose's global-option prefix, else
+  the effective `COMPOSE_PROJECT_NAME` (the process environment, then selected
+  `--env-file` values or the project `.env`), else a deterministic checkout-scoped default distinct
+  from the operating devcontainer and other checkouts. Before invoking Docker
+  Compose, the guard SHALL reject a
+  resolved name that matches the operating devcontainer's Compose project
+  (`paid`) or its implicit rails-app build image (`paid-rails-app`), without
+  starting a build, tag, recreate, or cleanup action. An accepted non-default
+  name SHALL be forwarded without duplicating the project-name flag.
+  *Tests:* `spec/lib/dev_compose_spec.rb`.
+  *Code:* `bin/dev-compose`.
+
 - [ ] **CONTAINER-RUNTIME-073** — When admitting work to a selected backend,
   Paid SHALL apply user manual concurrency and project parallelism to that
   backend's agent and dependency-build reservations only, including its declared
@@ -1183,8 +1198,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   project in the same bounded scheduler pass, while preserving fairness,
   scope-wide policy exclusions, and atomic host reservations. Settings and
   queue explanations SHALL identify the scope of the binding limit.
-  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
-  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/requests/user_settings_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`, `UserSettingsController`.
 
 - [x] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
   image digest after a commit-response timeout, reconciliation MAY recognize the
@@ -1266,3 +1282,16 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `Activities::ScanPaidPrsActivity`.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-082** — When a local or remote Docker operation
+  receives a remaining transport budget, Paid SHALL apply that budget to the
+  total HTTP request and its connect, read and write limits, with transport
+  retries disabled. An inherited phase limit SHALL NOT prematurely terminate
+  an otherwise admitted request. Scoped options SHALL preserve connection and
+  TLS settings without mutating the original connection; calls without a
+  supplied budget SHALL preserve their existing transport options. Temporary
+  container connections SHALL be restored after success or failure. No caller
+  deadline, execution allowance or spent attempt SHALL be renewed (#6150).
+  *Tests:* `spec/services/containers/backends/local_docker_spec.rb`,
+  `spec/services/containers/backends/remote_docker_spec.rb`.
+  *Code:* `Containers::Backends::LocalDocker`, `Containers::Backends::RemoteDocker`.

@@ -44,14 +44,15 @@ RSpec.describe "qdrant:check" do
       }.to output(/WARNING.*not responding/).to_stderr
     end
 
-    it "suggests starting Qdrant with docker compose" do
+    # @spec CONTAINER-RUNTIME-072
+    it "suggests starting Qdrant through the guarded Compose entry point" do
       expect {
         begin
           task.invoke
         rescue SystemExit
           # expected
         end
-      }.to output(/docker compose up qdrant/).to_stderr
+      }.to output(/bin\/dev-compose up qdrant/).to_stderr
     end
   end
 end
