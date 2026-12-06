@@ -498,7 +498,7 @@ class StaleRunDetectorJob < ApplicationJob
       )
     end
 
-    cleanup_docker_resources_by_id(agent_run, old_resources) unless failed_workflow_identity
+    cleanup_docker_resources_by_id(agent_run, old_resources)
 
     :requeued
   end
@@ -649,7 +649,7 @@ class StaleRunDetectorJob < ApplicationJob
       )
     end
 
-    cleanup_docker_resources_by_id(agent_run, old_resources)
+    cleanup_docker_resources_by_id(agent_run, old_resources) unless failed_workflow_identity
 
     true
   end
