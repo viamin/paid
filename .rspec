@@ -1,4 +1,6 @@
 --require spec_helper
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/rate-diagnostics-green.json
+--seed 5896
+--pattern spec/services/capacity/infrastructure_spend_guard_spec.rb,spec/services/capacity/infrastructure_spend_scope_spec.rb,spec/services/capacity/infrastructure_spend_spec.rb,spec/services/projects/cost_dashboard_stats_spec.rb,spec/services/projects/cost_dashboard_stats_windows_spec.rb
