@@ -2,3 +2,9 @@
 --format progress
 --color
 --profile 5
+
+--require ./.ephemeral-tests/admission_environment.rb
+--pattern spec/temporal/activities/queue_agent_run_activity_spec.rb,spec/temporal/activities/queue_agent_run_activity_concurrency_spec.rb,spec/temporal/activities/queue_agent_run_activity_page_load_spec.rb,spec/temporal/activities/create_followup_run_activity_spec.rb,spec/temporal/activities/base_activity_spec.rb,spec/security/tenant_context_spec.rb
+--seed 6141
+--format json
+--out tmp/test_prof/admission-6141-green.json
