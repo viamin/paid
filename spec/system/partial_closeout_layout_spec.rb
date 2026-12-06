@@ -137,7 +137,10 @@ RSpec.describe "Partial closeout continuation form", :js, system_driver: :paid_c
 
   def accepted_audit(issue)
     run = create(:agent_run, :completed, project:, issue:)
-    assessment = { "criteria" => [ { "criterion" => "the work", "state" => "satisfied" } ], "gaps" => [] }
+    assessment = {
+      "criterion_inventory" => [ { "id" => "the-work", "criterion" => "the work" } ],
+      "criteria" => [ { "criterion" => "the work", "state" => "satisfied" } ], "gaps" => []
+    }
     run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, assessment) })
   end
 

@@ -118,14 +118,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -351,19 +351,19 @@ jobs:
           fi
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -374,6 +374,16 @@ jobs:
 
       - name: Set up database
         run: bin/rails db:create db:schema:load
+
+      - name: Check ApplicationJob queue assignments
+        # @spec TEST-SUITE-050
+        run: |
+          started_at=$(date +%s)
+          status=0
+          bin/rspec spec/config/application_job_queue_priority_spec.rb || status=$?
+          elapsed_seconds=$(( $(date +%s) - started_at ))
+          printf 'ApplicationJob queue inventory elapsed: %ss\n' "$elapsed_seconds" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Check MCP write-tool inventory
         run: |
@@ -526,19 +536,19 @@ jobs:
           mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -946,19 +956,19 @@ jobs:
           mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1306,14 +1316,14 @@ jobs:
         if: always() && !cancelled()
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: always() && !cancelled() && steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1461,19 +1471,19 @@ jobs:
           fi
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1626,19 +1636,19 @@ jobs:
           fi
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1735,7 +1745,7 @@ jobs:
             local attempt
             for attempt in 1 2 3; do
               if pipx run --spec 'schemathesis==4.6.0' \
-                --pip-args '--constraint .github/schemathesis-constraints.txt' \
+                --pip-args '--constraint .github/schemathesis-constraints.txt --retries 5 --timeout 60' \
                 schemathesis run \
                 --phases examples,fuzzing \
                 --mode positive \
@@ -1831,19 +1841,19 @@ jobs:
           fi
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1880,14 +1890,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1982,19 +1992,19 @@ jobs:
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: false

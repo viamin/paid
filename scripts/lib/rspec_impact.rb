@@ -76,14 +76,16 @@ module Paid
     # @spec TEST-SUITE-037
     def report(plan, reports, expected_count: SHARDS)
       examples = reports.flat_map { |data| data.fetch("examples") }
+      files = examples.map { |example| example_spec_file(example) }
+      scope = plan.fetch("scope").to_h { |file| [ file, true ] }
       complete = reports.size == expected_count && reports.all? do |data|
         summary = data.fetch("summary")
         rows = data.fetch("examples")
         summary["example_count"] == rows.size && summary["failure_count"] == rows.count { |row| row["status"] == "failed" } &&
           summary["errors_outside_of_examples_count"] == 0
       end
-      failures = examples.select { |example| example.fetch("status") == "failed" }
-        .map { |example| example.fetch("file_path").delete_prefix("./") }.uniq.sort
+      complete &&= files.all? { |file| scope.key?(file) }
+      failures = examples.zip(files).filter_map { |example, file| file if example.fetch("status") == "failed" }.uniq.sort
       misses = failures - plan.fetch("spec_files")
       plan.merge("failure_evidence" => complete ? "observed" : "unknown",
         "observed_failing_files" => failures,
@@ -91,6 +93,11 @@ module Paid
         "missed_failing_files" => misses,
         "full_rspec_seconds" => reports.sum { |data| data.fetch("summary").fetch("duration") },
         "full_verification_required" => true)
+    end
+
+    def example_spec_file(example)
+      id = example["id"]
+      id.delete_prefix("./")[/\A(spec\/.+_spec\.rb)\[(?:[1-9]\d*:)*[1-9]\d*\]\z/, 1] if id.is_a?(String)
     end
 
     class Policy
@@ -133,6 +140,8 @@ module Paid
       def selective_acceptance?
         acceptance = data["selective_acceptance"]
         data["source_inspection_audit_complete"] == true && acceptance.is_a?(Hash) && acceptance["decision"] == "go" &&
+          acceptance["recovery_mode"] == "manual" && acceptance["evidence"].is_a?(String) &&
+          acceptance["evidence"].match?(%r{\Adocs/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.md\z}) &&
           %w[shadow_revision recovery_revision].all? do |key|
             acceptance[key].is_a?(String) && acceptance[key].match?(/\A[0-9a-f]{40}\z/)
           end

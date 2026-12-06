@@ -3,6 +3,15 @@
 require "rails_helper"
 
 RSpec.describe AccountActivityEvent do
+  describe "source-closure recovery request taxonomy" do
+    # @spec PARTIAL-CLOSEOUT-065
+    it "registers the accepted-request audit action as a run event" do
+      expect(described_class::ACTION_CATEGORIES).to include(
+        "agent_run.source_closure_recovery_requested" => "run"
+      )
+    end
+  end
+
   describe "posture-selection audit immutability" do
     let(:account) { create(:account) }
     let(:event) do

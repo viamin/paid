@@ -7,6 +7,7 @@ class IntegrationCredentialsController < ApplicationController
   def index
     authorize IntegrationCredential
     @integration_credentials = filtered_scope.order(created_at: :desc)
+    load_runner_oauth_connections
   end
 
   def show
@@ -44,6 +45,7 @@ class IntegrationCredentialsController < ApplicationController
     @category_filter = params[:category].presence || params.dig(:integration_credential, :category).presence
     @service_key_filter = params[:service_key].presence || params.dig(:integration_credential, :service_key).presence
     @service_definition = Integrations::CredentialCatalog.lookup(@service_key_filter)
+    @provider_credentials_view = @category_filter == "llm_provider" || @service_definition&.dig(:category) == :llm_provider
   end
 
   def set_integration_credential
@@ -55,6 +57,23 @@ class IntegrationCredentialsController < ApplicationController
     scope = scope.for_category(@category_filter) if @category_filter.present?
     scope = scope.for_service(@service_key_filter) if @service_key_filter.present?
     scope
+  end
+
+  # @spec SUBSCRIPTION-RUNNER-AUTH-017
+  def load_runner_oauth_connections
+    @runner_oauth_connections = runner_oauth_scope.order(created_at: :desc)
+    runner_keys = @runner_oauth_connections.map(&:runner_key)
+    @runners_by_key = Runner.kept_only.joins(:user)
+      .where(users: { account_id: current_account.id }, runner_key: runner_keys)
+      .order(:id)
+      .index_by(&:runner_key)
+  end
+
+  def runner_oauth_scope
+    return RunnerCredential.none unless @provider_credentials_view
+
+    scope = policy_scope(RunnerCredential).where(auth_kind: "oauth_token")
+    @service_key_filter.present? ? scope.for_runner(@service_key_filter) : scope
   end
 
   def load_form_options

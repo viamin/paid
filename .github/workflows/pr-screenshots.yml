@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
 
@@ -182,10 +182,10 @@ jobs:
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true
@@ -391,10 +391,10 @@ jobs:
           persist-credentials: false
 
       - name: Install Temporal native build tools
-        run: bin/install-temporal-build-tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           ruby-version: .tool-versions
           bundler-cache: true

@@ -27,6 +27,13 @@ RSpec.describe "Manual test profiling workflow", :no_db do
   end
 
   # @spec TEST-SUITE-043
+  it "passes the repository kill switch to the profiling process" do
+    expect(workflow.fetch("env")).to include(
+      "PAID_TIA_DISABLED" => "${{ vars.PAID_TIA_DISABLED == 'true' && 'true' || 'false' }}"
+    )
+  end
+
+  # @spec TEST-SUITE-043
   it "runs tests with the restricted database role and system-access RLS baseline" do
     expect(workflow.fetch("jobs").fetch("profile").fetch("env")).to include(
       "DB_USERNAME" => "paid_runtime",

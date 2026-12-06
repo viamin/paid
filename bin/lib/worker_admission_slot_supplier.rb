@@ -137,12 +137,14 @@ module Paid
 
         transferred = false
         begin
-          lock = File.open(@lock_path, File::RDWR | File::NOFOLLOW, 0o600)
-          unless lock.stat.dev == @gate_identity.fetch("device") && lock.stat.ino == @gate_identity.fetch("inode")
-            raise SlotPool::IdentityError, "admission gate identity changed"
+          if @gate
+            lock = File.open(@lock_path, File::RDWR | File::NOFOLLOW, 0o600)
+            unless lock.stat.dev == @gate_identity.fetch("device") && lock.stat.ino == @gate_identity.fetch("inode")
+              raise SlotPool::IdentityError, "admission gate identity changed"
+            end
+            return unless lock.flock(File::LOCK_SH | File::LOCK_NB)
+            return if draining?
           end
-          return unless lock.flock(File::LOCK_SH | File::LOCK_NB)
-          return if draining?
 
           poll_pool = @poll_pools[poll_key] unless poll_key.nil?
           poll_lease = poll_pool&.acquire
@@ -203,7 +205,7 @@ module Paid
 
       def release_permit(permit)
         permit.pool_lease&.close
-        permit.lock.close
+        permit.lock&.close
         @mutex.synchronize do
           @available_slots += 1
           return_poll_capacity(permit)

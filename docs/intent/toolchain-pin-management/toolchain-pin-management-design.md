@@ -65,7 +65,9 @@ Temporal's temporary source dependency uses Rust 1.100.1 and protoc 34.0 from
 SDK build prerequisites are deliberate migration pins, outside automatic pin
 updates. Remove their bootstrap and CI steps when a released native gem
 replaces the source dependency; the Temporal orchestration segment owns that
-release condition.
+release condition. Downloads retry bounded transient transport failures before
+their pinned checksums are verified, so a one-off release-host error does not
+prevent dependency installation.
 
 ## Consistency Groups
 

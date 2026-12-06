@@ -129,6 +129,12 @@ covered by a valid, non-partial B-tree index with the same leading columns.
 Removal and recreation run concurrently; rollback restores the original
 index definition while preserving the covering index and application rows.
 
+Project uses Logidze's `ignore_log_data` option to omit history from ordinary
+reads and locked reloads. Callers needing history opt in with `with_log_data`
+or `reload_log_data`; database audit recording remains enabled. This avoids
+transferring large historical payloads on operational reads without rewriting
+history or changing tenant policies (POSTGRESQL-PERSISTENCE-045).
+
 Quality metrics retain unique run/type and full prompt-history compound
 indexes, including unscored metrics excluded from the partial recent-score
 index. A concurrent migration removes only the redundant run and prompt-version
@@ -158,3 +164,9 @@ schema-creation tests replay through Rails inside rollback-only fixture DDL
 transactions. Target tests restore their initial catalog state even on failure.
 Source finding issues remain open until the operating dev database verifies
 adoption. Consolidation does not constitute live catalog acceptance.
+
+The review-dependency build identity index is a valid unique btree on
+`project_id, dependency_key`, so it supplies the project-id prefix lookup after
+the redundant nonunique project-id index is removed. The migration refuses to
+remove a changed or invalid index definition and uses concurrent operations in
+both directions.
