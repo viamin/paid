@@ -8,7 +8,63 @@ module ReviewDependencyImages
       raise Pundit::NotAuthorizedError unless ProjectPolicy.new(user, build.project).update?
       raise ArgumentError, "Build backend changed" unless backend.is_a?(Containers::Backends::LocalDocker) && backend.identifier == build.container_host
 
+      reconcile_reservation(build: build, user: user, backend: backend, local_image_id: local_image_id)
+    end
+
+    # Internal cleanup can outlive the request actor; it cannot recover an image or execute work.
+    def self.reconcile_execution(build:, backend:)
+      raise ArgumentError, "Build backend changed" unless backend.is_a?(Containers::Backends::LocalDocker) && backend.identifier == build.container_host
+
+      reservation = build.current_execution_reservation
+      raise ArgumentError, "Scheduler-owned cleanup required" unless reservation
+
+      reservation.with_lock do
+        unless execution_cleanup_ready?(reservation: reservation, build: build)
+          raise ArgumentError, "Image execution is not ready for cleanup"
+        end
+        reconcile_reservation(build: build, user: nil, backend: backend, local_image_id: nil)
+      end
+    end
+
+    def self.execution_cleanup_ready?(reservation:, build:, now: Time.current)
+      return false unless %w[running cleanup_pending].include?(reservation.state)
+      return true if reservation.execution_deadline_at && reservation.execution_deadline_at <= now
+      return false unless reservation.state == "cleanup_pending"
+
+      known_creation = build.container_id.present? || build.receipt["container_name"].blank?
+      finished = build.status == "failed" && build.completed_at.present?
+      known_creation && (finished || reservation.defer_reason == "operator_cancelled")
+    end
+
+    def self.reconcile_reservation(build:, user:, backend:, local_image_id:)
+      reservation = build.current_execution_reservation
+      return reconcile_owned(build: build, user: user, backend: backend, local_image_id: local_image_id) unless reservation
+
+      reservation.with_lock do
+        result = reconcile_owned(build: build, user: user, backend: backend,
+          local_image_id: local_image_id, reservation: reservation)
+        if result.receipt["cleanup_verified"] == true && !reservation.terminal?
+          now = Time.current
+          state = if reservation.defer_reason == "operator_cancelled"
+            "cancelled"
+          else
+            reservation.started_at.present? || reservation.state == "cleanup_pending" ? "released" : "cancelled"
+          end
+          reservation.update!(state: state, completed_at: now, cleanup_verified_at: now)
+        end
+        result
+      end
+    end
+
+    private_class_method :reconcile_reservation
+
+    def self.reconcile_owned(build:, user:, backend:, local_image_id:, reservation: nil)
       build.with_lock do
+        if reservation && build.current_execution_reservation&.id != reservation.id
+          raise ArgumentError, "Image cleanup ownership changed"
+        end
+        raise ArgumentError, "Pending dependency requests are managed by the scheduler" if build.status == "pending_admission"
+
         return recover_artifact!(build, user, backend, local_image_id) if local_image_id
 
         deferred = build.status == "deferred"
@@ -18,7 +74,10 @@ module ReviewDependencyImages
         timeout = Integer(build.receipt.dig("limits", "timeout_seconds"), exception: false)
         timeout = ReviewDependencyBuild::TIMEOUT_SECONDS unless timeout&.positive?
         cutoff = timeout.seconds.ago
-        raise ArgumentError, "Preparation is still within its deadline" if (build.status == "queued" && queued_at > cutoff) || (build.status == "running" && build.started_at && build.started_at > cutoff)
+        cancelled = reservation&.state == "cleanup_pending" && reservation.defer_reason == "operator_cancelled"
+        known_creation = build.container_id.present? || build.receipt["container_name"].blank?
+        within_deadline = (build.status == "queued" && queued_at > cutoff) || (build.status == "running" && build.started_at && build.started_at > cutoff)
+        raise ArgumentError, "Preparation is still within its deadline" if within_deadline && !(cancelled && known_creation)
         return build if build.status == "succeeded" || (build.status == "failed" && build.receipt["cleanup_verified"] == true)
 
         identifier = build.container_id.presence || build.receipt["container_name"].presence
@@ -35,11 +94,12 @@ module ReviewDependencyImages
           end
         end
         receipt = build.receipt.merge("cleanup_verified" => true, "reconciled_at" => Time.current.utc.iso8601)
-        receipt["failure"] = "exhausted_attempt_reconciled" unless deferred
+        receipt["failure"] = cancelled ? "operator_cancelled" : "exhausted_attempt_reconciled" unless deferred
         build.update!(status: deferred ? "deferred" : "failed", completed_at: build.completed_at || Time.current, receipt: receipt)
         build
       end
     end
+    private_class_method :reconcile_owned
 
     def self.recover_artifact!(build, user, backend, image_id)
       raise ArgumentError, "Prepared dependency pilot is development-only" if Rails.env.production?

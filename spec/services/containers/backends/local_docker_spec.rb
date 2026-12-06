@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe Containers::Backends::LocalDocker, :no_db do
   subject(:backend) { described_class.new }
 
-  let(:container) { instance_double(Docker::Container) }
+  let(:container) { instance_double(Docker::Container, info: {}) }
   let(:network) { instance_double(Docker::Network) }
   let(:volume) { instance_double(Docker::Volume) }
 
