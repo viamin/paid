@@ -6,6 +6,10 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
   let(:workflow) { described_class.new }
   let(:thread_version) { "sha256:#{"a" * 64}" }
 
+  before do
+    allow(Temporalio::Workflow).to receive(:deprecate_patch)
+  end
+
   describe "class" do
     it "inherits from BaseWorkflow" do
       expect(described_class.superclass).to eq(Workflows::BaseWorkflow)
