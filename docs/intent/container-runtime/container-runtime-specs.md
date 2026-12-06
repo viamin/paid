@@ -1198,8 +1198,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   project in the same bounded scheduler pass, while preserving fairness,
   scope-wide policy exclusions, and atomic host reservations. Settings and
   queue explanations SHALL identify the scope of the binding limit.
-  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
-  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/requests/user_settings_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`, `UserSettingsController`.
 
 - [x] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
   image digest after a commit-response timeout, reconciliation MAY recognize the

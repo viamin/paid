@@ -58,8 +58,8 @@ saturated host. Other hosts remain eligible in the same bounded scheduler pass.
 Global policy denials may still exclude their full owner, account, or deployment
 scope. Preserve atomic admission/reservation under the existing scheduler lock.
 Settings and queue explanations identify per-host hardware limits separately
-from policy quotas. CONTAINER-RUNTIME-059 through CONTAINER-RUNTIME-061 own
-these claims; they remain implementation gaps until regression verification.
+from policy quotas. CONTAINER-RUNTIME-073 through CONTAINER-RUNTIME-075 own
+these claims; broader scheduler and operating verification remains required.
 
 ### Isolation and workspace provisioning
 
