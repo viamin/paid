@@ -343,7 +343,7 @@
   *Test:* `spec/jobs/auto_release_evaluation_job_spec.rb`,
   `spec/services/automation/signals/pull_request_collector_spec.rb`.
 
-- [ ] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
+- [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
   artifact-only scope reassessment per failed automatic conflict-repair producer,
   or timed-out producer satisfying AUTO-MERGE-011, when the current exact range
   has unavailable evidence. Admission SHALL reserve
