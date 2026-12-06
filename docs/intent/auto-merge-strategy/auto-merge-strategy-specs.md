@@ -343,7 +343,7 @@
   *Test:* `spec/jobs/auto_release_evaluation_job_spec.rb`,
   `spec/services/automation/signals/pull_request_collector_spec.rb`.
 
-- [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
+- [ ] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
   artifact-only scope reassessment per failed automatic conflict-repair producer,
   or timed-out producer satisfying AUTO-MERGE-011, when the current exact range
   has unavailable evidence. Admission SHALL reserve
@@ -358,7 +358,10 @@
   attempt from a finite default budget of three attempts within fifteen minutes
   of admission; timeout and classified transient provider or transport failures
   consume an attempt and actual cost, then use bounded backoff with jitter for a
-  successor delivery.
+  successor delivery. Provider retry classification SHALL use error type, HTTP
+  status or a typed transport cause; missing resources, other non-transient API
+  failures and unclassified errors SHALL be terminal. Generic explanation text
+  SHALL NOT grant retry authority.
   Before persisting or enqueueing any successor, recovery SHALL recheck fresh
   compatible protocol-2 consumer evidence. Lost compatibility SHALL refuse
   further automatic delivery with an actionable restoration reason, preserving

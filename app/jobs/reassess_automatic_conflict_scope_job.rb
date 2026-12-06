@@ -123,12 +123,12 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
 
   def failure_category(result)
     return unless result.evidence&.status == "unavailable"
+    return result.reason if result.reason.present?
 
     explanation = result.evidence.explanation.to_s
     return "deterministic_incomplete" if explanation.match?(/truncated|incomplete/i)
     return "authentication_failure" if explanation.match?(/AuthenticationError/)
     return "transient_harness_timeout" if explanation.match?(/TimeoutError/)
-    return "transient_provider" if explanation.match?(/Provider comparison evidence was unavailable/)
 
     "deterministic_unavailable"
   end

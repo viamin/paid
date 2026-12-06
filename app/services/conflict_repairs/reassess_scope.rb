@@ -107,9 +107,32 @@ module ConflictRepairs
     def unavailable_after_provider_failure(error)
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
-      Result.new(:accepted, record("unavailable", "Provider comparison evidence was unavailable (#{error.class.name})", nil, nil, agent_run.result_commit_sha), nil)
+      evidence = record("unavailable", "Provider comparison evidence was unavailable (#{error.class.name})", nil, nil, agent_run.result_commit_sha)
+      Result.new(:accepted, evidence, provider_failure_category(error))
     rescue RequestingActorUnauthorized
       refused("requesting_actor_not_authorized")
+    end
+
+    def provider_failure_category(error)
+      case error
+      when GithubClient::AuthenticationError then "authentication_failure"
+      when GithubClient::NotFoundError then "provider_not_found"
+      when GithubClient::IncompleteTreeError then "deterministic_incomplete"
+      when GithubClient::RateLimitError then "transient_provider"
+      when GithubClient::ApiError then api_failure_category(error)
+      else "deterministic_provider"
+      end
+    end
+
+    def api_failure_category(error)
+      if error.status.nil? && (error.cause.is_a?(Faraday::TimeoutError) || error.cause.is_a?(Faraday::ConnectionFailed))
+        return "transient_transport"
+      end
+
+      status = error.status.to_i
+      return "transient_provider" if [ 408, 429 ].include?(status) || (500..599).cover?(status)
+
+      "provider_request_rejected"
     end
 
     def record(status, explanation, base_paths, repair_paths, provider_head, base_sha = nil)

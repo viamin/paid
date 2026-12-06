@@ -171,8 +171,13 @@ spend that decision allowance. Recovery instead reserves each external execution
 attempt before work begins and may use at most three attempts within fifteen
 minutes of admission. Transient harness, timeout, and transport failures consume
 that finite attempt and cost budget, then schedule the next attempt with bounded
-backoff and jitter. Incomplete comparison evidence, authentication or configuration
-failures, and valid decisions are terminal and actionable rather than retryable.
+backoff and jitter. Provider failures carry a machine-readable category derived
+from the error type, HTTP status or typed transport cause. Rate limits, HTTP
+408/429 and 5xx failures are transient; missing resources, other rejected API
+requests and unclassified provider failures are terminal. Generic explanation
+text never establishes retry authority. Incomplete comparison evidence,
+authentication or configuration failures, and valid decisions are terminal and
+actionable rather than retryable.
 Queued deliveries admitted before the retry-budget upgrade retain their original
 single execution allowance. Derive any missing deadline from the original
 admission time; never restart the window or discard consumed attempt history.
