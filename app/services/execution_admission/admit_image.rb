@@ -1,0 +1,103 @@
+# frozen_string_literal: true
+
+module ExecutionAdmission
+  # Admission runs inside the ordinary dispatcher's capacity lock.
+  # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+  class AdmitImage
+    PROFILE = {
+      profile_name: "review_dependency_image", profile_version: 1,
+      cpu_quota: 100_000, memory_bytes: ReviewDependencyBuild::MEMORY_BYTES,
+      disk_bytes: 3.gigabytes, concurrency_units: 1, pids_limit: 128,
+      execution_timeout_seconds: ReviewDependencyBuild::TIMEOUT_SECONDS
+    }.freeze
+
+    def self.call
+      new.call
+    end
+
+    def call
+      require_dispatch_lock!
+      return unless ReviewDependencyBuild.active_count.zero?
+
+      reservation = next_request
+      return unless reservation
+
+      TenantContext.with(reservation.account) { admit(reservation) }
+    end
+
+    private
+
+    def require_dispatch_lock!
+      key = ProcessRunQueueJob::ADVISORY_LOCK_KEY
+      held = ApplicationRecord.connection.select_value(<<~SQL)
+        SELECT EXISTS (
+          SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory'
+          AND classid = 0 AND objid = #{key} AND objsubid = 1 AND granted
+        )
+      SQL
+      raise ArgumentError, "Shared queue admission lock is required" unless held
+    end
+
+    def next_request
+      candidates = TenantContext.with_system_access do
+        ExecutionReservation.where(kind: "review_dependency_image", state: %w[requested waiting], started_at: nil)
+          .where("request_expires_at > ?", Time.current)
+          .includes(:account, :project, :user, :review_dependency_build)
+          .order(:priority, :requested_at, :id).limit(100).to_a
+      end
+      candidates.find do |entry|
+        FeatureFlags.enabled?(:central_execution_admission, project: entry.project) &&
+          FeatureFlags.enabled?(:prepared_review_dependency_builds, project: entry.project)
+      end
+    end
+
+    def admit(reservation)
+      delivery = nil
+      result = reservation.with_lock do
+        next unless %w[requested waiting].include?(reservation.state) && !reservation.request_expired?
+
+        build = reservation.review_dependency_build
+        build.with_lock do
+          backend = Containers.backend_for(reservation.container_host)
+          validate_request!(reservation, build, backend)
+          reservation.update!(state: "waiting") if reservation.state == "requested"
+          begin
+            decision = ReviewDependencyImages::Prepare.ensure_capacity!(project: reservation.project,
+              user: reservation.user, backend: backend, execution_reservation: reservation)
+          rescue ReviewDependencyImages::Prepare::DeferredError => error
+            reservation.update!(defer_reason: AgentRun::ErrorMessageSanitizer.call(text: error.message).truncate(255))
+            next :waiting
+          end
+          delivery = BuildReviewDependencyImageJob.new(build.id, reservation.id, reservation.generation)
+          now = Time.current
+          reservation.update!(state: "admitted", admitted_at: now, dispatch_job_id: delivery.job_id,
+            last_dispatched_at: now, defer_reason: nil)
+          build.update!(status: "queued", receipt: build.receipt.merge("queued_at" => now.utc.iso8601(6),
+            "attempt_consumed" => false, "execution_reservation_id" => reservation.public_id,
+            "admission" => decision.slice(:allowed, :reason, :mode, :selected_host).stringify_keys))
+          Accounts::RecordActivity.call(account: reservation.account, actor: reservation.user, subject: build,
+            action: "review_dependencies.prepared", metadata: { dependency_key: build.dependency_key })
+          :admitted
+        end
+      end
+      ActiveRecord.after_all_transactions_commit { delivery.enqueue } if delivery
+      result
+    end
+
+    def validate_request!(reservation, build, backend)
+      raise Pundit::NotAuthorizedError unless reservation.user && ProjectPolicy.new(reservation.user, reservation.project).update?
+      raise ArgumentError, "Image owner is not an unspent pending request" unless build.status == "pending_admission" && build.receipt["attempt_consumed"] == false
+      raise ArgumentError, "Image request profile is unsupported" unless PROFILE.all? { |key, value| reservation.public_send(key) == value }
+      manifest = ReviewDependencyImages::Manifest.new(build.manifest)
+      unless manifest.key == build.dependency_key && reservation.source_identity == build.dependency_key &&
+          build.user_id == reservation.user_id && build.container_host == reservation.container_host &&
+          manifest.data.fetch("recipe") == ReviewDependencyImages::Build.recipe_digest
+        raise ArgumentError, "Image source identity changed"
+      end
+      raise ArgumentError, "Image backend is unsupported" unless backend.is_a?(Containers::Backends::LocalDocker)
+
+      ReviewDependencyImages::Prepare.ensure_controls!(project: reservation.project, backend: backend)
+      ReviewDependencyImages::Prepare.validate_execution_limits!(backend: backend)
+    end
+  end
+end

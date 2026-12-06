@@ -65,7 +65,7 @@ module ReviewDependencyImages
       result.reload
     end
 
-    def self.ensure_capacity!(project:, user:, backend:, already_admitted: false)
+    def self.ensure_capacity!(project:, user:, backend:, already_admitted: false, execution_reservation: nil)
       ensure_controls!(project: project, backend: backend)
       validate_execution_limits!(backend: backend)
       return ensure_reserved_headroom!(backend: backend) if already_admitted
@@ -73,13 +73,16 @@ module ReviewDependencyImages
       snapshot = Capacity::DockerSnapshot.call(backend: backend, force_refresh: true)
       raise ArgumentError, "Billed backends are outside this pilot" if Capacity::InfrastructureLimits.rate_cents_per_hour(host: backend.identifier).positive?
       decision = Capacity::RunAdmission.call(user: user, project: project, docker_snapshot: snapshot.to_run_admission_h, selected_host: backend.identifier,
-        requested_resources: { cpu_quota: 100_000, memory_bytes: ReviewDependencyBuild::MEMORY_BYTES, disk_bytes: 3.gigabytes })
+        requested_resources: { cpu_quota: 100_000, memory_bytes: ReviewDependencyBuild::MEMORY_BYTES, disk_bytes: 3.gigabytes },
+        execution_reservation: execution_reservation)
       raise DeferredError, "Build deferred: #{decision[:reason]}" unless decision[:allowed]
       raise DeferredError, "Build deferred: physical backing storage is unavailable" unless snapshot.backing_storage_available?
       raise DeferredError, "Build deferred: backing storage reserve" unless snapshot.backing_storage_available_bytes >= 8.gigabytes
       raise DeferredError, "Build deferred: stale or degraded capacity sample" unless snapshot.fresh? && !snapshot.degraded?
       required = ReviewDependencyBuild::MEMORY_BYTES + 256.megabytes
       raise DeferredError, "Build deferred: memory headroom (#{snapshot.available_memory_bytes} available, #{required} required after reservations)" unless snapshot.available_memory_bytes >= required
+
+      decision
     end
     # The queued build already owns capacity. Recheck authoritative physical
     # headroom without treating it as a second candidate allocation.

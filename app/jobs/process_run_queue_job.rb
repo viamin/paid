@@ -125,7 +125,17 @@ class ProcessRunQueueJob < ApplicationJob
           blocked_account_dispatch_ids:
         )
 
-        break unless next_run
+        unless next_run
+          image_result = ExecutionAdmission::AdmitImage.call
+          if image_result == :admitted
+            starts_count += 1
+            admission_snapshot.refresh_execution_promises!
+            break if starts_count >= MAX_STARTS_PER_PERFORM
+
+            next
+          end
+          break
+        end
 
         if next_run.selected_runner_only? && next_run.runner.nil?
           force_fail_run(next_run, error: "The selected runner no longer exists. Choose a runner and retry.")

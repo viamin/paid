@@ -87,7 +87,7 @@ module Capacity
       return decision unless decision[:allowed]
 
       promised = execution_promises.requested_resources(container_host: selected_host_scope)[:memory_bytes]
-      return decision if promised.zero?
+      return decision if promised.zero? && @execution_reservation.nil?
 
       snapshot = docker_snapshot || DockerSnapshot.fetch(backend: selected_backend)
       reserved = snapshot[:available] ? active_selected_host_agent_reserved_bytes : 0
@@ -754,8 +754,15 @@ module Capacity
     end
 
     def reserved_memory_bytes_for(run, latest_limit)
-      configured_limit = run.project&.effective_owner&.settings&.container_memory_bytes.to_i
-      [ latest_limit.to_i, configured_limit, run.peak_memory_bytes.to_i, DEFAULT_ESTIMATED_MEMORY_BYTES ].max
+      resources = Capacity::RequestedResources.for_agent_run(run)
+      reviewed = run.external_metadata.to_h["requested_resources"].is_a?(Hash) &&
+        resources.values_at(:cpu_quota, :memory_bytes, :disk_bytes).all? { |amount| amount.is_a?(Integer) && amount.positive? }
+      reserved = if reviewed
+        resources.fetch(:memory_bytes)
+      else
+        [ run.project&.effective_owner&.settings&.container_memory_bytes.to_i, DEFAULT_ESTIMATED_MEMORY_BYTES ].max
+      end
+      [ latest_limit.to_i, reserved, run.peak_memory_bytes.to_i ].max
     end
   end
 end
