@@ -201,12 +201,13 @@ presentation selection never infers a workflow from free-form notification
 text.
 
 When that typed evaluation freezes its complete report, the system records the
-report digest, sole judge, and pinned source revision against only matching
-prerequisite occurrences. An occurrence is located on whichever active
+report digest, sole judge, and pinned source revision against only its bound
+typed prerequisite occurrence. The binding retains that occurrence's identity
+as well as the collection owner. An occurrence is located on whichever active
 prerequisite notification carries it — reassessment can move an occurrence onto
-another owner's notification while its source issue stays recorded on the
-occurrence — and typing is decided per occurrence, so a merged notification
-that also carries generic occurrences still reconciles its typed occurrence
+another owner's notification while its identity and source issue stay recorded
+on the occurrence — and typing is decided per occurrence, so a merged
+notification that also carries generic occurrences still reconciles its typed occurrence
 while its release waits for every occurrence. It releases the notification only
 if every current occurrence is sufficient at that revision; a changed revision
 records stale evidence and retains the scheduling guard. A stale disposition is
@@ -214,7 +215,8 @@ recoverable rather than terminal: because the evidence generation is keyed by th
 source revision, a closeout whose evidence changed gets a fresh Start for the
 new generation once its reassessment records the moved revision, and the typed
 Inbox entry offers that Start instead of linking only the stale frozen report.
-This uses the established
+This prevents one collection child from releasing another child's prerequisite
+for the same parent and revision. It uses the established
 occurrence-level reconciliation path, refreshes its normal Inbox and
 eligibility readers, and neither attests whole-issue acceptance nor enables
 delivery.

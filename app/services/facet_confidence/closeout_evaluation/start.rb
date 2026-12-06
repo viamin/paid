@@ -21,12 +21,13 @@ module FacetConfidence
 
       def self.call(...) = new(...).call
 
-      def initialize(project:, issue:, actor:, status: nil, collection_issue: nil)
+      def initialize(project:, issue:, actor:, status: nil, collection_issue: nil, collection_prerequisite_identity: nil)
         @project = project
         @issue = issue
         @actor = actor
         @status = status
         @collection_issue = collection_issue
+        @collection_prerequisite_identity = collection_prerequisite_identity
       end
 
       def call
@@ -48,6 +49,7 @@ module FacetConfidence
           project: @project,
           issue: @issue,
           collection_issue: @collection_issue,
+          collection_prerequisite_identity: @collection_prerequisite_identity,
           status: "labeling",
           corpus_path: CloseoutEvaluationPacket::MANIFEST_PATH,
           corpus_digest: digest,
@@ -78,7 +80,7 @@ module FacetConfidence
 
       private
 
-      attr_reader :project, :issue, :actor, :status, :collection_issue
+      attr_reader :project, :issue, :actor, :status, :collection_issue, :collection_prerequisite_identity
 
       # The generation key pins the revision the closeout's recorded
       # assessment covers — the same revision the packet displays and the
@@ -131,22 +133,25 @@ module FacetConfidence
       end
 
       def valid_collection_issue?
-        collection_issue.nil? || (collection_issue.project_id == project.id && !collection_issue.is_pull_request? &&
+        collection_issue.nil? || (collection_prerequisite_identity.present? && collection_issue.project_id == project.id && !collection_issue.is_pull_request? &&
           collection_issue.parent_issue_id == issue.id && collection_issue.github_state == "open")
       end
 
       def resume(evaluation)
         evaluation.with_lock do
-          return failure("this evaluation generation belongs to a different reference collection work item") if different_collection_owner?(evaluation)
+          return failure("this evaluation generation belongs to a different reference collection prerequisite") if different_collection_owner?(evaluation)
           return failure("this evaluation generation already has collection activity and cannot be assigned to a collection work item") if unsafe_to_bind?(evaluation)
 
-          evaluation.update!(collection_issue:) if collection_issue && evaluation.collection_issue_id.nil?
+          evaluation.update!(collection_issue:, collection_prerequisite_identity:) if collection_issue && evaluation.collection_issue_id.nil?
+          evaluation.update!(collection_prerequisite_identity:) if collection_issue && evaluation.collection_issue_id == collection_issue.id &&
+            evaluation.collection_prerequisite_identity.nil?
         end
         Result.new(success: true, error: nil, evaluation:, resumed: true)
       end
 
       def different_collection_owner?(evaluation)
-        collection_issue && evaluation.collection_issue_id && evaluation.collection_issue_id != collection_issue.id
+        collection_issue && evaluation.collection_issue_id && (evaluation.collection_issue_id != collection_issue.id ||
+          evaluation.collection_prerequisite_identity.present? && evaluation.collection_prerequisite_identity != collection_prerequisite_identity)
       end
 
       def unsafe_to_bind?(evaluation)

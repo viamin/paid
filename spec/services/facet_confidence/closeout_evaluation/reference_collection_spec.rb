@@ -41,7 +41,8 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
 
     expect(result).to be_success
     expect(result.collection_issue).to eq(collection)
-    expect(result.evaluation).to have_attributes(issue: parent, collection_issue: collection, created_by: owner)
+    expect(result.evaluation).to have_attributes(issue: parent, collection_issue: collection,
+      collection_prerequisite_identity: "reference", created_by: owner)
     expect(measurement.reload.github_state).to eq("open")
   end
 
@@ -59,13 +60,15 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
     expect(result.resumed).to be(true)
     expect(result.evaluation).to eq(existing)
     expect(existing.reload.collection_issue).to eq(collection)
+    expect(existing.collection_prerequisite_identity).to eq("reference")
   end
 
   it "refuses to resume a generation bound to a different collection owner" do
     old_collection = create(:issue, project:, parent_issue: parent, github_number: 4660)
     old_notification = create(:notification, :error, account:, subject: old_collection,
       source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, blocking: true,
-      metadata: { "prerequisites" => [ { "workflow" => FacetConfidence::CloseoutEvaluation::InboxEscalation::WORKFLOW,
+      metadata: { "prerequisites" => [ { "identity" => "old-reference",
+        "workflow" => FacetConfidence::CloseoutEvaluation::InboxEscalation::WORKFLOW,
         "source_issue_number" => parent.github_number } ] })
     allow(Issues::CloseoutStatus).to receive(:call).with(parent).and_return(ready_status)
     allow(Issues::CloseoutStatus).to receive(:call).with(old_collection).and_return(ready_status)
@@ -78,7 +81,7 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
     result = described_class.call(project:, issue: parent, actor: owner)
 
     expect(result).not_to be_success
-    expect(result.error).to include("different reference collection work item")
+    expect(result.error).to include("different reference collection prerequisite")
     expect(existing.reload.collection_issue).to eq(old_collection)
   end
 
@@ -86,6 +89,14 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
     result = described_class.call(project:, issue: parent, actor: owner)
 
     expect(result).to be_no_target
+  end
+
+  it "does not choose arbitrarily between typed collection occurrences" do
+    notification = typed_notification
+    duplicate = notification.metadata.fetch("prerequisites").sole.merge("identity" => "another-reference")
+    notification.update!(metadata: notification.metadata.merge("prerequisites" => [ notification.metadata.fetch("prerequisites").sole, duplicate ]))
+
+    expect(described_class.call(project:, issue: parent, actor: owner)).to be_no_target
   end
 
   it "keeps an unrelated blocker on the parent closeout" do

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_032100) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_204832) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -1914,6 +1914,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_032100) do
 
   create_table "facet_confidence_evaluations", comment: "Facet-confidence closeout evaluation (#4596): one blinded reference-judgment session per originating closeout (issue, frozen corpus digest, source revision) over the shipped RDR-070 corpus.", force: :cascade do |t|
     t.bigint "collection_issue_id", comment: "Open native child that currently owns the typed reference-collection prerequisite."
+    t.string "collection_prerequisite_identity", comment: "Typed prerequisite occurrence reconciled by this reference collection."
     t.string "corpus_digest", null: false, comment: "SHA-256 of the frozen corpus manifest content; changing the corpus starts a new evidence generation."
     t.string "corpus_path", null: false, comment: "Repository-relative path of the frozen corpus manifest."
     t.string "corpus_version", null: false, comment: "Frozen corpus version pinned at start."
