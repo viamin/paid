@@ -6,7 +6,7 @@ require "temporalio/client"
 RSpec.describe StaleRunDetectorJob do # @spec TEMPORAL-ORCHESTRATION-032
   let(:project) { create(:project) }
   let(:workflow_status) { Temporalio::Client::WorkflowExecutionStatus::FAILED }
-  let(:description) { instance_double(Temporalio::Client::WorkflowExecutionDescription, status: workflow_status) }
+  let(:description) { instance_double(Temporalio::Client::WorkflowExecution::Description, status: workflow_status) }
   let(:handle) { instance_double(Temporalio::Client::WorkflowHandle, describe: description) }
   let(:client) { instance_double(Temporalio::Client, workflow_handle: handle) }
   let!(:run) { cleaned_run("terminal-workflow") }
