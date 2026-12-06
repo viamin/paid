@@ -168,4 +168,52 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-064
     connection&.exec("SELECT pg_advisory_unlock(#{key})")
     connection&.close
   end
+  context "with central execution admission enabled" do
+    let!(:running_agent) { create(:agent_run, :running, project: project, container_host: backend.identifier) }
+
+    before do
+      FeatureFlags.enable!(:central_execution_admission, project: project)
+      owner.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 10, max_parallel_agents_per_project: 1)
+    end
+
+    # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-009
+    it "persists an approved request while the project's execution slot is occupied" do
+      record = nil
+      expect {
+        record = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+      }.not_to raise_error
+
+      expect(ReviewDependencyBuild.count).to eq(1)
+      expect(record&.status).to eq("pending_admission")
+      expect(record&.receipt).to include("attempt_consumed" => false, "limits" => ReviewDependencyBuild::LIMITS)
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+      expect(owner.settings.reload.max_parallel_agents_per_project).to eq(1)
+    end
+
+    # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-009
+    it "keeps repeated pending requests on one unspent source attempt" do
+      first = second = nil
+      expect {
+        first = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+        second = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+      }.not_to raise_error
+
+      expect(ReviewDependencyBuild.count).to eq(1)
+      expect(first&.id).to eq(second&.id)
+      expect(first&.status).to eq("pending_admission")
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    end
+
+    # @spec EXECUTION-ADMISSION-009
+    it "leaves admission and delivery to the scheduler even when capacity is immediately available" do
+      running_agent.update!(status: "completed", completed_at: Time.current)
+
+      record = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+
+      expect(record.status).to eq("pending_admission")
+      expect(ReviewDependencyBuild.active_count).to eq(0)
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    end
+  end
+
 end
