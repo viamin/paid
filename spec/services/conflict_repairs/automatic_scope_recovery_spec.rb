@@ -548,6 +548,47 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
         "status" => "unavailable", "failure_category" => "deterministic_incomplete")
     end
 
+    [ ApplicationJob::PerformTimeoutError, AgentHarness::TimeoutError, Faraday::ConnectionFailed ].each do |error_class|
+      it "refuses a successor after #{error_class} when a legacy consumer joins during assessment" do
+        original = run.reload.external_metadata.fetch("automatic_scope_recovery").deep_dup
+        allow(ConflictRepairs::AssessScope).to receive(:call) do
+          GoodJob::Process.create!(state: consumer.state.merge("paid_scope_recovery_consumer" => {
+            "protocol" => 1, "timeout_artifacts" => true, "replacement_ranges" => true
+          }))
+          raise error_class
+        end
+
+        expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+        request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+        expect(request).to include("status" => "refused", "attempts_consumed" => 1,
+          "job_id" => original.fetch("job_id"), "deadline_at" => original.fetch("deadline_at"),
+          "failure_category" => "consumer_capability_unavailable",
+          "next_action" => "restore_compatible_scope_recovery_consumers")
+        expect(request.fetch("attempts").size).to eq(1)
+        expect(issue.reload.pr_followup_count).to eq(1)
+        expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
+      end
+    end
+
+    it "refuses a successor for transient unavailable evidence after bounded-attempt support is revoked" do
+      original = run.reload.external_metadata.fetch("automatic_scope_recovery").deep_dup
+      allow(ConflictRepairs::AssessScope).to receive(:call) do
+        consumer.update!(state: consumer.state.merge("paid_scope_recovery_consumer" =>
+          ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.merge("bounded_attempts" => false)))
+        ConflictRepairs::AssessScope::Result.new(status: "unavailable",
+          explanation: "Provider comparison evidence was unavailable", base_imported_paths: [], repair_authored_paths: [])
+      end
+
+      expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "refused", "attempts_consumed" => 1, "job_id" => original.fetch("job_id"),
+        "deadline_at" => original.fetch("deadline_at"), "failure_category" => "consumer_capability_unavailable",
+        "next_action" => "restore_compatible_scope_recovery_consumers")
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
+
     def legacy_request
       request = run.reload.external_metadata.fetch("automatic_scope_recovery")
         .except("deadline_at", "attempts_consumed", "max_execution_attempts", "attempts")
