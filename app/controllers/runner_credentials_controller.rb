@@ -10,7 +10,7 @@ class RunnerCredentialsController < ApplicationController
 
   def index
     authorize RunnerCredential
-    @runner_credentials = filtered_scope.order(created_at: :desc)
+    @runner_credentials = setup_token_scope.order(created_at: :desc)
   end
 
   def show
@@ -66,6 +66,11 @@ class RunnerCredentialsController < ApplicationController
     @filtered_scope ||= policy_scope(RunnerCredential).where(runner_key: @runner.runner_key)
   end
 
+  # @spec SUBSCRIPTION-RUNNER-AUTH-017
+  def setup_token_scope
+    @setup_token_scope ||= filtered_scope.where.not(id: filtered_scope.from_runner_login)
+  end
+
   def default_credential_attributes
     {
       runner_key: @runner.runner_key,
@@ -79,7 +84,7 @@ class RunnerCredentialsController < ApplicationController
   end
 
   def active_runner_credential
-    @active_runner_credential ||= filtered_scope.active.order(created_at: :desc).first
+    @active_runner_credential ||= setup_token_scope.active.order(created_at: :desc).first
   end
 
   def redirect_to_existing_credential(credential)
