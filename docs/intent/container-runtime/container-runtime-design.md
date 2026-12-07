@@ -1019,6 +1019,13 @@ One authorized current-head pilot review completes the rollout evidence before
 broader use. The operating project owns its real build record; private diagnostic
 records from another project/database are not imported as operating successes.
 
+Run the native bridge and worker lifecycle/boot checks from a fresh nonroot
+checkout inside the admitted build container before committing its image. Keep
+these commands in the dependency phase under its original execution permit,
+deadline, output bounds and cleanup. A failed check prevents commit. This
+supplies the native build evidence without an off-cycle acceptance container;
+the selected review still verifies its actual checkout, image and dependencies.
+
 ### Identity and lifecycle
 
 Reuse the tenant-scoped `AgentImage` registry and its active/deprecated/blocked
