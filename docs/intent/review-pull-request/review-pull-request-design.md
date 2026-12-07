@@ -122,7 +122,7 @@ agent's output to the rest of the review loop:
   audit signal `ScanPaidPrsActivity::PAID_REVIEW_CLEAN_MARKER`. If
   either matcher changes, update the shared source together or the
   clean-review loop will silently fail to terminate.
-- **Limited-environment signal.** A Case C review must include the exact
+- **Limited-environment signal.** Every limited review, including one with inline findings, must include the exact
   HTML marker `<!-- paid-review-environment-unavailable -->`. It is distinct
   from the clean-review marker and tells `ScanPaidPrsActivity` that the review
   is a terminal `review_environment_unavailable` stop, not body-only feedback
@@ -133,9 +133,9 @@ agent's output to the rest of the review loop:
   only blocking review signal is an environment limitation.
   An active review still excludes overlapping repair work. A ready signal or
   retry request alone cannot override the unavailable environment.
-  Under CONTAINER-RUNTIME-081, a verified compatible prepared image that this
-  PR/head has not attempted can request a fresh review within existing budgets.
-  Failed probes and unchanged capability retain the environment stop.
+  CONTAINER-RUNTIME-081 permits one ordinary fallback attempt for historical
+  stops at the current head. A limited fallback at an unchanged head remains
+  stopped unless a new compatible image permits bounded recovery.
 - **`event: COMMENT` only.** The reviewer must use `"event": "COMMENT"`
   and never `"event": "REQUEST_CHANGES"` or `"event": "APPROVE"`.
   Change requests are expressed through inline comments in the
@@ -226,12 +226,20 @@ category and terminal outcome, never raw dependency output or credentials.
 
 ## Recorded review environment failures
 
-Automatic prepared-review admission records environment availability independently
-of GitHub review text. A current-head unavailable outcome from the latest review
-run supplies the existing terminal environment stop before ordinary body-only
-feedback can schedule coding. Newer review evidence supersedes the stop; changed
-known heads follow normal admission. No clean review or executed test is inferred
-from image selection or an available bundle.
+Prepared images are an optional fast path. Missing images and failed bounded
+lookups select the ordinary isolated review container; they do not prevent a
+reviewer from examining the diff. The existing `bundle check`, one bounded setup
+attempt and truthful static-review reporting apply to that container. Building
+and registration remain independent work. Disabling the fast path does not
+suppress reviews and recovery never re-enables it.
+
+Historical pre-execution failures can recover through ordinary review admission.
+Historical limited reviews can receive one fallback attempt per current head;
+run receipts, active-run exclusion and review budgets prevent duplicate execution
+or retries of unchanged limited capability. Actual provider failures retain their
+bounded retry path. A limited review reports missing local validation explicitly,
+retains actionable inline findings and cannot satisfy the clean-review or merge
+validation gates. External CI never becomes evidence of locally executed tests.
 
 ## Historical limited review compatibility
 

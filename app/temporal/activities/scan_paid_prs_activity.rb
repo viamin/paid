@@ -197,7 +197,7 @@ module Activities
           lifecycle_signals = build_lifecycle_signals(project, issue)
           next if result == :skipped
           scanned_count += 1
-          persist_scan_metadata(issue, Time.current)
+          persist_scan_metadata(issue, Time.current) unless review_environment_waiting?(result)
           pending_review_states << pending_review_state(issue, result)
           progress_states << serialized_pr_progress_state(project, issue)
           collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle: lifecycle_signals)
@@ -653,17 +653,13 @@ module Activities
         head_updated_at: head_updated_at
       }
       # @spec CONTAINER-RUNTIME-081
-      if ReviewDependencyImages::AutomaticSelection.blocked?(project: project, pr_number: issue.github_number, head_sha: head_sha)
-        recovered = restored_review_environment_triggers(project, issue, client)
-        if recovered.any?
-          return { issue_id: issue.id, pr_number: issue.github_number, phase: issue.pr_review_phase,
-                   focus: "review_feedback", triggers: recovered }
-        end
-
+      if ReviewDependencyImages::AutomaticSelection.unavailable_at_head?(project: project,
+        pr_number: issue.github_number, head_sha: head_sha)
+        triggers = review_environment_recovery_triggers(project, issue, client)
+        triggers = [ { type: "review_environment_unavailable", details: "Recorded review environment unavailable" } ] if triggers.empty?
         return { issue_id: issue.id, pr_number: issue.github_number, phase: issue.pr_review_phase,
-                 focus: "review_feedback", triggers: [ { type: "review_environment_unavailable", details: "Recorded review environment unavailable" } ] }
+                 focus: "review_feedback", triggers: triggers }
       end
-
       # @spec INTENT-CONFORMANCE-010
       IntentConformance::ScheduleReview.call(project: project, issue: issue, pr_head_sha: head_sha)
 
@@ -2068,6 +2064,11 @@ module Activities
       true
     end
 
+    def review_environment_waiting?(result)
+      triggers = result.is_a?(Hash) ? result[:triggers] : nil
+      triggers.present? && triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
+    end
+
     # Draft/restarted PRs need a time-based rescan floor because they wait on
     # signals that do not bump GitHub's `updated_at` (bot review requests, CI
     # state transitions, review-goal retry timers).
@@ -2357,14 +2358,6 @@ module Activities
       !review_goal_retry_limit_requires_escalation?(project, issue, progress_state:)
     end
 
-    # Draft-phase circuit breaker: while the PR is in draft/restarted,
-    # apply the draft-phase retry limit to the unified automatic-run
-    # failure streak. The streak itself is phase-agnostic; only the
-    # limit selection remains phase-specific here.
-    def consecutive_draft_failures_breaker?(project, issue)
-      issue.draft_phase? && failure_streak_limit_reached?(project, issue)
-    end
-
     # Circuit breaker: if the last N automatic follow-up runs on this PR
     # all failed due to operational issues (provider exhaustion, wall-clock
     # timeout, auth expiry, rate limiting), escalate to the owner. These
@@ -2372,9 +2365,8 @@ module Activities
     # indicate a systemic problem (all providers down, quota exceeded, etc.)
     # that requires human intervention.
     #
-    # Unlike consecutive_draft_failures_breaker? (draft-phase only, checks
-    # for unproductive output), this breaker applies across all phases and
-    # checks for infrastructure-class failures specifically. A run that
+    # This breaker applies across all phases and checks for
+    # infrastructure-class failures specifically. A run that
     # failed due to a code error won't trip this breaker because a retry
     # with different code changes might succeed.
     #
@@ -2750,13 +2742,6 @@ module Activities
       triggers
     end
 
-    def ci_action_succeeded?(checks, action_name)
-      return false if checks.nil? || checks.empty?
-
-      matching = checks.find { |c| c[:name] == action_name.strip }
-      matching&.dig(:conclusion) == "success"
-    end
-
     def ci_action_dispatch_required?(issue, checks, action_name)
       return false unless claude_review_action?(action_name)
       return false if ci_action_dispatch_suppressed?(issue)
@@ -2793,15 +2778,6 @@ module Activities
       [ { type: "review_threads", details: "#{trusted_threads.size} unresolved thread(s)" } ]
     end
 
-    def review_bot_review_status(reviews, allowed_bot_logins: nil)
-      return :unknown if reviews.nil?
-
-      review_bot_review_status_from(reviews, latest_allowed_bot_review(reviews, allowed_bot_logins))
-    end
-
-    # Shared status classifier so callers that have already resolved the
-    # latest allowed bot review (e.g. check_review_bot_status) do not have
-    # to iterate reviews a second time.
     def review_bot_review_status_from(reviews, latest)
       return :unknown if reviews.nil?
       return :no_review if latest.nil?
@@ -2821,11 +2797,6 @@ module Activities
         allowed_bot_logins.include?(r[:user_login]&.downcase)
       end
       bot_reviews.max_by { |r| r[:submitted_at] || Time.at(0) }
-    end
-
-    def paid_agent_review_logins(project)
-      project.enabled_review_bot_logins &
-        ProviderSupport.provider_bot_usernames_for("paid_agent")
     end
 
     # @spec TDD-PR-006
@@ -2882,10 +2853,11 @@ module Activities
       # A body-only clean comment cannot waive a limited review. Only verified
       # prepared capability can request another review, without clean credit.
       if paid_agent_limited_review?(latest)
-        recovered = restored_review_environment_triggers(project, issue, client)
-        return recovered if recovered.any?
+        triggers = review_environment_recovery_triggers(project, issue, client)
+        return triggers if triggers.any?
 
-        return [ { type: "review_environment_unavailable", details: "Review environment unavailable" } ]
+        return [ { type: "review_environment_unavailable", details: "Review environment unavailable" } ] +
+          review_bot_thread_triggers(unresolved_threads, allowed_bot_logins: allowed)
       end
 
       # Body-only bots (Codex, paid_agent) can post their CLEAN signal as an issue
@@ -2995,11 +2967,20 @@ module Activities
     REVIEW_GOAL_RETRYABLE_FAILURE_STATUSES = Reviews::AutomaticRunHistory::RETRYABLE_FAILURE_STATUSES
 
     # @spec CONTAINER-RUNTIME-081
-    def restored_review_environment_triggers(project, issue, client)
+    def review_environment_recovery_triggers(project, issue, client)
       return [] unless project && issue && project.review_enabled? && project.review_method_enabled?("paid_agent")
       return [] if issue.escalated_phase?
 
       head_sha = live_pr_states.dig(issue.id, :head_sha)
+      return [] if head_sha.blank?
+
+      attempted = ReviewDependencyImages::AutomaticSelection.fallback_attempted?(
+        project: project, pr_number: issue.github_number, head_sha: head_sha
+      )
+      if !attempted || review_run_in_progress?(project, issue) || review_goal_retry_needed?(project, issue)
+        return check_paid_agent_review_status(project, issue, environment_recovery: true)
+      end
+
       key = [ issue.id, head_sha ]
       unless @review_environment_recoveries.key?(key)
         @review_environment_recoveries[key] = ReviewDependencyImages::AutomaticSelection.recovery_available?(
@@ -3008,7 +2989,7 @@ module Activities
       end
       return [] unless @review_environment_recoveries[key]
 
-      check_paid_agent_review_status(project, issue, environment_recovered: true)
+      check_paid_agent_review_status(project, issue, environment_recovery: true)
     end
 
     # Returns a paid_agent_review_pending trigger when no up-to-date completed
@@ -3024,7 +3005,7 @@ module Activities
     # Returns [] when the retry limit is reached so no more review-goal runs
     # are queued (#1002). Callers separately decide whether that exhaustion
     # should escalate the PR or let another enabled bot continue review gating.
-    def check_paid_agent_review_status(project, issue, progress_state: nil, environment_recovered: false)
+    def check_paid_agent_review_status(project, issue, progress_state: nil, environment_recovery: false)
       return [] unless issue
 
       progress_state ||= pr_progress_state(project, issue)
@@ -3051,15 +3032,17 @@ module Activities
       # the max_review_rounds limit, but exclude retried runs because retry
       # bookkeeping marks the superseded run as retried before enqueuing its
       # replacement. Counting both would burn two rounds for one logical retry.
-      finished_count = current_cycle_review_runs.finished.count
+      # A review that never reached an agent because its prepared environment
+      # was unavailable consumes no round.
+      finished_count = Reviews::EnvironmentBlockedRuns.exclude(current_cycle_review_runs.finished).count
       max_rounds = project.review_method(:paid_agent).max_review_rounds
 
       if max_rounds.present? && finished_count >= max_rounds.to_i
         return []
       end
 
-      if environment_recovered
-        return [ { type: "paid_agent_review_pending", details: "Compatible prepared review environment restored" } ]
+      if environment_recovery
+        return [ { type: "paid_agent_review_pending", details: "Review requested in an isolated container" } ]
       end
 
       # When review-goal runs finish without a usable review, re-emit the trigger so the
@@ -3214,6 +3197,10 @@ module Activities
             run_time <= progress_state.last_meaningful_progress_at
           return failure_count unless run.status.in?(REVIEW_GOAL_RETRYABLE_FAILURE_STATUSES)
           return failure_count if run.review_posted_at.present?
+          # A review that never reached an agent because its prepared
+          # environment was unavailable is not an agent failure and spends no
+          # retry allowance.
+          next if Reviews::EnvironmentBlockedRuns.blocked?(run)
 
           failure_count += 1
         end
@@ -3589,10 +3576,7 @@ module Activities
     # block auto-merge. Checks the same review signals that detect_ready_triggers
     # would evaluate, so owner approval cannot bypass new findings.
     #
-    # NOTE: When `checks` is nil (the default), an empty array is passed to
-    # non_bot_review_gate_triggers, causing ci_action_succeeded? to return
-    # false — conservatively blocking auto-merge if ci_action is enabled.
-    # Callers that have check data available should always pass it.
+    # Missing checks conservatively block an enabled ci_action review gate.
     def no_outstanding_review_feedback?(project, client, issue, reviews, checks: nil, pr_data: nil,
       unresolved_threads: nil)
       last_run = last_completed_run(project, issue)

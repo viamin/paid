@@ -143,8 +143,8 @@
 `COMMENT` review without the clean marker and with the exact terminal
 limited-environment marker that `ScanPaidPrsActivity` recognizes without
 emitting review-feedback triggers or ready advancement; it SHALL emit the
-environment stop without scheduling a review retry or treating the limitation
-itself as coding feedback. Independently actionable CI failures, merge conflicts,
+environment stop after a limited fallback at the unchanged head, without
+repeated review retries or treating the limitation itself as coding feedback. Independently actionable CI failures, merge conflicts,
 comments, findings, and actionable labels SHALL retain normal coding follow-up
 admission, phase counters, budgets, and active-run exclusion. Ready or retry
 signals alone SHALL NOT override the environment stop. If the
@@ -153,9 +153,9 @@ External CI and source acceptance remain distinct evidence. For Paid review-bot
 authors only, the complete canonical historical bounded-preparation-timeout
 paragraph SHALL identify the same terminal stop without requiring the newer
 marker; keyword matches or the same text from other authors SHALL NOT.
-Verified current-head prepared-image recovery under CONTAINER-RUNTIME-081 MAY
-request a normal review within existing budgets, without clean-review credit or
-repeated attempts against the same image and head.
+CONTAINER-RUNTIME-081 MAY recover historical stops through one ordinary fallback
+review per current head, or a newly compatible prepared image, within existing
+budgets and without clean-review credit or repeated unchanged limited attempts.
   *Code:* `app/services/prompts/goal_review_pull_request.rb` (`TEMPLATE`),
   `app/temporal/activities/scan_paid_prs_activity.rb`
   (`#check_review_bot_status`), and

@@ -5,7 +5,7 @@ module ConflictRepairs
   # It performs no coding and never rewrites the producer's history.
   # @spec AUTO-MERGE-011
   class ReassessScope
-    SCOPE_RECOVERY_PROTOCOL = 1
+    SCOPE_RECOVERY_PROTOCOL = 2
     RequestingActorUnauthorized = Class.new(StandardError)
 
     Result = Data.define(:status, :evidence, :reason) do
@@ -60,8 +60,8 @@ module ConflictRepairs
       return Result.new(:accepted, existing, nil) if existing && existing.status != "unavailable"
 
       assess(pr)
-    rescue GithubClient::Error
-      unavailable_after_provider_failure
+    rescue GithubClient::Error => error
+      unavailable_after_provider_failure(error)
     rescue RequestingActorUnauthorized
       refused("requesting_actor_not_authorized")
     end
@@ -97,19 +97,43 @@ module ConflictRepairs
         return Result.new(:accepted, record("unavailable", "Provider base or head changed during scope reassessment", nil, nil, current.head.sha, current.base.sha), nil)
       end
 
-      Result.new(:accepted, record(decision.status, decision.explanation, decision.base_imported_paths, decision.repair_authored_paths, current.head.sha, pr.base.sha), nil)
+      Result.new(:accepted, record(decision.status, decision.explanation, decision.base_imported_paths, decision.repair_authored_paths, current.head.sha, pr.base.sha), decision.failure_category)
     end
 
     def unavailable(message, provider_head)
       Result.new(:accepted, record("unavailable", message, [], [], provider_head), nil)
     end
 
-    def unavailable_after_provider_failure
+    def unavailable_after_provider_failure(error)
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
-      Result.new(:accepted, record("unavailable", "Provider comparison evidence was unavailable", nil, nil, agent_run.result_commit_sha), nil)
+      evidence = record("unavailable", "Provider comparison evidence was unavailable (#{error.class.name})", nil, nil, agent_run.result_commit_sha)
+      Result.new(:accepted, evidence, provider_failure_category(error))
     rescue RequestingActorUnauthorized
       refused("requesting_actor_not_authorized")
+    end
+
+    # @spec AUTO-MERGE-015
+    def provider_failure_category(error)
+      case error
+      when GithubClient::AuthenticationError then "authentication_failure"
+      when GithubClient::NotFoundError then "provider_not_found"
+      when GithubClient::IncompleteTreeError then "deterministic_incomplete"
+      when GithubClient::RateLimitError then "transient_provider"
+      when GithubClient::ApiError then api_failure_category(error)
+      else "deterministic_provider"
+      end
+    end
+
+    def api_failure_category(error)
+      if error.status.nil? && (error.cause.is_a?(Faraday::TimeoutError) || error.cause.is_a?(Faraday::ConnectionFailed) || error.cause.is_a?(Faraday::SSLError))
+        return "transient_transport"
+      end
+
+      status = error.status.to_i
+      return "transient_provider" if [ 408, 429 ].include?(status) || (500..599).cover?(status)
+
+      "provider_request_rejected"
     end
 
     def record(status, explanation, base_paths, repair_paths, provider_head, base_sha = nil)
