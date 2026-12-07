@@ -2206,6 +2206,38 @@ RSpec.describe GithubClient do
     end
   end
 
+  describe "#detailed_pull_request_files" do
+    # @spec REVIEW-VERIFY-007
+    it "compares current immutable refs instead of the historical PR file list" do
+      allow(client).to receive(:pull_request_ref_oids).with("owner/repo", 42)
+        .and_return(base: "current-base", head: "current-head")
+      expect(client).to receive(:detailed_compare_files).with(
+        "owner/repo", "current-base", "current-head", max_files: 100
+      ).and_return([ { filename: "only-feature.rb" } ])
+
+      expect(client.detailed_pull_request_files("owner/repo", 42, head_sha: "current-head"))
+        .to eq([ { filename: "only-feature.rb" } ])
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "refuses a moved head before using comparison evidence" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(base: "current-base", head: "new-head")
+      expect(client).not_to receive(:detailed_compare_files)
+
+      expect { client.detailed_pull_request_files("owner/repo", 42, head_sha: "admitted-head") }
+        .to raise_error(GithubClient::IncompleteComparisonError)
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "refuses comparison evidence when the current base branch is unavailable" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(base: nil, head: "current-head")
+      expect(client).not_to receive(:detailed_compare_files)
+
+      expect { client.detailed_pull_request_files("owner/repo", 42, head_sha: "current-head") }
+        .to raise_error(GithubClient::IncompleteComparisonError)
+    end
+  end
+
   describe "#pull_request_ref_oids" do
     let(:repo) { "owner/repo" }
 
