@@ -62,7 +62,7 @@ module ReviewDependencyImages
         puts JSON.generate(uid: Process.uid, tmpdir: Dir.tmpdir,
           native_bridges: paths.to_h { |path| [path, Digest::SHA256.file(path).hexdigest] })
       '
-      RAILS_ENV=test bundle exec rspec spec/lib/paid/worker_admission_native_spec.rb spec/lib/paid/temporal_worker_dependency_boot_spec.rb --format progress
+      RAILS_ENV="test" bundle exec rspec spec/lib/paid/worker_admission_native_spec.rb spec/lib/paid/temporal_worker_dependency_boot_spec.rb --format progress
       cd /workspace/review-build
       git worktree remove --force /workspace/review-native-check
     SH
