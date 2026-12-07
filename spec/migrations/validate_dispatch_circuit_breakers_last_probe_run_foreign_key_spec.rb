@@ -44,12 +44,20 @@ RSpec.describe ValidateDispatchCircuitBreakersLastProbeRunForeignKey do
   end
 
   # @spec POSTGRESQL-PERSISTENCE-048
-  it "preserves validation and the foreign key when rolled back" do
-    ActiveRecord::Migration.suppress_messages do
-      migration.migrate(:up)
-      migration.migrate(:down)
+  it "preserves validation and the foreign key when rolled back without revalidating" do
+    validation_statements = []
+    watcher = lambda do |_name, _started, _finished, _unique_id, payload|
+      validation_statements << payload[:sql] if payload[:sql].include?("VALIDATE CONSTRAINT")
     end
 
+    ActiveRecord::Migration.suppress_messages do
+      migration.migrate(:up)
+      ActiveSupport::Notifications.subscribed(watcher, "sql.active_record") do
+        migration.migrate(:down)
+      end
+    end
+
+    expect(validation_statements).to be_empty
     expect(probe_foreign_key).to be_validated
     expect(probe_foreign_key.on_delete).to eq(:nullify)
   end

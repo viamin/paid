@@ -203,7 +203,9 @@ Seven catalog repairs validate existing references on dispatch circuit breakers,
 projects, chat sessions and feature-intent decisions, plus the delegation-posture
 level check. They preserve rows, reference targets, predicates and delete actions,
 including the probe reference's `ON DELETE SET NULL`. Invalid existing rows make
-validation fail rather than being removed or rewritten. Rollback retains the
-validated constraints. Each original Rails-generated migration and its two
+validation fail rather than being removed or rewritten. Rollback is a no-op that
+retains the validated constraints without reissuing catalog validation, because
+the validation calls are not reversible command-recorder operations. Each
+original Rails-generated migration and its two
 catalog regression examples remain separately traceable; canonical schema changes
 come from Rails dumping the migrated isolated database.

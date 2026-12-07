@@ -38,11 +38,20 @@ RSpec.describe ValidateFeatureIntentDecisionsSourceAgentRunForeignKey do
   end
 
   # @spec POSTGRESQL-PERSISTENCE-052
-  it "preserves validation and the foreign key on rollback" do
+  it "preserves validation and the foreign key on rollback without revalidating" do
+    validation_statements = []
+    watcher = lambda do |_name, _started, _finished, _unique_id, payload|
+      validation_statements << payload[:sql] if payload[:sql].include?("VALIDATE CONSTRAINT")
+    end
+
     ActiveRecord::Migration.suppress_messages do
       migration.migrate(:up)
-      migration.migrate(:down)
+      ActiveSupport::Notifications.subscribed(watcher, "sql.active_record") do
+        migration.migrate(:down)
+      end
     end
+
+    expect(validation_statements).to be_empty
     expect(reference).to be_validated
   end
 end
