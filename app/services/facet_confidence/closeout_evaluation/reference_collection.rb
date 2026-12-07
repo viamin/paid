@@ -38,8 +38,9 @@ module FacetConfidence
       attr_reader :project, :issue, :actor, :status
 
       def collection_target
+        child_ids = Issue.where(project:, parent_issue_id: issue.id, is_pull_request: false, github_state: "open").pluck(:id)
         candidates = Notification.active.where(account: project.account,
-          source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, subject_type: "Issue")
+          source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, subject_type: "Issue", subject_id: child_ids)
           .includes(:subject).flat_map do |notification|
             child = notification.subject
             next [] unless child.is_a?(Issue) && !child.is_pull_request? && child.project_id == project.id &&
@@ -54,7 +55,7 @@ module FacetConfidence
 
       def typed_collection_occurrences(notification)
         PartialCloseouts::PrerequisiteOccurrences.for(notification).select do |occurrence|
-          occurrence["workflow"] == InboxEscalation::WORKFLOW &&
+          occurrence["kind"] != "external" && occurrence["workflow"] == InboxEscalation::WORKFLOW &&
             occurrence["source_issue_number"].to_i == issue.github_number && occurrence["identity"].present?
         end
       end

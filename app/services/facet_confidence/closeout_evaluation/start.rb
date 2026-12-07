@@ -107,7 +107,9 @@ module FacetConfidence
       end
 
       def parent_blockers
-        closeout_status.blockers.reject { |blocker| circular_child_blocker?(blocker) }
+        closeout_status.blockers.reject do |blocker|
+          evaluation_escalation_blocker?(blocker) || circular_child_blocker?(blocker)
+        end
       end
 
       def collection_blockers
@@ -120,8 +122,15 @@ module FacetConfidence
       # measurement work can be exempted. Any other child remains a parent or
       # collection admission blocker, as do blockers without child evidence.
       def circular_child_blocker?(blocker)
-        child_ids = Array(blocker.evidence&.fetch("children", nil)).filter_map { |child| child["id"] }
-        blocker.code == :open_native_children && child_ids.any? && (child_ids - circular_child_ids).empty?
+        values, allowed = case blocker.code
+        when :open_native_children
+          [ Array(blocker.evidence&.fetch("children", nil)).filter_map { |child| child["id"] }, circular_child_ids ]
+        when :unmet_prerequisites
+          [ Array(blocker.evidence&.fetch("prerequisites", nil)), circular_child_labels ]
+        else
+          return false
+        end
+        values.any? && (values - allowed).empty?
       end
 
       def circular_child_ids
@@ -130,6 +139,10 @@ module FacetConfidence
           dependent_ids = IssueDependency.where(issue_id: child_ids, depends_on_issue_id: collection_issue.id).pluck(:issue_id)
           [ collection_issue.id, *dependent_ids ]
         end
+      end
+
+      def circular_child_labels
+        @circular_child_labels ||= Issue.where(id: circular_child_ids).pluck(:github_number).map { |number| "##{number}" }
       end
 
       def valid_collection_issue?

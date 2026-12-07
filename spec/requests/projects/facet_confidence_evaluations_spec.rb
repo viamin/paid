@@ -109,6 +109,8 @@ RSpec.describe "Projects::FacetConfidenceEvaluations" do
     collection = create(:issue, project: project, parent_issue: parent, github_number: 4662, paid_state: "in_progress")
     measurement = create(:issue, project: project, parent_issue: parent, github_number: 4661, paid_state: "in_progress")
     create(:issue_dependency, issue: measurement, depends_on_issue: collection)
+    create(:issue_dependency, issue: parent, depends_on_issue: collection)
+    create(:issue_dependency, issue: parent, depends_on_issue: measurement)
     merged_pr_for!(parent_issue: parent, number: 4324)
     merged_pr_for!(parent_issue: collection, number: 4664)
     typed_collection_notification!(parent:, collection:)

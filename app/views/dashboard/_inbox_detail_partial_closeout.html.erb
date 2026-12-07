@@ -90,7 +90,6 @@
   <% facet_closeout_evaluation = issue.facet_confidence_evaluations
         .where(corpus_digest: facet_evaluation.corpus_digest, source_revision: facet_evaluation.source_revision)
         .latest_first.first %>
-  <% reference_collection_target = FacetConfidence::CloseoutEvaluation::ReferenceCollection.target_for(project: entry.project, issue:) %>
   <div class="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4" data-facet-confidence-evaluation-inbox>
     <div>
       <h3 class="text-sm font-semibold text-indigo-900">Review readiness judgments</h3>
@@ -134,6 +133,7 @@
               class: "inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500" %>
       <% end %>
     <% else %>
+      <% reference_collection_target = FacetConfidence::CloseoutEvaluation::ReferenceCollection.target_for(project: entry.project, issue:) %>
       <% if reference_collection_target %>
         <p class="text-sm font-medium text-indigo-900">Reference collection is owned by #<%= reference_collection_target.github_number %>; its own admission checks still apply.</p>
         <%= link_to "Start reference collection",

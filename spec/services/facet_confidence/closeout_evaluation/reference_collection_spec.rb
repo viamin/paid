@@ -23,6 +23,12 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
     instance_double(Issues::CloseoutStatus::Result, blockers: [ blocker ])
   end
 
+  def typed_escalation_blocker(notification)
+    Issues::CloseoutStatus::Blocker.new(code: :human_prerequisite_notification, message: "start collection",
+      evidence: { "notifications" => [ { "notification_id" => notification.id, "metadata" => notification.metadata } ] },
+      recovery: "start collection")
+  end
+
   def typed_notification
     create(:notification, :error, account:, subject: collection,
       source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, blocking: true,
@@ -44,6 +50,33 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
     expect(result.evaluation).to have_attributes(issue: parent, collection_issue: collection,
       collection_prerequisite_identity: "reference", created_by: owner)
     expect(measurement.reload.github_state).to eq("open")
+  end
+
+  it "collects through parent dependency edges to the collection cycle" do
+    notification = typed_notification
+    create(:issue_dependency, issue: parent, depends_on_issue: collection)
+    create(:issue_dependency, issue: parent, depends_on_issue: measurement)
+    measurement_dependency
+    parent_status = Issues::CloseoutStatus.call(parent)
+    expect(parent_status.blockers.map(&:code)).to include(:unmet_prerequisites, :open_native_children)
+    allow(Issues::CloseoutStatus).to receive(:call).with(parent).and_return(parent_status)
+    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(ready_status)
+
+    result = described_class.call(project:, issue: parent, actor: owner)
+
+    expect(result).to be_success
+    expect(result.evaluation.collection_issue).to eq(collection)
+    expect(notification.reload).to be_active
+  end
+
+  it "does not let the typed parent escalation block its own collection" do
+    notification = typed_notification
+    status = instance_double(Issues::CloseoutStatus::Result,
+      blockers: [ circular_parent_status.blockers.sole, typed_escalation_blocker(notification) ])
+    allow(Issues::CloseoutStatus).to receive(:call).with(parent).and_return(status)
+    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(ready_status)
+
+    expect(described_class.call(project:, issue: parent, actor: owner)).to be_success
   end
 
   it "binds a pristine existing generation to its collection owner before resuming" do
@@ -140,6 +173,14 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
 
     expect(result).to be_success
     expect(result.collection_issue).to eq(collection)
+  end
+
+  it "ignores typed external occurrences that reconciliation cannot release" do
+    notification = typed_notification
+    occurrence = notification.metadata.fetch("prerequisites").sole.merge("kind" => "external")
+    notification.update!(metadata: notification.metadata.merge("prerequisites" => [ occurrence ]))
+
+    expect(described_class.call(project:, issue: parent, actor: owner)).to be_no_target
   end
 
   it "keeps an unrelated blocker on the owning collection work item" do
