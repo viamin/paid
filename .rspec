@@ -1,4 +1,8 @@
 --require spec_helper
 --format progress
 --color
---profile 5
+--default-path spec
+--pattern {spec/mcp/tools/retry_source_closure_spec.rb,spec/services/partial_closeouts/request_source_closure_recovery_call_spec.rb}
+--seed 3745
+--format json
+--out tmp/test_prof/source-adapter-full.json
