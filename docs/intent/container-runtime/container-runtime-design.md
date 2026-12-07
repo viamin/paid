@@ -1437,3 +1437,14 @@ shared scheduling to every Paid-owned execution producer, with protected
 interactive capacity and fenced provisioning. These unchecked delivery claims
 are not a replacement for the current admission or cleanup contracts and do
 not authorize off-cycle resources or a runtime rollout.
+
+## Fallback commit lockfile validation
+
+Before committing leftover agent changes, Git operations validate staged Bundler
+lockfile checksum metadata with the installed Bundler parser in the existing
+agent container. Validation covers every recorded platform, including entries
+unused on the current host. Empty RubyGems checksums and malformed metadata
+refuse the fallback commit; unavailable validation preserves staged work and
+reports failure. Legacy lockfiles without checksums and non-RubyGems sources
+retain Bundler's rules. Validation does not resolve dependencies, change pins,
+restore a prior lockfile, grant another attempt, or substitute for CI and review.
