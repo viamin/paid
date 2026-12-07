@@ -610,14 +610,15 @@ class Issue < ApplicationRecord
   end
 
   # @spec PR-ESCALATION-033
-  def record_pr_ready_cycle!(head_sha:)
-    return if head_sha.blank?
-
+  def mark_pr_ready!(head_sha:)
     with_lock do
-      return unless ready_phase?
-      return if pr_ready_cycle_head_sha == head_sha && pr_ready_cycle_started_at.present?
-
-      update!(pr_ready_cycle_started_at: Time.current, pr_ready_cycle_head_sha: head_sha)
+      attrs = { pr_review_phase: "ready" }
+      if head_sha.blank?
+        attrs.merge!(pr_ready_cycle_started_at: nil, pr_ready_cycle_head_sha: nil)
+      elsif pr_ready_cycle_head_sha != head_sha || pr_ready_cycle_started_at.blank?
+        attrs.merge!(pr_ready_cycle_started_at: Time.current, pr_ready_cycle_head_sha: head_sha)
+      end
+      update!(attrs)
     end
   end
 

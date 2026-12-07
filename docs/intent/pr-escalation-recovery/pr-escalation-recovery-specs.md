@@ -67,7 +67,7 @@
   The system SHALL fail closed and preserve the escalation, counters, reset
   markers, token allowance, and holds when the PR was already draft, history is
   unavailable, the actor is untrusted, the event is old, or the HEAD changed.
-  *Code:* `MarkEscalatedActivity#execute`, `Issue#record_pr_ready_cycle!`,
+  *Code:* `MarkEscalatedActivity#execute`, `Issue#mark_pr_ready!`,
   `MarkPrReadyActivity#execute`, `ScanPaidPrsActivity#maybe_restart_draft`.
   *Test:* `spec/temporal/activities/scan_paid_prs_activity_restart_label_spec.rb`.
 
