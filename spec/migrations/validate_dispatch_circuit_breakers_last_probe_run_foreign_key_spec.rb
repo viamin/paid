@@ -27,7 +27,7 @@ RSpec.describe ValidateDispatchCircuitBreakersLastProbeRunForeignKey do
     connection.foreign_keys(:dispatch_circuit_breakers).find { |key| key.column == "last_probe_run_id" }
   end
 
-  # @spec POSTGRESQL-PERSISTENCE-014
+  # @spec POSTGRESQL-PERSISTENCE-048
   it "validates existing references without modifying rows or delete behavior" do
     account = create(:account)
     run = create(:agent_run, project: create(:project, account: account))
@@ -43,7 +43,7 @@ RSpec.describe ValidateDispatchCircuitBreakersLastProbeRunForeignKey do
     expect(breaker.reload.last_probe_run_id).to be_nil
   end
 
-  # @spec POSTGRESQL-PERSISTENCE-014
+  # @spec POSTGRESQL-PERSISTENCE-048
   it "preserves validation and the foreign key when rolled back" do
     ActiveRecord::Migration.suppress_messages do
       migration.migrate(:up)

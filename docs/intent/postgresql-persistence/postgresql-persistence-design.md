@@ -40,10 +40,6 @@ development and explicit `db:schema:dump` retain Rails defaults. This prevents
 local catalog differences from becoming auto-stashed edits that conflict with
 later upstream migrations.
 
-The dispatch circuit breaker's optional `last_probe_run_id` reference is
-validated against existing agent runs. Its validation migration preserves
-the foreign key's `ON DELETE SET NULL` behavior and does not modify rows.
-
 The complete-policy bootstrap repair is a frozen, transactional metadata
 migration sourced from the migrated main policy catalog: 224 policies across
 200 tables at revision `2fb3a7103`. It restores their full current predicates
@@ -200,3 +196,14 @@ The review-dependency build identity index is a valid unique btree on
 the redundant nonunique project-id index is removed. The migration refuses to
 remove a changed or invalid index definition and uses concurrent operations in
 both directions.
+
+### Retained constraint validation
+
+Seven catalog repairs validate existing references on dispatch circuit breakers,
+projects, chat sessions and feature-intent decisions, plus the delegation-posture
+level check. They preserve rows, reference targets, predicates and delete actions,
+including the probe reference's `ON DELETE SET NULL`. Invalid existing rows make
+validation fail rather than being removed or rewritten. Rollback retains the
+validated constraints. Each original Rails-generated migration and its two
+catalog regression examples remain separately traceable; canonical schema changes
+come from Rails dumping the migrated isolated database.

@@ -68,13 +68,6 @@
 
 ## Canonical Schema Dump
 
-- [x] **POSTGRESQL-PERSISTENCE-014** — The dispatch circuit breaker
-  `last_probe_run_id` foreign key SHALL validate existing references without
-  changing rows or its `ON DELETE SET NULL` behavior. Migration rollback
-  SHALL preserve the validated foreign key.
-  *Tests:* `spec/migrations/validate_dispatch_circuit_breakers_last_probe_run_foreign_key_spec.rb`.
-  *Code:* `ValidateDispatchCircuitBreakersLastProbeRunForeignKey`.
-
 - [x] **POSTGRESQL-PERSISTENCE-007** — Replaying migrations in CI SHALL dump a
   `db/schema.rb` identical to the checked-in canonical schema, and PostgreSQL
   helper functions included in the schema dump SHALL be backed by versioned
@@ -208,3 +201,46 @@
   access, and restore the original single-column index definition on rollback.
   *Tests:* `spec/migrations/remove_redundant_review_dependency_build_project_index_spec.rb`.
   *Code:* `RemoveRedundantReviewDependencyBuildProjectIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-048** — The dispatch circuit breaker
+  `last_probe_run_id` foreign key SHALL validate existing references without
+  changing rows or its `ON DELETE SET NULL` behavior. Migration rollback
+  SHALL preserve the validated foreign key.
+  *Tests:* `spec/migrations/validate_dispatch_circuit_breakers_last_probe_run_foreign_key_spec.rb`.
+  *Code:* `ValidateDispatchCircuitBreakersLastProbeRunForeignKey`.
+
+- [x] **POSTGRESQL-PERSISTENCE-049** — The `projects.github_installation_id` foreign key
+  SHALL validate existing references without changing rows or its reference
+  definition. Migration rollback SHALL preserve the validated foreign key.
+  *Tests:* `spec/migrations/validate_projects_github_installation_foreign_key_spec.rb`.
+  *Code:* `ValidateProjectsGithubInstallationForeignKey`.
+
+- [x] **POSTGRESQL-PERSISTENCE-050** — The `projects.git_push_fallback_token_id` foreign key
+  SHALL validate existing references without changing rows or its reference
+  definition. Migration rollback SHALL preserve the validated foreign key.
+  *Tests:* `spec/migrations/validate_projects_git_push_fallback_token_foreign_key_spec.rb`.
+  *Code:* `ValidateProjectsGitPushFallbackTokenForeignKey`.
+
+- [x] **POSTGRESQL-PERSISTENCE-051** — The `chat_sessions.clarifying_question_issue_id` foreign key
+  SHALL validate existing references without changing rows or its reference
+  definition. Migration rollback SHALL preserve the validated foreign key.
+  *Tests:* `spec/migrations/validate_chat_sessions_clarifying_question_issue_foreign_key_spec.rb`.
+  *Code:* `ValidateChatSessionsClarifyingQuestionIssueForeignKey`.
+
+- [x] **POSTGRESQL-PERSISTENCE-052** — The `feature_intent_decisions.source_agent_run_id` foreign key
+  SHALL validate existing references without changing rows or its reference
+  definition. Migration rollback SHALL preserve the validated foreign key.
+  *Tests:* `spec/migrations/validate_feature_intent_decisions_source_agent_run_foreign_key_spec.rb`.
+  *Code:* `ValidateFeatureIntentDecisionsSourceAgentRunForeignKey`.
+
+- [x] **POSTGRESQL-PERSISTENCE-053** — The `chat_sessions.feature_intent_id` foreign key
+  SHALL validate existing references without changing rows or its reference
+  definition. Migration rollback SHALL preserve the validated foreign key.
+  *Tests:* `spec/migrations/validate_chat_sessions_feature_intent_foreign_key_spec.rb`.
+  *Code:* `ValidateChatSessionsFeatureIntentForeignKey`.
+
+- [x] **POSTGRESQL-PERSISTENCE-054** — The project delegation posture level check
+  SHALL validate existing rows without changing its allowed-level predicate or
+  application data. Rollback SHALL preserve the validated check.
+  *Tests:* `spec/migrations/validate_project_delegation_postures_level_constraint_spec.rb`.
+  *Code:* `ValidateProjectDelegationPosturesLevelConstraint`.
