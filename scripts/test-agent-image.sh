@@ -35,6 +35,7 @@ fi
 # and to avoid complex quoting/escaping issues that arise with large bash -c strings.
 docker run --rm \
     -v "${INNER_SCRIPT}:/tmp/test.sh:ro" \
+    -v "$(cd "${SCRIPT_DIR}/.." && pwd):/source:ro" \
     "${FULL_IMAGE}" bash /tmp/test.sh
 
 echo ""

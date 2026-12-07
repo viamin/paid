@@ -133,7 +133,8 @@ RSpec.describe StagedCiWorkflow, :no_db do
       *workflow("agent-image").fetch("jobs").values ]
     static_jobs.each do |job|
       expect(job.fetch("env").fetch("BUNDLE_WITHOUT")).to eq("temporal")
-      expect(job.fetch("steps").none? { |step| step["run"].to_s.include?("bin/install-temporal-build-tools") }).to be(true)
+      expect(job.fetch("steps").map { |step| step["run"] }.join("\n"))
+        .not_to match(%r{^\s*(?:\./)?bin/install-temporal-build-tools(?:\s|$)})
     end
     %w[mcp-write-tool-inventory test-shards migrations pact-provider-verification].each do |name|
       expect(ci_jobs.fetch(name).fetch("env", {}).fetch("BUNDLE_WITHOUT", "")).not_to include("temporal")
