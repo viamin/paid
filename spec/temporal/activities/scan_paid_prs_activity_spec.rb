@@ -4087,10 +4087,70 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
       end
 
+      context "when the prepared-image fast path is disabled", :optional_review_images do
+        before do
+          FeatureFlags.disable!(:automatic_prepared_review_dependencies, project: project)
+        end
+
+        # @spec CONTAINER-RUNTIME-081 CONTAINER-RUNTIME-083
+        it "recovers a historical limited review through ordinary review admission" do
+          expect(recovery_types).to include("paid_agent_review_pending")
+          expect(recovery_types).not_to include("owner_approved", "ready_for_owner", "review_environment_unavailable")
+          expect(FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)).to be(false)
+          expect(ExecutionReservation.where(project: project)).to be_empty
+        end
+
+        # @spec CONTAINER-RUNTIME-081
+        it "joins duplicate wakeups and stops requeuing once fallback posts a limited review" do
+          expect(recovery_types).to include("paid_agent_review_pending")
+          pr = project.issues.find_by!(github_number: 42)
+          input = { project_id: project.id, issue_id: pr.id, goal: "review", source_pull_request_number: 42 }
+          queue = Activities::QueueAgentRunActivity.new
+          expect { 2.times { queue.execute(input) } }.to change(AgentRun, :count).by(1)
+          expect(decision_types(activity.execute(project_id: project.id))).not_to include("queue_review_run")
+
+          run = project.agent_runs.where(goal: "review").sole
+          ReviewDependencyImages::AutomaticSelection.call(run: run)
+          pr.update_columns(last_pr_scan_at: nil)
+          expect(decision_types(activity.execute(project_id: project.id))).not_to include("queue_review_run", "queue_create_pr_run")
+          run.update!(status: "completed", base_commit_sha: review_head, review_posted_at: Time.current,
+            completed_at: Time.current)
+
+          expect(recovery_types).to include("review_environment_unavailable")
+          expect(recovery_types).not_to include("paid_agent_review_pending", "review_goal_retry", "owner_approved", "ready_for_owner")
+        end
+
+        # @spec CONTAINER-RUNTIME-081 CONTAINER-RUNTIME-084
+        it "counts actual fallback failures and stops after the provider retry budget" do
+          enable_paid_agent_review!(project, max_review_rounds: 5, max_review_goal_retries: 1)
+          create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+            source_pull_request_number: 42, base_commit_sha: review_head,
+            external_metadata: { "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" } })
+
+          result = activity.execute(project_id: project.id)
+
+          expect(decision_types(result)).not_to include("queue_review_run")
+          expect(FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)).to be(false)
+        end
+      end
+
       # @spec CONTAINER-RUNTIME-081
       it "requests a new review without clean-review credit or a coding run" do
         expect(recovery_types).to include("paid_agent_review_pending")
         expect(recovery_types).not_to include("review_environment_unavailable", "owner_approved", "ready_for_owner", "review_bot_comments")
+      end
+
+      # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
+      it "recovers a limited fallback when an unattempted compatible image is available", :optional_image_reuse do
+        create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, base_commit_sha: review_head, review_posted_at: 1.hour.ago,
+          external_metadata: { "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" } })
+
+        types = recovery_types
+
+        expect(types).to include("paid_agent_review_pending")
+        expect(types).not_to include("owner_approved", "ready_for_owner", "review_environment_unavailable")
+        expect(github_client).to have_received(:pull_request_ref_oids).with(project.full_name, 42).once
       end
 
       # @spec CONTAINER-RUNTIME-081
@@ -4103,12 +4163,54 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       # @spec CONTAINER-RUNTIME-081
-      it "keeps an attempted image stopped at the same head" do
+      it "permits ordinary fallback after an image attempt failed at the same head" do
         create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
           source_pull_request_number: 42, external_metadata: { "automatic_review_dependencies" => {
             "version" => 1, "status" => "unavailable", "head_sha" => review_head, "agent_image_id" => review_image.id
           } })
-        expect(recovery_types).to eq([ "review_environment_unavailable" ])
+        expect(recovery_types).to include("paid_agent_review_pending")
+      end
+
+      context "when no compatible prepared image is registered" do
+        before do
+          FeatureFlags.enable!(:prepared_review_dependency_builds, project: project)
+          FeatureFlags.enable!(:central_execution_admission, project: project)
+          ReviewDependencyBuild.where(project: project).sole.update!(dependency_key: "e" * 64)
+        end
+
+        # @spec CONTAINER-RUNTIME-083
+        it "admits ordinary reviews without requesting or awaiting preparation" do
+          expect { expect(recovery_types).to include("paid_agent_review_pending") }
+            .not_to change(AgentRun, :count)
+
+          expect(ExecutionReservation.where(project: project)).to be_empty
+          expect(ReviewDependencyBuild.where(project: project, status: "pending_admission")).to be_empty
+          expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+        end
+
+        %w[pending_admission running succeeded].each do |status|
+          # @spec CONTAINER-RUNTIME-083
+          it "does not await a #{status} build or its registration" do
+            create(:review_dependency_build, project: project, status: status, manifest: review_manifest,
+              dependency_key: ReviewDependencyImages::Manifest.new(review_manifest).key)
+
+            expect(recovery_types).to include("paid_agent_review_pending")
+            expect(recovery_types).not_to include("review_environment_unavailable")
+            expect(ExecutionReservation.where(project: project)).to be_empty
+          end
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-084
+      it "does not spend review rounds on historical environment stops" do
+        enable_paid_agent_review!(project, max_review_rounds: 1)
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "unavailable", "reason" => "compatible_image_unavailable", "head_sha" => review_head
+          } })
+
+        expect(recovery_types).to include("paid_agent_review_pending")
+        expect(recovery_types).not_to include("review_environment_unavailable")
       end
 
       context "when a provider fails in a verified environment" do
@@ -4175,13 +4277,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       # @spec CONTAINER-RUNTIME-081
-      it "stops without scheduling coding or another review retry" do
-        expect(IntentConformance::ScheduleReview).not_to receive(:call)
-
+      it "recovers through ordinary review admission without scheduling coding" do
         result = activity.execute(project_id: project.id)
         types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
-        expect(types).to include("review_environment_unavailable")
-        expect(types).not_to include("review_goal_retry", "review_bot_comments", "review_bot_review_pending", "paid_agent_review_pending")
+        expect(types).to include("paid_agent_review_pending")
+        expect(types).not_to include("review_environment_unavailable", "review_bot_comments", "review_bot_review_pending")
       end
 
       # @spec CONTAINER-RUNTIME-081
@@ -4196,7 +4296,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         before_counts = pr.attributes.slice("pr_followup_count", "draft_review_count", "review_goal_retry_count")
         result = activity.execute(project_id: project.id)
         types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
-        expect(types).to eq([ "review_environment_unavailable" ])
+        expect(types).to eq([ "paid_agent_review_pending" ])
         expect(pr.reload.pr_review_phase).to eq("ready")
         expect(pr.labels).not_to include("paid-escalated")
         expect(pr.attributes.slice(*before_counts.keys)).to eq(before_counts)
@@ -4217,10 +4317,10 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         let(:failed_head) { nil }
 
         # @spec CONTAINER-RUNTIME-081
-        it "keeps the failure unavailable until new review evidence exists" do
+        it "recovers an unknown-head failure without requiring an image" do
           result = activity.execute(project_id: project.id)
           types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
-          expect(types).to include("review_environment_unavailable")
+          expect(types).to include("paid_agent_review_pending")
           expect(types).not_to include("review_goal_retry")
         end
       end
@@ -4235,6 +4335,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           labels: [ "paid-generated", "paid-automation" ],
           pr_review_phase: "ready",
           pr_followup_count: 0)
+        create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, base_commit_sha: "abc123", review_posted_at: 1.hour.ago,
+          completed_at: 1.hour.ago, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "fallback"
+          } })
         clean_comment = OpenStruct.new(
           user: OpenStruct.new(login: "paid-code-reviewer[bot]"),
           body: "Didn't find any major issues.",
@@ -4260,6 +4365,24 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         trigger_types = automation_scan_results(result).flat_map { |trigger| trigger[:triggers].map { |entry| entry[:type] } }
         expect(trigger_types).to include("review_environment_unavailable")
         expect(trigger_types).not_to include("owner_approved", "review_bot_comments", "review_bot_review_pending", "paid_agent_review_pending")
+      end
+
+      # @spec REVIEW-PR-009
+      it "keeps limited static findings actionable without waiving missing validation", :limited_review_findings do
+        allow(github_client).to receive(:review_threads).with(project.full_name, 42).and_return([
+          { id: "limited-finding", is_resolved: false, comments: [
+            { author: "paid-code-reviewer[bot]", body: "Handle the missing parser input before indexing it.",
+              path: "app/parser.rb", line: 10, created_at: 1.hour.ago }
+          ] }
+        ])
+
+        result = activity.execute(project_id: project.id)
+        types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+        expect(types).to include("review_environment_unavailable", "review_bot_threads")
+        expect(types).not_to include("owner_approved", "ready_for_owner", "paid_agent_review_pending")
+        expect(decision_types(result)).to include("queue_create_pr_run")
+        expect(decision_types(result)).not_to include("merge", "queue_review_run")
       end
 
       context "when the PR is draft and CI is failing", :limited_review_repairs do
@@ -4336,6 +4459,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           labels: [ "paid-generated", "paid-automation" ],
           pr_review_phase: "ready",
           pr_followup_count: 0)
+        create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, base_commit_sha: "abc123", review_posted_at: 1.hour.ago,
+          completed_at: 1.hour.ago, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "fallback"
+          } })
         clean_comment = OpenStruct.new(
           user: OpenStruct.new(login: "paid-code-reviewer[bot]"),
           body: legacy_clean_comment_body,

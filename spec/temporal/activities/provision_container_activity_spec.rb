@@ -52,6 +52,8 @@ RSpec.describe Activities::ProvisionContainerActivity do
 
     # @spec EGRESS-POLICY-006
     it "snapshots the resolved egress policy on the run before provisioning" do
+      allow(File).to receive(:file?).and_call_original
+      allow(File).to receive(:file?).with(a_string_ending_with("/.credentials.json")).and_return(false)
       activity.execute(agent_run_id: agent_run.id)
 
       snapshot = AgentRuns::EgressPolicy::Snapshot.from_record(agent_run.reload)

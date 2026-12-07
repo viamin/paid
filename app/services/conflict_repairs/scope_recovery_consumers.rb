@@ -4,12 +4,18 @@ module ConflictRepairs
   # @spec AUTO-MERGE-015
   class ScopeRecoveryConsumers
     CAPABILITY_KEY = "paid_scope_recovery_consumer"
-    PROTOCOL = 1
-    CAPABILITY = { "protocol" => PROTOCOL, "timeout_artifacts" => true, "replacement_ranges" => true }.freeze
+    PROTOCOL = 2
+    CAPABILITY = {
+      "protocol" => PROTOCOL,
+      "timeout_artifacts" => true,
+      "replacement_ranges" => true,
+      "bounded_attempts" => true,
+      "typed_failures" => true
+    }.freeze
     MAX_AGE = 1.minute
 
     def self.capability
-      components = [ ReassessAutomaticConflictScopeJob, AutomaticScopeReassessment, ReassessScope ]
+      components = [ ReassessAutomaticConflictScopeJob, AutomaticScopeReassessment, ReassessScope, AssessScope ]
       return unless components.all? do |component|
         component.const_defined?(:SCOPE_RECOVERY_PROTOCOL, false) &&
           component.const_get(:SCOPE_RECOVERY_PROTOCOL, false) == PROTOCOL

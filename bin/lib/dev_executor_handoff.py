@@ -698,18 +698,14 @@ class ExecutorHandoff:
         web = []
         for pid in snapshot:
             try:
-                args = bounded_bytes(Path('/proc') / str(pid) / 'cmdline').split(b'\0')
-                if b'bin/rails' in args and b'server' in args:
-                    self.verify_descendant(pid, rows['web']['pid'], snapshot)
-                    self.verify_pin(pid, state)
-                    web.append(pid)
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-            except HandoffError:
+                self.verify_descendant(pid, rows['web']['pid'], snapshot)
+                self.verify_pin(pid, state)
+                self.verify_web_health(pid)
+                web.append(pid)
+            except (FileNotFoundError, ProcessLookupError, HandoffError):
                 continue
         if len(web) != 1:
             raise HandoffError('executor web process ownership is unknown')
-        self.verify_web_health(web[0])
         supervisor = self.detached_supervisor(target)
         return {'workers': workers, 'jobs': {'pid': jobs['pid'], 'start_ticks': snapshot[jobs['pid']]['start_ticks']},
                 'web': {'pid': web[0], 'start_ticks': snapshot[web[0]]['start_ticks']}, 'supervisor': supervisor}

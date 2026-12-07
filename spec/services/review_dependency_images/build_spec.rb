@@ -147,6 +147,22 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
     expect(backend).to have_received(:create_container).once
   end
 
+  # @spec CONTAINER-RUNTIME-065
+  it "refuses to commit when the admitted native verification fails" do
+    allow(backend).to receive(:exec_in_container) do |_container, argv, **_options, &output|
+      failed = argv.last.include?("worker_admission_native_spec.rb")
+      output.call(:stdout, failed ? "native verification failed" : "complete")
+      [ "", "", failed ? 1 : 0 ]
+    end
+
+    described_class.call(build: record, backend: backend)
+
+    expect(record.reload).to have_attributes(status: "failed")
+    expect(record.receipt).to include("last_exit_code" => 1, "cleanup_verified" => true)
+    expect(backend).not_to have_received(:commit_container)
+    expect(backend).to have_received(:create_container).once
+  end
+
   it "retains bounded diagnostics through the existing secret scrubber" do
     secret = "ghp_" + "a" * 36
     allow(backend).to receive(:exec_in_container).and_yield(:stdout, "package error #{secret}").and_return([ "package error #{secret}", "", 1 ])

@@ -63,6 +63,58 @@ RSpec.describe PartialCloseouts::AuditEvidence do
     )
   end
 
+  # @spec PARTIAL-CLOSEOUT-069
+  it "supplies a complete merged PR description once beyond the former prefix limit" do
+    source_pr.update!(body: "a" * 6_001)
+
+    builder = described_class.new(issue:, agent_run:)
+    packet = JSON.parse(builder.call)
+    delivery = packet.fetch("merged_prs").first
+
+    expect(delivery.fetch("body")).to eq(source_pr.body)
+    expect(delivery).not_to have_key("body_chunks")
+    expect(delivery.fetch("body_digest")).to eq(Digest::SHA256.hexdigest(source_pr.body))
+    expect(builder.coverage).to include("complete" => true)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-069
+  it "identifies a merged PR body when its finite description limit is exhausted" do
+    source_pr.update!(body: "a" * 72_001)
+
+    builder = described_class.new(issue:, agent_run:)
+    builder.call
+
+    expect(builder.coverage).to include("complete" => false)
+    expect(builder.coverage.fetch("reasons")).to include("merged_pr_body_truncated")
+    expect(builder.coverage.fetch("components")).to include(
+      hash_including("kind" => "merged_pr_body", "pr_number" => source_pr.github_number,
+        "status" => "truncated", "recovery_owner" => "paid")
+    )
+  end
+
+  # @spec PARTIAL-CLOSEOUT-069
+  it "keeps a merged PR description just below the finite limit complete" do
+    source_pr.update!(body: "a" * 71_999)
+
+    builder = described_class.new(issue:, agent_run:)
+    packet = JSON.parse(builder.call)
+
+    expect(packet.fetch("merged_prs").first.fetch("body")).to eq(source_pr.body)
+    expect(builder.coverage).to include("complete" => true)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-069
+  it "does not retrieve a same-number PR body from another tenant" do
+    other_project = create(:project)
+    create(:issue, :pull_request, project: other_project, github_number: source_pr.github_number,
+      github_html_url: source_pr.github_html_url, pr_review_phase: "merged", body: "Other tenant evidence")
+    source_pr.update!(body: "Source tenant evidence")
+
+    packet = JSON.parse(described_class.call(issue:, agent_run:))
+
+    expect(packet.fetch("merged_prs").first.fetch("body")).to eq("Source tenant evidence")
+  end
+
   # @spec PARTIAL-CLOSEOUT-057
   it "keeps a failed closeout_verification result visible without representing it as satisfied" do
     persist_assessment!
