@@ -557,10 +557,6 @@ class AgentRun < ApplicationRecord
     select((column_names - excluded).map { |c| "#{table_name}.#{c}" })
   }
 
-  def update_columns(attributes)
-    super(attributes)
-  end
-
   def settings_user
     initiating_user || project&.effective_owner
   end

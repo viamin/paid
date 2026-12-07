@@ -1109,7 +1109,10 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   without host mounts, provider credentials or a daemon socket, with a maximum
   of one CPU, 3 GiB RAM, 128 PIDs and 2,700 seconds. A changed approved envelope
   SHALL create a new recipe identity without renewing spent receipts or their
-  original deadlines. Before repository execution,
+  original deadlines. Before image commit, fresh nonroot native bridge and worker
+  lifecycle/boot checks SHALL pass inside the same admitted container and deadline;
+  a failure SHALL prevent commit without creating another container or attempt.
+  Before repository execution,
   Paid SHALL enforce public HTTP/HTTPS egress, block private/reserved IPv4
   destinations and disable IPv6; enforcement failure SHALL stop the build.
   Loopback and Docker DNS SHALL remain available. Timeout or failure SHALL
