@@ -764,6 +764,16 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(run.error_message).to include("Authorization for review was withdrawn")
     end
 
+    # @spec AUTOMATION-PHASES-013
+    it "keeps automatic work without a mapped phase capability queued" do
+      run = create(:agent_run, :queued, :automatic, project:, goal: "maintenance",
+        maintenance_guidance: "Refresh dependencies")
+      configure_phases({ "coding" => false })
+
+      expect(described_class.call(run)).to be false
+      expect(run.reload.status).to eq("queued")
+    end
+
     it "keeps queued work covered by an active continuation grant" do
       issue = create(:issue, project: project, github_state: "open")
       run = queued_auto_pick_run(issue: issue)
