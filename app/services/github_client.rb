@@ -87,7 +87,7 @@ class GithubClient
 
   class IncompleteReviewsError < Error; end
   class IncompleteComparisonError < Error; end
-  class HeadMovedError < IncompleteComparisonError; end
+  class ComparisonMovedError < IncompleteComparisonError; end
 
   COMPARE_FILE_LIMIT = 300
   COMPARISON_FILE_STATUSES = %w[added removed modified renamed copied changed unchanged].freeze
@@ -475,13 +475,16 @@ class GithubClient
   # @param repo [String] Repository in "owner/name" format
   # @param number [Integer] Pull request number
   # @param max_files [Integer] Maximum complete file list accepted
+  # @param base_sha [String, nil] Admitted comparison base, when already captured
   # @param head_sha [String, nil] Admitted review head, when already captured
   # @return [Array<Hash>] :filename, :status, :additions, :deletions, :patch
   # @spec REVIEW-VERIFY-007
-  def detailed_pull_request_files(repo, number, max_files: 100, head_sha: nil)
+  def detailed_pull_request_files(repo, number, max_files: 100, base_sha: nil, head_sha: nil)
     refs = pull_request_ref_oids(repo, number)
     raise IncompleteComparisonError, "Current pull request refs are unavailable" if refs[:base].blank? || refs[:head].blank?
-    raise HeadMovedError, "Pull request head moved before comparison" if head_sha && head_sha != refs[:head]
+    if (base_sha && base_sha != refs[:base]) || (head_sha && head_sha != refs[:head])
+      raise ComparisonMovedError, "Pull request refs moved before comparison"
+    end
 
     detailed_compare_files(repo, refs[:base], refs[:head], max_files: max_files)
   end

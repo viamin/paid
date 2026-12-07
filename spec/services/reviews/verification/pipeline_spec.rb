@@ -292,7 +292,7 @@ RSpec.describe Reviews::Verification::Pipeline do
         { base: "base-one", head: head_sha }, { base: "base-two", head: head_sha }
       )
       allow(client).to receive(:detailed_pull_request_files) do |*_, **options|
-        raise GithubClient::HeadMovedError unless options[:base_sha] == "base-two"
+        raise GithubClient::ComparisonMovedError unless options[:base_sha] == "base-two"
 
         files
       end
@@ -340,9 +340,9 @@ RSpec.describe Reviews::Verification::Pipeline do
       new_head = "bbb222bbb222"
       allow(client).to receive(:pull_request_ref_oids).and_return({ base: "base-sha", head: new_head })
       allow(client).to receive(:detailed_pull_request_files)
-        .with(project.full_name, 42, head_sha: head_sha).and_raise(GithubClient::HeadMovedError)
+        .with(project.full_name, 42, base_sha: "base-sha", head_sha: head_sha).and_raise(GithubClient::ComparisonMovedError)
       allow(client).to receive(:detailed_pull_request_files)
-        .with(project.full_name, 42, head_sha: new_head).and_return(files)
+        .with(project.full_name, 42, base_sha: "base-sha", head_sha: new_head).and_return(files)
 
       run_pipeline
 
@@ -382,9 +382,9 @@ RSpec.describe Reviews::Verification::Pipeline do
       new_head = "bbb222bbb222"
       stub_pull_request_heads([ head_sha, new_head, new_head ])
       allow(client).to receive(:detailed_pull_request_files)
-        .with(project.full_name, 42, head_sha: head_sha).and_raise(GithubClient::HeadMovedError)
+        .with(project.full_name, 42, base_sha: "base-sha", head_sha: head_sha).and_raise(GithubClient::ComparisonMovedError)
       allow(client).to receive(:detailed_pull_request_files)
-        .with(project.full_name, 42, head_sha: new_head).and_return(files)
+        .with(project.full_name, 42, base_sha: "base-sha", head_sha: new_head).and_return(files)
 
       result = run_pipeline
 

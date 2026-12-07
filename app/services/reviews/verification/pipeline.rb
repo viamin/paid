@@ -66,13 +66,13 @@ module Reviews
           @attempt = attempt
           begin
             run_attempt!
-            stable = head_stable?
-          rescue GithubClient::HeadMovedError
+            stable = comparison_stable?
+          rescue GithubClient::ComparisonMovedError
             stable = false
           end
 
           break if stable
-          raise HeadMovedError, "head moved before posting on attempt #{attempt}" if attempt >= MAX_ATTEMPTS
+          raise HeadMovedError, "comparison refs moved before posting on attempt #{attempt}" if attempt >= MAX_ATTEMPTS
         end
 
         post_review
@@ -91,7 +91,7 @@ module Reviews
         @verdicts_summary = { confirmed: 0, plausible: 0, refuted: 0 }
 
         pr = pull_request
-        @head_sha = current_head_sha
+        @base_sha, @head_sha = current_refs.values_at(:base, :head)
 
         files = fetch_files
         changed_lines = ChangedLines.from_files(files)
@@ -109,20 +109,20 @@ module Reviews
 
       def fetch_files
         @github_client.detailed_pull_request_files(@project.full_name, @agent_run.source_pull_request_number,
-          head_sha: @head_sha)
+          base_sha: @base_sha, head_sha: @head_sha)
       end
 
-      def head_stable?
-        current_head_sha == @head_sha
+      def comparison_stable?
+        current_refs == { base: @base_sha, head: @head_sha }
       end
 
-      def current_head_sha
+      def current_refs
         refs = @github_client.pull_request_ref_oids(@project.full_name, @agent_run.source_pull_request_number)
         if refs.values_at(:base, :head).any?(&:blank?)
           raise GithubClient::IncompleteComparisonError, "Current PR refs are unavailable"
         end
 
-        refs.fetch(:head)
+        refs
       end
 
       def run_find(files, pr)
