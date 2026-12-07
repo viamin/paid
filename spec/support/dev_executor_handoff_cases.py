@@ -155,6 +155,64 @@ class ExecutorCases(unittest.TestCase):
                 self.executor.primary_rows(self.editing)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_recorded_primary_cannot_use_another_procfile(self):
+        proc, command, _process = self.generation_primary_fixture()
+        path = proc / '120/cmdline'
+        path.write_bytes(path.read_bytes().replace(b'Procfile.primary', b'Procfile.other'))
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaises(HandoffError):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_recorded_primary_requires_a_regular_private_procfile(self):
+        _proc, command, _process = self.generation_primary_fixture()
+        primary = Path(self.state['new_readiness']) / 'Procfile.primary'
+        primary.unlink()
+        primary.mkdir()
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaises(HandoffError):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_duplicate_recorded_primary_controllers_are_refused(self):
+        proc, command, process = self.generation_primary_fixture()
+        args = [part.decode() for part in (proc / '120/cmdline').read_bytes().split(b'\0') if part]
+        process(121, 1, args, 'overmind')
+        (proc / '121/exe').unlink()
+        (proc / '121/exe').symlink_to(self.root / 'overmind')
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaises(HandoffError):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_recorded_primary_cannot_hide_an_unknown_pane(self):
+        _proc, command, _process = self.generation_primary_fixture()
+        self.orphan_panes.append(('foreign', '%3', 160, '1', ''))
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaises(HandoffError):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_recorded_primary_identity_is_checked_again_after_pane_discovery(self):
+        proc, command, _process = self.generation_primary_fixture()
+
+        def changed(argv, **kwargs):
+            output = command(argv, **kwargs)
+            if argv[0] == 'tmux' and 'list-panes' in argv:
+                path = proc / '120/cmdline'
+                path.write_bytes(path.read_bytes().replace(b'Procfile.primary', b'Procfile.other'))
+            return output
+
+        with patch.object(self.manager, 'command', side_effect=changed), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'controller changed'):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def test_verified_orphan_primary_rows_bind_both_service_panes(self):
         _proc, command, _process = self.orphan_primary_fixture()
         with patch.object(self.manager, 'command', side_effect=command), \
