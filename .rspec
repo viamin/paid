@@ -1,4 +1,6 @@
 --require spec_helper
+--pattern spec/lib/paid/dev_executor_handoff_spec.rb
+--seed 6202
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/generation-primary-compatibility-red.json
