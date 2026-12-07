@@ -287,6 +287,55 @@ RSpec.describe Reviews::Verification::Pipeline do
 
   describe "failure handling" do
     # @spec REVIEW-VERIFY-007
+    it "retries a base movement before comparison retrieval at the same head" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(
+        { base: "base-one", head: head_sha }, { base: "base-two", head: head_sha }
+      )
+      allow(client).to receive(:detailed_pull_request_files) do |*_, **options|
+        raise GithubClient::HeadMovedError unless options[:base_sha] == "base-two"
+
+        files
+      end
+
+      result = run_pipeline
+
+      expect(result[:metrics][:attempts]).to eq(2)
+      expect(poster).to have_received(:call).once.with(
+        agent_run: agent_run, body: anything, comments: anything, commit_sha: head_sha
+      )
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "retries a base movement after verification instead of posting the earlier diff" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(
+        { base: "base-one", head: head_sha }, { base: "base-two", head: head_sha }
+      )
+      stub_files_for_retry
+      stub_retry_llm_sequence
+
+      result = run_pipeline
+
+      expect(result[:metrics][:attempts]).to eq(2)
+      expect(poster).to have_received(:call).once.with(
+        agent_run: agent_run, body: anything,
+        comments: [ hash_including(line: 7, body: "Fresh anchor.") ], commit_sha: head_sha
+      )
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "fails without posting when the base keeps advancing at the same head" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(
+        { base: "base-one", head: head_sha }, { base: "base-two", head: head_sha },
+        { base: "base-two", head: head_sha }, { base: "base-three", head: head_sha }
+      )
+      stub_files_for_retry
+      stub_retry_llm_sequence
+
+      expect { run_pipeline }.to raise_error(described_class::HeadMovedError)
+      expect(poster).not_to have_received(:call)
+    end
+
+    # @spec REVIEW-VERIFY-007
     it "pins the uncached head when REST metadata still reports the prior head" do
       new_head = "bbb222bbb222"
       allow(client).to receive(:pull_request_ref_oids).and_return({ base: "base-sha", head: new_head })
