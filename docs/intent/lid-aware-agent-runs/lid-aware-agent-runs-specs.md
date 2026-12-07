@@ -75,3 +75,34 @@
   `app/temporal/activities/create_pull_request_activity.rb`.
   *Test:* `spec/services/lid/planning_contract_spec.rb`,
   `spec/temporal/activities/create_pull_request_activity_spec.rb`.
+
+## Proposed planning approval policy
+
+The following unchecked claims are proposed under RDR-085 and tracked by
+[#6158](https://github.com/viamin/paid/issues/6158). They do not assert shipped
+behavior or authorize implementation before Final handoff.
+
+- [ ] **LID-RUNS-008** — When a project configures planning approvals, the system
+  SHALL keep the approval policy independent from Full/Scoped/disabled coverage,
+  preserve existing coverage values, and default absent policy to stage approvals.
+- [ ] **LID-RUNS-009** — While consolidated planning approval is effective, the
+  agent SHALL draft linked HLD/LLD/EARS artifacts, edge audits, provisional
+  decisions and verification strategy without routine intermediate approval stops,
+  and SHALL request essential missing information or resolve contradictory
+  constraints before relying on an invented answer.
+- [ ] **LID-RUNS-010** — Before implementation under consolidated planning
+  approval, the system SHALL require authorized approval of the presented plan's
+  exact artifact revision and scope, including its decision summary and links;
+  pending, rejected or stale decisions SHALL NOT authorize continuation.
+- [ ] **LID-RUNS-011** — When approved intent materially changes under consolidated
+  planning approval, the system SHALL require approval of the changed plan revision
+  before implementation continues and SHALL preserve prior decision history.
+- [ ] **LID-RUNS-012** — When exposing a project's planning approval policy, native
+  UI and external-agent API/MCP contracts SHALL expose equivalent effective policy
+  and decision state, distinguish coverage from approval timing, and honor
+  reconciled repository instructions and existing authorization controls.
+- [ ] **LID-RUNS-013** — While consolidated planning approval is effective, the
+  system SHALL preserve authored/inferred provenance, proposed/approved decision
+  distinction, test-first execution, @spec linkage and coherence reporting, and
+  SHALL NOT treat plan approval as RDR acceptance, expanded execution authority,
+  merge approval or deployment approval.

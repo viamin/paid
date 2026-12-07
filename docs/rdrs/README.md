@@ -71,6 +71,12 @@ cycles.
 
 ## Index
 
+### Proposed LID workflow
+
+| RDR | Title | Status | Priority |
+| --- | --- | --- | --- |
+| [RDR-085](RDR-085-consolidated-lid-planning-approval.md) | Consolidated LID Planning Approval | Accepted | P2 |
+
 ### Foundation (Core Technology Stack)
 
 | RDR | Title | Status | Priority |
