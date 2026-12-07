@@ -8,8 +8,8 @@ module PartialCloseouts
   class AuditEvidence
     MAX_SOURCE_BODY = 16_000
     MAX_MERGED_PRS = 8
-    MAX_PR_BODY = 6_000
-    MAX_PR_BODY_CHUNKS = 12
+    MAX_PR_BODY = 72_000
+    LEGACY_PR_BODY_LIMIT = 6_000
     MAX_RUN_SUMMARY = 3_000
     MAX_VERIFICATION_SUMMARY = 1_000
 
@@ -32,6 +32,16 @@ module PartialCloseouts
           url == pr.url || (url.blank? && (parent_id == issue.id || candidates.one?))
         end
         [ [ pr.number, pr.url ], row&.last ]
+      end
+    end
+
+    def self.legacy_truncated_pr_bodies_for(issue, closeout)
+      bodies = pr_bodies_for(issue, closeout)
+      closeout.merged_prs.last(MAX_MERGED_PRS).filter_map do |pr|
+        next unless bodies[[ pr.number, pr.url ]].to_s.length > LEGACY_PR_BODY_LIMIT
+
+        { "kind" => "merged_pr_body", "status" => "truncated", "pr_number" => pr.number,
+          "url" => pr.url, "recovery_owner" => "paid" }
       end
     end
 
@@ -133,9 +143,8 @@ module PartialCloseouts
         url: pr.url,
         body_digest: pr.body_digest,
         body: body.first(MAX_PR_BODY),
-        body_chunks: body_chunks(body),
         body_missing: body.empty?,
-        body_truncated: body.length > maximum_pr_body_length,
+        body_truncated: body.length > MAX_PR_BODY,
         body_changed_during_audit: Digest::SHA256.hexdigest(body) != pr.body_digest,
         originating_run_id: run&.id,
         run_status: run&.status,
@@ -148,16 +157,6 @@ module PartialCloseouts
         verification_missing: verification.empty?,
         verification_summary_truncated: verification_summary.length > MAX_VERIFICATION_SUMMARY
       }
-    end
-
-    def body_chunks(body)
-      body.first(maximum_pr_body_length).scan(/.{1,#{MAX_PR_BODY}}/m).each_with_index.map do |text, index|
-        { index:, text: }
-      end
-    end
-
-    def maximum_pr_body_length
-      MAX_PR_BODY * MAX_PR_BODY_CHUNKS
     end
 
     def incomplete_components(delivery)

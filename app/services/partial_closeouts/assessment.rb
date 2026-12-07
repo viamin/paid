@@ -296,6 +296,9 @@ module PartialCloseouts
       components = Array(coverage.is_a?(Hash) ? coverage["components"] : nil).filter_map do |component|
         component.deep_stringify_keys if component.is_a?(Hash)
       end
+      if coverage.is_a?(Hash) && !coverage.key?("components") && Array(coverage["reasons"]).include?("merged_pr_body_truncated")
+        components = AuditEvidence.legacy_truncated_pr_bodies_for(issue, @evidence || Issues::CloseoutEvidence.call(issue))
+      end
       pr_bodies = components.select do |component|
         component["kind"] == "merged_pr_body" && component["status"] == "truncated"
       end
@@ -304,7 +307,7 @@ module PartialCloseouts
       numbers = pr_bodies.filter_map { |component| component["pr_number"] }.map { |number| "##{number}" }.join(", ")
       {
         "kind" => "refresh_merged_pr_evidence",
-        "explanation" => "Paid must retrieve the complete merged PR description for #{numbers} in bounded chunks before another acceptance audit.",
+        "explanation" => "Paid must retrieve the complete merged PR description for #{numbers} within the bounded audit input before another acceptance audit.",
         "recovery_owner" => "paid",
         "affected_components" => pr_bodies,
         "after_recovery" => substantive_next_action
