@@ -363,7 +363,7 @@ class RunnersController < ApplicationController
       .for_runner(@runner.runner_key)
       .from_runner_login
       .order(created_at: :desc, id: :desc)
-    @managed_runner_oauth_connection = scope.where(revoked_at: nil).first || scope.first
+    @managed_runner_oauth_connection = scope.active.first || scope.where(revoked_at: nil).first || scope.first
   end
 
   def validate_runner_key_enabled!

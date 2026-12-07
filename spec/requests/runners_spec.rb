@@ -543,6 +543,9 @@ RSpec.describe "Runners" do
       expect(response.body).to include(credential.expiry_label)
       expect(response.body).to include("Host-forwarded credentials stay separate")
       expect(response.body).to include(new_runner_login_flow_path(return_to: edit_runner_path(runner)))
+      expect(response.body.scan(credential.name).size).to eq(1)
+      expect(response.body).to include("Add setup token")
+      expect(response.body).not_to include("Manage setup tokens", "Token stored")
       expect(response.body).not_to include(credential.token)
     end
 
@@ -601,6 +604,22 @@ RSpec.describe "Runners" do
       expect(response).to have_http_status(:ok)
       expect(response.body).to include(active.name, "Active")
       expect(response.body).not_to include(revoked.name)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "selects an older active login instead of a newer expired login" do
+      active = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Active Runner Login", expires_at: 2.days.from_now,
+        metadata: { "source" => "browser_completed_login" }, created_at: 2.hours.ago)
+      expired = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Expired Runner Login", expires_at: 1.hour.ago,
+        metadata: { "source" => "browser_completed_login" }, created_at: 1.hour.ago)
+
+      get edit_runner_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include(active.name, "Active")
+      expect(response.body).not_to include(expired.name)
     end
   end
 

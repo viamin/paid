@@ -56,7 +56,7 @@
 
           <p class="mt-4 text-xs text-gray-500">Host-forwarded credentials stay separate: a devcontainer or host login is used only when no managed OAuth connection is selected, and neither source automatically updates the other.</p>
 
-          <% credentials = @runner.runner_credentials.active %>
+          <% credentials = @runner.runner_credentials.active.where.not(id: @runner.runner_credentials.from_runner_login) %>
           <% if credentials.any? %>
             <div class="mt-4 space-y-2">
               <% credentials.each do |credential| %>
