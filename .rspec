@@ -1,4 +1,8 @@
 --require spec_helper
 --format progress
 --color
---profile 5
+--default-path spec
+--pattern {spec/services/feature_intents/assess_design_artifact_candidates_spec.rb,spec/services/feature_intents/persist_design_artifact_findings_spec.rb}
+--seed 6166
+--format json
+--out tmp/test_prof/traceability.json
