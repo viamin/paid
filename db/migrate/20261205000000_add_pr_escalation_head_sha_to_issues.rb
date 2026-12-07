@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# @spec PR-ESCALATION-029
+# @spec PR-ESCALATION-033
 class AddPrEscalationHeadShaToIssues < ActiveRecord::Migration[8.1]
   def change
     add_column :issues, :pr_escalation_head_sha, :string, limit: 40,
