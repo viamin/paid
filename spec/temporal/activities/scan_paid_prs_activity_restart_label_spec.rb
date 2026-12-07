@@ -29,6 +29,21 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       )
     end
 
+    def observe_issue_lock
+      state = { held: false }
+      allow(issue).to receive(:with_lock).and_wrap_original do |method, *args, &block|
+        method.call(*args) do
+          state[:held] = true
+          begin
+            block.call
+          ensure
+            state[:held] = false
+          end
+        end
+      end
+      state
+    end
+
     before do
       allow(project).to receive(:client).and_return(github_client)
       allow(repository_provider).to receive(:remove_label)
@@ -130,6 +145,71 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         allow(timeline_provider).to receive(:fetch_issue_timeline).and_return([ draft_transition ])
         expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(true)
         expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(false)
+      end
+
+      # @spec PR-ESCALATION-033
+      it "accepts a trusted owner conversion in ignored label integration mode" do
+        project.update!(label_integration_mode: "ignored")
+
+        expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(true)
+        expect(issue.reload.pr_review_phase).to eq("restarted")
+      end
+
+      # @spec PR-ESCALATION-033
+      it "retrieves transition history outside the issue row lock" do
+        lock_state = observe_issue_lock
+        allow(timeline_provider).to receive(:fetch_issue_timeline) do
+          expect(lock_state[:held]).to be(false)
+          [ draft_transition ]
+        end
+
+        expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(true)
+      end
+
+      # @spec PR-ESCALATION-033
+      it "removes the provider label outside the issue row lock" do
+        lock_state = observe_issue_lock
+        allow(repository_provider).to receive(:remove_label) { expect(lock_state[:held]).to be(false) }
+
+        expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(true)
+      end
+    end
+
+    context "when an observed ready cycle receives a draft conversion" do
+      let(:issue) do
+        create(:issue, :pull_request, project: project, github_number: 42,
+          pr_review_phase: "draft", last_scanned_head_sha: head_sha, labels: [ "paid-generated" ])
+      end
+
+      before { project.update!(allowed_github_usernames: [ "owner" ]) }
+
+      # @spec PR-ESCALATION-033
+      it "keeps a legitimate conversion usable after an unrelated scan advances its timestamp" do
+        ready_data = OpenStruct.new(draft: false, head: pr_data.head)
+        travel_to(10.minutes.ago) do
+          expect(activity.send(:maybe_advance_to_ready, project, issue, ready_data)).to be(true)
+        end
+        allow(timeline_provider).to receive(:fetch_issue_timeline)
+          .and_return([ draft_transition.with(created_at: 5.minutes.ago) ])
+        issue.update!(last_pr_scan_at: 1.minute.ago)
+
+        expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(true)
+        expect(issue.reload.pr_review_phase).to eq("restarted")
+      end
+
+      # @spec PR-ESCALATION-033
+      it "does not rebind a prior conversion to a head first observed while already draft" do
+        ready_data = OpenStruct.new(draft: false, head: pr_data.head)
+        travel_to(10.minutes.ago) do
+          expect(activity.send(:maybe_advance_to_ready, project, issue, ready_data)).to be(true)
+        end
+        allow(timeline_provider).to receive(:fetch_issue_timeline)
+          .and_return([ draft_transition.with(created_at: 5.minutes.ago) ])
+        issue.update!(last_pr_scan_at: 1.minute.ago, last_scanned_head_sha: "b" * 40)
+        moved_draft = OpenStruct.new(draft: true, head: OpenStruct.new(sha: "b" * 40))
+
+        expect(activity.send(:maybe_restart_draft, project, issue, moved_draft)).to be(false)
+        expect(issue.reload.pr_review_phase).to eq("ready")
       end
     end
 

@@ -91,7 +91,14 @@ Three owner-initiated ways in, one outcome:
    `restarted` phase only after provider timeline evidence shows that a trusted
    owner converted it to draft after the current scan cycle began and while the
    cycle's recorded HEAD remains current. An escalated PR uses its escalation
-   start as that cycle boundary. A pre-existing draft state,
+   start as that cycle boundary. A ready cycle records its first observed ready
+   timestamp and HEAD; unrelated scans do not move that boundary. A new HEAD
+   can begin a new ready cycle only while the provider still reports ready.
+   Existing ready rows without that observation fail closed when already draft.
+   Label integration mode is independent of owner conversion authority. Fetch
+   provider evidence before the row lock, compare the captured cycle under the
+   lock, then remove any obsolete provider label after committing.
+   A pre-existing draft state,
    label churn, an unavailable history, an untrusted conversion, or an event
    from a prior cycle is not an authorization.
 3. **Unblock from the dashboard.** Applies the same clearing immediately,

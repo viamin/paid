@@ -53,12 +53,17 @@
   `spec/temporal/activities/dismiss_escalation_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
-- [x] **PR-ESCALATION-029** — A ready or escalated pull request SHALL restart
+- [x] **PR-ESCALATION-033** — A ready or escalated pull request SHALL restart
   from a draft conversion only when provider-neutral timeline history records a
   `converted_to_draft` event by a trusted owner after the current cycle began
   and the live draft PR HEAD equals the HEAD recorded for that cycle. An
-  escalated pull request's cycle begins at its escalation. Concurrent scans
-  SHALL consume that cycle's transition once only.
+  escalated pull request's cycle begins at its escalation. A ready cycle SHALL
+  retain the timestamp and HEAD first observed ready, independently of ordinary
+  scan timestamps. A HEAD first observed while already draft SHALL NOT acquire
+  a ready-cycle grant. Concurrent scans SHALL consume that transition once only.
+  Label integration mode SHALL NOT itself deny an authenticated owner action.
+  Provider history and label calls SHALL occur outside the issue row lock; the
+  atomic state transition SHALL reject changed cycle identity.
   The system SHALL fail closed and preserve the escalation, counters, reset
   markers, token allowance, and holds when the PR was already draft, history is
   unavailable, the actor is untrusted, the event is old, or the HEAD changed.
