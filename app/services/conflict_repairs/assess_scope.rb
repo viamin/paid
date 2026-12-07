@@ -157,7 +157,7 @@ module ConflictRepairs
       when AgentHarness::RateLimitError then "transient_provider"
       else
         causes = [ error.original_error, error.cause ]
-        return "transient_transport" if causes.any? { |cause| cause.is_a?(Faraday::TimeoutError) || cause.is_a?(Faraday::ConnectionFailed) }
+        return "transient_transport" if causes.any? { |cause| cause.is_a?(Faraday::TimeoutError) || cause.is_a?(Faraday::ConnectionFailed) || cause.is_a?(Faraday::SSLError) }
 
         "deterministic_unavailable"
       end

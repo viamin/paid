@@ -126,7 +126,7 @@ module ConflictRepairs
     end
 
     def api_failure_category(error)
-      if error.status.nil? && (error.cause.is_a?(Faraday::TimeoutError) || error.cause.is_a?(Faraday::ConnectionFailed))
+      if error.status.nil? && (error.cause.is_a?(Faraday::TimeoutError) || error.cause.is_a?(Faraday::ConnectionFailed) || error.cause.is_a?(Faraday::SSLError))
         return "transient_transport"
       end
 

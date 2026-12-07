@@ -668,8 +668,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
         "status" => "queued", "failure_category" => "transient_transport", "attempts_consumed" => 1)
     end
 
-    def wrapped_transport_error
-      cause = Faraday::ConnectionFailed.new("Connection failed")
+    def wrapped_transport_error(cause = Faraday::ConnectionFailed.new("Connection failed"))
       raise GithubClient::ApiError, "Provider request failed", cause:
     rescue GithubClient::ApiError => error
       error
@@ -885,6 +884,16 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       error = AgentHarness::Error.new("Request failed", original_error: Faraday::SSLError.new("SSL_read interrupted"))
       allow(ConflictRepairs::AssessScope).to receive(:call).and_call_original
       allow(Llm::Request).to receive(:call).and_raise(error)
+
+      expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "queued", "failure_category" => "transient_transport", "attempts_consumed" => 1)
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
+
+    it "retries an SSL failure preserved as a provider API cause" do # @spec AUTO-MERGE-015
+      allow(client).to receive(:pull_request).and_raise(wrapped_transport_error(Faraday::SSLError.new("SSL_read interrupted")))
 
       expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
 

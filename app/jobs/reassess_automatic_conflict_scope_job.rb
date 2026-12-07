@@ -22,7 +22,7 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
     retry_or_stop(run, "transient_harness_timeout", "perform_timeout") if run
   rescue AgentHarness::TimeoutError
     retry_or_stop(run, "transient_harness_timeout", "agent_harness_timeout") if run
-  rescue Faraday::TimeoutError, Faraday::ConnectionFailed
+  rescue Faraday::TimeoutError, Faraday::ConnectionFailed, Faraday::SSLError
     retry_or_stop(run, "transient_transport", "provider_transport_failure") if run
   rescue StandardError => error
     update_request(run, "failed", reason: error.class.name) if run
