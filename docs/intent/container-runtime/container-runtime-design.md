@@ -1425,6 +1425,10 @@ unused on the current host. Empty RubyGems checksums and malformed metadata
 refuse the fallback commit; unavailable validation preserves staged work and
 reports a bounded failure naming the affected staged paths and a Bundler repair
 and retry route, without exposing lockfile contents or raw transport output.
+Paid-owned verification must preserve the dependency lockfile state it received.
+A check that changes a lockfile blocks publication and retains that work for
+repair, even if the resulting metadata parses. Agent dependency edits already
+present before verification remain eligible for the staged validation.
 Legacy lockfiles without checksums and non-RubyGems sources
 retain Bundler's rules. Validation does not resolve dependencies, change pins,
 restore a prior lockfile, grant another attempt, or substitute for CI and review.
