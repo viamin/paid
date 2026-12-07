@@ -16,7 +16,7 @@ module ReviewDependencyImages
       set -eu
       apt-get update -qq
       apt-get install -y --no-install-recommends libclang-dev unzip iptables
-      install -d -o 1001 -g 1001 /workspace/review-build #{Manifest::BUNDLE_PATH} /tmp/bundle-config
+      install -d -o 1001 -g 1001 /workspace/review-build /workspace/review-native-check /workspace/review-native-tmp #{Manifest::BUNDLE_PATH} /tmp/bundle-config
     SH
     NETWORK_SETUP = <<~SH.freeze
       set -eu
@@ -47,6 +47,24 @@ module ReviewDependencyImages
       export PATH="$CARGO_HOME/bin:$HOME/.local/share/paid-temporal-build/protoc/bin:$PATH"
       bundle install --jobs 1 --retry 0
       bundle check
+      git worktree add --detach /workspace/review-native-check "$SOURCE_REVISION"
+      cd /workspace/review-native-check
+      ruby -e "$INPUT_VERIFIER"
+      export LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR=/workspace/review-native-tmp
+      printf '#!/bin/sh\\nexit 0\\n' > "$TMPDIR/executable-probe"
+      chmod 700 "$TMPDIR/executable-probe"
+      "$TMPDIR/executable-probe"
+      rm "$TMPDIR/executable-probe"
+      bundle exec ruby -rtemporalio/worker -rjson -rdigest -rtmpdir -e '
+        abort "Nonroot UTF-8 runtime required" unless Process.uid == 1001 && Encoding.default_external == Encoding::UTF_8
+        paths = File.readlines("/proc/self/maps").filter_map { |line| line.split.last if line.include?("temporalio_bridge") }.uniq
+        abort "Native bridge not loaded" if paths.empty?
+        puts JSON.generate(uid: Process.uid, tmpdir: Dir.tmpdir,
+          native_bridges: paths.to_h { |path| [path, Digest::SHA256.file(path).hexdigest] })
+      '
+      RAILS_ENV=test bundle exec rspec spec/lib/paid/worker_admission_native_spec.rb spec/lib/paid/temporal_worker_dependency_boot_spec.rb --format progress
+      cd /workspace/review-build
+      git worktree remove --force /workspace/review-native-check
     SH
 
     def self.recipe_digest
