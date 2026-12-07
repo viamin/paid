@@ -224,11 +224,15 @@
   *Test:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/dev_worker_generations_spec.rb`.
 
-- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-010** — When a local worker snapshot is
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-010** — When a local worker snapshot is
   requested, Paid SHALL commit the effective source only in a private local
   branch/worktree using normal hooks, preserving primary HEAD, index and edits.
   Unsafe paths, unresolved conflicts, excessive inputs, hook failures or source
   races SHALL defer before admission. Recovery SHALL retain the exact commit.
+  Untracked `.devcontainer` source SHALL retain the same path, secret, byte and
+  symlink checks as other source directories. The primary-only
+  `in_progress_sessions.md` note SHALL remain outside the captured source while
+  its edits remain part of the preservation signature.
   *Tests:* `spec/support/dev_worker_snapshot_cases.py`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-011** — When converting a mutable primary

@@ -138,6 +138,30 @@ class SnapshotCases(unittest.TestCase):
         with self.assertRaises(HandoffError):
             SourceSnapshot(self.root).capture(self.destination)
 
+    def test_untracked_devcontainer_source_is_captured_without_primary_edits(self):
+        script = self.root / '.devcontainer/start-application.sh'
+        script.parent.mkdir()
+        script.write_text('#!/bin/sh\nexec bin/setup\n')
+        script.chmod(0o755)
+        head = self.git('rev-parse', 'HEAD')
+        index = (self.root / '.git/index').read_bytes()
+        SourceSnapshot(self.root).capture(self.destination)
+        self.assertEqual((self.destination / '.devcontainer/start-application.sh').read_bytes(), script.read_bytes())
+        self.assertEqual((self.destination / '.devcontainer/start-application.sh').stat().st_mode & 0o777, 0o755)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), head)
+        self.assertEqual((self.root / '.git/index').read_bytes(), index)
+
+    def test_session_index_remains_primary_only_and_signature_tracks_its_edits(self):
+        note = self.root / 'in_progress_sessions.md'
+        note.write_text('TIA session\n')
+        signature, _ = SourceSnapshot(self.root).inputs()
+        result = SourceSnapshot(self.root).capture(self.destination)
+        self.assertEqual(result['excluded_operational_notes'], ['in_progress_sessions.md'])
+        self.assertTrue(note.exists())
+        self.assertFalse((self.destination / note.name).exists())
+        note.write_text('updated TIA session\n')
+        self.assertNotEqual(SourceSnapshot(self.root).inputs()[0], signature)
+
     def test_edited_symlink_cannot_copy_external_data(self):
         (self.root / 'app/new.rb').symlink_to('/etc/passwd')
         with self.assertRaises(HandoffError):
