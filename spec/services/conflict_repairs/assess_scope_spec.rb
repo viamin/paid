@@ -129,6 +129,16 @@ RSpec.describe ConflictRepairs::AssessScope do
       expect(result).to have_attributes(status: "unavailable", failure_category: "transient_transport")
       expect(result.to_h.keys).to contain_exactly("status", "explanation", "base_imported_paths", "repair_authored_paths")
     end
+
+    it "retains a wrapped SSL category without changing the activity payload" do # @spec AUTO-MERGE-015
+      error = AgentHarness::Error.new("Request failed", original_error: Faraday::SSLError.new("SSL_read interrupted"))
+      allow(Llm::Request).to receive(:call).and_raise(error)
+
+      result = described_class.call(agent_run:, base_comparison:, result_comparison:)
+
+      expect(result).to have_attributes(status: "unavailable", failure_category: "transient_transport")
+      expect(result.to_h.keys).to contain_exactly("status", "explanation", "base_imported_paths", "repair_authored_paths")
+    end
   end
 
   it "bounds the harness request by the supplied enclosing deadline" do # @spec AUTO-MERGE-011

@@ -849,5 +849,48 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
         "status" => "unavailable", "failure_category" => "deterministic_unavailable")
     end
+
+    it "retries an SSL provider failure and completes the same bounded assessment" do # @spec AUTO-MERGE-015
+      allow(client).to receive(:pull_request).and_raise(Faraday::SSLError.new("SSL_read interrupted"))
+
+      expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+      request = run.reload.external_metadata.fetch("automatic_scope_recovery")
+      expect(request).to include("status" => "queued", "failure_category" => "transient_transport", "attempts_consumed" => 1)
+      allow(client).to receive(:pull_request).and_return(pr)
+
+      travel_to(Time.iso8601(request.fetch("retry_at"))) do
+        expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      end
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "approved", "attempts_consumed" => 2, "deadline_at" => request.fetch("deadline_at"))
+      expect(ConflictRepairScopeEvidence.where(agent_run: run).sole).to have_attributes(status: "approved")
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
+
+    it "bounds repeated SSL provider failures by the original attempt allowance" do # @spec AUTO-MERGE-015
+      allow(client).to receive(:pull_request).and_raise(Faraday::SSLError.new("SSL handshake interrupted"))
+      original = run.reload.external_metadata.fetch("automatic_scope_recovery")
+
+      3.times { execute }
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "exhausted", "failure_category" => "transient_retry_exhausted", "attempts_consumed" => 3,
+        "deadline_at" => original.fetch("deadline_at"))
+      expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
+
+    it "retains a wrapped SSL category through the real assessor" do # @spec AUTO-MERGE-015
+      error = AgentHarness::Error.new("Request failed", original_error: Faraday::SSLError.new("SSL_read interrupted"))
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_call_original
+      allow(Llm::Request).to receive(:call).and_raise(error)
+
+      expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "queued", "failure_category" => "transient_transport", "attempts_consumed" => 1)
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
   end
 end
