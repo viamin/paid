@@ -3,6 +3,7 @@
 require "rails_helper"
 require "shellwords"
 require "open3"
+require "tmpdir"
 
 RSpec.describe Containers::GitOperations do
   # @spec TEST-SUITE-011, TEST-SUITE-017
@@ -1285,15 +1286,18 @@ RSpec.describe Containers::GitOperations do
       def stub_staged_lockfile(content, filename: "Gemfile.lock")
         allow(container_service).to receive(:execute).and_return(success_result)
         stub_auto_commit_prerequisites(status_stdout: " M #{filename}\n", staged_stdout: "#{filename}\n")
-        allow(container_service).to receive(:execute)
-          .with([ "git", "show", ":#{filename}" ], timeout: nil, stream: false)
-          .and_return(Containers::Provision::Result.success(stdout: content, stderr: "", exit_code: 0))
-        allow(container_service).to receive(:execute).with(array_including("ruby", "-rbundler"), anything) do |command, **options|
-          stdout, stderr, status = Open3.capture3(*command, stdin_data: options.fetch(:stdin_data))
-          if status.success?
-            Containers::Provision::Result.success(stdout:, stderr:, exit_code: status.exitstatus)
-          else
-            Containers::Provision::Result.failure(error: "lock validation failed", stdout:, stderr:, exit_code: status.exitstatus)
+        allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything) do |command, **|
+          Dir.mktmpdir("paid-staged-lock") do |directory|
+            File.write(File.join(directory, "Gemfile"), "")
+            File.write(File.join(directory, filename), content)
+            system("git", "init", "--quiet", directory, exception: true)
+            system("git", "-C", directory, "add", "--", filename, exception: true)
+            stdout, stderr, status = Open3.capture3(*command, chdir: directory)
+            if status.success?
+              Containers::Provision::Result.success(stdout:, stderr:, exit_code: status.exitstatus)
+            else
+              Containers::Provision::Result.failure(error: "lock validation failed", stdout:, stderr:, exit_code: status.exitstatus)
+            end
           end
         end
       end
