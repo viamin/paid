@@ -453,11 +453,15 @@ class Generations:
             return environment
         return None
 
-    def primary_socket_absent(self):
+    def primary_socket_path(self):
         path = Path(self.environment.get('PAID_DEV_UPDATE_OVERMIND_SOCKET',
                                          self.environment.get('OVERMIND_SOCKET', str(self.root / '.overmind.sock'))))
         if not path.is_absolute():
             path = self.root / path
+        return path
+
+    def primary_socket_absent(self):
+        path = self.primary_socket_path()
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
                 probe.settimeout(1)
