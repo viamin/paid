@@ -474,6 +474,42 @@ RSpec.describe Inbox::Queue do
       expect(failed_run.reload.status).to eq("timeout")
     end
 
+    %w[ready closed].each_with_index do |endpoint, index|
+      # @spec OPERATOR-INBOX-002M
+      it "releases source recovery when an unlinked PR becomes #{endpoint}" do
+        source_issue = create_manual_review_issue(github_number: 9848 + index * 2,
+          reason: "Draft PR ##{9849 + index * 2} stopped before review readiness: Container stopped")
+        pull_request = create(:issue, :pull_request, project:, github_number: 9849 + index * 2,
+          parent_issue: nil, pr_review_phase: "draft", labels: [ "paid-hold-review" ])
+        failed_status = endpoint == "ready" ? :timeout : :retried
+        failed_run = create(:agent_run, failed_status, project:, issue: source_issue,
+          pull_request_number: pull_request.github_number, goal: "create_pr")
+
+        attributes = endpoint == "ready" ? { pr_review_phase: "ready" } : { github_state: "closed" }
+        pull_request.update!(attributes)
+        entries = described_class.call(user: user)
+
+        expect(source_issue.reload).to have_attributes(paid_state: "completed", manual_review_reason: nil)
+        expect(entries).not_to include(have_attributes(kind: described_class::MANUAL_REVIEW_KIND, issue: source_issue))
+        expect(failed_run.reload.status).to eq(failed_status.to_s)
+        expect(pull_request.reload.labels).to include("paid-hold-review")
+      end
+    end
+
+    # @spec OPERATOR-INBOX-002M
+    it "preserves an unrelated source hold when an unlinked PR reaches ready" do
+      source_issue = create_manual_review_issue(github_number: 9854, reason: "Round limit reached.")
+      pull_request = create(:issue, :pull_request, project:, github_number: 9855,
+        parent_issue: nil, pr_review_phase: "draft")
+      failed_run = create(:agent_run, :timeout, project:, issue: source_issue,
+        pull_request_number: pull_request.github_number, goal: "create_pr")
+
+      pull_request.update!(pr_review_phase: "ready")
+
+      expect(source_issue.reload).to have_attributes(paid_state: "manual_review", manual_review_reason: "Round limit reached.")
+      expect(failed_run.reload.status).to eq("timeout")
+    end
+
     # @spec OPERATOR-INBOX-002B @spec NOTIFICATION-SEVERITY-008
     it "returns typed entries for visible blocking notifications" do
       notification = create_action_required_notification

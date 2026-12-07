@@ -160,7 +160,7 @@
   `spec/services/inbox/availability_spec.rb`, `spec/requests/inbox_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
-- [x] **OPERATOR-INBOX-002M** — When a terminal `create_pr` run leaves its
+- [ ] **OPERATOR-INBOX-002M** — When a terminal `create_pr` run leaves its
   source issue with a matching open draft pull request, failure finalization
   SHALL park the source issue in `manual_review` instead of the retryable
   `failed` state. The existing manual-review Inbox entry SHALL identify the
@@ -174,7 +174,10 @@
   `paid-hold-review` on that pull request remains an independent human-only
   decision and SHALL remain visible. When GitHub later reports that pull
   request ready or closed, reconciliation SHALL clear only this source
-  recovery hold while retaining its failed-run history.
+  recovery hold while retaining its failed-run history. A missing parent link
+  SHALL NOT strand the hold when a matching failed/retried `create_pr` run
+  identifies its source issue in the same project. Unrelated manual-review
+  reasons and independent pull-request holds SHALL remain unchanged.
   *Code:* `app/temporal/activities/mark_agent_run_failed_activity.rb`,
   `app/services/inbox/manual_review_recovery.rb`,
   `app/services/inbox/reconcile_manual_review_recovery.rb`,
