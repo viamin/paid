@@ -96,7 +96,9 @@ Three owner-initiated ways in, one outcome:
    `pr_ready_cycle_head_sha`; unrelated scans do not move that boundary. A new HEAD
    can begin a new ready cycle only while the provider still reports ready.
    Existing ready rows without that observation fail closed when already draft.
-   Label integration mode is independent of owner conversion authority. Fetch
+   Ready-phase conversions work in every label integration mode. Ignored-mode
+   escalations retain the local `PullRequests::Unblock` dismissal contract from
+   the label-integration-mode design. Fetch
    provider evidence before the row lock, compare the captured cycle under the
    lock, then remove any obsolete provider label after committing.
    A pre-existing draft state,

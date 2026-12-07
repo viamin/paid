@@ -61,7 +61,9 @@
   retain the timestamp and HEAD first observed ready, independently of ordinary
   scan timestamps. A HEAD first observed while already draft SHALL NOT acquire
   a ready-cycle grant. Concurrent scans SHALL consume that transition once only.
-  Label integration mode SHALL NOT itself deny an authenticated owner action.
+  Label integration mode SHALL NOT itself deny a ready-phase owner conversion.
+  In ignored mode, escalated PRs SHALL retain the local `PullRequests::Unblock`
+  contract instead of accepting provider conversion as escalation dismissal.
   Provider history and label calls SHALL occur outside the issue row lock; the
   atomic state transition SHALL reject changed cycle identity.
   The system SHALL fail closed and preserve the escalation, counters, reset

@@ -148,11 +148,12 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       # @spec PR-ESCALATION-033
-      it "accepts a trusted owner conversion in ignored label integration mode" do
+      it "preserves ignored-mode escalations for the local unblock action" do
         project.update!(label_integration_mode: "ignored")
 
-        expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(true)
-        expect(issue.reload.pr_review_phase).to eq("restarted")
+        expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(false)
+        expect(issue.reload.pr_review_phase).to eq("escalated")
+        expect(repository_provider).not_to have_received(:remove_label)
       end
 
       # @spec PR-ESCALATION-033
@@ -194,6 +195,16 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       before { project.update!(allowed_github_usernames: [ "owner" ]) }
+
+      # @spec PR-ESCALATION-033
+      it "accepts trusted ready-cycle conversions in ignored label integration mode" do
+        project.update!(label_integration_mode: "ignored")
+        ready_data = OpenStruct.new(draft: false, head: pr_data.head)
+        expect(activity.send(:maybe_advance_to_ready, project, issue, ready_data)).to be(true)
+
+        expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(true)
+        expect(issue.reload.pr_review_phase).to eq("restarted")
+      end
 
       # @spec PR-ESCALATION-033
       it "keeps a legitimate conversion usable after an unrelated scan advances its timestamp" do
