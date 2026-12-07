@@ -1,4 +1,8 @@
 --require spec_helper
 --format progress
 --color
---profile 5
+--default-path spec
+--pattern {spec/services/containers/git_operations_spec.rb}
+--seed 6205
+--format json
+--out tmp/test_prof/auto-commit-lock.json
