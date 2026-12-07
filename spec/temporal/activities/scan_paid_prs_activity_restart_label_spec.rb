@@ -200,7 +200,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       it "accepts trusted ready-cycle conversions in ignored label integration mode" do
         project.update!(label_integration_mode: "ignored")
         ready_data = OpenStruct.new(draft: false, head: pr_data.head)
-        expect(activity.send(:maybe_advance_to_ready, project, issue, ready_data)).to be(true)
+        travel_to(1.minute.ago) do
+          expect(activity.send(:maybe_advance_to_ready, project, issue, ready_data)).to be(true)
+        end
 
         expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(true)
         expect(issue.reload.pr_review_phase).to eq("restarted")
