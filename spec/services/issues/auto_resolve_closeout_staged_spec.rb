@@ -184,7 +184,7 @@ RSpec.describe Issues::AutoResolveCloseout do
     end
 
     it "keeps omitted verification history incomplete despite a newly optimistic audit" do
-      (CloseoutVerifications::Evidence::MAX_RECORDS + 1).times do |index|
+      (CloseoutVerifications::Evidence::MAX_HISTORY_RECORDS + 1).times do |index|
         receipt(target: format("%040x", index + 1))
       end
       receipt

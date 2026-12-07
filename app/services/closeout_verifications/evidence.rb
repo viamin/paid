@@ -8,7 +8,7 @@ module CloseoutVerifications
   # @spec PARTIAL-CLOSEOUT-057
   class Evidence
     MAX_CURRENT_RECORDS = 12
-    MAX_RECORDS = 8
+    MAX_HISTORY_RECORDS = 8
     MAX_OMITTED_CRITERIA = 12
     MAX_ERROR = 2_000
     MAX_OUTPUT_BYTES = 2_000
@@ -247,8 +247,8 @@ module CloseoutVerifications
       records.transform_values do |entries|
         current, history = entries.partition { |record| record["current"] }
         omitted_current = current.first([ current.size - MAX_CURRENT_RECORDS, 0 ].max)
-        omitted_history = history.first([ history.size - MAX_RECORDS, 0 ].max)
-        selected = history.last(MAX_RECORDS) + current.last(MAX_CURRENT_RECORDS)
+        omitted_history = history.first([ history.size - MAX_HISTORY_RECORDS, 0 ].max)
+        selected = history.last(MAX_HISTORY_RECORDS) + current.last(MAX_CURRENT_RECORDS)
         next selected if selected.empty?
 
         selected[0] = selected.first.merge(omission_fields(omitted_history, omitted_current))

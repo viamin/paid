@@ -334,7 +334,7 @@ RSpec.describe CloseoutVerifications::Evidence do
 
   # @spec PARTIAL-CLOSEOUT-057
   it "changes the revision when an omitted criterion loses its reviewed mapping" do
-    stub_const("#{described_class}::MAX_RECORDS", 1)
+    stub_const("#{described_class}::MAX_HISTORY_RECORDS", 1)
     persist_assessment!(criterion_keys: [ "Merged evidence", "Second check" ])
     mappings = [ "Merged evidence", "Second check" ].map { |key| approve_mapping(criterion_key: key) }
     mappings.each { |mapping| create_verification_run(mapping:) }
