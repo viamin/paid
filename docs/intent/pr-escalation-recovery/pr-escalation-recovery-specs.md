@@ -53,7 +53,7 @@
   `spec/temporal/activities/dismiss_escalation_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
-- [ ] **PR-ESCALATION-033** — A ready or escalated pull request SHALL restart
+- [x] **PR-ESCALATION-033** — A ready or escalated pull request SHALL restart
   from a draft conversion only when provider-neutral timeline history records a
   `converted_to_draft` event by a trusted owner after the current cycle began
   and the live draft PR HEAD equals the HEAD recorded for that cycle. An
