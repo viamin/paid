@@ -58,6 +58,34 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
     expect(agent_run).not_to have_received(:provision_execution_environment)
   end
 
+  # @spec PARTIAL-CLOSEOUT-067
+  it "uses the admitted prerequisite host even when another host is preferred" do
+    agent_run.update!(goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, synthetic: true,
+      external_metadata: agent_run.external_metadata.merge("technical_prerequisite_capacity" => { "host" => "admitted" }))
+    stub_compatible_host([ "other", "admitted" ])
+    stub_provisioning
+    stub_command_execution
+
+    result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+    expect(result).to be_success
+    expect(agent_run).to have_received(:provision_execution_environment).with(container_host: "admitted")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-067
+  it "does not provision a prerequisite on a replacement host when the admitted host disappears" do
+    agent_run.update!(goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, synthetic: true,
+      external_metadata: agent_run.external_metadata.merge("technical_prerequisite_capacity" => { "host" => "missing" }))
+    stub_compatible_host([ "other" ])
+    stub_provisioning
+    stub_command_execution
+
+    result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+    expect(result).not_to be_success
+    expect(agent_run).not_to have_received(:provision_execution_environment)
+  end
+
   context "with a reviewed execution limit" do
     before do
       stub_compatible_host

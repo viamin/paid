@@ -22,6 +22,66 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-064
     allow(backend).to receive(:backing_storage_observation) { { scope: "verified", available_bytes: 20.gigabytes, observed_at: Time.current } }
   end
 
+  context "when rechecking a scheduler-admitted image" do
+    let(:reservation) do
+      create(:execution_reservation,
+        review_dependency_build: create(:review_dependency_build, project: project, user: owner))
+    end
+    let(:observed_agent_bytes) { 3.gigabytes }
+    let(:fresh_sample) { true }
+    let(:admitted_snapshot) do
+      instance_double(Capacity::DockerSnapshot::Snapshot,
+        fresh?: fresh_sample, degraded?: false, backing_storage_available?: true,
+        backing_storage_available_bytes: 16.gigabytes, available_memory_bytes: 2.gigabytes,
+        to_run_admission_h: { agent_memory_bytes: observed_agent_bytes })
+    end
+
+    before do
+      FeatureFlags.enable!(:central_execution_admission, project: project)
+      reservation.update!(state: "waiting")
+      reservation.update!(state: "admitted", admitted_at: Time.current, dispatch_job_id: SecureRandom.uuid)
+      create(:agent_run, project: project, status: "running", container_host: "local",
+        external_metadata: { "requested_resources" => {
+          "cpu_quota" => 100_000, "memory_bytes" => 4.gigabytes, "disk_bytes" => 1.gigabyte
+        } })
+      allow(backend).to receive(:system_info).and_return(
+        { "MemTotal" => 32.gigabytes, "NCPU" => 8, "PaidHostMemAvailable" => 5.gigabytes })
+      allow(Capacity::DockerSnapshot).to receive(:call).and_return(admitted_snapshot)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "rechecks remaining growth without reserving observed usage and the admitted image twice" do
+      expect do
+        described_class.ensure_capacity!(project: project, user: owner, backend: backend,
+          already_admitted: true, execution_reservation: reservation)
+      end.not_to raise_error
+    end
+
+    context "when agent usage is unobserved" do
+      let(:observed_agent_bytes) { 0 }
+
+      # @spec EXECUTION-ADMISSION-003
+      it "retains the full unobserved growth reserve" do
+        expect do
+          described_class.ensure_capacity!(project: project, user: owner, backend: backend,
+            already_admitted: true, execution_reservation: reservation)
+        end.to raise_error(described_class::DeferredError)
+      end
+    end
+
+    context "when the observation is stale" do
+      let(:fresh_sample) { false }
+
+      # @spec EXECUTION-ADMISSION-003
+      it "does not use stale observed usage to release headroom" do
+        expect do
+          described_class.ensure_capacity!(project: project, user: owner, backend: backend,
+            already_admitted: true, execution_reservation: reservation)
+        end.to raise_error(described_class::DeferredError)
+      end
+    end
+  end
+
   it "admits and enqueues just one build for unchanged dependency inputs" do
     first = described_class.call(project: project, user: owner, revision: revision, backend: backend)
     expect(first.status).to eq("queued")
@@ -167,5 +227,92 @@ RSpec.describe ReviewDependencyImages::Prepare do # @spec CONTAINER-RUNTIME-064
   ensure
     connection&.exec("SELECT pg_advisory_unlock(#{key})")
     connection&.close
+  end
+
+  context "with central execution admission enabled" do
+    let!(:running_agent) { create(:agent_run, :running, project: project, container_host: backend.identifier) }
+
+    before do
+      FeatureFlags.enable!(:central_execution_admission, project: project)
+      owner.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 10, max_parallel_agents_per_project: 1)
+    end
+
+    # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-009
+    it "persists an approved request while the project's execution slot is occupied" do
+      record = nil
+      expect {
+        record = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+      }.not_to raise_error
+
+      expect(ReviewDependencyBuild.count).to eq(1)
+      expect(record&.status).to eq("pending_admission")
+      expect(record&.receipt).to include("attempt_consumed" => false, "limits" => ReviewDependencyBuild::LIMITS)
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+      expect(owner.settings.reload.max_parallel_agents_per_project).to eq(1)
+      reservation = record.execution_reservations.sole
+      expect(reservation).to have_attributes(state: "requested", kind: "review_dependency_image",
+        cpu_quota: 100_000, memory_bytes: 3.gigabytes, execution_timeout_seconds: 2700)
+      expect(reservation.request_expires_at).to eq(reservation.requested_at + 1.hour)
+    end
+
+    # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-009
+    it "keeps repeated pending requests on one unspent source attempt" do
+      first = second = nil
+      expect {
+        first = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+        second = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+      }.not_to raise_error
+
+      expect(ReviewDependencyBuild.count).to eq(1)
+      expect(first&.id).to eq(second&.id)
+      expect(first&.status).to eq("pending_admission")
+      expect(ExecutionReservation.count).to eq(1)
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    end
+
+    # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-010
+    it "keeps a converted project on the scheduler path after the flag is disabled" do
+      first = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+      expiry = first.execution_reservations.sole.request_expires_at
+      FeatureFlags.disable!(:central_execution_admission, project: project)
+      allow(client).to receive(:file_content).with("viamin/paid", path: "Gemfile", ref: revision)
+        .and_return("changed dependency inputs")
+
+      second = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+
+      expect(second.id).not_to eq(first.id)
+      expect(second.status).to eq("pending_admission")
+      expect(first.execution_reservations.sole.request_expires_at).to eq(expiry)
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    end
+
+    # @spec EXECUTION-ADMISSION-001 EXECUTION-ADMISSION-009
+    it "persists the request without waiting for the scheduler's admission lock" do
+      key = ProcessRunQueueJob::ADVISORY_LOCK_KEY
+      connection = PG.connect(ActiveRecord::Base.connection.raw_connection.conninfo_hash.compact_blank)
+      connection.exec("SELECT pg_advisory_lock(#{key})")
+
+      expect {
+        described_class.call(project: project, user: owner, revision: revision, backend: backend)
+      }.not_to raise_error
+
+      expect(ReviewDependencyBuild.count).to eq(1)
+      expect(ReviewDependencyBuild.first&.status).to eq("pending_admission")
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    ensure
+      connection&.exec("SELECT pg_advisory_unlock(#{key})")
+      connection&.close
+    end
+
+    # @spec EXECUTION-ADMISSION-009
+    it "leaves admission and delivery to the scheduler even when capacity is immediately available" do
+      running_agent.update!(status: "completed", completed_at: Time.current)
+
+      record = described_class.call(project: project, user: owner, revision: revision, backend: backend)
+
+      expect(record.status).to eq("pending_admission")
+      expect(ReviewDependencyBuild.active_count).to eq(0)
+      expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+    end
   end
 end

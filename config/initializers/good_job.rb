@@ -113,6 +113,18 @@ Rails.application.configure do
       cron: "1-59/5 * * * *",
       class: "PollWorkflowHealthCheckJob"
     },
+    reconcile_image_executions: {
+      cron: "1-59/5 * * * *",
+      class: "ReconcileImageExecutionsJob",
+      queue: "maintenance",
+      description: "Reconcile expired scheduler-owned review image resources"
+    },
+    review_dependency_prewarm: {
+      cron: "7-59/15 * * * *",
+      class: "ReviewDependencyImages::PrewarmJob",
+      queue: "maintenance",
+      description: "Prepare the review dependency environment after a new base or dependency identity is adopted"
+    },
     stale_run_detector: {
       cron: "2-59/5 * * * *",
       class: "StaleRunDetectorJob"
@@ -185,6 +197,12 @@ Rails.application.configure do
       class: "CloseoutVerificationRetrySweepJob",
       queue: "maintenance",
       description: "Bounded recovery of reviewed closeout verification retry generations"
+    },
+    technical_prerequisite_validation_sweep: {
+      cron: "*/5 * * * *",
+      class: "TechnicalPrerequisiteValidationSweepJob",
+      queue: "maintenance",
+      description: "Reobserve queued prerequisite validations waiting for shared execution capacity"
     },
     partial_closeout_projection_reconciliation_sweep: {
       cron: "6-59/15 * * * *",

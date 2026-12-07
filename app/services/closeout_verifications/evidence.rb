@@ -7,7 +7,9 @@ module CloseoutVerifications
   # reviewed bindings and lifetime; a passing command never satisfies a criterion.
   # @spec PARTIAL-CLOSEOUT-057
   class Evidence
-    MAX_RECORDS = 8
+    MAX_CURRENT_RECORDS = 12
+    MAX_HISTORY_RECORDS = 8
+    MAX_OMITTED_CRITERIA = 12
     MAX_ERROR = 2_000
     MAX_OUTPUT_BYTES = 2_000
     MAX_NATIVE_OUTPUT_BYTES = TechnicalPrerequisites::ValidateExecution::MAX_OUTPUT_BYTES
@@ -34,10 +36,16 @@ module CloseoutVerifications
     def self.audit_ready?(issue) = audit_ready_records?(records_for(issue))
 
     def self.audit_ready_records?(records)
-      complete = records.none? { |record| record["evidence_truncated"] || record["omitted_record_count"].to_i.positive? }
+      complete = records.none? { |record| incomplete?(record) }
       outcomes = %w[passed observed failed unavailable timeout setup_failed cleanup_failed]
       complete && records.any? { |record| record["current"] && record["outcome"].in?(outcomes) }
     end
+
+    def self.incomplete?(record)
+      record["evidence_truncated"] || record["omitted_record_count"].to_i.positive? ||
+        record["omitted_current_record_count"].to_i.positive?
+    end
+    private_class_method :incomplete?
 
     def self.current_for_run?(agent_run)
       return false unless agent_run.issue
@@ -237,15 +245,38 @@ module CloseoutVerifications
 
     def self.bound(records)
       records.transform_values do |entries|
-        omitted = entries.first([ entries.size - MAX_RECORDS, 0 ].max)
-        selected = entries.last(MAX_RECORDS)
-        if omitted.any?
-          selected[0] = selected.first.merge("omitted_record_count" => omitted.size,
-            "omitted_revision" => Digest::SHA256.hexdigest(JSON.generate(omitted.map { |record| record.except("recorded_at") })))
-        end
+        current, history = entries.partition { |record| record["current"] }
+        omitted_current = current.first([ current.size - MAX_CURRENT_RECORDS, 0 ].max)
+        omitted_history = history.first([ history.size - MAX_HISTORY_RECORDS, 0 ].max)
+        selected = history.last(MAX_HISTORY_RECORDS) + current.last(MAX_CURRENT_RECORDS)
+        next selected if selected.empty?
+
+        selected[0] = selected.first.merge(omission_fields(omitted_history, omitted_current))
         selected
       end
     end
     private_class_method :bound
+
+    def self.omission_fields(history, current)
+      fields = {}
+      if history.any?
+        fields["omitted_record_count"] = history.size
+        fields["omitted_revision"] = omission_revision(history)
+      end
+      if current.any?
+        fields["omitted_current_record_count"] = current.size
+        fields["omitted_current_criteria"] = current.first(MAX_OMITTED_CRITERIA).map do |record|
+          bounded(record["criterion_key"].to_s, 250)
+        end
+        fields["omitted_current_revision"] = omission_revision(current)
+      end
+      fields
+    end
+    private_class_method :omission_fields
+
+    def self.omission_revision(records)
+      Digest::SHA256.hexdigest(JSON.generate(records.map { |record| record.except("recorded_at") }))
+    end
+    private_class_method :omission_revision
   end
 end

@@ -10,7 +10,7 @@ RSpec.describe TemporalPatchGuards::Registry do
         workflow_name = content[/class\s+(\w+)\s+<\s+BaseWorkflow/, 1]
         next [] unless workflow_name
 
-        content.scan(/Temporalio::Workflow\.patched\("([^"]+)"\)/).flatten.map do |guard_name|
+        content.scan(/Temporalio::Workflow\.(?:patched|deprecate_patch)\("([^"]+)"\)/).flatten.map do |guard_name|
           [ "Workflows::#{workflow_name}", guard_name ]
         end
       end.uniq.sort

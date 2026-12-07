@@ -56,6 +56,18 @@ Keep this path and the worker concurrency/poller settings unchanged between
 generations. Changing a stored pool capacity requires every generation to
 finish and stop first. Never delete lease or capacity files while workers run.
 
+Without an override, the default directory is scoped to the workspace and
+container boot. All SDK generations within that boot share it; restarting the
+host or container selects a fresh directory instead of stale inode metadata.
+Adopting this layout requires a drained update, or the same explicit directory
+for both overlapping generations. Never change pool paths while workers own work.
+
+Explicit directories remain persistent. If a restart remaps their inode identities,
+startup refuses them. Stop every generation, verify every configuration and lease
+file can be locked exclusively, then archive the whole quiescent directory and
+create a private empty replacement. Preserve the original files and evidence;
+do not reset a live pool or relax its identity checks.
+
 ## Prepare a replacement
 
 1. Prepare a separate clean checkout of the tested replacement commit and
@@ -133,6 +145,17 @@ request files deliberately remain fenced to prevent an old supervisor from
 silently readmitting work. Pool and gate identities also reject files replaced
 by cleanup or copied from another generation; repair them only after the
 affected generations have safely stopped.
+
+A replaced victim admission gate also leaves the handoff pending at exit 2.
+The old generation stays fenced and alive, `handoff.json` records
+`retirement_blocker: admission_gate_changed`, and the replacement keeps serving
+once the controller revalidates both generations, both sources, the shared pool
+manifests and the owned fences. Retirement then completes only when complete
+kernel lock evidence shows no victim descriptor retains a shared admission
+lock; restoring the original gate file instead clears the recorded blocker and
+resumes the ordinary drain. The controller never rebinds a gate identity and
+never signals a fenced worker. Any other validation failure fences both
+generations again.
 
 A `retiring` result does not authorize another termination signal. The journal
 records signal intent before sending TERM: a repeated TERM would trigger the

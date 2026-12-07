@@ -30,6 +30,8 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
   before do
     FeatureFlags.enable!(:automatic_prepared_review_dependencies, project: project)
     allow(backend).to receive(:get_image).with(Containers::ImageResolver::BASE_IMAGE).and_return(base)
+    allow(backend).to receive(:get_image).with(image.digest_reference).and_return(
+      instance_double(Docker::Image, id: dependency_build.receipt.fetch("local_image_id"), info: { "Architecture" => "arm64" }))
     allow(client).to receive(:pull_request_ref_oids).with(project.full_name, 42).and_return(base: "b" * 40, head: "c" * 40)
     allow(client).to receive(:file_content).with(project.full_name, path: "Gemfile", ref: "c" * 40).and_return("gemfile")
     allow(client).to receive(:file_content).with(project.full_name, path: "Gemfile.lock", ref: "c" * 40).and_return("lockfile")
@@ -43,6 +45,41 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
 
   def admission
     run.reload.external_metadata["automatic_review_dependencies"]
+  end
+
+  # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
+  it "falls back to ordinary container options when no compatible image exists" do
+    dependency_build.update!(agent_image: nil)
+
+    expect { admit }.not_to raise_error
+    expect(admission).to include("status" => "fallback", "reason" => "compatible_image_unavailable")
+    expect(ReviewDependencyImages::Selection.provision_options(run, {})).to eq({})
+    expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+  end
+
+  # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
+  it "records ordinary review execution without reading inputs or enabling the disabled fast path" do
+    FeatureFlags.disable!(:automatic_prepared_review_dependencies, project: project)
+    expect(client).not_to receive(:pull_request_ref_oids)
+
+    admit
+
+    expect(admission).to include("status" => "fallback", "reason" => "automatic_selection_disabled")
+    expect(FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)).to be(false)
+    expect(ReviewDependencyImages::Selection.provision_options(run, {})).to eq({})
+  end
+
+  # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
+  it "discards an unused automatic image selection when its fast path is disabled", :optional_image_revocation do
+    admit
+    FeatureFlags.disable!(:automatic_prepared_review_dependencies, project: project)
+
+    admit
+
+    expect(run.reload.external_metadata).not_to have_key(ReviewDependencyImages::Selection::KEY)
+    expect(admission).to include("status" => "fallback", "reason" => "automatic_selection_disabled")
+    expect(ReviewDependencyImages::Selection.provision_options(run, {})).to eq({})
+    expect(client).to have_received(:pull_request_ref_oids).once
   end
 
   describe ".recovery_available?" do
@@ -67,6 +104,46 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     it "does not repeat a selected image at the same head, even after a failed attempt" do
       admit
       run.update!(status: "failed")
+      expect(recoverable).to be(false)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    %w[failed timeout no_output].each do |status|
+      it "retains normal #{status} retries after the prepared environment was verified" do
+        admit
+        run.update!(status: status, base_commit_sha: "c" * 40, external_metadata: run.external_metadata.merge(
+          "review_dependency_capability" => { "status" => "available" }
+        ))
+        expect(recoverable).to be(true)
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "retains the environment stop after a verified run already posted its review" do
+      admit
+      run.update!(status: "failed", base_commit_sha: "c" * 40, review_posted_at: Time.current, external_metadata: run.external_metadata.merge(
+        "review_dependency_capability" => { "status" => "available" }
+      ))
+      expect(recoverable).to be(false)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "retains a later unavailable outcome even when earlier verification succeeded" do
+      admit
+      run.update!(status: "failed", base_commit_sha: "c" * 40, external_metadata: run.external_metadata.merge(
+        described_class::KEY => admission.merge("status" => "unavailable"),
+        "review_dependency_capability" => { "status" => "available" }
+      ))
+      expect(recoverable).to be(false)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "does not use an older verified failure to override a newer review attempt" do
+      admit
+      run.update!(status: "failed", base_commit_sha: "c" * 40, external_metadata: run.external_metadata.merge(
+        "review_dependency_capability" => { "status" => "available" }
+      ))
+      create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic", source_pull_request_number: 42)
       expect(recoverable).to be(false)
     end
 
@@ -120,10 +197,9 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     expect(ReviewDependencyImages::Selection.current!(run)).to be_present
   end
 
-  [ :disabled, :manual, :non_review, :live_environment ].each do |mode|
+  [ :manual, :non_review, :live_environment ].each do |mode|
     # @spec CONTAINER-RUNTIME-080
     it "preserves the existing #{mode} path without input reads" do
-      FeatureFlags.disable!(:automatic_prepared_review_dependencies, project: project) if mode == :disabled
       run.update!(trigger_type: "manual") if mode == :manual
       run.update!(goal: "create_pr") if mode == :non_review
       run.update!(container_id: "already-live") if mode == :live_environment
@@ -154,7 +230,7 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
 
   [ :changed_inputs, :wrong_base, :wrong_runtime, :wrong_host, :revoked, :unclean ].each do |mismatch|
     # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
-    it "records an unavailable stop for #{mismatch}" do
+    it "uses ordinary review execution for #{mismatch}" do
       allow(client).to receive(:file_content).with(project.full_name, path: "Gemfile.lock", ref: "c" * 40).and_return("changed") if mismatch == :changed_inputs
       allow(base).to receive(:id).and_return("sha256:#{'e' * 64}") if mismatch == :wrong_base
       dependency_build.update!(manifest: manifest.merge("ruby_version" => "0.0.0")) if mismatch == :wrong_runtime
@@ -162,8 +238,8 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
       image.block!(reason: "revoked") if mismatch == :revoked
       dependency_build.update!(receipt: dependency_build.receipt.merge("cleanup_verified" => false)) if mismatch == :unclean
 
-      expect { admit }.to raise_error(ReviewDependencyImages::Selection::UnavailableError)
-      expect(admission).to include("status" => "unavailable", "head_sha" => "c" * 40)
+      expect { admit }.not_to raise_error
+      expect(admission).to include("status" => "fallback", "head_sha" => "c" * 40)
       expect(run.external_metadata[ReviewDependencyImages::Selection::KEY]).to be_nil
     end
   end
@@ -171,18 +247,19 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
   # @spec CONTAINER-RUNTIME-081
   it "bounds failed input reads and preserves a typed reason without provider output" do
     allow(client).to receive(:contents).and_raise(GithubClient::ApiError.new("private transport detail", status: 503))
-    expect { admit }.to raise_error(ReviewDependencyImages::Selection::UnavailableError)
-    expect(admission).to include("status" => "unavailable", "reason" => "dependency_inputs_unavailable")
+    expect { admit }.not_to raise_error
+    expect(admission).to include("status" => "fallback", "reason" => "dependency_inputs_unavailable")
     expect(admission.to_json).not_to include("private transport detail")
   end
 
   # @spec CONTAINER-RUNTIME-081
-  it "honors a recorded current-head environment failure without review prose" do
-    run.update!(external_metadata: { "automatic_review_dependencies" => { "version" => 1, "status" => "unavailable", "head_sha" => "c" * 40 } })
-    expect(described_class.blocked?(project: project, pr_number: 42, head_sha: "c" * 40)).to be(true)
-    expect(described_class.blocked?(project: project, pr_number: 42, head_sha: "e" * 40)).to be(false)
-    create(:agent_run, :completed, project: project, issue: issue, goal: "review", source_pull_request_number: 42)
-    expect(described_class.blocked?(project: project, pr_number: 42, head_sha: "c" * 40)).to be(false)
+  it "binds fallback attempt history to the current checked-out head" do
+    FeatureFlags.disable!(:automatic_prepared_review_dependencies, project: project)
+    admit
+    run.update!(base_commit_sha: "c" * 40)
+
+    expect(described_class.fallback_attempted?(project: project, pr_number: 42, head_sha: "c" * 40)).to be(true)
+    expect(described_class.fallback_attempted?(project: project, pr_number: 42, head_sha: "e" * 40)).to be(false)
   end
 
   # @spec CONTAINER-RUNTIME-081
@@ -193,25 +270,21 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
   end
 
   # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
-  it "stops real provisioning before Docker create when a compatible image is missing" do
+  it "preserves ordinary image options when no compatible prepared image exists" do
     dependency_build.update!(agent_image: nil)
-    allow(GithubClient).to receive(:new).and_return(client)
-    allow(Docker::Image).to receive(:get).and_return(base)
-    expect(Docker::Container).not_to receive(:create)
+    admit
+    options = { container_host: "local", image: "ordinary-review:latest" }
 
-    expect { run.provision_execution_environment(container_host: "local") }
-      .to raise_error(ReviewDependencyImages::Selection::UnavailableError)
-    expect(admission).to include("status" => "unavailable", "head_sha" => "c" * 40)
-    expect(run.container_id).to be_nil
+    expect(ReviewDependencyImages::Selection.provision_options(run, options)).to eq(options)
+    expect(admission).to include("status" => "fallback", "head_sha" => "c" * 40)
   end
 
   # @spec CONTAINER-RUNTIME-081
-  it "records an unknown head and a finite stop when the ref read cannot finish" do
+  it "falls back without inventing a head when the ref read cannot finish" do
     allow(client).to receive(:pull_request_ref_oids).and_raise(GithubClient::ApiError.new("unavailable", status: 503))
-    expect { admit }.to raise_error(ReviewDependencyImages::Selection::UnavailableError)
-    expect(admission).to include("status" => "unavailable")
+    expect { admit }.not_to raise_error
+    expect(admission).to include("status" => "fallback")
     expect(admission["head_sha"]).to be_nil
-    expect(described_class.blocked?(project: project, pr_number: 42, head_sha: "any-head")).to be(true)
   end
 
   # @spec CONTAINER-RUNTIME-080
@@ -235,11 +308,11 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
   end
 
   # @spec CONTAINER-RUNTIME-081
-  it "keeps the original unavailable reason when activity cleanup records the stop again" do
+  it "does not turn ordinary fallback execution into an unexecuted image failure" do
     dependency_build.update!(agent_image: nil)
-    expect { admit }.to raise_error(ReviewDependencyImages::Selection::UnavailableError)
+    expect { admit }.not_to raise_error
     described_class.record_unavailable!(run, reason: "image_validation_failed")
-    expect(admission["reason"]).to eq("compatible_image_unavailable")
+    expect(admission).to include("status" => "fallback", "reason" => "compatible_image_unavailable")
   end
 
   # @spec CONTAINER-RUNTIME-081
@@ -247,8 +320,8 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     allow(Timeout).to receive(:timeout).and_call_original
     allow(Timeout).to receive(:timeout).with(60, described_class::InputDeadlineExceeded).and_raise(described_class::InputDeadlineExceeded)
     expect(client).not_to receive(:pull_request_ref_oids)
-    expect { admit }.to raise_error(ReviewDependencyImages::Selection::UnavailableError)
-    expect(admission["status"]).to eq("unavailable")
+    expect { admit }.not_to raise_error
+    expect(admission["status"]).to eq("fallback")
   end
 
   # @spec CONTAINER-RUNTIME-081
@@ -263,7 +336,7 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     dependency_build.update!(status: "failed")
     other = create(:project, account: project.account)
     create(:review_dependency_build, project: other, status: "succeeded", dependency_key: dependency_build.dependency_key, manifest: manifest)
-    expect { admit }.to raise_error(ReviewDependencyImages::Selection::UnavailableError)
+    expect { admit }.not_to raise_error
     expect(run.reload.external_metadata[ReviewDependencyImages::Selection::KEY]).to be_nil
   end
 
@@ -284,15 +357,15 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
   it "retains the development-only boundary before source reads" do
     allow(Rails).to receive(:env).and_return(ActiveSupport::StringInquirer.new("production"))
     expect(client).not_to receive(:pull_request_ref_oids)
-    expect { admit }.to raise_error(ReviewDependencyImages::Selection::UnavailableError)
+    expect { admit }.not_to raise_error
     expect(admission["reason"]).to eq("unsupported_environment")
   end
 
   # @spec CONTAINER-RUNTIME-081
   it "records a raw GitHub transport timeout as a typed environment failure" do
     allow(client).to receive(:pull_request_ref_oids).and_raise(Faraday::TimeoutError.new("private transport detail"))
-    expect { admit }.to raise_error(ReviewDependencyImages::Selection::UnavailableError)
-    expect(admission["status"]).to eq("unavailable")
+    expect { admit }.not_to raise_error
+    expect(admission["status"]).to eq("fallback")
     expect(admission.to_json).not_to include("private transport detail")
   end
 end

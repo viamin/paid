@@ -85,6 +85,7 @@ RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002 CONTAINE
         PromptEvolutionJob
         QueueMonitorJob
         RemediationDecisionOutcomeJob
+        ReconcileImageExecutionsJob
         RecoverMissingPullRequestLabelsJob
         FeatureIntents::ReconcileDesignArtifactsPageJob
         RevertRemediationDecisionJob
@@ -94,6 +95,7 @@ RSpec.describe ApplicationJob, :no_db do # @spec UNIFIED-WORK-ITEMS-002 CONTAINE
         StaleRunDetectorJob
         StyleGuideEvolutionJob
         TemporalPatchGuardSweepJob
+        TechnicalPrerequisiteValidationSweepJob
         WorktreeOrphanCleanupJob
       ],
       metrics: %w[

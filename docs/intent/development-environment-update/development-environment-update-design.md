@@ -19,6 +19,57 @@ reading GitHub changes or launching `bin/dev-update`. This leaves explicit
 operator adoption and recovery available without making automatic updates
 responsible for choosing a new known-good revision (MAIN-CI-010).
 
+## Source Integration and Operating Adoption
+
+Source integration and operating adoption are separate outcomes. A repository
+merge records that source acceptance completed; it does not establish that a
+checkout changed, dependencies were prepared, migrations ran, or the workers
+serving work booted the merged revision. The current `GitHubPollWorkflow`
+calls `TriggerDevEnvironmentUpdateActivity` after `MergePullRequestActivity`
+reports `merged: true`, including when it only observes an already-merged pull
+request. The activity then fetches changed paths and can spawn `bin/dev-update`.
+That is the only automatic post-merge operating trigger.
+
+`bin/dev-update` may pull a checkout or prepare an immutable generation,
+install dependencies through setup, run migrations, hand off supervised
+processes, and verify worker readiness. Those are operating steps with explicit
+ordering and evidence boundaries: a completed migration does not prove worker
+adoption, and a worker handoff is not adoption until its readiness identity
+matches the pinned target. The GitHub merge itself remains a source operation.
+Webhook closeout handling records observations only and does not perform a
+development update.
+
+RDR-086 proposes a default-off deferred-adoption policy. When, and only when,
+that RDR is Final and its bootstrap prerequisite has been verified, the
+post-merge path will durably record a request pinned to the merged revision,
+changed paths, source pull request, and source-acceptance evidence instead of
+starting `bin/dev-update`. The request will preserve every contributing source
+pull request while coalescing its eligible operating target to the newest
+compatible revision. It will expose source merged, target prepared, draining,
+adoption deferred, restart failed, and worker adopted separately, including
+expected and running revisions, bounded active counts, elapsed time, and an
+actionable release condition. A successful pull is not adoption evidence.
+
+The policy is deliberately not activated by this implementation. Existing
+workers can still execute the legacy trigger, so enabling a new source-side
+gate after it merges cannot protect the first affected merge. The required
+bootstrap must be authorized and tested before any affected source merge; it
+must prevent legacy-trigger update start without disabling unrelated
+self-repository behavior. Until then, current technical merge blockers and
+the #5293, #5326, #5306, and #5358 release conditions remain independent and
+unchanged.
+
+After the supported task-safe quiescence capability exists, a separate
+operator-authorized reconciliation path will recheck the pinned target,
+source scope, checkout/dependency/schema compatibility, worker identity and
+drain readiness before starting an operating update. Unknown compatibility,
+an active or ambiguous owner, timeout, crash, retry exhaustion, or restart
+failure remains deferred and visible. Reconciliation is bounded and
+idempotent; it neither cancels active owners nor enlarges attempts, deadlines,
+shutdown budgets, or admission limits. It records an abandoned drain only
+after distinguishing it from a live updater, and never reopens admission
+during a live stop/adoption boundary.
+
 ## Database Retention
 
 Development updates run required migrations but never prune worktree databases.
@@ -207,6 +258,7 @@ the caller's generation; pre-stop abort reopens only unchanged workers.
 | Temporal worker quiescence | Consume the verified two-stage public SDK protocol for the actual supervisor cohort, retaining controller ownership through target boot verification; defer unsupported legacy workers | Activity-body file locks; sequential idle snapshots; shutdown as an admission fence; blocking notification callbacks; treating missing metadata as absence | Outstanding poll/eager reservations must settle before stop. Unknown identities cannot authorize replacement, and fresh target markers cannot prove the old process exited. See `TEMPORAL-ORCHESTRATION-021`. |
 | Recorder source boundary | Fixed role-specific readiness observations with typed public fields | Cross-container file reads, generic file readers, or process inspection | Preserves the existing safe readiness contract without making host filesystem/process access operator-controlled, and works across the independent role containers. |
 | Startup identity boundary | Snapshot before application loading and verify after worker construction | Capture only when readiness starts; reload application code after drift | A final-only snapshot can describe source newer than constants already loaded during boot; refusing the raced startup is deterministic and avoids unsafe generic reload behavior. |
+| Post-merge policy | Keep source integration distinct from a default-off, durable deferred operating-adoption request | Continue coupling all source merges to `bin/dev-update`; silently suppress updates | A reviewed source change needs its normal source gates, but it cannot honestly claim an operating change without compatibility, quiescence, and boot evidence. Suppression loses work; coupling lets an unsafe legacy updater decide operating state. |
 
 ## References
 
@@ -333,11 +385,14 @@ under one owned tmux server, and confirms the wrapper source is unchanged from
 the loaded revision. All original launch paths remain fenced through verified
 retirement. Unknown supervision continues to defer; other panes are preserved.
 
-Untracked `WORKLOG.md` and `docs/auto-pick-unblock-queue-*.md` are operational
+Untracked `WORKLOG.md`, `in_progress_sessions.md` and
+`docs/auto-pick-unblock-queue-*.md` are operational
 notes. Keep them in the primary checkout and declare their exclusion in the
 snapshot receipt. Continue binding the original primary fingerprint, including
 those notes, so concurrent edits remain detectable. Tracked documentation and
-other untracked source retain normal capture and hooks.
+other untracked source retain normal capture and hooks. `.devcontainer` is a
+source directory, including newly added startup scripts; its files retain all
+secret, symlink, mode and size checks.
 
 ## Development signing configuration
 
@@ -447,8 +502,18 @@ validate that the worktree belongs to the same repository, is distinct from the
 editing checkout, has clean committed source and has the requested revision.
 Verify frozen dependencies, database and queued-work compatibility, operating
 service identity, shared slot budgets and the required ignored configuration.
-Workflow bodies and the patch-guard registry must match the old cohort; this
-coordinator defers replay-sensitive source changes for separate qualification.
+Workflow bodies and the patch-guard registry normally match the old cohort.
+For an AgentExecutionWorkflow-only transition, preflight must replay every open
+execution against the target code before allowing a stop. Bound visibility to
+32 executions, each history to 10,000 events and 16 MiB, all histories to 64 MiB
+and the check to 45 seconds. Recheck the execution inventory and history lengths
+after replay. Failed,
+incomplete, changing or unavailable evidence defers; no workflow commands or
+activities may be sent. Compare the committed old patch registry with the target:
+only its AgentExecutionWorkflow section may differ; other workflow sections and
+top-level metadata must match. Bound both registry inputs to 64 KiB.
+Other workflow-source changes still require separate
+qualification. Repeat this read-only check during the final idle preflight.
 Preserve existing signing material through the supported configuration path;
 do not generate replacement credentials during adoption. The executor revision
 assertion must match the target actually started. Main-CI recovery configuration
@@ -460,6 +525,25 @@ must defer rather than select another target or restart the editing checkout.
 Use the existing unchanged 120-second exclusive SDK protocol for the complete
 old cohort. Revalidate target source after acknowledgement and before recording
 stop intent. Busy, changing or unknown observations defer before signals.
+
+An absent editing-checkout Overmind socket, including a command failure normalized
+by the generation manager, may use an orphaned primary tmux
+binding only after bounded discovery proves one user-owned server and its exact
+service pane chains, with no live primary Overmind or unknown panes. Bind PID
+start times, socket label and pane identities before maintenance. Capture that
+server and all owned descendants for absence verification. Target health still
+requires a real healthy Overmind supervisor; orphan discovery never authorizes
+new target readiness or automatic signals.
+
+A recorded generation may retain a live primary controller after its control
+socket pathname disappears. Recovery must bind that exact controller through
+the recorded source, primary Procfile, kernel socket ownership and its tmux
+client label. Capture the controller and every selected service descendant;
+preserve the separate SDK supervisor. Unknown owners still defer before signals.
+Both supervisors are recognized by their complete launch arguments, so a
+changed or additional option makes the owner unknown rather than acceptable.
+Supported profiles include the recorded primary’s fixed 45-second launch options
+and both the canonical SDK `Procfile` and legacy `Procfile.startup` names.
 
 After exact old worker absence, the operator stops the remaining old supervisor
 services through their normal interface and starts the accepted checkout through
@@ -477,7 +561,9 @@ leave scheduling paused for this transition.
 
 Completion requires fresh target PID/start-time identities, clean target source,
 matching executor assertions, expected service and capacity identities, a durable
-healthy supervisor, web health and loaded GoodJob identity. Only then archive
+healthy supervisor, web health and loaded GoodJob identity. Web identity uses
+supervisor ancestry, source pins and ownership of the IPv4 health listener;
+Puma's mutable process title is not an identity boundary. Only then archive
 the old managed ownership with its retirement evidence and identify the accepted
 checkout as the operating workspace. Retain an explicit retirement marker in the
 editing checkout's generation file so older bootstrap and update scripts also
@@ -539,3 +625,12 @@ Before stop intent, `--mode abort` requires unchanged original workers and safel
 aborted old admission before removing owned target requests. After stop intent,
 keep admission closed and recover the exact recorded transition. Never delete
 journals, reopen retired editing-checkout gates or restore previews as fallback.
+
+## Review dependency prewarming
+
+A periodic prewarm uses review preparation admission for the project's current
+verified default-branch revision. It shares build ownership and fingerprint
+deduplication across optional preparation requests. Unknown branch identity fails
+visibly; prewarming never substitutes an old build revision, gates reviewer
+execution or blocks update completion. Recovery never re-enables a disabled
+automatic prepared-image flag.

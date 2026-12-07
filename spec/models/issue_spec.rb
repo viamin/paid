@@ -3050,6 +3050,28 @@ RSpec.describe Issue do
   end
 
   describe "#auto_pick_create_pr_admission_hold" do
+    [ false, true ].each do |automatic|
+      # @spec EAGER-QUEUE-018
+      it "holds replacement for an unpublished result from an automatic=#{automatic} producer" do
+        issue = create(:issue)
+        producer = create(:agent_run, :failed, project: issue.project, issue:, goal: "create_pr",
+          trigger_type: automatic ? "automatic" : "manual", auto_pick: automatic,
+          result_commit_sha: nil, unpublished_result_commit_sha: "a" * 40, iterations: 0, runners_attempted: [])
+
+        expect(producer).to be_no_observable_work
+        expect(issue.auto_pick_create_pr_admission_hold).to eq(producer)
+      end
+    end
+
+    # @spec EAGER-QUEUE-018
+    it "allows ordinary admission when the failed producer retained no work" do
+      issue = create(:issue)
+      create(:agent_run, :failed, project: issue.project, issue:, goal: "create_pr", trigger_type: "manual",
+        auto_pick: false, result_commit_sha: nil, unpublished_result_commit_sha: nil, iterations: 0, runners_attempted: [])
+
+      expect(issue.auto_pick_create_pr_admission_hold).to be_nil
+    end
+
     # @spec EAGER-QUEUE-018
     it "holds automatic replacement work for this issue when a failed manual producer preserved a pushed result" do
       issue = create(:issue)

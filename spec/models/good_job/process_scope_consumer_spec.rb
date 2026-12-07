@@ -14,11 +14,26 @@ RSpec.describe GoodJob::Process, :scope_consumer_readiness do
     process = described_class.create!(id: GoodJob.capsule.tracker.process_id, state:)
 
     expect(process.reload.state["paid_scope_recovery_consumer"]).to eq(
-      "protocol" => 1, "timeout_artifacts" => true, "replacement_ranges" => true)
+      "protocol" => 2, "timeout_artifacts" => true, "replacement_ranges" => true, "bounded_attempts" => true,
+      "typed_failures" => true)
+  end
+
+  it "does not advertise typed failure support from an older loaded assessor" do
+    stub_const("ConflictRepairs::AssessScope::SCOPE_RECOVERY_PROTOCOL", 0)
+    process = described_class.create!(id: GoodJob.capsule.tracker.process_id, state:)
+
+    expect(process.reload.state["paid_scope_recovery_consumer"]).to be_nil
   end
 
   it "does not advertise compatible support when a loaded component is older" do
     stub_const("ConflictRepairs::ReassessScope::SCOPE_RECOVERY_PROTOCOL", 0)
+    process = described_class.create!(id: GoodJob.capsule.tracker.process_id, state:)
+
+    expect(process.reload.state["paid_scope_recovery_consumer"]).to be_nil
+  end
+
+  it "does not advertise retry-budget support from a loaded single-attempt job" do
+    stub_const("ReassessAutomaticConflictScopeJob::SCOPE_RECOVERY_PROTOCOL", 1)
     process = described_class.create!(id: GoodJob.capsule.tracker.process_id, state:)
 
     expect(process.reload.state["paid_scope_recovery_consumer"]).to be_nil
