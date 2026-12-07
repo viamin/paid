@@ -90,7 +90,8 @@
 - [x] **REVIEW-VERIFY-007** — The pipeline SHALL pin the PR head SHA before
   finding candidates, obtain a complete immutable comparison against the current
   named base branch, fetch verification code context at that SHA, and
-  re-check the head immediately before posting. If the head changed since
+  re-check the head immediately before posting using uncached refs for both
+  checks, regardless of cached REST metadata. If the head changed since
   pinning, including during comparison retrieval, the pipeline SHALL restart
   once against the new head instead of
   publishing stale line comments; if the head changes again, the run SHALL

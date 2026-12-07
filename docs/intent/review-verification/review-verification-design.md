@@ -103,11 +103,12 @@ Duplicate claims therefore yield exactly one comment: they share a group.
 
 ## Head SHA pinning
 
-The pipeline pins the PR head SHA when it fetches the diff. File content for
+The pipeline pins the PR head SHA from an uncached ref lookup when it fetches
+the diff. Cached REST metadata supplies only the title and body. File content for
 verification is fetched at that SHA. Final comment anchors are validated
 against the changed-line ranges parsed from that head's patches
 (`Reviews::Verification::ChangedLines`). Immediately before posting, the head
-is re-fetched:
+is re-fetched through the same uncached ref API:
 
 - unchanged → post, with `commit_id` = pinned SHA so GitHub itself anchors the
   comments to that commit;
