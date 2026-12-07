@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern spec/migrations/remove_redundant_index_for_pg_hero5541_spec.rb
+--seed 5707
+--format json
+--out tmp/test_prof/index-guard.json
