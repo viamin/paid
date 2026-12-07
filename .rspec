@@ -3,4 +3,4 @@
 --seed 6202
 --format progress
 --format json
---out tmp/test_prof/generation-primary-controller-red.json
+--out tmp/test_prof/generation-primary-review-red.json
