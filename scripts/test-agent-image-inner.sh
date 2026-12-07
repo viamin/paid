@@ -72,7 +72,7 @@ if cd /source && \
    BUNDLE_APP_CONFIG=/tmp/paid-temporal-bundle-config \
    BUNDLE_FROZEN=true \
    BUNDLE_WITH=temporal \
-   bundle install --jobs 1 --retry 0 && \
+   bundle install --jobs 1 --retry 3 && \
    BUNDLE_PATH=/tmp/paid-temporal-bundle \
    BUNDLE_APP_CONFIG=/tmp/paid-temporal-bundle-config \
    BUNDLE_FROZEN=true \

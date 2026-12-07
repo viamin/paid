@@ -178,6 +178,17 @@ RSpec.describe AgentImageBuildScript, :no_db do
         "scripts/test-paid-journey-launch-contract-inner.sh"
       )
     end
+
+    # @spec CONTAINER-RUNTIME-080
+    it "validates the agent image on main when Temporal dependency inputs change" do
+      push_paths = workflow.fetch(true).fetch("push").fetch("paths")
+
+      expect(push_paths).to include(
+        "Gemfile",
+        "Gemfile.lock",
+        "bin/install-temporal-build-tools"
+      )
+    end
   end
 
   describe PaidJourneyLaunchContract do
@@ -417,7 +428,7 @@ RSpec.describe AgentImageBuildScript, :no_db do
       inner_script = Rails.root.join("scripts/test-agent-image-inner.sh").read
 
       expect(smoke_script).to include(":/source:ro")
-      expect(inner_script).to include("bundle install --jobs 1 --retry 0")
+      expect(inner_script).to include("bundle install --jobs 1 --retry 3")
       expect(inner_script).to include("cd /source")
       expect(inner_script).to include("BUNDLE_FROZEN=true")
       expect(inner_script).to include("require 'temporalio'")
