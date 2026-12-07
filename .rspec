@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern spec/services/inbox/queue_spec.rb,spec/temporal/activities/mark_agent_run_failed_activity_spec.rb
+--seed 6023
+--format json
+--out tmp/test_prof/unlinked-recovery-red.json
