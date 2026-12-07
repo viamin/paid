@@ -698,6 +698,8 @@ module Activities
           scan_draft_pr(project, client, issue, pr_data: pr_data)
         elsif !pr_data.draft
           scan_ready_pr(project, client, issue, pr_data: pr_data)
+        else
+          retry_trigger = nil
         end
       when "escalated"
         if escalation_dismissed?(issue)
@@ -1619,12 +1621,13 @@ module Activities
     # Dismissal and draft-restart detection run ahead of this method in
     # scan_pr. Owner approval is checked here because it is an owner action
     # clearing the way to merge, not automation continuing on its own.
-    # @spec PR-ESCALATION-001
+    # @spec PR-ESCALATION-001 @spec PR-ESCALATION-029
     def scan_escalated_pr(project, client, issue, pr_data: nil)
       return nil unless project.auto_merge_enabled?
 
       pr_data ||= fetch_pr_data(client, project, issue)
       return nil if pr_data.blank?
+      return nil if pr_data.draft == true
 
       return owner_approved_trigger(issue) if owner_approval_clears_merge?(project, client, issue, pr_data)
 

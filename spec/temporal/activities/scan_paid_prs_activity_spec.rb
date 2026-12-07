@@ -9613,6 +9613,32 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "when a ready PR remains draft without an authorized conversion" do
+      let!(:pr_issue) do
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ],
+          pr_review_phase: "ready")
+      end
+
+      before do
+        enable_paid_agent_review!(project, max_review_rounds: 5)
+        create(:agent_run, :failed,
+          project: project, issue: pr_issue,
+          source_pull_request_number: 42,
+          goal: "review", completed_at: 1.minute.ago)
+        stub_github_for_pr(draft: true, reviews: [])
+      end
+
+      # @spec PR-ESCALATION-029
+      it "does not dispatch a review-goal retry" do
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+        expect(decision_types(result)).not_to include("record_review_goal_retry", "queue_review_run")
+      end
+    end
+
     context "when a ready PR with a unified failure streak is converted back to draft on GitHub" do
       let!(:pr_issue) do
         create(:issue, :pull_request,
@@ -10190,6 +10216,20 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to eq([])
+      end
+
+      # @spec PR-ESCALATION-001 PR-ESCALATION-029
+      it "does not emit owner_approved while the PR remains draft without an authorized conversion" do
+        stub_github_for_pr(
+          draft: true,
+          reviews: default_clean_copilot_review + [
+            { id: 1, user_login: "viamin", state: "APPROVED", body: "", submitted_at: Time.current }
+          ]
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
       end
     end
 
