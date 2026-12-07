@@ -184,8 +184,11 @@ RSpec.describe Issues::AutoResolveCloseout do
     end
 
     it "keeps omitted verification history incomplete despite a newly optimistic audit" do
-      8.times { |index| receipt(target: format("%040x", index + 1)) }
+      (CloseoutVerifications::Evidence::MAX_RECORDS + 1).times do |index|
+        receipt(target: format("%040x", index + 1))
+      end
       receipt
+      expect(CloseoutVerifications::Evidence.records_for(issue)).to include(hash_including("omitted_record_count" => 1))
       assessment("satisfied")
       expect(closeout).not_to eq(:closed)
       expect(client).not_to have_received(:update_issue)
