@@ -615,3 +615,12 @@ Before stop intent, `--mode abort` requires unchanged original workers and safel
 aborted old admission before removing owned target requests. After stop intent,
 keep admission closed and recover the exact recorded transition. Never delete
 journals, reopen retired editing-checkout gates or restore previews as fallback.
+
+## Review dependency prewarming
+
+A periodic prewarm uses review preparation admission for the project's current
+verified default-branch revision. It shares build ownership and fingerprint
+deduplication across optional preparation requests. Unknown branch identity fails
+visibly; prewarming never substitutes an old build revision, gates reviewer
+execution or blocks update completion. Recovery never re-enables a disabled
+automatic prepared-image flag.

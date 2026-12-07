@@ -13,15 +13,7 @@ module ReviewDependencyImages
       raise ArgumentError, "Prepared dependency pilot is development-only" if Rails.env.production?
 
       ensure_controls!(project: project, backend: backend)
-      base = backend.get_image(Containers::ImageResolver::BASE_IMAGE)
-      manifest = Manifest.new(
-        "version" => 1, "project_id" => project.id, "repository" => project.full_name,
-        "inputs" => ReadInputs.call(project: project, revision: revision, client: input_client || project.client), "base_image" => base.id,
-        "ruby_version" => "3.4.13", "ruby_abi" => "3.4.0",
-        "platform" => (base.info.fetch("Architecture") == "arm64" ? "aarch64-linux" : "x86_64-linux"),
-        "architecture" => base.info.fetch("Architecture"), "recipe" => Build.recipe_digest
-      )
-      raise ArgumentError, "Unsupported pilot architecture" unless %w[arm64 amd64].include?(base.info.fetch("Architecture"))
+      manifest = Requirements.call(project: project, revision: revision, backend: backend, client: input_client)
       result = nil
       ReviewDependencyBuild.transaction do
         ReviewDependencyBuild.connection.execute("SELECT pg_advisory_xact_lock(1357180006, 0)")
@@ -41,7 +33,7 @@ module ReviewDependencyImages
         end
         ensure_capacity!(project: project, user: user, backend: backend)
         result = existing || ReviewDependencyBuild.new(account: project.account, project: project, user: user,
-          dependency_key: manifest.key, source_revision: revision, base_image: base.id,
+          dependency_key: manifest.key, source_revision: revision, base_image: manifest.data.fetch("base_image"),
           container_host: backend.identifier, manifest: manifest.data, receipt: { "limits" => ReviewDependencyBuild::LIMITS })
         result.update!(status: "queued", user: user, started_at: nil, completed_at: nil,
           receipt: result.receipt.except("failure", "error_class", "error_message", "cleanup_verified").merge("queued_at" => Time.current.utc.iso8601(6), "attempt_consumed" => false))

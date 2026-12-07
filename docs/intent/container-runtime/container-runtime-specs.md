@@ -1249,12 +1249,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
 
 - [x] **CONTAINER-RUNTIME-080** — When a project opts into automatic prepared
-  review dependencies, a new automatic PR review SHALL select only an exact
+  review dependencies, a new automatic PR review MAY reuse only an exact
   compatible registered image using uncached head identity and bounded immutable
   dependency inputs. The match SHALL include project/account, admitted host,
   successful cleanup, active image, base image, recipe, Ruby runtime and platform.
   Selection SHALL be idempotent and retain fresh-checkout verification. Disabled
-  mode, manual/non-review runs, explicit selections and live environments SHALL
+  mode SHALL discard unused automatic selections and use ordinary review execution
+  with a fallback receipt and no image lookups. Manual/non-review runs, explicit
+  selections and live environments SHALL
   retain their existing behavior. Selection SHALL NOT build/register images,
   execute repository code on the host or alter pilot flags.
   *Code:* `ReviewDependencyImages::AutomaticSelection`,
@@ -1262,26 +1264,21 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
   `spec/services/review_dependency_images/selection_spec.rb`.
 
-- [x] **CONTAINER-RUNTIME-081** — When automatic prepared review admission or
-  image verification fails, Paid SHALL persist a sanitized typed unavailable
-  outcome and stop before provider execution. The PR scanner SHALL honor the
-  latest review run's recorded environment failure for its bound head without
-  requiring review prose or a marker, scheduling coding or granting clean-review
-  credit. A newer review or changed known head SHALL preserve normal admission;
-  an unknown-head failure SHALL remain unavailable until an explicit normal retry
-  or verified current-head prepared-image recovery. When automatic prepared reviews
-  are enabled, the scanner MAY request a review after verifying a compatible active
-  image, immutable local content, and uncached current head, only if that PR/head
-  has not already attempted the image. Recovery SHALL preserve existing review
-  budgets and active-run exclusion, SHALL NOT grant clean-review/merge credit,
-  and SHALL NOT repeat an unchanged unavailable capability. A failed automatic
-  review whose current head and selected image passed capability verification
-  without posting a review SHALL retain its existing bounded provider retry path;
-  an older limited-review marker SHALL NOT suppress that retry. A newer attempt
-  or unavailable outcome SHALL supersede that evidence. Unavailable or failed
-  probes SHALL retain the stop without writing runs or changing pilot/build flags.
+- [x] **CONTAINER-RUNTIME-081** — Automatic prepared-image selection SHALL be
+  an optional fast path. Missing, incompatible, unregistered or unavailable images
+  and bounded lookup failures SHALL record a sanitized fallback outcome and permit
+  ordinary isolated review execution with bounded in-container dependency setup.
+  Disabling the fast path SHALL avoid image/input lookups without blocking review
+  execution or changing the flag. Explicit image selections and selected-image
+  provisioning/checkout verification SHALL retain their trust checks.
+  Historical environment stops, including limited reviews, MAY receive one ordinary
+  fallback attempt per current PR head within existing review budgets. Active-run
+  exclusion and queue uniqueness SHALL prevent duplicate runs. A limited fallback
+  review at an unchanged head SHALL NOT cause an automatic retry loop, grant clean
+  review credit or satisfy missing merge validation. Actual unposted execution
+  failures SHALL retain bounded provider retries. A newly compatible unattempted
+  image or changed head MAY permit normal recovery within existing budgets.
   *Code:* `ReviewDependencyImages::AutomaticSelection`,
-  `Activities::ProvisionContainerActivity`, `Activities::CloneRepoActivity`,
   `Activities::ScanPaidPrsActivity`.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
@@ -1298,3 +1295,24 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/containers/backends/local_docker_spec.rb`,
   `spec/services/containers/backends/remote_docker_spec.rb`.
   *Code:* `Containers::Backends::LocalDocker`, `Containers::Backends::RemoteDocker`.
+
+- [x] **CONTAINER-RUNTIME-083** — Optional preparation SHALL reuse a verified
+  compatible registered image or join one scheduler-owned preparation per
+  project/host/fingerprint. Image building, admission deferral and registration
+  SHALL NOT be prerequisites for reviewer execution. Independent prewarming and
+  preparation SHALL retain authorization, capacity, expiry, finite attempts,
+  cleanup and separate registration controls. Shared requirements and selection
+  SHALL preserve fresh provisioning and checkout verification. A spent build
+  attempt SHALL NOT be silently renewed.
+  *Tests:* `spec/services/review_dependency_images/admission_spec.rb`,
+  `spec/services/review_dependency_images/automatic_selection_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-084** — When an automatic review records a versioned
+  unavailable `compatible_image_unavailable` receipt, failure streaks and review
+  round counts SHALL exclude it consistently in Ruby and database queries.
+  Other goals, manual runs and other receipt outcomes SHALL retain their
+  existing accounting. Exclusion SHALL NOT reset history or grant review credit.
+  *Tests:* `spec/services/reviews/environment_blocked_runs_spec.rb`,
+  `spec/services/pull_requests/progress_state_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_retry_limit_spec.rb`.
