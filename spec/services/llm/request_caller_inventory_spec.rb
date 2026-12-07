@@ -73,7 +73,7 @@ RSpec.describe Llm::Request do
 
   def direct_request_callers
     request_callers.select do |path|
-      source(path).include?("Llm::Request") && constant_references(path).include?("Llm::Request")
+      source(path).include?("Llm::Request") && call_receivers(path).include?("Llm::Request")
     end
   end
 
@@ -93,10 +93,6 @@ RSpec.describe Llm::Request do
       .select { |path| source(path).include?("Request.call") }
       .select { |path| call_receivers(path).include?("Request") }
       .to_h { |path| [ path, "Llm::#{File.basename(path, ".rb").camelize}" ] }
-  end
-
-  def constant_references(path)
-    syntax_nodes(path, Prism::ConstantPathNode, Prism::ConstantReadNode).map(&:slice)
   end
 
   def call_receivers(path)
