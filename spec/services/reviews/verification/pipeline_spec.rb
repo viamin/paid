@@ -4,8 +4,9 @@ require "rails_helper"
 require "ostruct"
 
 RSpec.describe Reviews::Verification::Pipeline do
-  before { configure_llm_routing(project: project)
-allow(project).to receive(:client).and_return(client)
+  before do
+    configure_llm_routing(project: project)
+    allow(project).to receive(:client).and_return(client)
     stub_pull_request_heads([ head_sha ])
     allow(client).to receive_messages(detailed_pull_request_files: files, file_content: file_content)
     allow(poster).to receive(:call).and_return(
@@ -17,7 +18,7 @@ allow(project).to receive(:client).and_return(client)
       verify_outputs: [ llm_double(confirmed_verdict) ],
       synthesize_output: llm_double(synthesized_comment)
     )
-   }
+  end
 
   after { Current.user = nil }
 
@@ -282,6 +283,31 @@ allow(project).to receive(:client).and_return(client)
   end
 
   describe "failure handling" do
+    # @spec REVIEW-VERIFY-007
+    it "retries when the head moves before comparison retrieval and pins the replacement head" do
+      new_head = "bbb222bbb222"
+      stub_pull_request_heads([ head_sha, new_head, new_head ])
+      allow(client).to receive(:detailed_pull_request_files)
+        .with(project.full_name, 42, head_sha: head_sha).and_raise(GithubClient::HeadMovedError)
+      allow(client).to receive(:detailed_pull_request_files)
+        .with(project.full_name, 42, head_sha: new_head).and_return(files)
+
+      result = run_pipeline
+
+      expect(result[:metrics][:attempts]).to eq(2)
+      expect(poster).to have_received(:call).once.with(
+        agent_run: agent_run, body: anything, comments: anything, commit_sha: new_head
+      )
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "does not publish a clean review when comparison evidence is incomplete" do
+      allow(client).to receive(:detailed_pull_request_files).and_raise(GithubClient::IncompleteComparisonError)
+
+      expect { run_pipeline }.to raise_error(GithubClient::IncompleteComparisonError)
+      expect(poster).not_to have_received(:call)
+    end
+
     # @spec REVIEW-VERIFY-003
     it "aborts without posting when the verifier fails (never a clean review)" do
       stub_llm_sequence(

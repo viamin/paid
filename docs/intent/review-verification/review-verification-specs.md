@@ -88,15 +88,20 @@
 ## Head SHA pinning
 
 - [x] **REVIEW-VERIFY-007** — The pipeline SHALL pin the PR head SHA before
-  finding candidates, fetch verification code context at that SHA, and
+  finding candidates, obtain a complete immutable comparison against the current
+  named base branch, fetch verification code context at that SHA, and
   re-check the head immediately before posting. If the head changed since
-  pinning, the pipeline SHALL restart once against the new head instead of
+  pinning, including during comparison retrieval, the pipeline SHALL restart
+  once against the new head instead of
   publishing stale line comments; if the head changes again, the run SHALL
   fail without posting. The posted review payload SHALL carry `commit_id` =
-  the pinned SHA.
+  the pinned SHA. Missing refs and incomplete or oversized comparisons SHALL
+  fail without posting a clean review.
   *Code:* `app/services/reviews/verification/pipeline.rb`,
-  `app/services/reviews/verification/post_tracked_review.rb`.
-  *Tests:* `spec/services/reviews/verification/pipeline_spec.rb`.
+  `app/services/reviews/verification/post_tracked_review.rb`,
+  `app/services/github_client.rb`.
+  *Tests:* `spec/services/reviews/verification/pipeline_spec.rb`,
+  `spec/services/github_client_spec.rb`.
 
 - [x] **REVIEW-VERIFY-008** — Every inline comment SHALL reference a valid
   changed line (right side) of the pinned head for a file changed in the PR.

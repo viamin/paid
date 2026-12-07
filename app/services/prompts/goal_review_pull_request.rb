@@ -41,11 +41,24 @@ module Prompts
       account, so write in a direct review voice and do not mention that you
       are unable to post as a bot.
 
-      You have access to the repository code (already cloned). To examine the code changes, either:
-      - Use the GitHub API (via the proxy) to retrieve the PR's `/pulls/{{pr_number}}/files` patches and review those diffs; or
-      - From the cloned repo, run an explicit diff against the PR base, for example:
-        `git fetch origin` then `git diff "$(git merge-base HEAD origin/main)"...HEAD`
-        (replace `main` with the PR's actual base branch if different).
+      You have access to the repository code (already cloned). Read the PR details
+      to obtain its actual base branch and admitted head SHA. Verify the clone is
+      for {{repo}} and `git rev-parse HEAD` equals that admitted head. Fetch the
+      base repository's branch, not a same-named branch in a fork, and pin both SHAs:
+
+      ```bash
+      # Set base_ref to the PR metadata's base.ref.
+      git fetch --no-tags origin "refs/heads/$base_ref"
+      base_sha=$(git rev-parse FETCH_HEAD)
+      head_sha=$(git rev-parse HEAD)
+      git diff --name-status "$base_sha...$head_sha"
+      git diff "$base_sha...$head_sha"
+      ```
+
+      GitHub's PR base SHA, file count and file API can retain a historical base
+      after accepted-main imports. Use the complete pinned local comparison for
+      review scope, and recheck the PR head before posting. Do not truncate an
+      oversized diff or mistake unavailable evidence for a clean review.
       You also have access to the GitHub API via a proxy for posting review comments.
 
       You can search the project's knowledge base to look up existing code,
@@ -204,11 +217,6 @@ module Prompts
         -H "X-Agent-Run-Id: $AGENT_RUN_ID" \
         -H "X-Proxy-Token: $PROXY_TOKEN"
 
-      # Get PR files
-      curl -s --connect-timeout 10 --max-time 30 "$GITHUB_API_URL/repos/{{repo}}/pulls/{{pr_number}}/files" \
-        -H "X-Agent-Run-Id: $AGENT_RUN_ID" \
-        -H "X-Proxy-Token: $PROXY_TOKEN"
-
       # Case A — actionable issues found: post a review with inline comments.
       # MANDATORY: When you find actionable issues, each issue MUST include an
       # inline comment in the "comments" array with a specific "path" and
@@ -327,7 +335,7 @@ module Prompts
 
       Available endpoints:
       - GET  $GITHUB_API_URL/repos/{{repo}}/pulls/{{pr_number}} — get PR details
-      - GET  $GITHUB_API_URL/repos/{{repo}}/pulls/{{pr_number}}/files — list changed files
+      - GET  $GITHUB_API_URL/repos/{{repo}}/pulls/{{pr_number}}/files — supplementary metadata; may retain a historical comparison
       - POST $GITHUB_API_URL/repos/{{repo}}/pulls/{{pr_number}}/reviews — create review (REQUIRED, exactly once)
       - GET  $GITHUB_API_URL/repos/{{repo}}/issues/{number} — get linked issue details
 
