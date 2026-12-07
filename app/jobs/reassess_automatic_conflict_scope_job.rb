@@ -33,8 +33,8 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
 
   def reserve_execution_attempt(run)
     run.with_lock do
-      request = run.external_metadata.fetch(ConflictRepairs::AutomaticScopeRecovery::METADATA_KEY)
-      return unless request["job_id"] == job_id && request["status"] == "queued"
+      request = run.external_metadata[ConflictRepairs::AutomaticScopeRecovery::METADATA_KEY]
+      return unless request.is_a?(Hash) && request["job_id"] == job_id && request["status"] == "queued"
       request = legacy_execution_budget(request)
       return stop_request(run, request, "transient_retry_exhausted", "execution_window_elapsed") if execution_window_elapsed?(request)
       return stop_request(run, request, "transient_retry_exhausted", "execution_budget_exhausted") if attempts_exhausted?(request)
