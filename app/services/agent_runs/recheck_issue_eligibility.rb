@@ -68,7 +68,10 @@ module AgentRuns
       if acceptance_audit_run?(agent_run)
         return unless agent_run.issue
 
-        return PartialCloseouts::AuditAuthority.call(issue: agent_run.issue, request: agent_run.continuation_request)
+        delegated_authority = PartialCloseouts::AuditAuthority.call(
+          issue: agent_run.issue, request: agent_run.continuation_request
+        )
+        return delegated_authority if delegated_authority
       end
 
       capability = PHASE_CAPABILITIES[agent_run.goal]

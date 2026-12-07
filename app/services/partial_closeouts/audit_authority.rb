@@ -37,6 +37,9 @@ module PartialCloseouts
     end
 
     def call
+      # Only a captured delegated policy may override ordinary phase policy.
+      return unless captured_signature.present?
+
       return Decision.new(permitted: true, reason: :delegated_closure_authority) if captured_signature == current_signature
 
       Decision.new(permitted: false, reason: :closure_authority_withdrawn)
