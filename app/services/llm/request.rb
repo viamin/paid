@@ -223,6 +223,8 @@ module Llm
     end
 
     def perform_request(runner, timeout:, deadline:, attempt:)
+      attempt[:phase] = "setup"
+      phase_started = monotonic_now
       if runner.api_key? && runner.effective_api_secret.blank?
         raise AgentHarness::ConfigurationError, "Selected runner is missing its API credential"
       end
@@ -240,6 +242,9 @@ module Llm
       timeout = [ timeout, deadline - monotonic_now ].min
       raise AgentHarness::TimeoutError, "LLM request timeout exhausted during setup" unless timeout.positive?
 
+      finish_request_phase(attempt, phase_started)
+      attempt[:phase] = "provider"
+      phase_started = monotonic_now
       response = provider.send_message(prompt: @prompt, timeout: timeout, mode: :text, tools: :none, dangerous_mode: false,
         mcp_servers: [], provider_runtime: runtime, **text_transport_options)
       raise AgentHarness::TimeoutError, "LLM request timeout exhausted during provider work" if monotonic_now >= deadline
@@ -247,7 +252,30 @@ module Llm
       attempt[:model] = response.model if response.respond_to?(:model) && response.model.present?
       response
     ensure
-      executor&.close
+      original_error = $!
+      failed_phase = attempt[:phase] if original_error
+      finish_request_phase(attempt, phase_started) if phase_started
+      attempt[:phase] = "cleanup"
+      cleanup_started = monotonic_now
+      begin
+        executor&.close
+      rescue StandardError => cleanup_error
+        raise unless original_error
+
+        Rails.logger.warn(message: "llm.request_cleanup_failed", agent_run_id: agent_run&.id,
+          error_class: cleanup_error.class.name, original_error_class: original_error.class.name)
+      ensure
+        finish_request_phase(attempt, cleanup_started)
+        attempt[:phase] = failed_phase if failed_phase
+      end
+    end
+
+    def finish_request_phase(attempt, started)
+      elapsed_ms = ((monotonic_now - started) * 1000).round
+      (attempt[:phase_elapsed_ms] ||= {})[attempt[:phase]] = elapsed_ms
+      Rails.logger.info(message: "llm.request_phase", agent_run_id: agent_run&.id,
+        runner_id: attempt[:runner_id], ordinal: attempt[:ordinal], phase: attempt[:phase], elapsed_ms:,
+        remaining_ms: [ ((@deadline - monotonic_now) * 1000).round, 0 ].max)
     end
 
     attr_reader :agent_run
