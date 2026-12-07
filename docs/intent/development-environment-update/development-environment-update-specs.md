@@ -324,5 +324,6 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
   runs, it SHALL resolve a verified current default-branch revision and use the
   shared review preparation admission path. Unknown branch identity SHALL fail
   visibly without requesting work for an old build revision. Prewarming SHALL
-  NOT block development-update completion or imply verified review readiness.
+  NOT block reviewer execution or development-update completion, imply verified
+  review readiness, or re-enable a disabled automatic prepared-image flag.
   *Tests:* `spec/services/review_dependency_images/prewarm_spec.rb`.

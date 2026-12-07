@@ -11,8 +11,15 @@ module ReviewDependencyImages
 
     def self.call(run:, container_host: nil, backend: nil, input_client: nil)
       return unless run.goal == "review" && run.source_pull_request_number.present? && run.trigger_type == "automatic"
-      return if run.container_id.present? || run.external_metadata.to_h[Selection::KEY].present?
-      return unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project)
+      return if run.container_id.present?
+
+      selected = run.external_metadata.to_h[Selection::KEY]
+      return if selected.present? && !(selected.is_a?(Hash) && selected["selection_mode"] == "automatic")
+
+      unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project)
+        return record_fallback!(run, reason: "automatic_selection_disabled")
+      end
+      return if selected.present?
 
       host = container_host.presence || run.container_host.presence || run.external_metadata["planned_container_host"].presence || backend&.identifier || Containers.backend.identifier
       new(run, backend, input_client, host).call
@@ -36,19 +43,41 @@ module ReviewDependencyImages
       run.with_lock do
         state = run.external_metadata.to_h[KEY]
         return unless state.is_a?(Hash) && state["version"] == 1
-        return if state["status"] == "unavailable"
+        return unless state["status"] == "selected"
 
         run.update!(external_metadata: run.external_metadata.merge(KEY => state.merge("status" => "unavailable", "reason" => reason)))
       end
     end
 
-    def self.blocked?(project:, pr_number:, head_sha:)
-      return false unless project && pr_number
+    def self.fallback_attempted?(project:, pr_number:, head_sha:)
+      project.agent_runs.where(goal: "review", trigger_type: "automatic", source_pull_request_number: pr_number)
+        .where("external_metadata @> ?::jsonb", { KEY => { "version" => 1, "status" => "fallback" } }.to_json)
+        .where("base_commit_sha = :head OR external_metadata -> :key ->> 'head_sha' = :head", head: head_sha, key: KEY)
+        .exists?
+    end
 
-      latest = project.agent_runs.where(goal: "review", source_pull_request_number: pr_number).order(created_at: :desc, id: :desc).first
+    def self.unavailable_at_head?(project:, pr_number:, head_sha:)
+      latest = project.agent_runs.where(goal: "review", source_pull_request_number: pr_number)
+        .order(created_at: :desc, id: :desc).first
       state = latest&.external_metadata.to_h[KEY]
       state.is_a?(Hash) && state["version"] == 1 && state["status"] == "unavailable" &&
         (state["head_sha"].blank? || state["head_sha"] == head_sha)
+    end
+
+    def self.record_fallback!(run, reason:, state: {})
+      run.with_lock do
+        return if run.container_id.present?
+
+        selected = run.external_metadata.to_h[Selection::KEY]
+        if selected.present?
+          return unless selected.is_a?(Hash) && selected["selection_mode"] == "automatic" &&
+            !FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project)
+        end
+
+        run.update!(external_metadata: run.external_metadata.except(Selection::KEY).merge(
+          KEY => state.merge("version" => 1, "status" => "fallback", "reason" => reason)
+        ))
+      end
     end
 
     def initialize(run, backend, client, host)
@@ -57,7 +86,7 @@ module ReviewDependencyImages
       @backend = backend
       @client = client
       @host = host
-      @state = { "version" => 1, "status" => "unavailable", "container_host" => host }
+      @state = { "version" => 1, "container_host" => host }
       @reason = "dependency_inputs_unavailable"
     end
 
@@ -72,12 +101,7 @@ module ReviewDependencyImages
         ))
       end
     rescue ArgumentError, KeyError, ActiveRecord::RecordNotFound, GithubClient::Error, Github::AppInstallation::Error, Faraday::Error, Docker::Error::DockerError, InputDeadlineExceeded
-      @run.with_lock do
-        return if @run.container_id.present? || @run.external_metadata.to_h[Selection::KEY].present?
-
-        @run.update!(external_metadata: @run.external_metadata.merge(KEY => @state.merge("reason" => @reason)))
-      end
-      raise Selection::UnavailableError, "Automatic prepared review environment unavailable: #{@reason}"
+      self.class.record_fallback!(@run, reason: @reason, state: @state)
     end
 
     def recovery_available?(head_sha)

@@ -1293,49 +1293,45 @@ exact selected identity once; existing revocation, host, image-content and fresh
 nonroot checkout checks remain mandatory. A head race that changes dependencies
 fails the existing checkout verifier. Selection I/O has a finite 60-second bound.
 
-No compatible image or failed verification produces a typed unavailable outcome
-before provider execution, with a sanitized reason and known head identity on the
-run. No installation, new build, retry allowance or source acceptance is implied.
-The scanner honors the latest review run's recorded unavailable state for that
-head even without a posted review or marker. A newer review supersedes the state;
-a changed known head permits normal admission. Unknown-head failures remain held
-until an explicit normal review retry supplies new evidence or verified prepared
-capability is available for the now-known current head. With automatic prepared
-reviews enabled, recovery checks the uncached head and exact manifest, active
-registered image, and immutable local content within the existing 60-second
-selection bound. It requests a normal review only when that PR/head has not
-already attempted the image; the selected image/head metadata persists before
-provider execution and prevents repeating an unavailable capability. When the
-latest automatic run verified the same checked-out head and image before a
-provider failure and posted no review, retain the normal bounded provider retry
-path. An older limited-review marker cannot mask successful preparation. A newer
-attempt or recorded unavailable outcome supersedes that verification. Finished-
-attempt and failure budgets and active-run exclusion still apply. Neither the typed
-stop nor a limited-review marker grants clean-review credit. A failed probe
-retains the stop. Recovery does not build images, change pilot flags, reset
-history or classify arbitrary review prose.
+Prepared images are an optional optimization. A missing, incompatible,
+unregistered or unavailable image, or a bounded selection lookup failure, records
+`fallback` with a sanitized reason. The run then uses the ordinary isolated
+review container and its bounded dependency setup. Disabling
+`automatic_prepared_review_dependencies` skips image lookups; it does not disable
+reviews and is never reversed by recovery. Explicit selections and prepared-image
+verification remain strict trust boundaries.
+Unused automatic selections are discarded when the fast path is disabled, before
+any container is created. Explicit selections and live containers remain intact.
 
-### Preparation before review execution
+Historical pre-execution environment failures no longer block normal review
+admission. A historical limited review can receive one ordinary fallback attempt
+per current PR head, within existing review budgets. The run records fallback
+selection before provider execution; its receipt and checked-out revision prevent
+repeated scans from requesting the same limited fallback again. Existing queue
+locking and active-run checks deduplicate wakeups. Unposted provider failures
+retain bounded retries. A changed head or newly compatible unattempted image can
+permit a later review; neither image selection nor static review supplies missing
+validation or clean-review credit. Static findings retain their repair path.
 
-Before emitting a new automatic review trigger, the scanner resolves the current
-PR head's requirements and reuses a compatible registered image or requests one
-build through the existing scheduler admission boundary. Requests for the same
-project, host and dependency fingerprint join the same build. Waiting consumes
-no review round or agent failure allowance. Registration remains a separate
-authorized step; a successful unregistered build reports `registration_required`.
+### Independent preparation
+
+Prewarming and explicit preparation retain the existing scheduler-owned admission
+path and deduplicate requests for a project, host and dependency fingerprint.
+Image building, capacity deferral and separate authorized registration never gate
+reviewer execution. Successful unregistered builds remain visible pending work.
 Consumed, cancelled or expired builds never silently gain another attempt.
 
 Preparation and read-only selection share manifest construction and compatible
-image lookup. Provisioning and checkout still revalidate the selected identity
-to catch source drift, revocation and local image changes. A periodic prewarm
-uses the same admission path for a verified current default-branch revision;
-unknown current identity is visible failure, never an old build revision fallback.
-The prewarm does not delay development updates or claim operating readiness.
+image lookup. Provisioning and checkout still revalidate selected identities to
+catch source drift, revocation and local image changes. A periodic prewarm uses a
+verified current default-branch revision; unknown identity fails visibly rather
+than falling back to an old build revision. Prewarming does not delay development
+updates or claim operating readiness.
 
 Historical automatic reviews with a versioned `compatible_image_unavailable`
-receipt do not count as executed reviews in either in-memory progress accounting
-or database review budgets. Other unavailable reasons and executed failures keep
-their existing accounting. History remains intact.
+unavailable receipt do not count as executed reviews in in-memory or database
+budgets. Actual fallback reviews and their execution failures retain normal
+accounting, even when no prepared image was available. History remains intact.
 
 ## References
 

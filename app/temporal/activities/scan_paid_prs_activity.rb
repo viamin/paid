@@ -117,7 +117,6 @@ module Activities
       @pr_progress_states = {}
       @live_pr_states = {}
       @review_environment_recoveries = {}
-      @review_environment_admissions = {}
       @label_applied_at_cache = {}
       # Per-scan caches must be reset each execute: bin/temporal_worker builds
       # activity instances once at boot and the temporalio SDK invokes execute
@@ -654,16 +653,13 @@ module Activities
         head_updated_at: head_updated_at
       }
       # @spec CONTAINER-RUNTIME-081
-      if ReviewDependencyImages::AutomaticSelection.blocked?(project: project, pr_number: issue.github_number, head_sha: head_sha)
+      if ReviewDependencyImages::AutomaticSelection.unavailable_at_head?(project: project,
+        pr_number: issue.github_number, head_sha: head_sha)
         triggers = review_environment_recovery_triggers(project, issue, client)
-        if triggers.empty?
-          triggers = [ { type: "review_environment_unavailable", details: "Recorded review environment unavailable" } ]
-        end
-
+        triggers = [ { type: "review_environment_unavailable", details: "Recorded review environment unavailable" } ] if triggers.empty?
         return { issue_id: issue.id, pr_number: issue.github_number, phase: issue.pr_review_phase,
                  focus: "review_feedback", triggers: triggers }
       end
-
       # @spec INTENT-CONFORMANCE-010
       IntentConformance::ScheduleReview.call(project: project, issue: issue, pr_head_sha: head_sha)
 
@@ -680,7 +676,7 @@ module Activities
       if retry_needed
         failed_count = review_goal_consecutive_failure_count(project, issue, progress_state:)
         max_retries = review_goal_max_retries(project)
-        retry_trigger = review_environment_trigger(project, issue, client) || {
+        retry_trigger = {
           type: "review_goal_retry",
           details: "Retrying failed review-goal run (attempt #{failed_count + 1}/#{max_retries})"
         }
@@ -2860,7 +2856,8 @@ module Activities
         triggers = review_environment_recovery_triggers(project, issue, client)
         return triggers if triggers.any?
 
-        return [ { type: "review_environment_unavailable", details: "Review environment unavailable" } ]
+        return [ { type: "review_environment_unavailable", details: "Review environment unavailable" } ] +
+          review_bot_thread_triggers(unresolved_threads, allowed_bot_logins: allowed)
       end
 
       # Body-only bots (Codex, paid_agent) can post their CLEAN signal as an issue
@@ -2974,10 +2971,16 @@ module Activities
       return [] unless project && issue && project.review_enabled? && project.review_method_enabled?("paid_agent")
       return [] if issue.escalated_phase?
 
-      environment_trigger = review_environment_trigger(project, issue, client)
-      return [ environment_trigger ] if environment_trigger
-
       head_sha = live_pr_states.dig(issue.id, :head_sha)
+      return [] if head_sha.blank?
+
+      attempted = ReviewDependencyImages::AutomaticSelection.fallback_attempted?(
+        project: project, pr_number: issue.github_number, head_sha: head_sha
+      )
+      if !attempted || review_run_in_progress?(project, issue) || review_goal_retry_needed?(project, issue)
+        return check_paid_agent_review_status(project, issue, environment_recovery: true)
+      end
+
       key = [ issue.id, head_sha ]
       unless @review_environment_recoveries.key?(key)
         @review_environment_recoveries[key] = ReviewDependencyImages::AutomaticSelection.recovery_available?(
@@ -2986,25 +2989,7 @@ module Activities
       end
       return [] unless @review_environment_recoveries[key]
 
-      check_paid_agent_review_status(project, issue, environment_recovered: true)
-    end
-
-    # Share one admission decision across review trigger paths in this scan.
-    # @spec CONTAINER-RUNTIME-083
-    def review_environment_trigger(project, issue, client = nil)
-      return unless project && issue
-      return unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)
-
-      head_sha = live_pr_states.dig(issue.id, :head_sha)
-      return if head_sha.blank?
-
-      @review_environment_admissions ||= {}
-      admission = @review_environment_admissions[[ issue.id, head_sha ]] ||= ReviewDependencyImages::Admission.call(
-        project: project, revision: head_sha, backend: Containers.backend, client: client
-      )
-      return unless admission.blocked?
-
-      { type: "review_environment_unavailable", details: "Review dependency environment unavailable: #{admission.reason}" }
+      check_paid_agent_review_status(project, issue, environment_recovery: true)
     end
 
     # Returns a paid_agent_review_pending trigger when no up-to-date completed
@@ -3020,7 +3005,7 @@ module Activities
     # Returns [] when the retry limit is reached so no more review-goal runs
     # are queued (#1002). Callers separately decide whether that exhaustion
     # should escalate the PR or let another enabled bot continue review gating.
-    def check_paid_agent_review_status(project, issue, progress_state: nil, environment_recovered: false)
+    def check_paid_agent_review_status(project, issue, progress_state: nil, environment_recovery: false)
       return [] unless issue
 
       progress_state ||= pr_progress_state(project, issue)
@@ -3056,12 +3041,9 @@ module Activities
         return []
       end
 
-      if environment_recovered
-        return [ { type: "paid_agent_review_pending", details: "Compatible prepared review environment restored" } ]
+      if environment_recovery
+        return [ { type: "paid_agent_review_pending", details: "Review requested in an isolated container" } ]
       end
-
-      environment_trigger = review_environment_trigger(project, issue)
-      return [ environment_trigger ] if environment_trigger
 
       # When review-goal runs finish without a usable review, re-emit the trigger so the
       # scanner queues a retry. The retry cap is enforced by

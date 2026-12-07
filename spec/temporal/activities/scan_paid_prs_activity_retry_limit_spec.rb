@@ -88,7 +88,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       allow(activity).to receive(:check_rate_budget!).with(client)
       allow(activity).to receive(:fetch_pr_data)
       allow(IntentConformance::ScheduleReview).to receive(:call)
-      allow(ReviewDependencyImages::AutomaticSelection).to receive(:blocked?).with(
+      allow(ReviewDependencyImages::AutomaticSelection).to receive(:unavailable_at_head?).with(
         project: project,
         pr_number: issue.github_number,
         head_sha: anything
@@ -482,11 +482,6 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
 
     let(:activity) { described_class.new }
-    let(:project) { instance_double(RetryLimitProjectStub) }
-    let(:issue) { instance_double(RetryLimitIssueStub) }
-    let(:progress_state) { instance_double(RetryLimitProgressStateStub, last_meaningful_progress_at: progress_at) }
-    let(:progress_at) { nil }
-    let(:scope) { fake_scope(batches) }
 
     let(:run_class) do
       Struct.new(:goal, :trigger_type, :external_metadata, :status, :review_posted_at, :created_at, :updated_at, :completed_at, keyword_init: true)
@@ -507,8 +502,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           self
         end
 
-        def limit(value)
-          @limit_value = value
+        def limit(_value)
           self
         end
 

@@ -22,6 +22,7 @@ RSpec.describe Reviews::EnvironmentBlockedRuns do
       review(trigger_type: "manual"),
       review(external_metadata: receipt.deep_merge("automatic_review_dependencies" => { "version" => 2 })),
       review(external_metadata: receipt.deep_merge("automatic_review_dependencies" => { "status" => "selected" })),
+      review(external_metadata: receipt.deep_merge("automatic_review_dependencies" => { "status" => "fallback" })),
       review(external_metadata: receipt.deep_merge("automatic_review_dependencies" => { "reason" => "image_validation_failed" })),
       review(external_metadata: {}),
       review(goal: "create_pr")

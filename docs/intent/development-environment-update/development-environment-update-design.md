@@ -615,5 +615,7 @@ journals, reopen retired editing-checkout gates or restore previews as fallback.
 
 A periodic prewarm uses review preparation admission for the project's current
 verified default-branch revision. It shares build ownership and fingerprint
-deduplication with waiting reviews. Unknown branch identity fails visibly;
-prewarming never substitutes an old build revision or blocks update completion.
+deduplication across optional preparation requests. Unknown branch identity fails
+visibly; prewarming never substitutes an old build revision, gates reviewer
+execution or blocks update completion. Recovery never re-enables a disabled
+automatic prepared-image flag.
