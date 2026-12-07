@@ -4436,6 +4436,10 @@ module Activities
       ## Implementation context
       ### Relevant files and symbols
       - ...
+      ### Architecture notes
+      - ...
+      ### Suggested approach
+      - ...
 
       When the issue contains `## Repair acceptance target` followed by `Pending trusted incident analysis.`,
       include a non-empty `repair_target`. Ground it in the recorded incident and the owning
@@ -4443,10 +4447,6 @@ module Activities
       do not claim that the incident has recovered. If the incident lacks enough context,
       make the target a specific clarification or technical investigation with an owner and
       a release condition. Do not add this field for ordinary issues.
-      ### Architecture notes
-      - ...
-      ### Suggested approach
-      - ...
 
       If sufficient_context is false, include a non-empty `questions` array and
       make comment_body include the same concise numbered question labels:
