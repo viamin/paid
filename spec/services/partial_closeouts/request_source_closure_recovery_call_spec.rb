@@ -55,12 +55,24 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery, ".call" do
     end
   end
 
+  # @spec PARTIAL-CLOSEOUT-065
+  it "preserves inherited adapters after persistent queue capture" do
+    previous_adapter = ActiveJob::Base.queue_adapter
+    replacement = ActiveJob::QueueAdapters::TestAdapter.new
+    with_persistent_queue { }
+
+    ActiveJob::Base.queue_adapter = replacement
+
+    expect(SourceClosureRecoveryJob.queue_adapter).to equal(replacement)
+  ensure
+    ActiveJob::Base.queue_adapter = previous_adapter
+  end
+
   def with_persistent_queue
-    previous_adapter = SourceClosureRecoveryJob.queue_adapter
-    SourceClosureRecoveryJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+    allow(SourceClosureRecoveryJob).to receive(:queue_adapter).and_return(GoodJob::Adapter.new(execution_mode: :external))
     yield
   ensure
-    SourceClosureRecoveryJob.queue_adapter = previous_adapter
+    allow(SourceClosureRecoveryJob).to receive(:queue_adapter).and_call_original
     pending_recovery_jobs.destroy_all
   end
 

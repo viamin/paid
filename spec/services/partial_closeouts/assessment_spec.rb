@@ -141,6 +141,54 @@ RSpec.describe PartialCloseouts::Assessment do
     expect(PartialCloseouts::SourceClosureDisposition.call(issue:, assessment:).fetch("disposition")).to eq("track")
   end
 
+  # @spec PARTIAL-CLOSEOUT-069
+  it "names Paid-owned PR-body recovery while retaining the assessor's substantive next action" do
+    pull_request
+    run = create(:agent_run, :completed, project:, issue:)
+    assessment = described_class.snapshot(run, {
+      "gaps" => [], "criteria" => [ { "criterion" => "Measure latency", "state" => "unmet" } ],
+      "next_action" => { "kind" => "continue_implementation", "explanation" => "Run the bounded latency check." },
+      "input_coverage" => {
+        "complete" => false, "reasons" => [ "merged_pr_body_truncated" ],
+        "components" => [ { "kind" => "merged_pr_body", "status" => "truncated", "pr_number" => pull_request.github_number, "recovery_owner" => "paid" } ]
+      }
+    })
+    run.update!(reconciliation: { "assessment" => assessment })
+
+    result = described_class.call(issue)
+
+    expect(result.closeout_state).to eq("unmet_criteria")
+    expect(result.next_action).to include("kind" => "refresh_merged_pr_evidence", "recovery_owner" => "paid")
+    expect(result.next_action.fetch("affected_components")).to include(hash_including("pr_number" => pull_request.github_number))
+    expect(result.next_action.fetch("after_recovery")).to include("kind" => "continue_implementation")
+  end
+
+  %w[independent_acceptance_audit complete_bounded_semantic_acceptance_check_on_source_issue].each do |kind|
+    # @spec PARTIAL-CLOSEOUT-069
+    it "recovers legacy PR-body coverage while retaining #{kind}" do
+      pull_request.update!(body: "a" * 6_001)
+      run = create(:agent_run, :completed, project:, issue:)
+      next_action = { "kind" => kind, "explanation" => "Complete the remaining substantive acceptance." }
+      coverage = { "complete" => false, "reasons" => [ "merged_pr_body_truncated" ], "warnings" => [] }
+      assessment = described_class.snapshot(run, {
+        "gaps" => [], "criteria" => [ { "criterion" => "Measure latency", "state" => "unmet" } ],
+        "next_action" => next_action, "input_coverage" => coverage
+      })
+      run.update!(reconciliation: { "assessment" => assessment })
+      original = run.reload.reconciliation.deep_dup
+
+      result = described_class.call(issue)
+
+      expect(result.stale?).to be(false)
+      expect(result.closeout_state).to eq("unmet_criteria")
+      expect(result.next_action).to include("kind" => "refresh_merged_pr_evidence", "recovery_owner" => "paid")
+      expect(result.next_action.fetch("affected_components")).to include(hash_including("pr_number" => pull_request.github_number))
+      expect(result.next_action.fetch("after_recovery")).to eq(next_action)
+      expect(result.assessment.fetch("input_coverage")).to eq(coverage)
+      expect(run.reload.reconciliation).to eq(original)
+    end
+  end
+
   # @spec PARTIAL-CLOSEOUT-066
   it "fails closed for a legacy assessment without an inventory" do
     pull_request
