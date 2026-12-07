@@ -70,6 +70,48 @@ RSpec.describe Llm::Request do
     expect(standalone_executor).to have_received(:close)
   end
 
+  # @spec AUTO-MERGE-011 LLM-ROUTING-013
+  it "identifies setup timeouts separately from provider execution" do
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(Runners::ResolveTierModel).to receive(:call).and_raise(AgentHarness::TimeoutError, "setup stalled")
+
+    expect {
+      described_class.call(agent_run: run, prompt: "Assess", timeout: 30)
+    }.to raise_error(AgentHarness::TimeoutError) { |error|
+      attempt = described_class.attempt_trace_for(error).fetch(:attempts).last
+      expect(attempt).to include(phase: "setup", phase_elapsed_ms: include("setup" => be_a(Numeric)))
+    }
+    expect(provider).not_to have_received(:send_message)
+  end
+
+  # @spec AUTO-MERGE-011 LLM-ROUTING-013
+  it "retains the provider failure phase after successful cleanup" do
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_raise(AgentHarness::TimeoutError, "provider stalled")
+
+    expect {
+      described_class.call(agent_run: run, prompt: "Assess", timeout: 30)
+    }.to raise_error(AgentHarness::TimeoutError) { |error|
+      attempt = described_class.attempt_trace_for(error).fetch(:attempts).last
+      expect(attempt).to include(phase: "provider",
+        phase_elapsed_ms: include("setup" => be_a(Numeric), "provider" => be_a(Numeric), "cleanup" => be_a(Numeric)))
+    }
+    expect(standalone_executor).to have_received(:close)
+  end
+
+  # @spec AUTO-MERGE-011 LLM-ROUTING-006
+  it "preserves an interrupt when executor cleanup also fails" do
+    interrupt = Interrupt.new("cancelled")
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_raise(interrupt)
+    allow(standalone_executor).to receive(:close).and_raise(IOError, "cleanup unavailable")
+
+    expect {
+      described_class.call(agent_run: run, prompt: "Assess", timeout: 30)
+    }.to raise_error { |error| expect(error).to equal(interrupt) }
+    expect(standalone_executor).to have_received(:close)
+  end
+
   # @spec LLM-ROUTING-013
   it "carries one candidate deadline across setup and provider execution" do
     now = 100.0
