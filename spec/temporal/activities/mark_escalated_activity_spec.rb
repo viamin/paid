@@ -164,7 +164,7 @@ RSpec.describe Activities::MarkEscalatedActivity do
         expect(issue.reload.pr_review_phase).to eq("escalated")
       end
 
-      # @spec PR-ESCALATION-029
+      # @spec PR-ESCALATION-033
       it "records the scanned head as the escalation revision" do
         issue.update!(last_scanned_head_sha: "a" * 40)
 

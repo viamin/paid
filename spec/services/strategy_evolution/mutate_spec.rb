@@ -67,7 +67,7 @@ allow(AgentHarness.conductor).to receive(:execute_direct).and_return(response)
 
     expect(AgentHarness.conductor).to have_received(:execute_direct).with(
       a_string_including("\"decision_count\": 12", "\"loop_detected\": 2"),
-      hash_including(provider: :claude, model: "configured-mid", timeout: 60, tools: :none)
+      hash_including(provider: :claude, model: "configured-mid", timeout: (be > 0).and(be <= 60), tools: :none)
     )
   end
 

@@ -476,11 +476,16 @@ class AgentRun < ApplicationRecord
   scope :waiting, -> { queued.where(temporal_workflow_id: nil) }
   scope :claimed, -> { queued.where.not(temporal_workflow_id: nil) }
   scope :admitted_not_started, -> { running.where.not(temporal_workflow_id: nil).where(started_at: nil) }
-  # Synthetic operational runs (live-preview provisioning, technical-prerequisite
-  # validation) reuse the agent-run lifecycle to drive infrastructure but never
-  # execute an agent, so the run queue must never claim them.
+  # Only agent workflows use Temporal claims. Native work has a separate
+  # scheduler handoff, while previews remain outside queued dispatch.
   # @spec PARTIAL-CLOSEOUT-032
   scope :unclaimed, -> { waiting.excluding_synthetic }
+  # @spec PARTIAL-CLOSEOUT-067
+  scope :scheduler_unclaimed, -> {
+    waiting.where(synthetic: false).where.not(goal: [ TECHNICAL_PREREQUISITE_VALIDATION_GOAL, CLOSEOUT_VERIFICATION_GOAL ])
+      .or(waiting.where(synthetic: true, goal: TECHNICAL_PREREQUISITE_VALIDATION_GOAL))
+      .or(waiting.where(synthetic: true, goal: CLOSEOUT_VERIFICATION_GOAL, closeout_target_revision: [ nil, "" ]))
+  }
   scope :running, -> { where(status: "running") }
   scope :completed, -> { where(status: "completed") }
   scope :no_output, -> { where(status: "no_output") }
@@ -551,10 +556,6 @@ class AgentRun < ApplicationRecord
     excluded = LIST_PAYLOAD_EXCLUDED_COLUMNS + Array(extra)
     select((column_names - excluded).map { |c| "#{table_name}.#{c}" })
   }
-
-  def update_columns(attributes)
-    super(attributes)
-  end
 
   def settings_user
     initiating_user || project&.effective_owner
@@ -1643,7 +1644,7 @@ class AgentRun < ApplicationRecord
   # Filters to unclaimed queued runs (temporal_workflow_id IS NULL) so
   # claimed-but-not-yet-running runs are excluded from peek results.
   scope :unclaimed_with_priority, -> {
-    unclaimed
+    scheduler_unclaimed
       .with(
         project_active_counts: project_active_counts_cte,
         user_active_counts: user_active_counts_cte
@@ -1704,20 +1705,30 @@ class AgentRun < ApplicationRecord
       )
   }
 
+  # @spec EXECUTION-ADMISSION-002
   def self.project_active_counts_cte
-    capacity_inflight
-      .select("project_id, COUNT(*) AS project_active_count")
-      .group(:project_id)
+    Arel.sql(<<~SQL.squish)
+      SELECT project_id, COUNT(*) AS project_active_count
+      FROM (
+        #{capacity_inflight.select(:project_id).to_sql}
+        UNION ALL
+        #{ReviewDependencyBuild.active.select(:project_id).to_sql}
+      ) active_executions
+      GROUP BY project_id
+    SQL
   end
 
-  # CTE that counts in-flight runs (running + claimed queued) per effective
+  # CTE that counts in-flight executions per effective
   # user (owner). Orphaned projects (created_by_id IS NULL) are attributed to
   # the account's fallback owner using the same COALESCE chain as
   # QUEUE_LATERAL_JOIN. Paused runs are excluded so a paused run does not
-  # inflate a user's stride.
+  # inflate a user's stride. Image builds retain their requesting user.
+  # @spec EXECUTION-ADMISSION-002
   def self.user_active_counts_cte
     Arel.sql(<<~SQL.squish)
-      SELECT owner.user_id AS user_id, COUNT(*) AS user_active_count
+      SELECT user_id, COUNT(*) AS user_active_count
+      FROM (
+      SELECT owner.user_id AS user_id
       FROM agent_runs
       JOIN projects p ON p.id = agent_runs.project_id
       LEFT JOIN LATERAL (
@@ -1742,7 +1753,10 @@ class AgentRun < ApplicationRecord
       ) owner ON TRUE
       WHERE agent_runs.status = 'running'
              OR (agent_runs.status = 'queued' AND agent_runs.temporal_workflow_id IS NOT NULL)
-      GROUP BY owner.user_id
+      UNION ALL
+      #{ReviewDependencyBuild.active.select(:user_id).to_sql}
+      ) active_executions
+      GROUP BY user_id
     SQL
   end
 
@@ -1973,6 +1987,12 @@ class AgentRun < ApplicationRecord
   # @spec PARTIAL-CLOSEOUT-032
   def technical_prerequisite_validation_goal?
     goal == TECHNICAL_PREREQUISITE_VALIDATION_GOAL
+  end
+
+  # @spec PARTIAL-CLOSEOUT-067
+  def native_queue_run?
+    synthetic? && (technical_prerequisite_validation_goal? ||
+      (goal == CLOSEOUT_VERIFICATION_GOAL && closeout_target_revision.blank?))
   end
 
   # @spec AUTO-PICK-QUEUE-016

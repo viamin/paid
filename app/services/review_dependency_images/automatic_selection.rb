@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "timeout"
-require "rbconfig"
 
 module ReviewDependencyImages
   # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
@@ -12,8 +11,15 @@ module ReviewDependencyImages
 
     def self.call(run:, container_host: nil, backend: nil, input_client: nil)
       return unless run.goal == "review" && run.source_pull_request_number.present? && run.trigger_type == "automatic"
-      return if run.container_id.present? || run.external_metadata.to_h[Selection::KEY].present?
-      return unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project)
+      return if run.container_id.present?
+
+      selected = run.external_metadata.to_h[Selection::KEY]
+      return if selected.present? && !(selected.is_a?(Hash) && selected["selection_mode"] == "automatic")
+
+      unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project)
+        return record_fallback!(run, reason: "automatic_selection_disabled")
+      end
+      return if selected.present?
 
       host = container_host.presence || run.container_host.presence || run.external_metadata["planned_container_host"].presence || backend&.identifier || Containers.backend.identifier
       new(run, backend, input_client, host).call
@@ -37,19 +43,41 @@ module ReviewDependencyImages
       run.with_lock do
         state = run.external_metadata.to_h[KEY]
         return unless state.is_a?(Hash) && state["version"] == 1
-        return if state["status"] == "unavailable"
+        return unless state["status"] == "selected"
 
         run.update!(external_metadata: run.external_metadata.merge(KEY => state.merge("status" => "unavailable", "reason" => reason)))
       end
     end
 
-    def self.blocked?(project:, pr_number:, head_sha:)
-      return false unless project && pr_number
+    def self.fallback_attempted?(project:, pr_number:, head_sha:)
+      project.agent_runs.where(goal: "review", trigger_type: "automatic", source_pull_request_number: pr_number)
+        .where("external_metadata @> ?::jsonb", { KEY => { "version" => 1, "status" => "fallback" } }.to_json)
+        .where("base_commit_sha = :head OR external_metadata -> :key ->> 'head_sha' = :head", head: head_sha, key: KEY)
+        .exists?
+    end
 
-      latest = project.agent_runs.where(goal: "review", source_pull_request_number: pr_number).order(created_at: :desc, id: :desc).first
+    def self.unavailable_at_head?(project:, pr_number:, head_sha:)
+      latest = project.agent_runs.where(goal: "review", source_pull_request_number: pr_number)
+        .order(created_at: :desc, id: :desc).first
       state = latest&.external_metadata.to_h[KEY]
       state.is_a?(Hash) && state["version"] == 1 && state["status"] == "unavailable" &&
         (state["head_sha"].blank? || state["head_sha"] == head_sha)
+    end
+
+    def self.record_fallback!(run, reason:, state: {})
+      run.with_lock do
+        return if run.container_id.present?
+
+        selected = run.external_metadata.to_h[Selection::KEY]
+        if selected.present?
+          return unless selected.is_a?(Hash) && selected["selection_mode"] == "automatic" &&
+            !FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project)
+        end
+
+        run.update!(external_metadata: run.external_metadata.except(Selection::KEY).merge(
+          KEY => state.merge("version" => 1, "status" => "fallback", "reason" => reason)
+        ))
+      end
     end
 
     def initialize(run, backend, client, host)
@@ -58,7 +86,7 @@ module ReviewDependencyImages
       @backend = backend
       @client = client
       @host = host
-      @state = { "version" => 1, "status" => "unavailable", "container_host" => host }
+      @state = { "version" => 1, "container_host" => host }
       @reason = "dependency_inputs_unavailable"
     end
 
@@ -73,12 +101,7 @@ module ReviewDependencyImages
         ))
       end
     rescue ArgumentError, KeyError, ActiveRecord::RecordNotFound, GithubClient::Error, Github::AppInstallation::Error, Faraday::Error, Docker::Error::DockerError, InputDeadlineExceeded
-      @run.with_lock do
-        return if @run.container_id.present? || @run.external_metadata.to_h[Selection::KEY].present?
-
-        @run.update!(external_metadata: @run.external_metadata.merge(KEY => @state.merge("reason" => @reason)))
-      end
-      raise Selection::UnavailableError, "Automatic prepared review environment unavailable: #{@reason}"
+      self.class.record_fallback!(@run, reason: @reason, state: @state)
     end
 
     def recovery_available?(head_sha)
@@ -90,8 +113,7 @@ module ReviewDependencyImages
           head: head_sha, selection: { Selection::KEY => { "agent_image_id" => snapshot.fetch("agent_image_id") } }.to_json).exists?
       return false if attempted && !verified_review_retry?(head_sha, snapshot)
 
-      image = @backend.get_image(snapshot.fetch("image"))
-      image.id == snapshot.fetch("local_image_id") && image.info["Architecture"] == snapshot.dig("manifest", "architecture")
+      true
     end
 
     private
@@ -129,31 +151,12 @@ module ReviewDependencyImages
 
         raise ArgumentError, "PR head changed during recovery" if expected_head && @state["head_sha"] != expected_head
 
-        base = @backend.get_image(Containers::ImageResolver::BASE_IMAGE)
-        manifest = expected_manifest(base)
+        manifest = Requirements.call(project: @project, revision: @state.fetch("head_sha"), backend: @backend, client: @client)
         @state["dependency_key"] = manifest.key
         @reason = "compatible_image_unavailable"
-        build = ReviewDependencyBuild.find_by(project: @project, dependency_key: manifest.key, container_host: @host, status: "succeeded")
-        raise ArgumentError, "No compatible registered image" unless build&.agent_image_id && build.manifest == manifest.data
-
-        Selection.for_automatic_review(project: @project, image_id: build.agent_image_id)
+        Selection.compatible(project: @project, manifest: manifest, backend: @backend) ||
+          raise(Selection::UnavailableError, "No compatible registered image")
       end
-    end
-
-    def expected_manifest(base)
-      inputs = Rails.cache.fetch([ "review-dependency-inputs-v1", @project.account_id, @project.id, @state.fetch("head_sha") ], expires_in: 1.hour) do
-        ReadInputs.call(project: @project, revision: @state.fetch("head_sha"), client: @client)
-      end
-      architecture = base.info.fetch("Architecture")
-      raise ArgumentError, "Unsupported prepared review architecture" unless %w[arm64 amd64].include?(architecture)
-
-      Manifest.new(
-        "version" => 1, "project_id" => @project.id, "repository" => @project.full_name,
-        "inputs" => inputs, "base_image" => base.id, "ruby_version" => RUBY_VERSION,
-        "ruby_abi" => RbConfig::CONFIG.fetch("ruby_version"),
-        "platform" => (architecture == "arm64" ? "aarch64-linux" : "x86_64-linux"),
-        "architecture" => architecture, "recipe" => Build.recipe_digest
-      )
     end
   end
 end

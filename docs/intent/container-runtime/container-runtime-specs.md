@@ -4,6 +4,19 @@
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
+- [x] **CONTAINER-RUNTIME-086** — Before an ordinary coding image is admitted
+  for a repository revision whose frozen dependencies require Temporal's native
+  source build, Paid SHALL provide the repository-pinned Rust, Cargo, protoc,
+  libclang, and unzip inputs in that nonroot isolated image and smoke-test the
+  frozen dependency installation and `require "temporalio"` against the exact
+  lockfile revision. The receipt SHALL retain the image digest when available;
+  a mutable tag remains unavailable provenance rather than an asserted image
+  identity. A failed readiness check SHALL prevent that image from being
+  represented as ready and name rebuilding/publishing a compatible image as
+  the bounded recovery; it SHALL not retry coding work or reset its allowance.
+  *Tests:* `spec/config/agent_image_build_script_spec.rb`,
+  `scripts/test-agent-image-inner.sh`.
+
 - [x] **CONTAINER-RUNTIME-058** — When a selected run host differs from a
   configured service's host, Paid SHALL provision a separate host-scoped runtime
   on the selected host without moving or stopping existing consumers. Runtime
@@ -1109,7 +1122,10 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   without host mounts, provider credentials or a daemon socket, with a maximum
   of one CPU, 3 GiB RAM, 128 PIDs and 2,700 seconds. A changed approved envelope
   SHALL create a new recipe identity without renewing spent receipts or their
-  original deadlines. Before repository execution,
+  original deadlines. Before image commit, fresh nonroot native bridge and worker
+  lifecycle/boot checks SHALL pass inside the same admitted container and deadline;
+  a failure SHALL prevent commit without creating another container or attempt.
+  Before repository execution,
   Paid SHALL enforce public HTTP/HTTPS egress, block private/reserved IPv4
   destinations and disable IPv6; enforcement failure SHALL stop the build.
   Loopback and Docker DNS SHALL remain available. Timeout or failure SHALL
@@ -1198,8 +1214,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   project in the same bounded scheduler pass, while preserving fairness,
   scope-wide policy exclusions, and atomic host reservations. Settings and
   queue explanations SHALL identify the scope of the binding limit.
-  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
-  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/requests/user_settings_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`, `UserSettingsController`.
 
 - [x] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
   image digest after a commit-response timeout, reconciliation MAY recognize the
@@ -1210,6 +1227,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   It SHALL retain the original failed status, terminal receipt and completion time
   in the recovery record, record the actor, and never execute or renew the attempt.
   Missing, mismatched, incomplete or late evidence SHALL leave the failure intact.
+  Phase evidence SHALL include a SHA-256 digest and an integer output size within
+  its original output budget. Artifact layers SHALL extend the admitted base
+  layer chain, and its entrypoint SHALL match that base.
   Publication, registration and review selection SHALL retain their separate gates.
   *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
 
@@ -1245,12 +1265,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
 
 - [x] **CONTAINER-RUNTIME-080** — When a project opts into automatic prepared
-  review dependencies, a new automatic PR review SHALL select only an exact
+  review dependencies, a new automatic PR review MAY reuse only an exact
   compatible registered image using uncached head identity and bounded immutable
   dependency inputs. The match SHALL include project/account, admitted host,
   successful cleanup, active image, base image, recipe, Ruby runtime and platform.
   Selection SHALL be idempotent and retain fresh-checkout verification. Disabled
-  mode, manual/non-review runs, explicit selections and live environments SHALL
+  mode SHALL discard unused automatic selections and use ordinary review execution
+  with a fallback receipt and no image lookups. Manual/non-review runs, explicit
+  selections and live environments SHALL
   retain their existing behavior. Selection SHALL NOT build/register images,
   execute repository code on the host or alter pilot flags.
   *Code:* `ReviewDependencyImages::AutomaticSelection`,
@@ -1258,26 +1280,55 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
   `spec/services/review_dependency_images/selection_spec.rb`.
 
-- [x] **CONTAINER-RUNTIME-081** — When automatic prepared review admission or
-  image verification fails, Paid SHALL persist a sanitized typed unavailable
-  outcome and stop before provider execution. The PR scanner SHALL honor the
-  latest review run's recorded environment failure for its bound head without
-  requiring review prose or a marker, scheduling coding or granting clean-review
-  credit. A newer review or changed known head SHALL preserve normal admission;
-  an unknown-head failure SHALL remain unavailable until an explicit normal retry
-  or verified current-head prepared-image recovery. When automatic prepared reviews
-  are enabled, the scanner MAY request a review after verifying a compatible active
-  image, immutable local content, and uncached current head, only if that PR/head
-  has not already attempted the image. Recovery SHALL preserve existing review
-  budgets and active-run exclusion, SHALL NOT grant clean-review/merge credit,
-  and SHALL NOT repeat an unchanged unavailable capability. A failed automatic
-  review whose current head and selected image passed capability verification
-  without posting a review SHALL retain its existing bounded provider retry path;
-  an older limited-review marker SHALL NOT suppress that retry. A newer attempt
-  or unavailable outcome SHALL supersede that evidence. Unavailable or failed
-  probes SHALL retain the stop without writing runs or changing pilot/build flags.
+- [x] **CONTAINER-RUNTIME-081** — Automatic prepared-image selection SHALL be
+  an optional fast path. Missing, incompatible, unregistered or unavailable images
+  and bounded lookup failures SHALL record a sanitized fallback outcome and permit
+  ordinary isolated review execution with bounded in-container dependency setup.
+  Disabling the fast path SHALL avoid image/input lookups without blocking review
+  execution or changing the flag. Explicit image selections and selected-image
+  provisioning/checkout verification SHALL retain their trust checks.
+  Historical environment stops, including limited reviews, MAY receive one ordinary
+  fallback attempt per current PR head within existing review budgets. Active-run
+  exclusion and queue uniqueness SHALL prevent duplicate runs. A limited fallback
+  review at an unchanged head SHALL NOT cause an automatic retry loop, grant clean
+  review credit or satisfy missing merge validation. Actual unposted execution
+  failures SHALL retain bounded provider retries. A newly compatible unattempted
+  image or changed head MAY permit normal recovery within existing budgets.
   *Code:* `ReviewDependencyImages::AutomaticSelection`,
-  `Activities::ProvisionContainerActivity`, `Activities::CloneRepoActivity`,
   `Activities::ScanPaidPrsActivity`.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-082** — When a local or remote Docker operation
+  receives a remaining transport budget, Paid SHALL apply that budget to the
+  total HTTP request and its connect, read and write limits, with transport
+  retries disabled. An inherited phase limit SHALL NOT prematurely terminate
+  an otherwise admitted request. Scoped options SHALL preserve connection and
+  TLS settings without mutating the original connection; calls without a
+  supplied budget SHALL preserve their existing transport options. Temporary
+  container connections SHALL be restored after success or failure. No caller
+  deadline, execution allowance or spent attempt SHALL be renewed (#6150).
+  *Tests:* `spec/services/containers/backends/local_docker_spec.rb`,
+  `spec/services/containers/backends/remote_docker_spec.rb`.
+  *Code:* `Containers::Backends::LocalDocker`, `Containers::Backends::RemoteDocker`.
+
+- [x] **CONTAINER-RUNTIME-083** — Optional preparation SHALL reuse a verified
+  compatible registered image or join one scheduler-owned preparation per
+  project/host/fingerprint. Image building, admission deferral and registration
+  SHALL NOT be prerequisites for reviewer execution. Independent prewarming and
+  preparation SHALL retain authorization, capacity, expiry, finite attempts,
+  cleanup and separate registration controls. Shared requirements and selection
+  SHALL preserve fresh provisioning and checkout verification. A spent build
+  attempt SHALL NOT be silently renewed.
+  *Tests:* `spec/services/review_dependency_images/admission_spec.rb`,
+  `spec/services/review_dependency_images/automatic_selection_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-084** — When an automatic review records a versioned
+  unavailable `compatible_image_unavailable` receipt, failure streaks and review
+  round counts SHALL exclude it consistently in Ruby and database queries.
+  Other goals, manual runs and other receipt outcomes SHALL retain their
+  existing accounting. Exclusion SHALL NOT reset history or grant review credit.
+  *Tests:* `spec/services/reviews/environment_blocked_runs_spec.rb`,
+  `spec/services/pull_requests/progress_state_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_retry_limit_spec.rb`.

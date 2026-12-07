@@ -6,6 +6,15 @@
 
 ## Client and Queue Topology
 
+- [x] **TEMPORAL-ORCHESTRATION-033** — While open agent executions contain
+  quality-gate, MCP provisioning or pre-clone proxy patch markers, the workflow
+  SHALL recognize those markers through SDK deprecation while preserving the
+  current activity sequence for newer, unmarked histories. A configured runtime
+  bound SHALL NOT substitute for observing that those executions have closed
+  (#6074).
+  *Tests:* `spec/temporal/workflow_replay_fixtures_spec.rb`.
+  *Code:* `Workflows::AgentExecutionWorkflow`.
+
 - [x] **TEMPORAL-ORCHESTRATION-001** — The orchestration layer SHALL connect to
   Temporal through the official Ruby SDK and SHALL expose separate poll and
   agent task queues so polling workflows are isolated from agent-execution
@@ -210,7 +219,9 @@
   the existing queue processor without creating a replacement run or consuming
   another admission allocation. Before admitting a new run, the activity SHALL
   decline admission while database migrations are pending so newly loaded
-  execution paths do not receive work against a known-unready schema.
+  execution paths do not receive work against a known-unready schema. The
+  inspection SHALL cover every configured migration database without replacing
+  the caller's active connection, losing tenant context, or ending its transaction.
   *Tests:* `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
   `spec/models/agent_run_spec.rb`.
   *Code:* `Activities::QueueAgentRunActivity#execute`,
@@ -467,3 +478,41 @@
   finite retry policy SHALL remain unchanged.
   *Tests:* `spec/temporal/activities/clone_repo_activity_spec.rb`.
   *Code:* `Activities::CloneRepoActivity`.
+
+- [x] **TEMPORAL-ORCHESTRATION-030** — When an SDK workflow-task interruption
+  escapes `AgentExecutionWorkflow` without an application outcome, new histories
+  SHALL propagate the same interruption without scheduling cleanup, janitor,
+  failure-publication, or infrastructure-requeue activities. Successful outcomes,
+  application failures, and cancellation SHALL retain their existing bounded
+  cleanup. A patch selected before the first activity SHALL preserve legacy
+  command ordering for unpatched histories; it SHALL not claim to repair histories
+  already contaminated by interruption-time cleanup (#6148).
+  *Tests:* `spec/temporal/workflows/agent_execution_workflow_terminal_control_spec.rb`.
+  *Code:* `Workflows::AgentExecutionWorkflow#execute`.
+
+- [x] **TEMPORAL-ORCHESTRATION-031** — Default slot-pool storage SHALL share
+  one identity across worker generations in the same workspace and container
+  boot, and use a different directory after a host or container restart.
+  Individual worker PIDs SHALL NOT partition that budget. Unknown boot identity
+  SHALL fail closed; explicit shared-directory overrides SHALL remain unchanged.
+  Existing pool replacement and capacity checks SHALL remain authoritative.
+  *Tests:* `spec/lib/paid/worker_admission_pool_directory_spec.rb`,
+  `spec/lib/paid/worker_admission/slot_pool_spec.rb`.
+  *Code:* `Paid::WorkerAdmission.slot_pool_directory`, `bin/temporal_worker`.
+
+- [x] **TEMPORAL-ORCHESTRATION-032** — When failure bookkeeping did not settle
+  a running run, the stale-run detector MAY record failure before the normal
+  execution-age cutoff only after a fresh FAILED observation for its exact
+  stored workflow identity (including a recorded execution run ID), completed
+  latest owned cleanup phases and no remaining container, runner or service
+  container identities. Retained worktree records SHALL be marked cleaned;
+  their paths and service configuration history SHALL be preserved without
+  repeating cleanup. It SHALL inspect at most five candidates per
+  sweep using nonretrying status reads bounded to five seconds each, then
+  recheck running state, identity and cleanup under lock. It SHALL preserve
+  finished runs, withheld verification, human issue decisions, original scope
+  evidence and retry counters; unknown or live workflows SHALL retain existing
+  recovery. It SHALL send no workflow command or renew execution authority.
+  *Tests:* `spec/jobs/stale_run_detector_job_terminal_workflow_spec.rb`,
+  `spec/jobs/stale_run_detector_job_spec.rb`.
+  *Code:* `StaleRunDetectorJob`.

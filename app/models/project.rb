@@ -27,7 +27,7 @@ class Project < ApplicationRecord
   DEFAULT_ISSUE_TRACKER_URLS = {
     "linear" => "https://linear.app"
   }.freeze
-  has_logidze
+  has_logidze ignore_log_data: true
   MERGE_METHODS = %w[squash merge rebase].freeze
   AUTO_RELEASE_GRANULARITIES = %w[off patch_only minor_only major_only all].freeze
   KNOWLEDGE_STATUSES = %w[pending collecting ready failed stale].freeze

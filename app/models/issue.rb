@@ -609,6 +609,18 @@ class Issue < ApplicationRecord
     update!(tdd_review_state: "changes_requested", tdd_review_head_sha: head_sha)
   end
 
+  # @spec PR-ESCALATION-033
+  def record_pr_ready_cycle!(head_sha:)
+    return if head_sha.blank?
+
+    with_lock do
+      return unless ready_phase?
+      return if pr_ready_cycle_head_sha == head_sha && pr_ready_cycle_started_at.present?
+
+      update!(pr_ready_cycle_started_at: Time.current, pr_ready_cycle_head_sha: head_sha)
+    end
+  end
+
   # Releases the escalation hold and returns the PR to an automation-managed
   # phase. Owner-initiated clearings also restart the attempt counters: they
   # measure attempts since the owner last looked, and escalation is the moment
@@ -623,6 +635,8 @@ class Issue < ApplicationRecord
     attrs = {
       labels: labels - [ ESCALATED_LABEL, DISMISS_ESCALATION_LABEL ],
       pr_review_phase: draft ? "restarted" : "ready",
+      pr_ready_cycle_started_at: nil,
+      pr_ready_cycle_head_sha: nil,
       pr_escalation_reason: nil,
       awaiting_approval_since: nil,
       ci_retry_requested_at: nil
@@ -835,8 +849,12 @@ class Issue < ApplicationRecord
   # #42 in the same project — same fork/upstream number-collision hazard
   # that Issue.paid_generated_pull_request_source_issue_ids
   # (app/models/issue.rb:685) explicitly guards against.
+  # Bound source runs before goal filtering to avoid repeated broad bitmap scans.
+  # @spec PARTIAL-CLOSEOUT-068
   AUTO_PICK_MERGED_PR_CORRELATED_SUBQUERY = <<~SQL.squish.freeze
-    SELECT 1 FROM agent_runs merged_evidence_runs
+    SELECT 1 FROM (
+      SELECT * FROM agent_runs WHERE issue_id = issues.id OFFSET 0
+    ) merged_evidence_runs
     INNER JOIN issues merged_prs
       ON merged_prs.project_id = merged_evidence_runs.project_id
      AND merged_prs.github_number = merged_evidence_runs.pull_request_number

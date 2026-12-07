@@ -3,6 +3,7 @@
 require "rails_helper"
 
 RSpec.describe CloseoutVerificationJob do
+  include NativeQueueSpecHelpers
   let(:project) { create(:project) }
   let(:maintainer) { create(:user, :owner, account: project.account) }
   let(:issue) { create(:issue, project:) }
@@ -17,7 +18,6 @@ RSpec.describe CloseoutVerificationJob do
   end
 
   before do
-    allow(Capacity::RunAdmission).to receive(:call).and_return(allowed: true)
     allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(
       TechnicalPrerequisites::CapabilityInspection::Result.new(host: "local", compatible_hosts: [ "local" ],
         failures: {}, requirements_error: nil, tool_sidecars_enabled: false, setup_action: nil))
@@ -39,6 +39,10 @@ RSpec.describe CloseoutVerificationJob do
     })
   end
 
+  def perform_verification(run)
+    described_class.perform_now(run.id, native_dispatch_id(run))
+  end
+
   def validation_result(status, evidence = {})
     TechnicalPrerequisites::ValidateExecution::Result.new(status:, evidence:, setup_action: nil)
   end
@@ -50,7 +54,7 @@ RSpec.describe CloseoutVerificationJob do
       "checkout" => "a" * 40, "native" => { "exit_code" => 0 }, "cleanup" => { "completed" => true }
     }))
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(TechnicalPrerequisites::ValidateExecution).to have_received(:call).with(agent_run:, native_command: "bin/fixture-check")
     expect(agent_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("passed")
@@ -61,7 +65,7 @@ RSpec.describe CloseoutVerificationJob do
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
       .and_return(validation_result("completed", { "checkout" => "a" * 40, "native" => { "exit_code" => 0 }, "cleanup" => { "completed" => true } }))
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(TechnicalPrerequisites::ValidateExecution).to have_received(:call).with(agent_run:, native_command: "bin/fixture-check")
     expect(agent_run.reload).to have_attributes(status: "completed", base_commit_sha: "a" * 40)
@@ -81,7 +85,7 @@ RSpec.describe CloseoutVerificationJob do
       validation_result("completed", { "cleanup" => { "completed" => true } })
     end
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(observed_account).to eq(project.account)
   end
@@ -91,7 +95,7 @@ RSpec.describe CloseoutVerificationJob do
     mapping.update_column(:target_digest, "changed")
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
     expect(agent_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("stale")
@@ -102,7 +106,7 @@ RSpec.describe CloseoutVerificationJob do
     project.update!(automation_phase_settings: { "phases" => { "release_deployment" => false } })
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
     expect(agent_run.reload.verification_result.dig("closeout_verification", "error"))
@@ -114,7 +118,7 @@ RSpec.describe CloseoutVerificationJob do
     project.pause!
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
     expect(agent_run.reload).to have_attributes(status: "queued", started_at: nil, completed_at: nil)
@@ -129,7 +133,7 @@ RSpec.describe CloseoutVerificationJob do
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
       .and_return(validation_result("completed", { "native" => { "exit_code" => 0 }, "cleanup" => { "completed" => true } }))
 
-    described_class.perform_now(run.id)
+    perform_verification(run)
 
     expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
     expect(run.reload).to have_attributes(status: "queued", started_at: nil, completed_at: nil)
@@ -140,7 +144,7 @@ RSpec.describe CloseoutVerificationJob do
     allow(CostBudgets::Check).to receive(:call).and_return({ allowed: false, reason: "hard stop" })
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
     expect(agent_run.reload).to have_attributes(status: "queued", started_at: nil, completed_at: nil)
@@ -152,7 +156,7 @@ RSpec.describe CloseoutVerificationJob do
     issue.update!(body: "Changed intent")
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
     expect(agent_run.reload).to have_attributes(status: "queued", started_at: nil, completed_at: nil)
@@ -163,7 +167,7 @@ RSpec.describe CloseoutVerificationJob do
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
       .and_return(validation_result("failed", { "native" => { "exit_code" => 1 }, "cleanup" => { "completed" => true } }))
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(agent_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("failed")
     expect(agent_run.status).to eq("failed")
@@ -175,7 +179,7 @@ RSpec.describe CloseoutVerificationJob do
       .and_return(validation_result("failed", { "error" => "fixture provisioning failed", "checkout" => nil,
         "cleanup" => { "attempted" => true } }))
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(agent_run.reload).to have_attributes(status: "failed", error_message: "fixture provisioning failed")
     expect(agent_run.verification_result.dig("closeout_verification", "outcome")).to eq("setup_failed")
@@ -186,7 +190,7 @@ RSpec.describe CloseoutVerificationJob do
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
       .and_return(validation_result("unavailable", { "setup_action" => "Restore fixture tool", "cleanup" => { "attempted" => false } }))
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(agent_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("unavailable")
   end
@@ -196,7 +200,7 @@ RSpec.describe CloseoutVerificationJob do
     agent_run.cancel!
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
     expect(agent_run.reload).to have_attributes(status: "cancelled", completed_at: be_present)
@@ -210,7 +214,7 @@ RSpec.describe CloseoutVerificationJob do
       validation_result("cancelled", { "cleanup" => { "attempted" => true } })
     end
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(agent_run.reload).to have_attributes(status: "cancelled", completed_at: be_present)
     expect(agent_run.verification_result.dig("closeout_verification", "outcome")).to eq("cancelled")
@@ -221,7 +225,7 @@ RSpec.describe CloseoutVerificationJob do
     agent_run.update!(status: "completed", completed_at: Time.current)
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
   end
@@ -232,7 +236,7 @@ RSpec.describe CloseoutVerificationJob do
     agent_run.update!(status: "running", started_at:)
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
     expect(agent_run.reload).to have_attributes(status: "running",
@@ -245,7 +249,7 @@ RSpec.describe CloseoutVerificationJob do
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
       .and_raise(ApplicationJob::PerformTimeoutError, "fixture timed out")
 
-    expect { described_class.perform_now(agent_run.id) }.to raise_error(ApplicationJob::PerformTimeoutError)
+    expect { perform_verification(agent_run) }.to raise_error(ApplicationJob::PerformTimeoutError)
     expect(agent_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("timeout")
 
     second_pr = create(:issue, :pull_request, project:, github_number: 43, pr_review_phase: "merged", merged_commit_sha: "b" * 40)
@@ -256,7 +260,7 @@ RSpec.describe CloseoutVerificationJob do
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
       .and_return(validation_result("completed", { "cleanup" => { "completed" => false, "errors" => [ { "message" => "cleanup failed" } ] } }))
 
-    described_class.perform_now(retry_run.id)
+    perform_verification(retry_run)
 
     expect(retry_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("cleanup_failed")
   end
@@ -266,7 +270,7 @@ RSpec.describe CloseoutVerificationJob do
     allow(CostBudgets::Check).to receive(:call)
       .and_raise(ActiveRecord::StatementInvalid, "temporary database failure")
 
-    expect { described_class.perform_now(agent_run.id) }.to raise_error(ActiveRecord::StatementInvalid)
+    expect { perform_verification(agent_run) }.to raise_error(ActiveRecord::StatementInvalid)
 
     expect(agent_run.reload).to have_attributes(status: "queued", completed_at: nil)
     expect(agent_run.verification_result).not_to include("closeout_verification")
@@ -287,7 +291,7 @@ RSpec.describe CloseoutVerificationJob do
       validation_result("completed", { "native" => { "exit_code" => 0 }, "cleanup" => { "attempted" => true } })
     end
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     expect(agent_run.reload).to have_attributes(status: "failed")
     expect(agent_run.verification_result.dig("closeout_verification", "outcome")).to eq("cleanup_failed")
@@ -304,7 +308,7 @@ RSpec.describe CloseoutVerificationJob do
       validation_result("completed", returned)
     end
 
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
 
     receipt = agent_run.reload.verification_result.fetch("closeout_verification")
     expect(receipt.fetch("environment")).to include("container_id" => "fixture-container", "container_host" => "local")
@@ -321,7 +325,7 @@ RSpec.describe CloseoutVerificationJob do
       } })
       validation_result("cancelled", { "cleanup" => { "attempted" => true } })
     end
-    described_class.perform_now(agent_run.id)
+    perform_verification(agent_run)
     expect(agent_run.reload.verification_result.dig("closeout_verification", "technical_evidence", "cleanup", "completed")).to be(true)
   end
 end

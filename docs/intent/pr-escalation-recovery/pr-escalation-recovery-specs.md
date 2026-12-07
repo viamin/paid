@@ -53,7 +53,7 @@
   `spec/temporal/activities/dismiss_escalation_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
-- [x] **PR-ESCALATION-033** — A ready or escalated pull request SHALL restart
+- [ ] **PR-ESCALATION-033** — A ready or escalated pull request SHALL restart
   from a draft conversion only when provider-neutral timeline history records a
   `converted_to_draft` event by a trusted owner after the current cycle began
   and the live draft PR HEAD equals the HEAD recorded for that cycle. An
@@ -67,8 +67,8 @@
   The system SHALL fail closed and preserve the escalation, counters, reset
   markers, token allowance, and holds when the PR was already draft, history is
   unavailable, the actor is untrusted, the event is old, or the HEAD changed.
-  *Code:* `MarkEscalatedActivity#execute`,
-  `ScanPaidPrsActivity#maybe_restart_draft`.
+  *Code:* `MarkEscalatedActivity#execute`, `Issue#record_pr_ready_cycle!`,
+  `MarkPrReadyActivity#execute`, `ScanPaidPrsActivity#maybe_restart_draft`.
   *Test:* `spec/temporal/activities/scan_paid_prs_activity_restart_label_spec.rb`.
 
 - [x] **PR-ESCALATION-006** — When an escalation is cleared, the system SHALL

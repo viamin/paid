@@ -12,8 +12,10 @@ RSpec.describe Activities::MarkPrReadyActivity do
       pr_review_phase: "draft")
   end
   let(:github_client) { instance_double(GithubClient) }
+  let(:head_sha) { "a" * 40 }
 
   before do
+    allow(pr_data).to receive(:head).and_return(Struct.new(:sha).new(head_sha))
     allow(GithubClient).to receive(:new).and_return(github_client)
     allow(Projects::EnsureStandardLabels).to receive(:call_best_effort)
   end
@@ -42,6 +44,19 @@ RSpec.describe Activities::MarkPrReadyActivity do
         activity.execute(project_id: project.id, pr_number: 42, issue_id: issue.id)
 
         expect(issue.reload.pr_review_phase).to eq("ready")
+      end
+
+      # @spec PR-ESCALATION-033
+      it "records the ready head and keeps its original observation on retry" do
+        activity.execute(project_id: project.id, pr_number: 42, issue_id: issue.id)
+        observed_at = issue.reload.pr_ready_cycle_started_at
+        expect(observed_at).to be_present
+        expect(issue.pr_ready_cycle_head_sha).to eq(head_sha)
+
+        travel 1.minute do
+          activity.execute(project_id: project.id, pr_number: 42, issue_id: issue.id)
+        end
+        expect(issue.reload.pr_ready_cycle_started_at).to eq(observed_at)
       end
 
       # @spec AUTOMATION-PHASES-008

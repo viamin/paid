@@ -165,9 +165,36 @@ scanning may admit one artifact-only reassessment per producer. Admission requir
 current automatic conflict repair and continuation authority, an authorized actor,
 trusted unpaused work, and remaining cost, token and follow-up budgets. It reserves
 one existing PR follow-up allowance and atomically records its job and exact range.
-Repeated scans or failed jobs do not renew this allowance. Execution rechecks
-current authority before external work and immutable publication, fences the
-admitted provider range, and has a 45-second ceiling with no assessment retry. A
+Repeated scans or failed jobs do not renew this allowance. A completed assessment
+means only a valid approved or rejected decision; unavailable evidence does not
+spend that decision allowance. Recovery instead reserves each external execution
+attempt before work begins and may use at most three attempts within fifteen
+minutes of admission. Transient harness, timeout, and transport failures consume
+that finite attempt and cost budget, then schedule the next attempt with bounded
+backoff and jitter. Provider failures carry a machine-readable category derived
+from the error type, HTTP status or typed transport cause. Rate limits, HTTP
+408/429 and 5xx failures are transient; missing resources, other rejected API
+requests and unclassified provider failures are terminal. Generic explanation
+text never establishes retry authority. The scope assessor carries its typed
+failure category separately from its explanation through reassessment; its
+existing four-key activity payload remains unchanged. Incomplete comparison evidence,
+authentication or configuration failures, and valid decisions are terminal and
+actionable rather than retryable.
+Queued deliveries admitted before the retry-budget upgrade retain their original
+single execution allowance. Derive any missing deadline from the original
+admission time; never restart the window or discard consumed attempt history.
+Expanded retry admission requires protocol-2 consumer advertisements proving
+loaded bounded-attempt accounting and typed assessor failure propagation, in
+addition to timeout and replacement support. The same heartbeat requires loaded
+markers from the job, automatic reassessment, range handler and scope assessor.
+Recheck that cohort immediately before persisting and enqueueing every successor.
+If compatibility is lost during assessment, refuse further automatic delivery and
+record the missing capability and restoration action without renewing the original
+job identity, deadline, consumed attempts or follow-up allowance.
+Execution rechecks
+current authority before external work and immutable publication, and fences the
+admitted provider range. Each execution retains its 45-second ceiling; retries
+are separately reserved deliveries. A
 delivery that ended with `ActiveJob::UnknownJobClassError` before the request
 started may receive one replacement delivery through the existing transactional
 enqueue path. Recovery retains the failed job record, charged allowance and
@@ -325,3 +352,22 @@ fields only. Scope evidence uses the current base and requires the current head
 to match the producer artifact. Missing refs, a moved head or failed ref reads
 produce an unavailable assessment without an LLM request or additional budget.
 Exact-range assessment reuse requires a fresh match of those identities.
+
+## Standalone reassessment deadline
+
+Artifact-only scope recovery shares its existing 45-second perform ceiling across
+provider reads, comparisons, isolated semantic work and immutable publication.
+Comparison and setup time cannot grant a fresh inference budget. The assessor
+reserves publication time within that ceiling and uses a dedicated abort that
+ordinary adapter error handlers cannot turn into a retry. Expiration yields
+unavailable evidence only while bounded publication remains possible; otherwise
+the existing finite job retry path retains the unresolved scope stop. Structured
+phase timing names the boundary and elapsed budget without provider content.
+This does not renew the producer, allow coding, or change retry allowances.
+
+The standalone job's existing timeout wraps tenant/query-monitor setup as well
+as its perform body. Its absolute deadline reaches the assessor and text route;
+model resolution reduces the provider allocation, and late responses are not
+accepted. Scope consumer protocol 3 requires the inherited job wrapper and all
+assessor components, plus text deadline protocol 1. Missing or mixed loaded
+capabilities prevent new automatic admission without charging an allowance.

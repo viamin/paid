@@ -156,10 +156,14 @@ module Containers
         container.connection = original_connection if original_connection
       end
 
+      # @spec CONTAINER-RUNTIME-082
       def connection_with_deadline(selected_connection, deadline)
         return selected_connection unless deadline
 
-        Docker::Connection.new(selected_connection.url, selected_connection.options.merge(timeout: deadline, retry_limit: 0))
+        Docker::Connection.new(selected_connection.url, selected_connection.options.merge(
+          timeout: deadline, connect_timeout: deadline, read_timeout: deadline,
+          write_timeout: deadline, retry_limit: 0
+        ))
       end
 
       def build_tls_config(tls_config)
