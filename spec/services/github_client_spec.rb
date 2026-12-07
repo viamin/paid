@@ -2215,7 +2215,7 @@ RSpec.describe GithubClient do
         "owner/repo", "current-base", "current-head", max_files: 100
       ).and_return([ { filename: "only-feature.rb" } ])
 
-      expect(client.detailed_pull_request_files("owner/repo", 42, head_sha: "current-head"))
+      expect(client.detailed_pull_request_files("owner/repo", 42, base_sha: "current-base", head_sha: "current-head"))
         .to eq([ { filename: "only-feature.rb" } ])
     end
 
@@ -2226,6 +2226,16 @@ RSpec.describe GithubClient do
 
       expect { client.detailed_pull_request_files("owner/repo", 42, head_sha: "admitted-head") }
         .to raise_error(GithubClient::IncompleteComparisonError)
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "refuses a moved base before using comparison evidence" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(base: "new-base", head: "current-head")
+      expect(client).not_to receive(:detailed_compare_files)
+
+      expect do
+        client.detailed_pull_request_files("owner/repo", 42, base_sha: "admitted-base", head_sha: "current-head")
+      end.to raise_error(GithubClient::ComparisonMovedError)
     end
 
     # @spec REVIEW-VERIFY-007
