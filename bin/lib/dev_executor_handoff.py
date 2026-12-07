@@ -275,11 +275,14 @@ class ExecutorHandoff:
         # Both supervisors are recognized by their complete launch arguments. A
         # changed or additional option means an unknown owner, so recovery
         # defers before any signal instead of binding a different supervisor.
-        primary = ['start', '--root', str(source), '--procfile', str(procfile),
-                   '--socket', primary_socket]
-        sdk = ['start', *SDK_SUPERVISOR_ARGUMENTS, '--root', str(source),
-               '--procfile', str(generation / 'Procfile'),
-               '--socket', str(generation / 'overmind.sock')]
+        primary_options = ['--root', str(source), '--procfile', str(procfile),
+                           '--socket', primary_socket]
+        primary_commands = [['start', *primary_options],
+                            ['start', *SDK_SUPERVISOR_ARGUMENTS, *primary_options]]
+        sdk_commands = [
+            ['start', *SDK_SUPERVISOR_ARGUMENTS, '--root', str(source),
+             '--procfile', str(generation / name), '--socket', str(generation / 'overmind.sock')]
+            for name in ('Procfile', 'Procfile.startup')]
         deadline = time.monotonic() + 5
         candidates = []
         for directory in self.proc_root.iterdir():
@@ -300,10 +303,10 @@ class ExecutorHandoff:
                 if (directory.joinpath('exe').resolve(strict=True).name != 'overmind' or
                         len(args) < 2 or args[1] != 'start'):
                     raise HandoffError('recorded primary controller identity is unavailable')
-                if cwd == source and args[1:] == sdk:
+                if cwd == source and args[1:] in sdk_commands:
                     self.verify_supervisor_socket(generation / 'overmind.sock', int(directory.name))
                     continue
-                if cwd != source or args[1:] != primary:
+                if cwd != source or args[1:] not in primary_commands:
                     raise HandoffError('unknown live primary controller')
                 identity = process_record(self.proc_root, int(directory.name))
                 candidates.append({'pid': int(directory.name), 'start_ticks': identity['start_ticks'],
