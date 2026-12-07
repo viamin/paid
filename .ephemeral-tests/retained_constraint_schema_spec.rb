@@ -32,11 +32,21 @@ RSpec.describe "Retained constraint schema export" do
       migrations.each { |migration| migration.new.migrate(:up) }
     end
 
-    names = %w[
-      fk_rails_c9b583d0f0 fk_rails_335b7d68fc fk_rails_8b8b8e47a5
-      fk_rails_f3aa717a69 fk_rails_cde1728ae4 fk_rails_5bbd03b81b
-      chk_project_delegation_postures_level
-    ]
+    names = [
+      [ :dispatch_circuit_breakers, "last_probe_run_id", "agent_runs", :nullify ],
+      [ :projects, "github_installation_id", "github_installations", nil ],
+      [ :projects, "git_push_fallback_token_id", "github_tokens", nil ],
+      [ :chat_sessions, "clarifying_question_issue_id", "issues", nil ],
+      [ :feature_intent_decisions, "source_agent_run_id", "agent_runs", nil ],
+      [ :chat_sessions, "feature_intent_id", "feature_intents", nil ]
+    ].map do |table, column, target, delete_action|
+      reference = ActiveRecord::Base.connection.foreign_keys(table).find { |key| key.column == column }
+      expect(reference).not_to be_nil
+      expect(reference.to_table).to eq(target)
+      expect(reference.on_delete).to eq(delete_action)
+      reference.name
+    end
+    names << "chk_project_delegation_postures_level"
     constraints = ActiveRecord::Base.connection.select_all(<<~SQL).to_a
       SELECT conname, convalidated, pg_get_constraintdef(oid) AS definition
       FROM pg_constraint WHERE connamespace = 'public'::regnamespace
