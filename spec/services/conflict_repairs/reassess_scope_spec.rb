@@ -31,7 +31,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
       elapsed = 0.0
       allow(client).to receive(:compare_summary) { elapsed += 5; { files: [] } }
       expect(ConflictRepairs::AssessScope).to receive(:call).with(
-        agent_run: run, base_comparison: { files: [] }, result_comparison: { files: [] }, timeout: 30.0).and_return(
+        agent_run: run, base_comparison: { files: [] }, result_comparison: { files: [] }, timeout: 30.0, deadline: 40.0).and_return(
           ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair",
             base_imported_paths: [], repair_authored_paths: []))
 
