@@ -118,6 +118,19 @@ class ExecutorCases(unittest.TestCase):
             '0000: 00000002 00000000 00010000 0001 01 700 ' + str(self.editing / '.overmind.sock') + '\n')
         return proc, command, process
 
+    def sdk_arguments(self):
+        source = Path(self.state['source'])
+        generation = Path(self.state['new_readiness'])
+        return ['overmind', 'start', '--daemonize', '--any-can-die', '--no-port', '--timeout', '45',
+                '--root', str(source), '--procfile', str(generation / 'Procfile'),
+                '--socket', str(generation / 'overmind.sock')]
+
+    def sdk_process(self, proc, process, arguments):
+        process(180, 1, arguments, 'overmind')
+        (proc / '180/exe').unlink()
+        (proc / '180/exe').symlink_to(self.root / 'overmind')
+        return 180
+
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def test_recorded_primary_with_missing_socket_uses_its_exact_tmux_client(self):
         _proc, command, _process = self.generation_primary_fixture()
@@ -224,19 +237,46 @@ class ExecutorCases(unittest.TestCase):
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def test_separate_sdk_controller_requires_its_kernel_socket_identity(self):
         proc, command, process = self.generation_primary_fixture()
-        source = Path(self.state['source'])
         generation = Path(self.state['new_readiness'])
-        process(180, 1, ['overmind', 'start', '--root', str(source),
-                         '--procfile', str(generation / 'Procfile.startup'),
-                         '--socket', str(generation / 'overmind.sock')], 'overmind')
-        (proc / '180/exe').unlink()
-        (proc / '180/exe').symlink_to(self.root / 'overmind')
+        pid = self.sdk_process(proc, process, self.sdk_arguments())
         with patch.object(self.manager, 'command', side_effect=command), \
                 patch.object(self.manager, 'primary_socket_absent', return_value=True), \
                 patch.object(self.executor, 'verify_supervisor_socket') as verify:
             rows = self.executor.primary_rows(self.editing)
         self.assertEqual(rows['web']['pid'], 140)
-        verify.assert_called_once_with(generation / 'overmind.sock', 180)
+        verify.assert_called_once_with(generation / 'overmind.sock', pid)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_separate_sdk_controller_with_an_extra_option_is_refused(self):
+        proc, command, process = self.generation_primary_fixture()
+        self.sdk_process(proc, process, self.sdk_arguments() + ['--port', '4000'])
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'unknown live primary controller'):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_separate_sdk_controller_with_a_changed_option_is_refused(self):
+        proc, command, process = self.generation_primary_fixture()
+        arguments = self.sdk_arguments()
+        arguments[arguments.index('--timeout') + 1] = '30'
+        self.sdk_process(proc, process, arguments)
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'unknown live primary controller'):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_recorded_primary_with_an_extra_option_is_refused(self):
+        proc, command, process = self.generation_primary_fixture()
+        arguments = [part.decode() for part in (proc / '120/cmdline').read_bytes().split(b'\0') if part]
+        process(121, 1, arguments + ['--daemonize'], 'overmind')
+        (proc / '121/exe').unlink()
+        (proc / '121/exe').symlink_to(self.root / 'overmind')
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaisesRegex(HandoffError, 'unknown live primary controller'):
+                self.executor.primary_rows(self.editing)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def test_verified_orphan_primary_rows_bind_both_service_panes(self):
