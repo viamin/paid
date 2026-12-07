@@ -4,7 +4,7 @@
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
-- [x] **CONTAINER-RUNTIME-080** — Before an ordinary coding image is admitted
+- [x] **CONTAINER-RUNTIME-086** — Before an ordinary coding image is admitted
   for a repository revision whose frozen dependencies require Temporal's native
   source build, Paid SHALL provide the repository-pinned Rust, Cargo, protoc,
   libclang, and unzip inputs in that nonroot isolated image and smoke-test the

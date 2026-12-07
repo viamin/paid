@@ -179,7 +179,7 @@ RSpec.describe AgentImageBuildScript, :no_db do
       )
     end
 
-    # @spec CONTAINER-RUNTIME-080
+    # @spec CONTAINER-RUNTIME-086
     it "validates the agent image on main when Temporal dependency inputs change" do
       push_paths = workflow.fetch(true).fetch("push").fetch("paths")
 
@@ -328,7 +328,7 @@ RSpec.describe AgentImageBuildScript, :no_db do
       expect(dockerfile_source).to include('echo "${EXPECTED_CHECKSUM}  ${ZIPFILE}" | sha256sum -c -')
     end
 
-    # @spec CONTAINER-RUNTIME-080
+    # @spec CONTAINER-RUNTIME-086
     it "installs the pinned Temporal native build tools for ordinary coding containers" do
       expect(dockerfile_source).to include("COPY bin/install-temporal-build-tools /usr/local/bin/install-temporal-build-tools")
       expect(dockerfile_source).to include("PAID_TEMPORAL_BUILD_TOOLS=/opt/paid-temporal-build /usr/local/bin/install-temporal-build-tools")
@@ -422,7 +422,7 @@ RSpec.describe AgentImageBuildScript, :no_db do
       expect(dockerfile_source).to include('npm_config_tmp="${OMP_INSTALL_TMPDIR}" npm_config_cache="${OMP_INSTALL_WORKDIR}/cache"')
     end
 
-    # @spec CONTAINER-RUNTIME-080
+    # @spec CONTAINER-RUNTIME-086
     it "smoke-tests the locked Temporal source dependency as the nonroot coding user" do
       smoke_script = Rails.root.join("scripts/test-agent-image.sh").read
       inner_script = Rails.root.join("scripts/test-agent-image-inner.sh").read
