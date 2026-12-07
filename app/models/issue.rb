@@ -610,8 +610,10 @@ class Issue < ApplicationRecord
   end
 
   # @spec PR-ESCALATION-033
-  def mark_pr_ready!(head_sha:)
+  def mark_pr_ready!(head_sha:, expected_phase:)
     with_lock do
+      return false unless pr_review_phase == expected_phase
+
       attrs = { pr_review_phase: "ready" }
       if head_sha.blank?
         attrs.merge!(pr_ready_cycle_started_at: nil, pr_ready_cycle_head_sha: nil)

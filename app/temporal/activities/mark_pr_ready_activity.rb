@@ -42,7 +42,8 @@ module Activities
         )
       end
 
-      issue.mark_pr_ready!(head_sha: pr_data.head.sha)
+      marked_ready = issue.mark_pr_ready!(head_sha: pr_data.head.sha, expected_phase: issue.pr_review_phase)
+      return { marked_ready: false, pr_number: pr_number } unless marked_ready
 
       Projects::EnsureStandardLabels.call_best_effort(project: project, logger: logger)
       add_phase_label(client, project, pr_number, PAID_READY_LABEL)

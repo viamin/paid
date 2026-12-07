@@ -59,6 +59,20 @@ RSpec.describe Activities::MarkPrReadyActivity do
         expect(issue.reload.pr_ready_cycle_started_at).to eq(observed_at)
       end
 
+      # @spec PR-ESCALATION-033
+      it "preserves an escalation recorded during the provider mutation" do
+        allow(github_client).to receive(:mark_pull_request_ready) do
+          Issue.find(issue.id).update!(pr_review_phase: "escalated")
+          { "isDraft" => false }
+        end
+
+        result = activity.execute(project_id: project.id, pr_number: 42, issue_id: issue.id)
+
+        expect(result[:marked_ready]).to be(false)
+        expect(issue.reload.pr_review_phase).to eq("escalated")
+        expect(github_client).not_to have_received(:add_labels_to_issue)
+      end
+
       # @spec AUTOMATION-PHASES-008
       it "completes a coding grant so reopening the PR does not restore authorization" do
         FeatureFlags.enable!(:automation_phases, project:)

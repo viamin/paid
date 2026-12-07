@@ -693,7 +693,7 @@ module Activities
         if maybe_restart_draft(project, issue, pr_data)
           scan_draft_pr(project, client, issue, pr_data: pr_data)
         elsif !pr_data.draft
-          issue.mark_pr_ready!(head_sha: head_sha)
+          issue.mark_pr_ready!(head_sha: head_sha, expected_phase: "ready")
           scan_ready_pr(project, client, issue, pr_data: pr_data)
         else
           retry_trigger = nil
@@ -2083,7 +2083,7 @@ module Activities
       issue.with_lock do
         return false unless issue.draft_phase?
 
-        issue.mark_pr_ready!(head_sha: pr_head_sha(pr_data))
+        issue.mark_pr_ready!(head_sha: pr_head_sha(pr_data), expected_phase: issue.pr_review_phase)
       end
       invalidate_pr_progress_state(issue)
 
