@@ -96,7 +96,7 @@ RSpec.describe Llm::Request do
   end
 
   def call_receivers(path)
-    syntax_nodes(path, Prism::CallNode).select { |node| node.name == :call }.filter_map { |node| node.receiver&.slice }
+    syntax_nodes(path, Prism::CallNode).select { |node| %i[call new].include?(node.name) }.filter_map { |node| node.receiver&.slice }
   end
 
   def syntax_nodes(path, *types)
