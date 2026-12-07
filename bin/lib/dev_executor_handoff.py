@@ -271,10 +271,12 @@ class ExecutorHandoff:
         if source != generation / 'source' or self.manager.directory not in generation.parents:
             raise HandoffError('recorded primary source is unavailable')
         procfile = generation / 'Procfile.primary'
-        expected = {'--root': str(source), '--procfile': str(procfile),
-                    '--socket': str(self.manager.root / '.overmind.sock')}
-        sdk = {'--root': str(source), '--procfile': str(generation / 'Procfile.startup'),
-               '--socket': str(generation / 'overmind.sock')}
+        socket = self.manager.root / '.overmind.sock'
+        launch = ['start', '--daemonize', '--any-can-die', '--no-port', '--timeout', '45',
+                  '--root', str(source), '--procfile']
+        primary = launch + [str(procfile), '--socket', str(socket)]
+        sdk = [launch + [str(generation / name), '--socket', str(generation / 'overmind.sock')]
+               for name in ('Procfile', 'Procfile.startup')]
         deadline = time.monotonic() + 5
         candidates = []
         for directory in self.proc_root.iterdir():
@@ -290,17 +292,14 @@ class ExecutorHandoff:
                 raw = bounded_bytes(directory / 'cmdline')
                 args = [os.fsdecode(part) for part in raw.split(b'\0') if part]
                 cwd = directory.joinpath('cwd').resolve(strict=True)
-                if cwd not in (source, self.manager.root) and expected['--socket'] not in args:
+                if cwd not in (source, self.manager.root) and str(socket) not in args:
                     continue
-                if (directory.joinpath('exe').resolve(strict=True).name != 'overmind' or
-                        len(args) < 2 or args[1] != 'start' or
-                        any(args.count(flag) != 1 or args.index(flag) + 1 >= len(args) for flag in expected)):
+                if directory.joinpath('exe').resolve(strict=True).name != 'overmind':
                     raise HandoffError('recorded primary controller identity is unavailable')
-                options = {flag: args[args.index(flag) + 1] for flag in expected}
-                if cwd == source and options == sdk:
+                if cwd == source and args[1:] in sdk:
                     self.verify_supervisor_socket(generation / 'overmind.sock', int(directory.name))
                     continue
-                if cwd != source or options != expected:
+                if cwd != source or args[1:] != primary:
                     raise HandoffError('unknown live primary controller')
                 identity = process_record(self.proc_root, int(directory.name))
                 candidates.append({'pid': int(directory.name), 'start_ticks': identity['start_ticks'],
@@ -318,7 +317,7 @@ class ExecutorHandoff:
         sockets = []
         for line in bounded_bytes(self.proc_root / 'net/unix', 1048576).splitlines()[1:]:
             fields = line.split(maxsplit=7)
-            if (len(fields) == 8 and fields[7] == os.fsencode(expected['--socket']) and
+            if (len(fields) == 8 and fields[7] == os.fsencode(socket) and
                     fields[3:6] == [b'00010000', b'0001', b'01']):
                 sockets.append('socket:[' + fields[6].decode('ascii') + ']')
         descriptors = list(self.proc_root.joinpath(str(controller['pid']), 'fd').iterdir())
