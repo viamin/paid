@@ -551,7 +551,9 @@ leave scheduling paused for this transition.
 
 Completion requires fresh target PID/start-time identities, clean target source,
 matching executor assertions, expected service and capacity identities, a durable
-healthy supervisor, web health and loaded GoodJob identity. Only then archive
+healthy supervisor, web health and loaded GoodJob identity. Web identity uses
+supervisor ancestry, source pins and ownership of the IPv4 health listener;
+Puma's mutable process title is not an identity boundary. Only then archive
 the old managed ownership with its retirement evidence and identify the accepted
 checkout as the operating workspace. Retain an explicit retirement marker in the
 editing checkout's generation file so older bootstrap and update scripts also

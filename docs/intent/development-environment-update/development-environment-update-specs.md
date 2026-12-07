@@ -42,7 +42,9 @@
   transition only after verifying exact new worker boots, clean target source,
   matching executor assertions, unchanged services/profiles/shared capacity,
   loaded GoodJob identity, target-owned web health and a detached healthy
-  supervisor. It SHALL release only its target fences and retain old retirement
+  supervisor. Web identity SHALL use supervisor ancestry, source pins and
+  actual listener ownership rather than process-title text.
+  It SHALL release only its target fences and retain old retirement
   evidence. Failed or changed boots SHALL remain incomplete. Recovery from a
   partial release SHALL accept only the recorded target instances. Ordinary
   updates from the retired editing workspace SHALL remain deferred.
