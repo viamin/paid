@@ -1060,9 +1060,10 @@ module Activities
       end
 
       latest_paid_agent_review = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
-      if latest_paid_agent_review
+      if latest_paid_agent_review && completed_tdd_test_contract_review_at(project, issue, reviews)
         sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
           head_sha: pr_head_sha(pr_data))
+        issue.update!(review_goal_retry_count: 0) if issue.review_goal_retry_count.positive?
         return tdd_followup_trigger(issue,
           type: "tdd_tests_approved",
           details: "Automated test review approved the proposed tests")

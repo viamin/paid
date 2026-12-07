@@ -12668,9 +12668,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
-    def stub_non_strict_tdd_review(review_body:)
+    def stub_non_strict_tdd_review(review_body:, **options)
       enable_paid_agent_review!
-      stub_current_non_strict_tdd_review(review_body:)
+      stub_current_non_strict_tdd_review(review_body:, **options)
     end
 
     def disable_regular_paid_agent_reviews!(max_review_rounds: 3, max_review_goal_retries: nil)
@@ -12688,13 +12688,23 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       })
     end
 
-    def stub_current_non_strict_tdd_review(review_body:)
+    def stub_current_non_strict_tdd_review(review_body:, purpose_bound: true, head_sha: "abc123")
+      reviewed_at = 1.hour.ago
       create(:agent_run, :completed,
         project: project,
         source_pull_request_number: 42,
         goal: "create_pr",
         trigger_type: "automatic",
         completed_at: 2.hours.ago)
+      if purpose_bound
+        create(:agent_run, :completed, :review_goal,
+          project: project,
+          source_pull_request_number: 42,
+          trigger_type: "automatic",
+          review_posted_at: reviewed_at,
+          completed_at: 50.minutes.ago,
+          external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
+      end
       stub_github_for_pr(
         draft: true,
         checks: [ { name: "rspec", conclusion: "failure" } ],
@@ -12703,10 +12713,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           user_login: "paid-code-reviewer[bot]",
           state: "COMMENTED",
           body: review_body,
-          submitted_at: 1.hour.ago,
-          commit_id: "abc123"
+          submitted_at: reviewed_at,
+          commit_id: head_sha
         } ],
-        review_threads: []
+        review_threads: [],
+        head_sha:
       )
     end
 
@@ -13233,18 +13244,37 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
     it "applies paid-tests-approved and queues implementation in non-strict mode after a clean paid_agent review" do
       project.update!(tdd_mode: "non_strict")
-      pull_request
+      pull_request.update!(review_goal_retry_count: 2)
       stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->")
 
       result = activity.execute(project_id: project.id)
 
       expect(decision_types_for(result)).to include("queue_create_pr_run")
       expect(decision_types_for(result)).not_to include("queue_review_run")
-      expect(pull_request.reload.labels).to contain_exactly("paid-generated", "paid-automation", "paid-tests-approved")
+      expect(pull_request.reload).to have_attributes(
+        labels: contain_exactly("paid-generated", "paid-automation", "paid-tests-approved"),
+        review_goal_retry_count: 0
+      )
       expect(github_client).to have_received(:remove_label_from_issue)
         .with(project.full_name, 42, "paid-tests-ready-for-review")
       expect(github_client).to have_received(:add_labels_to_issue)
         .with(project.full_name, 42, [ "paid-tests-approved" ])
+    end
+
+    it "does not approve a clean review without a matching test-contract run" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      pull_request
+      stub_current_non_strict_tdd_review(
+        review_body: "Tests look good. <!-- paid-review-clean -->",
+        purpose_bound: false
+      )
+
+      result = activity.execute(project_id: project.id)
+
+      expect(decision_types_for(result)).to include("queue_review_run")
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      expect(pull_request.reload.labels).to include("paid-tests-ready-for-review")
+      expect(pull_request.labels).not_to include("paid-tests-approved")
     end
 
     it "recognizes a clean dedicated review when ordinary reviews are disabled" do
@@ -13425,6 +13455,29 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         .with(project.full_name, 42, [ "paid-tests-approved" ])
       expect(github_client).not_to have_received(:add_labels_to_issue)
         .with(project.full_name, 42, [ "paid-test-changes-requested" ])
+    end
+
+    it "stops after repeated purpose-bound reviews remain unverified" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      pull_request.update!(review_goal_retry_count: 3)
+      stub_non_strict_tdd_review(
+        review_body: "Implement the production behavior so this test passes.",
+        head_sha: "a" * 40
+      )
+      stub_tdd_feedback_classification(outcome: "missing_implementation")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
+        hash_including(type: "tdd_review_technical_stop")
+      )
+      expect(decision_types_for(result)).not_to include("queue_review_run")
+      blocker = PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)
+        .find { |entry| entry["key"] == "tdd_review_capability" }
+      expect(blocker).to include(
+        "owner_issue_id" => pull_request.parent_issue.id,
+        "release_condition" => "Verify a purpose-bound test-contract review on this PR head."
+      )
     end
 
     it "does not replay a test-only revision after no changes to phase-incompatible feedback" do # @spec TDD-PR-008
