@@ -2209,6 +2209,34 @@ RSpec.describe GithubClient do
   describe "#pull_request_ref_oids" do
     let(:repo) { "owner/repo" }
 
+    # @spec FOCUSED-RUN-011
+    it "uses the named base branch when GitHub retains a historical PR base" do
+      stub_request(:post, "#{api_base}/graphql").to_return(
+        status: 200,
+        body: { data: { repository: { pullRequest: {
+          baseRefOid: "historical-base", headRefOid: "current-head",
+          baseRef: { target: { oid: "current-base" } }
+        } } } }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
+
+      expect(client.pull_request_ref_oids("owner/repo", 42)).to eq(base: "current-base", head: "current-head")
+    end
+
+    # @spec FOCUSED-RUN-011
+    it "does not substitute a historical base when the named branch is unavailable" do
+      stub_request(:post, "#{api_base}/graphql").to_return(
+        status: 200,
+        body: { data: { repository: { pullRequest: {
+          baseRefOid: "historical-base", headRefOid: "current-head", baseRef: nil
+        } } } }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
+
+      expect(client.pull_request_ref_oids("owner/repo", 42)).to eq(base: nil, head: "current-head")
+    end
+
+
     it "reads current base and head refs over uncached GraphQL" do
       request = stub_request(:post, "#{api_base}/graphql")
         .to_return(

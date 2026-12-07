@@ -34,6 +34,13 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
   end
 
   describe "review scope (#3897)" do # @spec REVIEW-PR-002
+    it "requires an immutable local comparison when provider PR files retain accepted main changes" do
+      expect(described_class::TEMPLATE).to include("historical base")
+      expect(described_class::TEMPLATE).to include("git rev-parse HEAD")
+      expect(described_class::TEMPLATE).to include("git diff --name-status")
+      expect(described_class::TEMPLATE).to include("Do not truncate")
+    end
+
     # Acceptance criterion: review scope must explicitly cover PR base/head
     # diff, changed behavior, removed safeguards, caller/callee compatibility,
     # and project instructions, alongside the existing security/performance/

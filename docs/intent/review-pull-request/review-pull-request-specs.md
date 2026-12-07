@@ -27,7 +27,9 @@
   performance/security/style/scope/linkage categories. Removed safeguards
   SHALL be an explicit, separate axis (not bundled into changed behavior),
   and the legacy categories SHALL be preserved verbatim alongside the new
-  axes.
+  axes. If provider PR files retain a historical base, it SHALL require a
+  complete local comparison of the pinned admitted head and fetched named base,
+  without truncating the evidence or treating unavailable evidence as clean.
   *Code:* `app/services/prompts/goal_review_pull_request.rb`
   (`TEMPLATE`).
   *Tests:* `spec/db/prompt_seeds_spec.rb` ("review scope and finding
