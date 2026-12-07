@@ -597,6 +597,19 @@ module Containers
       true
     end
 
+    # @spec CONTAINER-RUNTIME-085
+    def with_preserved_dependency_locks
+      before = dependency_lockfile_state
+      result = yield
+      after = dependency_lockfile_state
+      changed = (before.keys | after.keys).select { |path| before[path] != after[path] }
+      if changed.any?
+        raise Error, lockfile_validation_error(changed, reason: "verification-generated lockfile changes")
+      end
+
+      result
+    end
+
     # Returns the current HEAD SHA from the container.
     #
     # @return [String] the full SHA
@@ -1226,11 +1239,11 @@ module Containers
     # previously tracked artifacts is a valid remediation and must not
     # be blocked by this guard.
     def validate_staged_files!
-      staged = execute_git("diff", "--cached", "--name-only", "--diff-filter=d")
+      staged = execute_git("diff", "--cached", "--name-only", "--diff-filter=d", "-z")
       raise Error, "Failed to list staged files for artifact validation: #{error_with_stderr(staged)}" if staged.failure?
       return if staged[:stdout].blank?
 
-      files = staged[:stdout].lines.map(&:strip).reject(&:blank?)
+      files = staged[:stdout].split("\0")
       file_limit = auto_commit_file_limit
 
       if files.size > file_limit
@@ -1249,11 +1262,13 @@ module Containers
           "These are build artifacts that must not be committed:\n  #{sample}"
       end
 
-      validate_staged_lockfiles!
+      validate_staged_lockfiles!(files.select { |path| File.basename(path).in?(%w[Gemfile.lock gems.locked]) })
     end
 
     # @spec CONTAINER-RUNTIME-085
-    def validate_staged_lockfiles!
+    def validate_staged_lockfiles!(files)
+      return if files.empty?
+
       validation = <<~'RUBY'
         begin
           lock = Bundler.ui.silence { Bundler::LockfileParser.new($stdin.read) }
@@ -1263,17 +1278,62 @@ module Containers
         end
       RUBY
       script = <<~'BASH'
-        git diff --cached --name-only --diff-filter=d -z |
-          while IFS= read -r -d '' path; do
-            case "$path" in
-              Gemfile.lock|*/Gemfile.lock|gems.locked|*/gems.locked)
-                git show ":$path" | ruby -rbundler -e "$1" || exit ;;
-            esac
-          done
+        validator="$1"
+        shift
+        for path; do
+          git show ":$path" | ruby -rbundler -e "$validator" || { printf '%s' "$path"; exit 1; }
+        done
+      BASH
+      begin
+        result = container_service.execute(
+          [ "bash", "-o", "pipefail", "-c", script, "paid-staged-lockfiles", validation, *files ], timeout: 30, stream: false)
+      rescue StandardError
+        raise Error, lockfile_validation_error(files)
+      end
+      return if result.success?
+
+      affected = files.include?(result[:stdout]) ? [ result[:stdout] ] : files
+      raise Error, lockfile_validation_error(affected)
+    end
+
+    def lockfile_validation_error(files, reason: "invalid or unavailable lockfile metadata")
+      paths = files.first(3).map { |path| path.dump.truncate(200) }.join(", ")
+      "Auto-commit rejected #{reason} for #{paths} (#{files.size} lockfiles). " \
+        "Repair intended changes with Bundler and commit them before verification; restore unavailable validation, then retry."
+    end
+
+    def dependency_lockfile_state
+      listing = execute_git("ls-files", "--cached", "--others", "--exclude-standard", "-z")
+      unless listing.success? && listing[:stdout].is_a?(String) &&
+          (listing[:stdout].empty? || listing[:stdout].end_with?("\0"))
+        raise Error, "Unable to inspect dependency lockfiles; restore Git validation and retry"
+      end
+
+      files = listing[:stdout].split("\0").select { |path| File.basename(path).in?(%w[Gemfile.lock gems.locked]) }.uniq.sort
+      return {} if files.empty?
+
+      script = <<~'BASH'
+        for path; do
+          if [ -f "$path" ]; then
+            git hash-object --no-filters -- "$path" || exit
+          else
+            printf '%s\n' missing
+          fi
+        done
       BASH
       result = container_service.execute(
-        [ "bash", "-o", "pipefail", "-c", script, "paid-staged-lockfiles", validation ], timeout: 30, stream: false)
-      raise Error, "Auto-commit rejected invalid or unavailable lockfile metadata" if result.failure?
+        [ "bash", "-o", "pipefail", "-c", script, "paid-dependency-lock-state", *files ], timeout: 30, stream: false)
+      hashes = result[:stdout].to_s.lines.map(&:chomp)
+      unless result.success? && hashes.size == files.size &&
+          hashes.all? { |hash| hash == "missing" || hash.match?(/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/) }
+        raise Error, lockfile_validation_error(files, reason: "unavailable lockfile state")
+      end
+
+      files.zip(hashes).to_h
+    rescue Error
+      raise
+    rescue StandardError
+      raise Error, "Unable to inspect dependency lockfiles; restore Git validation and retry"
     end
 
     def auto_commit_file_limit
