@@ -631,7 +631,7 @@ RSpec.describe PartialCloseouts::Reconcile do
   end
 
   # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
-  it "keeps a local declaration when a tracked project shares the source repository" do
+  it "preserves a tracked project binding when projects share the source repository" do
     upstream_project = create(:project, :upstream_pr_target, account: project.account,
       owner: "contributor", repo: "paid-fork", upstream_full_name: project.issue_target_repository.upcase)
     tracked = create(:issue, project: upstream_project, github_number: 4, github_state: "open")
@@ -642,9 +642,12 @@ RSpec.describe PartialCloseouts::Reconcile do
 
     described_class.call(agent_run: run, assessment: gaps([]))
 
+    parent.update!(body: updated_body.sole)
+    Issues::ParseDependencies.call(issue: parent)
+
     expect(direct_target).to be_present
-    expect(parent.dependencies).to contain_exactly(tracked)
-    expect(client).not_to have_received(:update_issue)
+    expect(parent.reload.dependencies).to contain_exactly(tracked)
+    expect(parent.body).to include("Depends on #{project.issue_target_repository.downcase}#4")
   end
 
   # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039

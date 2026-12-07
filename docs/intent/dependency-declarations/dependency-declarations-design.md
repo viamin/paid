@@ -65,15 +65,16 @@ comment bodies. This prevents a stale association from bypassing an unresolved
 live declaration.
 
 When reconciliation republishes persisted dependency declarations, it retains
-their repository identity. Same-repository targets render as local references;
-tracked targets in another project and unresolved external targets render as
-qualified `owner/repo#N` references. Deployment-required edges retain
+their repository identity. Targets in the source Paid project render as local
+references; tracked targets in another project and unresolved external targets
+render as qualified `owner/repo#N` references. Deployment-required edges retain
 deployment-aware wording for both reference forms. The renderer compares
 complete convention lines against the live body, so an existing qualified
 declaration is not rewritten into a local same-number dependency.
 Authoritative parsing resolves those declarations through the same issue-target
-repository identity. If multiple Paid projects read that repository, an
-existing tracked edge remains bound to its project across synchronization.
+repository identity. If multiple Paid projects read the same repository, the
+qualified declaration keeps an existing tracked edge bound to its project
+across synchronization.
 
 For Auto-Merge, a qualified reference outside the current repository remains a
 blocking declaration unless its exact normalized owner, repository, and number

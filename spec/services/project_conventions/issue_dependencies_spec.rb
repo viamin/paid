@@ -81,6 +81,31 @@ RSpec.describe ProjectConventions::IssueDependencies do
     expect(result).to eq("## Blockers\n\n- Requires viamin/crystalball#34")
   end
 
+  # @spec DEPENDENCY-DECLARATIONS-013
+  it "replaces a superseded generated local declaration with its qualified target" do
+    result = described_class.append_dependency_lines(
+      project: first_project,
+      dependency_references: [ [ 34, "viamin/crystalball" ] ],
+      body: "## Blockers\n\n- Requires #34",
+      resolved:
+    )
+
+    expect(result).to eq("## Blockers\n\n- Requires viamin/crystalball#34")
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013
+  it "keeps a generated local declaration when the persisted targets include it" do
+    result = described_class.append_dependency_lines(
+      project: first_project,
+      github_numbers: [ 34 ],
+      dependency_references: [ [ 34, "viamin/crystalball" ] ],
+      body: "## Blockers\n\n- Requires #34",
+      resolved:
+    )
+
+    expect(result).to include("- Requires #34", "- Requires viamin/crystalball#34")
+  end
+
   it "falls back to defaults when convention lookup hits an Active Record error" do
     error = ActiveRecord::StatementInvalid.new("db unavailable")
 

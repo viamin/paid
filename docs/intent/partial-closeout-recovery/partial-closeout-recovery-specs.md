@@ -1437,8 +1437,8 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   the authoritative GitHub issue sync returns a matching body. An incremental
   response that omits the source issue SHALL leave its confirmation pending.
   The repair SHALL retain each persisted target's repository identity: a
-  same-repository target is local, while a tracked cross-project or unresolved
-  external target is qualified. It SHALL retain deployment-required edge
+  target in the source Paid project is local, while a target in another Paid
+  project or an unresolved external target is qualified. It SHALL retain deployment-required edge
   semantics for either reference form; an already equivalent live body SHALL
   not be rewritten.
   *Code:* `app/services/partial_closeouts/reconcile.rb`,
