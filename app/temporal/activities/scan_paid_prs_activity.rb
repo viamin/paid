@@ -115,6 +115,7 @@ module Activities
     # @spec TEMPORAL-ORCHESTRATION-025
     def execute(input)
       @pr_progress_states = {}
+      @failure_streak_recovery_states = {}
       @live_pr_states = {}
       @review_environment_recoveries = {}
       @label_applied_at_cache = {}
@@ -1941,7 +1942,7 @@ module Activities
 
         "Operational escalation auto-dismissed after failure signals recovered"
       when Issue::PR_ESCALATION_REASON_FAILURE_STREAK
-        return unless failure_streak_recovered?(progress_state)
+        return unless failure_streak_recovered?(issue)
 
         "Failure-streak escalation auto-dismissed after current-head progress recovered"
       end
@@ -1967,13 +1968,23 @@ module Activities
       when Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
         progress_state.consecutive_operational_failures.zero?
       when Issue::PR_ESCALATION_REASON_FAILURE_STREAK
-        failure_streak_recovered?(progress_state)
+        failure_streak_recovered?(issue)
       else
         false
       end
     end
 
-    def failure_streak_recovered?(progress_state)
+    def failure_streak_recovered?(issue)
+      observed = live_pr_states[issue.id]
+      return false if observed&.dig(:head_sha).blank?
+
+      progress_state = (@failure_streak_recovery_states[issue.id] ||= PullRequests::ProgressState.call(
+        project: issue.project,
+        issue:,
+        current_head_sha: observed[:head_sha],
+        current_head_updated_at: observed[:head_updated_at],
+        require_current_head_review: true
+      ))
       progress_state.consecutive_unsuccessful_automatic_runs.zero? &&
         progress_state.last_meaningful_progress_at.present?
     end

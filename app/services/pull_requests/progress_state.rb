@@ -84,13 +84,14 @@ module PullRequests
     # current head is NOT meaningful progress — the triggering condition was
     # not resolved (#3271).
     def initialize(project:, issue:, runs: nil, current_head_sha: nil, current_head_updated_at: nil,
-      current_head_resolved: nil)
+      current_head_resolved: nil, require_current_head_review: false)
       @project = project
       @issue = issue
       @runs = runs
       @current_head_sha = current_head_sha
       @current_head_updated_at = current_head_updated_at
       @current_head_resolved = current_head_resolved
+      @require_current_head_review = require_current_head_review
     end
 
     def call
@@ -147,7 +148,7 @@ module PullRequests
     private
 
     attr_reader :project, :issue, :runs, :current_head_sha, :current_head_updated_at,
-      :current_head_resolved
+      :current_head_resolved, :require_current_head_review
 
     def each_relevant_run(explicit_reset_at:, &block)
       return enum_for(__method__, explicit_reset_at:) unless block
@@ -284,7 +285,8 @@ module PullRequests
     # @spec PR-ESCALATION-032
     def review_progress?(run)
       return false unless run.goal == "review" && (run.status == "completed" || run.review_posted_at.present?)
-      return true if current_head_sha.blank?
+      return true unless require_current_head_review
+      return false if current_head_sha.blank?
 
       reviewed_head_sha(run) == current_head_sha
     end
