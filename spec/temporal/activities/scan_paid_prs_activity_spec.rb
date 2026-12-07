@@ -93,7 +93,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     cycle_attributes = if issue.escalated_phase?
       { pr_escalation_started_at: boundary, pr_escalation_head_sha: head_sha }
     else
-      { last_pr_scan_at: boundary, last_scanned_head_sha: head_sha }
+      { pr_ready_cycle_started_at: boundary, pr_ready_cycle_head_sha: head_sha }
     end
     issue.update!(cycle_attributes)
     project.update!(allowed_github_usernames: (project.allowed_github_usernames + [ actor_login ]).uniq)
@@ -9758,7 +9758,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         stub_github_for_pr(draft: true, reviews: [])
       end
 
-      # @spec PR-ESCALATION-029
+      # @spec PR-ESCALATION-033
       it "does not dispatch a review-goal retry" do
         result = activity.execute(project_id: project.id)
 
