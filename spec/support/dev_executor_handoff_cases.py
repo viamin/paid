@@ -49,12 +49,14 @@ class ExecutorCases(unittest.TestCase):
         write_json(self.executor.path, state)
         return state
 
-    def orphan_primary_fixture(self):
+    def orphan_primary_fixture(self, workspace=None):
+        workspace = workspace or self.editing
+        workspace.mkdir(parents=True, exist_ok=True)
         proc = self.root / 'proc'
         proc.mkdir()
         executable = self.root / 'tmux'
         executable.write_text('fixture executable')
-        label = 'overmind-editing-fixture'
+        label = 'overmind-' + workspace.name + '-fixture'
         def process(pid, parent, args, comm='sh', ticks=None):
             directory = proc / str(pid)
             directory.mkdir(exist_ok=True)
@@ -63,15 +65,15 @@ class ExecutorCases(unittest.TestCase):
             (directory / 'stat').write_text(str(pid) + ' (' + comm + ') ' + ' '.join(fields))
             (directory / 'cmdline').write_bytes(b'\0'.join(value.encode() for value in args) + b'\0')
             (directory / 'comm').write_text(comm)
-            (directory / 'cwd').symlink_to(self.editing)
+            (directory / 'cwd').symlink_to(workspace)
             (directory / 'exe').symlink_to(executable if comm == 'tmux: server' else '/bin/sh')
         process(130, 1, ['tmux', '-L', label], 'tmux: server')
         process(140, 130, ['sh', '/tmp/overmind-fixture/web'])
         process(150, 130, ['sh', '/tmp/overmind-fixture/jobs'])
-        (self.editing / 'Procfile.dev').write_text('web: bin/dev-web\njobs: bin/jobs\n')
+        (workspace / 'Procfile.dev').write_text('web: bin/dev-web\njobs: bin/jobs\n')
         self.executor.proc_root = proc
-        self.orphan_panes = [('web', '%1', 140, '0', str(self.editing)),
-                             ('jobs', '%2', 150, '0', str(self.editing))]
+        self.orphan_panes = [('web', '%1', 140, '0', str(workspace)),
+                             ('jobs', '%2', 150, '0', str(workspace))]
         def command(argv, **_kwargs):
             if argv[0] == 'overmind':
                 raise subprocess.CalledProcessError(1, argv, stderr='socket absent')
@@ -80,12 +82,77 @@ class ExecutorCases(unittest.TestCase):
             if argv[:4] == ['tmux', '-L', label, 'list-panes']:
                 lines = []
                 for role, pane, pid, dead, cwd in self.orphan_panes:
-                    values = {'session_name': 'editing', 'window_name': role, 'pane_id': pane,
+                    values = {'session_name': workspace.name, 'window_name': role, 'pane_id': pane,
                               'pane_pid': str(pid), 'pane_dead': dead, 'pane_current_path': cwd}
                     lines.append(re.sub(r'#\{([^}]+)\}', lambda match: values[match[1]], argv[-1]))
                 return '\n'.join(lines).strip()
             raise AssertionError(argv)
         return proc, command, process
+
+    def generation_primary_fixture(self):
+        generation = self.manager.directory / 'recorded'
+        source = generation / 'source'
+        self.state.update(source=str(source), new_readiness=str(generation))
+        self.manager.save(self.state)
+        proc, command, process = self.orphan_primary_fixture(source)
+        primary = generation / 'Procfile.primary'
+        primary.write_bytes((source / 'Procfile.dev').read_bytes())
+        primary.chmod(0o600)
+        args = ['overmind', 'start', '--root', str(source), '--procfile', str(primary),
+                '--socket', str(self.editing / '.overmind.sock')]
+        process(120, 1, args, 'overmind')
+        executable = self.root / 'overmind'
+        executable.write_text('fixture executable')
+        (proc / '120/exe').unlink()
+        (proc / '120/exe').symlink_to(executable)
+        label = 'overmind-source-fixture'
+        process(125, 120, ['tmux', '-L', label, 'new-session'], 'tmux: client')
+        (proc / '125/exe').unlink()
+        (proc / '125/exe').symlink_to(self.root / 'tmux')
+        process(170, 1, ['tmux', '-L', 'overmind-source-sdk'], 'tmux: server')
+        (proc / '120/fd').mkdir()
+        (proc / '120/fd/3').symlink_to('socket:[700]')
+        (proc / 'net').mkdir()
+        (proc / 'net/unix').write_text(
+            'Num RefCount Protocol Flags Type St Inode Path\n'
+            '0000: 00000002 00000000 00010000 0001 01 700 ' + str(self.editing / '.overmind.sock') + '\n')
+        return proc, command, process
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_recorded_primary_with_missing_socket_uses_its_exact_tmux_client(self):
+        _proc, command, _process = self.generation_primary_fixture()
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            rows = self.executor.primary_rows(self.editing)
+        self.assertEqual({name: row['pid'] for name, row in rows.items()}, {'web': 140, 'jobs': 150})
+        self.assertEqual(rows['web']['supervisor']['controller']['pid'], 120)
+        self.assertEqual(rows['web']['supervisor']['socket_label'], 'overmind-source-fixture')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_recorded_primary_capture_retains_controller_and_every_owned_descendant(self):
+        _proc, command, _process = self.generation_primary_fixture()
+        old = {role: {'workspace': self.state['source'], 'revision': self.state['target']}
+               for role in ('poll', 'agent')}
+        snapshot = {pid: {'parent': parent, 'start_ticks': pid * 10}
+                    for pid, parent in ((120, 1), (125, 120), (130, 1), (140, 130), (150, 130),
+                                        (141, 140), (151, 150), (170, 1))}
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True), \
+                patch.object(self.manager, 'controller') as controller, \
+                patch('dev_executor_handoff.source_check'), patch('dev_executor_handoff.cohort_check'), \
+                patch('dev_executor_handoff.process_snapshot', return_value=snapshot):
+            controller.return_value.snapshot.return_value = old
+            _old, captured = self.executor.operating_snapshot()
+        self.assertEqual(set(captured), {'120', '125', '130', '140', '150', '141', '151'})
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_recorded_primary_without_kernel_socket_ownership_is_refused(self):
+        proc, command, _process = self.generation_primary_fixture()
+        (proc / 'net/unix').write_text('Num RefCount Protocol Flags Type St Inode Path\n')
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaises(HandoffError):
+                self.executor.primary_rows(self.editing)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def test_verified_orphan_primary_rows_bind_both_service_panes(self):
