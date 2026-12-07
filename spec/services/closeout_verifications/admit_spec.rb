@@ -63,6 +63,21 @@ RSpec.describe CloseoutVerifications::Admit do
     expect(outcome.runs.map(&:closeout_mapping_id)).to match_array(mappings.map(&:id))
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-015
+  it "reconciles only the observed merged-revision mapping identity" do
+    assessment = assessment_run.reconciliation.fetch("assessment")
+    assessment["criteria"] << { "criterion" => "Second merged check", "state" => "unmet" }
+    assessment_run.update!(reconciliation: { "assessment" => assessment })
+    observed, sibling = [ approve_mapping, approve_mapping(criterion_key: "Second merged check") ]
+    described_class.call(source_pr:, merge_commit_sha: merge_sha)
+    ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+
+    expect { described_class.call(source_pr:, merge_commit_sha: merge_sha, mapping_ids: [ observed.id ]) }
+      .to have_enqueued_job(ProcessRunQueueJob).exactly(:once)
+    expect(AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).pluck(:closeout_mapping_id))
+      .to contain_exactly(observed.id, sibling.id)
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-009 STAGED-CLOSEOUT-ADOPTION-010
   it "admits a follow-up merged pull request while an earlier verification remains queued" do
     mapping = approve_mapping
@@ -98,10 +113,36 @@ RSpec.describe CloseoutVerifications::Admit do
     outcome = nil
 
     expect { outcome = described_class.call(source_pr:, merge_commit_sha: merge_sha) }
-      .to have_enqueued_job(CloseoutVerificationJob).with(run.id)
+      .to have_enqueued_job(ProcessRunQueueJob)
     expect(outcome).to have_attributes(runs: [], reason: "already_admitted")
     expect(run.reload.status).to eq("queued")
     expect(run.closeout_mapping_id).to eq(mapping.id)
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-015
+  it "bounds merged-revision retry delivery to one job while reconciling every observed mapping" do
+    previous_adapter = ActiveJob::Base.queue_adapter
+    criteria = 7.times.map { |index| "Merged retry evidence #{index}" }
+    assessment = assessment_run.reconciliation.fetch("assessment")
+    assessment["criteria"] = criteria.map { |criterion| { "criterion" => criterion, "state" => "unmet" } }
+    assessment_run.update!(reconciliation: { "assessment" => assessment })
+    mappings = criteria.map { |criterion| approve_mapping(criterion_key: criterion, retry_policy: { "max_attempts" => 3 }) }
+    merged_pr = create(:issue, :pull_request, project:, parent_issue: source_issue, github_number: 99,
+      pr_review_phase: "merged", merged_commit_sha: merge_sha)
+    described_class.call(source_pr: merged_pr, merge_commit_sha: merge_sha)
+    ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+    # Keep subclasses inheriting later test-adapter changes from Base.
+    ActiveJob::Base.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+
+    expect { CloseoutVerificationRetrySweepJob.perform_now }
+      .to change { GoodJob::Job.unfinished.where(job_class: ProcessRunQueueJob.name).count }.by(1)
+    expect { CloseoutVerificationRetrySweepJob.perform_now }
+      .not_to change { GoodJob::Job.unfinished.where(job_class: ProcessRunQueueJob.name).count }
+    expect(AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, source_pull_request_number: merged_pr.github_number)
+      .pluck(:closeout_mapping_id)).to match_array(mappings.map(&:id))
+  ensure
+    ActiveJob::Base.queue_adapter = previous_adapter
+    GoodJob::Job.where(job_class: ProcessRunQueueJob.name).delete_all
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-010
@@ -129,17 +170,17 @@ RSpec.describe CloseoutVerifications::Admit do
   # @spec STAGED-CLOSEOUT-ADOPTION-010
   it "re-admits a verification whose job enqueue failed" do
     approve_mapping
-    allow(CloseoutVerificationJob).to receive(:perform_later)
+    allow(ProcessRunQueueJob).to receive(:perform_later)
       .and_raise(ActiveRecord::StatementInvalid.new("transient enqueue failure"))
 
     expect { described_class.call(source_pr:, merge_commit_sha: merge_sha) }
       .to raise_error(ActiveRecord::StatementInvalid)
     expect(AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL)).to be_empty
 
-    allow(CloseoutVerificationJob).to receive(:perform_later).and_call_original
+    allow(ProcessRunQueueJob).to receive(:perform_later).and_call_original
 
     expect { described_class.call(source_pr:, merge_commit_sha: merge_sha) }
-      .to have_enqueued_job(CloseoutVerificationJob).exactly(:once)
+      .to have_enqueued_job(ProcessRunQueueJob).exactly(:once)
     expect(AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL)).to contain_exactly(
       an_object_having_attributes(status: "queued", base_commit_sha: merge_sha)
     )

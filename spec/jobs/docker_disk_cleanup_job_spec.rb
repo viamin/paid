@@ -63,6 +63,15 @@ RSpec.describe DockerDiskCleanupJob do
     ))
   end
 
+  # @spec CONTAINER-RUNTIME-066
+  it "retains successful unpublished preparation artifacts" do
+    ENV["PAID_DOCKER_DISK_CLEANUP_ENABLED"] = "true"
+    identity = "sha256:#{'e' * 64}"
+    create(:review_dependency_build, status: "succeeded", receipt: { "local_image_id" => identity })
+    described_class.new.perform
+    expect(connection).to have_received(:get).with("/images/#{identity}/json")
+  end
+
   # @spec DOCKER-DISK-CLEANUP-004
   it "aborts before contacting Docker if an unselected runtime profile is malformed" do
     ENV["PAID_DOCKER_DISK_CLEANUP_ENABLED"] = "true"

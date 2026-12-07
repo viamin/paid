@@ -231,6 +231,75 @@ RSpec.describe "ClaudeLoginSessions" do
 
     before { sign_in owner_user }
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-014
+    it "stops polling and offers a new login when confirmation has expired" do
+      session_record.update!(status: "authorizing", expires_at: 1.second.ago)
+      get claude_login_session_path(session_record.external_id)
+
+      expect(response.body).to include("This login session expired")
+      expect(response.body).not_to include('data-controller="login-status"')
+      expect(response.body).to include("Start a new login")
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-014
+    it "shows an automatically refreshed confirmation screen after code submission" do
+      session_record.update!(status: "authorizing")
+      get claude_login_session_path(session_record.external_id)
+
+      expect(response.body).to include("Confirming your Claude login")
+      expect(response.body).to include('data-controller="login-status"')
+      expect(response.body).not_to include('name="authorization_code"')
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-014
+    it "redirects a completed login to credential management with success feedback" do
+      runner = owner_user.runners.find_or_create_by!(runner_key: "claude")
+      credential = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Renewed Claude Browser Login", token: "renewed-runner-oauth-secret",
+        expires_at: 2.days.from_now)
+      session_record.update!(status: "completed", runner_credential: credential)
+      get claude_login_session_path(session_record.external_id)
+
+      expect(response).to redirect_to(integration_credentials_path(category: "llm_provider", service_key: "claude"))
+      expect(flash[:notice]).to include("connected")
+
+      follow_redirect!
+      expect(response.body).to include("Runner OAuth connections", credential.name, "expires")
+      expect(response.body).to include(runner_runner_credential_path(runner, credential))
+      expect(response.body).not_to include(credential.token)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-014
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "returns a completed Oh My Pi login to its safe originating page" do
+      credential = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "omp", name: "Returned Oh My Pi Browser Login", expires_at: 2.days.from_now)
+      return_to = integration_credentials_path(category: "llm_provider", service_key: "omp")
+      session_record.update!(status: "completed", runner_credential: credential,
+        metadata: { "target_runner_key" => "omp", "return_to" => return_to })
+      get claude_login_session_path(session_record.external_id)
+
+      expect(response).to redirect_to(return_to)
+      follow_redirect!
+      expect(response.body).to include("Runner OAuth connections", credential.name)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-012
+    it "offers an external sign-in link and accessible URL copying" do
+      url = "https://claude.com/cai/oauth/authorize?state=synthetic&code=true"
+      session_record.update!(status: "awaiting_code", oauth_url: url)
+      get claude_login_session_path(session_record.external_id)
+      document = Nokogiri::HTML.parse(response.body)
+      link = document.at_css("a[data-claude-sign-in]")
+
+      expect(response.body).not_to include('data-controller="login-status"')
+      expect(link&.[]("href")).to eq(url)
+      expect(link["target"]).to eq("_blank")
+      expect(link["rel"].split).to include("noopener", "noreferrer")
+      expect(document.at_css("button[data-action='clipboard#copy']").text).to include("Copy URL")
+      expect(document.at_css("[data-clipboard-target='status']")&.[]("aria-live")).to eq("polite")
+    end
+
     it "does not render an unsafe persisted return_to link" do
       get claude_login_session_path(session_record.external_id)
 

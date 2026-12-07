@@ -8,6 +8,8 @@ class ProcessRunQueueJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
   queue_as :default
+  # @spec RAILS-CONTROL-PLANE-044
+  queue_with_priority(-10)
 
   good_job_control_concurrency_with(
     total_limit: 1,
@@ -33,11 +35,12 @@ class ProcessRunQueueJob < ApplicationJob
   MAX_ITERATIONS_PER_PERFORM = 100
 
   # Temporal priority keys default to the server-configured range 1..5.
-  # Keep Paid's richer 10-tier dequeue ordering internal, then compress it
+  # Keep Paid's richer 11-tier dequeue ordering internal, then compress it
   # onto 5 wire priorities when starting workflows.
   TEMPORAL_PRIORITY_KEYS = {
     manual: 1,
     operator_coding: 2,
+    dependency_bottleneck: 2,
     pr_p1: 3,
     pr_p2: 3,
     pr_p3: 3,
@@ -62,6 +65,7 @@ class ProcessRunQueueJob < ApplicationJob
     return unless acquired
 
     begin
+      ExecutionAdmission::ReconcileRequests.call
       if (github_state = unavailable_github_state)
         log_github_unavailable(github_state)
         return
@@ -72,7 +76,9 @@ class ProcessRunQueueJob < ApplicationJob
       consecutive_failures = 0
       starts_count = 0
       iterations = 0
+      @blocked_hardware_contexts = Set.new
       skipped_ids = Set.new
+      skipped_image_ids = Set.new
       blocked_project_ids = Set.new
       blocked_user_ids = Set.new
       # Runner-agnostic queue (#2563): a runner id in this set means
@@ -98,6 +104,12 @@ class ProcessRunQueueJob < ApplicationJob
       admission_snapshot = Capacity::AdmissionSnapshot.capture(
         window_seconds: Capacity::InfrastructureLimits.current[:provisioning_rate_window_seconds]
       )
+      capacity_accounting = {
+        base_reserved: base_reserved_agent_memory_bytes_by_host,
+        started_reserved: started_reserved_agent_memory_bytes_by_host,
+        snapshot: admission_snapshot
+      }
+      AgentRuns::RefreshDependencyBottleneckPriority.call
 
       loop do
         iterations += 1
@@ -106,7 +118,8 @@ class ProcessRunQueueJob < ApplicationJob
         # per-user capacity before claiming. This avoids an unnecessary claim +
         # unclaim cycle (and its associated broadcasts/metrics) for runs that
         # can't start yet.
-        next_run = next_queued_run_for_scheduler(
+        next_run = next_execution_for_scheduler(
+          skipped_image_ids:,
           skipped_ids:,
           blocked_project_ids:,
           blocked_user_ids:,
@@ -115,7 +128,23 @@ class ProcessRunQueueJob < ApplicationJob
           blocked_account_dispatch_ids:
         )
 
+        if next_run.is_a?(ExecutionReservation)
+          skipped_image_ids.add(next_run.id)
+          image_result = ExecutionAdmission::AdmitImage.call(reservation: next_run)
+          admission_snapshot.refresh_execution_promises!
+          if image_result == :admitted
+            admission_snapshot.record_admitted_image(next_run)
+            starts_count += 1
+            break if starts_count >= MAX_STARTS_PER_PERFORM
+          end
+          next
+        end
         break unless next_run
+
+        if next_run.selected_runner_only? && next_run.runner.nil?
+          force_fail_run(next_run, error: "The selected runner no longer exists. Choose a runner and retry.")
+          next
+        end
 
         # RDR-032 dequeue-time eligibility recheck: cancel eagerly-seeded
         # runs whose issue lost eligibility after seeding (skip label,
@@ -169,9 +198,12 @@ class ProcessRunQueueJob < ApplicationJob
         # users who may have capacity.
         user = next_run.project.effective_owner
         unless user
-          if (run = AgentRun.claim_next_queued_run(target_id: next_run.id))
+          if next_run.native_queue_run?
+            force_fail_run(next_run, error: "Cannot resolve project owner for capacity check")
+          elsif (run = AgentRun.claim_next_queued_run(target_id: next_run.id))
             force_fail_run(run, error: "Cannot resolve project owner for capacity check")
           end
+          skipped_ids.add(next_run.id)
           next
         end
 
@@ -201,6 +233,12 @@ class ProcessRunQueueJob < ApplicationJob
           # per-user optimization layered on top: it short-circuits this
           # owner's remaining queued runs so a deep backlog for a single
           # user cannot burn the iteration budget one row at a time.
+          ExecutionAuditEvents::Lifecycle.record(
+            event_name: "execution.rejected",
+            actor_id: "process_run_queue",
+            agent_run: next_run,
+            metadata: { reason: "insufficient_docker_capacity" }
+          )
           log_capacity_blocked(user, policy_decision)
           blocked_user_ids.add(user.id)
           next
@@ -217,7 +255,7 @@ class ProcessRunQueueJob < ApplicationJob
           log_capacity_policy_manual_mode(user, policy_decision)
         end
 
-        host_selection = Containers::BackendScheduler.call(agent_run: next_run)
+        host_selection = queue_host_selection(next_run)
         unless host_selection.candidate_hosts.any?
           if host_selection.requirements_error.present?
             force_fail_run(next_run, error: host_selection.requirements_error)
@@ -241,6 +279,10 @@ class ProcessRunQueueJob < ApplicationJob
           admission_snapshot: admission_snapshot
         )
         unless admission[:allowed]
+          if next_run.native_queue_run?
+            TechnicalPrerequisites::ExecutionAdmission.record_deferral(
+              agent_run: next_run, reason: admission[:reason], host: selected_host)
+          end
           ExecutionAuditEvents::Lifecycle.record(
             event_name: "execution.rejected",
             actor_id: "process_run_queue",
@@ -260,12 +302,19 @@ class ProcessRunQueueJob < ApplicationJob
             # regardless of user/project/host. Break rather than next to avoid
             # needlessly scanning the rest of the queue.
             break
-          when "insufficient_docker_capacity"
-            blocked_user_ids.add(user.id)
-          when "host_hard_ceiling"
+          when *Capacity::RunAdmission::HOST_LOCAL_DENIAL_REASONS
+            subject = case admission[:reason]
+            when "project_hard_ceiling" then [ :project, next_run.project_id ]
+            when "host_hard_ceiling" then [ :account, next_run.project.account_id ]
+            else [ :user, user.id ]
+            end
+            if every_host_denied_with?(host_placement_decision, admission[:reason])
+              scopes = { user: blocked_user_ids, project: blocked_project_ids, account: blocked_account_ids }
+              scopes.fetch(subject.first).add(subject.last)
+            else
+              @blocked_hardware_contexts.add([ *subject, selected_host ])
+            end
             skipped_ids.add(next_run.id)
-          when "project_hard_ceiling"
-            blocked_project_ids.add(next_run.project_id)
           when "create_pr_hard_ceiling"
             blocked_account_create_pr_ids.add(next_run.project.account_id)
           when "global_provisioning_rate_limit"
@@ -296,6 +345,26 @@ class ProcessRunQueueJob < ApplicationJob
             blocked_user_ids.add(user.id)
           end
 
+          next
+        end
+
+        # @spec PARTIAL-CLOSEOUT-067
+        if next_run.native_queue_run?
+          skipped_ids.add(next_run.id)
+          log_host_selection(next_run, host_selection, selected_host, admission, host_placement_decision: host_placement_decision)
+          begin
+            if TechnicalPrerequisites::ExecutionAdmission.dispatch(agent_run: next_run, host: selected_host)
+              record_started_capacity(next_run, selected_host, admission, capacity_accounting)
+              starts_count += 1
+              consecutive_failures = 0
+              break if starts_count >= MAX_STARTS_PER_PERFORM
+            end
+          rescue ActiveJob::EnqueueError => error
+            TechnicalPrerequisites::ExecutionAdmission.record_deferral(agent_run: next_run, reason: "native_job_handoff_failed")
+            Rails.logger.error(message: "process_run_queue.native_handoff_failed", agent_run_id: next_run.id, error_class: error.class.name)
+            consecutive_failures += 1
+            break if consecutive_failures >= MAX_CONSECUTIVE_FAILURES
+          end
           next
         end
 
@@ -421,17 +490,7 @@ class ProcessRunQueueJob < ApplicationJob
           mark_dispatched_probe(agent_run) if dispatch_decision == :allow_probe
           consecutive_failures = 0
           starts_count += 1
-          if admission[:snapshot_available]
-            base_reserved_agent_memory_bytes_by_host[selected_host] ||= (
-              admission[:reserved_agent_memory_bytes].to_i - started_reserved_agent_memory_bytes_by_host[selected_host]
-            )
-          end
-          started_reserved_agent_memory_bytes_by_host[selected_host] += admission[:estimated_memory_per_run_bytes].to_i
-          admission_snapshot.record_started_run(
-            agent_run,
-            host: selected_host,
-            started_at: agent_run.provisioning_started_at || Time.current
-          )
+          record_started_capacity(agent_run, selected_host, admission, capacity_accounting)
           break if starts_count >= MAX_STARTS_PER_PERFORM
         else
           consecutive_failures += 1
@@ -506,6 +565,13 @@ class ProcessRunQueueJob < ApplicationJob
   # context park without another resolver call.
   def reroute_unavailable_runner(agent_run, blocked_runner_ids, skipped_ids, reroute_cache, disabled_runner_ids: nil,
     available_at: nil, park_reason: nil)
+    if agent_run.selected_runner_only?
+      return park_run_for_capacity(agent_run, available_at, park_reason) if available_at && park_reason.present?
+      return park_run_for_time_window(agent_run, available_at) if available_at
+
+      return skipped_ids.add(agent_run.id)
+    end
+
     original_id = agent_run.runner_id
     cache_key = reroute_cache_key(agent_run, original_id)
     snapshot_zdr_requirement!(agent_run)
@@ -917,7 +983,7 @@ class ProcessRunQueueJob < ApplicationJob
     evaluations.each do |evaluation|
       chosen_evaluation = evaluation
       break if evaluation[:admission][:allowed]
-      break unless evaluation[:admission][:reason] == "host_hard_ceiling" && host_selection.fallback_enabled?
+      break unless Capacity::RunAdmission::HOST_LOCAL_DENIAL_REASONS.include?(evaluation[:admission][:reason]) && host_selection.fallback_enabled?
     end
     chosen_evaluation ||= evaluations.first
 
@@ -1103,6 +1169,10 @@ class ProcessRunQueueJob < ApplicationJob
       global_max_concurrent_executions: admission[:global_max_concurrent_executions],
       global_available_slots: admission[:global_available_slots],
       effective_max_concurrent_runs: admission[:effective_max_concurrent_runs],
+      hardware_scope: admission[:hardware_scope],
+      tenant_user_scope: admission[:tenant_user_scope],
+      tenant_user_active_count: admission[:tenant_user_active_count],
+      tenant_user_max_concurrent_runs: admission[:tenant_user_max_concurrent_runs],
       available_memory_bytes: admission[:available_memory_bytes],
       estimated_memory_per_run_bytes: admission[:estimated_memory_per_run_bytes],
       reserved_agent_memory_bytes: admission[:reserved_agent_memory_bytes],
@@ -1542,7 +1612,38 @@ class ProcessRunQueueJob < ApplicationJob
     )
   end
 
+  def record_started_capacity(agent_run, host, admission, accounting)
+    if admission[:snapshot_available]
+      accounting[:base_reserved][host] ||= admission[:reserved_agent_memory_bytes].to_i - accounting[:started_reserved][host]
+    end
+    accounting[:started_reserved][host] += admission[:estimated_memory_per_run_bytes].to_i
+    accounting[:snapshot].record_started_run(agent_run, host:, started_at: agent_run.provisioning_started_at || Time.current)
+  end
+
+  def queue_host_selection(agent_run)
+    performance = agent_run.external_metadata.dig(TechnicalPrerequisites::RECIPE_KEY, "performance_measurement")
+    if agent_run.native_queue_run? && performance&.fetch("requires_browser", false)
+      Containers::BackendScheduler.call(agent_run:, additional_capabilities: [ :browser_sidecar ])
+    else
+      Containers::BackendScheduler.call(agent_run:)
+    end
+  end
+
   def next_queued_run_for_scheduler(skipped_ids:, blocked_project_ids:, blocked_user_ids:, blocked_account_ids:,
+    blocked_account_create_pr_ids:, blocked_account_dispatch_ids:)
+    scheduler_account_heads(skipped_ids:, blocked_project_ids:, blocked_user_ids:, blocked_account_ids:,
+      blocked_account_create_pr_ids:, blocked_account_dispatch_ids:)
+      .order(*cross_account_scheduler_order).first
+  end
+
+  def next_execution_for_scheduler(skipped_image_ids:, **filters)
+    images = ExecutionAdmission::AdmitImage.requests(excluded_ids: skipped_image_ids.to_a)
+    return next_queued_run_for_scheduler(**filters) if images.empty?
+
+    ExecutionAdmission::SelectExecution.call(agent_heads: scheduler_account_heads(**filters).to_a, image_requests: images)
+  end
+
+  def scheduler_account_heads(skipped_ids:, blocked_project_ids:, blocked_user_ids:, blocked_account_ids:,
     blocked_account_create_pr_ids:, blocked_account_dispatch_ids:)
     ranked_scope = schedulable_queue_scope(
       skipped_ids: skipped_ids,
@@ -1555,8 +1656,6 @@ class ProcessRunQueueJob < ApplicationJob
 
     AgentRun.from("(#{ranked_scope.to_sql}) agent_runs")
       .where(account_queue_rank: 1)
-      .order(*cross_account_scheduler_order)
-      .first
   end
 
   # Each account first picks its own queue head using its configured mode.
@@ -1588,13 +1687,13 @@ class ProcessRunQueueJob < ApplicationJob
   def schedulable_queue_scope(skipped_ids:, blocked_project_ids:, blocked_user_ids:, blocked_account_ids:,
     blocked_account_create_pr_ids:, blocked_account_dispatch_ids:)
     scope = AgentRun.unclaimed_with_priority
-      .where.not(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL)
       .joins(project: :account)
       .joins("LEFT JOIN tenant_settings ON tenant_settings.account_id = projects.account_id")
       .where(accounts: { scheduler_paused_at: nil })
       .where(projects: { scheduler_paused_at: nil })
       .where("agent_runs.trigger_type = 'manual' OR projects.quality_paused_at IS NULL")
       .where("agent_runs.trigger_type = 'manual' OR projects.paused = FALSE")
+    scope = exclude_saturated_hardware_contexts(scope)
     scope = scope.where.not(id: skipped_ids.to_a) if skipped_ids.any?
     scope = scope.where.not(project_id: blocked_project_ids.to_a) if blocked_project_ids.any?
     scope = scope.where("project_owner.user_id NOT IN (?)", blocked_user_ids.to_a) if blocked_user_ids.any?
@@ -1605,6 +1704,39 @@ class ProcessRunQueueJob < ApplicationJob
         "agent_runs.goal != 'create_pr' OR projects.account_id NOT IN (?)",
         blocked_account_create_pr_ids.to_a
       )
+    end
+    scope
+  end
+
+  def every_host_denied_with?(decision, reason)
+    denied_hosts = Array(decision[:auto_evaluations]).filter_map do |evaluation|
+      evaluation[:host].to_s if evaluation[:allowed] == false && evaluation[:reason] == reason
+    end.to_set
+    hosts = Containers.host_registry.hosts
+    hosts.any? && hosts.all? { |host| denied_hosts.include?(host.identifier) }
+  end
+
+  # @spec CONTAINER-RUNTIME-075
+  def exclude_saturated_hardware_contexts(scope)
+    (@blocked_hardware_contexts || []).each do |subject, subject_id, host|
+      owner_condition = case subject
+      when :project then "projects.id = :subject_id"
+      when :user then "project_owner.user_id = :subject_id"
+      when :account then "projects.account_id = :subject_id"
+      else raise ArgumentError, "Unknown hardware exclusion scope"
+      end
+      host_selection = "agent_runs.external_metadata->'container_host_selection'"
+      explicit = "NULLIF(#{host_selection}->>'explicit_host', '')"
+      preferred = "NULLIF(#{host_selection}->>'preferred_host', '')"
+      selected = "COALESCE(#{explicit}, #{preferred}, :default_host)"
+      bound = "(#{explicit} IS NOT NULL OR COALESCE(NULLIF(#{host_selection}->>'fallback', ''), :default_fallback) = 'disabled')"
+      backend = Containers.backend_for(host)
+      scope = scope.where.not([
+        "#{bound} AND #{owner_condition} AND #{selected} IN (:host_identifiers)",
+        { subject_id: subject_id, host_identifiers: backend.all_host_identifiers,
+          default_host: Containers.host_registry.default_host,
+          default_fallback: Containers.host_registry.fallback_policy }
+      ])
     end
     scope
   end

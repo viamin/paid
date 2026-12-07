@@ -53,4 +53,15 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery do
     expect(result).to be_enqueue_failed
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
+
+  # @spec PARTIAL-CLOSEOUT-065
+  it "rejects a state change that wins the acceptance lock" do
+    AgentRun.find(run.id).update!(status: "completed")
+
+    result = described_class.call(agent_run: run, actor: user, boundary: "ui")
+
+    expect(result).to be_not_waiting
+    expect(SourceClosureRecoveryJob).not_to have_been_enqueued
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
+  end
 end

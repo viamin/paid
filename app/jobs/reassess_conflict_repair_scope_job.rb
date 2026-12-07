@@ -6,6 +6,10 @@
 class ReassessConflictRepairScopeJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
+  SCOPE_RECOVERY_PROTOCOL = 3
+  self.perform_timeout = 45
+  around_perform :with_perform_timeout, prepend: true
+
   queue_as :default
   good_job_control_concurrency_with perform_limit: 1, key: -> { "reassess_conflict_repair_scope_#{arguments.first}" }
 
@@ -17,10 +21,28 @@ class ReassessConflictRepairScopeJob < ApplicationJob
     authorize_requester!(requester, run)
     return unless ConflictRepairs::ReassessScope.reassessable_producer?(run)
 
-    ConflictRepairs::ReassessScope.call(agent_run: run, requested_by: requester)
+    ConflictRepairs::ReassessScope.call(agent_run: run, requested_by: requester, deadline: @scope_deadline)
   end
 
   private
+
+  def with_perform_timeout
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    timeout = self.class.perform_timeout.to_f
+    raise ArgumentError, "Scope reassessment requires a positive perform timeout" unless timeout.positive?
+
+    @scope_deadline = started + timeout
+    # Ruby's default timeout cannot be rescued inside an ordinary adapter.
+    Timeout.timeout(timeout) { yield }
+  rescue Timeout::Error
+    raise if Process.clock_gettime(Process::CLOCK_MONOTONIC) < @scope_deadline
+
+    raise PerformTimeoutError, "#{self.class.name} exceeded perform_timeout of #{timeout}s"
+  ensure
+    Rails.logger.info(message: "conflict_repairs.scope_job_deadline", job_class: self.class.name,
+      job_id:, agent_run_id: arguments.first, process_id: Process.pid, protocol: SCOPE_RECOVERY_PROTOCOL,
+      limit_seconds: timeout, elapsed_ms: ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round) if started
+  end
 
   def authorize_requester!(requester, run)
     return if requester && AgentRunPolicy.new(requester, run).retry?

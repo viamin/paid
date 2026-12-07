@@ -26,7 +26,16 @@ module Capacity
         now: now
       )
       @global_requested_resources = Capacity::RequestedResources.sum_runs(@inflight_runs)
+      refresh_execution_promises!
       self
+    end
+
+    def execution_promises
+      @execution_promises ||= ExecutionPromises.capture(now: now)
+    end
+
+    def refresh_execution_promises!
+      @execution_promises = ExecutionPromises.capture(now: now)
     end
 
     def global_requested_resources
@@ -73,6 +82,14 @@ module Capacity
       }
     end
 
+    def record_admitted_image(reservation)
+      @recent_starts << {
+        account_id: reservation.account_id,
+        project_id: reservation.project_id,
+        reserved_at: reservation.admitted_at
+      }
+    end
+
     private
 
     attr_reader :inflight_runs, :now, :window_seconds
@@ -98,7 +115,7 @@ module Capacity
     end
 
     def next_available_at_for(starts)
-      starts.min_by { |entry| entry[:started_at] }&.fetch(:started_at)&.+(window_seconds)
+      starts.map { |entry| (entry[:started_at] || entry.fetch(:reserved_at)) + window_seconds }.min
     end
   end
 end

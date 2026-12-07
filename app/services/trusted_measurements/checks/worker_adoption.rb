@@ -7,12 +7,11 @@ module TrustedMeasurements
     # worker processes, rather than only the mounted checkout, adopted the
     # deployment revision. Each owning role heartbeats its identity (PID, boot
     # time, booted revision, latest beat) into the shared application database,
-    # so this check observes the workers from any role's container — including
-    # the job container — without reading host files, probing a foreign PID
-    # namespace, or inspecting process arguments, environment, or credentials.
+    # so production collection needs no shared host files or PID namespace.
+    # Development resolves its expected source through the local snapshot journal.
     # @spec TRUSTED-MEASUREMENTS-008
     class WorkerAdoption
-      VERSION = 7
+      VERSION = 8
       ROLES = %w[poll agent].freeze
       MAX_AGE = 5.minutes
       FUTURE_SKEW = 30.seconds
@@ -35,14 +34,15 @@ module TrustedMeasurements
 
       def call
         observed_at = clock.call
+        expected_revision = DeploymentSignal.for_workers(deployment_revision:, environment:)
         records = ROLES.to_h { |role| [ role, records_for(role, observed_at) ] }
         Result.new(
           environment: environment.to_s,
           deployment_revision:,
           project_scope: "project:#{project.id}:#{project.full_name}",
-          workers: records.transform_values { |role_records| role_records.map { |record| worker_result(record) } },
+          workers: records.transform_values { |role_records| role_records.map { |record| worker_result(record, expected_revision) } },
           failure_reason: ROLES.lazy.map do |role|
-            invalid_reason(role, records[role], deployment_revision, observed_at)
+            invalid_reason(role, records[role], expected_revision, observed_at)
           end.find(&:present?)
         )
       end
@@ -100,13 +100,14 @@ module TrustedMeasurements
         deployment_revision.present? && record.deployment_revision == deployment_revision
       end
 
-      def worker_result(record)
+      def worker_result(record, expected_revision)
         {
           "environment" => record.environment,
           "pid" => record.pid,
           "ready_at" => record.ready_at&.utc&.iso8601,
           "revision" => record.revision,
           "deployment_revision" => record.deployment_revision,
+          "expected_deployment_revision" => expected_revision,
           "heartbeat_at" => record.heartbeat_at&.utc&.iso8601,
           "status" => "observed"
         }.compact
