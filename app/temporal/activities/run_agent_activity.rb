@@ -3913,6 +3913,12 @@ module Activities
       git_ops.with_preserved_dependency_locks do
         PreCommitRequirements::Evaluate.call(agent_run: agent_run)
       end
+    rescue Containers::GitOperations::Error => e
+      raise Temporalio::Error::ApplicationError.new(
+        "Post-run dependency lockfile validation failed: #{e.message}",
+        type: POST_RUN_BOOKKEEPING_ERROR_TYPE,
+        non_retryable: true
+      )
     rescue => e
       logger.warn(
         message: "agent_execution.pre_commit_evaluation_failed",

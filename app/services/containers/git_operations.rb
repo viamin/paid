@@ -1281,7 +1281,7 @@ module Containers
         validator="$1"
         shift
         for path; do
-          git show ":$path" | ruby -rbundler -e "$validator" || { printf '%s' "$path"; exit 1; }
+          git show ":0:$path" | ruby -rbundler -e "$validator" || { printf '%s' "$path"; exit 1; }
         done
       BASH
       begin
@@ -1303,7 +1303,8 @@ module Containers
     end
 
     def dependency_lockfile_state
-      listing = execute_git("ls-files", "--cached", "--others", "--exclude-standard", "-z")
+      listing = execute_git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+        ":(glob)**/Gemfile.lock", ":(glob)**/gems.locked")
       unless listing.success? && listing[:stdout].is_a?(String) &&
           (listing[:stdout].empty? || listing[:stdout].end_with?("\0"))
         raise Error, "Unable to inspect dependency lockfiles; restore Git validation and retry"

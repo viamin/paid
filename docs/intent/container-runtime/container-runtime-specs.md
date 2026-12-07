@@ -1329,6 +1329,8 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   without including file contents or raw command output. Paid-owned verification
   SHALL NOT publish lockfile mutations it introduces, including otherwise valid
   metadata changes; intended agent edits present before verification SHALL remain.
+  Lockfile failures SHALL use existing post-run failure retention and SHALL NOT
+  mark the responsible run successful.
   Valid intentional
   upgrades, legacy checksum-free locks and non-RubyGems sources SHALL retain
   their native semantics. Validation SHALL NOT rewrite pins, fetch dependencies,
