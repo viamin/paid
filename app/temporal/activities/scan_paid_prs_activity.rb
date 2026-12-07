@@ -198,7 +198,7 @@ module Activities
           lifecycle_signals = build_lifecycle_signals(project, issue)
           next if result == :skipped
           scanned_count += 1
-          persist_scan_metadata(issue, Time.current)
+          persist_scan_metadata(issue, Time.current) unless review_environment_waiting?(result)
           pending_review_states << pending_review_state(issue, result)
           progress_states << serialized_pr_progress_state(project, issue)
           collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle: lifecycle_signals)
@@ -2070,6 +2070,11 @@ module Activities
       )
 
       true
+    end
+
+    def review_environment_waiting?(result)
+      triggers = result.is_a?(Hash) ? result[:triggers] : nil
+      triggers.present? && triggers.all? { |trigger| trigger[:type] == "review_environment_unavailable" }
     end
 
     # Draft/restarted PRs need a time-based rescan floor because they wait on
