@@ -535,6 +535,16 @@ server and all owned descendants for absence verification. Target health still
 requires a real healthy Overmind supervisor; orphan discovery never authorizes
 new target readiness or automatic signals.
 
+A recorded generation may retain a live primary controller after its control
+socket pathname disappears. Recovery must bind that exact controller through
+the recorded source, primary Procfile, kernel socket ownership and its tmux
+client label. Capture the controller and every selected service descendant;
+preserve the separate SDK supervisor. Unknown owners still defer before signals.
+Both supervisors are recognized by their complete launch arguments, so a
+changed or additional option makes the owner unknown rather than acceptable.
+Supported profiles include the recorded primary’s fixed 45-second launch options
+and both the canonical SDK `Procfile` and legacy `Procfile.startup` names.
+
 After exact old worker absence, the operator stops the remaining old supervisor
 services through their normal interface and starts the accepted checkout through
 the supported detached bootstrap. The new target uses its own private launch
