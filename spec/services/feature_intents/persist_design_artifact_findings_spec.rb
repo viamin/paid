@@ -163,6 +163,33 @@ RSpec.describe FeatureIntents::PersistDesignArtifactFindings do
     expect(project.design_artifact_findings.open_findings.pluck(:state)).to contain_exactly("missing_tree", "unverifiable")
   end
 
+  context "with incomplete semantic response fields" do
+    before { configure_llm_routing(project: project) }
+    after { Current.user = nil }
+
+    # @spec DESIGN-RECONCILIATION-001
+    it "persists unknown coverage without inventing missing work or another issue" do
+      allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+      response = instance_double(AgentHarness::Response, success?: true, output: "{}")
+      allow(AgentHarness.conductor).to receive(:execute_direct).and_return(response)
+      candidates = [ { repository: "acme/widget", number: 10, state: "open", revision: "issue-revision" } ]
+
+      expect do
+        2.times do
+          described_class.call(project:, revision:,
+            artifacts: [ artifact.merge(body: "Implementation prerequisite: #10") ], issues: candidates)
+        end
+      end.not_to change(Issue, :count)
+
+      expect(DesignArtifactFinding.sole).to have_attributes(
+        state: "unverifiable", status: "open",
+        evidence: [ "No explicit qualified issue links were found", "Semantic assessment returned an invalid response" ]
+      )
+      expect(DesignArtifactAssociation.count).to eq(0)
+      expect(AgentHarness.conductor).to have_received(:execute_direct).twice
+    end
+  end
+
   it "preserves revision-bound operator ownership while unavailable coverage is retried and clears it only after a repaired assessment" do
     unavailable = instance_double(FeatureIntents::AssessDesignArtifactCandidates::Result, covered?: false, complete?: false, evidence: "Semantic assessment was unavailable")
     covered = instance_double(FeatureIntents::AssessDesignArtifactCandidates::Result, covered?: true, complete?: true, identity: "acme/widget#10", evidence: "Candidate covers the artifact")
