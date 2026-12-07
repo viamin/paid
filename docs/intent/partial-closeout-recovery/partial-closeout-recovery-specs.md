@@ -180,8 +180,15 @@
   mismatched criterion/scope, and changed or unavailable underlying recipes
   SHALL make the result stale. Omitted or truncated verification input SHALL
   mark audit coverage incomplete, and omitted records SHALL still affect the
-  source revision. Complete native stdout and stderr up to 20,000 bytes each
-  SHALL pass through unchanged within the eight-record bound; the independent
+  source revision. The packet SHALL retain every current distinct criterion
+  receipt up to the bounded current-criterion page capacity, independently of
+  its bounded stale-history capacity; current criteria SHALL NOT be displaced
+  by historical retries. If current criteria exceed that capacity, the packet
+  SHALL name a bounded prefix of omitted current criteria and digest them, defer audit
+  admission with a resumable incomplete-evidence reason, and never infer
+  success from the omission. Complete native stdout and stderr up to 20,000
+  bytes each SHALL pass through unchanged within the bounded current and
+  history capacities; the independent
   trusted-measurement result bound SHALL remain 2,000 bytes. Capture SHALL
   explicitly record output clipping before a UTF-8-safe byte cut, and the
   packet SHALL preserve that incomplete status even when retained output is
