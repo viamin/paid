@@ -4113,6 +4113,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       context "when the current base needs preparation" do
         before do
+          project.created_by.add_role(:owner, project.account)
           FeatureFlags.enable!(:prepared_review_dependency_builds, project: project)
           FeatureFlags.enable!(:central_execution_admission, project: project)
           ReviewDependencyBuild.where(project: project).sole.update!(dependency_key: "e" * 64)
