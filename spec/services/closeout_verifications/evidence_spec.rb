@@ -18,7 +18,7 @@ RSpec.describe CloseoutVerifications::Evidence do
   end
 
   def persist_assessment!(issue: source_issue, criterion_keys: criteria)
-    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+    create(:agent_run, :completed, project: issue.project, issue:, reconciliation: { "assessment" => {
       "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
       "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
       "criteria" => criterion_keys.map { |key| { "criterion" => key, "state" => "unmet" } }, "gaps" => []
@@ -76,7 +76,7 @@ RSpec.describe CloseoutVerifications::Evidence do
   def create_verification_run(mapping:, pr: source_pr, merged_sha: pr.merged_commit_sha, outcome: "passed",
     status: nil, error: nil, issue: source_issue)
     status ||= outcome == "cancelled" ? "cancelled" : (outcome == "passed" ? "completed" : "failed")
-    create(:agent_run, project:, issue:, agent_type: "internal_agent", goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+    create(:agent_run, project: issue.project, issue:, agent_type: "internal_agent", goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
       synthetic: true, status:, completed_at: Time.current,
       source_pull_request_number: pr.github_number, base_commit_sha: merged_sha,
       closeout_mapping_id: mapping.id, closeout_criterion_key: mapping.criterion_key,
@@ -132,16 +132,47 @@ RSpec.describe CloseoutVerifications::Evidence do
     expect(described_class.records_for(source_issue)).to be_empty
   end
 
-  it "does not leak a record scoped to a different tenant" do
-    persist_assessment!
-    mapping = approve_mapping
-    create_verification_run(mapping:, outcome: "passed")
-    other_project = create(:project)
-    other_issue = create(:issue, project: other_project)
-    create(:agent_run, project: other_project, issue: other_issue, agent_type: "internal_agent",
-      goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true, status: "completed", completed_at: Time.current)
+  context "with valid receipts in two tenants" do
+    let(:other_project) { create(:project) }
+    let(:other_issue) { create(:issue, project: other_project, body: source_issue.body) }
+    let(:run) do
+      persist_assessment!
+      create_verification_run(mapping: approve_mapping)
+    end
+    let(:other_run) do
+      other_pr = create(:issue, :pull_request, project: other_project, github_number: 42,
+        pr_review_phase: "merged", merged_commit_sha: "b" * 40)
+      actor = create(:user, :owner, account: other_project.account)
+      requirement = create(:pre_commit_requirement, project: other_project, account: other_project.account, enabled: true)
+      FeatureFlags.enable!(:automation_phases, project: other_project)
+      other_project.update!(automation_phase_settings: { "phases" => { "release_deployment" => true } })
+      StagedCloseoutAdoption::Enroll.call(project: other_project, actor:, enabled: true)
+      persist_assessment!(issue: other_issue)
+      other_mapping = StagedCloseoutAdoption::Mappings.approve(project: other_project, actor:, issue: other_issue,
+        attributes: { criterion_key: "Merged evidence", stage: "merged_revision", phase: "release_deployment",
+                      target_shape: "source_pr_merged_revision", execution_path: "technical_prerequisite",
+                      target_key: requirement.id, freshness_seconds: 60 })
+      create_verification_run(mapping: other_mapping, pr: other_pr, issue: other_issue)
+    end
 
-    expect(described_class.records_for(source_issue).map { |record| record["source_issue_id"] }).to eq([ source_issue.id ])
+    it "keeps each receipt with the issue and tenant that own it" do
+      own_id = run.id
+      other_id = other_run.id
+      expect(other_project.account_id).not_to eq(project.account_id)
+      TenantContext.with(project.account) do
+        expect(described_class.records_for(source_issue)).to contain_exactly(include(
+          "verification_run_id" => own_id, "source_issue_id" => source_issue.id, "current" => true))
+        expect(described_class.records_for(other_issue)).to be_empty
+      end
+      TenantContext.with(other_project.account) do
+        expect(described_class.records_for(other_issue)).to contain_exactly(include(
+          "verification_run_id" => other_id, "source_issue_id" => other_issue.id, "current" => true))
+        expect(described_class.records_for(source_issue)).to be_empty
+      end
+      packets = described_class.records_for_issues([ source_issue, other_issue ])
+      expect(packets.fetch(source_issue.id)).to contain_exactly(include("verification_run_id" => own_id))
+      expect(packets.fetch(other_issue.id)).to contain_exactly(include("verification_run_id" => other_id))
+    end
   end
 
   it "keys distinct records by criterion when multiple mappings cover the same issue" do
