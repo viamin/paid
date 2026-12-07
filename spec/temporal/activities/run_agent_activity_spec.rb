@@ -3364,6 +3364,44 @@ RSpec.describe Activities::RunAgentActivity do
           end
           expect(File.read(lockfile)).to eq(original)
         end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "retains ordinary fail-closed handling when the verification service itself fails" do
+          allow(PreCommitRequirements::Evaluate).to receive(:call).and_raise("verification service unavailable")
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect(activity.execute(agent_run_id: agent_run.id)).to include(success: false, error: "pre_commit_requirements_failed")
+          expect(File.read(lockfile)).to eq(original)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "propagates cancellation during lockfile inspection without committing" do
+          cancellation = Temporalio::Error::CanceledError.new("cancelled lock inspection")
+          allow(container_service).to receive(:execute).with(array_including("git", "ls-files"), anything).and_raise(cancellation)
+          expect(PreCommitRequirements::Evaluate).not_to receive(:call)
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError) { |error| expect(error).to equal(cancellation) }
+          expect(File.read(lockfile)).to eq(original)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "propagates post-run reconnect cancellation without retrying or committing" do
+          cancellation = Temporalio::Error::CanceledError.new("cancelled reconnect")
+          attempts = 0
+          allow(Containers::Provision).to receive(:reconnect) do
+            attempts += 1
+            raise cancellation if attempts == 2
+
+            container_service
+          end
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError) { |error| expect(error).to equal(cancellation) }
+          expect(attempts).to eq(2)
+        end
       end
 
       context "when the run is a layered-verification audit" do
@@ -3702,7 +3740,7 @@ RSpec.describe Activities::RunAgentActivity do
           aggregate_failures do
             expect(error.type).to eq("PostRunBookkeepingFailed")
             expect(error.non_retryable).to be(true)
-            expect(error.message).to include("Post-run commit_uncommitted_changes failed after 1 attempts")
+            expect(error.message).to include("Post-run dependency_lockfile_inspection failed after 1 attempts")
             expect(error.message).to include("Containers::Provision::ProvisionError")
             expect(error.message).to include("not found")
           end
