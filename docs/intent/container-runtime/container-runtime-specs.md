@@ -1342,9 +1342,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   empty RubyGems checksums on any recorded platform, or unavailable validation
   SHALL refuse the commit while preserving staged work. Failure SHALL identify
   affected staged paths and a Bundler repair/retry route in bounded diagnostics,
-  without including file contents or raw command output. Valid intentional
+  without including file contents or raw command output. Paid-owned verification
+  SHALL NOT publish lockfile mutations it introduces, including otherwise valid
+  metadata changes; intended agent edits present before verification SHALL remain.
+  Valid intentional
   upgrades, legacy checksum-free locks and non-RubyGems sources SHALL retain
   their native semantics. Validation SHALL NOT rewrite pins, fetch dependencies,
   create another container, renew authority or replace normal CI/review gates.
-  *Tests:* `spec/services/containers/git_operations_spec.rb`.
-  *Code:* `Containers::GitOperations#validate_staged_files!`.
+  *Tests:* `spec/services/containers/git_operations_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `Containers::GitOperations#validate_staged_files!`,
+  `Activities::RunAgentActivity#evaluate_pre_commit_requirements`.

@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "open3"
+require "tmpdir"
 
 # @spec PROMPT-EVOLUTION-003, RUNNER-FALLBACK-001, RUNNER-FALLBACK-002, RUNNER-FALLBACK-011, RUNNER-FALLBACK-012
 RSpec.describe Activities::RunAgentActivity do
@@ -3277,6 +3279,61 @@ RSpec.describe Activities::RunAgentActivity do
         result = activity.execute(agent_run_id: agent_run.id)
 
         expect(result).to include(success: true, has_changes: false)
+      end
+
+      context "with a native dependency lockfile" do
+        let(:git_ops) { Containers::GitOperations.new(container_service: container_service, agent_run: agent_run) }
+        let(:directory) { Dir.mktmpdir("paid-verification-lock") }
+        let(:lockfile) { File.join(directory, "Gemfile.lock") }
+        let(:original) { "GEM\n  remote: https://rubygems.org/\n  specs:\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n\nBUNDLED WITH\n   4.0.14\n" }
+
+        before do
+          File.write(lockfile, original)
+          system("git", "init", "--quiet", directory, exception: true)
+          system("git", "-C", directory, "add", "--", "Gemfile.lock", exception: true)
+          allow(git_ops).to receive(:has_changes_since?).and_return(true)
+          allow(container_service).to receive(:execute) do |command, **|
+            if command.is_a?(Array) && command.first.in?(%w[git bash])
+              stdout, stderr, status = Open3.capture3(*command, chdir: directory)
+              Containers::Provision::Result.new(success: status.success?,
+                data: { stdout: stdout, stderr: stderr, exit_code: status.exitstatus },
+                error: status.success? ? nil : "native command failed")
+            else
+              exec_success
+            end
+          end
+        end
+
+        after { FileUtils.remove_entry(directory) }
+
+        # @spec CONTAINER-RUNTIME-085
+        it "refuses incidental lockfile changes without publishing or discarding the work" do
+          changed = original.sub("4.0.14", "4.0.15")
+          allow(PreCommitRequirements::Evaluate).to receive(:call) do
+            File.write(lockfile, changed)
+            { passed: true, results: [], blocking: false }
+          end
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          result = activity.execute(agent_run_id: agent_run.id)
+
+          expect(result).to include(success: false, error: "pre_commit_requirements_failed")
+          expect(File.read(lockfile)).to eq(changed)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "retains intentional dependency edits already present before verification" do
+          changed = original.sub("4.0.14", "4.0.15")
+          File.write(lockfile, changed)
+          allow(PreCommitRequirements::Evaluate).to receive(:call)
+            .and_return({ passed: true, results: [], blocking: false })
+          expect(git_ops).to receive(:commit_uncommitted_changes).and_return(true)
+
+          result = activity.execute(agent_run_id: agent_run.id)
+
+          expect(result).to include(success: true, has_changes: true)
+          expect(File.read(lockfile)).to eq(changed)
+        end
       end
 
       context "when the run is a layered-verification audit" do
