@@ -385,11 +385,14 @@ under one owned tmux server, and confirms the wrapper source is unchanged from
 the loaded revision. All original launch paths remain fenced through verified
 retirement. Unknown supervision continues to defer; other panes are preserved.
 
-Untracked `WORKLOG.md` and `docs/auto-pick-unblock-queue-*.md` are operational
+Untracked `WORKLOG.md`, `in_progress_sessions.md` and
+`docs/auto-pick-unblock-queue-*.md` are operational
 notes. Keep them in the primary checkout and declare their exclusion in the
 snapshot receipt. Continue binding the original primary fingerprint, including
 those notes, so concurrent edits remain detectable. Tracked documentation and
-other untracked source retain normal capture and hooks.
+other untracked source retain normal capture and hooks. `.devcontainer` is a
+source directory, including newly added startup scripts; its files retain all
+secret, symlink, mode and size checks.
 
 ## Development signing configuration
 
@@ -548,7 +551,9 @@ leave scheduling paused for this transition.
 
 Completion requires fresh target PID/start-time identities, clean target source,
 matching executor assertions, expected service and capacity identities, a durable
-healthy supervisor, web health and loaded GoodJob identity. Only then archive
+healthy supervisor, web health and loaded GoodJob identity. Web identity uses
+supervisor ancestry, source pins and ownership of the IPv4 health listener;
+Puma's mutable process title is not an identity boundary. Only then archive
 the old managed ownership with its retirement evidence and identify the accepted
 checkout as the operating workspace. Retain an explicit retirement marker in the
 editing checkout's generation file so older bootstrap and update scripts also

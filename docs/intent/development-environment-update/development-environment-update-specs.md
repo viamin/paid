@@ -42,7 +42,9 @@
   transition only after verifying exact new worker boots, clean target source,
   matching executor assertions, unchanged services/profiles/shared capacity,
   loaded GoodJob identity, target-owned web health and a detached healthy
-  supervisor. It SHALL release only its target fences and retain old retirement
+  supervisor. Web identity SHALL use supervisor ancestry, source pins and
+  actual listener ownership rather than process-title text.
+  It SHALL release only its target fences and retain old retirement
   evidence. Failed or changed boots SHALL remain incomplete. Recovery from a
   partial release SHALL accept only the recorded target instances. Ordinary
   updates from the retired editing workspace SHALL remain deferred.
@@ -229,6 +231,10 @@
   branch/worktree using normal hooks, preserving primary HEAD, index and edits.
   Unsafe paths, unresolved conflicts, excessive inputs, hook failures or source
   races SHALL defer before admission. Recovery SHALL retain the exact commit.
+  Untracked `.devcontainer` source SHALL retain the same path, secret, byte and
+  symlink checks as other source directories. The primary-only
+  `in_progress_sessions.md` note SHALL remain outside the captured source while
+  its edits remain part of the preservation signature.
   *Tests:* `spec/support/dev_worker_snapshot_cases.py`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-011** — When converting a mutable primary
