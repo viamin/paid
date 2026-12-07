@@ -1346,7 +1346,8 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   SHALL NOT publish lockfile mutations it introduces, including otherwise valid
   metadata changes; intended agent edits present before verification SHALL remain.
   Lockfile failures SHALL use existing post-run failure retention and SHALL NOT
-  mark the responsible run successful.
+  mark the responsible run successful. Inspection SHALL preserve bounded
+  reconnect retries and cancellation outcomes.
   Valid intentional
   upgrades, legacy checksum-free locks and non-RubyGems sources SHALL retain
   their native semantics. Validation SHALL NOT rewrite pins, fetch dependencies,

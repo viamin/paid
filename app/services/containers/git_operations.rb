@@ -1281,12 +1281,14 @@ module Containers
         validator="$1"
         shift
         for path; do
-          git show ":0:$path" | ruby -rbundler -e "$validator" || { printf '%s' "$path"; exit 1; }
+          git cat-file blob ":0:$path" | ruby -rbundler -e "$validator" || { printf '%s' "$path"; exit 1; }
         done
       BASH
       begin
         result = container_service.execute(
           [ "bash", "-o", "pipefail", "-c", script, "paid-staged-lockfiles", validation, *files ], timeout: 30, stream: false)
+      rescue Temporalio::Error::CanceledError
+        raise
       rescue StandardError
         raise Error, lockfile_validation_error(files)
       end
@@ -1304,7 +1306,7 @@ module Containers
 
     def dependency_lockfile_state
       listing = execute_git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
-        ":(glob)**/Gemfile.lock", ":(glob)**/gems.locked")
+        ":(glob)**/Gemfile.lock", ":(glob)**/gems.locked", timeout: 30)
       unless listing.success? && listing[:stdout].is_a?(String) &&
           (listing[:stdout].empty? || listing[:stdout].end_with?("\0"))
         raise Error, "Unable to inspect dependency lockfiles; restore Git validation and retry"
@@ -1331,7 +1333,7 @@ module Containers
       end
 
       files.zip(hashes).to_h
-    rescue Error
+    rescue Error, Temporalio::Error::CanceledError
       raise
     rescue StandardError
       raise Error, "Unable to inspect dependency lockfiles; restore Git validation and retry"

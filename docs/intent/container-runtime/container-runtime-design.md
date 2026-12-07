@@ -1453,6 +1453,8 @@ repair, even if the resulting metadata parses. Agent dependency edits already
 present before verification remain eligible for the staged validation.
 Lockfile failures use the existing `PostRunBookkeepingFailed` outcome and bounded
 container retention; they do not turn the responsible run into a success.
+Inspection preserves bounded reconnect retries and forwards cancellation rather
+than treating it as unavailable verification.
 Legacy lockfiles without checksums and non-RubyGems sources
 retain Bundler's rules. Validation does not resolve dependencies, change pins,
 restore a prior lockfile, grant another attempt, or substitute for CI and review.
