@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern spec/services/{github_client_spec.rb,prompts/goal_review_pull_request_spec.rb}
+--seed 6211
+--format json
+--out tmp/test_prof/comparison.json
