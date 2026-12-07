@@ -60,6 +60,9 @@ RSpec.describe Llm::GeneratePrDescription do
     end
 
     it "produces an identical request regardless of host-process cwd (#1140 regression)" do
+      allow(Llm::Request).to receive(:new).and_wrap_original do |original, **options|
+        original.call(**options, clock: ->(_) { 100.0 })
+      end
       response = instance_double(AgentHarness::Response, success?: true, output: generated_description)
       captured = []
       allow(AgentHarness.conductor).to receive(:execute_direct) do |prompt, **opts|
