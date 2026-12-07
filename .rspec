@@ -3,7 +3,7 @@
 --format progress
 --color
 --default-path .
---pattern spec/migrations/remove_redundant_index_for_pg_hero5541_spec.rb
+--pattern {spec/migrations/remove_redundant_index_for_pg_hero5541_spec.rb,.ephemeral-tests/connector_index_schema_spec.rb}
 --seed 5707
 --format json
 --out tmp/test_prof/index-guard.json
