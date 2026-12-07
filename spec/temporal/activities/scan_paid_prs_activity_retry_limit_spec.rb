@@ -12,6 +12,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     let(:project) do
       instance_double(
         ProjectDouble,
+        account: nil,
+        flipper_id: "Project;123",
         owner_reviewer_login: "viamin",
         github_author_login: nil,
         pr_escalation_limits_suspended?: false,
@@ -487,7 +489,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     let(:scope) { fake_scope(batches) }
 
     let(:run_class) do
-      Struct.new(:status, :review_posted_at, :created_at, :updated_at, :completed_at, keyword_init: true)
+      Struct.new(:goal, :trigger_type, :external_metadata, :status, :review_posted_at, :created_at, :updated_at, :completed_at, keyword_init: true)
     end
 
     let(:scope_class) do
@@ -523,6 +525,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
     def build_run(status:, at:, review_posted_at: nil)
       run_class.new(
+        goal: "review", trigger_type: "automatic", external_metadata: {},
         status: status,
         review_posted_at: review_posted_at,
         created_at: at,

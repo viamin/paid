@@ -319,3 +319,10 @@
   `spec/support/dev_worker_generations_cases.py`.
 
 Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viamin/paid/issues/6101).
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-022** — When review dependency prewarming
+  runs, it SHALL resolve a verified current default-branch revision and use the
+  shared review preparation admission path. Unknown branch identity SHALL fail
+  visibly without requesting work for an old build revision. Prewarming SHALL
+  NOT block development-update completion or imply verified review readiness.
+  *Tests:* `spec/services/review_dependency_images/prewarm_spec.rb`.

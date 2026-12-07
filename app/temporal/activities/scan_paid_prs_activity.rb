@@ -655,16 +655,17 @@ module Activities
       }
       # @spec CONTAINER-RUNTIME-081
       if ReviewDependencyImages::AutomaticSelection.blocked?(project: project, pr_number: issue.github_number, head_sha: head_sha)
-        admission = review_environment_admission(project, issue, client)
-        recovered = restored_review_environment_triggers(project, issue, client)
+        environment_trigger = review_environment_trigger(project, issue, client)
+        recovered = environment_trigger ? [] : restored_review_environment_triggers(project, issue, client)
         if recovered.any?
           return { issue_id: issue.id, pr_number: issue.github_number, phase: issue.pr_review_phase,
                    focus: "review_feedback", triggers: recovered }
         end
 
         return { issue_id: issue.id, pr_number: issue.github_number, phase: issue.pr_review_phase,
-                 focus: "review_feedback", triggers: [ { type: "review_environment_unavailable",
-                   details: review_environment_unavailable_details(admission) } ] }
+                 focus: "review_feedback", triggers: [ environment_trigger || {
+                   type: "review_environment_unavailable", details: "Recorded review environment unavailable"
+                 } ] }
       end
 
       # @spec INTENT-CONFORMANCE-010
@@ -677,14 +678,13 @@ module Activities
         current_head_updated_at: head_updated_at
       )
 
-      retry_needed = review_goal_retry_needed?(project, issue, progress_state:) &&
-        !review_environment_blocked?(project, issue, client)
+      retry_needed = review_goal_retry_needed?(project, issue, progress_state:)
 
       retry_trigger = nil
       if retry_needed
         failed_count = review_goal_consecutive_failure_count(project, issue, progress_state:)
         max_retries = review_goal_max_retries(project)
-        retry_trigger = {
+        retry_trigger = review_environment_trigger(project, issue, client) || {
           type: "review_goal_retry",
           details: "Retrying failed review-goal run (attempt #{failed_count + 1}/#{max_retries})"
         }
@@ -3015,40 +3015,22 @@ module Activities
       check_paid_agent_review_status(project, issue, environment_recovered: true)
     end
 
-    # The coordinated dependency-environment admission for one pull request.
-    #
-    # A review reuses a verified compatible image, or joins one
-    # scheduler-admitted preparation for the required immutable environment
-    # identity. Waiting for that preparation is visible pending work: the
-    # review is held instead of being started against an unprepared
-    # environment, and no review round or failure streak is consumed.
+    # Share one admission decision across review trigger paths in this scan.
     # @spec CONTAINER-RUNTIME-083
-    def review_environment_admission(project, issue, client = nil)
-      return nil unless project && issue
-      return nil unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)
+    def review_environment_trigger(project, issue, client = nil)
+      return unless project && issue
+      return unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)
 
       head_sha = live_pr_states.dig(issue.id, :head_sha)
-      return nil if head_sha.blank?
+      return if head_sha.blank?
 
-      key = [ issue.id, head_sha ]
-      return @review_environment_admissions[key] if @review_environment_admissions.key?(key)
-
-      backend = Containers.backend
-      @review_environment_admissions[key] = ReviewDependencyImages::Admission.call(
-        project: project, revision: head_sha, backend: backend, client: client, host: backend.identifier
+      @review_environment_admissions ||= {}
+      admission = @review_environment_admissions[[ issue.id, head_sha ]] ||= ReviewDependencyImages::Admission.call(
+        project: project, revision: head_sha, backend: Containers.backend, client: client
       )
-    end
+      return unless admission.blocked?
 
-    # @spec CONTAINER-RUNTIME-083
-    def review_environment_blocked?(project, issue, client = nil)
-      admission = review_environment_admission(project, issue, client)
-      admission.present? && admission.blocked?
-    end
-
-    # @spec CONTAINER-RUNTIME-083
-    def review_environment_unavailable_details(admission)
-      reason = admission&.reason.presence || "environment_unavailable"
-      "Review dependency environment unavailable: #{reason}"
+      { type: "review_environment_unavailable", details: "Review dependency environment unavailable: #{admission.reason}" }
     end
 
     # Returns a paid_agent_review_pending trigger when no up-to-date completed
@@ -3104,17 +3086,8 @@ module Activities
         return [ { type: "paid_agent_review_pending", details: "Compatible prepared review environment restored" } ]
       end
 
-      # A review is admitted only when its dependency environment is verified,
-      # or when a scheduler-admitted preparation for the required immutable
-      # environment identity is pending. Missing prepared capacity holds the
-      # review as visible pending work instead of failing it, so it consumes
-      # no completed review round and no agent-execution failure streak.
-      # @spec CONTAINER-RUNTIME-083
-      admission = review_environment_admission(project, issue)
-      if admission&.blocked?
-        return [ { type: "review_environment_unavailable",
-                   details: review_environment_unavailable_details(admission) } ]
-      end
+      environment_trigger = review_environment_trigger(project, issue)
+      return [ environment_trigger ] if environment_trigger
 
       # When review-goal runs finish without a usable review, re-emit the trigger so the
       # scanner queues a retry. The retry cap is enforced by

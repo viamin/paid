@@ -1315,6 +1315,28 @@ stop nor a limited-review marker grants clean-review credit. A failed probe
 retains the stop. Recovery does not build images, change pilot flags, reset
 history or classify arbitrary review prose.
 
+### Preparation before review execution
+
+Before emitting a new automatic review trigger, the scanner resolves the current
+PR head's requirements and reuses a compatible registered image or requests one
+build through the existing scheduler admission boundary. Requests for the same
+project, host and dependency fingerprint join the same build. Waiting consumes
+no review round or agent failure allowance. Registration remains a separate
+authorized step; a successful unregistered build reports `registration_required`.
+Consumed, cancelled or expired builds never silently gain another attempt.
+
+Preparation and read-only selection share manifest construction and compatible
+image lookup. Provisioning and checkout still revalidate the selected identity
+to catch source drift, revocation and local image changes. A periodic prewarm
+uses the same admission path for a verified current default-branch revision;
+unknown current identity is visible failure, never an old build revision fallback.
+The prewarm does not delay development updates or claim operating readiness.
+
+Historical automatic reviews with a versioned `compatible_image_unavailable`
+receipt do not count as executed reviews in either in-memory progress accounting
+or database review budgets. Other unavailable reasons and executed failures keep
+their existing accounting. History remains intact.
+
 ## References
 
 - `app/services/containers/provision.rb`

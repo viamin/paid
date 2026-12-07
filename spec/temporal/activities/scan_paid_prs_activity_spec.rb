@@ -4111,6 +4111,52 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(recovery_types).to eq([ "review_environment_unavailable" ])
       end
 
+      context "when the current base needs preparation" do
+        before do
+          FeatureFlags.enable!(:prepared_review_dependency_builds, project: project)
+          FeatureFlags.enable!(:central_execution_admission, project: project)
+          ReviewDependencyBuild.where(project: project).sole.update!(dependency_key: "e" * 64)
+        end
+
+        # @spec CONTAINER-RUNTIME-083
+        it "joins one preparation across repeated scans without starting or failing a review" do
+          expect { 2.times { expect(recovery_types).to include("review_environment_unavailable") } }
+            .not_to change(AgentRun, :count)
+
+          expect(ExecutionReservation.where(project: project).count).to eq(1)
+          expect(ReviewDependencyBuild.where(project: project, status: "pending_admission").count).to eq(1)
+          expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+        end
+
+        # @spec CONTAINER-RUNTIME-083
+        it "resumes review after the shared preparation is verified and registered" do
+          expect(recovery_types).to include("review_environment_unavailable")
+          build = ReviewDependencyBuild.find_by!(project: project, status: "pending_admission")
+          image = create(:agent_image, account: project.account, architecture: "arm64",
+            provenance: { "review_dependencies" => build.manifest })
+          build.update!(status: "succeeded", agent_image: image,
+            receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'f' * 64}" })
+          allow(Docker::Image).to receive(:get).with(image.digest_reference).and_return(
+            instance_double(Docker::Image, id: "sha256:#{'f' * 64}", info: { "Architecture" => "arm64" }))
+
+          expect(recovery_types).to include("paid_agent_review_pending")
+          expect(recovery_types).not_to include("review_environment_unavailable")
+          expect(ExecutionReservation.where(project: project).count).to eq(1)
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-084
+      it "does not spend review rounds on historical environment stops" do
+        enable_paid_agent_review!(project, max_review_rounds: 1)
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "unavailable", "reason" => "compatible_image_unavailable", "head_sha" => review_head
+          } })
+
+        expect(recovery_types).to include("paid_agent_review_pending")
+        expect(recovery_types).not_to include("review_environment_unavailable")
+      end
+
       context "when a provider fails in a verified environment" do
         before do
           create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic", base_commit_sha: review_head,

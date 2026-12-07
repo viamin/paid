@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "timeout"
-require "rbconfig"
 
 module ReviewDependencyImages
   # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
@@ -90,8 +89,7 @@ module ReviewDependencyImages
           head: head_sha, selection: { Selection::KEY => { "agent_image_id" => snapshot.fetch("agent_image_id") } }.to_json).exists?
       return false if attempted && !verified_review_retry?(head_sha, snapshot)
 
-      image = @backend.get_image(snapshot.fetch("image"))
-      image.id == snapshot.fetch("local_image_id") && image.info["Architecture"] == snapshot.dig("manifest", "architecture")
+      true
     end
 
     private
@@ -129,22 +127,12 @@ module ReviewDependencyImages
 
         raise ArgumentError, "PR head changed during recovery" if expected_head && @state["head_sha"] != expected_head
 
-        base = @backend.get_image(Containers::ImageResolver::BASE_IMAGE)
-        manifest = expected_manifest(base)
+        manifest = Requirements.call(project: @project, revision: @state.fetch("head_sha"), backend: @backend, client: @client)
         @state["dependency_key"] = manifest.key
         @reason = "compatible_image_unavailable"
-        build = ReviewDependencyBuild.find_by(project: @project, dependency_key: manifest.key, container_host: @host, status: "succeeded")
-        raise ArgumentError, "No compatible registered image" unless build&.agent_image_id && build.manifest == manifest.data
-
-        Selection.for_automatic_review(project: @project, image_id: build.agent_image_id)
+        Selection.compatible(project: @project, manifest: manifest, backend: @backend) ||
+          raise(Selection::UnavailableError, "No compatible registered image")
       end
-    end
-
-    def expected_manifest(base)
-      architecture = base.info.fetch("Architecture")
-      raise ArgumentError, "Unsupported prepared review architecture" unless Requirements::SUPPORTED_ARCHITECTURES.include?(architecture)
-
-      Requirements.call(project: @project, revision: @state.fetch("head_sha"), backend: @backend, client: @client, base: base)
     end
   end
 end

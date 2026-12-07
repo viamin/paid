@@ -1,19 +1,14 @@
 # frozen_string_literal: true
 
 module ReviewDependencyImages
-  # The immutable environment identity a review needs: project, base image
-  # content, runtime, dependency inputs and build recipe, hashed into one
-  # fingerprint.
-  #
-  # Preparation, automatic admission and review selection all derive the
-  # identity here so that one fingerprint means one image and one build.
+  # One dependency fingerprint for preparation, admission and selection.
   # @spec CONTAINER-RUNTIME-083
   class Requirements
     INPUT_CACHE_VERSION = "review-dependency-inputs-v1"
     SUPPORTED_ARCHITECTURES = %w[arm64 amd64].freeze
 
-    def self.call(project:, revision:, backend:, client: nil, base: nil)
-      base ||= backend.get_image(Containers::ImageResolver::BASE_IMAGE)
+    def self.call(project:, revision:, backend:, client: nil)
+      base = backend.get_image(Containers::ImageResolver::BASE_IMAGE)
       architecture = base.info.fetch("Architecture")
       raise ArgumentError, "Unsupported prepared review architecture" unless SUPPORTED_ARCHITECTURES.include?(architecture)
 

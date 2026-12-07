@@ -1298,3 +1298,24 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/containers/backends/local_docker_spec.rb`,
   `spec/services/containers/backends/remote_docker_spec.rb`.
   *Code:* `Containers::Backends::LocalDocker`, `Containers::Backends::RemoteDocker`.
+
+- [x] **CONTAINER-RUNTIME-083** — When automatic review preparation is enabled,
+  the scanner SHALL resolve the current PR head's requirements, reuse a verified
+  compatible registered image or join one scheduler-owned preparation per
+  project/host/fingerprint. It SHALL keep review execution pending until the
+  environment is ready. Preparation SHALL retain authorization, capacity,
+  expiry, finite attempts, cleanup and separate registration controls. Shared
+  requirements and selection SHALL preserve fresh provisioning and checkout
+  verification. A spent attempt SHALL NOT be silently renewed.
+  *Tests:* `spec/services/review_dependency_images/admission_spec.rb`,
+  `spec/services/review_dependency_images/automatic_selection_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-084** — When an automatic review records a versioned
+  unavailable `compatible_image_unavailable` receipt, failure streaks and review
+  round counts SHALL exclude it consistently in Ruby and database queries.
+  Other goals, manual runs and other receipt outcomes SHALL retain their
+  existing accounting. Exclusion SHALL NOT reset history or grant review credit.
+  *Tests:* `spec/services/reviews/environment_blocked_runs_spec.rb`,
+  `spec/services/pull_requests/progress_state_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_retry_limit_spec.rb`.

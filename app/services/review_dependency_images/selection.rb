@@ -31,6 +31,28 @@ module ReviewDependencyImages
        "local_image_id" => build.receipt.fetch("local_image_id"), "host" => build.container_host, "manifest" => manifest.data }
     end
 
+    # Read-only lookup shared by admission, selection and recovery.
+    def self.compatible(project:, manifest:, backend:)
+      build = ReviewDependencyBuild.find_by(project: project, dependency_key: manifest.key,
+        container_host: backend.identifier, status: "succeeded")
+      return unless build&.agent_image_id
+
+      selected = for_automatic_review(project: project, image_id: build.agent_image_id)
+      raise UnavailableError, "Prepared image requirements changed" unless selected["build_id"] == build.id && selected["manifest"] == manifest.data
+
+      verify_local!(selected, backend)
+      selected
+    end
+
+    def self.verify_local!(snapshot, backend)
+      raise UnavailableError, "Prepared image is unavailable on selected host" unless
+        backend.is_a?(Containers::Backends::LocalDocker) && snapshot["host"] == backend.identifier
+
+      image = backend.get_image(snapshot.fetch("image"))
+      raise UnavailableError, "Prepared image content changed" unless
+        image.id == snapshot.fetch("local_image_id") && image.info["Architecture"] == snapshot.dig("manifest", "architecture")
+    end
+
     def self.current!(run)
       snapshot = run.external_metadata.to_h[KEY]
       return unless snapshot
@@ -55,11 +77,10 @@ module ReviewDependencyImages
       return options unless snapshot
 
       host = options[:container_host].presence || run.container_host.presence || Containers.backend.identifier
-      raise UnavailableError, "Prepared image is unavailable on selected host" unless snapshot["host"] == host && Containers.backend_for(host).is_a?(Containers::Backends::LocalDocker)
+      raise UnavailableError, "Prepared image is unavailable on selected host" unless snapshot["host"] == host
       raise UnavailableError, "Prepared image override is not permitted" if options[:image].present? && options[:image] != snapshot["image"]
 
-      image = Containers.backend_for(host).get_image(snapshot.fetch("image"))
-      raise UnavailableError, "Prepared image content changed" unless image.id == snapshot.fetch("local_image_id") && image.info["Architecture"] == snapshot.dig("manifest", "architecture")
+      verify_local!(snapshot, Containers.backend_for(host))
 
       options.merge(image: snapshot.fetch("image"))
     rescue Docker::Error::NotFoundError

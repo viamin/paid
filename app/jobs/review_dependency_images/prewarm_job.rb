@@ -1,11 +1,5 @@
 # frozen_string_literal: true
 
-# Prepares the review dependency environment when the project adopts a new
-# base or dependency identity.
-#
-# The prewarm is proactive and separate from the development-environment
-# update: it never defers that update's completion, and it only becomes
-# visible pending preparation work.
 # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-022
 class ReviewDependencyImages::PrewarmJob < ApplicationJob
   queue_as :maintenance
@@ -26,14 +20,15 @@ class ReviewDependencyImages::PrewarmJob < ApplicationJob
   end
 
   def prewarm(project_id)
-    project = Project.find_by(id: project_id)
+    project = TenantContext.with_system_access { Project.includes(:account).find_by(id: project_id) }
     return unless project
-    return unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)
-    return unless FeatureFlags.enabled?(:prepared_review_dependency_builds, project: project)
-    return unless FeatureFlags.enabled?(:central_execution_admission, project: project)
 
     TenantContext.with(project.account) do
-      ReviewDependencyImages::Prewarm.call(project: project)
+      return unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)
+
+      result = ReviewDependencyImages::Prewarm.call(project: project)
+      Rails.logger.info(message: "review_dependencies.prewarm", project_id: project.id,
+        status: result.status, reason: result.reason, build_id: result.build_id)
     end
   rescue StandardError => error
     Rails.logger.warn(message: "review_dependencies.prewarm_failed",

@@ -33,7 +33,7 @@ module ReviewDependencyImages
         end
         ensure_capacity!(project: project, user: user, backend: backend)
         result = existing || ReviewDependencyBuild.new(account: project.account, project: project, user: user,
-          dependency_key: manifest.key, source_revision: revision, base_image: base.id,
+          dependency_key: manifest.key, source_revision: revision, base_image: manifest.data.fetch("base_image"),
           container_host: backend.identifier, manifest: manifest.data, receipt: { "limits" => ReviewDependencyBuild::LIMITS })
         result.update!(status: "queued", user: user, started_at: nil, completed_at: nil,
           receipt: result.receipt.except("failure", "error_class", "error_message", "cleanup_verified").merge("queued_at" => Time.current.utc.iso8601(6), "attempt_consumed" => false))

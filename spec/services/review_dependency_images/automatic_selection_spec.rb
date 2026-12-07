@@ -30,6 +30,8 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
   before do
     FeatureFlags.enable!(:automatic_prepared_review_dependencies, project: project)
     allow(backend).to receive(:get_image).with(Containers::ImageResolver::BASE_IMAGE).and_return(base)
+    allow(backend).to receive(:get_image).with(image.digest_reference).and_return(
+      instance_double(Docker::Image, id: dependency_build.receipt.fetch("local_image_id"), info: { "Architecture" => "arm64" }))
     allow(client).to receive(:pull_request_ref_oids).with(project.full_name, 42).and_return(base: "b" * 40, head: "c" * 40)
     allow(client).to receive(:file_content).with(project.full_name, path: "Gemfile", ref: "c" * 40).and_return("gemfile")
     allow(client).to receive(:file_content).with(project.full_name, path: "Gemfile.lock", ref: "c" * 40).and_return("lockfile")
