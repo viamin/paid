@@ -73,7 +73,10 @@ RSpec.describe Llm::Request do
 
   def direct_request_callers
     request_callers.select do |path|
-      source(path).include?("Llm::Request") && call_receivers(path).include?("Llm::Request")
+      next false unless source(path).include?("Llm::Request")
+
+      call_receivers(path).include?("Llm::Request") ||
+        syntax_nodes(path, Prism::OptionalKeywordParameterNode).any? { |node| node.value.slice == "Llm::Request" }
     end
   end
 
