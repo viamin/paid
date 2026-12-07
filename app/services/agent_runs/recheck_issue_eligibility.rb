@@ -55,7 +55,7 @@ module AgentRuns
       return unless Automation::RolloutGuard.enabled?(agent_run.project)
 
       policy = effective_policy_for(agent_run)
-      policy unless policy.permitted?
+      policy if policy && !policy.permitted?
     end
 
     # One effective policy for a queued run's execution authority. A
