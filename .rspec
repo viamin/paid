@@ -1,4 +1,8 @@
 --require spec_helper
 --format progress
 --color
---profile 5
+--default-path spec
+--pattern {spec/services/closeout_verifications/admit_spec.rb,spec/temporal/activities/queue_agent_run_activity_spec.rb}
+--seed 45960
+--format json
+--out tmp/test_prof/queue-adapter-full.json
