@@ -1,4 +1,8 @@
 --require spec_helper
 --format progress
 --color
---profile 5
+--default-path spec
+--pattern {spec/services/llm/request_spec.rb}
+--seed 6122
+--format json
+--out tmp/test_prof/scope-deadline.json
