@@ -24,7 +24,7 @@ module Llm
 
     def initialize(prompt:, timeout:, agent_run: nil, project: nil, account: nil, user: nil, model: nil, runner: nil,
       fallback_runner_identifiers: [], per_runner_timeout: nil, response_validator: nil, request_id: nil, attempt_id: nil,
-      clock: Process.method(:clock_gettime))
+      clock: Process.method(:clock_gettime), deadline: nil)
       @runner_identifier = runner
       @model = model
       @agent_run = agent_run
@@ -46,9 +46,11 @@ module Llm
       @attempt_id = attempt_id
       @attempts = []
       @clock = clock
+      @enclosing_deadline = deadline
     end
 
     def call # @spec LLM-ROUTING-001 LLM-ROUTING-002 LLM-ROUTING-003 LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-008 LLM-ROUTING-009 LLM-ROUTING-012 LLM-ROUTING-013 MODEL-POLICY-015 MODEL-POLICY-016 MODEL-POLICY-024 PARTIAL-CLOSEOUT-031 PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-049 PARTIAL-CLOSEOUT-058 PARTIAL-CLOSEOUT-059
+      @deadline = [ monotonic_now + @timeout, @enclosing_deadline ].compact.min
       unless @user && (!@account || @user.account_id == @account.id)
         raise configuration_error("No owning user for this LLM request")
       end
@@ -58,7 +60,6 @@ module Llm
       @required_zdr = @project&.restricted? || agent_run&.external_metadata.to_h["zdr_required"] == true ||
         runners.first.zero_data_retention?
 
-      @deadline = monotonic_now + @timeout
       runners.each do |runner|
         remaining = @deadline - monotonic_now
         if remaining <= 0

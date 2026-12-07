@@ -72,11 +72,12 @@ module ConflictRepairs
 
     def self.call(...) = new(...).call
 
-    def initialize(agent_run:, base_comparison:, result_comparison:, timeout: TIMEOUT)
+    def initialize(agent_run:, base_comparison:, result_comparison:, timeout: TIMEOUT, deadline: nil)
       @agent_run = agent_run
       @base_comparison = base_comparison
       @result_comparison = result_comparison
       @timeout = timeout
+      @deadline = deadline
     end
 
     def call
@@ -86,7 +87,9 @@ module ConflictRepairs
       coverage_failure = evidence.coverage_failure
       return unavailable(coverage_failure, failure_category: "deterministic_incomplete") if coverage_failure
 
-      response = Llm::Request.call(prompt: prompt, agent_run: @agent_run, timeout: @timeout)
+      options = { prompt: prompt, agent_run: @agent_run, timeout: @timeout }
+      options[:deadline] = @deadline if @deadline
+      response = Llm::Request.call(**options)
       return unavailable("Scope assessment did not complete") unless response.success?
 
       result_from(response.output) || unavailable("Scope assessment returned an invalid response")

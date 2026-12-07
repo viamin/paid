@@ -1,11 +1,17 @@
 # frozen_string_literal: true
 
+require "timeout"
+
 module ConflictRepairs
   # Produces one new, immutable decision from an automatically-produced repair artifact.
   # It performs no coding and never rewrites the producer's history.
   # @spec AUTO-MERGE-011
   class ReassessScope
     SCOPE_RECOVERY_PROTOCOL = 2
+    TIMEOUT = 45
+    PUBLICATION_RESERVE_SECONDS = 5
+    # Adapter rescues of StandardError must not renew the enclosing deadline.
+    class DeadlineExceeded < Exception; end
     RequestingActorUnauthorized = Class.new(StandardError)
 
     Result = Data.define(:status, :evidence, :reason) do
@@ -39,20 +45,35 @@ module ConflictRepairs
     end
     private_class_method :completed_timeout_artifact?
 
-    def initialize(agent_run:, requested_by: nil)
+    def initialize(agent_run:, requested_by: nil, deadline: nil)
       @agent_run = agent_run
       @requested_by = requested_by
+      @deadline = deadline || monotonic_now + TIMEOUT
+      @publication_reserve = [ PUBLICATION_RESERVE_SECONDS, TIMEOUT / 4.0 ].min
     end
 
     def call
-      return refused("producer_is_not_an_immutable_failed_repair") unless eligible?
-      return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
-      return refused("project_or_issue_paused") if paused?
-      return refused("source_issue_untrusted") unless issue.trusted?
-      return refused("cost_budget_exhausted") unless CostBudgets::Check.call(project, agent_run:)[:allowed]
-      return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
+      with_phase("assessment") { reassess }
+    rescue DeadlineExceeded
+      deadline_failure
+    rescue RequestingActorUnauthorized
+      refused("requesting_actor_not_authorized")
+    end
 
-      pr = project.client.pull_request(project.full_name, agent_run.source_pull_request_number)
+    private
+
+    def reassess
+      with_phase("eligibility") do
+        return refused("producer_is_not_an_immutable_failed_repair") unless eligible?
+        return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
+        return refused("project_or_issue_paused") if paused?
+        return refused("source_issue_untrusted") unless issue.trusted?
+        return refused("cost_budget_exhausted") unless CostBudgets::Check.call(project, agent_run:)[:allowed]
+        return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
+      end
+
+      pr = with_phase("provider_metadata") { project.client.pull_request(project.full_name, agent_run.source_pull_request_number) }
+      @provider_pr = pr
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
       return unavailable("Provider head no longer matches the immutable artifact", pr.head.sha) unless pr.head.sha == agent_run.result_commit_sha
 
@@ -61,12 +82,8 @@ module ConflictRepairs
 
       assess(pr)
     rescue GithubClient::Error => error
-      unavailable_after_provider_failure(error)
-    rescue RequestingActorUnauthorized
-      refused("requesting_actor_not_authorized")
+      with_phase("publication") { unavailable_after_provider_failure(error) }
     end
-
-    private
 
     attr_reader :agent_run, :requested_by
 
@@ -79,18 +96,21 @@ module ConflictRepairs
     def assess(pr)
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
-      base = project.client.compare_summary(project.full_name, pre_run_sha, pr.base.sha)
+      base = with_phase("base_comparison") { project.client.compare_summary(project.full_name, pre_run_sha, pr.base.sha) }
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
-      result = project.client.compare_summary(project.full_name, pre_run_sha, pr.head.sha)
+      result = with_phase("result_comparison") { project.client.compare_summary(project.full_name, pre_run_sha, pr.head.sha) }
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
-      decision = AssessScope.call(agent_run:, base_comparison: base, result_comparison: result)
+      decision = with_phase("semantic") do
+        AssessScope.call(agent_run:, base_comparison: base, result_comparison: result,
+          timeout: work_seconds_remaining, deadline: @deadline - @publication_reserve)
+      end
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
       # A second provider read closes both range races. Do not publish a
       # decision for a range that is no longer the provider's current base/HEAD.
-      current = project.client.pull_request(project.full_name, agent_run.source_pull_request_number)
+      current = with_phase("provider_recheck") { project.client.pull_request(project.full_name, agent_run.source_pull_request_number) }
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
       unless current.head.sha == pr.head.sha && current.base.sha == pr.base.sha
@@ -137,17 +157,52 @@ module ConflictRepairs
     end
 
     def record(status, explanation, base_paths, repair_paths, provider_head, base_sha = nil)
-      attributes = { agent_run:, account: project.account, project:, issue:, requested_by:, pre_run_sha:,
-        integration_base_sha: base_sha || "unavailable", result_sha: agent_run.result_commit_sha,
-        provider_head_sha: provider_head, status:, explanation:, base_imported_paths: base_paths || [], repair_authored_paths: repair_paths || [] }
-      ActiveRecord::Base.transaction do
-        locked_requester = lock_requester_authorization!
-        raise RequestingActorUnauthorized unless AgentRunPolicy.new(locked_requester, agent_run).retry?
+      with_phase("publication") do
+        attributes = { agent_run:, account: project.account, project:, issue:, requested_by:, pre_run_sha:,
+          integration_base_sha: base_sha || "unavailable", result_sha: agent_run.result_commit_sha,
+          provider_head_sha: provider_head, status:, explanation:, base_imported_paths: base_paths || [], repair_authored_paths: repair_paths || [] }
+        ActiveRecord::Base.transaction do
+          locked_requester = lock_requester_authorization!
+          raise RequestingActorUnauthorized unless AgentRunPolicy.new(locked_requester, agent_run).retry?
 
-        ConflictRepairScopeEvidence.create_or_find_by!(attributes.slice(:agent_run, :pre_run_sha, :integration_base_sha, :result_sha, :provider_head_sha, :status)) do |evidence|
-          evidence.assign_attributes(attributes)
+          ConflictRepairScopeEvidence.create_or_find_by!(attributes.slice(:agent_run, :pre_run_sha, :integration_base_sha, :result_sha, :provider_head_sha, :status)) do |evidence|
+            evidence.assign_attributes(attributes)
+          end
         end
       end
+    end
+
+    def monotonic_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    def work_seconds_remaining = @deadline - monotonic_now - @publication_reserve
+
+    def with_phase(phase)
+      started = monotonic_now
+      expired = false
+      budget = %w[assessment publication].include?(phase) ? @deadline - started : work_seconds_remaining
+      raise DeadlineExceeded unless budget.positive?
+
+      Timeout.timeout(budget, DeadlineExceeded) { yield }
+    rescue DeadlineExceeded
+      expired = true
+      @expired_phase ||= phase
+      raise
+    ensure
+      Rails.logger.info(message: "conflict_repairs.scope_phase", agent_run_id: agent_run.id,
+        phase:, elapsed_ms: ((monotonic_now - started) * 1000).round,
+        remaining_ms: [ ((@deadline - monotonic_now) * 1000).round, 0 ].max,
+        deadline_exhausted: expired)
+    end
+
+    def deadline_failure
+      raise AgentHarness::TimeoutError, "Scope reassessment deadline exhausted" if @expired_phase == "publication" || monotonic_now >= @deadline
+
+      evidence = record("unavailable", "Scope reassessment deadline exhausted", [], [],
+        @provider_pr&.head&.sha || agent_run.result_commit_sha, @provider_pr&.base&.sha)
+      Result.new(:accepted, evidence, "transient_harness_timeout")
+    rescue DeadlineExceeded
+      raise AgentHarness::TimeoutError, "Scope reassessment publication deadline exhausted"
+    rescue RequestingActorUnauthorized
+      refused("requesting_actor_not_authorized")
     end
 
     # Lock every row that can grant or revoke +retry?+ before checking it and
