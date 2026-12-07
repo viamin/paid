@@ -2,16 +2,15 @@
 
 module Reviews
   module Verification
-    # Find → Verify → Synthesize orchestrator (#3898). Pins the PR head, runs
+    # Find → Verify → Synthesize orchestrator (#3898). Pins the comparison, runs
     # the three staged LLM sessions against that head, then asks
     # +PostTrackedReview+ to post one review through the paid-code-reviewer
     # bot identity. Each stage is delegated to its own service object so
     # prompts, error classes, and token accounting stay separate; this class
     # owns only the cross-stage mechanics:
     #
-    # - pin the PR head SHA before finding, re-check immediately before
-    #   posting, retry once against the new head if it moved, and fail the
-    #   run if it moves again (REVIEW-VERIFY-007);
+    # - pin both comparison refs before finding, re-check before posting,
+    #   retry once if either moves, and fail if they move again (REVIEW-VERIFY-007);
     # - group confirmed candidates by (path, claim_key) into one deduplicated
     #   finding per claim (REVIEW-VERIFY-005);
     # - replace the synthesis body with the clean-review contract when no
@@ -82,8 +81,8 @@ module Reviews
       private
 
       def run_attempt!
-        # Reset attempt-scoped state so a re-run against a moved head does
-        # not publish comments anchored to the prior head's changed lines,
+        # Reset attempt-scoped state so a changed comparison does
+        # not publish comments anchored to the prior comparison's changed lines,
         # and does not report verdicts/findings the discarded attempt left
         # behind. Tokens, LLM call counts, models, and per-stage latency
         # stay cumulative: the cost of a discarded attempt is part of the
