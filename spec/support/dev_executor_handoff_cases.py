@@ -213,6 +213,32 @@ class ExecutorCases(unittest.TestCase):
                 self.executor.primary_rows(self.editing)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_unknown_live_controller_in_recorded_source_is_refused(self):
+        _proc, command, process = self.generation_primary_fixture()
+        process(180, 1, ['overmind', 'start', '--socket', '/unknown.sock'], 'overmind')
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaises(HandoffError):
+                self.executor.primary_rows(self.editing)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_separate_sdk_controller_requires_its_kernel_socket_identity(self):
+        proc, command, process = self.generation_primary_fixture()
+        source = Path(self.state['source'])
+        generation = Path(self.state['new_readiness'])
+        process(180, 1, ['overmind', 'start', '--root', str(source),
+                         '--procfile', str(generation / 'Procfile.startup'),
+                         '--socket', str(generation / 'overmind.sock')], 'overmind')
+        (proc / '180/exe').unlink()
+        (proc / '180/exe').symlink_to(self.root / 'overmind')
+        with patch.object(self.manager, 'command', side_effect=command), \
+                patch.object(self.manager, 'primary_socket_absent', return_value=True), \
+                patch.object(self.executor, 'verify_supervisor_socket') as verify:
+            rows = self.executor.primary_rows(self.editing)
+        self.assertEqual(rows['web']['pid'], 140)
+        verify.assert_called_once_with(generation / 'overmind.sock', 180)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def test_verified_orphan_primary_rows_bind_both_service_panes(self):
         _proc, command, _process = self.orphan_primary_fixture()
         with patch.object(self.manager, 'command', side_effect=command), \
