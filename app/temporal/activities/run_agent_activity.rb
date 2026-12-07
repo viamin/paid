@@ -3909,7 +3909,10 @@ module Activities
     # Evaluates pre-commit requirements for the agent run.
     # Returns a hash with :passed, :results, and :blocking keys.
     def evaluate_pre_commit_requirements(agent_run)
-      PreCommitRequirements::Evaluate.call(agent_run: agent_run)
+      git_ops = Containers::GitOperations.new(container_service: reconnect_container(agent_run), agent_run: agent_run)
+      git_ops.with_preserved_dependency_locks do
+        PreCommitRequirements::Evaluate.call(agent_run: agent_run)
+      end
     rescue => e
       logger.warn(
         message: "agent_execution.pre_commit_evaluation_failed",
