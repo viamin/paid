@@ -2,7 +2,7 @@
 --format progress
 --color
 --default-path spec
---pattern {spec/services/containers/git_operations_spec.rb}
+--pattern {spec/services/containers/git_operations_spec.rb,spec/temporal/activities/run_agent_activity_spec.rb}
 --seed 6205
 --format json
 --out tmp/test_prof/auto-commit-lock.json
