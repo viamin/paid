@@ -40,7 +40,7 @@ module ProjectConventions
 
     def new_dependency_lines(project:, github_numbers:, dependency_references:, body:, resolved:)
       qualified = dependency_references.map do |reference|
-        [ reference[0], reference[1].downcase, reference.fetch(2, false) ]
+        [ reference[0], reference[1]&.downcase, reference.fetch(2, false) ]
       end
       references = github_numbers.map { |number| [ number, nil, false ] } + qualified
       references.uniq.filter_map do |github_number, repo, requires_deployment|
