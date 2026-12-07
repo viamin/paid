@@ -208,7 +208,7 @@ RSpec.describe "IntegrationCredentials" do
           service_key: "github_signing",
           category: "signing",
           auth_kind: "signing_token",
-          secret: "signing-secret-123"
+          secret: "test"
         }
       }
 
