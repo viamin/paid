@@ -1257,6 +1257,100 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
     end
 
+    context "with staged Bundler lockfile metadata" do
+      let(:lockfile) do
+        <<~LOCK
+          GEM
+            remote: https://rubygems.org/
+            specs:
+              prism (2.1.0)
+              prism (2.1.0-aarch64-linux)
+
+          PLATFORMS
+            aarch64-linux
+            ruby
+
+          DEPENDENCIES
+            prism
+
+          CHECKSUMS
+            prism (2.1.0) sha256=#{"a" * 64}
+            prism (2.1.0-aarch64-linux) sha256=#{"b" * 64}
+
+          BUNDLED WITH
+             4.0.14
+        LOCK
+      end
+
+      def stub_staged_lockfile(content, filename: "Gemfile.lock")
+        allow(container_service).to receive(:execute).and_return(success_result)
+        stub_auto_commit_prerequisites(status_stdout: " M #{filename}\n", staged_stdout: "#{filename}\n")
+        allow(container_service).to receive(:execute)
+          .with([ "git", "show", ":#{filename}" ], timeout: nil, stream: false)
+          .and_return(Containers::Provision::Result.success(stdout: content, stderr: "", exit_code: 0))
+        allow(container_service).to receive(:execute).with(array_including("ruby", "-rbundler"), anything) do |command, **options|
+          stdout, stderr, status = Open3.capture3(*command, stdin_data: options.fetch(:stdin_data))
+          if status.success?
+            Containers::Provision::Result.success(stdout:, stderr:, exit_code: status.exitstatus)
+          else
+            Containers::Provision::Result.failure(error: "lock validation failed", stdout:, stderr:, exit_code: status.exitstatus)
+          end
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "refuses an empty checksum on a recorded platform even when another platform is valid" do
+        stub_staged_lockfile(lockfile.sub(" sha256=#{"a" * 64}", ""))
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /lockfile metadata/)
+        expect(container_service).not_to have_received(:execute).with(array_including("git", "commit"), anything)
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "refuses a malformed checksum before fallback publication" do
+        stub_staged_lockfile(lockfile.sub("sha256=#{"a" * 64}", "sha256=invalid"))
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /lockfile metadata/)
+        expect(container_service).not_to have_received(:execute).with(array_including("git", "commit"), anything)
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "preserves an intentional upgrade with valid checksum metadata" do
+        stub_staged_lockfile(lockfile.gsub("2.1.0", "2.2.0"))
+
+        expect(git_ops.commit_uncommitted_changes).to be(true)
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "accepts the native alternative filename and legacy locks without checksum entries" do
+        legacy = lockfile.sub(/CHECKSUMS\n.*?\n(?=BUNDLED WITH)/m, "")
+        stub_staged_lockfile(legacy, filename: "gems.locked")
+
+        expect(git_ops.commit_uncommitted_changes).to be(true)
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "preserves checksum-free Git and path source entries" do
+        sources = <<~LOCK
+          GIT
+            remote: https://example.test/tool.git
+            revision: #{"c" * 40}
+            specs:
+              git-tool (1.0.0)
+
+          PATH
+            remote: vendor/tool
+            specs:
+              path-tool (1.0.0)
+
+        LOCK
+        content = sources + lockfile.sub("CHECKSUMS\n", "CHECKSUMS\n  git-tool (1.0.0)\n  path-tool (1.0.0)\n")
+        stub_staged_lockfile(content)
+
+        expect(git_ops.commit_uncommitted_changes).to be(true)
+      end
+    end
+
     it "returns false when working tree is clean" do
       allow(container_service).to receive(:execute)
         .with([ "git", "status", "--porcelain" ], timeout: nil, stream: false)
