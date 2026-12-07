@@ -916,5 +916,16 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
         expect(run.reload.external_metadata).to eq(metadata)
       end
     end
+
+    it "ignores a displaced delivery without reserving another scope attempt" do # @spec AUTO-MERGE-015
+      metadata = run.reload.external_metadata.deep_dup
+      job = ReassessAutomaticConflictScopeJob.new(run.id)
+      job.job_id = "00000000-0000-4000-8000-000000000000"
+      expect(client).not_to receive(:pull_request)
+
+      expect { job.perform_now }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+      expect(run.reload.external_metadata).to eq(metadata)
+    end
   end
 end
