@@ -89,6 +89,10 @@ class ExecutorCases(unittest.TestCase):
             raise AssertionError(argv)
         return proc, command, process
 
+    def generation_overmind_args(self, procfile, control):
+        return ['overmind', 'start', '--daemonize', '--any-can-die', '--no-port', '--timeout', '45',
+                '--root', self.state['source'], '--procfile', str(procfile), '--socket', str(control)]
+
     def generation_primary_fixture(self):
         generation = self.manager.directory / 'recorded'
         source = generation / 'source'
@@ -98,8 +102,7 @@ class ExecutorCases(unittest.TestCase):
         primary = generation / 'Procfile.primary'
         primary.write_bytes((source / 'Procfile.dev').read_bytes())
         primary.chmod(0o600)
-        args = ['overmind', 'start', '--root', str(source), '--procfile', str(primary),
-                '--socket', str(self.editing / '.overmind.sock')]
+        args = self.generation_overmind_args(primary, self.editing / '.overmind.sock')
         process(120, 1, args, 'overmind')
         executable = self.root / 'overmind'
         executable.write_text('fixture executable')
@@ -224,19 +227,51 @@ class ExecutorCases(unittest.TestCase):
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def test_separate_sdk_controller_requires_its_kernel_socket_identity(self):
         proc, command, process = self.generation_primary_fixture()
-        source = Path(self.state['source'])
         generation = Path(self.state['new_readiness'])
-        process(180, 1, ['overmind', 'start', '--root', str(source),
-                         '--procfile', str(generation / 'Procfile.startup'),
-                         '--socket', str(generation / 'overmind.sock')], 'overmind')
+        process(180, 1, self.generation_overmind_args(generation / 'Procfile.startup',
+                                                    generation / 'overmind.sock'), 'overmind')
         (proc / '180/exe').unlink()
         (proc / '180/exe').symlink_to(self.root / 'overmind')
+        for name in ('Procfile.startup', 'Procfile'):
+            with self.subTest(procfile=name):
+                args = self.generation_overmind_args(generation / name, generation / 'overmind.sock')
+                (proc / '180/cmdline').write_bytes(b'\0'.join(value.encode() for value in args) + b'\0')
+                with patch.object(self.manager, 'command', side_effect=command), \
+                        patch.object(self.manager, 'primary_socket_absent', return_value=True), \
+                        patch.object(self.executor, 'verify_supervisor_socket') as verify:
+                    rows = self.executor.primary_rows(self.editing)
+                self.assertEqual(rows['web']['pid'], 140)
+                verify.assert_called_once_with(generation / 'overmind.sock', 180)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_sdk_controller_rejects_extra_changed_or_missing_fixed_options(self):
+        proc, command, process = self.generation_primary_fixture()
+        generation = Path(self.state['new_readiness'])
+        valid = self.generation_overmind_args(generation / 'Procfile.startup', generation / 'overmind.sock')
+        process(180, 1, valid, 'overmind')
+        (proc / '180/exe').unlink()
+        (proc / '180/exe').symlink_to(self.root / 'overmind')
+        changed = [value if value != '45' else '60' for value in valid]
+        missing = [value for value in valid if value != '--no-port']
+        for args in (valid + ['--port', '5001'], changed, missing):
+            with self.subTest(args=args):
+                (proc / '180/cmdline').write_bytes(b'\0'.join(value.encode() for value in args) + b'\0')
+                with patch.object(self.manager, 'command', side_effect=command), \
+                        patch.object(self.manager, 'primary_socket_absent', return_value=True), \
+                        patch.object(self.executor, 'verify_supervisor_socket') as verify:
+                    with self.assertRaises(HandoffError):
+                        self.executor.primary_rows(self.editing)
+                verify.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_primary_controller_rejects_changed_shutdown_profile(self):
+        proc, command, _process = self.generation_primary_fixture()
+        path = proc / '120/cmdline'
+        path.write_bytes(path.read_bytes().replace(b'\x0045\x00', b'\x0060\x00'))
         with patch.object(self.manager, 'command', side_effect=command), \
-                patch.object(self.manager, 'primary_socket_absent', return_value=True), \
-                patch.object(self.executor, 'verify_supervisor_socket') as verify:
-            rows = self.executor.primary_rows(self.editing)
-        self.assertEqual(rows['web']['pid'], 140)
-        verify.assert_called_once_with(generation / 'overmind.sock', 180)
+                patch.object(self.manager, 'primary_socket_absent', return_value=True):
+            with self.assertRaises(HandoffError):
+                self.executor.primary_rows(self.editing)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def test_verified_orphan_primary_rows_bind_both_service_panes(self):
