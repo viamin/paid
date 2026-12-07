@@ -29,13 +29,15 @@ RSpec.describe ConflictRepairs::ReassessScope do
     # @spec AUTO-MERGE-011 AUTO-MERGE-015
     it "deducts comparison time and reserves publication before semantic work" do
       elapsed = 0.0
+      allow(Process).to receive(:clock_gettime).and_call_original
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { elapsed }
       allow(client).to receive(:compare_summary) { elapsed += 5; { files: [] } }
       expect(ConflictRepairs::AssessScope).to receive(:call).with(
         agent_run: run, base_comparison: { files: [] }, result_comparison: { files: [] }, timeout: 30.0, deadline: 40.0).and_return(
           ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair",
             base_imported_paths: [], repair_authored_paths: []))
 
-      result = described_class.call(agent_run: run, requested_by: requester, clock: ->(_unit) { elapsed })
+      result = described_class.call(agent_run: run, requested_by: requester)
 
       expect(result.evidence).to have_attributes(status: "approved", integration_base_sha: "base-sha")
     end
@@ -43,10 +45,12 @@ RSpec.describe ConflictRepairs::ReassessScope do
     # @spec AUTO-MERGE-011 AUTO-MERGE-015
     it "does not renew semantic authority after comparisons consume the work budget" do
       elapsed = 0.0
+      allow(Process).to receive(:clock_gettime).and_call_original
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { elapsed }
       allow(client).to receive(:compare_summary) { elapsed += 20; { files: [] } }
       expect(ConflictRepairs::AssessScope).not_to receive(:call)
 
-      result = described_class.call(agent_run: run, requested_by: requester, clock: ->(_unit) { elapsed })
+      result = described_class.call(agent_run: run, requested_by: requester)
 
       expect(result.evidence).to have_attributes(status: "unavailable")
       expect(result.reason).to eq("transient_harness_timeout")
@@ -55,6 +59,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
 
     # @spec AUTO-MERGE-011 AUTO-MERGE-015
     it "bounds a stalled comparison even when its adapter rescues ordinary errors" do
+      stub_const("ConflictRepairs::ReassessScope::TIMEOUT", 2)
       swallowed_abort = false
       allow(client).to receive(:compare_summary) do
         Queue.new.pop
@@ -66,7 +71,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
       result = Timeout.timeout(5, Class.new(Exception)) do
-        described_class.call(agent_run: run, requested_by: requester, timeout: 2)
+        described_class.call(agent_run: run, requested_by: requester)
       end
 
       expect(result.evidence).to have_attributes(status: "unavailable")
