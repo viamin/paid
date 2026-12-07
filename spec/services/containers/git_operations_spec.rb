@@ -1287,16 +1287,18 @@ RSpec.describe Containers::GitOperations do
         LOCK
       end
 
-      def stub_staged_lockfile(content, filename: "Gemfile.lock")
+      def stub_staged_lockfiles(files)
         allow(container_service).to receive(:execute).and_return(success_result)
-        stub_auto_commit_prerequisites(status_stdout: " M #{filename}\n", staged_stdout: "#{filename}\n")
+        stub_auto_commit_prerequisites(status_stdout: " M #{files.keys.first}\n", staged_stdout: "#{files.keys.join("\n")}\n")
         allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything) do |command, **|
           Dir.mktmpdir("paid-staged-lock") do |directory|
             File.write(File.join(directory, "Gemfile"), "")
-            FileUtils.mkdir_p(File.dirname(File.join(directory, filename)))
-            File.write(File.join(directory, filename), content)
+            files.each do |filename, content|
+              FileUtils.mkdir_p(File.dirname(File.join(directory, filename)))
+              File.write(File.join(directory, filename), content)
+            end
             system("git", "init", "--quiet", directory, exception: true)
-            system("git", "-C", directory, "add", "--", filename, exception: true)
+            system("git", "-C", directory, "add", "--", *files.keys, exception: true)
             stdout, stderr, status = Open3.capture3(*command, chdir: directory)
             if status.success?
               Containers::Provision::Result.success(stdout:, stderr:, exit_code: status.exitstatus)
@@ -1309,7 +1311,7 @@ RSpec.describe Containers::GitOperations do
 
       # @spec CONTAINER-RUNTIME-085
       it "refuses an empty checksum on a recorded platform even when another platform is valid" do
-        stub_staged_lockfile(lockfile.sub(" sha256=#{"a" * 64}", ""))
+        stub_staged_lockfiles("Gemfile.lock" => lockfile.sub(" sha256=#{"a" * 64}", ""))
 
         expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /lockfile metadata/)
         expect(container_service).not_to have_received(:execute).with(array_including("git", "commit"), anything)
@@ -1317,7 +1319,7 @@ RSpec.describe Containers::GitOperations do
 
       # @spec CONTAINER-RUNTIME-085
       it "refuses a malformed checksum before fallback publication" do
-        stub_staged_lockfile(lockfile.sub("sha256=#{"a" * 64}", "sha256=invalid"))
+        stub_staged_lockfiles("Gemfile.lock" => lockfile.sub("sha256=#{"a" * 64}", "sha256=invalid"))
 
         expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /lockfile metadata/)
         expect(container_service).not_to have_received(:execute).with(array_including("git", "commit"), anything)
@@ -1325,14 +1327,14 @@ RSpec.describe Containers::GitOperations do
 
       # @spec CONTAINER-RUNTIME-085
       it "preserves an intentional upgrade with valid checksum metadata" do
-        stub_staged_lockfile(lockfile.gsub("2.1.0", "2.2.0"))
+        stub_staged_lockfiles("Gemfile.lock" => lockfile.gsub("2.1.0", "2.2.0"))
 
         expect(git_ops.commit_uncommitted_changes).to be(true)
       end
 
       # @spec CONTAINER-RUNTIME-085
       it "refuses publication when lockfile validation is unavailable" do
-        stub_staged_lockfile(lockfile)
+        stub_staged_lockfiles("Gemfile.lock" => lockfile)
         allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything)
           .and_return(Containers::Provision::Result.failure(error: "validator unavailable"))
 
@@ -1342,14 +1344,14 @@ RSpec.describe Containers::GitOperations do
 
       # @spec CONTAINER-RUNTIME-085
       it "validates staged lockfiles in directories with quoted Git path characters" do
-        stub_staged_lockfile(lockfile.sub(" sha256=#{"a" * 64}", ""), filename: "nested\nspace/Gemfile.lock")
+        stub_staged_lockfiles("nested\nspace/Gemfile.lock" => lockfile.sub(" sha256=#{"a" * 64}", ""))
 
         expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /lockfile metadata/)
       end
 
       # @spec CONTAINER-RUNTIME-085
       it "does not parse unrelated staged files as lockfiles" do
-        stub_staged_lockfile("not a lockfile", filename: "notes.md")
+        stub_staged_lockfiles("notes.md" => "not a lockfile")
 
         expect(git_ops.commit_uncommitted_changes).to be(true)
       end
@@ -1357,7 +1359,7 @@ RSpec.describe Containers::GitOperations do
       # @spec CONTAINER-RUNTIME-085
       it "accepts the native alternative filename and legacy locks without checksum entries" do
         legacy = lockfile.sub(/CHECKSUMS\n.*?\n(?=BUNDLED WITH)/m, "")
-        stub_staged_lockfile(legacy, filename: "gems.locked")
+        stub_staged_lockfiles("gems.locked" => legacy)
 
         expect(git_ops.commit_uncommitted_changes).to be(true)
       end
@@ -1378,9 +1380,58 @@ RSpec.describe Containers::GitOperations do
 
         LOCK
         content = sources + lockfile.sub("CHECKSUMS\n", "CHECKSUMS\n  git-tool (1.0.0)\n  path-tool (1.0.0)\n")
-        stub_staged_lockfile(content)
+        stub_staged_lockfiles("Gemfile.lock" => content)
 
         expect(git_ops.commit_uncommitted_changes).to be(true)
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "identifies the failing lockfile among multiple staged locks and gives a repair route" do
+        stub_staged_lockfiles("Gemfile.lock" => lockfile,
+          "nested/gems.locked" => lockfile.sub("sha256=#{"a" * 64}", "sha256=invalid"))
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error) do |error|
+          expect(error.message).to include("nested/gems.locked", "Bundler", "retry")
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "identifies staged lockfiles when the validation command is unavailable" do
+        stub_staged_lockfiles("Gemfile.lock" => lockfile, "nested/gems.locked" => lockfile)
+        allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything)
+          .and_return(Containers::Provision::Result.failure(error: "command unavailable", exit_code: 127))
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error) do |error|
+          expect(error.message).to include("Gemfile.lock", "nested/gems.locked", "Bundler", "retry")
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "preserves a transport failure's cause while providing a safe lock repair route" do
+        stub_staged_lockfiles("Gemfile.lock" => lockfile)
+        failure = Containers::Provision::ExecutionError.new("sensitive transport detail")
+        allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything).and_raise(failure)
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error) do |error|
+          expect(error.cause).to equal(failure)
+          expect(error.message).to include("Gemfile.lock", "Bundler", "retry")
+          expect(error.message).not_to include("sensitive transport detail")
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "bounds the diagnostic path set without logging lock contents or command output" do
+        files = (1..8).to_h { |number| [ "nested#{number}/Gemfile.lock", lockfile ] }
+        stub_staged_lockfiles(files)
+        output = "private lockfile contents" * 5_000
+        allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything)
+          .and_return(Containers::Provision::Result.failure(error: output, stdout: output, stderr: output))
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error) do |error|
+          expect(error.message).to include("nested1/Gemfile.lock", "8", "Bundler", "retry")
+          expect(error.message.bytesize).to be < 1_024
+          expect(error.message).not_to include("private lockfile contents", "nested8/Gemfile.lock")
+        end
       end
     end
 

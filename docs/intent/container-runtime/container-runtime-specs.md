@@ -1340,7 +1340,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `Gemfile.lock` or `gems.locked`, Paid SHALL validate its checksum metadata with
   Bundler in the existing owning container before committing. Invalid metadata,
   empty RubyGems checksums on any recorded platform, or unavailable validation
-  SHALL refuse the commit while preserving staged work. Valid intentional
+  SHALL refuse the commit while preserving staged work. Failure SHALL identify
+  affected staged paths and a Bundler repair/retry route in bounded diagnostics,
+  without including file contents or raw command output. Valid intentional
   upgrades, legacy checksum-free locks and non-RubyGems sources SHALL retain
   their native semantics. Validation SHALL NOT rewrite pins, fetch dependencies,
   create another container, renew authority or replace normal CI/review gates.

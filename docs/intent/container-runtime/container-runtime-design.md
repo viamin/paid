@@ -1445,6 +1445,8 @@ lockfile checksum metadata with the installed Bundler parser in the existing
 agent container. Validation covers every recorded platform, including entries
 unused on the current host. Empty RubyGems checksums and malformed metadata
 refuse the fallback commit; unavailable validation preserves staged work and
-reports failure. Legacy lockfiles without checksums and non-RubyGems sources
+reports a bounded failure naming the affected staged paths and a Bundler repair
+and retry route, without exposing lockfile contents or raw transport output.
+Legacy lockfiles without checksums and non-RubyGems sources
 retain Bundler's rules. Validation does not resolve dependencies, change pins,
 restore a prior lockfile, grant another attempt, or substitute for CI and review.
