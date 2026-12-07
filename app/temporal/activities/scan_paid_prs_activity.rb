@@ -1096,12 +1096,18 @@ module Activities
 
       unresolved_threads.map do |thread|
         comments = thread[:comments].reject do |comment|
+          comment_created_at = tdd_thread_comment_created_at(comment)
           paid_agent_logins.include?(comment[:author]&.downcase) &&
             (!tdd_thread_comment_current_for_revision?(project, issue, comment, pr_data:) ||
-              clean_review_at && comment[:created_at] && comment[:created_at] < clean_review_at)
+              clean_review_at && comment_created_at && comment_created_at < clean_review_at)
         end
         thread.merge(comments: comments)
       end
+    end
+
+    def tdd_thread_comment_created_at(comment)
+      created_at = comment[:created_at]
+      created_at.is_a?(String) ? Time.parse(created_at) : created_at
     end
 
     def completed_tdd_test_contract_review_at(project, issue, reviews)

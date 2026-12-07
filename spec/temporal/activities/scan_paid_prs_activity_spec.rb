@@ -12887,7 +12887,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
             path: "spec/foo_spec.rb",
             line: 5,
             author: "paid-code-reviewer[bot]",
-            created_at: 1.hour.ago,
+            created_at: 1.hour.ago.iso8601,
             commit_id: "abc123"
           } ]
         } ]

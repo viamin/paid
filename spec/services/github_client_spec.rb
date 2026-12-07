@@ -1976,14 +1976,14 @@ RSpec.describe GithubClient do
                           isResolved: false,
                           firstComment: {
                             nodes: [
-                              { id: "comment_1", body: "Fix this", path: "app/model.rb", line: 10,
+                              { id: "comment_1", body: "Fix this", path: "app/model.rb", line: 10, createdAt: "2026-12-07T12:00:00Z",
                                 author: { login: "reviewer" } }
                             ]
                           },
                           recentComments: {
                             totalCount: 1,
                             nodes: [
-                              { id: "comment_1", body: "Fix this", path: "app/model.rb", line: 10,
+                              { id: "comment_1", body: "Fix this", path: "app/model.rb", line: 10, createdAt: "2026-12-07T12:00:00Z",
                                 author: { login: "reviewer" } }
                             ]
                           }
@@ -2026,7 +2026,10 @@ RSpec.describe GithubClient do
         expect(result.first[:comments].first[:body]).to eq("Fix this")
         expect(result.first[:comments].first[:path]).to eq("app/model.rb")
         expect(result.first[:comments].first[:line]).to eq(10)
-        expect(result.first[:comments].first[:author]).to eq("reviewer")
+        expect(result.first[:comments].first).to include(
+          author: "reviewer",
+          created_at: Time.parse("2026-12-07T12:00:00Z")
+        )
 
         expect(result.last[:is_resolved]).to be true
       end
