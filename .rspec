@@ -2,7 +2,7 @@
 --format progress
 --color
 --default-path spec
---pattern {spec/services/feature_intents/assess_design_artifact_candidates_spec.rb,spec/services/feature_intents/persist_design_artifact_findings_spec.rb}
+--pattern {spec/jobs/feature_intents/reconcile_design_artifacts_job_spec.rb,spec/models/design_artifact_finding_spec.rb,spec/services/feature_intents/assess_design_artifact_candidates_spec.rb,spec/services/feature_intents/persist_design_artifact_findings_spec.rb,spec/services/feature_intents/reconcile_design_artifacts_spec.rb}
 --seed 6166
 --format json
 --out tmp/test_prof/traceability.json
