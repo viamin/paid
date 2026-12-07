@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/lib/paid/dev_worker_snapshot_spec.rb
+--seed 6190
+--format json
+--out tmp/test_prof/source-preservation-red.json
