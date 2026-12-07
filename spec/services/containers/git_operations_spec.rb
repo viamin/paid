@@ -1403,6 +1403,16 @@ RSpec.describe Containers::GitOperations do
       end
 
       # @spec CONTAINER-RUNTIME-085
+      it "does not confuse a path beginning with a stage number with another valid lockfile" do
+        stub_staged_lockfiles("nested/gems.locked" => lockfile,
+          "0:nested/gems.locked" => lockfile.sub("sha256=#{"a" * 64}", "sha256=invalid"))
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error) do |error|
+          expect(error.message).to include("0:nested/gems.locked", "Bundler", "retry")
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-085
       it "identifies staged lockfiles when the validation command is unavailable" do
         stub_staged_lockfiles("Gemfile.lock" => lockfile, "nested/gems.locked" => lockfile)
         allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything)

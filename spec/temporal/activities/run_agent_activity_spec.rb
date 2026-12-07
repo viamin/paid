@@ -3317,9 +3317,10 @@ RSpec.describe Activities::RunAgentActivity do
           end
           expect(git_ops).not_to receive(:commit_uncommitted_changes)
 
-          result = activity.execute(agent_run_id: agent_run.id)
-
-          expect(result).to include(success: false, error: "pre_commit_requirements_failed")
+          expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError) do |error|
+            expect(error.type).to eq("PostRunBookkeepingFailed")
+            expect(error.message).to include("Gemfile.lock", "Bundler", "retry")
+          end
           expect(File.read(lockfile)).to eq(changed)
         end
 
@@ -3351,12 +3352,16 @@ RSpec.describe Activities::RunAgentActivity do
         # @spec CONTAINER-RUNTIME-085
         it "refuses unavailable lockfile inspection before running verification or committing" do
           allow(container_service).to receive(:execute)
-            .with([ "git", "ls-files", "--cached", "--others", "--exclude-standard", "-z" ], anything)
+            .with([ "git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+              ":(glob)**/Gemfile.lock", ":(glob)**/gems.locked" ], anything)
             .and_return(Containers::Provision::Result.failure(error: "inspection unavailable"))
           expect(PreCommitRequirements::Evaluate).not_to receive(:call)
           expect(git_ops).not_to receive(:commit_uncommitted_changes)
 
-          expect(activity.execute(agent_run_id: agent_run.id)).to include(success: false, error: "pre_commit_requirements_failed")
+          expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError) do |error|
+            expect(error.type).to eq("PostRunBookkeepingFailed")
+            expect(error.message).to include("restore Git validation and retry")
+          end
           expect(File.read(lockfile)).to eq(original)
         end
       end
