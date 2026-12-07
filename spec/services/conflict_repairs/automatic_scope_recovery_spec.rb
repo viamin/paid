@@ -89,6 +89,20 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       expect(issue.reload.pr_followup_count).to eq(0)
     end
 
+    it "does not reserve work without the shared-deadline capability" do
+      consumer.update!(state: consumer.state.merge("paid_scope_recovery_consumer" =>
+        ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.except("shared_deadline")))
+
+      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(issue.reload.pr_followup_count).to eq(0)
+    end
+
+    it "does not advertise the new deadline while the inherited job wrapper is legacy" do
+      stub_const("ReassessConflictRepairScopeJob::SCOPE_RECOVERY_PROTOCOL", 2)
+
+      expect(ConflictRepairs::ScopeRecoveryConsumers.capability).to be_nil
+    end
+
     it "does not reserve work without a live consumer" do
       consumer.destroy!
 

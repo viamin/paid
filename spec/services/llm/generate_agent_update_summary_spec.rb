@@ -100,7 +100,7 @@ RSpec.describe Llm::GenerateAgentUpdateSummary do
           "Do not quote secrets"
         ), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         tools: :none,
         dangerous_mode: false, mcp_servers: [], provider_runtime: an_instance_of(AgentHarness::ProviderRuntime)))
     end

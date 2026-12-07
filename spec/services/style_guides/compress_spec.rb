@@ -52,7 +52,7 @@ RSpec.describe StyleGuides::Compress do
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_including("Compress the following coding style guide"), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: 120,
+        timeout: (be > 0).and(be <= 120),
         dangerous_mode: false,
         tools: :none))
     end
