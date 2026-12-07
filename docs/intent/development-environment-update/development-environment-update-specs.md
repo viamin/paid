@@ -258,7 +258,13 @@
   supervisor sockets SHALL restart its pinned source and verify fresh Temporal
   and GoodJob readiness. Before cold launch, startup SHALL require local asset
   dependencies and complete both JavaScript and CSS builds. Live owners SHALL be preserved; partial or unknown
-  state SHALL fail visibly without starting duplicate services.
+  state SHALL fail visibly without starting duplicate services. Cold startup
+  SHALL retain previous readiness through launch failure and require replacement
+  boot identities with the same operating service identity before success.
+  Supervisor status SHALL be parsed with the shared bounded admission parser;
+  dead retired Temporal rows in the primary supervisor SHALL NOT conceal dead
+  active services. Updater discovery SHALL recognize the recorded operating
+  source under its existing user and socket identity checks.
   Explicit drained maintenance SHALL verify SDK
   quiescence and original-process exit before ordinary setup, and SHALL
   preserve migration ordering, recovery and instance-bound stop intent.

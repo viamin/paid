@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 from dev_worker_generations import Generations, compatible_changes, readiness_paths
 from rolling_worker_handoff import HandoffError
+from worker_admission import AdmissionError
 
 
 class GenerationCases(unittest.TestCase):
@@ -63,6 +64,15 @@ class GenerationCases(unittest.TestCase):
             self.manager.verify_cold_start({'poll': marker}, {'poll': {'pid': os.getpid()}}, source)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_cold_start_preserves_existing_admission_owner(self):
+        marker = self.root / 'old-ready'
+        request = Path(str(marker) + '.admission.request')
+        request.write_text('{}')
+        with self.assertRaisesRegex(HandoffError, 'admission'):
+            self.manager.verify_cold_start({'poll': marker}, {}, self.root)
+        self.assertEqual(request.read_text(), '{}')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
     def test_cold_start_accepts_absent_prior_container_owners(self):
         source = self.root / 'source'
         source.mkdir()
@@ -72,7 +82,7 @@ class GenerationCases(unittest.TestCase):
         self.manager.verify_cold_start({'poll': marker}, {'poll': {'pid': 2 ** 30}}, source)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
-    def test_startup_relaunches_pinned_workers_and_primary_separately(self):
+    def startup_fixture(self):
         generation = self.root / 'generation'
         source = generation / 'source'
         source.mkdir(parents=True)
@@ -81,21 +91,30 @@ class GenerationCases(unittest.TestCase):
         (generation / 'Procfile').write_text('worker_poll: ' + workers + '\nworker_agent: ' + workers + '\n')
         state = {'phase': 'active', 'new_readiness': str(generation), 'source': str(source),
                  'target': 'a' * 40, 'signing_digest': 'b' * 64}
+        state.update(generation='00000000-0000-0000-0000-000000000003', pool=str(self.root / 'pool'))
+        Path(state['pool']).mkdir()
         markers = readiness_paths(generation)
-        snapshot = {'workspace': str(source), 'revision': state['target'], 'pid': 2 ** 30}
-        def publish():
+        snapshot = {'workspace': str(source), 'revision': state['target'], 'pid': 2 ** 30,
+                    'boot_id': '00000000-0000-0000-0000-000000000001', 'service_identity': 'c' * 64}
+        def publish(boot_id=snapshot['boot_id']):
             for marker in markers.values():
-                marker.write_text(json.dumps({'admission': snapshot}))
+                marker.write_text(json.dumps({'admission': dict(snapshot, boot_id=boot_id)}))
                 marker.chmod(0o600)
         publish()
+        return state, markers, snapshot, publish
+
+    def test_startup_relaunches_pinned_workers_and_primary_separately(self):
+        state, markers, snapshot, publish = self.startup_fixture()
+        source = Path(state['source'])
+        generation = source.parent
         def command(arguments, **options):
             if arguments[:2] == ['overmind', 'start']:
-                publish()
+                publish('00000000-0000-0000-0000-000000000002')
                 self.assertEqual(options['cwd'], source)
                 self.assertEqual(options['environment']['PAID_DEVELOPMENT_DATABASE'], 'operating')
-            return ''
+            return 'PROCESS PID STATUS\nweb 1 running\n' if arguments[:2] == ['overmind', 'status'] else ''
         controller = MagicMock()
-        controller.snapshot.return_value = dict.fromkeys(markers, snapshot)
+        controller.snapshot.return_value = dict.fromkeys(markers, dict(snapshot, boot_id='00000000-0000-0000-0000-000000000002'))
         with patch('dev_worker_generations.subprocess.run', return_value=MagicMock(returncode=1)), \
                 patch('dev_worker_generations.source_check'), \
                 patch.object(self.manager, 'verify_cold_start'), \
@@ -107,7 +126,9 @@ class GenerationCases(unittest.TestCase):
         launches = [call for call in execute.call_args_list if call.args[0][:2] == ['overmind', 'start']]
         self.assertEqual(len(launches), 2)
         self.assertNotIn('worker_poll:', (generation / 'Procfile.primary').read_text())
-        self.assertIn('PAID_WORKER_STANDBY=0', (generation / 'Procfile.startup').read_text())
+        self.assertFalse((generation / 'Procfile.startup').exists())
+        controller.standby.assert_called_once()
+        self.assertTrue(controller.new_requests.call_args.kwargs['release'])
         self.assertIn('PAID_WORKER_STANDBY=1', (generation / 'Procfile').read_text())
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
@@ -133,6 +154,133 @@ class GenerationCases(unittest.TestCase):
             self.manager.build_startup_assets(self.root, {})
         self.assertEqual([call.args[0] for call in command.call_args_list],
                          [['yarn', 'build'], ['yarn', 'build:css']])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_primary_supervisor_recognizes_the_recorded_operating_source(self):
+        source = self.root / 'generation/source'
+        source.mkdir(parents=True)
+        self.manager.environment['OVERMIND_SOCKET'] = str(self.root / '.overmind.sock')
+        self.manager.save({'phase': 'active', 'source': str(source)})
+        process = MagicMock()
+        process.name = '1234'
+        process.stat.return_value.st_uid = os.getuid()
+        def file(name):
+            value = MagicMock()
+            if name == 'cwd':
+                value.resolve.return_value = source
+            elif name == 'cmdline':
+                value.read_bytes.return_value = b'overmind\0start\0--socket\0' + os.fsencode(self.root / '.overmind.sock') + b'\0'
+            else:
+                value.read_bytes.return_value = b'RAILS_ENV=development\0'
+            return value
+        process.joinpath.side_effect = file
+        with patch('dev_worker_generations.Path.iterdir', return_value=[process]):
+            self.assertEqual(len(list(self.manager.primary_supervisors())), 1)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_worker_readiness_must_match_the_recorded_service_identity(self):
+        state = {'source': str(self.root), 'target': 'a' * 40, 'new_readiness': str(self.root)}
+        old = {role: {'boot_id': 'old', 'service_identity': 'a' * 64} for role in ('poll', 'agent')}
+        fresh = {role: {'workspace': str(self.root), 'revision': state['target'], 'service_identity': 'b' * 64}
+                 for role in old}
+        controller = MagicMock()
+        controller.snapshot.return_value = fresh
+        with patch.object(self.manager, 'controller', return_value=controller), patch('dev_worker_generations.source_check'):
+            with self.assertRaisesRegex(HandoffError, 'operating databases'):
+                self.manager.verify_workers(state, previous=old)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_stale_readiness_cannot_satisfy_a_cold_start_wait(self):
+        generation = self.root / 'old'
+        generation.mkdir()
+        old = {role: {'boot_id': 'unchanged'} for role in ('poll', 'agent')}
+        for role, marker in readiness_paths(generation).items():
+            marker.write_text(json.dumps({'admission': old[role]}))
+            marker.chmod(0o600)
+        state = {'new_readiness': str(generation)}
+        with patch('dev_worker_generations.time.monotonic', side_effect=[0, 0, 121]), \
+                patch('dev_worker_generations.time.sleep'), patch.object(self.manager, 'controller') as controller:
+            with self.assertRaisesRegex(HandoffError, 'readiness timed out'):
+                self.manager.wait_for_workers(state, previous=old)
+        controller.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_failed_launch_preserves_the_previous_container_readiness(self):
+        state, markers, snapshot, _publish = self.startup_fixture()
+        def command(arguments, **options):
+            if arguments[:2] == ['overmind', 'start']:
+                raise HandoffError('launch failed')
+            return ''
+        with patch('dev_worker_generations.subprocess.run', return_value=MagicMock(returncode=1)), \
+                patch('dev_worker_generations.source_check'), \
+                patch.object(self.manager, 'verify_cold_start'), \
+                patch.object(self.manager, 'build_startup_assets'), \
+                patch.object(self.manager, 'signing_probe', return_value=state['signing_digest']), \
+                patch.object(self.manager, 'command', side_effect=command):
+            with self.assertRaisesRegex(HandoffError, 'launch failed'):
+                self.manager.startup(state)
+        for marker in markers.values():
+            self.assertEqual(json.loads(marker.read_text())['admission'], snapshot)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_rejects_unknown_supervisor_output(self):
+        with patch.object(self.manager, 'command', return_value='unexpected status'):
+            with self.assertRaisesRegex(AdmissionError, 'unknown supervisor status'):
+                self.manager.verify_startup_supervisors([self.root / '.overmind.sock'], self.root)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_primary_supervisor_may_retain_retired_temporal_rows(self):
+        status = 'PROCESS PID STATUS\nworker_poll 1 dead\nworker_agent 2 dead\nweb 3 running\n'
+        with patch.object(self.manager, 'command', return_value=status):
+            self.manager.verify_startup_supervisors([self.root / '.overmind.sock'], self.root)
+            with self.assertRaisesRegex(HandoffError, 'dead service'):
+                self.manager.verify_startup_supervisors([self.root / 'generation/overmind.sock'], self.root)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_cold_start_rejects_a_live_wrapper_before_worker_readiness(self):
+        source = self.root / 'source'
+        source.mkdir()
+        marker = self.root / 'old-ready'
+        marker.write_text('{}')
+        os.utime(marker, (1, 1))
+        process = MagicMock()
+        process.name = '1234'
+        process.stat.return_value.st_uid = os.getuid()
+        process.__truediv__.return_value.resolve.return_value = source
+        with patch('dev_worker_generations.Path.iterdir', return_value=[process]), \
+                patch('dev_worker_generations.bounded_bytes', return_value=b'bin/dev-temporal-worker'):
+            with self.assertRaisesRegex(HandoffError, 'live services'):
+                self.manager.verify_cold_start({'poll': marker}, {'poll': {'pid': 2 ** 30}}, source)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_protected_cwd_is_only_required_for_potential_service_owners(self):
+        marker = self.root / 'old-ready'
+        marker.write_text('{}')
+        os.utime(marker, (1, 1))
+        process = MagicMock()
+        process.name = '1234'
+        process.stat.return_value.st_uid = os.getuid()
+        process.__truediv__.return_value.resolve.side_effect = PermissionError('protected cwd')
+        with patch('dev_worker_generations.Path.iterdir', return_value=[process]), \
+                patch('dev_worker_generations.bounded_bytes', return_value=b'sleep\0' + b'10') as command:
+            self.manager.verify_cold_start({'poll': marker}, {}, self.root)
+            process.__truediv__.return_value.resolve.assert_not_called()
+            command.return_value = b'bin/dev-temporal-worker'
+            with self.assertRaises(PermissionError):
+                self.manager.verify_cold_start({'poll': marker}, {}, self.root)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_cold_start_rejects_missing_signing_identity_before_launch(self):
+        state, _markers, _snapshot, _publish = self.startup_fixture()
+        state['signing_digest'] = 'missing'
+        with patch('dev_worker_generations.subprocess.run', return_value=MagicMock(returncode=1)), \
+                patch('dev_worker_generations.source_check'), \
+                patch.object(self.manager, 'verify_cold_start'), \
+                patch.object(self.manager, 'signing_probe', return_value='missing'), \
+                patch.object(self.manager, 'command', return_value='') as command:
+            with self.assertRaisesRegex(HandoffError, 'signing configuration changed'):
+                self.manager.startup(state)
+        self.assertFalse(any(call.args[0][:2] == ['overmind', 'start'] for call in command.call_args_list))
 
     def resolved_key(self, fingerprint='a' * 64):
         """Answer the signing probe with one resolved key."""
@@ -1029,7 +1177,7 @@ class GenerationCases(unittest.TestCase):
                 patch.object(self.manager, 'controller') as controller, \
                 patch('dev_worker_generations.subprocess.run') as run, patch('dev_worker_generations.source_check'):
             run.return_value.returncode = 0
-            controller.return_value.snapshot.return_value = {'agent': {'revision': 'a' * 40}}
+            controller.return_value.snapshot.return_value = {'agent': {'revision': 'a' * 40, 'workspace': str(source)}}
             self.manager.start(state)
         procfile = generation.joinpath('Procfile').read_text()
         self.assertIn('PAID_DEV_UPDATE_WORKSPACE=' + str(self.root), procfile)

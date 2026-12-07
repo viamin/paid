@@ -343,6 +343,17 @@ recreates the shared slot pool through the workers, and verifies fresh Temporal
 and GoodJob readiness. It does not pull, install dependencies, run migrations,
 or replace an incomplete handoff. Unknown or partial state fails visibly.
 
+Normal launch and cold startup share worker readiness verification. Cold startup
+retains the old readiness records until workers replace them, then requires new
+boot identities and unchanged operating databases/queues before accepting them.
+It reuses the recorded standby Procfile and releases admission through the existing
+handoff controller only after those checks and supervisor verification succeed.
+A failed launch preserves those records for diagnosis or a safe retry. Supervisor
+status uses the admission controller's bounded parser; retired Temporal rows in
+the primary supervisor may remain dead while the dedicated worker supervisor
+must be healthy. Later updater discovery recognizes the recorded operating
+source as well as the primary checkout, with the same user and socket checks.
+
 A replacement boots in standby with the operating database names and shared
 slot pool, isolated readiness, inherited operating configuration and available
 bootstrap memory and database connection headroom. Dependencies are checked, never installed or migrated by the

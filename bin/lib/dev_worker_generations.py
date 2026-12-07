@@ -22,6 +22,7 @@ import uuid
 from rolling_worker_handoff import Handoff, HandoffError, cohort_check, read_json, service_check, source_check, stop_process
 from worker_admission import AdmissionError, Drain, read_json as admission_read_json, write_json
 from dev_worker_snapshot import SourceSnapshot
+from worker_admission_cohort import bounded_bytes, supervisor_rows
 
 
 ROLES = ('poll', 'agent')
@@ -340,13 +341,17 @@ class Generations:
         new = self.validate_snapshot_replacement(state)
         if new != state['bootstrap_replacement']:
             raise HandoffError('snapshot replacement boot changed before activation')
-        with Handoff.lock(Path(state['pool']) / 'rolling-controller.lock'):
-            if (Path(state['pool']) / 'rolling-handoff.json').exists():
-                raise HandoffError('another handoff owns the shared pool')
-            controller.new_requests({'new': new, 'generation': state['generation']}, release=True)
+        self.activate_workers(state, new)
         state['phase'] = 'active'
         self.save(state)
         return 0 if self.adopt_jobs(state) else 2
+
+    def activate_workers(self, state, workers):
+        controller = self.controller(state)
+        with Handoff.lock(Path(state['pool']) / 'rolling-controller.lock'):
+            if (Path(state['pool']) / 'rolling-handoff.json').exists():
+                raise HandoffError('another handoff owns the shared pool')
+            controller.new_requests({'new': workers, 'generation': state['generation']}, release=True)
 
     def prepare(self, previous):
         if self.environment.get('RAILS_ENV', 'development') != 'development':
@@ -404,6 +409,12 @@ class Generations:
         expected = Path(self.environment.get('OVERMIND_SOCKET', str(self.root / '.overmind.sock')))
         if not expected.is_absolute():
             expected = self.root / expected
+        sources = {self.root}
+        if self.state_path.exists():
+            state = read_json(self.state_path)
+            for recorded in (state, state.get('previous_source', {})):
+                if recorded.get('source'):
+                    sources.add(Path(recorded['source']).resolve(strict=True))
         deadline = time.monotonic() + 5
         for directory in Path('/proc').iterdir():
             if time.monotonic() >= deadline:
@@ -411,7 +422,7 @@ class Generations:
             if not directory.name.isdigit():
                 continue
             try:
-                if directory.stat().st_uid != os.getuid() or directory.joinpath('cwd').resolve(strict=True) != self.root:
+                if directory.stat().st_uid != os.getuid() or directory.joinpath('cwd').resolve(strict=True) not in sources:
                     continue
                 arguments = [os.fsdecode(value) for value in directory.joinpath('cmdline').read_bytes().split(b'\0') if value]
                 if len(arguments) < 2 or Path(arguments[0]).name != 'overmind' or arguments[1] != 'start':
@@ -704,17 +715,30 @@ end
             self.command(['overmind', 'start', *SDK_SUPERVISOR_ARGUMENTS,
                           '--root', str(source), '--procfile', str(procfile),
                           '--socket', socket], cwd=source, environment=environment)
+        self.wait_for_workers(state)
+
+    def verify_workers(self, state, *, previous=None):
+        replacement = self.controller(state).snapshot(readiness_paths(state['new_readiness']))
+        for value in replacement.values():
+            if value['revision'] != state['target'] or value['workspace'] != state['source']:
+                raise HandoffError('replacement booted an unexpected source or revision')
+            source_check(value)
+        if previous:
+            service_check(previous, replacement)
+        return replacement
+
+    def wait_for_workers(self, state, *, previous=None):
+        markers = readiness_paths(state['new_readiness'])
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
-            if all(path.exists() for path in readiness_paths(generation).values()):
-                replacement = self.controller(state).snapshot(readiness_paths(generation))
-                for value in replacement.values():
-                    if value['revision'] != state['target']:
-                        raise HandoffError('replacement booted an unexpected revision')
-                    source_check(value)
-                return
+            present = all(path.exists() for path in markers.values())
+            fresh = present and (not previous or all(
+                read_json(path).get('admission', {}).get('boot_id') != previous[role]['boot_id']
+                for role, path in markers.items()))
+            if fresh:
+                return self.verify_workers(state, previous=previous)
             time.sleep(0.1)
-        raise HandoffError('replacement readiness timed out; old admission is unchanged')
+        raise HandoffError('replacement readiness timed out; inspect the recorded supervisors')
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
     def startup(self, state):
@@ -727,15 +751,20 @@ end
         for value in snapshots.values():
             if value['workspace'] != str(source) or value['revision'] != state['target']:
                 raise HandoffError('startup readiness disagrees with the recorded source')
+            if type(value.get('pid')) is not int or value['pid'] <= 0:
+                raise HandoffError('recorded worker process identity is malformed')
+            uuid.UUID(value['boot_id'])
             source_check(value)
+        service_check(snapshots, snapshots)
         sockets = (generation / 'overmind.sock', self.root / '.overmind.sock')
         statuses = [subprocess.run(['overmind', 'status', '--socket', str(path)], cwd=source,
                                    env=self.environment, capture_output=True, timeout=5, check=False)
                     for path in sockets]
         if all(result.returncode == 0 for result in statuses):
             self.verify_startup_supervisors(sockets, source)
-            for value in self.controller(state).snapshot(markers).values():
-                source_check(value)
+            workers = self.verify_workers(state, previous=snapshots)
+            if any(Path(str(path) + '.admission.request').exists() for path in markers.values()):
+                self.activate_workers(state, workers)
             return 0 if self.adopt_jobs(state) else 2
         if any(result.returncode == 0 for result in statuses):
             raise HandoffError('partial startup requires explicit recovery; preserve live supervisors')
@@ -755,38 +784,28 @@ end
         environment['PAID_DEV_UPDATE_OVERMIND_SOCKET'] = str(sockets[1])
         self.command(['bundle', 'check'], cwd=source, environment=environment, timeout=60)
         expected_signing = state.get('signing_digest') or self.signing_probe(self.root, environment)
-        if self.signing_probe(source, environment) != expected_signing:
+        if not re.fullmatch('[0-9a-f]{64}', expected_signing) or self.signing_probe(source, environment) != expected_signing:
             raise HandoffError('recorded development signing configuration changed')
         self.build_startup_assets(source, environment)
-        workers = generation / 'Procfile.startup'
-        workers.write_text('\n'.join(line.replace('PAID_WORKER_STANDBY=1', 'PAID_WORKER_STANDBY=0')
-                                      for line in lines) + '\n')
-        workers.chmod(0o600)
+        workers = generation / 'Procfile'
         primary = generation / 'Procfile.primary'
         primary.write_text('\n'.join(line for line in (source / 'Procfile.dev').read_text().splitlines()
                                       if not line.startswith(('worker_poll:', 'worker_agent:'))) + '\n')
         primary.chmod(0o600)
-        # Readiness is replaced only after proving the old container's owners gone.
-        for path in markers.values():
-            path.unlink()
+        # Keep old readiness until workers replace it, including on launch failure.
         for procfile, control in ((workers, sockets[0]), (primary, sockets[1])):
             if control.exists():
                 control.unlink()
             self.command(['overmind', 'start', '--daemonize', '--any-can-die', '--no-port',
                           '--timeout', '45', '--root', str(source), '--procfile', str(procfile),
                           '--socket', str(control)], cwd=source, environment=environment)
-        deadline = time.monotonic() + self.timeout
-        while time.monotonic() < deadline:
-            if all(path.exists() for path in markers.values()):
-                for value in self.controller(state).snapshot(markers).values():
-                    if value['revision'] != state['target']:
-                        raise HandoffError('cold startup booted an unexpected revision')
-                    source_check(value)
-                adopted = self.adopt_jobs(state)
-                self.verify_startup_supervisors(sockets, source)
-                return 0 if adopted else 2
-            time.sleep(0.2)
-        raise HandoffError('cold startup readiness timed out; inspect the recorded supervisors')
+        replacement = self.wait_for_workers(state, previous=snapshots)
+        self.verify_startup_supervisors(sockets, source)
+        self.controller(state).standby(replacement)
+        self.activate_workers(state, replacement)
+        adopted = self.adopt_jobs(state)
+        self.verify_startup_supervisors(sockets, source)
+        return 0 if adopted else 2
 
     def build_startup_assets(self, source, environment):
         for binary in ('tailwindcss', 'esbuild'):
@@ -797,11 +816,17 @@ end
 
     def verify_startup_supervisors(self, sockets, source):
         for path in sockets:
-            status = self.command(['overmind', 'status', '--socket', str(path)], cwd=source)
-            if any(line.split()[-1:] == ['dead'] for line in status.splitlines()):
+            rows = supervisor_rows(self.command(['overmind', 'status', '--socket', str(path)], cwd=source))
+            if path == self.root / '.overmind.sock':
+                rows = {name: row for name, row in rows.items() if name not in ('worker_poll', 'worker_agent')}
+            if any(row[-1] == 'dead' for row in rows.values()):
                 raise HandoffError('startup left a dead service; inspect the recorded supervisor')
 
     def verify_cold_start(self, markers, snapshots, source):
+        for marker in markers.values():
+            request = Path(str(marker) + '.admission.request')
+            if request.exists() or request.is_symlink():
+                raise HandoffError('recorded worker admission is owned; explicit recovery required')
         ticks = os.sysconf('SC_CLK_TCK')
         stat_text = Path('/proc/1/stat').read_text()
         started = int(stat_text[stat_text.rindex(')') + 2:].split()[19]) / ticks
@@ -812,17 +837,24 @@ end
         for value in snapshots.values():
             if (Path('/proc') / str(value['pid'])).exists():
                 raise HandoffError('recorded worker PID still exists; explicit recovery required')
+        deadline = time.monotonic() + 5
         for process in Path('/proc').iterdir():
-            if not process.name.isdecimal() or process.stat().st_uid != os.getuid():
+            if time.monotonic() >= deadline:
+                raise HandoffError('process observation exceeded its finite bound')
+            if not process.name.isdecimal():
                 continue
             try:
-                arguments = (process / 'cmdline').read_bytes()
+                if process.stat().st_uid != os.getuid():
+                    continue
+                arguments = bounded_bytes(process / 'cmdline')
+                if not any(name in arguments for name in
+                           (b'overmind', b'tmux', b'bin/jobs', b'bin/temporal_worker', b'bin/dev-', b'puma', b'bin/rails')):
+                    continue
                 cwd = (process / 'cwd').resolve(strict=True)
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 continue
             operating = cwd in (source, self.root) or self.directory in cwd.parents
-            if operating and any(name in arguments for name in
-                                     (b'overmind', b'tmux', b'bin/jobs', b'bin/temporal_worker', b'puma', b'bin/rails')):
+            if operating:
                 raise HandoffError('operating source still has live services; preserve existing owners')
         # A failed status command alone cannot prove a socket is stale.
         for path in (source.parent / 'overmind.sock', self.root / '.overmind.sock'):
