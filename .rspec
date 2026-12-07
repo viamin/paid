@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern spec/paid/rspec_impact/baseline_spec.rb
+--seed 6142
+--format json
+--out tmp/test_prof/tia-empty-documents-red.json
