@@ -901,5 +901,20 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
         "status" => "queued", "failure_category" => "transient_transport", "attempts_consumed" => 1)
       expect(issue.reload.pr_followup_count).to eq(1)
     end
+
+    [ [ "missing", :missing ], [ "null", nil ], [ "non-object", "invalid" ] ].each do |label, value|
+      it "ignores a #{label} automatic admission envelope without external work" do # @spec AUTO-MERGE-015
+        metadata = run.reload.external_metadata.except("automatic_scope_recovery")
+        metadata["automatic_scope_recovery"] = value unless value == :missing
+        run.update!(external_metadata: metadata)
+        expect(client).not_to receive(:pull_request)
+
+        expect do
+          ReassessAutomaticConflictScopeJob.new(run.id).perform_now
+        end.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+
+        expect(run.reload.external_metadata).to eq(metadata)
+      end
+    end
   end
 end
