@@ -296,6 +296,9 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
   reconciliation. Completed responses SHALL include an explicit nullable issue
   identity and a nonblank text explanation; missing, blank, or wrongly typed
   fields SHALL NOT establish missing or covered implementation work.
+  Cache reuse SHALL be bound to the response-validation version. Unknown
+  coverage SHALL NOT resolve an earlier finding or its operator assignment;
+  verified recovery SHALL retain normal resolution behavior.
   The existing daily sweep remains the bounded fallback for unchanged inputs.
   Issue coverage SHALL load shared project records separately from issue rows,
   so project audit history is not duplicated for every synchronized issue.
