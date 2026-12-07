@@ -354,6 +354,15 @@ the primary supervisor may remain dead while the dedicated worker supervisor
 must be healthy. Later updater discovery recognizes the recorded operating
 source as well as the primary checkout, with the same user and socket checks.
 
+Both cold recovery and same-boot re-runs verify the primary web service before
+reporting startup success, mirroring the executor transition's web boundary:
+within the startup observation budget, exactly one live descendant of the
+primary supervisor's web row must run from the recorded source, own every IPv4
+loopback port-3000 listener, and answer `/up` with 200. A Puma process that is
+merely running cannot satisfy startup while the application is unavailable;
+the bounded probe retries until the web binds, and the last concrete failure
+surfaces when the budget expires.
+
 A replacement boots in standby with the operating database names and shared
 slot pool, isolated readiness, inherited operating configuration and available
 bootstrap memory and database connection headroom. Dependencies are checked, never installed or migrated by the

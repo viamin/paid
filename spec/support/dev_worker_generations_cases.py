@@ -121,8 +121,10 @@ class GenerationCases(unittest.TestCase):
                 patch.object(self.manager, 'build_startup_assets'), \
                 patch.object(self.manager, 'signing_probe', return_value=state['signing_digest']), \
                 patch.object(self.manager, 'controller', return_value=controller), \
+                patch.object(self.manager, 'verify_startup_web') as web, \
                 patch.object(self.manager, 'command', side_effect=command) as execute:
             self.assertEqual(self.manager.startup(state), 0)
+        web.assert_called_once_with(self.root / '.overmind.sock', source)
         launches = [call for call in execute.call_args_list if call.args[0][:2] == ['overmind', 'start']]
         self.assertEqual(len(launches), 2)
         self.assertNotIn('worker_poll:', (generation / 'Procfile.primary').read_text())
@@ -130,6 +132,133 @@ class GenerationCases(unittest.TestCase):
         controller.standby.assert_called_once()
         self.assertTrue(controller.new_requests.call_args.kwargs['release'])
         self.assertIn('PAID_WORKER_STANDBY=1', (generation / 'Procfile').read_text())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_does_not_report_success_for_an_unhealthy_running_web(self):
+        state, markers, snapshot, publish = self.startup_fixture()
+        source = Path(state['source'])
+        def command(arguments, **options):
+            if arguments[:2] == ['overmind', 'start']:
+                publish('00000000-0000-0000-0000-000000000002')
+            return 'PROCESS PID STATUS\nweb 1 running\n' if arguments[:2] == ['overmind', 'status'] else ''
+        controller = MagicMock()
+        controller.snapshot.return_value = dict.fromkeys(markers, dict(snapshot, boot_id='00000000-0000-0000-0000-000000000002'))
+        with patch('dev_worker_generations.subprocess.run', return_value=MagicMock(returncode=1)), \
+                patch('dev_worker_generations.source_check'), \
+                patch.object(self.manager, 'verify_cold_start'), \
+                patch.object(self.manager, 'build_startup_assets'), \
+                patch.object(self.manager, 'signing_probe', return_value=state['signing_digest']), \
+                patch.object(self.manager, 'controller', return_value=controller), \
+                patch.object(self.manager, 'verify_web_service',
+                             side_effect=HandoffError('startup web health response failed')), \
+                patch('dev_worker_generations.time.monotonic', side_effect=[0, 0, 0, 1, 121]), \
+                patch('dev_worker_generations.time.sleep'), \
+                patch.object(self.manager, 'command', side_effect=command):
+            with self.assertRaisesRegex(HandoffError, 'web health response failed'):
+                self.manager.startup(state)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_a_repeated_startup_still_requires_the_owned_web_health_response(self):
+        state, markers, snapshot, _publish = self.startup_fixture()
+        source = Path(state['source'])
+        controller = MagicMock()
+        controller.snapshot.return_value = {role: dict(snapshot) for role in markers}
+        with patch('dev_worker_generations.subprocess.run', return_value=MagicMock(returncode=0)), \
+                patch('dev_worker_generations.source_check'), \
+                patch.object(self.manager, 'controller', return_value=controller), \
+                patch.object(self.manager, 'verify_startup_web') as web, \
+                patch.object(self.manager, 'command', return_value='PROCESS PID STATUS\nweb 1 running\n'):
+            self.assertEqual(self.manager.startup(state), 0)
+        web.assert_called_once_with(self.root / '.overmind.sock', source)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_web_waits_within_its_budget_for_a_late_web(self):
+        source = self.root / 'generation/source'
+        source.mkdir(parents=True)
+        attempts = []
+        def service(control, recorded):
+            attempts.append(control)
+            if len(attempts) < 3:
+                raise HandoffError('startup web listener is not owned by its service')
+        with patch.object(self.manager, 'verify_web_service', side_effect=service), \
+                patch('dev_worker_generations.time.sleep') as sleep:
+            self.manager.verify_startup_web(self.root / '.overmind.sock', source)
+        self.assertEqual(attempts, [self.root / '.overmind.sock'] * 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_web_health_requires_an_owned_loopback_listener_and_a_200_response(self):
+        def listener(address, inode):
+            return f'0: {address}:0BB8 00000000:0000 0A 0:0 0:0 0 1001 0 {inode}\n'
+        cases = [
+            ('an unbound service cannot pass health', '', 111, 200, 'listener', False),
+            ('another owner cannot lend its listener', listener('0100007F', 111), 222, 200, 'listener', False),
+            ('another interface cannot serve loopback health', listener('0100000A', 111), 111, 200, 'listener', False),
+            ('an owned listener answering 500 is unhealthy', listener('0100007F', 111), 111, 500, 'health response', True),
+            ('an owned loopback listener answering 200', listener('0100007F', 111), 111, 200, None, True),
+        ]
+        for name, table, owned, status, error, requested in cases:
+            with self.subTest(name=name):
+                with patch.object(Path, 'read_text', autospec=True, side_effect=lambda path: 'header\n' + table), \
+                        patch.object(Path, 'iterdir', return_value=iter([Path('/proc/123/fd/7')])), \
+                        patch('dev_worker_generations.os.readlink', return_value=f'socket:[{owned}]'), \
+                        patch('dev_worker_generations.http.client.HTTPConnection') as client:
+                    client.return_value.getresponse.return_value.status = status
+                    if error:
+                        with self.assertRaisesRegex(HandoffError, error):
+                            Generations.verify_web_health(123)
+                    else:
+                        Generations.verify_web_health(123)
+                    if requested:
+                        client.return_value.request.assert_called_once_with('GET', '/up')
+                        client.return_value.close.assert_called_once()
+                    else:
+                        client.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_web_ownership_requires_one_descendant_from_the_recorded_source(self):
+        source = self.root / 'generation/source'
+        source.mkdir(parents=True)
+        snapshot = {pid: {'parent': parent, 'start_ticks': pid * 10}
+                    for pid, parent in ((100, 1), (101, 100), (102, 100), (999, 1))}
+        def resolved(path, strict=True):
+            return source if int(path.parent.name) in (100, 101, 102, 999) else self.root
+        cases = [
+            ('a healthy puma descendant of the web row', {101}, source, [100, 101, 102], None),
+            ('two healthy descendants are ambiguous', {101, 102}, source, [100, 101, 102], 'ownership is unknown'),
+            ('an unrelated process cannot borrow web health', {999}, source, [100, 101, 102], 'ownership is unknown'),
+            ('a descendant outside the recorded source is not the web', {101}, self.root, [], 'ownership is unknown'),
+        ]
+        for name, healthy, recorded, probed, error in cases:
+            with self.subTest(name=name):
+                def health(pid):
+                    if pid not in healthy:
+                        raise HandoffError('startup web health response failed')
+                def command(arguments, **options):
+                    self.assertEqual(arguments[:2], ['overmind', 'status'])
+                    return 'PROCESS PID STATUS\nweb 100 running\n'
+                with patch.object(self.manager, 'command', side_effect=command), \
+                        patch('dev_worker_generations.process_snapshot', return_value=snapshot), \
+                        patch.object(Path, 'resolve', autospec=True, side_effect=resolved), \
+                        patch.object(Generations, 'verify_web_health', side_effect=health) as probe:
+                    if error:
+                        with self.assertRaisesRegex(HandoffError, error):
+                            self.manager.verify_web_service(self.root / '.overmind.sock', recorded)
+                    else:
+                        self.manager.verify_web_service(self.root / '.overmind.sock', recorded)
+                self.assertEqual([call.args[0] for call in probe.call_args_list], probed)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_web_requires_a_running_web_row(self):
+        source = self.root / 'generation/source'
+        source.mkdir(parents=True)
+        for status in ('PROCESS PID STATUS\nweb 100 dead\n', 'PROCESS PID STATUS\njobs 200 running\n'):
+            with self.subTest(status=status):
+                with patch.object(self.manager, 'command', return_value=status), \
+                        patch('dev_worker_generations.process_snapshot') as scan:
+                    with self.assertRaisesRegex(HandoffError, 'web service is not running'):
+                        self.manager.verify_web_service(self.root / '.overmind.sock', source)
+                    scan.assert_not_called()
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
     def test_startup_does_not_report_a_dead_asset_watcher_as_success(self):

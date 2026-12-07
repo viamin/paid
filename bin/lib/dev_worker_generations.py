@@ -7,6 +7,7 @@ ordinary drained updater. Managed failures never authorize that fallback.
 import argparse
 import datetime
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -22,7 +23,7 @@ import uuid
 from rolling_worker_handoff import Handoff, HandoffError, cohort_check, read_json, service_check, source_check, stop_process
 from worker_admission import AdmissionError, Drain, read_json as admission_read_json, write_json
 from dev_worker_snapshot import SourceSnapshot
-from worker_admission_cohort import bounded_bytes, supervisor_rows
+from worker_admission_cohort import bounded_bytes, process_snapshot, supervisor_rows
 
 
 ROLES = ('poll', 'agent')
@@ -765,7 +766,9 @@ end
             workers = self.verify_workers(state, previous=snapshots)
             if any(Path(str(path) + '.admission.request').exists() for path in markers.values()):
                 self.activate_workers(state, workers)
-            return 0 if self.adopt_jobs(state) else 2
+            adopted = self.adopt_jobs(state)
+            self.verify_startup_web(sockets[1], source)
+            return 0 if adopted else 2
         if any(result.returncode == 0 for result in statuses):
             raise HandoffError('partial startup requires explicit recovery; preserve live supervisors')
         self.verify_cold_start(markers, snapshots, source)
@@ -805,6 +808,7 @@ end
         self.activate_workers(state, replacement)
         adopted = self.adopt_jobs(state)
         self.verify_startup_supervisors(sockets, source)
+        self.verify_startup_web(sockets[1], source)
         return 0 if adopted else 2
 
     def build_startup_assets(self, source, environment):
@@ -821,6 +825,75 @@ end
                 rows = {name: row for name, row in rows.items() if name not in ('worker_poll', 'worker_agent')}
             if any(row[-1] == 'dead' for row in rows.values()):
                 raise HandoffError('startup left a dead service; inspect the recorded supervisor')
+
+    def verify_startup_web(self, control, source):
+        deadline = time.monotonic() + self.timeout
+        while True:
+            try:
+                self.verify_web_service(control, source)
+                return
+            except HandoffError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.2)
+
+    def verify_web_service(self, control, source):
+        rows = supervisor_rows(self.command(['overmind', 'status', '--socket', str(control)], cwd=source))
+        row = rows.get('web')
+        if row is None or row[2] != 'running':
+            raise HandoffError('startup web service is not running')
+        ancestor = int(row[1])
+        snapshot = process_snapshot(Path('/proc'), time.monotonic() + 5)
+        web = []
+        for pid in snapshot:
+            try:
+                self.verify_web_descendant(pid, ancestor, snapshot)
+                self.verify_web_source(pid, source)
+                self.verify_web_health(pid)
+            except (FileNotFoundError, ProcessLookupError, HandoffError):
+                continue
+            web.append(pid)
+        if len(web) != 1:
+            raise HandoffError('startup web process ownership is unknown')
+
+    @staticmethod
+    def verify_web_descendant(pid, ancestor, snapshot):
+        visited = set()
+        while pid in snapshot and pid not in visited:
+            if pid == ancestor:
+                return
+            visited.add(pid)
+            pid = snapshot[pid]['parent']
+        raise HandoffError('startup web process does not belong to its supervisor')
+
+    @staticmethod
+    def verify_web_source(pid, source):
+        if (Path('/proc') / str(pid) / 'cwd').resolve(strict=True) != source:
+            raise HandoffError('startup web process does not run from the recorded source')
+
+    @staticmethod
+    def verify_web_health(pid):
+        listeners = set()
+        for line in Path('/proc/net/tcp').read_text().splitlines()[1:]:
+            fields = line.split()
+            address, port = fields[1].split(':')
+            if fields[3] == '0A' and int(port, 16) == 3000 and address in ('00000000', '0100007F'):
+                listeners.add('socket:[' + fields[9] + ']')
+        owned = set()
+        for path in (Path('/proc') / str(pid) / 'fd').iterdir():
+            try:
+                owned.add(os.readlink(path))
+            except FileNotFoundError:
+                continue
+        if not listeners or not listeners.issubset(owned):
+            raise HandoffError('startup web listener is not owned by its service')
+        connection = http.client.HTTPConnection('127.0.0.1', 3000, timeout=5)
+        try:
+            connection.request('GET', '/up')
+            if connection.getresponse().status != 200:
+                raise HandoffError('startup web health response failed')
+        finally:
+            connection.close()
 
     def verify_cold_start(self, markers, snapshots, source):
         for marker in markers.values():

@@ -256,7 +256,10 @@
   provision Docker dependencies and skip ordinary application setup. An active
   generation with verified prior-container readiness, absent owners and stale
   supervisor sockets SHALL restart its pinned source and verify fresh Temporal
-  and GoodJob readiness. Before cold launch, startup SHALL require local asset
+  and GoodJob readiness. Before reporting startup success, cold recovery and
+  same-boot re-runs SHALL require a bounded supervisor-owned web health check:
+  the recorded source's web descendant that owns the IPv4 loopback listener
+  SHALL answer `/up` with 200. Before cold launch, startup SHALL require local asset
   dependencies and complete both JavaScript and CSS builds. Live owners SHALL be preserved; partial or unknown
   state SHALL fail visibly without starting duplicate services. Cold startup
   SHALL retain previous readiness through launch failure and require replacement
