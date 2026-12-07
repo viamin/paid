@@ -91,7 +91,7 @@ module Reviews
         @verdicts_summary = { confirmed: 0, plausible: 0, refuted: 0 }
 
         pr = pull_request
-        @head_sha = pr.head.sha
+        @head_sha = current_head_sha
 
         files = fetch_files
         changed_lines = ChangedLines.from_files(files)
@@ -113,7 +113,16 @@ module Reviews
       end
 
       def head_stable?
-        pull_request.head.sha == @head_sha
+        current_head_sha == @head_sha
+      end
+
+      def current_head_sha
+        refs = @github_client.pull_request_ref_oids(@project.full_name, @agent_run.source_pull_request_number)
+        if refs.values_at(:base, :head).any?(&:blank?)
+          raise GithubClient::IncompleteComparisonError, "Current PR refs are unavailable"
+        end
+
+        refs.fetch(:head)
       end
 
       def run_find(files, pr)
