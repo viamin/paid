@@ -48,6 +48,12 @@ the behavior-focused assertions on the shared source itself.
 
 ## Review scope
 
+The review compares the admitted head with the current named base branch. GitHub
+can retain a historical base and file list after accepted-main imports (#6211).
+The reviewer must then fetch the named base, pin both commit SHAs, and inspect
+the complete local merge-base diff. Provider limits are not permission to truncate
+that diff or claim a clean review without obtaining it.
+
 The augmentation explicitly enumerates the axes a reviewer must walk
 through the diff in order. Skipping an axis is the most common way a
 reviewer misses real defects or invents nitpicks:
