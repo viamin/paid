@@ -126,7 +126,9 @@ coverage is unknown, never evidence that local implementation work is missing.
 A weak semantic candidate is not linked
 until an `agent_harness` assessment confirms it. A completed no-match may establish a
 missing-tree finding, while an unavailable, incomplete, or malformed assessment remains
-unverifiable with its recovery reason. The existing daily sweep is a bounded fallback; sync
+unverifiable with its recovery reason. A completed response requires an explicit
+nullable issue identity and a nonblank text explanation; missing or wrongly typed
+fields are not a no-match judgment. The existing daily sweep is a bounded fallback; sync
 and design events prompt reassessment, while unchanged completed assessed inputs do not cause
 repeated semantic work.
 Discovery first resolves the default branch to an immutable revision and then

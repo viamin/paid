@@ -4,9 +4,10 @@ require "rails_helper"
 
 # @spec DESIGN-RECONCILIATION-001
 RSpec.describe FeatureIntents::AssessDesignArtifactCandidates do
-  before { configure_llm_routing(project: project)
-allow(Rails).to receive(:cache).and_return(cache)
-   }
+  before do
+    configure_llm_routing(project: project)
+    allow(Rails).to receive(:cache).and_return(cache)
+  end
 
   after { Current.user = nil }
 
@@ -96,6 +97,33 @@ allow(Rails).to receive(:cache).and_return(cache)
     expect(invalid).not_to be_complete
     expect(retry_result).to have_attributes(identity: "acme/widget#10", evidence: "It implements the RDR scope.")
     expect(AgentHarness.conductor).to have_received(:execute_direct).twice
+  end
+
+  {
+    "an empty object" => {},
+    "a missing identity" => { "explanation" => "No match" },
+    "a missing no-match explanation" => { "issue_identity" => nil },
+    "a missing match explanation" => { "issue_identity" => "acme/widget#10" },
+    "a boolean identity" => { "issue_identity" => false, "explanation" => "No match" },
+    "a blank identity" => { "issue_identity" => "", "explanation" => "No match" },
+    "a non-text explanation" => { "issue_identity" => nil, "explanation" => [] },
+    "a blank explanation" => { "issue_identity" => nil, "explanation" => " " }
+  }.each do |description, payload|
+    # @spec DESIGN-RECONCILIATION-001
+    it "retries #{description} without caching a coverage judgment" do
+      invalid_response = instance_double(AgentHarness::Response, success?: true, output: JSON.generate(payload))
+      repaired_response = instance_double(AgentHarness::Response, success?: true,
+        output: '{"issue_identity":"acme/widget#10","explanation":"It implements the RDR scope."}')
+      allow(AgentHarness.conductor).to receive(:execute_direct).and_return(invalid_response, repaired_response)
+
+      invalid = described_class.call(project:, artifact:, issues:)
+      repaired = described_class.call(project:, artifact:, issues:)
+
+      expect(invalid).not_to be_complete
+      expect(invalid).not_to be_covered
+      expect(repaired).to have_attributes(identity: "acme/widget#10", complete: true)
+      expect(AgentHarness.conductor).to have_received(:execute_direct).twice
+    end
   end
 
   it "retries an unavailable semantic assessment instead of caching it" do

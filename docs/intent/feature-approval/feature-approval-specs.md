@@ -293,8 +293,10 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
   only after structural evidence is exhausted and be cached by assessed revisions. A completed
   no-match MAY establish a missing-tree finding; unavailable, incomplete, or malformed semantic
   assessment SHALL remain `unverifiable` with its factual recovery reason and be retried by bounded
-  reconciliation.
-  the existing daily sweep remains the bounded fallback for unchanged inputs.
+  reconciliation. Completed responses SHALL include an explicit nullable issue
+  identity and a nonblank text explanation; missing, blank, or wrongly typed
+  fields SHALL NOT establish missing or covered implementation work.
+  The existing daily sweep remains the bounded fallback for unchanged inputs.
   Issue coverage SHALL load shared project records separately from issue rows,
   so project audit history is not duplicated for every synchronized issue.
   *Tests:* `spec/services/feature_intents/reconcile_design_artifacts_spec.rb`,
