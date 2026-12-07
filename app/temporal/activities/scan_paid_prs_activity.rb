@@ -1945,6 +1945,8 @@ module Activities
     end
 
     def authorized_draft_restart?(project, issue, pr_data, events)
+      return false if issue.escalated_phase? && issue.local_control_state?
+
       boundary, head_sha = draft_restart_boundary(issue)
       return false if boundary.blank? || head_sha.blank?
       return false unless pr_head_sha(pr_data) == head_sha
