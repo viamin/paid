@@ -142,6 +142,25 @@ class ExecutorCases(unittest.TestCase):
         self.assertEqual(rows['web']['supervisor']['socket_label'], 'overmind-source-fixture')
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+    def test_recorded_primary_uses_the_configured_missing_socket(self):
+        proc, command, _process = self.generation_primary_fixture()
+        configured_socket = self.root / 'primary-control.sock'
+        self.manager.environment['PAID_DEV_UPDATE_OVERMIND_SOCKET'] = str(configured_socket)
+        for path in (proc / '120/cmdline', proc / 'net/unix'):
+            path.write_bytes(path.read_bytes().replace(
+                str(self.editing / '.overmind.sock').encode(), str(configured_socket).encode()))
+        commands = []
+
+        def invoke(argv, **kwargs):
+            commands.append(argv)
+            return command(argv, **kwargs)
+
+        with patch.object(self.manager, 'command', side_effect=invoke):
+            rows = self.executor.primary_rows(self.editing)
+        self.assertEqual({name: row['pid'] for name, row in rows.items()}, {'web': 140, 'jobs': 150})
+        self.assertIn(['overmind', 'status', '--socket', str(configured_socket)], commands)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
     def test_recorded_primary_capture_retains_controller_and_every_owned_descendant(self):
         _proc, command, _process = self.generation_primary_fixture()
         old = {role: {'workspace': self.state['source'], 'revision': self.state['target']}
