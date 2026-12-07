@@ -1,4 +1,7 @@
 --require spec_helper
 --format progress
 --color
---profile 5
+--pattern spec/services/review_dependency_images/build_spec.rb
+--seed 6198
+--format json
+--out tmp/test_prof/admitted-native-red.json
