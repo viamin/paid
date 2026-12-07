@@ -352,7 +352,25 @@
   trusted unpaused work, cost and PR token limits SHALL remain enforced at
   admission and execution, with authorization checked again before evidence
   publication. Reassessment SHALL use the existing harness scope assessor,
-  fence both provider revisions, and have a 45-second ceiling and no assessment retry.
+  fence both provider revisions, and have a 45-second ceiling. A completed
+  assessment allowance SHALL be consumed only by a valid approved or rejected
+  decision. Before each external execution, recovery SHALL durably reserve one
+  attempt from a finite default budget of three attempts within fifteen minutes
+  of admission; timeout and classified transient provider or transport failures
+  consume an attempt and actual cost, then use bounded backoff with jitter for a
+  successor delivery. Harness and provider retry classification SHALL use error type, HTTP
+  status or a typed transport cause; missing resources, other non-transient API
+  failures and unclassified errors SHALL be terminal. Generic explanation text
+  SHALL NOT grant retry authority.
+  Before persisting or enqueueing any successor, recovery SHALL recheck fresh
+  compatible protocol-2 consumer evidence. Lost compatibility SHALL refuse
+  further automatic delivery with an actionable restoration reason, preserving
+  the original job identity, deadline, consumed attempts and follow-up allowance.
+  Legacy queued deliveries SHALL retain their original admission time,
+  single execution allowance and consumed attempt history;
+  adding budget fields SHALL NOT restart their window. Deterministic incomplete or truncated comparison evidence,
+  invalid configuration or authentication failures, and valid approval or rejection
+  SHALL record an actionable terminal category and SHALL NOT repeat inference.
   A queued request whose delivery failed before class instantiation with
   `ActiveJob::UnknownJobClassError` MAY be redelivered once through the existing
   job framework. Recovery SHALL retain its failed job record, consumed allowance and
@@ -363,7 +381,8 @@
   delivery failures SHALL NOT be retried through this exception.
   Before initial reservation or replacement delivery, admission SHALL verify
   fresh compatible GoodJob consumer advertisements and an available scheduler
-  for the recovery queue. Missing, mixed-version, stale or partial capability
+  for the recovery queue. Expanded retries SHALL require loaded protocol-2
+  bounded-attempt and typed assessor failure support. Missing, mixed-version, stale or partial capability
   evidence SHALL enqueue no job and consume no new allowance. Advertisements
   SHALL originate from the consumer process and prove loaded timeout-artifact
   and replacement-range support; another process SHALL NOT stamp that identity.
@@ -373,10 +392,12 @@
   only complete current approved evidence may release the scope gate, without
   granting review, CI or merge credit.
   *Code:* `app/services/conflict_repairs/automatic_scope_recovery.rb`,
+  `app/services/conflict_repairs/assess_scope.rb`,
   `app/jobs/reassess_automatic_conflict_scope_job.rb`,
   `app/services/conflict_repairs/scope_recovery_consumers.rb`,
   `config/initializers/scope_recovery_consumer.rb`.
   *Tests:* `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
+  `spec/services/conflict_repairs/assess_scope_spec.rb`,
   `spec/models/good_job/process_scope_consumer_spec.rb`.
 
 - [x] **AUTO-MERGE-016** — When the repository administrator has explicitly

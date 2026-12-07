@@ -15,7 +15,13 @@ The registry is CI-checked by `spec/services/temporal_patch_guards/registry_spec
 
 ## Sunset Rule
 
-A guard becomes removable when the oldest still-running execution for that workflow type started no earlier than the guard’s sunset boundary.
+A guard's old branch becomes eligible for SDK deprecation when the oldest
+still-running execution for that workflow type started no earlier than the
+guard's sunset boundary. Replace `patched` with `deprecate_patch` at the same
+command boundary before removing the compatibility marker entirely. Keep
+deprecation markers registered. Full removal requires observing that no open
+history retains the original non-deprecated marker and verifying saved replay;
+the date sweep alone does not prove this.
 
 The automated sweep stores only a date, not a deployment timestamp, so it evaluates removal conservatively:
 
@@ -43,4 +49,9 @@ Issue #2150 removed the expired `AgentExecutionWorkflow` guards:
 - `request_review_resolve_reviewer_from_project`
 - `resolve_review_threads_with_prompt_thread_ids`
 
-Those removals were safe without a live Temporal query because `AgentExecutionWorkflow` is runtime-bounded by `max_execution_seconds <= 86_400`, so workflows started before those April-May 2026 introductions could not still be running on May 21, 2026.
+The initial cleanup assumed the configured agent runtime bound proved that old
+Temporal executions had closed. A still-open May 22 history disproved that
+assumption. The quality-gate, MCP provisioning and pre-clone proxy markers now
+retain SDK deprecation calls so marked histories replay alongside newer,
+unmarked histories. Runtime limits do not replace live visibility and replay
+evidence.

@@ -4,6 +4,7 @@ require "rails_helper"
 
 RSpec.describe Workflows::AgentExecutionWorkflow do
   let(:workflow) { described_class.new }
+
   let(:input) do
     { project_id: 19, issue_id: 100, agent_run_id: 42,
       goal: "analyze_issue", continuation_mode: "acceptance_audit" }
@@ -17,6 +18,7 @@ RSpec.describe Workflows::AgentExecutionWorkflow do
   let(:calls) { [] }
 
   before do
+    allow(Temporalio::Workflow).to receive(:deprecate_patch)
     allow(Temporalio::Workflow).to receive_messages(logger: Rails.logger, patched: true)
     allow(workflow).to receive_messages(current_workflow_id: "terminal-control-test",
       check_quality_gate: { allowed: true })

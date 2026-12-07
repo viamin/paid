@@ -4,6 +4,8 @@ module ConflictRepairs
   # @spec AUTO-MERGE-015
   class AutomaticScopeRecovery
     METADATA_KEY = "automatic_scope_recovery"
+    MAX_EXECUTION_ATTEMPTS = 3
+    EXECUTION_WINDOW = 15.minutes
 
     def self.call(project:, issue:, head_sha:, base_sha:)
       run = AgentRun.where(project:, issue:, goal: "create_pr", focus: "merge_conflict",
@@ -22,8 +24,11 @@ module ConflictRepairs
           return unless followup_available?(project, issue)
 
           job = ReassessAutomaticConflictScopeJob.new(run.id)
+          admitted_at = Time.current
           metadata = { "job_id" => job.job_id, "requested_by_id" => actor.id,
-            "head_sha" => head_sha, "base_sha" => base_sha, "status" => "queued", "admitted_at" => Time.current.iso8601 }
+            "head_sha" => head_sha, "base_sha" => base_sha, "status" => "queued", "admitted_at" => admitted_at.iso8601,
+            "deadline_at" => (admitted_at + EXECUTION_WINDOW).iso8601,
+            "attempts_consumed" => 0, "max_execution_attempts" => MAX_EXECUTION_ATTEMPTS, "attempts" => [] }
           run.update!(external_metadata: run.external_metadata.merge(METADATA_KEY => metadata))
           issue.update!(pr_followup_count: issue.pr_followup_count + 1)
           raise ActiveJob::EnqueueError, "Scope recovery enqueue aborted" unless job.enqueue

@@ -162,6 +162,8 @@ module Workflows
           return { success: false, paused: true, agent_run_id: agent_run_id }
         end
 
+        # @spec TEMPORAL-ORCHESTRATION-033
+        Temporalio::Workflow.deprecate_patch("agent-execution-quality-gate-v1")
         gate_result = check_quality_gate(
           project_id: project_id,
           issue_id: issue_id,
@@ -248,6 +250,8 @@ module Workflows
         # Always run unconditionally — returns empty lists when no MCP servers
         # are configured. Must run before container provisioning so sidecar
         # URLs are available when the agent starts.
+        # @spec TEMPORAL-ORCHESTRATION-033
+        Temporalio::Workflow.deprecate_patch("provision_mcp_servers_v1")
         run_activity(Activities::ProvisionMcpServersActivity,
           { agent_run_id: agent_run_id }, timeout: 120)
 
@@ -289,6 +293,8 @@ module Workflows
         # effectively pausing the workflow until credentials are available.
         skip_clone = goal.in?(%w[create_issue analyze_issue]) && source_pull_request_number.blank?
         unless skip_clone
+          # @spec TEMPORAL-ORCHESTRATION-033
+          Temporalio::Workflow.deprecate_patch("check_proxy_health_before_clone")
           ensure_proxy_healthy(agent_run_id)
         end
 

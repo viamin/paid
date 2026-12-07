@@ -10,9 +10,21 @@
   operating configuration. It SHALL preserve the editing checkout, index,
   untracked work and private snapshots. Missing evidence, unsafe paths,
   configuration conflicts and source drift SHALL defer before worker signals.
-  *Code:* `bin/lib/dev_executor_handoff.py`.
+  An orphaned primary tmux fallback SHALL require exact user-owned server and
+  service-pane identities, no live primary Overmind and no unknown panes; its
+  server and descendants SHALL remain bound through absence verification.
+  An AgentExecutionWorkflow source transition SHALL require bounded successful
+  replay of every open execution against target code with a stable execution
+  inventory. Unknown changes, replay failures, incomplete histories, unavailable
+  observations and exhausted bounds SHALL defer before signals. Qualification
+  SHALL NOT schedule activities, reset histories or change workflow state.
+  Patch-registry changes outside the AgentExecutionWorkflow section SHALL defer;
+  both registry inputs SHALL remain bounded to 64 KiB and bound to the compared
+  old and target revisions.
+  *Code:* `bin/lib/dev_executor_handoff.py`, `lib/paid/dev_executor_workflow_replay.rb`.
   *Tests:* `spec/lib/paid/dev_executor_handoff_spec.rb`,
-  `spec/support/dev_executor_handoff_cases.py`.
+  `spec/support/dev_executor_handoff_cases.py`,
+  `spec/lib/paid/dev_executor_workflow_replay_spec.rb`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-016** — While an accepted-executor
   transition owns maintenance, ordinary generation updates SHALL defer. Paid

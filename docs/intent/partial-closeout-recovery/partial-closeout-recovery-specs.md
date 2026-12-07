@@ -461,7 +461,9 @@
   existing audit recorder. The event SHALL identify the actor and original
   AgentRun and retain the pinned branch, result/source commit identity,
   requested phase, boundary, and queued job provenance; it SHALL NOT represent
-  an execution or claim. An enqueue refusal, unconfirmed request, authorization
+  an execution or claim. Paid SHALL serialize the waiting-state check and request
+  acceptance against transitions of the original AgentRun.
+  An enqueue refusal, unconfirmed request, authorization
   denial, tenant denial, or non-waiting run SHALL create no accepted-request
   event. If queueing succeeds but audit persistence fails, Paid SHALL report
   the queued-but-unaudited partial outcome without retrying the job or
@@ -470,6 +472,7 @@
   `app/controllers/projects/agent_runs_controller.rb`,
   `app/mcp/tools/retry_source_closure.rb`, `app/models/account_activity_event.rb`.
   *Test:* `spec/services/partial_closeouts/request_source_closure_recovery_spec.rb`,
+  `spec/services/partial_closeouts/request_source_closure_recovery_call_spec.rb`,
   `spec/requests/projects/source_closure_recovery_spec.rb`.
   *Tool test:* `spec/mcp/tools/retry_source_closure_spec.rb`.
 
