@@ -102,6 +102,45 @@ RSpec.describe ConflictRepairs::AssessScope do
     expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment was unavailable (AgentHarness::Error)")
   end
 
+  describe "typed unavailable failures" do
+    [
+      [ AgentHarness::TimeoutError, "transient_harness_timeout" ],
+      [ AgentHarness::RateLimitError, "transient_provider" ],
+      [ AgentHarness::AuthenticationError, "authentication_failure" ],
+      [ AgentHarness::ConfigurationError, "configuration_failure" ],
+      [ AgentHarness::Error, "deterministic_unavailable" ]
+    ].each do |error_class, category|
+      it "retains the machine category for #{error_class}" do # @spec AUTO-MERGE-015
+        allow(Llm::Request).to receive(:call).and_raise(error_class.new("TimeoutError text is not authority"))
+
+        result = described_class.call(agent_run:, base_comparison:, result_comparison:)
+
+        expect(result).to have_attributes(status: "unavailable", failure_category: category)
+        expect(result.to_h.keys).to contain_exactly("status", "explanation", "base_imported_paths", "repair_authored_paths")
+      end
+    end
+
+    it "retains a wrapped typed transport category without changing the activity payload" do # @spec AUTO-MERGE-015
+      error = AgentHarness::Error.new("Request failed", original_error: Faraday::ConnectionFailed.new("Connection lost"))
+      allow(Llm::Request).to receive(:call).and_raise(error)
+
+      result = described_class.call(agent_run:, base_comparison:, result_comparison:)
+
+      expect(result).to have_attributes(status: "unavailable", failure_category: "transient_transport")
+      expect(result.to_h.keys).to contain_exactly("status", "explanation", "base_imported_paths", "repair_authored_paths")
+    end
+
+    it "retains a wrapped SSL category without changing the activity payload" do # @spec AUTO-MERGE-015
+      error = AgentHarness::Error.new("Request failed", original_error: Faraday::SSLError.new("SSL_read interrupted"))
+      allow(Llm::Request).to receive(:call).and_raise(error)
+
+      result = described_class.call(agent_run:, base_comparison:, result_comparison:)
+
+      expect(result).to have_attributes(status: "unavailable", failure_category: "transient_transport")
+      expect(result.to_h.keys).to contain_exactly("status", "explanation", "base_imported_paths", "repair_authored_paths")
+    end
+  end
+
   it "bounds the harness request by the supplied enclosing deadline" do # @spec AUTO-MERGE-011
     response = instance_double(AgentHarness::Response, success?: true,
       output: { approved: true, explanation: "ok", base_imported_paths: [ "docs/base.md" ],
@@ -341,5 +380,13 @@ RSpec.describe ConflictRepairs::AssessScope do
 
   def response(output)
     instance_double(AgentHarness::Response, success?: true, output:)
+  end
+
+  it "preserves a typed timeout category when the harness times out" do # @spec AUTO-MERGE-015
+    allow(AgentHarness.conductor).to receive(:execute_direct).and_raise(AgentHarness::TimeoutError, "provider timeout")
+
+    result = described_class.call(agent_run:, base_comparison:, result_comparison:)
+
+    expect(result).to have_attributes(status: "unavailable", failure_category: "transient_harness_timeout")
   end
 end

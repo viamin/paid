@@ -161,6 +161,7 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
       expect(actionable_review).to include("No local tests were run")
       expect(actionable_review).to include("not a clean review or merge authorization")
       expect(actionable_review).to include("inline comments")
+      expect(actionable_review).to include("<!-- paid-review-environment-unavailable -->")
     end
   end
 

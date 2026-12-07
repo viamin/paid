@@ -71,6 +71,7 @@ RSpec.describe PullRequests::ProgressState, :no_db do
       :result_commit_sha,
       :operational_failure_flag,
       :provider_unavailable_flag,
+      :external_metadata,
       keyword_init: true
     ) do
       def finished?

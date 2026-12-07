@@ -59,8 +59,9 @@ RSpec.describe StagedCiWorkflow, :no_db do
     job = workflow("ci").fetch("jobs").fetch("ready-validation")
     script = job.fetch("steps").first.fetch("run")
     %w[success failure cancelled skipped].each do |result|
-      env = { "LINT_RESULT" => "success", "SCHEMA_RESULT" => result, "PERFORMANCE_RESULT" => "success",
-              "CONTRACTS_CHANGED" => "", "PERFORMANCE_CHANGED" => "" }
+      env = { "LINT_RESULT" => "success", "PACT_RESULT" => "success", "SCHEMA_RESULT" => result,
+              "MIGRATIONS_RESULT" => "success", "PERFORMANCE_RESULT" => "success",
+              "CONTRACTS_CHANGED" => "", "MIGRATIONS_CHANGED" => "", "PERFORMANCE_CHANGED" => "" }
       _out, _err, status = Open3.capture3(env, "bash", "-e", "-c", script)
       expect(status.success?).to eq(result == "success")
     end
@@ -69,10 +70,45 @@ RSpec.describe StagedCiWorkflow, :no_db do
   # @spec STAGED-CI-005
   it "accepts a skipped specialized job only with explicit unrelated-change evidence" do
     script = workflow("ci").fetch("jobs").fetch("ready-validation").fetch("steps").first.fetch("run")
-    env = { "LINT_RESULT" => "success", "SCHEMA_RESULT" => "skipped", "PERFORMANCE_RESULT" => "skipped",
-            "CONTRACTS_CHANGED" => "false", "PERFORMANCE_CHANGED" => "false" }
+    env = { "LINT_RESULT" => "success", "PACT_RESULT" => "skipped", "SCHEMA_RESULT" => "skipped",
+            "MIGRATIONS_RESULT" => "skipped", "PERFORMANCE_RESULT" => "skipped", "CONTRACTS_CHANGED" => "false",
+            "MIGRATIONS_CHANGED" => "false", "PERFORMANCE_CHANGED" => "false" }
     _out, _err, status = Open3.capture3(env, "bash", "-e", "-c", script)
     expect(status).to be_success
+  end
+
+  # @spec STAGED-CI-012
+  it "requires every selected specialist job before ready validation passes" do
+    script = workflow("ci").fetch("jobs").fetch("ready-validation").fetch("steps").first.fetch("run")
+    results = { "SCHEMA_RESULT" => "success", "PACT_RESULT" => "success", "MIGRATIONS_RESULT" => "success", "PERFORMANCE_RESULT" => "success" }
+    detector = { "CONTRACTS_CHANGED" => "true", "MIGRATIONS_CHANGED" => "true", "PERFORMANCE_CHANGED" => "true" }
+
+    results.each_key do |failed_result|
+      env = results.merge(failed_result => "failure", "LINT_RESULT" => "success").merge(detector)
+      _out, _err, status = Open3.capture3(env, "bash", "-e", "-c", script)
+      expect(status).not_to be_success
+    end
+  end
+
+  # @spec STAGED-CI-012
+  it "rejects skipped specialists when detector evidence is missing" do
+    script = workflow("ci").fetch("jobs").fetch("ready-validation").fetch("steps").first.fetch("run")
+    env = { "LINT_RESULT" => "success", "SCHEMA_RESULT" => "skipped", "PACT_RESULT" => "skipped",
+            "MIGRATIONS_RESULT" => "skipped", "PERFORMANCE_RESULT" => "skipped" }
+    _out, _err, status = Open3.capture3(env, "bash", "-e", "-c", script)
+    expect(status).not_to be_success
+  end
+
+  # @spec TEST-SUITE-054
+  it "retains full normal-test, coverage, system, security, and CodeQL coverage" do
+    ci = workflow("ci")
+    expect(ci.fetch("jobs").fetch("test-shards").fetch("strategy").fetch("matrix").fetch("shard")).to eq([ 0, 1, 2, 3, 4 ])
+    expect(ci.fetch("jobs").fetch("test").fetch("steps").map { |step| step["run"] }.join("\n")).to include("bin/rspec-coverage")
+    expect(workflow("system_tests").fetch(true)).to have_key("pull_request")
+    expect(workflow("security").fetch(true)).to have_key("pull_request")
+    expect(workflow("codeql").fetch("jobs").fetch("analyze").fetch("strategy").fetch("matrix").fetch("language"))
+      .to eq(%w[actions javascript-typescript python ruby])
+    expect(ci.fetch("env").fetch("PAID_TIA_SELECTIVE_ENABLED")).to include("PAID_TIA_SELECTIVE_ENABLED")
   end
 
   # @spec STAGED-CI-005
@@ -97,7 +133,8 @@ RSpec.describe StagedCiWorkflow, :no_db do
       *workflow("agent-image").fetch("jobs").values ]
     static_jobs.each do |job|
       expect(job.fetch("env").fetch("BUNDLE_WITHOUT")).to eq("temporal")
-      expect(job.fetch("steps").none? { |step| step["run"].to_s.include?("bin/install-temporal-build-tools") }).to be(true)
+      expect(job.fetch("steps").map { |step| step["run"] }.join("\n"))
+        .not_to match(%r{^\s*(?:\./)?bin/install-temporal-build-tools(?:\s|$)})
     end
     %w[mcp-write-tool-inventory test-shards migrations pact-provider-verification].each do |name|
       expect(ci_jobs.fetch(name).fetch("env", {}).fetch("BUNDLE_WITHOUT", "")).not_to include("temporal")

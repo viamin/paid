@@ -25,6 +25,9 @@ from dev_worker_snapshot import SourceSnapshot
 
 
 ROLES = ('poll', 'agent')
+# The fixed Overmind options of the separate SDK supervisor. Recovery compares
+# the complete launch arguments, so this shape is the single source of truth.
+SDK_SUPERVISOR_ARGUMENTS = ('--daemonize', '--any-can-die', '--no-port', '--timeout', '45')
 BOOTSTRAP_ENVIRONMENT_OVERRIDES = ('BUNDLE_BIN_PATH', 'BUNDLE_GEMFILE', 'BUNDLER_SETUP', 'BUNDLER_VERSION',
                                    'RUBYLIB', 'RUBYOPT', 'RUBYGEMS_GEMDEPS', 'PORT', 'TMUX')
 COMPATIBLE_PREFIXES = ('app/services/', 'app/models/', 'app/jobs/', 'app/controllers/',
@@ -450,11 +453,15 @@ class Generations:
             return environment
         return None
 
-    def primary_socket_absent(self):
+    def primary_socket_path(self):
         path = Path(self.environment.get('PAID_DEV_UPDATE_OVERMIND_SOCKET',
                                          self.environment.get('OVERMIND_SOCKET', str(self.root / '.overmind.sock'))))
         if not path.is_absolute():
             path = self.root / path
+        return path
+
+    def primary_socket_absent(self):
+        path = self.primary_socket_path()
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
                 probe.settimeout(1)
@@ -690,8 +697,8 @@ end
             self.verify_signing_configuration(source, environment, state['signing_digest'])
             state['launch_requested'] = True
             self.save(state)
-            self.command(['overmind', 'start', '--daemonize', '--any-can-die', '--no-port',
-                          '--timeout', '45', '--root', str(source), '--procfile', str(procfile),
+            self.command(['overmind', 'start', *SDK_SUPERVISOR_ARGUMENTS,
+                          '--root', str(source), '--procfile', str(procfile),
                           '--socket', socket], cwd=source, environment=environment)
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:

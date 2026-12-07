@@ -97,6 +97,21 @@ fails, new histories preserve the original workflow failure, log the unavailable
 bookkeeping operation and continue normal cleanup/janitor handling; they do not
 invent a terminal database write, assessment or renewed retry allowance.
 
+The stale-run detector may reconcile missing failure bookkeeping before the
+execution-age timeout only after fresh Temporal evidence reports FAILED for
+the same stored workflow identity, including its execution run ID when recorded.
+The latest owned container, service and worktree cleanup phases must have
+completed, with no container, runner or service-container identity remaining.
+Retained worktree records must be marked cleaned; an archived path must match
+its cleaned record. Preserve these records and service configuration history
+without repeating cleanup. Active or unverified worktree ownership defers recovery.
+Inspect at most five candidates per sweep with five-second, nonretrying status
+reads. Recheck identity, cleanup and running state under the row lock; preserve
+finished runs, withheld verification, human issue decisions and original scope
+evidence. Record failure, not an invented timeout, and resume normal queue
+processing without replaying work or renewing an allowance. Unknown or live
+workflows retain their existing recovery policy (TEMPORAL-ORCHESTRATION-032).
+
 Report-only acceptance audits do not provision a coding container, MCP server,
 service container, or worktree. New histories resolve cleanup ownership from
 the persisted run and execution-resource ledger behind the
@@ -114,6 +129,15 @@ cleanup and finite janitor path. The resolver's bounded failure fails safe to
 the legacy cleanup set. Unpatched histories retain their recorded cleanup
 commands. Only this metadata read moves to control capacity; expensive
 cleanup commands and long-running AI work remain on the agent queue (#5266).
+
+Workflow-task interruptions are not application outcomes. For new histories,
+select `cleanup-after-workflow-outcome-v1` before scheduling the first activity.
+An interruption outside Ruby's `StandardError` application-error hierarchy must
+escape without cleanup or terminal-state commands. Otherwise cleanup can yield,
+commit a partial task, and leave a history whose cleanup marker is absent on
+ordinary replay. Success, application failures, and cancellation retain their
+existing cleanup paths. Unpatched histories retain legacy ordering; the guard
+does not repair an already contaminated history (#6148).
 
 Post-push source-closure parking is also short control-plane state publication
 (#5268). New `AgentExecutionWorkflow` and `SourceClosureRecoveryWorkflow`
@@ -157,6 +181,13 @@ failure-marking and diagnostic-retention paths. No workflow-history structure
 changes, so in-flight runs replay unchanged, and no completion-path work
 moves to the bounded poll/control queue.
 
+Startup patch retirement must retain SDK deprecation markers for quality-gate,
+MCP provisioning and pre-clone proxy checks while open histories still contain
+their original markers. Preserve the current activity sequence for newer,
+unmarked histories. Runtime limits do not prove that Temporal executions closed.
+Qualify retirement against actual open histories and preserve sanitized replay
+fixtures for observed legacy command sequences.
+
 Worker boot eagerly loads the Rails application before workflow execution.
 Pre-Rails deployment identity capture loads the canonical trusted-measurement
 registry before its child namespace, retaining the allowlist and typed
@@ -196,7 +227,10 @@ queued row and re-enqueues that same processor; it never creates a replacement
 row or consumes another admission allocation. Before a new admission, the
 activity checks that migrations are current. A pending migration declines new
 work rather than relying on a Rails health endpoint that may be unavailable
-while a newly loaded execution path lacks its schema.
+while a newly loaded execution path lacks its schema. Readiness inspection
+covers every configured migration database through a connection-preserving
+Rails API. It must retain the caller's tenant-bound connection and active
+transaction, including deduplication and rollout locks.
 
 ## Human-input pauses and stale recovery
 
