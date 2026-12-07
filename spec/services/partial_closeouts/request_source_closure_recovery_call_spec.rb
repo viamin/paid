@@ -69,11 +69,10 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery, ".call" do
   end
 
   def with_persistent_queue
-    previous_adapter = SourceClosureRecoveryJob.queue_adapter
-    SourceClosureRecoveryJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+    allow(SourceClosureRecoveryJob).to receive(:queue_adapter).and_return(GoodJob::Adapter.new(execution_mode: :external))
     yield
   ensure
-    SourceClosureRecoveryJob.queue_adapter = previous_adapter
+    allow(SourceClosureRecoveryJob).to receive(:queue_adapter).and_call_original
     pending_recovery_jobs.destroy_all
   end
 
