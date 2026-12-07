@@ -1,4 +1,7 @@
+--require ./.ephemeral-tests/websocket_driver_qualify.rb
 --require spec_helper
+--pattern spec/channels/chat_channel_spec.rb,spec/channels/application_cable/connection_spec.rb
+--seed 6128
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/websocket-driver-actioncable.json
