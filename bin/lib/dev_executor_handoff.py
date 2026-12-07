@@ -249,8 +249,10 @@ class ExecutorHandoff:
 
     def primary_rows(self, workspace):
         workspace = Path(workspace).resolve()
+        primary_socket = (self.manager.primary_socket_path() if workspace == self.manager.root
+                          else workspace / '.overmind.sock')
         try:
-            output = self.manager.command(['overmind', 'status', '--socket', str(workspace / '.overmind.sock')],
+            output = self.manager.command(['overmind', 'status', '--socket', str(primary_socket)],
                                           cwd=workspace, timeout=5)
         except (OSError, subprocess.SubprocessError, HandoffError):
             if workspace != self.manager.root or not self.manager.primary_socket_absent():
@@ -271,7 +273,7 @@ class ExecutorHandoff:
         if source != generation / 'source' or self.manager.directory not in generation.parents:
             raise HandoffError('recorded primary source is unavailable')
         procfile = generation / 'Procfile.primary'
-        primary_socket = str(self.manager.root / '.overmind.sock')
+        primary_socket = str(self.manager.primary_socket_path())
         # Both supervisors are recognized by their complete launch arguments. A
         # changed or additional option means an unknown owner, so recovery
         # defers before any signal instead of binding a different supervisor.
