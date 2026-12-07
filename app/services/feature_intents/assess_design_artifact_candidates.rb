@@ -5,13 +5,14 @@ require "json"
 
 module FeatureIntents
   # Uses the harness for the semantic judgment left after deterministic
-  # traceability checks. The cache key includes both the artifact and candidate
-  # revisions, so a daily sweep never repeats an unchanged completed assessment.
+  # traceability checks. The cache key binds validation and artifact/candidate
+  # revisions, so a daily sweep reuses only validated completed assessments.
   # Unavailable or malformed responses are deliberately retried on the next sweep.
   # @spec DESIGN-RECONCILIATION-001
   class AssessDesignArtifactCandidates
     TIMEOUT = 45
     CANDIDATES_PER_ASSESSMENT = 50
+    CACHE_VERSION = 2
     Result = Data.define(:identity, :evidence, :complete) do
       def covered? = identity.present?
 
@@ -102,7 +103,13 @@ module FeatureIntents
 
     def response_payload(output)
       payload = JSON.parse(output.to_s)
-      payload if payload.is_a?(Hash)
+      return unless payload.is_a?(Hash) && payload.key?("issue_identity")
+
+      identity = payload["issue_identity"]
+      return unless identity.nil? || (identity.is_a?(String) && identity.present?)
+
+      explanation = payload["explanation"]
+      payload if explanation.is_a?(String) && explanation.present?
     rescue JSON::ParserError
       nil
     end
@@ -121,7 +128,7 @@ module FeatureIntents
     end
 
     def cache_key
-      [ "design-artifact-semantic-assessment", project.id, artifact[:path], artifact[:revision], Digest::SHA256.hexdigest(candidate_revisions) ].join(":")
+      [ "design-artifact-semantic-assessment", CACHE_VERSION, project.id, artifact[:path], artifact[:revision], Digest::SHA256.hexdigest(candidate_revisions) ].join(":")
     end
 
     def candidate_revisions
