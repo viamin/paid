@@ -21,7 +21,7 @@ module Paid
         metadata, filename = entry.delete_suffix("\0").split("\t", 2)
         mode, type, oid, size = metadata.split
         return false unless filename == path && mode == "100644" && type == "blob" &&
-          size.to_i.between?(1, 1024 * 1024)
+          size.to_i.between?(0, 1024 * 1024)
 
         content = RspecImpact.git(root, "cat-file", "blob", oid).force_encoding(Encoding::UTF_8)
         content.valid_encoding? && !content.include?("\0")
