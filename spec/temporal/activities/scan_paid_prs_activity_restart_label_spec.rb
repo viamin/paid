@@ -94,7 +94,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(issue.reload.pr_review_phase).to eq("restarted")
       end
 
-      # @spec PR-ESCALATION-029
+      # @spec PR-ESCALATION-033
       it "preserves every escalation reason and token allowance without a new owner transition" do
         Issue::PR_ESCALATION_REASONS.each do |reason|
           issue.update!(
@@ -118,7 +118,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         end
       end
 
-      # @spec PR-ESCALATION-029
+      # @spec PR-ESCALATION-033
       it "rejects untrusted, old-cycle, and stale-head draft transitions" do
         [
           draft_transition.with(actor_login: "outsider"),
@@ -134,7 +134,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         end
       end
 
-      # @spec PR-ESCALATION-029
+      # @spec PR-ESCALATION-033
       it "fails closed when transition history is unavailable and is idempotent after a valid restart" do
         allow(timeline_provider).to receive(:fetch_issue_timeline)
           .and_raise(Automation::Providers::WorkItemProvider::ProviderError, "unavailable")
@@ -164,6 +164,18 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         end
 
         expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(true)
+      end
+
+      # @spec PR-ESCALATION-033
+      it "rejects evidence when another scan changes the cycle during history retrieval" do
+        allow(timeline_provider).to receive(:fetch_issue_timeline) do
+          issue.update!(pr_escalation_started_at: 1.minute.from_now)
+          [ draft_transition ]
+        end
+
+        expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(false)
+        expect(issue.reload.pr_review_phase).to eq("escalated")
+        expect(repository_provider).not_to have_received(:remove_label)
       end
 
       # @spec PR-ESCALATION-033

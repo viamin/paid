@@ -6,7 +6,7 @@ require "ostruct"
 RSpec.describe Activities::ScanPaidPrsActivity do
   self.use_transactional_tests = false
 
-  # @spec PR-ESCALATION-029
+  # @spec PR-ESCALATION-033
   it "consumes one escalated draft transition when scans race" do
     project = create(:project, allowed_github_usernames: [ "owner" ])
     head_sha = "a" * 40

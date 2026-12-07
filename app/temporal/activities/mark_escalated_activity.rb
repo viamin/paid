@@ -43,7 +43,7 @@ module Activities
       # failed. Stamped even on same-phase re-escalations so the marker always
       # names the current cycle.
       # @spec PR-ESCALATION-002 @spec PR-ESCALATION-004 @spec PR-ESCALATION-019
-      # @spec PR-ESCALATION-029
+      # @spec PR-ESCALATION-033
       # @spec PR-ESCALATION-025
       issue.update!(
         pr_review_phase: "escalated",

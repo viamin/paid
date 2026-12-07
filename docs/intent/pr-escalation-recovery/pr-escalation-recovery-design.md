@@ -92,7 +92,8 @@ Three owner-initiated ways in, one outcome:
    owner converted it to draft after the current scan cycle began and while the
    cycle's recorded HEAD remains current. An escalated PR uses its escalation
    start as that cycle boundary. A ready cycle records its first observed ready
-   timestamp and HEAD; unrelated scans do not move that boundary. A new HEAD
+   timestamp and HEAD in `pr_ready_cycle_started_at` and
+   `pr_ready_cycle_head_sha`; unrelated scans do not move that boundary. A new HEAD
    can begin a new ready cycle only while the provider still reports ready.
    Existing ready rows without that observation fail closed when already draft.
    Label integration mode is independent of owner conversion authority. Fetch
