@@ -136,7 +136,7 @@ module Activities
       parsed.merge(
         sufficient_context: false,
         reasoning: "A trusted repair acceptance target is required before implementation.",
-        missing_context_areas: (parsed[:missing_context_areas] + [ "incident repair acceptance target" ]).uniq
+        missing_context_areas: (parsed[:missing_context_areas].to_a + [ "incident repair acceptance target" ]).uniq
       )
     end
 

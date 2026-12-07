@@ -18,6 +18,12 @@ RSpec.describe ExceptionHandler::RepairTarget do
     expect(described_class.pending?(issue)).to be(false)
   end
 
+  it "does not treat a legacy incident without the pending marker as pending" do
+    create(:exception_incident, account: project.account, project:, github_issue_number: issue.github_number)
+
+    expect(described_class.pending?(issue)).to be(false)
+  end
+
   it "replaces only the pending target while retaining the incident report" do
     create(:exception_incident, account: project.account, project:, github_issue_number: issue.github_number)
     issue.update!(body: "Incident report\n\n#{described_class::HEADING}\n#{described_class::PENDING}")

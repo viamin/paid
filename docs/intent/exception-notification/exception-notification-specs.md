@@ -52,5 +52,8 @@
   `app/temporal/activities/enhance_issue_activity.rb`,
   `app/services/partial_closeouts/audit_evidence.rb`.
   *Tests:* `spec/services/exception_handler/issue_filer_spec.rb`,
+  `spec/services/exception_handler/repair_target_spec.rb`,
+  `spec/services/partial_closeouts/audit_evidence_spec.rb`,
   `spec/temporal/activities/analyze_issue_activity_spec.rb`,
-  `spec/temporal/activities/enhance_issue_activity_spec.rb`.
+  `spec/temporal/activities/enhance_issue_activity_spec.rb`,
+  `spec/migrations/sync_incident_repair_target_prompt_spec.rb`.
