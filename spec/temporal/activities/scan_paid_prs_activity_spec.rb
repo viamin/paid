@@ -12688,8 +12688,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       })
     end
 
-    def stub_current_non_strict_tdd_review(review_body:, purpose_bound: true, head_sha: "abc123")
-      reviewed_at = 1.hour.ago
+    def stub_current_non_strict_tdd_review(review_body:, purpose_bound: true, head_sha: "abc123",
+      reviewed_at: 1.hour.ago, review_posted_at: reviewed_at, review_id: 1)
       create(:agent_run, :completed,
         project: project,
         source_pull_request_number: 42,
@@ -12701,7 +12701,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           project: project,
           source_pull_request_number: 42,
           trigger_type: "automatic",
-          review_posted_at: reviewed_at,
+          review_posted_at:,
+          review_url: "https://github.com/#{project.full_name}/pull/42#pullrequestreview-#{review_id}",
           completed_at: 50.minutes.ago,
           external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
       end
@@ -12709,7 +12710,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         draft: true,
         checks: [ { name: "rspec", conclusion: "failure" } ],
         reviews: [ {
-          id: 1,
+          id: review_id,
           user_login: "paid-code-reviewer[bot]",
           state: "COMMENTED",
           body: review_body,
@@ -13275,6 +13276,22 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(decision_types_for(result)).not_to include("queue_create_pr_run")
       expect(pull_request.reload.labels).to include("paid-tests-ready-for-review")
       expect(pull_request.labels).not_to include("paid-tests-approved")
+    end
+
+    it "matches a clean test-contract review by its GitHub review identity rather than timestamp precision" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      pull_request
+      reviewed_at = 1.hour.ago.change(usec: 0)
+      stub_non_strict_tdd_review(
+        review_body: "Tests look good. <!-- paid-review-clean -->",
+        reviewed_at:,
+        review_posted_at: reviewed_at + 0.123456.seconds
+      )
+
+      result = activity.execute(project_id: project.id)
+
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(pull_request.reload.labels).to include("paid-tests-approved")
     end
 
     it "recognizes a clean dedicated review when ordinary reviews are disabled" do

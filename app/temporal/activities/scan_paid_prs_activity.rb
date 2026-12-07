@@ -1108,8 +1108,22 @@ module Activities
       latest = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
       return unless review_bot_review_status_from(reviews, latest) == :clean
 
-      run = attempted_automatic_review_runs(project, issue).completed.find_by(review_posted_at: latest[:submitted_at])
-      run&.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE ? run.review_posted_at : nil
+      run = tracked_tdd_test_contract_review_run(project, issue, latest[:id])
+      run&.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE ? latest[:submitted_at] : nil
+    end
+
+    # GitHub rounds submitted_at to seconds, while posting paths record their
+    # local completion time. The review URL contains GitHub's stable review ID;
+    # callers retain GitHub's timestamp for ordering review-thread comments.
+    # @spec TDD-PR-008
+    def tracked_tdd_test_contract_review_run(project, issue, review_id)
+      review_id = review_id.to_s
+      return unless review_id.match?(/\A\d+\z/)
+
+      attempted_automatic_review_runs(project, issue).completed
+        .where("review_url LIKE ?", "%#pullrequestreview-#{review_id}")
+        .order(review_posted_at: :desc)
+        .first
     end
 
     def tdd_review_current_for_revision?(project, issue, review, pr_data: nil)
