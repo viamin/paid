@@ -947,7 +947,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(pr_issue.reload.last_scanned_head_sha).to eq("def456")
       end
 
-      # @spec INBOX-PROGRESS-002 PR-ESCALATION-029
+      # @spec INBOX-PROGRESS-002 PR-ESCALATION-033
       it "retains the assessed head when a later draft scan observes a new head" do
         project.update!(auto_merge_mode: "all", owner_reviewer_login: "viamin")
         pr_issue.update!(pr_review_phase: "ready")
@@ -10346,7 +10346,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(automation_scan_results(result)).to eq([])
       end
 
-      # @spec PR-ESCALATION-001 PR-ESCALATION-029
+      # @spec PR-ESCALATION-001 PR-ESCALATION-033
       it "does not emit owner_approved while the PR remains draft without an authorized conversion" do
         stub_github_for_pr(
           draft: true,

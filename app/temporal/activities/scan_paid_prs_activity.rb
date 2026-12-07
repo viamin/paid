@@ -1618,7 +1618,7 @@ module Activities
     # Dismissal and draft-restart detection run ahead of this method in
     # scan_pr. Owner approval is checked here because it is an owner action
     # clearing the way to merge, not automation continuing on its own.
-    # @spec PR-ESCALATION-001 @spec PR-ESCALATION-029
+    # @spec PR-ESCALATION-001 @spec PR-ESCALATION-033
     def scan_escalated_pr(project, client, issue, pr_data: nil)
       return nil unless project.auto_merge_enabled?
 
