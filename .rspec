@@ -2,7 +2,7 @@
 --format progress
 --color
 --default-path spec
---pattern {spec/jobs/reassess_conflict_repair_scope_job_spec.rb,spec/models/good_job/process_scope_consumer_spec.rb,spec/services/agent_runs/diagnose_error_spec.rb,spec/services/conflict_repairs/assess_scope_spec.rb,spec/services/conflict_repairs/automatic_scope_recovery_spec.rb,spec/services/conflict_repairs/reassess_scope_concurrency_spec.rb,spec/services/conflict_repairs/reassess_scope_spec.rb,spec/services/containers/standalone_text_executor_spec.rb,spec/services/knowledge/decisions/draft_spec.rb,spec/services/llm/generate_agent_update_summary_spec.rb,spec/services/llm/generate_issue_title_spec.rb,spec/services/llm/generate_pr_description_spec.rb,spec/services/llm/request_caller_inventory_spec.rb,spec/services/llm/request_spec.rb,spec/services/llm/request_trace_lifetime_spec.rb,spec/services/models/meta_agent_selector_spec.rb,spec/services/prompt_evolution/mutate_spec.rb,spec/services/screenshots/derive_hints_spec.rb,spec/services/strategy_evolution/mutate_spec.rb,spec/services/style_guide_evolution/mutate_spec.rb,spec/services/style_guides/compress_spec.rb,spec/services/style_guides/extract_spec.rb,spec/temporal/activities/create_pull_request_activity_spec.rb,spec/temporal/activities/decompose_feature_activity_spec.rb}
+--pattern {spec/services/llm/request_caller_inventory_spec.rb}
 --seed 6122
 --format json
 --out tmp/test_prof/scope-deadline.json
