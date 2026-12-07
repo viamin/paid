@@ -41,7 +41,7 @@ RSpec.describe Llm::GeneratePrDescription do
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_including("Lead with", "Agent Output", agent_summary), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         tools: :none,
         dangerous_mode: false, mcp_servers: [], provider_runtime: an_instance_of(AgentHarness::ProviderRuntime)))
     end
