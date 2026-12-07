@@ -7,6 +7,7 @@ module Llm
   # Routes application text through owned, configured runners and credentials.
   class Request
     MAX_ATTEMPTS = 5
+    DEADLINE_PROTOCOL = 1
     FROZEN_ATTEMPT_TRACES = {}
     IMMEDIATE_ATTEMPT_TRACES = ObjectSpace::WeakMap.new
     FROZEN_ATTEMPT_TRACES_LOCK = Mutex.new
@@ -236,8 +237,12 @@ module Llm
       attempt[:model] = runtime.model
       validate_model_policy!(runner, @policy_model_id || runtime.model)
       text_transport_options = runner.api_key? ? {} : { text_transport: :cli }
+      timeout = [ timeout, deadline - monotonic_now ].min
+      raise AgentHarness::TimeoutError, "LLM request timeout exhausted during setup" unless timeout.positive?
+
       response = provider.send_message(prompt: @prompt, timeout: timeout, mode: :text, tools: :none, dangerous_mode: false,
         mcp_servers: [], provider_runtime: runtime, **text_transport_options)
+      raise AgentHarness::TimeoutError, "LLM request timeout exhausted during provider work" if monotonic_now >= deadline
       attempt[:provider] = response.provider.to_s if response.respond_to?(:provider) && response.provider.present?
       attempt[:model] = response.model if response.respond_to?(:model) && response.model.present?
       response

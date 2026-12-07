@@ -7,7 +7,7 @@ module ConflictRepairs
   # It performs no coding and never rewrites the producer's history.
   # @spec AUTO-MERGE-011
   class ReassessScope
-    SCOPE_RECOVERY_PROTOCOL = 2
+    SCOPE_RECOVERY_PROTOCOL = 3
     TIMEOUT = 45
     PUBLICATION_RESERVE_SECONDS = 5
     # Adapter rescues of StandardError must not renew the enclosing deadline.

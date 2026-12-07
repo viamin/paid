@@ -11,7 +11,7 @@ module ConflictRepairs
   # demands classification of evidence it did not supply (#5312).
   # @spec AUTO-MERGE-010 AUTO-MERGE-011 AUTO-MERGE-013 AUTO-MERGE-015
   class AssessScope
-    SCOPE_RECOVERY_PROTOCOL = 2
+    SCOPE_RECOVERY_PROTOCOL = 3
     TIMEOUT = 45
     MINIMUM_REQUEST_SECONDS = 1
     MAX_COMPARE_FILES = 300

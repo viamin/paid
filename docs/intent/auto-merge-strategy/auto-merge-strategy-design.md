@@ -364,3 +364,10 @@ unavailable evidence only while bounded publication remains possible; otherwise
 the existing finite job retry path retains the unresolved scope stop. Structured
 phase timing names the boundary and elapsed budget without provider content.
 This does not renew the producer, allow coding, or change retry allowances.
+
+The standalone job's existing timeout wraps tenant/query-monitor setup as well
+as its perform body. Its absolute deadline reaches the assessor and text route;
+model resolution reduces the provider allocation, and late responses are not
+accepted. Scope consumer protocol 3 requires the inherited job wrapper and all
+assessor components, plus text deadline protocol 1. Missing or mixed loaded
+capabilities prevent new automatic admission without charging an allowance.
