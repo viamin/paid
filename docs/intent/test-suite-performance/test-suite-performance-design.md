@@ -794,7 +794,9 @@ remain authoritative.
 
 Markdown under `docs/intent/` accompanies LID-linked changes. The reviewed
 source-input audit identifies its local readers and retains their structural
-contracts in the always-run set. The local Markdown reader in the operations
+contracts in the always-run set. Empty regular UTF-8 Markdown uses the same
+audited-input path; structural contracts still validate its contents.
+The local Markdown reader in the operations
 contract catalog is covered by its existing always-run spec; config, script,
 library and Paid structural contracts also remain always-run. API schemas,
 corpus manifests and operator guides outside this namespace retain full scope.

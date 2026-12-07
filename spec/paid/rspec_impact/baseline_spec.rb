@@ -91,7 +91,15 @@ RSpec.describe Paid::RspecImpact::Baseline do
 
   def zip(path, files)
     input = JSON.generate(files)
-    code = "import json,sys,zipfile; z=zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED); [z.writestr(k,v) for k,v in json.load(sys.stdin).items()]; z.close()"
+    code = <<~PYTHON
+      import json
+      import sys
+      import zipfile
+
+      with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as archive:
+          for name, content in json.load(sys.stdin).items():
+              archive.writestr(name, content)
+    PYTHON
     _out, error, status = Open3.capture3("python3", "-I", "-c", code, path, stdin_data: input)
     raise error unless status.success?
   end
@@ -547,15 +555,17 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(plan.fetch("known_document_inputs")).to eq([ "docs/intent/example/example-specs.md" ])
   end
 
-  # @spec TEST-SUITE-057
-  it "keeps structural contracts for an intent-only change" do
-    api = published_client
-    write("docs/intent/example/example-design.md", "# Design\n")
-    git("add", "--", "docs/intent/example/example-design.md")
-    git("commit", "-qm", "intent change")
-    plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+  { "an intent-only change" => "# Design\n", "an empty intent document" => "" }.each do |description, content|
+    # @spec TEST-SUITE-057
+    it "keeps structural contracts for #{description}" do
+      api = published_client
+      write("docs/intent/example/example-design.md", content)
+      git("add", "--", "docs/intent/example/example-design.md")
+      git("commit", "-qm", "intent change")
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
 
-    expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ])
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ])
+    end
   end
 
   [ "docs/intent/example/plan with spaces.md", "docs/intent/example/plan[abc].md" ].each do |path|
