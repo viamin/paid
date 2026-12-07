@@ -1,6 +1,6 @@
 # Paid PR closeout and auto-pick unblock queue
 
-Snapshot: 2026-12-07 14:36 UTC. Refresh GitHub and Paid state before acting; this checklist
+Snapshot: 2026-12-07 14:43 UTC. Refresh GitHub and Paid state before acting; this checklist
 is a navigation aid, not merge authorization or current runtime evidence.
 
 ## Priority
@@ -27,7 +27,7 @@ modified or untracked paths. Preserve all of them:
 | --- | --- | --- |
 | [#6207](https://github.com/viamin/paid/pull/6207) | 29 feature paths match qualified `73ab7f2`; current `027eb409` changes only the dependency pin | Merged as `2aafbc20` after full CI passed 33,270 examples and all normal gates; #6206 closed, #6122 operating acceptance remains open |
 | [#6208](https://github.com/viamin/paid/pull/6208) | Initial guard app/spec match `384da8e`; two intent files contain only its owning additions | Initial full CI passed 33,262 examples; the corrected guard passed 965 examples across seven whole files and is awaiting combined full CI |
-| [#6166](https://github.com/viamin/paid/pull/6166) | Nine feature paths match `c5eb187` exactly | Five whole files passed 110 examples, including all eleven prior failures; current `18a5576` has passed security, full CI pending |
+| [#6166](https://github.com/viamin/paid/pull/6166) | Nine feature paths match `c5eb187` exactly | Five whole files passed 110 examples, including all eleven prior failures; current `18a5576` passed security and full CI (33,270 examples); independent review remains pending |
 | Accepted source | Ten paths match accepted `d5bb1489` | #6165 merged; #6103 remains open for fresh operating evidence |
 | Foreign work | Seven retained startup paths associated with #6189, plus the user note `in_progress_sessions.md` | Preserve these preimages; no claim that they equal the latest PR head |
 
