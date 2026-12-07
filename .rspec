@@ -1,8 +1,6 @@
 --require spec_helper
---require ./spec/services/partial_closeouts/request_source_closure_recovery_call_spec.rb
---pattern spec/jobs/source_closure_recovery_job_spec.rb
+--pattern spec/services/partial_closeouts/request_source_closure_recovery_call_spec.rb,spec/jobs/source_closure_recovery_job_spec.rb
 --seed 65019
---order defined
 --format progress
 --format json
 --out tmp/test_prof/native-build-adapter-red.json
