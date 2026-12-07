@@ -83,6 +83,41 @@ RSpec.describe Llm::Request do
     )
   end
 
+  # @spec LLM-ROUTING-013 AUTO-MERGE-011
+  it "does not start provider work after model resolution exhausts the enclosing deadline" do
+    now = 100.0
+    clock = ->(_) { now }
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(Runners::ResolveTierModel).to receive(:call).and_wrap_original do |method, **options|
+      result = method.call(**options)
+      now = 120.0
+      result
+    end
+
+    expect {
+      described_class.call(agent_run: run, prompt: "Assess", timeout: 60, deadline: 120.0, clock:)
+    }.to raise_error(AgentHarness::TimeoutError)
+
+    expect(provider).not_to have_received(:send_message)
+    expect(standalone_executor).to have_received(:close)
+  end
+
+  # @spec LLM-ROUTING-013 AUTO-MERGE-011
+  it "passes only the budget remaining after model resolution to the provider" do
+    now = 100.0
+    clock = ->(_) { now }
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(Runners::ResolveTierModel).to receive(:call).and_wrap_original do |method, **options|
+      result = method.call(**options)
+      now = 110.0
+      result
+    end
+
+    described_class.call(agent_run: run, prompt: "Assess", timeout: 60, deadline: 120.0, clock:)
+
+    expect(provider).to have_received(:send_message).with(hash_including(timeout: 10.0))
+  end
+
   # @spec LLM-ROUTING-013
   it "does not start a fallback after the shared deadline is exhausted" do
     fallback = create(:runner, user: owner, runner_key: "gemini",

@@ -80,6 +80,41 @@ RSpec.describe ConflictRepairs::ReassessScope do
     end
 
     # @spec AUTO-MERGE-011 AUTO-MERGE-015
+    it "does not publish approval when immutable publication stalls" do
+      stub_const("ConflictRepairs::ReassessScope::TIMEOUT", 2)
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
+        ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair",
+          base_imported_paths: [], repair_authored_paths: []))
+      allow(ConflictRepairScopeEvidence).to receive(:create_or_find_by!) { Queue.new.pop }
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+      expect {
+        Timeout.timeout(5, Class.new(Exception)) { described_class.call(agent_run: run, requested_by: requester) }
+      }.to raise_error(AgentHarness::TimeoutError)
+
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 4
+      expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-015
+    it "bounds cleanup after semantic work has already timed out" do
+      stub_const("ConflictRepairs::ReassessScope::TIMEOUT", 2)
+      allow(ConflictRepairs::AssessScope).to receive(:call) do
+        Queue.new.pop
+      ensure
+        Queue.new.pop
+      end
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+      expect {
+        Timeout.timeout(5, Class.new(Exception)) { described_class.call(agent_run: run, requested_by: requester) }
+      }.to raise_error(AgentHarness::TimeoutError)
+
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 4
+      expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-015
     it "preserves an enclosing job abort instead of converting it to semantic evidence" do
       abort = ApplicationJob::PerformTimeoutError.new("enclosing job exhausted")
       allow(client).to receive(:compare_summary).and_raise(abort)
