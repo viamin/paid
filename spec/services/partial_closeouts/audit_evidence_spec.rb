@@ -64,22 +64,22 @@ RSpec.describe PartialCloseouts::AuditEvidence do
   end
 
   # @spec PARTIAL-CLOSEOUT-069
-  it "retrieves a merged PR body just beyond one chunk through ordered bounded chunks" do
-    source_pr.update!(body: "a" * (described_class::MAX_PR_BODY + 1))
+  it "supplies a complete merged PR description once beyond the former prefix limit" do
+    source_pr.update!(body: "a" * 6_001)
 
     builder = described_class.new(issue:, agent_run:)
     packet = JSON.parse(builder.call)
     delivery = packet.fetch("merged_prs").first
 
-    expect(delivery.fetch("body_chunks").map { |chunk| chunk.fetch("text") }.join).to eq(source_pr.body)
-    expect(delivery.fetch("body_chunks").map { |chunk| chunk.fetch("index") }).to eq([ 0, 1 ])
+    expect(delivery.fetch("body")).to eq(source_pr.body)
+    expect(delivery).not_to have_key("body_chunks")
     expect(delivery.fetch("body_digest")).to eq(Digest::SHA256.hexdigest(source_pr.body))
     expect(builder.coverage).to include("complete" => true)
   end
 
   # @spec PARTIAL-CLOSEOUT-069
-  it "identifies a merged PR body when its finite chunk retrieval budget is exhausted" do
-    source_pr.update!(body: "a" * (described_class::MAX_PR_BODY * described_class::MAX_PR_BODY_CHUNKS + 1))
+  it "identifies a merged PR body when its finite description limit is exhausted" do
+    source_pr.update!(body: "a" * 72_001)
 
     builder = described_class.new(issue:, agent_run:)
     builder.call
@@ -93,13 +93,13 @@ RSpec.describe PartialCloseouts::AuditEvidence do
   end
 
   # @spec PARTIAL-CLOSEOUT-069
-  it "keeps a merged PR body just below the finite retrieval budget complete" do
-    source_pr.update!(body: "a" * (described_class::MAX_PR_BODY * described_class::MAX_PR_BODY_CHUNKS - 1))
+  it "keeps a merged PR description just below the finite limit complete" do
+    source_pr.update!(body: "a" * 71_999)
 
     builder = described_class.new(issue:, agent_run:)
     packet = JSON.parse(builder.call)
 
-    expect(packet.fetch("merged_prs").first.fetch("body_chunks").map { |chunk| chunk.fetch("text") }.join).to eq(source_pr.body)
+    expect(packet.fetch("merged_prs").first.fetch("body")).to eq(source_pr.body)
     expect(builder.coverage).to include("complete" => true)
   end
 
@@ -112,7 +112,7 @@ RSpec.describe PartialCloseouts::AuditEvidence do
 
     packet = JSON.parse(described_class.call(issue:, agent_run:))
 
-    expect(packet.fetch("merged_prs").first.fetch("body_chunks").map { |chunk| chunk.fetch("text") }.join).to eq("Source tenant evidence")
+    expect(packet.fetch("merged_prs").first.fetch("body")).to eq("Source tenant evidence")
   end
 
   # @spec PARTIAL-CLOSEOUT-057

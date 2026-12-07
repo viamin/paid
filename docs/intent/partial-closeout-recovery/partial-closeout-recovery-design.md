@@ -137,12 +137,12 @@ its selected PRs.
 The closeout assessor receives the current source issue's title and bounded body
 as acceptance intent. Its delivery packet lists only authoritatively linked
 merged PRs from `Issues::CloseoutEvidence`, with each PR's URL and complete
-description retrieved in a finite sequence of bounded chunks plus the linked
+description supplied once within a finite 72,000-character limit plus the linked
 implementation run's bounded summary, commit, and recorded verification outcome
 when available. The packet labels source text, PR descriptions, and agent
 reports as untrusted claims, identifies omitted or truncated material, and does
 not count merge status or an agent report alone as criterion satisfaction.
-Missing evidence remains unknown. An exhausted PR-body chunk budget records the
+Missing evidence remains unknown. An exhausted PR-description limit records the
 affected PR identity and a Paid-owned retrieval recovery action; it does not ask
 an operator to shorten approved source acceptance criteria. Omitted or
 truncated source intent or merged PR descriptions cannot authorize source
@@ -152,6 +152,11 @@ If source intent or a PR description changes after the audit reads it, the input
 is incomplete and cannot authorize closure. The recovery action retains the
 assessor's substantive next work as the action to resume after evidence is
 complete.
+Legacy assessments recorded truncation reasons without component identities.
+For a fresh assessment with that legacy shape, use the former 6,000-character
+limit and the same tenant-bound linked descriptions to recover the affected PR
+identities. This presentation must preserve the recorded verdict and substantive
+next action; it does not perform another audit or renew its allowance.
 The existing intent and outcome-generation revisions bind the assessment to
 the supplied source, terminal outcomes, and current PR descriptions. The audit
 snapshots the revisions read before the LLM call, so a concurrent edit makes
