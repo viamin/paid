@@ -1,4 +1,8 @@
 --require spec_helper
 --format progress
 --color
---profile 5
+--default-path spec
+--pattern {spec/config/agent_image_build_script_spec.rb,spec/config/staged_ci_workflow_spec.rb}
+--seed 6183
+--format json
+--out tmp/test_prof/native-readiness.json
