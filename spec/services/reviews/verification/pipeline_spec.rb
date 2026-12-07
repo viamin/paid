@@ -96,10 +96,13 @@ RSpec.describe Reviews::Verification::Pipeline do
   end
 
   def stub_pull_request_heads(heads)
+    allow(client).to receive(:pull_request).and_return(
+      OpenStruct.new(head: OpenStruct.new(sha: heads.first), title: "Add feature", body: "The body")
+    )
     remaining = heads.dup
-    allow(client).to receive(:pull_request) do
+    allow(client).to receive(:pull_request_ref_oids) do
       sha = remaining.shift || heads.last
-      OpenStruct.new(head: OpenStruct.new(sha: sha), title: "Add feature", body: "The body")
+      { base: "base-sha", head: sha }
     end
   end
 
