@@ -161,6 +161,22 @@ RSpec.describe Llm::Request do
   end
 
   # @spec LLM-ROUTING-013
+  it "deducts model setup from an ordinary request's configured timeout" do
+    now = 100.0
+    clock = ->(_) { now }
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(Runners::ResolveTierModel).to receive(:call).and_wrap_original do |method, **options|
+      result = method.call(**options)
+      now = 110.0
+      result
+    end
+
+    described_class.call(agent_run: run, prompt: "Assess", timeout: 30, clock:)
+
+    expect(provider).to have_received(:send_message).with(hash_including(timeout: 20.0))
+  end
+
+  # @spec LLM-ROUTING-013
   it "does not start a fallback after the shared deadline is exhausted" do
     fallback = create(:runner, user: owner, runner_key: "gemini",
       tier_models: { "mid" => { "model_id" => "gemini-mid", "provider_id" => 17 } })
