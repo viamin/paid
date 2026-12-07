@@ -25,8 +25,8 @@ class SnapshotCases(unittest.TestCase):
         self.git('commit', '-m', 'test: initialize fixture')
         self.destination = Path(self.temp.name) / 'generation/source'
 
-    def git(self, *args):
-        return subprocess.check_output(['git', '-C', str(self.root), *args], stderr=subprocess.DEVNULL).decode().strip()
+    def git(self, *args, cwd=None):
+        return subprocess.check_output(['git', '-C', str(cwd or self.root), *args], stderr=subprocess.DEVNULL).decode().strip()
 
     def test_preserves_head_index_edits_modes_and_untracked_source(self):
         original_head = self.git('rev-parse', 'HEAD')
@@ -46,7 +46,7 @@ class SnapshotCases(unittest.TestCase):
         self.assertEqual((self.root / '.git/index').read_bytes(), index)
         self.assertEqual((self.root / 'app/code.rb').read_text(), 'effective\n')
         self.assertTrue(result['revision'])
-        self.assertTrue(subprocess.check_output(['git', '-C', str(self.destination), 'branch', '--show-current']).decode().startswith('paid/local-snapshot/'))
+        self.assertTrue(self.git('branch', '--show-current', cwd=self.destination).startswith('paid/local-snapshot/'))
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_pinned_capture_preserves_dirty_primary_and_declares_partial_adoption(self):
@@ -108,8 +108,7 @@ class SnapshotCases(unittest.TestCase):
     def test_discard_removes_the_registered_worktree_and_private_branch(self):
         snapshot = SourceSnapshot(self.root)
         snapshot.capture(self.destination)
-        branch = subprocess.check_output(
-            ['git', '-C', str(self.destination), 'branch', '--show-current']).decode().strip()
+        branch = self.git('branch', '--show-current', cwd=self.destination)
 
         snapshot.discard(self.destination)
 
