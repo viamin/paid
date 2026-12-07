@@ -539,7 +539,7 @@ RSpec.describe "Runners" do
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("Runner Login connection", credential.name)
-      expect(response.body).to include("Paid-managed OAuth connection is selected for this runner")
+      expect(response.body).to include("This Paid-managed OAuth connection is selected for runs")
       expect(response.body).to include(credential.expiry_label)
       expect(response.body).to include("Host-forwarded credentials stay separate")
       expect(response.body).to include(new_runner_login_flow_path(return_to: edit_runner_path(runner)))
@@ -547,6 +547,24 @@ RSpec.describe "Runners" do
       expect(response.body).to include("Add setup token")
       expect(response.body).not_to include("Manage setup tokens", "Token stored")
       expect(response.body).not_to include(credential.token)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "identifies a newer setup token as the credential selected for runs" do
+      managed_connection = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Claude Runner Login", expires_at: 2.days.from_now,
+        metadata: { "source" => "browser_completed_login" }, created_at: 2.hours.ago)
+      setup_token = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Newer setup token", created_at: 1.hour.ago)
+
+      get edit_runner_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include(managed_connection.name)
+      expect(response.body).to include("A setup token is selected for runs")
+      expect(response.body).to include("This setup token is selected for runs")
+      expect(response.body).to include(runner_runner_credential_path(runner, setup_token))
+      expect(response.body).not_to include("Paid-managed OAuth connection is selected for this runner")
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-017

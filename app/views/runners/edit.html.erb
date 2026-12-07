@@ -33,7 +33,14 @@
                 <div>
                   <p class="font-medium text-gray-900"><%= connection.name %></p>
                   <p class="mt-1 text-xs text-gray-500">
-                    Paid-managed OAuth connection is selected for this runner. <%= connection.expiry_label %>.
+                    <% if @selected_runner_credential == connection %>
+                      This Paid-managed OAuth connection is selected for runs.
+                    <% elsif @selected_runner_credential %>
+                      A setup token is selected for runs instead.
+                    <% else %>
+                      This is the most recent Runner Login connection.
+                    <% end %>
+                    <%= connection.expiry_label %>.
                   </p>
                 </div>
                 <%= render_integration_status(connection) %>
@@ -54,12 +61,11 @@
             </div>
           <% end %>
 
-          <p class="mt-4 text-xs text-gray-500">Host-forwarded credentials stay separate: a devcontainer or host login is used only when no managed OAuth connection is selected, and neither source automatically updates the other.</p>
+          <p class="mt-4 text-xs text-gray-500">Host-forwarded credentials stay separate: a devcontainer or host login is used only when no eligible Paid-managed runner credential is available, and neither source automatically updates the other.</p>
 
-          <% credentials = @runner.runner_credentials.active.where.not(id: @runner.runner_credentials.from_runner_login) %>
-          <% if credentials.any? %>
+          <% if @setup_tokens.any? %>
             <div class="mt-4 space-y-2">
-              <% credentials.each do |credential| %>
+              <% @setup_tokens.each do |credential| %>
                 <div class="rounded-md border border-gray-200 p-3 text-sm">
                   <div class="flex items-center justify-between">
                     <div>
@@ -69,6 +75,9 @@
                           Long-lived •
                         <% end %>
                         Created <%= l(credential.created_at, format: :short) %>
+                        <% if @selected_runner_credential == credential %>
+                          • This setup token is selected for runs
+                        <% end %>
                       </p>
                     </div>
                     <div>
@@ -83,8 +92,8 @@
           <% end %>
 
           <div class="mt-4">
-            <% credentials_path = credentials.any? ? runner_runner_credentials_path(@runner) : new_runner_runner_credential_path(@runner) %>
-            <% credentials_label = credentials.any? ? "Manage setup tokens" : "Add setup token" %>
+            <% credentials_path = @setup_tokens.any? ? runner_runner_credentials_path(@runner) : new_runner_runner_credential_path(@runner) %>
+            <% credentials_label = @setup_tokens.any? ? "Manage setup tokens" : "Add setup token" %>
             <%= link_to credentials_label, credentials_path, class: "inline-flex items-center rounded-md bg-white px-3 py-2 text-sm font-semibold text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 hover:bg-gray-50" %>
           </div>
         </div>

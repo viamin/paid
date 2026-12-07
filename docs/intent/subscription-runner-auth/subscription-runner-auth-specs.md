@@ -253,10 +253,11 @@
   no token, refresh material, or native JSON SHALL be rendered or duplicated.
   A completed runner login SHALL redirect to this truthful default,
   while a validated return path remains unchanged. Runner Settings SHALL also
-  identify the selected managed OAuth connection and its state, direct expired
-  or revoked connections to Runner Logins, and explain that host-forwarded
-  credentials are a separate fallback source that neither reads nor updates
-  the managed record.
+  show the most recent managed OAuth connection and its state, identify whether
+  that connection or an active setup token is selected for runs, direct
+  expired or revoked connections to Runner Logins, and explain that
+  host-forwarded credentials are a separate fallback used only when no eligible
+  managed credential exists and neither reads nor updates the managed record.
   *Tests:* `spec/requests/claude_login_sessions_spec.rb`,
   `spec/requests/codex_login_sessions_spec.rb`,
   `spec/requests/integration_credentials_spec.rb`,

@@ -68,7 +68,7 @@ class RunnerCredentialsController < ApplicationController
 
   # @spec SUBSCRIPTION-RUNNER-AUTH-017
   def setup_token_scope
-    @setup_token_scope ||= filtered_scope.where.not(id: filtered_scope.from_runner_login)
+    @setup_token_scope ||= filtered_scope.setup_tokens
   end
 
   def default_credential_attributes

@@ -79,6 +79,17 @@ RSpec.describe RunnerCredential do
     end
   end
 
+  # @spec SUBSCRIPTION-RUNNER-AUTH-017
+  describe ".setup_tokens" do
+    it "excludes credentials captured by Runner Login" do
+      setup_token = create(:runner_credential)
+      create(:runner_credential, metadata: { "source" => "browser_completed_login" })
+      create(:runner_credential, metadata: { "source" => "device_code_login" })
+
+      expect(described_class.setup_tokens).to contain_exactly(setup_token)
+    end
+  end
+
   describe "#active?" do
     it "returns true for an unrevoked credential without an expiry" do
       credential = build(:runner_credential, revoked_at: nil)

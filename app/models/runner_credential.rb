@@ -30,6 +30,7 @@ class RunnerCredential < ApplicationRecord
     where(auth_kind: "oauth_token")
       .where("metadata ->> 'source' IN (?)", RUNNER_LOGIN_SOURCES)
   }
+  scope :setup_tokens, -> { where.not(id: from_runner_login) }
 
   def active?
     revoked_at.nil? && (long_lived? || expires_at.nil? || expires_at > Time.current)
