@@ -359,11 +359,11 @@ class RunnersController < ApplicationController
 
   # @spec SUBSCRIPTION-RUNNER-AUTH-017
   def load_managed_runner_oauth_connection
-    @managed_runner_oauth_connection = policy_scope(RunnerCredential)
+    scope = policy_scope(RunnerCredential)
       .for_runner(@runner.runner_key)
-      .where(auth_kind: "oauth_token")
+      .from_runner_login
       .order(created_at: :desc, id: :desc)
-      .first
+    @managed_runner_oauth_connection = scope.where(revoked_at: nil).first || scope.first
   end
 
   def validate_runner_key_enabled!

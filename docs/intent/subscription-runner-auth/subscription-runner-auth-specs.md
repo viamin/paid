@@ -262,4 +262,5 @@
   `spec/requests/integration_credentials_spec.rb`,
   `spec/requests/runners_spec.rb`, `spec/system/runner_oauth_connections_spec.rb`.
   *Code:* `ClaudeLoginSessionsController`, `CodexLoginSessionsController`,
-  `IntegrationCredentialsController`, `integration_credentials/index`.
+  `IntegrationCredentialsController`, `RunnersController`, `RunnerCredential`,
+  `integration_credentials/index`, `runners/edit`.
