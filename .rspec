@@ -2,7 +2,7 @@
 --format progress
 --color
 --profile 5
---pattern spec/lib/paid/dev_executor_handoff_spec.rb
+--pattern spec/lib/paid/dev_worker_snapshot_spec.rb,spec/lib/paid/dev_executor_handoff_spec.rb,spec/lib/paid/dev_executor_workflow_replay_spec.rb,spec/lib/paid/dev_worker_generations_spec.rb,spec/lib/dev_update_spec.rb
 --seed 6191
 --format json
---out tmp/test_prof/puma-title-red.json
+--out tmp/test_prof/puma-native-green.json

@@ -778,7 +778,8 @@ class ExecutorCases(unittest.TestCase):
     def test_target_web_discovery_accepts_puma_process_titles_and_retains_ownership_checks(self):
         for title, healthy in ((b'puma 8.1.2 (tcp://0.0.0.0:3000) [source]\0', {101}),
                                (b'bin/rails\0server\0', {101}),
-                               (b'puma 8.1.2\0', set()), (b'puma 8.1.2\0', {101, 102})):
+                               (b'puma 8.1.2\0', set()), (b'puma 8.1.2\0', {101, 102}),
+                               (b'puma 8.1.2\0', {999})):
             with self.subTest(title=title, healthy=healthy):
                 state, snapshot, rows, workers, command, health = self.target_web_fixture(title, healthy)
                 with patch.object(self.executor, 'handoff') as handoff, \
