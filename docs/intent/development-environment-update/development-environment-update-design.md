@@ -540,6 +540,8 @@ socket pathname disappears. Recovery must bind that exact controller through
 the recorded source, primary Procfile, kernel socket ownership and its tmux
 client label. Capture the controller and every selected service descendant;
 preserve the separate SDK supervisor. Unknown owners still defer before signals.
+Both supervisors are recognized by their complete launch arguments, so a
+changed or additional option makes the owner unknown rather than acceptable.
 
 After exact old worker absence, the operator stops the remaining old supervisor
 services through their normal interface and starts the accepted checkout through

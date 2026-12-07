@@ -20,7 +20,7 @@ import time
 import uuid
 from urllib.parse import quote
 
-from dev_worker_generations import BOOTSTRAP_ENVIRONMENT_OVERRIDES, Generations, private_directory, readiness_paths
+from dev_worker_generations import BOOTSTRAP_ENVIRONMENT_OVERRIDES, SDK_SUPERVISOR_ARGUMENTS, Generations, private_directory, readiness_paths
 from dev_worker_snapshot import SourceSnapshot
 from rolling_worker_handoff import Handoff, HandoffError, cohort_check, read_json, service_check, source_check
 from worker_admission import AdmissionError, Drain, process_start_ticks, write_json
@@ -271,10 +271,15 @@ class ExecutorHandoff:
         if source != generation / 'source' or self.manager.directory not in generation.parents:
             raise HandoffError('recorded primary source is unavailable')
         procfile = generation / 'Procfile.primary'
-        expected = {'--root': str(source), '--procfile': str(procfile),
-                    '--socket': str(self.manager.root / '.overmind.sock')}
-        sdk = {'--root': str(source), '--procfile': str(generation / 'Procfile.startup'),
-               '--socket': str(generation / 'overmind.sock')}
+        primary_socket = str(self.manager.root / '.overmind.sock')
+        # Both supervisors are recognized by their complete launch arguments. A
+        # changed or additional option means an unknown owner, so recovery
+        # defers before any signal instead of binding a different supervisor.
+        primary = ['start', '--root', str(source), '--procfile', str(procfile),
+                   '--socket', primary_socket]
+        sdk = ['start', *SDK_SUPERVISOR_ARGUMENTS, '--root', str(source),
+               '--procfile', str(generation / 'Procfile'),
+               '--socket', str(generation / 'overmind.sock')]
         deadline = time.monotonic() + 5
         candidates = []
         for directory in self.proc_root.iterdir():
@@ -290,17 +295,15 @@ class ExecutorHandoff:
                 raw = bounded_bytes(directory / 'cmdline')
                 args = [os.fsdecode(part) for part in raw.split(b'\0') if part]
                 cwd = directory.joinpath('cwd').resolve(strict=True)
-                if cwd not in (source, self.manager.root) and expected['--socket'] not in args:
+                if cwd not in (source, self.manager.root) and primary_socket not in args:
                     continue
                 if (directory.joinpath('exe').resolve(strict=True).name != 'overmind' or
-                        len(args) < 2 or args[1] != 'start' or
-                        any(args.count(flag) != 1 or args.index(flag) + 1 >= len(args) for flag in expected)):
+                        len(args) < 2 or args[1] != 'start'):
                     raise HandoffError('recorded primary controller identity is unavailable')
-                options = {flag: args[args.index(flag) + 1] for flag in expected}
-                if cwd == source and options == sdk:
+                if cwd == source and args[1:] == sdk:
                     self.verify_supervisor_socket(generation / 'overmind.sock', int(directory.name))
                     continue
-                if cwd != source or options != expected:
+                if cwd != source or args[1:] != primary:
                     raise HandoffError('unknown live primary controller')
                 identity = process_record(self.proc_root, int(directory.name))
                 candidates.append({'pid': int(directory.name), 'start_ticks': identity['start_ticks'],
@@ -318,7 +321,7 @@ class ExecutorHandoff:
         sockets = []
         for line in bounded_bytes(self.proc_root / 'net/unix', 1048576).splitlines()[1:]:
             fields = line.split(maxsplit=7)
-            if (len(fields) == 8 and fields[7] == os.fsencode(expected['--socket']) and
+            if (len(fields) == 8 and fields[7] == os.fsencode(primary_socket) and
                     fields[3:6] == [b'00010000', b'0001', b'01']):
                 sockets.append('socket:[' + fields[6].decode('ascii') + ']')
         descriptors = list(self.proc_root.joinpath(str(controller['pid']), 'fd').iterdir())
