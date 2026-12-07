@@ -3,7 +3,7 @@
 --format progress
 --color
 --default-path .
---pattern spec/temporal/activities/scan_paid_prs_activity_restart_label_spec.rb
+--pattern spec/models/issue_spec.rb,spec/services/automation/providers/github/work_item_provider_spec.rb,spec/temporal/activities/mark_escalated_activity_spec.rb,spec/temporal/activities/mark_pr_ready_activity_spec.rb,spec/temporal/activities/scan_paid_prs_activity_concurrency_spec.rb,spec/temporal/activities/scan_paid_prs_activity_restart_label_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb
 --seed 6132
 --format json
---out tmp/test_prof/ignored-contract-red.json
+--out tmp/test_prof/owner-final.json
