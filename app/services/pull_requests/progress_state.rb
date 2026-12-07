@@ -107,7 +107,7 @@ module PullRequests
         run_time = run_timestamp(run)
         latest_automatic_run_at ||= run_time if automatic_pr_run?(run)
 
-        if superseded_by_new_head?(run)
+        if !require_current_head_review && superseded_by_new_head?(run)
           progress_at = [ progress_at, current_head_updated_at ].compact.max
           break
         end
@@ -241,6 +241,7 @@ module PullRequests
 
     def meaningful_progress?(run)
       return false unless pr_run?(run)
+      return review_progress?(run) if require_current_head_review
 
       create_pr_progress?(run) || review_progress?(run)
     end

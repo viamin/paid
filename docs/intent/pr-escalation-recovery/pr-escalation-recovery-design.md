@@ -105,11 +105,11 @@ A fourth path clears the hold without an owner: an `operational_failures`
 escalation whose failure signals have recovered dismisses itself.
 
 A `failure_streak` escalation also clears itself when a fresh scanner pass has
-resolved the live pull-request head and its progress provenance shows that the
-failure streak is no longer present. The recovery pass uses the same current-head
-progress calculation that governs the stop; it does not infer recovery from
-review prose, cached checks, agent claims, or a failed GitHub read. This path
-only removes the obsolete escalation hold. It does not reset counters or reset
+resolved the live pull-request head and exact-current-head review provenance
+shows that the failure streak is no longer present. A completed `create_pr`, a
+new head alone, review prose, cached checks, agent claims, or a failed GitHub
+read cannot establish recovery. This path only removes the obsolete escalation
+hold. It does not reset counters or reset
 markers, grant a token allowance, queue replacement work, approve, or merge.
 The transition remains idempotent: a delayed escalation decision revalidates
 the governing streak before applying, so a recovery observed after collection

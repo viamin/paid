@@ -10494,6 +10494,38 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "when a failure-streak escalation has only a completed current-head create_pr" do
+      before do
+        issue = create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation", "paid-escalated" ],
+          pr_review_phase: "escalated",
+          pr_escalation_reason: "failure_streak",
+          paid_state: "completed")
+        create(:agent_run, :automatic,
+          project: project,
+          issue: issue,
+          source_pull_request_number: 42,
+          goal: "create_pr",
+          status: "completed",
+          result_commit_sha: "abc123",
+          created_at: 1.minute.ago,
+          started_at: 1.minute.ago,
+          completed_at: 1.minute.ago)
+        stub_github_for_pr(
+          head_sha: "abc123",
+          checks: [ { name: "ci", conclusion: "failure" } ]
+        )
+      end
+
+      # @spec PR-ESCALATION-032
+      it "does not manufacture recovery without current-head review provenance" do
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+      end
+    end
+
     context "when an operationally escalated PR still has a pending operational failure" do
       before do
         issue = create(:issue, :pull_request,

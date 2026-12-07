@@ -86,13 +86,13 @@
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
 - [x] **PR-ESCALATION-032** — When a fresh pull-request scanner pass has
-  established the exact current head and the shared progress provenance shows
-  a `failure_streak` is recovered, the system SHALL dismiss only that obsolete
+  established the exact current head and exact-current-head review provenance
+  shows a `failure_streak` is recovered, the system SHALL dismiss only that obsolete
   system escalation. It SHALL preserve all follow-up and review counters,
   reset markers, token allowance/spend, attempts, and unrelated technical
-  blockers; it SHALL not queue replacement work, approve, or merge. Old-head
-  review evidence, unresolved current failure signals, owner holds, other
-  escalation reasons, and failed live retrieval SHALL NOT manufacture
+  blockers; it SHALL not queue replacement work, approve, or merge. Completed
+  `create_pr` runs, old-head review evidence, unresolved current failure
+  signals, owner holds, other escalation reasons, and failed live retrieval SHALL NOT manufacture
   recovery. A delayed escalation transition SHALL revalidate the governing
   streak so it cannot overwrite a recovered state.
   *Code:* `PullRequests::ProgressState`,
