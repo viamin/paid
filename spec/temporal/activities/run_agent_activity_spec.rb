@@ -44,6 +44,7 @@ RSpec.describe Activities::RunAgentActivity do
       install_git_hooks: nil,
       install_co_author_hook: nil
     )
+    allow(git_ops).to receive(:with_preserved_dependency_locks).and_yield
 
     # Fallback reprovisioning reaches AgentRun#provision_container, which
     # derives and persists execution authority grants (RDR-058) before
@@ -3289,6 +3290,7 @@ RSpec.describe Activities::RunAgentActivity do
 
         before do
           File.write(lockfile, original)
+          allow(git_ops).to receive(:with_preserved_dependency_locks).and_call_original
           system("git", "init", "--quiet", directory, exception: true)
           system("git", "-C", directory, "add", "--", "Gemfile.lock", exception: true)
           allow(git_ops).to receive(:has_changes_since?).and_return(true)
@@ -3315,9 +3317,10 @@ RSpec.describe Activities::RunAgentActivity do
           end
           expect(git_ops).not_to receive(:commit_uncommitted_changes)
 
-          result = activity.execute(agent_run_id: agent_run.id)
-
-          expect(result).to include(success: false, error: "pre_commit_requirements_failed")
+          expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError) do |error|
+            expect(error.type).to eq("PostRunBookkeepingFailed")
+            expect(error.message).to include("Gemfile.lock", "Bundler", "retry")
+          end
           expect(File.read(lockfile)).to eq(changed)
         end
 
@@ -3333,6 +3336,33 @@ RSpec.describe Activities::RunAgentActivity do
 
           expect(result).to include(success: true, has_changes: true)
           expect(File.read(lockfile)).to eq(changed)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "retains an intentional lockfile deletion already present before verification" do
+          File.unlink(lockfile)
+          allow(PreCommitRequirements::Evaluate).to receive(:call)
+            .and_return({ passed: true, results: [], blocking: false })
+          expect(git_ops).to receive(:commit_uncommitted_changes).and_return(true)
+
+          expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true, has_changes: true)
+          expect(File).not_to exist(lockfile)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "refuses unavailable lockfile inspection before running verification or committing" do
+          allow(container_service).to receive(:execute)
+            .with([ "git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+              ":(glob)**/Gemfile.lock", ":(glob)**/gems.locked" ], anything)
+            .and_return(Containers::Provision::Result.failure(error: "inspection unavailable"))
+          expect(PreCommitRequirements::Evaluate).not_to receive(:call)
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError) do |error|
+            expect(error.type).to eq("PostRunBookkeepingFailed")
+            expect(error.message).to include("restore Git validation and retry")
+          end
+          expect(File.read(lockfile)).to eq(original)
         end
       end
 
