@@ -55,7 +55,7 @@ RSpec.describe WebSocket::Driver do
   end
 
   context "Hybi" do
-    let(:driver) { described_class::Hybi.new(socket, max_length: 16, require_masking: true) }
+    let(:driver) { described_class::Hybi.new(socket, max_length: 128, require_masking: true) }
     let(:errors) { [] }
 
     before do
