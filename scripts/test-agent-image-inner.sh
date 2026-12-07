@@ -85,7 +85,26 @@ check_tool "   Bun" bun --version
 check_tool "   Cursor agent CLI" cursor-agent --version
 
 echo ""
-echo "4. User check (should be agent, not root):"
+echo "4. Locked Temporal native dependency (must build and load):"
+if cd /source && \
+   BUNDLE_PATH=/tmp/paid-temporal-bundle \
+   BUNDLE_APP_CONFIG=/tmp/paid-temporal-bundle-config \
+   BUNDLE_FROZEN=true \
+   BUNDLE_WITH=temporal \
+   bundle install --jobs 1 --retry 3 && \
+   BUNDLE_PATH=/tmp/paid-temporal-bundle \
+   BUNDLE_APP_CONFIG=/tmp/paid-temporal-bundle-config \
+   BUNDLE_FROZEN=true \
+   BUNDLE_WITH=temporal \
+   bundle exec ruby -e "require 'temporalio'; puts Gem.loaded_specs.fetch('temporalio').full_gem_path"; then
+    echo "   Locked Temporal dependency loaded"
+else
+    echo "   ERROR: locked Temporal native dependency is not ready"
+    FAILURES=$((FAILURES + 1))
+fi
+
+echo ""
+echo "5. User check (should be agent, not root):"
 CURRENT_USER=$(whoami)
 CURRENT_UID=$(id -u)
 echo "   Current user: $CURRENT_USER (UID: $CURRENT_UID)"
@@ -105,7 +124,7 @@ if [ "$CURRENT_UID" -ne 0 ] && [ "$CURRENT_USER" = "agent" ]; then
 fi
 
 echo ""
-echo "5. Workspace directory:"
+echo "6. Workspace directory:"
 ls -la /workspace
 if [ -w /workspace ]; then
     echo "   /workspace is writable"

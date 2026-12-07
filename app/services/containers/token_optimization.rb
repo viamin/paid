@@ -6,17 +6,18 @@ module Containers
   #
   # Both tools are non-fatal optimizations — a failure to initialize either one
   # is logged as a warning and the agent run proceeds without the optimization.
+  # @spec AGENT-HARNESS-008
   module TokenOptimization
     # Maps Paid runner keys to the extra flags rtk needs for that runner's
     # hook mechanism. Runners not listed here are skipped (rtk stays inert).
     # Claude/Copilot share the default init (no extra flags).
+    # OpenCode local plugins block cold startup on dependency installs (#6071).
     RTK_RUNNER_FLAGS = {
       "claude" => %w[],
       "claude_code" => %w[],
       "copilot" => %w[],
       "codex" => %w[--codex],
       "gemini" => %w[--gemini],
-      "opencode" => %w[--opencode],
       "cursor" => %w[--agent cursor]
     }.freeze
 

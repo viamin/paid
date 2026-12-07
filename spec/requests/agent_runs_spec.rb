@@ -845,6 +845,28 @@ RSpec.describe "AgentRuns" do
         expect(response.body).to include(">1</dd>")
       end
 
+      # @spec QUEUE-TIER-012
+      it "shows a recorded admission denial reason for a queued run" do
+        agent_run = create(:agent_run, :queued, project: project, queue_entered_at: 5.minutes.ago)
+        ExecutionAuditEvents::Lifecycle.record(event_name: "execution.rejected", actor_id: "scheduler",
+          agent_run: agent_run, metadata: { reason: "insufficient_docker_capacity" })
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).to include("Latest scheduler admission was denied: Insufficient docker capacity.")
+        expect(response.body).not_to include("Scheduler admission has not been observed yet.")
+      end
+
+      # @spec QUEUE-TIER-012
+      it "shows unobserved admission status for a queued run without a recorded denial" do
+        agent_run = create(:agent_run, :queued, project: project, queue_entered_at: 5.minutes.ago)
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).to include("Scheduler admission has not been observed yet.")
+        expect(response.body).not_to include("Latest scheduler admission was denied")
+      end
+
       # @spec LAYERED-VERIFY-015 LAYERED-VERIFY-024
       it "shows a layered-verification audit coverage report" do
         obligation = create(:layered_verification_obligation, project:, external_identity: "PAYMENTS-017")

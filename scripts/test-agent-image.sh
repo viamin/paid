@@ -69,6 +69,7 @@ docker run --rm \
     --tmpfs "/home/agent/.pi:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
     --tmpfs "/home/agent/.copilot:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
     -v "${INNER_SCRIPT}:/tmp/test.sh:ro" \
+    -v "$(cd "${SCRIPT_DIR}/.." && pwd):/source:ro" \
     "${FULL_IMAGE}" bash /tmp/test.sh
 
 echo ""

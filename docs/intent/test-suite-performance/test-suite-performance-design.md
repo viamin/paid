@@ -32,7 +32,28 @@ Set the execution group's stable Ruby language and disabled-fallback defaults on
 inside its fixture transaction; per-example refetch and rollback restore them
 after scenario-specific language or fallback changes.
 
+Authentication and fallback execution groups initialize their stable subscription
+runner configuration once in a nested fixture transaction. Load a fresh user for
+group initialization so cached associations on the outer shared fixture cannot
+outlive a nested rollback. Each example refetches its user and creates fresh
+issues, runs and mutable execution state; scenario-specific runner changes roll
+back before the next example.
+
+Circuit classification examples use a one-failure threshold when the assertion
+is whether a failure counts. Separate multi-attempt examples retain the configured
+three-failure transition, cooldown and recovery checks. This avoids repeating an
+entire execution merely to expose the same classification decision.
+Log-window examples may bulk-insert their boundary dataset while ordinary logging
+and chunked-output examples retain the real logging interface. Boundary records
+must belong to the current attempt so the test distinguishes the row-count limit
+from the attempt-time filter.
+
 ## Execution
+
+Specialist-job input selection is independent of the five disjoint RSpec
+shards, combined coverage aggregation, system-test workflow, and security
+workflow. Narrowing an irrelevant specialist job must not enable selective
+test-impact analysis, weaken CodeQL, or reduce any of those required checks.
 
 The runner startup-budget regression freezes its wall clock within the example,
 so setup latency cannot consume the exact remaining budget under assertion.
@@ -69,7 +90,10 @@ The shard matrix and dropped-shard recovery retry JavaScript dependency setup
 at most five times, bounding each attempt to twenty minutes with increasing
 delays. Each attempt runs in an isolated process group so timeout termination
 also stops its package-manager descendants and reaps its owned session leader
-before the next retry. Its watchdog runs in a separate owned session containing
+before the next retry. Before launching setup or its watchdog, the wrapper
+creates the configured temporary directory and requires both initial supervision
+files to allocate successfully. Failed initial metadata allocation starts no
+setup or watchdog process. Its watchdog runs in a separate owned session containing
 both the timer and grace delay, acknowledges that session before cleanup can
 target its process group, and retains its exact child PID from fork through
 that acknowledgement so cancellation can terminate and reap startup ownership
@@ -82,7 +106,8 @@ to their adopting reaper. Remaining live descendants still require termination
 and prevent success. Retry
 backoff and termination-escalation timers are likewise owned children: cleanup
 terminates and reaps them before returning, including when the wrapper receives
-TERM or INT. The supervisor
+TERM or INT. PID acknowledgements use builtin reads so cancellation cannot
+re-enter Bash command-substitution parsing. The supervisor
 sends TERM to only that owned group, follows with KILL after a finite grace
 period for TERM-resistant descendants, and reports a timeout as a failed setup
 attempt. This absorbs transient registry
@@ -99,6 +124,12 @@ and test budgets. The stable final test check reports a failed trusted
 preflight as a failure, while remaining skipped when the preflight is
 intentionally skipped for an untrusted pull request. Tool authors update the reviewed inventory whenever they
 add, remove, rename, or change the write classification of an MCP tool.
+
+The required preflight also runs the exhaustive ApplicationJob queue inventory
+before impact planning and sharded tests, reusing its Ruby and database setup.
+It retains explicit queue assignments, records elapsed time even on failure,
+and propagates the original result through the existing shard dependency and
+stable test gate. Local `bin/ci` runs the same inventory before lint and audit.
 
 The same shard paths install the pinned ast-grep binary before running specs.
 Each release-asset transfer has explicit connection and total-transfer bounds.
@@ -420,7 +451,9 @@ fixture semantics.
 
 The shadow report states an explicit decision and its supporting revisions,
 observations, gaps and rollback path. Enabling selective execution belongs to
-issue #5474 and requires this evidence plus #5473's enabled/rehearsed recovery path.
+issue #5474 and requires this evidence plus an explicit failure-handling decision.
+An owner-authorized CI trial may use manual main-failure handling while #5473's
+automatic recovery remains disabled; the acceptance record must state that gap.
 Until then, full tests and full coverage remain required on every normal PR.
 Automatic shadow collection and manual baseline rehearsals remain disabled
 unless `PAID_TIA_SHADOW_ENABLED` is explicitly `true`. The exact-main bootstrap
@@ -433,10 +466,16 @@ permissions and infrastructure spend remain governed by their existing owners.
 
 ### Selective PR execution
 
-Selective execution requires an explicit go decision and recovery-rehearsal
-reference in the reviewed default-branch policy, a completed source-input
-audit, and the separate `PAID_TIA_SELECTIVE_ENABLED` repository opt-in. Missing
-or invalid acceptance data retains full execution. The kill switch immediately
+Selective execution requires an explicit go decision and failure-handling
+acceptance in the reviewed default-branch policy, a completed source-input
+audit, and the separate `PAID_TIA_SELECTIVE_ENABLED` repository opt-in. The
+acceptance record retains the recovery-rehearsal revision. The CI-only trial
+requires `recovery_mode: manual` and an evidence reference under `docs/` ending
+in `.md`; missing, unsupported or unsafe values retain full execution. Automatic
+handling requires separate qualification under #5473. CI-only trials do not
+require a Paid worker transition. Paid still requires enabled,
+healthy recovery before automatically merging selected-test proof; CI trial
+authorization does not relax that merge gate. The kill switch immediately
 restores full verification. Main pushes always run the full suite and coverage
 gate; selected PR evidence cannot publish a baseline.
 
@@ -579,7 +618,9 @@ execution and dependency-image historical-recipe specs as explicit always-run
 contracts. Mapping eligibility and trusted-measurement contracts also remain
 always-run because implementation digests read source bytes without invoking
 the changed method. These contracts read or execute Paid source outside the
-parent example's traced calls. Their inclusion must not depend on the current
+parent example's traced calls. The frozen-response lifetime contract also remains
+mandatory because its Ruby child executes the request implementation outside
+parent coverage. Their inclusion must not depend on the current
 presence of constants in that source. This coverage is one part of the source-input audit; the audit flag
 remains false until the complete inventory and indirect readers are accepted.
 

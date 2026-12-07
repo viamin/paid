@@ -10,7 +10,7 @@ RSpec.describe "Temporal worker boot" do # rubocop:disable RSpec/DescribeClass
     worker = File.expand_path("../../../bin/temporal_worker", __dir__)
     source = <<~RUBY
       worker = #{worker.inspect}
-      boot = File.read(worker).split("\nactivities =", 2).first
+      boot = File.read(worker, encoding: "UTF-8").split("\nactivities =", 2).first
       eval(boot, TOPLEVEL_BINDING, worker)
       abort "PromptEvolution still autoloads" if Object.autoload?(:PromptEvolution)
       abort "CoordinationPolicyEvolution still autoloads" if Object.autoload?(:CoordinationPolicyEvolution)

@@ -19,6 +19,64 @@ reading GitHub changes or launching `bin/dev-update`. This leaves explicit
 operator adoption and recovery available without making automatic updates
 responsible for choosing a new known-good revision (MAIN-CI-010).
 
+## Source Integration and Operating Adoption
+
+Source integration and operating adoption are separate outcomes. A repository
+merge records that source acceptance completed; it does not establish that a
+checkout changed, dependencies were prepared, migrations ran, or the workers
+serving work booted the merged revision. The current `GitHubPollWorkflow`
+calls `TriggerDevEnvironmentUpdateActivity` after `MergePullRequestActivity`
+reports `merged: true`, including when it only observes an already-merged pull
+request. The activity then fetches changed paths and can spawn `bin/dev-update`.
+That is the only automatic post-merge operating trigger.
+
+`bin/dev-update` may pull a checkout or prepare an immutable generation,
+install dependencies through setup, run migrations, hand off supervised
+processes, and verify worker readiness. Those are operating steps with explicit
+ordering and evidence boundaries: a completed migration does not prove worker
+adoption, and a worker handoff is not adoption until its readiness identity
+matches the pinned target. The GitHub merge itself remains a source operation.
+Webhook closeout handling records observations only and does not perform a
+development update.
+
+RDR-086 proposes a default-off deferred-adoption policy. When, and only when,
+that RDR is Final and its bootstrap prerequisite has been verified, the
+post-merge path will durably record a request pinned to the merged revision,
+changed paths, source pull request, and source-acceptance evidence instead of
+starting `bin/dev-update`. The request will preserve every contributing source
+pull request while coalescing its eligible operating target to the newest
+compatible revision. It will expose source merged, target prepared, draining,
+adoption deferred, restart failed, and worker adopted separately, including
+expected and running revisions, bounded active counts, elapsed time, and an
+actionable release condition. A successful pull is not adoption evidence.
+
+The policy is deliberately not activated by this implementation. Existing
+workers can still execute the legacy trigger, so enabling a new source-side
+gate after it merges cannot protect the first affected merge. The required
+bootstrap must be authorized and tested before any affected source merge; it
+must prevent legacy-trigger update start without disabling unrelated
+self-repository behavior. Until then, current technical merge blockers and
+the #5293, #5326, #5306, and #5358 release conditions remain independent and
+unchanged.
+
+After the supported task-safe quiescence capability exists, a separate
+operator-authorized reconciliation path will recheck the pinned target,
+source scope, checkout/dependency/schema compatibility, worker identity and
+drain readiness before starting an operating update. Unknown compatibility,
+an active or ambiguous owner, timeout, crash, retry exhaustion, or restart
+failure remains deferred and visible. Reconciliation is bounded and
+idempotent; it neither cancels active owners nor enlarges attempts, deadlines,
+shutdown budgets, or admission limits. It records an abandoned drain only
+after distinguishing it from a live updater, and never reopens admission
+during a live stop/adoption boundary.
+
+## Database Retention
+
+Development updates run required migrations but never prune worktree databases.
+A removed worktree does not prove its database has no retained data. Operators
+can inspect `bin/prune-worktree-databases` in its default dry-run mode; destructive
+cleanup requires the separate database-safety confirmation and snapshot process.
+
 ## Auto-Stash Safety
 
 Before pulling, the updater may temporarily stash a dirty working tree. The
@@ -116,6 +174,11 @@ code. The readiness facts remain evidence about worker adoption
 only and do not attest
 application-level behavior.
 
+The worker validates CLI and environment modes before Rails boot and publishes
+the resolved mode to `TEMPORAL_WORKER_MODE`. CLI-only role launches therefore
+use the same distinct readiness files as environment-configured launches;
+conflicting modes fail before application initialization.
+
 ## Temporal Worker Quiescence Before Restart
 
 Activity-body counts are observability only: a Temporal task can already be
@@ -195,6 +258,7 @@ the caller's generation; pre-stop abort reopens only unchanged workers.
 | Temporal worker quiescence | Consume the verified two-stage public SDK protocol for the actual supervisor cohort, retaining controller ownership through target boot verification; defer unsupported legacy workers | Activity-body file locks; sequential idle snapshots; shutdown as an admission fence; blocking notification callbacks; treating missing metadata as absence | Outstanding poll/eager reservations must settle before stop. Unknown identities cannot authorize replacement, and fresh target markers cannot prove the old process exited. See `TEMPORAL-ORCHESTRATION-021`. |
 | Recorder source boundary | Fixed role-specific readiness observations with typed public fields | Cross-container file reads, generic file readers, or process inspection | Preserves the existing safe readiness contract without making host filesystem/process access operator-controlled, and works across the independent role containers. |
 | Startup identity boundary | Snapshot before application loading and verify after worker construction | Capture only when readiness starts; reload application code after drift | A final-only snapshot can describe source newer than constants already loaded during boot; refusing the raced startup is deterministic and avoids unsafe generic reload behavior. |
+| Post-merge policy | Keep source integration distinct from a default-off, durable deferred operating-adoption request | Continue coupling all source merges to `bin/dev-update`; silently suppress updates | A reviewed source change needs its normal source gates, but it cannot honestly claim an operating change without compatibility, quiescence, and boot evidence. Suppression loses work; coupling lets an unsafe legacy updater decide operating state. |
 
 ## References
 
@@ -205,3 +269,368 @@ the caller's generation; pre-stop abort reopens only unchanged workers.
 - `spec/lib/dev_update_spec.rb`
 - `spec/temporal/activities/trigger_dev_environment_update_activity_spec.rb`
 - `spec/lib/paid/worker_readiness_spec.rb`
+
+### Overmind status compatibility
+
+The installed Overmind Ruby wrapper prints the absolute tmux executable path
+before its native status table. Accept that single known preamble in both
+supervisor validation and process discovery; retain strict table and process
+identity checks. Unknown output remains unavailable. Report discovery failures
+separately from unsupported admission capability so a failed status read does
+not misclassify capable workers as legacy. Dirty or changed worker source still
+requires task-safe drained bootstrap before immutable rolling generations.
+
+## Migrations After Pull
+
+Once a successful pull publishes migration files, `bin/dev-update` applies them
+before checking worker admission, on both the full and promoted lightweight
+paths. Worker admission can defer a restart, but cannot leave the live checkout
+with an unapplied migration and Rails returning `PendingMigrationError`.
+Known migration triggers still require safe admission before stopping and
+pulling; a deferred pre-pull update does not change the checkout.
+
+Migration execution is explicit, disables automatic schema dumping, and runs
+once per invocation. A migration failure stops the update before restart and
+is reported as a migration failure. Setup remains part of the stopped restart
+path without orphan database pruning. Successful migration does not imply
+worker adoption: failed admission still reports the update as deferred.
+
+## Rolling Worker Updates
+
+Manual and automatic updates enter `bin/dev-update`. Before pulling into a
+worker's source checkout, the updater attempts a compatible rolling handoff.
+The generation manager owns private, persistent state under
+`tmp/dev-worker-generations`, detached immutable Git worktrees and separate
+Overmind supervisors. It reuses `TEMPORAL-ORCHESTRATION-028` for admission,
+shared capacity, exact process retirement and rollback. The application update
+activity continues to invoke the same standalone updater.
+
+Compatibility is conservative and cumulative: compare each loaded worker
+revision and the control-plane checkout with the fetched target. Only activity,
+service, model, job, presentation, documentation and test changes can roll
+automatically. Workflow commands, configuration, schemas, dependencies,
+worker infrastructure and unknown paths require drained maintenance. The updater
+and its two snapshot/generation controller scripts run outside worker execution
+and may overlap; worker entrypoints, SDK/admission code and other bin/lib files
+retain the drained requirement. A capable mutable primary cohort uses the local snapshot conversion below.
+Legacy workers and supervisors that cannot isolate retirement retain the
+existing drained bootstrap path.
+After a managed generation exists, validation failures cannot fall through to
+an unrelated whole-supervisor restart.
+
+A replacement boots in standby with the operating database names and shared
+slot pool, isolated readiness, inherited operating configuration and available
+bootstrap memory and database connection headroom. Dependencies are checked, never installed or migrated by the
+rolling path. Source and service identities are verified before admission.
+Pending handoffs return a distinct status and retain both generations; the new
+workers accept tasks while the old admitted tasks finish. Repeated invocations
+resume the pinned handoff before fetching another target. The primary checkout
+and other services update only after the old cohort is retired, preserving
+old source files throughout execution. Web and GoodJob restart independently;
+the updater never stops their supervisor to perform a rolling handoff.
+
+`--drained` requests exclusive maintenance. Managed workers use the existing
+SDK drain protocol and instance-bound retirement before the ordinary full
+update can run. Durable stop intent prevents repeated termination signals;
+unknown process visibility and incomplete maintenance require recovery. A
+verified stopped receipt is required to bypass the ordinary primary-cohort
+drain, and remains pending until target readiness is verified. Migrations
+retain the migration-before-post-pull-admission contract. `--rollback` resumes
+the current handoff in reverse before retirement; retirement requires a new
+forward update instead. Checkouts and journals are retained for diagnosis.
+
+## Local worker snapshots
+
+`bin/dev-update --snapshot` captures the current effective source on main into
+a private local branch and worktree. Normal commit hooks remain mandatory. It
+preserves the primary HEAD, index, tracked edits and untracked source. Ignored
+configuration is supplied through the existing operating-configuration path;
+secret-looking paths, symlink edits, oversized captures, unresolved conflicts
+and source races defer before worker admission. Snapshots and their commit IDs
+remain local and retained for recovery. An automatic upstream request requires normal integration first when its
+revision is absent from the primary checkout. Explicit snapshot requests freeze
+only the local tree, including when main is behind, without claiming upstream
+adoption.
+
+The first snapshot conversion requires a capable primary cohort whose supervisor
+allows worker-only retirement. Boot the frozen replacement in standby, validate
+source, service identity and shared capacity, then drain and retire the exact
+primary worker instances before releasing standby admission. Preserve web,
+GoodJob, running owners, queued tasks and all budgets. Record launch and stop
+intent before external effects. Unknown outcomes retain a recoverable journal;
+never repeat a termination signal. Recovery verifies the same snapshot and
+worker identities. An interrupted standby release can resume only for those
+recorded replacement boots after proving the originals absent.
+
+Subsequent snapshots compare the loaded immutable trees with the captured tree.
+Only existing compatible-path changes may overlap; other changes defer to
+maintenance. Reuse the shared-pool handoff and rollback protocol. A completed
+local snapshot handoff does not merge its commit into main or restart web and
+GoodJob, and never invokes setup or database pruning. Changes to the primary
+workspace during an admitted handoff remain for the next snapshot. Ordinary
+upstream update requests must defer while an active local snapshot owns worker
+source, preserving the snapshot until an explicit update or maintenance choice.
+
+Trusted worker adoption retains the primary deployment identity as its evidence
+context. For an active local snapshot, resolve worker identity only when the
+private journal binds that unchanged primary fingerprint to a clean snapshot
+commit. A primary edit, snapshot mutation or invalid journal leaves adoption
+unknown. Production continues to use database observations and its explicit
+deployment identity without consulting local generation files.
+
+A stale primary socket alone does not authorize orphan retirement. A capable
+cohort may convert from orphaned tmux panes only after bounded process discovery
+finds no live primary Overmind, verifies both exact worker-wrapper/pane chains
+under one owned tmux server, and confirms the wrapper source is unchanged from
+the loaded revision. All original launch paths remain fenced through verified
+retirement. Unknown supervision continues to defer; other panes are preserved.
+
+Untracked `WORKLOG.md`, `in_progress_sessions.md` and
+`docs/auto-pick-unblock-queue-*.md` are operational
+notes. Keep them in the primary checkout and declare their exclusion in the
+snapshot receipt. Continue binding the original primary fingerprint, including
+those notes, so concurrent edits remain detectable. Tracked documentation and
+other untracked source retain normal capture and hooks. `.devcontainer` is a
+source directory, including newly added startup scripts; its files retain all
+secret, symlink, mode and size checks.
+
+## Development signing configuration
+
+Immutable worker snapshots share the primary Rails development fallback secret
+through an ignored `tmp/local_secret.txt` link created before either role starts.
+A separate generated key breaks worker-signed credential delivery to the primary
+web application. Parallel first boots can also read Rails' fallback file while
+it is still empty. The updater neither generates a replacement primary key nor
+copies secret values into Git, launch arguments, metadata or logs.
+
+The primary web application boots under Overmind, so the running supervisor's
+environment decides which key the primary resolves. If that environment cannot
+be observed, defer before sharing configuration or starting a replacement.
+The replacement worker
+resolves the key with the same environment variables, and the updater compares a
+digest of the key both workspaces resolve before either role starts. A worker
+that resolves another source signs credentials the primary cannot verify, so a
+differing digest defers without changing running workers.
+
+Rails resolves the key from `SECRET_KEY_BASE`, then the encrypted credentials,
+then the local fallback file. The application never reads dotenv files, so the
+updater reads no dotenv file when it resolves the key either. A secret exported
+only in the shell that runs the updater is not the primary's secret and is not
+inherited by the replacement worker.
+
+When no fallback file exists, the updater accepts only verified explicit
+`SECRET_KEY_BASE` or encrypted-credential configuration. Empty primary files,
+conflicting snapshot files and unsafe temporary directories defer without
+changing running workers. Rails writes a new fallback key when its file is
+missing. Symlinked primary fallback files or primary temporary directories
+defer rather than sharing an externally mutable input. The updater re-verifies
+the shared link immediately before either role launches and refuses to start
+when the primary's file has gone.
+The generation records the verified key digest. Immediately before launch,
+both workspaces must still resolve that digest, including explicit environment
+and encrypted-credential sources; changed signing inputs defer.
+A started generation's signing configuration is never rewritten. Signing-key
+rotation requires coordinated web/worker adoption.
+
+## Pinned compatible local source
+
+An unrelated incompatible edit in the primary workspace must not require
+reverting that edit or weakening compatibility checks to adopt a reviewed worker
+repair. `bin/dev-update --snapshot-revision COMMIT_SHA` selects a committed full
+SHA descending from every current immutable local worker source and from the
+current primary HEAD. It is available only after immutable local generation
+ownership exists, and a request against a recorded bootstrap or a drained
+maintenance defers instead of resuming or consuming that recorded work. The
+primary checkout runs web and GoodJob, so a worker source behind the primary
+HEAD would run older code than the services that hand it work; requiring that
+ancestry keeps the replacement source aligned with the checkout those services
+run. The existing cumulative change classifier still rejects workflow, schema,
+dependency and configuration changes that require coordinated maintenance.
+Standby readiness, shared budgets, SDK draining, instance-bound retirement,
+rollback and pinned recovery are unchanged.
+
+The selected worktree must remain clean after checkout hooks, and the primary
+source fingerprint must remain unchanged during capture. No pending primary
+edits enter the selected tree. Receipts identify the selected commit and excluded
+primary paths, retaining the observed primary fingerprint for audit only. Their
+`primary_deployment_revision` is null: an explicit subset cannot certify adoption
+of the entire dirty workspace. Automatic updates continue to use ordinary capture;
+they do not choose a partial revision on the operator's behalf.
+
+## GoodJob Source Adoption
+
+The dedicated development GoodJob worker consumes the same committed generation
+as the Temporal workers. An adopted Temporal handoff alone does not establish
+GoodJob adoption. Before updating mutable primary source, the updater requires
+a fresh process-bound GoodJob readiness receipt for the target source.
+
+The worker observes the owned generation journal at `adopted` or `active`,
+validates its exact clean committed source, and boots a non-fetching preflight
+against the current database and unchanged queue/thread configuration. It then
+uses GoodJob's public `Capsule#shutdown(timeout: nil)` to stop fetching and cron
+without interrupting admitted work. It replaces its own process image only
+after `Capsule#shutdown?` acknowledges completion and source is revalidated.
+The existing supervisor retains ownership; there is no second fetching worker,
+job rewrite, retry reset, additional concurrency, or timed signal escalation.
+A pending drain remains pending across updater observation timeouts.
+
+The pinned worker captures source identity before Rails boot and verifies it
+before polling, including after replacement. Database identity and queue/thread
+configuration must match the preflight receipt. Unknown or changed source,
+failed preflight, stale readiness, and workers lacking this protocol defer
+adoption. Legacy workers require a separately safe bootstrap; the updater does
+not signal an active legacy worker to install the protocol. Web adoption remains
+separate, and no receipt attests the dirty primary checkout as deployed.
+
+A pending GoodJob adoption does not fence an already serving local Temporal
+generation or prevent another compatible pinned Temporal update. The updater
+continues to report pending GoodJob adoption separately. Mutable primary source
+updates still wait for GoodJob to leave that source.
+
+## Accepted executor workspaces
+
+An explicit executor transition may replace a local snapshot cohort with a
+separate, clean checkout of an accepted main revision. The editing checkout,
+its index, tracked edits, untracked source, working notes and private snapshots
+remain intact. Web, GoodJob and both Temporal roles must ultimately run from
+the accepted checkout; moving only the Temporal workers does not establish an
+accepted control plane.
+
+The operator supplies the target worktree, exact revision, private readiness
+directory and retained full-green verification evidence. Before admission,
+validate that the worktree belongs to the same repository, is distinct from the
+editing checkout, has clean committed source and has the requested revision.
+Verify frozen dependencies, database and queued-work compatibility, operating
+service identity, shared slot budgets and the required ignored configuration.
+Workflow bodies and the patch-guard registry normally match the old cohort.
+For an AgentExecutionWorkflow-only transition, preflight must replay every open
+execution against the target code before allowing a stop. Bound visibility to
+32 executions, each history to 10,000 events and 16 MiB, all histories to 64 MiB
+and the check to 45 seconds. Recheck the execution inventory and history lengths
+after replay. Failed,
+incomplete, changing or unavailable evidence defers; no workflow commands or
+activities may be sent. Compare the committed old patch registry with the target:
+only its AgentExecutionWorkflow section may differ; other workflow sections and
+top-level metadata must match. Bound both registry inputs to 64 KiB.
+Other workflow-source changes still require separate
+qualification. Repeat this read-only check during the final idle preflight.
+Preserve existing signing material through the supported configuration path;
+do not generate replacement credentials during adoption. The executor revision
+assertion must match the target actually started. Main-CI recovery configuration
+remains a separate action after verified adoption.
+
+The generation manager records this target before closing admission. A pending
+transition owns the update journal: ordinary snapshot, update and recovery paths
+must defer rather than select another target or restart the editing checkout.
+Use the existing unchanged 120-second exclusive SDK protocol for the complete
+old cohort. Revalidate target source after acknowledgement and before recording
+stop intent. Busy, changing or unknown observations defer before signals.
+
+An absent editing-checkout Overmind socket, including a command failure normalized
+by the generation manager, may use an orphaned primary tmux
+binding only after bounded discovery proves one user-owned server and its exact
+service pane chains, with no live primary Overmind or unknown panes. Bind PID
+start times, socket label and pane identities before maintenance. Capture that
+server and all owned descendants for absence verification. Target health still
+requires a real healthy Overmind supervisor; orphan discovery never authorizes
+new target readiness or automatic signals.
+
+A recorded generation may retain a live primary controller after its control
+socket pathname disappears. Recovery must bind that exact controller through
+the recorded source, primary Procfile, kernel socket ownership and its tmux
+client label. Capture the controller and every selected service descendant;
+preserve the separate SDK supervisor. Unknown owners still defer before signals.
+Both supervisors are recognized by their complete launch arguments, so a
+changed or additional option makes the owner unknown rather than acceptable.
+Supported profiles include the recorded primary’s fixed 45-second launch options
+and both the canonical SDK `Procfile` and legacy `Procfile.startup` names.
+
+After exact old worker absence, the operator stops the remaining old supervisor
+services through their normal interface and starts the accepted checkout through
+the supported detached bootstrap. The new target uses its own private launch
+and readiness paths; retired editing-checkout fences remain closed. Target
+admission stays closed until the complete intended target cohort is verified.
+The operation preserves service, queue, profile, database and shared-pool
+identities and never changes task attempts, deadlines or resource allowances.
+The coordinator does not pause project scheduling or provide a pause lease or
+restoration timer. Natural idle observations are sufficient; a busy cohort
+defers. An operator choosing to pause scheduling must separately provide a
+reviewed bounded restoration procedure, preserve pre-existing pauses and restore
+only the pauses it owns. Without that capability, wait for idle or defer; do not
+leave scheduling paused for this transition.
+
+Completion requires fresh target PID/start-time identities, clean target source,
+matching executor assertions, expected service and capacity identities, a durable
+healthy supervisor, web health and loaded GoodJob identity. Web identity uses
+supervisor ancestry, source pins and ownership of the IPv4 health listener;
+Puma's mutable process title is not an identity boundary. Only then archive
+the old managed ownership with its retirement evidence and identify the accepted
+checkout as the operating workspace. Retain an explicit retirement marker in the
+editing checkout's generation file so older bootstrap and update scripts also
+refuse to revive it. A partial target or failed boot remains
+incomplete, retaining the exact target and persistent fences. Recovery verifies
+existing launch and stop intent before proceeding; it neither repeats uncertain
+signals nor silently restores a preview runtime.
+
+The operator retains the source, environment, phase outcomes and remaining
+limitations. Fixture verification covers target/source drift, busy deferral,
+controller loss, boot failure, exact target completion and preview preservation.
+Live acceptance must separately verify the actual all-role transition; fixtures
+alone do not establish operating adoption.
+
+### Operator sequence
+
+Run the reviewed `bin/lib/dev_executor_handoff.py` coordinator with `--workspace`
+pointing at the editing checkout. Its own source may come from a separate
+reviewed checkout; do not copy it over editing work. Use the operating environment
+and explicitly retain `PAID_DEVELOPMENT_DATABASE` and
+`PAID_DEVELOPMENT_CABLE_DATABASE`. The target must have matching frozen Ruby and
+JavaScript dependencies already available. Preparation does not install them.
+
+1. Preserve the editing checkout's HEAD, index, working changes and notes with a
+   manifest and backup. Select a clean accepted-main worktree. Retain an
+   owner-only (`0600`) JSON evidence file with `source_sha` and `verified_runs`,
+   each containing `id`, `path` and `run_attempt`. The coordinator independently checks the current
+   GitHub run attempts, required successful jobs and policy freshness bound.
+2. Invoke `--mode prepare --target-workspace TARGET --revision SHA --readiness
+   TARGET/tmp/executor-ready --verification EVIDENCE`. This binds operating
+   configuration and reserves all four target SDK launch paths. A failed
+   preparation is not permission to start workers.
+3. Preserve existing active work and wait for AgentRuns and executing GoodJobs
+   to become idle, then invoke `--mode drain`. Project scheduling pauses are an
+   optional external operation, subject to the restoration prerequisite above;
+   this command neither acquires them nor supplies an expiry.
+   This uses the existing 120-second protocol. A busy or failed attempt requires
+   inspection of its recorded phase; never widen the timeout or force signals.
+4. After exact old SDK absence, stop the remaining old supervisor through its
+   normal graceful interface. Prove every recorded original process absent.
+   Invoke `--mode launch-plan`; it refuses live originals and returns the exact
+   detached bootstrap argv, working directory, safe environment additions and
+   inherited variables to unset. Retain fresh resource admission for this cold
+   start and preserve normal scheduling priority and CPU affinity.
+5. Execute that plan once through the normal supported `bin/dev --detach`
+   interface. A successful launcher exit alone is insufficient. Invoke `--mode
+   finish` only after the target is ready; this verifies actual boots and source,
+   loaded job identity, kernel ownership of the supervisor control socket,
+   target-owned web health and unchanged service and capacity identities before
+   releasing its target SDK requests. If scheduling was separately paused,
+   restore only owned pauses through the previously verified procedure.
+
+All commands after preparation use only `--workspace` and `--mode`; supplying a
+different target is rejected. `--mode recover` inspects the same recorded target
+and never launches another bootstrap. For an uncertain bootstrap outcome, inspect
+the existing target processes before taking any further action. A stopped target
+may receive the same launch plan only after proving no previous launch remains.
+Before stop intent, `--mode abort` requires unchanged original workers and safely
+aborted old admission before removing owned target requests. After stop intent,
+keep admission closed and recover the exact recorded transition. Never delete
+journals, reopen retired editing-checkout gates or restore previews as fallback.
+
+## Review dependency prewarming
+
+A periodic prewarm uses review preparation admission for the project's current
+verified default-branch revision. It shares build ownership and fingerprint
+deduplication across optional preparation requests. Unknown branch identity fails
+visibly; prewarming never substitutes an old build revision, gates reviewer
+execution or blocks update completion. Recovery never re-enables a disabled
+automatic prepared-image flag.

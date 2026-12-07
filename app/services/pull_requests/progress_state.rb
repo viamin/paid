@@ -245,6 +245,8 @@ module PullRequests
     end
 
     def unsuccessful?(run)
+      return false if Reviews::EnvironmentBlockedRuns.blocked?(run)
+
       automatic_pr_run?(run) && run.finished? && !meaningful_progress?(run)
     end
 

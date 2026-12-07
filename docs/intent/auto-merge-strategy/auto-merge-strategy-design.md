@@ -151,9 +151,69 @@ its immutable result. Requester attribution is optional historical context:
 deleting the requester nullifies that attribution without deleting the evidence
 or preventing the requester's final account-membership revocation. Revocation
 during a provider comparison or semantic assessment refuses further work and
-publication. Repeated unavailable
+publication. A timed-out producer remains eligible only when its latest coding
+and push phases completed in order, its later failed completion retains matching
+bound scope evidence, and the result SHA is unchanged. Reassessment preserves
+the timeout and original attempts; it never resumes coding. A current-range
+immutable reassessment rejection is reused without another semantic request.
+Repeated unavailable
 or stale observations are idempotently retained; a recovered provider may add a
-later approved result without mutating that history. This gate does not change the
+later approved result without mutating that history. For a failed automatic
+producer, or a proven post-push timeout as above, whose current range has
+unavailable scope evidence, ordinary PR
+scanning may admit one artifact-only reassessment per producer. Admission requires
+current automatic conflict repair and continuation authority, an authorized actor,
+trusted unpaused work, and remaining cost, token and follow-up budgets. It reserves
+one existing PR follow-up allowance and atomically records its job and exact range.
+Repeated scans or failed jobs do not renew this allowance. A completed assessment
+means only a valid approved or rejected decision; unavailable evidence does not
+spend that decision allowance. Recovery instead reserves each external execution
+attempt before work begins and may use at most three attempts within fifteen
+minutes of admission. Transient harness, timeout, and transport failures consume
+that finite attempt and cost budget, then schedule the next attempt with bounded
+backoff and jitter. Provider failures carry a machine-readable category derived
+from the error type, HTTP status or typed transport cause. Rate limits, HTTP
+408/429 and 5xx failures are transient; missing resources, other rejected API
+requests and unclassified provider failures are terminal. Generic explanation
+text never establishes retry authority. The scope assessor carries its typed
+failure category separately from its explanation through reassessment; its
+existing four-key activity payload remains unchanged. Incomplete comparison evidence,
+authentication or configuration failures, and valid decisions are terminal and
+actionable rather than retryable.
+Queued deliveries admitted before the retry-budget upgrade retain their original
+single execution allowance. Derive any missing deadline from the original
+admission time; never restart the window or discard consumed attempt history.
+Expanded retry admission requires protocol-2 consumer advertisements proving
+loaded bounded-attempt accounting and typed assessor failure propagation, in
+addition to timeout and replacement support. The same heartbeat requires loaded
+markers from the job, automatic reassessment, range handler and scope assessor.
+Recheck that cohort immediately before persisting and enqueueing every successor.
+If compatibility is lost during assessment, refuse further automatic delivery and
+record the missing capability and restoration action without renewing the original
+job identity, deadline, consumed attempts or follow-up allowance.
+Execution rechecks
+current authority before external work and immutable publication, and fences the
+admitted provider range. Each execution retains its 45-second ceiling; retries
+are separately reserved deliveries. A
+delivery that ended with `ActiveJob::UnknownJobClassError` before the request
+started may receive one replacement delivery through the existing transactional
+enqueue path. Recovery retains the failed job record, charged allowance and
+failed delivery range, rechecks current authority and budgets, and binds execution to the current base of the
+unchanged producer head. The replacement job identity fences replay of the old
+delivery. A started or terminal assessment cannot use this path. Approved
+or substantive rejected evidence is never retried through this route. The producer
+and its original assessment remain immutable; an exhausted or unavailable recovery
+remains a technical stop with its recorded outcome. This is a separate authorized
+follow-up, not an extension of the completion activity's deadline.
+Before initial reservation or replacement delivery, scanners verify compatible
+consumer support through GoodJob's existing process heartbeat. Each consumer
+advertises loaded timeout-artifact and replacement-range protocol support only
+for its own process identity. Admission requires fresh compatible advertisements
+from the live cohort and an available scheduler for the recovery queue. Missing,
+mixed, stale or partial evidence leaves both the request and allowance unchanged.
+Rolling adoption therefore loads compatible consumers before producers can admit
+new work; source presence on disk or a Temporal worker heartbeat is insufficient.
+This gate does not change the
 separate review-freshness classifier or its policy exceptions.
 It persists separate base-import and repair-authored paths so the normal update
 comment can make that distinction legible to reviewers. A repair does not carry
@@ -192,8 +252,11 @@ range's blob SHA for the same path is a verified base import (byte-identical
 content, no repair-authored delta) and needs no diff text in the prompt, which
 is what keeps the normal large-base-import/small-repair case inside the
 existing bounded context, time, and spend. Every unverified path receives
-bounded diff evidence: a complete or truthfully marked patch excerpt, or an
-explicit no-patch note for binary and API-omitted diffs. When the complete
+bounded diff evidence from both applicable comparisons: a complete or truthfully
+marked excerpt for each textual side, or an explicit no-patch note for binary
+and API-omitted diffs. An overlapping path reserves at least 200 characters
+per available side (or its complete shorter patch) before allocating spare
+space. The result range cannot consume the base-import comparison budget. When the complete
 inventory or the per-path evidence cannot be held within the established
 bounds, or when path metadata contains control characters that could forge
 inventory lines, the assessment fails closed before the harness call with an
@@ -247,6 +310,26 @@ next poll can retry. A PR blocked by anything else (red CI, unresolved
 threads, incomplete blocking reviews) is waiting on the agent, not the owner,
 and never generates a request.
 
+## Explicitly disabled optional screenshot workflows
+
+The repository administrator may temporarily disable the known screenshot capture
+and publisher workflows in `viamin/paid`; this exception does not apply to other
+repositories. After a fresh provider read proves the exact workflow
+ID, canonical path and `disabled_manually` state, their historical pre-execution
+`startup_failure` is not an applicable CI requirement. The existing provider
+record remains intact; no success or skipped result is fabricated. The exception
+is limited to `.github/workflows/pr-screenshots.yml` and
+`.github/workflows/pr-screenshots-publish.yml`, which are optional screenshot
+infrastructure, not CI/system/security verification. Other conclusions, actual
+failed checks, active workflows and unknown identities remain blocking. An
+incomplete or malformed workflow inventory cannot authorize an exclusion. Run
+paths may carry a GitHub `@ref` suffix; only the canonical path is compared with
+the provider metadata. Unavailable optional metadata retains the blocking run
+and the rest of the inventory without contributing a shared-health failure.
+Global credential refresh and rate-limit handling remain unchanged. Re-enabling a workflow restores ordinary failure handling on the next
+fresh read. This does not change GitHub event permissions or screenshot review
+obligations and does not restore screenshot automation.
+
 ## What this is not
 
 - **Not a blanket bypass of human control.** Projects must opt in through
@@ -260,3 +343,31 @@ and never generates a request.
   authority; the explicit hold label is the only agent-controlled review gate.
   Nor is prose a substitute for the required structured label when an explicit
   human-only decision remains unresolved.
+
+## Conflict completion ref freshness
+
+Conflict completion reads current base and head OIDs through the uncached GitHub
+ref interface within its metadata budget. Cached PR metadata supplies publication
+fields only. Scope evidence uses the current base and requires the current head
+to match the producer artifact. Missing refs, a moved head or failed ref reads
+produce an unavailable assessment without an LLM request or additional budget.
+Exact-range assessment reuse requires a fresh match of those identities.
+
+## Standalone reassessment deadline
+
+Artifact-only scope recovery shares its existing 45-second perform ceiling across
+provider reads, comparisons, isolated semantic work and immutable publication.
+Comparison and setup time cannot grant a fresh inference budget. The assessor
+reserves publication time within that ceiling and uses a dedicated abort that
+ordinary adapter error handlers cannot turn into a retry. Expiration yields
+unavailable evidence only while bounded publication remains possible; otherwise
+the existing finite job retry path retains the unresolved scope stop. Structured
+phase timing names the boundary and elapsed budget without provider content.
+This does not renew the producer, allow coding, or change retry allowances.
+
+The standalone job's existing timeout wraps tenant/query-monitor setup as well
+as its perform body. Its absolute deadline reaches the assessor and text route;
+model resolution reduces the provider allocation, and late responses are not
+accepted. Scope consumer protocol 3 requires the inherited job wrapper and all
+assessor components, plus text deadline protocol 1. Missing or mixed loaded
+capabilities prevent new automatic admission without charging an allowance.
