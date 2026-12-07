@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern spec/temporal/activities/scan_paid_prs_activity_restart_label_spec.rb
+--seed 6132
+--format json
+--out tmp/test_prof/owner-red.json
