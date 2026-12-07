@@ -284,6 +284,48 @@ RSpec.describe Reviews::Verification::Pipeline do
 
   describe "failure handling" do
     # @spec REVIEW-VERIFY-007
+    it "pins the uncached head when REST metadata still reports the prior head" do
+      new_head = "bbb222bbb222"
+      allow(client).to receive(:pull_request_ref_oids).and_return({ base: "base-sha", head: new_head })
+      allow(client).to receive(:detailed_pull_request_files)
+        .with(project.full_name, 42, head_sha: head_sha).and_raise(GithubClient::HeadMovedError)
+      allow(client).to receive(:detailed_pull_request_files)
+        .with(project.full_name, 42, head_sha: new_head).and_return(files)
+
+      run_pipeline
+
+      expect(poster).to have_received(:call).once.with(
+        agent_run: agent_run, body: anything, comments: anything, commit_sha: new_head
+      )
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "detects a push before posting even when REST metadata remains cached" do
+      new_head = "bbb222bbb222"
+      allow(client).to receive(:pull_request_ref_oids).and_return(
+        { base: "base-sha", head: head_sha }, { base: "base-sha", head: new_head }
+      )
+      stub_files_for_retry
+      stub_retry_llm_sequence
+
+      result = run_pipeline
+
+      expect(result[:metrics][:attempts]).to eq(2)
+      expect(poster).to have_received(:call).once.with(
+        agent_run: agent_run, body: anything,
+        comments: [ hash_including(line: 7, body: "Fresh anchor.") ], commit_sha: new_head
+      )
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "refuses publication when the uncached head is unavailable" do
+      allow(client).to receive(:pull_request_ref_oids).and_return({ base: "base-sha", head: nil })
+
+      expect { run_pipeline }.to raise_error(GithubClient::IncompleteComparisonError)
+      expect(poster).not_to have_received(:call)
+    end
+
+    # @spec REVIEW-VERIFY-007
     it "retries when the head moves before comparison retrieval and pins the replacement head" do
       new_head = "bbb222bbb222"
       stub_pull_request_heads([ head_sha, new_head, new_head ])
