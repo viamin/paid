@@ -4,6 +4,7 @@ require "rails_helper"
 require "shellwords"
 require "open3"
 require "tmpdir"
+require "fileutils"
 
 RSpec.describe Containers::GitOperations do
   # @spec TEST-SUITE-011, TEST-SUITE-017
@@ -1289,6 +1290,7 @@ RSpec.describe Containers::GitOperations do
         allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything) do |command, **|
           Dir.mktmpdir("paid-staged-lock") do |directory|
             File.write(File.join(directory, "Gemfile"), "")
+            FileUtils.mkdir_p(File.dirname(File.join(directory, filename)))
             File.write(File.join(directory, filename), content)
             system("git", "init", "--quiet", directory, exception: true)
             system("git", "-C", directory, "add", "--", filename, exception: true)
@@ -1321,6 +1323,30 @@ RSpec.describe Containers::GitOperations do
       # @spec CONTAINER-RUNTIME-085
       it "preserves an intentional upgrade with valid checksum metadata" do
         stub_staged_lockfile(lockfile.gsub("2.1.0", "2.2.0"))
+
+        expect(git_ops.commit_uncommitted_changes).to be(true)
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "refuses publication when lockfile validation is unavailable" do
+        stub_staged_lockfile(lockfile)
+        allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything)
+          .and_return(Containers::Provision::Result.failure(error: "validator unavailable"))
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /lockfile metadata/)
+        expect(container_service).not_to have_received(:execute).with(array_including("git", "commit"), anything)
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "validates staged lockfiles in directories with quoted Git path characters" do
+        stub_staged_lockfile(lockfile.sub(" sha256=#{"a" * 64}", ""), filename: "nested\nspace/Gemfile.lock")
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /lockfile metadata/)
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "does not parse unrelated staged files as lockfiles" do
+        stub_staged_lockfile("not a lockfile", filename: "notes.md")
 
         expect(git_ops.commit_uncommitted_changes).to be(true)
       end

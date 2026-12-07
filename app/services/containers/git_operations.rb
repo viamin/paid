@@ -577,7 +577,7 @@ module Containers
     #
     # Uses --no-verify because this is a safety net that runs after the
     # agent has exited — the agent cannot fix hook failures at this point.
-    # The pre-commit hook already had its chance during agent execution.
+    # Staged artifact and lockfile guards still run before publication.
     #
     # @return [Boolean] true if a commit was created, false if working tree was clean
     def commit_uncommitted_changes
@@ -1248,6 +1248,32 @@ module Containers
           "Auto-commit rejected: #{forbidden_files.size} forbidden artifact files detected. " \
           "These are build artifacts that must not be committed:\n  #{sample}"
       end
+
+      validate_staged_lockfiles!
+    end
+
+    # @spec CONTAINER-RUNTIME-085
+    def validate_staged_lockfiles!
+      validation = <<~'RUBY'
+        begin
+          lock = Bundler.ui.silence { Bundler::LockfileParser.new($stdin.read) }
+          exit 1 if lock.specs.any? { |spec| !spec.source.checksum_store.missing?(spec) && spec.source.checksum_store.empty?(spec) }
+        rescue StandardError
+          exit 1
+        end
+      RUBY
+      script = <<~'BASH'
+        git diff --cached --name-only --diff-filter=d -z |
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              Gemfile.lock|*/Gemfile.lock|gems.locked|*/gems.locked)
+                git show ":$path" | ruby -rbundler -e "$1" || exit ;;
+            esac
+          done
+      BASH
+      result = container_service.execute(
+        [ "bash", "-o", "pipefail", "-c", script, "paid-staged-lockfiles", validation ], timeout: 30, stream: false)
+      raise Error, "Auto-commit rejected invalid or unavailable lockfile metadata" if result.failure?
     end
 
     def auto_commit_file_limit
