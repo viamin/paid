@@ -1331,7 +1331,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       before do
         pr_issue
         allow(github_client).to receive_messages(
-          pull_request: OpenStruct.new(draft: true, head: OpenStruct.new(sha: "abc123"), mergeable: true, user: OpenStruct.new(login: "viamin")),
+          pull_request: OpenStruct.new(draft: false, head: OpenStruct.new(sha: "abc123"), mergeable: true, user: OpenStruct.new(login: "viamin")),
           commit: OpenStruct.new(commit: OpenStruct.new(committer: OpenStruct.new(date: 2.hours.ago))),
           check_runs_for_ref: [ { name: "rspec", conclusion: "failure" } ],
           review_threads: [],
@@ -10083,6 +10083,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         enable_paid_agent_review!(project, max_review_rounds: 3)
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
         stub_github_for_pr(draft: true, reviews: [])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "re-emits paid_agent_review_pending for the restarted draft cycle" do
