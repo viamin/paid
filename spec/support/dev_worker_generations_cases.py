@@ -29,6 +29,111 @@ class GenerationCases(unittest.TestCase):
         primary_environment.start()
         self.addCleanup(primary_environment.stop)
 
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_rejects_an_incomplete_handoff(self):
+        self.manager.save({'phase': 'handoff'})
+        with self.assertRaisesRegex(HandoffError, 'active generation'):
+            self.manager.run('startup')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_recovers_an_active_generation(self):
+        state = {'phase': 'active', 'new_readiness': str(self.root / 'ready')}
+        self.manager.save(state)
+        with patch.object(self.manager, 'startup', return_value=0) as startup:
+            self.assertEqual(self.manager.run('startup'), 0)
+        startup.assert_called_once_with(state)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_cold_start_rejects_readiness_from_the_current_container(self):
+        source = self.root / 'source'
+        source.mkdir()
+        marker = self.root / 'ready-now'
+        marker.write_text('{}')
+        with self.assertRaisesRegex(HandoffError, 'earlier container'):
+            self.manager.verify_cold_start({'poll': marker}, {}, source)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_cold_start_rejects_a_reused_worker_pid(self):
+        source = self.root / 'source'
+        source.mkdir()
+        marker = self.root / 'old-ready'
+        marker.write_text('{}')
+        os.utime(marker, (1, 1))
+        with self.assertRaisesRegex(HandoffError, 'PID still exists'):
+            self.manager.verify_cold_start({'poll': marker}, {'poll': {'pid': os.getpid()}}, source)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_cold_start_accepts_absent_prior_container_owners(self):
+        source = self.root / 'source'
+        source.mkdir()
+        marker = self.root / 'old-ready'
+        marker.write_text('{}')
+        os.utime(marker, (1, 1))
+        self.manager.verify_cold_start({'poll': marker}, {'poll': {'pid': 2 ** 30}}, source)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_relaunches_pinned_workers_and_primary_separately(self):
+        generation = self.root / 'generation'
+        source = generation / 'source'
+        source.mkdir(parents=True)
+        (source / 'Procfile.dev').write_text('web: bin/dev-web\njobs: bin/dev-good-job-worker\nworker_poll: old\nworker_agent: old\n')
+        workers = 'PAID_DEVELOPMENT_DATABASE=operating PAID_DEVELOPMENT_CABLE_DATABASE=cable PAID_WORKER_STANDBY=1 bin/dev-temporal-worker'
+        (generation / 'Procfile').write_text('worker_poll: ' + workers + '\nworker_agent: ' + workers + '\n')
+        state = {'phase': 'active', 'new_readiness': str(generation), 'source': str(source),
+                 'target': 'a' * 40, 'signing_digest': 'b' * 64}
+        markers = readiness_paths(generation)
+        snapshot = {'workspace': str(source), 'revision': state['target'], 'pid': 2 ** 30}
+        def publish():
+            for marker in markers.values():
+                marker.write_text(json.dumps({'admission': snapshot}))
+                marker.chmod(0o600)
+        publish()
+        def command(arguments, **options):
+            if arguments[:2] == ['overmind', 'start']:
+                publish()
+                self.assertEqual(options['cwd'], source)
+                self.assertEqual(options['environment']['PAID_DEVELOPMENT_DATABASE'], 'operating')
+            return ''
+        controller = MagicMock()
+        controller.snapshot.return_value = dict.fromkeys(markers, snapshot)
+        with patch('dev_worker_generations.subprocess.run', return_value=MagicMock(returncode=1)), \
+                patch('dev_worker_generations.source_check'), \
+                patch.object(self.manager, 'verify_cold_start'), \
+                patch.object(self.manager, 'build_startup_assets'), \
+                patch.object(self.manager, 'signing_probe', return_value=state['signing_digest']), \
+                patch.object(self.manager, 'controller', return_value=controller), \
+                patch.object(self.manager, 'command', side_effect=command) as execute:
+            self.assertEqual(self.manager.startup(state), 0)
+        launches = [call for call in execute.call_args_list if call.args[0][:2] == ['overmind', 'start']]
+        self.assertEqual(len(launches), 2)
+        self.assertNotIn('worker_poll:', (generation / 'Procfile.primary').read_text())
+        self.assertIn('PAID_WORKER_STANDBY=0', (generation / 'Procfile.startup').read_text())
+        self.assertIn('PAID_WORKER_STANDBY=1', (generation / 'Procfile').read_text())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_does_not_report_a_dead_asset_watcher_as_success(self):
+        with patch.object(self.manager, 'command', return_value='PROCESS PID STATUS\njs 123 dead\n'):
+            with self.assertRaisesRegex(HandoffError, 'dead service'):
+                self.manager.verify_startup_supervisors([self.root / 'overmind.sock'], self.root)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_rejects_missing_asset_dependencies_before_launch(self):
+        with patch.object(self.manager, 'command') as command:
+            with self.assertRaisesRegex(HandoffError, 'yarn install --frozen-lockfile'):
+                self.manager.build_startup_assets(self.root, {})
+        command.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_builds_both_asset_bundles_before_launch(self):
+        binaries = self.root / 'node_modules/.bin'
+        binaries.mkdir(parents=True)
+        for name in ('tailwindcss', 'esbuild'):
+            (binaries / name).touch()
+        with patch.object(self.manager, 'command') as command:
+            self.manager.build_startup_assets(self.root, {})
+        self.assertEqual([call.args[0] for call in command.call_args_list],
+                         [['yarn', 'build'], ['yarn', 'build:css']])
+
     def resolved_key(self, fingerprint='a' * 64):
         """Answer the signing probe with one resolved key."""
         return patch.object(self.manager, 'command', return_value='paid_signing:' + fingerprint)

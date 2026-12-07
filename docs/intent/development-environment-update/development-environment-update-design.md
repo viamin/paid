@@ -329,6 +329,20 @@ existing drained bootstrap path.
 After a managed generation exists, validation failures cannot fall through to
 an unrelated whole-supervisor restart.
 
+Devcontainer startup provisions the Docker networks and Qdrant before
+application setup. An executor transition leaves startup to its recorded
+operating workspace. An active managed generation uses the controller's
+`startup` mode: live supervisors retain ownership; after a container restart,
+readiness predating PID 1, absent recorded PIDs, no live operating services,
+and refused supervisor sockets authorize relaunch of the recorded immutable
+source and operating databases. Startup checks dependencies and signing identity,
+and builds JavaScript and CSS before launching services. Missing local asset
+binaries defer with a frozen-lockfile install instruction, so a watcher waiting
+for an interactive package install cannot count as prepared assets. Startup
+recreates the shared slot pool through the workers, and verifies fresh Temporal
+and GoodJob readiness. It does not pull, install dependencies, run migrations,
+or replace an incomplete handoff. Unknown or partial state fails visibly.
+
 A replacement boots in standby with the operating database names and shared
 slot pool, isolated readiness, inherited operating configuration and available
 bootstrap memory and database connection headroom. Dependencies are checked, never installed or migrated by the

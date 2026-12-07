@@ -251,13 +251,22 @@
   Temporal generation supervisor. Automatic updates SHALL use this same path.
   Startup failure, malformed state, incompatible changes and unknown process
   identities SHALL NOT authorize a whole-supervisor fallback after managed
-  generation ownership exists. Explicit drained maintenance SHALL verify SDK
+  generation ownership exists. When the devcontainer starts with a managed
+  generation or executor transition marker, its post-start hook SHALL
+  provision Docker dependencies and skip ordinary application setup. An active
+  generation with verified prior-container readiness, absent owners and stale
+  supervisor sockets SHALL restart its pinned source and verify fresh Temporal
+  and GoodJob readiness. Before cold launch, startup SHALL require local asset
+  dependencies and complete both JavaScript and CSS builds. Live owners SHALL be preserved; partial or unknown
+  state SHALL fail visibly without starting duplicate services.
+  Explicit drained maintenance SHALL verify SDK
   quiescence and original-process exit before ordinary setup, and SHALL
   preserve migration ordering, recovery and instance-bound stop intent.
   Rollback SHALL retain the existing handoff's admission and retirement checks.
   *Code:* `bin/dev-update`, `bin/lib/dev_worker_generations.py`, `bin/dev`,
-  `app/temporal/activities/trigger_dev_environment_update_activity.rb`.
-  *Test:* `spec/lib/dev_update_spec.rb`,
+  `app/temporal/activities/trigger_dev_environment_update_activity.rb`,
+  `.devcontainer/start-application.sh`.
+  *Test:* `spec/config/devcontainer_file_spec.rb`, `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/dev_worker_generations_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-010** — When a local worker snapshot is
