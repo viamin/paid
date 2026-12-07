@@ -729,7 +729,7 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `app/services/partial_closeouts/source_closure_disposition.rb`.
   *Test:* `spec/services/llm/analyze_partial_closeout_spec.rb`.
 
-- [ ] **PARTIAL-CLOSEOUT-069** — When a trusted merged PR description exceeds
+- [x] **PARTIAL-CLOSEOUT-069** — When a trusted merged PR description exceeds
   the former 6,000-character prefix limit, Paid SHALL supply its complete current
   text once within a finite 72,000-character limit while retaining the PR identity,
   body digest, tenant/project scope, and current revision check. If the finite
