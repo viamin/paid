@@ -1257,6 +1257,9 @@ RSpec.describe Containers::GitOperations do
       allow(container_service).to receive(:execute)
         .with([ "git", "config", "user.email", "paid-agents@paid-agents.com" ], timeout: nil, stream: false)
         .and_return(success_result)
+      allow(container_service).to receive(:execute)
+        .with(array_including("bash", "-o", "pipefail"), timeout: 30, stream: false)
+        .and_return(success_result)
     end
 
     context "with staged Bundler lockfile metadata" do
