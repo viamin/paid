@@ -44,6 +44,23 @@ RSpec.describe FeatureIntents::AssessDesignArtifactCandidates do
     expect(AgentHarness.conductor).to have_received(:execute_direct).once
   end
 
+  # @spec DESIGN-RECONCILIATION-001
+  it "reassesses a typed no-match cached before response-shape validation" do
+    legacy_key = [ "design-artifact-semantic-assessment", project.id, artifact[:path], artifact[:revision],
+      Digest::SHA256.hexdigest("acme/widget#10#2026-10-16T00:00:00Z") ].join(":")
+    cache.write(legacy_key, { "identity" => nil, "evidence" => "No semantic candidate covered the artifact", "complete" => true })
+    response = instance_double(AgentHarness::Response, success?: true,
+      output: '{"issue_identity":"acme/widget#10","explanation":"It implements the RDR scope."}')
+    allow(AgentHarness.conductor).to receive(:execute_direct).and_return(response)
+
+    first = described_class.call(project:, artifact:, issues:)
+    second = described_class.call(project:, artifact:, issues:)
+
+    expect(first).to have_attributes(identity: "acme/widget#10", complete: true)
+    expect(second).to eq(first)
+    expect(AgentHarness.conductor).to have_received(:execute_direct).once
+  end
+
   it "reassesses when the artifact revision changes" do
     first_response = instance_double(AgentHarness::Response, success?: true,
       output: '{"issue_identity":null,"explanation":"The first revision has no match."}')
