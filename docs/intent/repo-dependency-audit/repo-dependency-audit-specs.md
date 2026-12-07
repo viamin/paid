@@ -106,7 +106,7 @@
   unclassified failure. A component SHALL NOT decide its outcome by
   matching the prose it prints.
   *Tests:* `spec/scripts/audit_spec.rb`, `spec/scripts/secret_scan_spec.rb`,
-  `spec/scripts/yarn_audit_check_spec.rb`.
+  `spec/scripts/bundler_audit_spec.rb`, `spec/scripts/yarn_audit_check_spec.rb`.
   *Code:* `bin/audit`, `bin/secret-scan`, `bin/brakeman`,
   `bin/bundler-audit`, `bin/yarn-audit-check`.
 

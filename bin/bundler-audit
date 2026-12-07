@@ -100,9 +100,12 @@ module Security
     end
 
     def classify(status, report_path)
-      return PASS if status.zero?
+      return PASS if status.zero? && completed_report?(report_path)
       return FINDINGS if completed_report?(report_path)
-      return INCOMPLETE if status == 1
+
+      # A missing or empty report means the audit did not complete, even
+      # when the CLI exits zero without writing one.
+      return INCOMPLETE if status.zero? || status == 1
 
       UNKNOWN
     end

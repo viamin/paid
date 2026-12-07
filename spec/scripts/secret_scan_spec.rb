@@ -83,6 +83,43 @@ RSpec.describe "bin/secret-scan" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  it "reports a missing report as an unclassified failure when the scanner exits zero" do
+    # @spec REPO-SECRET-SCAN-004
+    Dir.mktmpdir("secret-scan-spec", exec_tmpdir) do |dir|
+      script_path = prepare_fixture(dir, gitleaks_exit: 0, report: nil)
+
+      _stdout, stderr, status = Open3.capture3(env(dir), script_path, "--repo", chdir: dir)
+
+      expect(status.exitstatus).to eq(4)
+      expect(stderr).to include("did not produce a report")
+    end
+  end
+
+  it "reports an unreadable report as an unclassified failure when the scanner exits zero" do
+    # @spec REPO-SECRET-SCAN-004
+    Dir.mktmpdir("secret-scan-spec", exec_tmpdir) do |dir|
+      script_path = prepare_fixture(dir, gitleaks_exit: 0, report: "{\"findings\": true}")
+
+      _stdout, stderr, status = Open3.capture3(env(dir), script_path, "--repo", chdir: dir)
+
+      expect(status.exitstatus).to eq(4)
+      expect(stderr).to include("did not produce a report")
+    end
+  end
+
+  it "reports findings from the report when the scanner exits zero" do
+    # @spec REPO-SECRET-SCAN-004
+    Dir.mktmpdir("secret-scan-spec", exec_tmpdir) do |dir|
+      script_path = prepare_fixture(dir, gitleaks_exit: 0, report: finding_report)
+
+      _stdout, stderr, status = Open3.capture3(env(dir), script_path, "--repo", chdir: dir)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("aws-access-token")
+      expect(stderr).not_to include("AKIAIOSFODNN7EXAMPLE")
+    end
+  end
+
   it "reports an unavailable scanner as a configuration error" do
     # @spec REPO-SECRET-SCAN-004
     Dir.mktmpdir("secret-scan-spec", exec_tmpdir) do |dir|

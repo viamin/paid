@@ -43,6 +43,17 @@ RSpec.describe "bin/bundler-audit" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  it "reports an audit that exits zero without a report as an incomplete scan" do
+    Dir.mktmpdir("bundler-audit-spec", exec_tmpdir) do |dir|
+      script_path = prepare_fixture(dir, cli: :silent_zero_exit)
+      environment = env(dir).merge("RUBYOPT" => "-I#{File.join(dir, 'cli-stub')}")
+
+      _stdout, _stderr, status = Open3.capture3(environment, script_path, chdir: dir)
+
+      expect(status.exitstatus).to eq(2)
+    end
+  end
+
   def env(dir)
     {
       "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
@@ -51,7 +62,7 @@ RSpec.describe "bin/bundler-audit" do # rubocop:disable RSpec/DescribeClass
     }
   end
 
-  def prepare_fixture(dir, advisory: false, gemfile_lock: true)
+  def prepare_fixture(dir, advisory: false, gemfile_lock: true, cli: nil)
     FileUtils.mkdir_p(File.join(dir, "bin"))
     FileUtils.mkdir_p(File.join(dir, "config"))
     FileUtils.mkdir_p(File.join(dir, "advisory-db", "gems"))
@@ -89,6 +100,29 @@ RSpec.describe "bin/bundler-audit" do # rubocop:disable RSpec/DescribeClass
       YAML
     end
 
+    write_silent_cli(dir) if cli == :silent_zero_exit
+
     File.join(dir, "bin", "bundler-audit")
+  end
+
+  # A stubbed bundler-audit CLI that exits zero without writing a report,
+  # simulating a scanner regression that claims success without structural
+  # evidence of a completed scan.
+  def write_silent_cli(dir)
+    cli_dir = File.join(dir, "cli-stub", "bundler", "audit")
+    FileUtils.mkdir_p(cli_dir)
+    File.write(File.join(cli_dir, "cli.rb"), <<~RUBY)
+      require "bundler/audit/configuration"
+
+      module Bundler
+        module Audit
+          class CLI
+            def self.start(*)
+              exit 0
+            end
+          end
+        end
+      end
+    RUBY
   end
 end
