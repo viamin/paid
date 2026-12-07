@@ -33,6 +33,11 @@ All LLM calls go through `agent_harness` (`AgentHarness.send_message`,
 
 ## Stage 1 — Find (`Reviews::Verification::FindCandidates`)
 
+The pipeline resolves the current named base and admitted head, then retrieves
+their immutable comparison. Missing refs, a moved head, or an incomplete file
+list cannot become a clean review. A head move during retrieval uses the same
+single retry as a head move before posting; an oversized comparison fails closed.
+
 Fetches the PR metadata, the PR title/body (untrusted data), and the changed
 files with patches from the GitHub API (bounded: max 100 files, max 3,000
 characters of patch per file). A single LLM session returns candidate findings

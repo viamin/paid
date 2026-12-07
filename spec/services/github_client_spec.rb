@@ -2236,6 +2236,47 @@ RSpec.describe GithubClient do
       expect { client.detailed_pull_request_files("owner/repo", 42, head_sha: "current-head") }
         .to raise_error(GithubClient::IncompleteComparisonError)
     end
+
+    context "with a fork head commit" do
+      let(:base_sha) { "a" * 40 }
+      let(:fork_head) { "b" * 40 }
+      let(:file_metadata) do
+        { filename: "only-feature.rb", sha: "c" * 40, status: "modified",
+          additions: 1, deletions: 1, changes: 2, patch: "@@ -1 +1\n-old\n+new" }
+      end
+
+      before do
+        stub_request(:post, "#{api_base}/graphql")
+          .with { |request| JSON.parse(request.body)["variables"] == { "owner" => "owner", "name" => "repo", "number" => 42 } }
+          .to_return(status: 200,
+            body: { data: { repository: { pullRequest: {
+              baseRefOid: "d" * 40, headRefOid: fork_head, baseRef: { target: { oid: base_sha } }
+            } } } }.to_json, headers: { "Content-Type" => "application/json" })
+      end
+
+      # @spec REVIEW-VERIFY-007
+      it "retrieves the complete feature comparison in the base repository using the fork commit" do
+        stub_request(:get, "#{api_base}/repos/owner/repo/compare/#{base_sha}...#{fork_head}")
+          .to_return(status: 200, body: { files: [ file_metadata ] }.to_json,
+            headers: { "Content-Type" => "application/json" })
+
+        files = client.detailed_pull_request_files("owner/repo", 42, head_sha: fork_head)
+
+        expect(files.size).to eq(1)
+        expect(files.first).to include(filename: "only-feature.rb", patch: file_metadata[:patch])
+      end
+
+      # @spec REVIEW-VERIFY-007
+      it "refuses a genuinely oversized feature comparison instead of truncating it" do
+        files = 101.times.map { |index| file_metadata.merge(filename: "feature-#{index}.rb") }
+        stub_request(:get, "#{api_base}/repos/owner/repo/compare/#{base_sha}...#{fork_head}")
+          .to_return(status: 200, body: { files: files }.to_json,
+            headers: { "Content-Type" => "application/json" })
+
+        expect { client.detailed_pull_request_files("owner/repo", 42, head_sha: fork_head) }
+          .to raise_error(GithubClient::IncompleteComparisonError)
+      end
+    end
   end
 
   describe "#pull_request_ref_oids" do
@@ -2274,7 +2315,9 @@ RSpec.describe GithubClient do
         .to_return(
           status: 200,
           body: {
-            data: { repository: { pullRequest: { baseRefOid: "base-sha", headRefOid: "head-sha" } } }
+            data: { repository: { pullRequest: {
+              baseRefOid: "historical-base", headRefOid: "head-sha", baseRef: { target: { oid: "base-sha" } }
+            } } }
           }.to_json,
           headers: { "Content-Type" => "application/json" }
         )

@@ -64,9 +64,14 @@ module Reviews
         loop do
           attempt += 1
           @attempt = attempt
-          run_attempt!
+          begin
+            run_attempt!
+            stable = head_stable?
+          rescue GithubClient::HeadMovedError
+            stable = false
+          end
 
-          break if head_stable?
+          break if stable
           raise HeadMovedError, "head moved before posting on attempt #{attempt}" if attempt >= MAX_ATTEMPTS
         end
 
@@ -103,7 +108,8 @@ module Reviews
       end
 
       def fetch_files
-        @github_client.detailed_pull_request_files(@project.full_name, @agent_run.source_pull_request_number)
+        @github_client.detailed_pull_request_files(@project.full_name, @agent_run.source_pull_request_number,
+          head_sha: @head_sha)
       end
 
       def head_stable?

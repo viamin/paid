@@ -87,6 +87,7 @@ class GithubClient
 
   class IncompleteReviewsError < Error; end
   class IncompleteComparisonError < Error; end
+  class HeadMovedError < IncompleteComparisonError; end
 
   COMPARE_FILE_LIMIT = 300
   COMPARISON_FILE_STATUSES = %w[added removed modified renamed copied changed unchanged].freeze
@@ -468,34 +469,26 @@ class GithubClient
     end.map(&:filename)
   end
 
-  # Lists files changed in a pull request with their full metadata (status,
-  # additions/deletions, and the unified diff patch), capped at +max_files+.
-  # Used by callers that need to reason about the diff itself (e.g. the
-  # verified-review pipeline's changed-line parsing), not just the file list.
+  # Compares the current named base and exact PR head, refusing incomplete
+  # evidence rather than truncating a historical provider file list.
   #
   # @param repo [String] Repository in "owner/name" format
   # @param number [Integer] Pull request number
-  # @param max_files [Integer] Cap on returned entries
+  # @param max_files [Integer] Maximum complete file list accepted
+  # @param head_sha [String, nil] Admitted review head, when already captured
   # @return [Array<Hash>] :filename, :status, :additions, :deletions, :patch
-  def detailed_pull_request_files(repo, number, max_files: 100)
-    handle_errors do
-      with_auto_paginate { client.pull_request_files(repo, number) }
-    end.first(max_files).map do |file|
-      {
-        filename: file.filename,
-        status: file.status,
-        additions: file.additions,
-        deletions: file.deletions,
-        patch: file.patch
-      }
-    end
+  # @spec REVIEW-VERIFY-007
+  def detailed_pull_request_files(repo, number, max_files: 100, head_sha: nil)
+    refs = pull_request_ref_oids(repo, number)
+    raise IncompleteComparisonError, "Current pull request refs are unavailable" if refs[:base].blank? || refs[:head].blank?
+    raise HeadMovedError, "Pull request head moved before comparison" if head_sha && head_sha != refs[:head]
+
+    detailed_compare_files(repo, refs[:base], refs[:head], max_files: max_files)
   end
 
   # Lists files changed between two immutable commits with full metadata,
-  # refusing incomplete evidence above +max_files+. Unlike +detailed_pull_request_files+ (which reflects
-  # a pull request's *mutable* current head), this binds the diff to the exact
-  # SHAs the caller captured, so a concurrent head change cannot swap the
-  # evidence out from under a SHA-pinned assessment.
+  # refusing incomplete evidence above +max_files+. The caller supplies exact
+  # SHAs so a concurrent ref change cannot replace the captured evidence.
   #
   # @param repo [String] Repository in "owner/name" format
   # @param base [String] Base commit SHA
@@ -1169,15 +1162,15 @@ class GithubClient
     end
   end
 
-  # Reads immutable pull-request ref identities over GraphQL. Unlike REST GETs,
-  # this POST bypasses the shared HTTP cache and is suitable for freshness gates.
+  # Reads the named base branch and immutable PR head over uncached GraphQL.
+  # baseRefOid can retain a historical comparison base after main imports.
   # @spec FOCUSED-RUN-011
   def pull_request_ref_oids(repo, number)
     owner, name = repo.split("/", 2)
     query = <<~GRAPHQL
       query($owner: String!, $name: String!, $number: Int!) {
         repository(owner: $owner, name: $name) {
-          pullRequest(number: $number) { baseRefOid headRefOid }
+          pullRequest(number: $number) { baseRef { target { oid } } headRefOid }
         }
       }
     GRAPHQL
@@ -1186,7 +1179,7 @@ class GithubClient
     raise_graphql_errors(data, context: "reading refs for #{repo}##{number}")
     pull_request = data.dig("data", "repository", "pullRequest") || {}
 
-    { base: pull_request["baseRefOid"], head: pull_request["headRefOid"] }
+    { base: pull_request.dig("baseRef", "target", "oid"), head: pull_request["headRefOid"] }
   end
 
   # Resolves a review thread on a pull request via GraphQL.
