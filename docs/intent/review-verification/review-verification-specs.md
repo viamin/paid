@@ -90,11 +90,12 @@
 - [x] **REVIEW-VERIFY-007** — The pipeline SHALL pin the PR head SHA before
   finding candidates, obtain a complete immutable comparison against the current
   named base branch, fetch verification code context at that SHA, and
-  re-check the head immediately before posting using uncached refs for both
-  checks, regardless of cached REST metadata. If the head changed since
-  pinning, including during comparison retrieval, the pipeline SHALL restart
+  pin the named base SHA used by the comparison, and re-check both refs
+  immediately before posting using uncached reads regardless of cached REST
+  metadata. If either ref changed since pinning, including during comparison
+  retrieval, the pipeline SHALL restart
   once against the new head instead of
-  publishing stale line comments; if the head changes again, the run SHALL
+  publishing stale line comments; if either ref changes again, the run SHALL
   fail without posting. The posted review payload SHALL carry `commit_id` =
   the pinned SHA. Missing refs and incomplete or oversized comparisons SHALL
   fail without posting a clean review.
