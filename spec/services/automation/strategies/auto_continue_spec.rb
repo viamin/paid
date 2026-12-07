@@ -155,6 +155,8 @@ RSpec.describe Automation::Strategies::AutoContinue do
         failure_streak_limit_reached: false,
         owner_reviewer_login: "alice",
         escalation_reason: nil,
+        current_head_sha: "current-head",
+        current_head_updated_at: "2026-05-15T12:00:00Z",
         consecutive_unsuccessful_automatic_runs: 0,
         consecutive_operational_failures: 0,
         last_meaningful_progress_at: nil,
@@ -213,6 +215,25 @@ RSpec.describe Automation::Strategies::AutoContinue do
           reason: "No meaningful progress for 3 hours after 3 consecutive provider/infrastructure failures"
         )
       end
+    end
+
+    # @spec PR-ESCALATION-032
+    it "carries governing head evidence into failure-streak escalation decisions" do
+      result = evaluate(
+        lifecycle: base_lifecycle.merge(
+          no_progress_stuck: true,
+          failure_streak_limit_reached: true,
+          escalation_reason: "Failure streak reached",
+          escalation_reason_key: "failure_streak",
+          consecutive_unsuccessful_automatic_runs: 3
+        )
+      )
+
+      expect(result.to_h[:decisions].first).to include(
+        type: "escalate",
+        current_head_sha: "current-head",
+        current_head_updated_at: "2026-05-15T12:00:00Z"
+      )
     end
 
     context "when in draft phase" do

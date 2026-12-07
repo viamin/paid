@@ -86,7 +86,12 @@ module Activities
       when Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT
         !project.pr_escalation_limits_suspended?
       when Issue::PR_ESCALATION_REASON_FAILURE_STREAK
-        failure_streak_still_holds?(project, issue)
+        failure_streak_still_holds?(
+          project,
+          issue,
+          current_head_sha: input[:current_head_sha],
+          current_head_updated_at: input[:current_head_updated_at]
+        )
       when Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
         progress_state = PullRequests::ProgressState.call(project:, issue:)
         operational_failure_breaker_holds?(issue, progress_state)
@@ -142,11 +147,17 @@ module Activities
     # Re-read durable progress before restoring the hold so a reset marker or
     # current-head review cannot be overwritten by that stale decision.
     # @spec PR-ESCALATION-032
-    def failure_streak_still_holds?(project, issue)
+    def failure_streak_still_holds?(project, issue, current_head_sha:, current_head_updated_at:)
       return true if draft_originated?(issue, issue.pr_review_phase)
       return false if project.pr_escalation_limits_suspended?
+      return true if current_head_sha.blank?
 
-      PullRequests::ProgressState.call(project:, issue:).consecutive_unsuccessful_automatic_runs >= project.max_pr_followup_runs.to_i
+      PullRequests::ProgressState.call(
+        project:,
+        issue:,
+        current_head_sha:,
+        current_head_updated_at:
+      ).consecutive_unsuccessful_automatic_runs >= project.max_pr_followup_runs.to_i
     end
 
     # Re-validates the scan-confirmation gate at escalation time. The count is

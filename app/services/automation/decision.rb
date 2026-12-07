@@ -57,13 +57,16 @@ module Automation
         }.compact)
       end
 
-      def escalate(issue_id:, pr_number:, owner_reviewer_login: nil, reason: nil, reason_key: nil)
+      def escalate(issue_id:, pr_number:, owner_reviewer_login: nil, reason: nil, reason_key: nil,
+        current_head_sha: nil, current_head_updated_at: nil)
         new(type: "escalate", payload: {
           issue_id: issue_id,
           pr_number: pr_number,
           owner_reviewer_login: owner_reviewer_login,
           reason: reason,
-          reason_key: reason_key
+          reason_key: reason_key,
+          current_head_sha: current_head_sha,
+          current_head_updated_at: current_head_updated_at
         }.compact)
       end
 

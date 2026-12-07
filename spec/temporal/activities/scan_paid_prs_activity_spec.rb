@@ -4113,7 +4113,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           ReviewDependencyImages::AutomaticSelection.call(run: run)
           pr.update_columns(last_pr_scan_at: nil)
           expect(decision_types(activity.execute(project_id: project.id))).not_to include("queue_review_run", "queue_create_pr_run")
-          run.update!(status: "completed", base_commit_sha: review_head, review_posted_at: Time.current,
+          run.update!(status: "completed", expected_remote_head_sha: review_head, review_posted_at: Time.current,
             completed_at: Time.current)
 
           expect(recovery_types).to include("review_environment_unavailable")
@@ -4124,7 +4124,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         it "counts actual fallback failures and stops after the provider retry budget" do
           enable_paid_agent_review!(project, max_review_rounds: 5, max_review_goal_retries: 1)
           create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
-            source_pull_request_number: 42, base_commit_sha: review_head,
+            source_pull_request_number: 42, expected_remote_head_sha: review_head,
             external_metadata: { "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" } })
 
           result = activity.execute(project_id: project.id)
@@ -4143,7 +4143,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
       it "recovers a limited fallback when an unattempted compatible image is available", :optional_image_reuse do
         create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
-          source_pull_request_number: 42, base_commit_sha: review_head, review_posted_at: 1.hour.ago,
+          source_pull_request_number: 42, expected_remote_head_sha: review_head, review_posted_at: 1.hour.ago,
           external_metadata: { "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" } })
 
         types = recovery_types
@@ -4215,7 +4215,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       context "when a provider fails in a verified environment" do
         before do
-          create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic", base_commit_sha: review_head,
+          create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic", expected_remote_head_sha: review_head,
             source_pull_request_number: 42, external_metadata: {
               "automatic_review_dependencies" => { "version" => 1, "status" => "selected", "head_sha" => review_head, "agent_image_id" => review_image.id },
               "review_dependency_image" => ReviewDependencyImages::Selection.for_automatic_review(project: project, image_id: review_image.id),
@@ -4336,7 +4336,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           pr_review_phase: "ready",
           pr_followup_count: 0)
         create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
-          source_pull_request_number: 42, base_commit_sha: "abc123", review_posted_at: 1.hour.ago,
+          source_pull_request_number: 42, expected_remote_head_sha: "abc123", review_posted_at: 1.hour.ago,
           completed_at: 1.hour.ago, external_metadata: { "automatic_review_dependencies" => {
             "version" => 1, "status" => "fallback"
           } })
@@ -4460,7 +4460,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           pr_review_phase: "ready",
           pr_followup_count: 0)
         create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
-          source_pull_request_number: 42, base_commit_sha: "abc123", review_posted_at: 1.hour.ago,
+          source_pull_request_number: 42, expected_remote_head_sha: "abc123", review_posted_at: 1.hour.ago,
           completed_at: 1.hour.ago, external_metadata: { "automatic_review_dependencies" => {
             "version" => 1, "status" => "fallback"
           } })
@@ -10440,7 +10440,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           source_pull_request_number: 42,
           goal: "review",
           status: "completed",
-          base_commit_sha: "abc123",
+          expected_remote_head_sha: "abc123",
           created_at: 1.minute.ago,
           started_at: 1.minute.ago,
           completed_at: 1.minute.ago)
@@ -10479,7 +10479,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           source_pull_request_number: 42,
           goal: "review",
           status: "completed",
-          base_commit_sha: "old-head",
+          expected_remote_head_sha: "old-head",
           created_at: 1.minute.ago,
           started_at: 1.minute.ago,
           completed_at: 1.minute.ago)

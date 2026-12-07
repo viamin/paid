@@ -507,7 +507,13 @@ module Workflows
     end
 
     def handle_escalate_decision(project_id, decision)
-      activity_input = { issue_id: decision[:issue_id], reason: decision[:reason], reason_key: decision[:reason_key] }.compact
+      activity_input = decision.slice(
+        :issue_id,
+        :reason,
+        :reason_key,
+        :current_head_sha,
+        :current_head_updated_at
+      ).compact
 
       run_activity(Activities::MarkEscalatedActivity, activity_input, timeout: 30)
 

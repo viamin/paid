@@ -286,7 +286,11 @@ module PullRequests
       return false unless run.goal == "review" && (run.status == "completed" || run.review_posted_at.present?)
       return true if current_head_sha.blank?
 
-      run.base_commit_sha == current_head_sha
+      reviewed_head_sha(run) == current_head_sha
+    end
+
+    def reviewed_head_sha(run)
+      run.expected_remote_head_sha.presence || run.external_metadata&.dig("pre_run_head_sha").presence
     end
 
     def progress_timestamp(run)

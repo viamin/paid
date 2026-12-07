@@ -352,6 +352,8 @@ module Activities
         owner_reviewer_login: project.owner_reviewer_login,
         escalation_reason: reason,
         escalation_reason_key: reason_key,
+        current_head_sha: live_pr_states.dig(issue.id, :head_sha),
+        current_head_updated_at: live_pr_states.dig(issue.id, :head_updated_at),
         consecutive_unsuccessful_automatic_runs: progress_state.consecutive_unsuccessful_automatic_runs,
         consecutive_operational_failures: progress_state.consecutive_operational_failures,
         last_meaningful_progress_at: progress_state.last_meaningful_progress_at,
