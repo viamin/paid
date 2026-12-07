@@ -188,6 +188,34 @@ RSpec.describe FeatureIntents::PersistDesignArtifactFindings do
       expect(DesignArtifactAssociation.count).to eq(0)
       expect(AgentHarness.conductor).to have_received(:execute_direct).twice
     end
+
+    # @spec DESIGN-RECONCILIATION-001
+    it "retains an assigned gap while coverage is unknown and resolves it only after verified recovery" do
+      allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+      owner = create(:issue, project:, github_number: 10)
+      finding = create(:design_artifact_finding, project:, account: project.account,
+        artifact_path: artifact[:path], revision:, state: "missing_tree", status: "assigned",
+        resolution_issue: owner, resolution_actor: project.created_by,
+        resolution_reason: "Existing implementation owner", resolution_metadata: { "revision" => revision })
+      candidates = [ { repository: "acme/widget", number: 10, state: "open", revision: "issue-revision" } ]
+      semantic_artifact = artifact.merge(body: "Implementation prerequisite: #10")
+      allow(AgentHarness.conductor).to receive(:execute_direct).and_raise(AgentHarness::Error, "provider unavailable")
+
+      described_class.call(project:, revision:, artifacts: [ semantic_artifact ], issues: candidates)
+
+      expect(finding.reload).to have_attributes(status: "assigned", resolution_issue: owner,
+        resolution_actor: project.created_by, resolution_metadata: { "revision" => revision })
+      expect(project.design_artifact_findings.find_by!(state: "unverifiable").status).to eq("open")
+
+      repaired = instance_double(AgentHarness::Response, success?: true,
+        output: '{"issue_identity":"acme/widget#10","explanation":"It implements the RDR scope."}')
+      allow(AgentHarness.conductor).to receive(:execute_direct).and_return(repaired)
+
+      described_class.call(project:, revision:, artifacts: [ semantic_artifact ], issues: candidates)
+
+      expect(finding.reload).to have_attributes(status: "resolved", resolution_issue: owner)
+      expect(project.design_artifact_findings.pending_findings).to be_empty
+    end
   end
 
   it "preserves revision-bound operator ownership while unavailable coverage is retried and clears it only after a repaired assessment" do

@@ -128,7 +128,10 @@ until an `agent_harness` assessment confirms it. A completed no-match may establ
 missing-tree finding, while an unavailable, incomplete, or malformed assessment remains
 unverifiable with its recovery reason. A completed response requires an explicit
 nullable issue identity and a nonblank text explanation; missing or wrongly typed
-fields are not a no-match judgment. The existing daily sweep is a bounded fallback; sync
+fields are not a no-match judgment. Cache reuse is bound to that validation
+version, so older ambiguous entries are reassessed once. Unknown coverage cannot
+resolve earlier findings or their operator assignments; verified recovery can.
+The existing daily sweep is a bounded fallback; sync
 and design events prompt reassessment, while unchanged completed assessed inputs do not cause
 repeated semantic work.
 Discovery first resolves the default branch to an immutable revision and then
