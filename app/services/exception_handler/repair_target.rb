@@ -12,17 +12,13 @@ module ExceptionHandler
     def self.call(...) = new(...).call
 
     def self.pending?(issue)
-      incident_for(issue).present? && !established?(issue.body)
+      incident_for(issue).present? && issue.body.to_s.include?("#{HEADING}\n#{PENDING}")
     end
 
     def self.incident_for(issue)
       return unless issue&.project_id && issue.github_number
 
       ExceptionIncident.find_by(project_id: issue.project_id, github_issue_number: issue.github_number)
-    end
-
-    def self.established?(body)
-      body.to_s.match?(/^#{Regexp.escape(HEADING)}\n(?!#{Regexp.escape(PENDING)})/)
     end
 
     def initialize(issue:, client:, target:)

@@ -44,7 +44,6 @@ RSpec.describe Activities::EnhanceIssueActivity do
     allow(Projects::EnsureStandardLabels).to receive(:call_best_effort)
   end
 
-  # @spec AUTOMATION-PHASES-008
   # @spec EXCEPTION-NOTIFY-005
   it "records an incident repair target in the source issue before implementation" do
     create(:exception_incident, account: project.account, project: project,
@@ -62,6 +61,7 @@ RSpec.describe Activities::EnhanceIssueActivity do
       body: a_string_including("Collector provisioning retries are bounded"))
   end
 
+  # @spec AUTOMATION-PHASES-008
   it "completes an issue-preparation continuation grant when enhancement finishes" do
     grant = create(:work_item_continuation_grant, project:, issue:,
       start_phase: "issue_preparation", endpoint: "issue_preparation")
