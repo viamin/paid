@@ -754,6 +754,52 @@ class ExecutorCases(unittest.TestCase):
                         self.executor.verify_web_health(123)
                         client.return_value.request.assert_called_once_with('GET', '/up')
 
+    def target_web_fixture(self, title, healthy):
+        state = self.prepared()
+        (self.target / 'Procfile.dev').write_text('web: bin/dev-web\njobs: bin/jobs\n')
+        self.readiness.mkdir(parents=True, exist_ok=True)
+        write_json(self.readiness / 'paid-worker-ready-jobs', {'revision': self.revision, 'pid': 201})
+        snapshot = {pid: {'parent': parent, 'start_ticks': pid * 10}
+                    for pid, parent in ((100, 1), (101, 100), (102, 100), (200, 1), (201, 200), (999, 1))}
+        rows = {role: {'pid': pid, 'status': 'running'} for role, pid in (('web', 100), ('jobs', 200))}
+        workers = {role: {'pid': pid, 'workspace': str(self.target), 'revision': self.revision,
+                          'profiles': {}, 'slot_pool': {}} for role, pid in (('agent', 301), ('poll', 302))}
+        for role in workers:
+            state['old'][role].update(profiles={}, slot_pool={})
+        def command(path):
+            if path.parent.name == '101':
+                return title
+            return b'bin/rails\0server\0' if path.parent.name == '999' else b'sh\0'
+        def health(pid):
+            if pid not in healthy:
+                raise HandoffError('web health listener is not owned by the target')
+        return state, snapshot, rows, workers, command, health
+
+    def test_target_web_discovery_accepts_puma_process_titles_and_retains_ownership_checks(self):
+        for title, healthy in ((b'puma 8.1.2 (tcp://0.0.0.0:3000) [source]\0', {101}),
+                               (b'bin/rails\0server\0', {101}),
+                               (b'puma 8.1.2\0', set()), (b'puma 8.1.2\0', {101, 102})):
+            with self.subTest(title=title, healthy=healthy):
+                state, snapshot, rows, workers, command, health = self.target_web_fixture(title, healthy)
+                with patch.object(self.executor, 'handoff') as handoff, \
+                        patch('dev_executor_handoff.service_check'), patch('dev_executor_handoff.cohort_check'), \
+                        patch('dev_executor_handoff.source_check'), \
+                        patch('dev_executor_handoff.process_snapshot', return_value=snapshot), \
+                        patch.object(self.executor, 'primary_rows', return_value=rows), \
+                        patch.object(Path, 'resolve', return_value=self.target), \
+                        patch('dev_executor_handoff.bounded_bytes', side_effect=command), \
+                        patch.object(self.executor, 'verify_pin') as pin, \
+                        patch.object(self.executor, 'verify_web_health', side_effect=health), \
+                        patch.object(self.executor, 'detached_supervisor', return_value={'pid': 400}):
+                    handoff.return_value.snapshot.return_value = workers
+                    if healthy == {101}:
+                        result = self.executor.verify_target(state)
+                        self.assertEqual(result['web']['pid'], 101)
+                        pin.assert_any_call(101, state)
+                    else:
+                        with self.assertRaisesRegex(HandoffError, 'web process ownership'):
+                            self.executor.verify_target(state)
+
     def test_completion_records_target_before_releasing_only_owned_fences(self):
         state = self.prepared()
         state['phase'] = 'launching'
