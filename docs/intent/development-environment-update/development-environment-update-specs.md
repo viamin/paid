@@ -224,7 +224,7 @@
   *Test:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/dev_worker_generations_spec.rb`.
 
-- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-010** — When a local worker snapshot is
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-010** — When a local worker snapshot is
   requested, Paid SHALL commit the effective source only in a private local
   branch/worktree using normal hooks, preserving primary HEAD, index and edits.
   Unsafe paths, unresolved conflicts, excessive inputs, hook failures or source

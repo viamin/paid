@@ -34,9 +34,9 @@ class SourceSnapshot:
     def inputs(self):
         if self.git('diff', '--name-only', '--diff-filter=U'):
             raise HandoffError('resolve primary conflicts before taking a snapshot')
-        changed = self.git('diff', '--name-only', '-z', 'HEAD').split(b'\0')
-        untracked = self.git('ls-files', '--others', '--exclude-standard', '-z').split(b'\0')
-        names = sorted({os.fsdecode(name) for name in changed + untracked if name})
+        changed = set(self.git('diff', '--name-only', '-z', 'HEAD').split(b'\0'))
+        untracked = set(self.git('ls-files', '--others', '--exclude-standard', '-z').split(b'\0'))
+        names = sorted(os.fsdecode(name) for name in changed | untracked if name)
         if len(names) > 2048 or sum(len(os.fsencode(name)) + 1 for name in names) > 16384:
             raise HandoffError('local snapshot exceeds the file bound')
         files = {}
