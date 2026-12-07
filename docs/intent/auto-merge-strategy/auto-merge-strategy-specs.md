@@ -246,6 +246,20 @@
   outcomes are immutable, idempotent records, while a later successful bounded
   request may supersede unavailable evidence for the same artifact range.
 
+- [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
+  SHALL use one finite 45-second monotonic deadline, including provider metadata,
+  comparisons, isolated semantic preparation/execution/cleanup, and immutable
+  publication. Provider work SHALL reduce the remaining semantic allocation;
+  publication SHALL retain a bounded reserve within the same deadline. Exhaustion
+  SHALL never start a fallback or publish approval, and ordinary adapter rescues
+  SHALL not swallow the enclosing deadline or cancellation. Bounded phase timing
+  SHALL identify setup, comparison, semantic and publication costs without prompts,
+  credentials or raw provider output. Existing authority, tenant checks, immutable
+  evidence, finite retry attempts and merge stops remain authoritative.
+  *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`,
+  `spec/jobs/reassess_automatic_conflict_scope_job_spec.rb`,
+  `spec/services/llm/request_spec.rb`.
+
 - [x] **AUTO-MERGE-011** — When an automatic merge-conflict repair run
   reaches existing-PR completion, the completion activity SHALL bound the
   semantic scope assessment and its required durable bookkeeping within one
