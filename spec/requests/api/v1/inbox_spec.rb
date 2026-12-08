@@ -591,4 +591,39 @@ RSpec.describe "Mobile inbox API" do
       expect(response.parsed_body.dig("entry", "id")).to eq("clarifying_questions:#{issue.id}")
     end
   end
+
+  context "when assessment is unavailable for an explicitly held issue" do
+    let(:count_before) do
+      get "/api/v1/inbox/count", headers: headers
+      response.parsed_body.fetch("count")
+    end
+
+    before do
+      client = instance_double(GithubClient, authenticated_login: nil, recent_issue_comments: [],
+        add_comment: nil, add_labels_to_issue: nil, remove_label_from_issue: nil,
+        remove_labels_from_issue: { removed: [], failed: [] })
+      allow(GithubClient).to receive(:new).and_return(client)
+      allow(Projects::EnsureStandardLabels).to receive(:call_best_effort)
+      project.update!(label_mappings: { "needs_input" => "paid-needs-input" }, automation_on_label_enabled: false)
+      run = create(:agent_run, :running, project:, issue:, iterations: 3, cost_cents: 100)
+      issue.update!(paid_state: "manual_review", manual_review_reason: "Owner decision required",
+        needs_input_questions: [ "Keep the owner decision." ], labels: [ "paid-needs-input" ])
+      count_before
+      allow(Llm::AssessNoOutputDisposition).to receive(:call).and_raise(
+        Llm::AssessNoOutputDisposition::DispositionFailure.new("unavailable", category: "invalid_disposition")
+      )
+
+      Activities::HandleNoOutputIssueRunActivity.new.execute(agent_run_id: run.id, output_present: true)
+    end
+
+    it "keeps the held decision instead of creating a generic question or changing the badge" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+      get "/api/v1/inbox", params: { kind: "clarifying_questions", project_id: project.id }, headers: headers
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.fetch("entries")).to be_empty
+      get "/api/v1/inbox/count", headers: headers
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.fetch("count")).to eq(count_before)
+      expect(issue.reload.manual_review_reason).to eq("Owner decision required")
+    end
+  end
 end

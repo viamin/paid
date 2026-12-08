@@ -175,6 +175,10 @@ suggests a retry before that release condition changes.
 A replacement disposition reconciles the old question state and Paid-owned
 needs-input label, even when delivery remains paused. Issue-state decisions
 reload under the issue lock so a newly recorded human-review hold wins.
+Every no-output issue-state transition preserves an existing manual-review
+hold, its reason and questions. An unavailable assessment or provider/container
+failure may terminate the run without replacing that held issue state. An
+explicit no-code declaration cannot complete an unresolved human decision.
 Validated non-blocked assessments resolve the old no-output technical notice
 through `Notifications::Resolve`; other prerequisites and notification history
 remain intact. Persisted provenance distinguishes a validated question from an
