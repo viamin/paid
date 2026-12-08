@@ -55,14 +55,31 @@ class GenerationCases(unittest.TestCase):
             self.manager.verify_cold_start({'poll': marker}, {}, source)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
-    def test_cold_start_rejects_a_reused_worker_pid(self):
+    def test_cold_start_rejects_a_still_running_prior_worker(self):
         source = self.root / 'source'
         source.mkdir()
         marker = self.root / 'old-ready'
         marker.write_text('{}')
         os.utime(marker, (1, 1))
-        with self.assertRaisesRegex(HandoffError, 'PID still exists'):
-            self.manager.verify_cold_start({'poll': marker}, {'poll': {'pid': os.getpid()}}, source)
+        stat_text = Path(f'/proc/{os.getpid()}/stat').read_text()
+        start_ticks = stat_text[stat_text.rindex(')') + 2:].split()[19]
+        with self.assertRaisesRegex(HandoffError, 'worker still exists'):
+            self.manager.verify_cold_start(
+                {'poll': marker},
+                {'poll': {'pid': os.getpid(), 'process_start_ticks': start_ticks}},
+                source)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_cold_start_accepts_a_reused_prior_worker_pid(self):
+        source = self.root / 'source'
+        source.mkdir()
+        marker = self.root / 'old-ready'
+        marker.write_text('{}')
+        os.utime(marker, (1, 1))
+        self.manager.verify_cold_start(
+            {'poll': marker},
+            {'poll': {'pid': os.getpid(), 'process_start_ticks': '0'}},
+            source)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
     def test_cold_start_preserves_existing_admission_owner(self):
@@ -80,14 +97,19 @@ class GenerationCases(unittest.TestCase):
         marker = self.root / 'old-ready'
         marker.write_text('{}')
         os.utime(marker, (1, 1))
-        self.manager.verify_cold_start({'poll': marker}, {'poll': {'pid': 2 ** 30}}, source)
+        self.manager.verify_cold_start(
+            {'poll': marker},
+            {'poll': {'pid': 2 ** 30, 'process_start_ticks': '1'}},
+            source)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
     def startup_fixture(self):
         generation = self.root / 'generation'
         source = generation / 'source'
         source.mkdir(parents=True)
-        (source / 'Procfile.dev').write_text('web: bin/dev-web\njobs: bin/dev-good-job-worker\nworker_poll: old\nworker_agent: old\n')
+        procfile = 'web: bin/dev-web\njobs: bin/dev-good-job-worker\nworker_poll: old\nworker_agent: old\n'
+        (source / 'Procfile.dev').write_text(procfile)
+        (self.root / 'Procfile.dev').write_text(procfile)
         workers = 'PAID_DEVELOPMENT_DATABASE=operating PAID_DEVELOPMENT_CABLE_DATABASE=cable PAID_WORKER_STANDBY=1 bin/dev-temporal-worker'
         (generation / 'Procfile').write_text('worker_poll: ' + workers + '\nworker_agent: ' + workers + '\n')
         state = {'phase': 'active', 'new_readiness': str(generation), 'source': str(source),
@@ -111,7 +133,8 @@ class GenerationCases(unittest.TestCase):
         def command(arguments, **options):
             if arguments[:2] == ['overmind', 'start']:
                 publish('00000000-0000-0000-0000-000000000002')
-                self.assertEqual(options['cwd'], source)
+                expected = source if str(source.parent / 'overmind.sock') in arguments else self.root
+                self.assertEqual(options['cwd'], expected)
                 self.assertEqual(options['environment']['PAID_DEVELOPMENT_DATABASE'], 'operating')
             return 'PROCESS PID STATUS\nweb 1 running\n' if arguments[:2] == ['overmind', 'status'] else ''
         controller = MagicMock()
@@ -125,7 +148,7 @@ class GenerationCases(unittest.TestCase):
                 patch.object(self.manager, 'verify_startup_web') as web, \
                 patch.object(self.manager, 'command', side_effect=command) as execute:
             self.assertEqual(self.manager.startup(state), 0)
-        web.assert_called_once_with(self.root / '.overmind.sock', source)
+        web.assert_called_once_with(self.root / '.overmind.sock', self.root)
         launches = [call for call in execute.call_args_list if call.args[0][:2] == ['overmind', 'start']]
         self.assertEqual(len(launches), 2)
         self.assertNotIn('worker_poll:', (generation / 'Procfile.primary').read_text())
@@ -170,7 +193,7 @@ class GenerationCases(unittest.TestCase):
                 patch.object(self.manager, 'verify_startup_web') as web, \
                 patch.object(self.manager, 'command', return_value='PROCESS PID STATUS\nweb 1 running\n'):
             self.assertEqual(self.manager.startup(state), 0)
-        web.assert_called_once_with(self.root / '.overmind.sock', source)
+        web.assert_called_once_with(self.root / '.overmind.sock', self.root)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
     def test_startup_web_waits_within_its_budget_for_a_late_web(self):
@@ -202,30 +225,47 @@ class GenerationCases(unittest.TestCase):
                 sleep.assert_called_once_with(0.2)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
-    def test_startup_web_health_requires_an_owned_loopback_listener_and_a_200_response(self):
+    def test_startup_web_health_requires_owned_health_and_compiled_asset_responses(self):
+        builds = self.root / 'app/assets/builds'
+        builds.mkdir(parents=True)
+        (builds / 'application.css').write_bytes(b'compiled-css')
+        (builds / 'application.js').write_bytes(b'compiled-js')
+
         def listener(address, inode):
             return f'0: {address}:0BB8 00000000:0000 0A 0:0 0:0 0 1001 0 {inode}\n'
         cases = [
-            ('an unbound service cannot pass health', '', 111, 200, 'listener', False),
-            ('another owner cannot lend its listener', listener('0100007F', 111), 222, 200, 'listener', False),
-            ('another interface cannot serve loopback health', listener('0100000A', 111), 111, 200, 'listener', False),
-            ('an owned listener answering 500 is unhealthy', listener('0100007F', 111), 111, 500, 'health response', True),
-            ('an owned loopback listener answering 200', listener('0100007F', 111), 111, 200, None, True),
+            ('an unbound service cannot pass health', '', 111, [(200, b'ok')], 'listener', []),
+            ('another owner cannot lend its listener', listener('0100007F', 111), 222, [(200, b'ok')], 'listener', []),
+            ('another interface cannot serve loopback health', listener('0100000A', 111), 111, [(200, b'ok')], 'listener', []),
+            ('an owned listener answering 500 is unhealthy', listener('0100007F', 111), 111,
+             [(500, b'bad')], 'health response', ['/up']),
+            ('an empty stylesheet is not compiled', listener('0100007F', 111), 111,
+             [(200, b'ok'), (200, b'')], 'compiled asset', ['/up', '/assets/application.css']),
+            ('a stale stylesheet is not compiled', listener('0100007F', 111), 111,
+             [(200, b'ok'), (200, b'old-css')], 'compiled asset', ['/up', '/assets/application.css']),
+            ('an owned web serves health and compiled assets', listener('0100007F', 111), 111,
+             [(200, b'ok'), (200, b'compiled-css'), (200, b'compiled-js')], None,
+             ['/up', '/assets/application.css', '/assets/application.js']),
         ]
-        for name, table, owned, status, error, requested in cases:
+        for name, table, owned, responses, error, requested in cases:
             with self.subTest(name=name):
                 with patch.object(Path, 'read_text', autospec=True, side_effect=lambda path: 'header\n' + table), \
                         patch.object(Path, 'iterdir', return_value=iter([Path('/proc/123/fd/7')])), \
                         patch('dev_worker_generations.os.readlink', return_value=f'socket:[{owned}]'), \
                         patch('dev_worker_generations.http.client.HTTPConnection') as client:
-                    client.return_value.getresponse.return_value.status = status
+                    replies = []
+                    for status, body in responses:
+                        reply = MagicMock(status=status)
+                        reply.read.return_value = body
+                        replies.append(reply)
+                    client.return_value.getresponse.side_effect = replies
                     if error:
                         with self.assertRaisesRegex(HandoffError, error):
-                            Generations.verify_web_health(123)
+                            Generations.verify_web_health(123, self.root)
                     else:
-                        Generations.verify_web_health(123)
+                        Generations.verify_web_health(123, self.root)
                     if requested:
-                        client.return_value.request.assert_called_once_with('GET', '/up')
+                        self.assertEqual([call.args[1] for call in client.return_value.request.call_args_list], requested)
                         client.return_value.close.assert_called_once()
                     else:
                         client.assert_not_called()
@@ -246,7 +286,7 @@ class GenerationCases(unittest.TestCase):
         ]
         for name, healthy, recorded, probed, error in cases:
             with self.subTest(name=name):
-                def health(pid):
+                def health(pid, _source):
                     if pid not in healthy:
                         raise HandoffError('startup web health response failed')
                 def command(arguments, **options):
@@ -282,14 +322,15 @@ class GenerationCases(unittest.TestCase):
                 self.manager.verify_startup_supervisors([self.root / 'overmind.sock'], self.root)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
-    def test_startup_builds_assets_from_the_primary_dependency_path_for_a_real_worktree(self):
+    def test_startup_builds_assets_from_the_primary_checkout_with_yarn_binaries(self):
         (self.root / '.gitignore').write_text('node_modules\n')
         (self.root / 'package.json').write_text(json.dumps({'scripts': {
-            'build': "node -e \"require('startup-asset-dependency')\"",
-            'build:css': "node -e \"require('startup-asset-dependency')\""}}))
-        dependency = self.root / 'node_modules/startup-asset-dependency'
-        dependency.mkdir(parents=True)
-        (dependency / 'index.js').write_text('module.exports = true\n')
+            'build': 'startup-asset-binary', 'build:css': 'startup-asset-binary'}}))
+        binaries = self.root / 'node_modules/.bin'
+        binaries.mkdir(parents=True)
+        binary = binaries / 'startup-asset-binary'
+        binary.write_text('#!/bin/sh\nexit 0\n')
+        binary.chmod(0o755)
         for arguments in (['git', 'init'], ['git', 'config', 'user.email', 'test@example.com'],
                           ['git', 'config', 'user.name', 'Test'], ['git', 'add', '.gitignore', 'package.json'],
                           ['git', 'commit', '-m', 'fixture']):
@@ -299,7 +340,7 @@ class GenerationCases(unittest.TestCase):
         subprocess.run(['git', 'worktree', 'add', '--detach', str(source), 'HEAD'],
                        cwd=self.root, check=True, capture_output=True)
         self.assertFalse((source / 'node_modules').exists())
-        self.manager.build_startup_assets(source, dict(os.environ))
+        self.manager.build_startup_assets(self.root, dict(os.environ))
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
     def test_startup_builds_both_asset_bundles_before_launch(self):

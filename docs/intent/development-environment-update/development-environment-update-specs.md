@@ -258,9 +258,12 @@
   supervisor sockets SHALL restart its pinned source and verify fresh Temporal
   and GoodJob readiness. Before reporting startup success, cold recovery and
   same-boot re-runs SHALL require a bounded supervisor-owned web health check:
-  the recorded source's web descendant that owns the IPv4 loopback listener
-  SHALL answer `/up` with 200. Before cold launch, startup SHALL complete both
-  JavaScript and CSS builds through the recorded source's Yarn resolution path.
+  the primary checkout's web descendant that owns the IPv4 loopback listener
+  SHALL answer `/up` and serve non-empty compiled CSS and JavaScript responses
+  with 200. Before cold launch, startup SHALL complete both JavaScript and CSS
+  builds through the primary checkout's Yarn resolution path. The worker
+  supervisor SHALL run from the recorded immutable source while the primary
+  supervisor SHALL run from the primary checkout advanced by later updates.
   Live owners SHALL be preserved; partial or unknown
   state SHALL fail visibly without starting duplicate services. Cold startup
   SHALL retain previous readiness through launch failure and require replacement

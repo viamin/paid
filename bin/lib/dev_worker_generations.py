@@ -767,7 +767,7 @@ end
             if any(Path(str(path) + '.admission.request').exists() for path in markers.values()):
                 self.activate_workers(state, workers)
             adopted = self.adopt_jobs(state)
-            self.verify_startup_web(sockets[1], source)
+            self.verify_startup_web(sockets[1], self.root)
             return 0 if adopted else 2
         if any(result.returncode == 0 for result in statuses):
             raise HandoffError('partial startup requires explicit recovery; preserve live supervisors')
@@ -789,26 +789,26 @@ end
         expected_signing = state.get('signing_digest') or self.signing_probe(self.root, environment)
         if not re.fullmatch('[0-9a-f]{64}', expected_signing) or self.signing_probe(source, environment) != expected_signing:
             raise HandoffError('recorded development signing configuration changed')
-        self.build_startup_assets(source, environment)
+        self.build_startup_assets(self.root, environment)
         workers = generation / 'Procfile'
         primary = generation / 'Procfile.primary'
-        primary.write_text('\n'.join(line for line in (source / 'Procfile.dev').read_text().splitlines()
+        primary.write_text('\n'.join(line for line in (self.root / 'Procfile.dev').read_text().splitlines()
                                       if not line.startswith(('worker_poll:', 'worker_agent:'))) + '\n')
         primary.chmod(0o600)
         # Keep old readiness until workers replace it, including on launch failure.
-        for procfile, control in ((workers, sockets[0]), (primary, sockets[1])):
+        for procfile, control, root in ((workers, sockets[0], source), (primary, sockets[1], self.root)):
             if control.exists():
                 control.unlink()
-            self.command(['overmind', 'start', '--daemonize', '--any-can-die', '--no-port',
-                          '--timeout', '45', '--root', str(source), '--procfile', str(procfile),
-                          '--socket', str(control)], cwd=source, environment=environment)
+            self.command(['overmind', 'start', *SDK_SUPERVISOR_ARGUMENTS,
+                          '--root', str(root), '--procfile', str(procfile),
+                          '--socket', str(control)], cwd=root, environment=environment)
         replacement = self.wait_for_workers(state, previous=snapshots)
         self.verify_startup_supervisors(sockets, source)
         self.controller(state).standby(replacement)
         self.activate_workers(state, replacement)
         adopted = self.adopt_jobs(state)
         self.verify_startup_supervisors(sockets, source)
-        self.verify_startup_web(sockets[1], source)
+        self.verify_startup_web(sockets[1], self.root)
         return 0 if adopted else 2
 
     def build_startup_assets(self, source, environment):
@@ -846,7 +846,7 @@ end
             try:
                 self.verify_web_descendant(pid, ancestor, snapshot)
                 self.verify_web_source(pid, source)
-                self.verify_web_health(pid)
+                self.verify_web_health(pid, source)
             except (FileNotFoundError, ProcessLookupError, HandoffError):
                 continue
             web.append(pid)
@@ -869,7 +869,7 @@ end
             raise HandoffError('startup web process does not run from the recorded source')
 
     @staticmethod
-    def verify_web_health(pid):
+    def verify_web_health(pid, source):
         listeners = set()
         for line in Path('/proc/net/tcp').read_text().splitlines()[1:]:
             fields = line.split()
@@ -886,9 +886,18 @@ end
             raise HandoffError('startup web listener is not owned by its service')
         connection = http.client.HTTPConnection('127.0.0.1', 3000, timeout=5)
         try:
-            connection.request('GET', '/up')
-            if connection.getresponse().status != 200:
-                raise HandoffError('startup web health response failed')
+            assets = {
+                '/assets/application.css': source / 'app/assets/builds/application.css',
+                '/assets/application.js': source / 'app/assets/builds/application.js',
+            }
+            for path in ('/up', *assets):
+                connection.request('GET', path)
+                response = connection.getresponse()
+                body = response.read()
+                if response.status != 200:
+                    raise HandoffError('startup web health response failed')
+                if path in assets and body != assets[path].read_bytes():
+                    raise HandoffError('startup web compiled asset response does not match its build')
         finally:
             connection.close()
 
@@ -905,8 +914,8 @@ end
         if any(path.stat().st_mtime >= boot + started for path in markers.values()):
             raise HandoffError('readiness is not from an earlier container; explicit recovery required')
         for value in snapshots.values():
-            if (Path('/proc') / str(value['pid'])).exists():
-                raise HandoffError('recorded worker PID still exists; explicit recovery required')
+            if self.process_instance_exists(value):
+                raise HandoffError('recorded worker still exists; explicit recovery required')
         deadline = time.monotonic() + 5
         for process in Path('/proc').iterdir():
             if time.monotonic() >= deadline:
@@ -937,6 +946,15 @@ end
                 except (ConnectionRefusedError, FileNotFoundError):
                     continue
                 raise HandoffError('supervisor socket is live; preserve existing owners')
+
+    @staticmethod
+    def process_instance_exists(snapshot):
+        try:
+            stat_text = (Path('/proc') / str(snapshot['pid']) / 'stat').read_text()
+            fields = stat_text[stat_text.rindex(')') + 2:].split()
+            return fields[0] != 'Z' and fields[19] == str(snapshot['process_start_ticks'])
+        except (OSError, KeyError, ValueError, IndexError):
+            return False
 
     def handoff(self, state, rollback=False):
         return self.controller(state).run(self.timeout, rollback)

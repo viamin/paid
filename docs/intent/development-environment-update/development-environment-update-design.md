@@ -337,9 +337,9 @@ readiness predating PID 1, absent recorded PIDs, no live operating services,
 and refused supervisor sockets authorize relaunch of the recorded immutable
 source and operating databases. Startup checks Ruby dependencies and signing identity,
 and builds JavaScript and CSS before launching services. Asset preparation uses
-the recorded source's Yarn build commands, which resolve the primary checkout's
-ancestor `node_modules` for an immutable worktree; a failed build defers, so a
-watcher waiting for an interactive package install cannot count as prepared assets. Startup
+the primary checkout's Yarn build commands and dependency tree; a failed build
+defers, so a watcher waiting for an interactive package install cannot count as
+prepared assets. Startup
 recreates the shared slot pool through the workers, and verifies fresh Temporal
 and GoodJob readiness. It does not pull, install dependencies, run migrations,
 or replace an incomplete handoff. Unknown or partial state fails visibly.
@@ -354,12 +354,16 @@ status uses the admission controller's bounded parser; retired Temporal rows in
 the primary supervisor may remain dead while the dedicated worker supervisor
 must be healthy. Later updater discovery recognizes the recorded operating
 source as well as the primary checkout, with the same user and socket checks.
+The worker supervisor runs from the immutable generation source. The primary
+supervisor continues to run from the primary checkout so later fast-forwards
+and web restarts adopt the checkout that `update_primary` advances.
 
 Both cold recovery and same-boot re-runs verify the primary web service before
 reporting startup success, mirroring the executor transition's web boundary:
 within the startup observation budget, exactly one live descendant of the
-primary supervisor's web row must run from the recorded source, own every IPv4
-loopback port-3000 listener, and answer `/up` with 200. A Puma process that is
+primary supervisor's web row must run from the primary checkout, own every IPv4
+loopback port-3000 listener, and answer `/up`, the compiled stylesheet, and the
+compiled JavaScript bundle with non-empty 200 responses. A Puma process that is
 merely running cannot satisfy startup while the application is unavailable;
 the bounded probe retries until the web binds, and the last concrete failure
 surfaces when the budget expires.
