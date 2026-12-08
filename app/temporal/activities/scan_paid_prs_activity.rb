@@ -115,6 +115,8 @@ module Activities
     # @spec TEMPORAL-ORCHESTRATION-025
     def execute(input)
       @pr_progress_states = {}
+      @failure_streak_recovery_states = {}
+      @failure_streak_feedback_states = {}
       @live_pr_states = {}
       @review_environment_recoveries = {}
       @label_applied_at_cache = {}
@@ -352,6 +354,7 @@ module Activities
         owner_reviewer_login: project.owner_reviewer_login,
         escalation_reason: reason,
         escalation_reason_key: reason_key,
+        current_head_sha: live_pr_states.dig(issue.id, :head_sha),
         consecutive_unsuccessful_automatic_runs: progress_state.consecutive_unsuccessful_automatic_runs,
         consecutive_operational_failures: progress_state.consecutive_operational_failures,
         last_meaningful_progress_at: progress_state.last_meaningful_progress_at,
@@ -650,7 +653,8 @@ module Activities
         draft: pr_data.draft == true,
         head_sha: head_sha,
         base_sha: pr_data.respond_to?(:base) ? pr_base_sha(pr_data) : nil,
-        head_updated_at: head_updated_at
+        head_updated_at: head_updated_at,
+        pr_data: pr_data
       }
       # @spec CONTAINER-RUNTIME-081
       if ReviewDependencyImages::AutomaticSelection.unavailable_at_head?(project: project,
@@ -704,7 +708,8 @@ module Activities
           dismiss_escalation_trigger(issue,
             draft: pr_data.draft == true,
             details: dismissal_details,
-            owner_initiated: escalation_label_removed_by_owner?(issue))
+            owner_initiated: escalation_label_removed_by_owner?(issue),
+            recovery_evidence: failure_streak_recovery_evidence(issue))
         elsif maybe_restart_draft(project, issue, pr_data)
           scan_draft_pr(project, client, issue, pr_data: pr_data)
         else
@@ -1675,10 +1680,16 @@ module Activities
     end
 
     # @spec PR-ESCALATION-008 @spec PR-ESCALATION-009
-    def dismiss_escalation_trigger(issue, draft:, details:, owner_initiated: true)
+    def dismiss_escalation_trigger(issue, draft:, details:, owner_initiated: true, recovery_evidence: nil)
       log_triggers(issue.project, issue, [ { type: "dismiss_escalation" } ])
 
-      trigger = { type: "dismiss_escalation", details: details, owner_initiated: owner_initiated }
+      trigger = {
+        type: "dismiss_escalation",
+        details: details,
+        owner_initiated: owner_initiated,
+        escalation_reason: issue.pr_escalation_reason,
+        recovery_evidence: recovery_evidence
+      }.compact
 
       {
         focus: focus_for(issue.project, [ trigger ]),
@@ -1928,13 +1939,21 @@ module Activities
       true
     end
 
+    # @spec PR-ESCALATION-008 @spec PR-ESCALATION-032
     def escalation_dismissal_details(issue, progress_state:)
       return unless issue.escalated_phase?
       return "Owner dismissed escalation by removing paid-escalated" if escalation_label_removed_by_owner?(issue)
-      return unless issue.pr_escalation_reason == Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
-      return unless progress_state.consecutive_operational_failures.zero?
 
-      "Operational escalation auto-dismissed after failure signals recovered"
+      case issue.pr_escalation_reason
+      when Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
+        return unless progress_state.consecutive_operational_failures.zero?
+
+        "Operational escalation auto-dismissed after failure signals recovered"
+      when Issue::PR_ESCALATION_REASON_FAILURE_STREAK
+        return unless failure_streak_recovered?(issue)
+
+        "Failure-streak escalation auto-dismissed after current-head progress recovered"
+      end
     end
 
     # Strips the paid-escalated label on GitHub when a PR leaves the escalated
@@ -1946,14 +1965,66 @@ module Activities
       pull_request_collector(project).remove_label(issue:, label: PAID_ESCALATED_LABEL)
     end
 
+    # @spec PR-ESCALATION-008 @spec PR-ESCALATION-032
     def escalation_dismissed?(issue)
       return false unless issue.escalated_phase?
       return false if escalation_transition_pending?(issue)
       return true if escalation_label_removed_by_owner?(issue)
       return false unless issue.has_label?(PAID_ESCALATED_LABEL)
-      return false unless issue.pr_escalation_reason == Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
+      progress_state = pr_progress_state(issue.project, issue)
+      case issue.pr_escalation_reason
+      when Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
+        progress_state.consecutive_operational_failures.zero?
+      when Issue::PR_ESCALATION_REASON_FAILURE_STREAK
+        failure_streak_recovered?(issue)
+      else
+        false
+      end
+    end
 
-      pr_progress_state(issue.project, issue).consecutive_operational_failures.zero?
+    def failure_streak_recovered?(issue)
+      observed = live_pr_states[issue.id]
+      return false if observed&.dig(:head_sha).blank?
+
+      progress_state = (@failure_streak_recovery_states[issue.id] ||= PullRequests::ProgressState.call(
+        project: issue.project,
+        issue:,
+        current_head_sha: observed[:head_sha],
+        current_head_updated_at: observed[:head_updated_at],
+        require_current_head_review: true
+      ))
+      progress_state.consecutive_unsuccessful_automatic_runs.zero? &&
+        progress_state.last_meaningful_progress_run_id.present? &&
+        failure_streak_feedback_clear?(issue, observed)
+    end
+
+    def failure_streak_feedback_clear?(issue, observed)
+      return @failure_streak_feedback_states[issue.id] if @failure_streak_feedback_states.key?(issue.id)
+
+      project = issue.project
+      client = project.client
+      reviews = client.pull_request_reviews(project.full_name, issue.github_number)
+      unresolved_threads = client.review_threads(project.full_name, issue.github_number).reject { |thread| thread[:is_resolved] }
+      checks = client.check_runs_for_ref(project.full_name, observed.fetch(:head_sha))
+      @failure_streak_feedback_states[issue.id] = no_outstanding_review_feedback?(
+        project, client, issue, reviews, checks: checks, pr_data: observed[:pr_data], unresolved_threads: unresolved_threads
+      )
+    rescue GithubClient::Error => error
+      logger.warn(message: "pr_scanner.failure_streak_feedback_unavailable", project_id: project.id,
+        pr_number: issue.github_number, error_class: error.class.name)
+      @failure_streak_feedback_states[issue.id] = false
+    end
+
+    def failure_streak_recovery_evidence(issue)
+      return unless issue.pr_escalation_reason == Issue::PR_ESCALATION_REASON_FAILURE_STREAK
+      return unless failure_streak_recovered?(issue)
+
+      state = @failure_streak_recovery_states.fetch(issue.id)
+      {
+        head_sha: live_pr_states.dig(issue.id, :head_sha),
+        review_run_id: state.last_meaningful_progress_run_id,
+        review_completed_at: state.last_meaningful_progress_run_completed_at
+      }
     end
 
     # The dismissal signal is a trusted user's *removal event*, not the label's

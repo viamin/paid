@@ -57,21 +57,27 @@ module Automation
         }.compact)
       end
 
-      def escalate(issue_id:, pr_number:, owner_reviewer_login: nil, reason: nil, reason_key: nil)
+      def escalate(issue_id:, pr_number:, owner_reviewer_login: nil, reason: nil, reason_key: nil,
+        current_head_sha: nil)
         new(type: "escalate", payload: {
           issue_id: issue_id,
           pr_number: pr_number,
           owner_reviewer_login: owner_reviewer_login,
           reason: reason,
-          reason_key: reason_key
+          reason_key: reason_key,
+          current_head_sha: current_head_sha
         }.compact)
       end
 
-      def dismiss_escalation(issue_id:, draft: nil, owner_initiated: nil)
+      def dismiss_escalation(issue_id:, draft: nil, owner_initiated: nil, escalation_reason: nil,
+        recovery_evidence: nil, details: nil)
         new(type: "dismiss_escalation", payload: {
           issue_id: issue_id,
           draft: draft,
-          owner_initiated: owner_initiated
+          owner_initiated: owner_initiated,
+          escalation_reason: escalation_reason,
+          recovery_evidence: recovery_evidence,
+          details: details
         }.compact)
       end
 

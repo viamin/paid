@@ -118,7 +118,10 @@ module Automation
           decisions << Automation::Decision.dismiss_escalation(
             issue_id: signals.issue_id,
             draft: signals.draft,
-            owner_initiated: dismissal_owner_initiated?(signals)
+            owner_initiated: dismissal_owner_initiated?(signals),
+            escalation_reason: signals.trigger("dismiss_escalation")[:escalation_reason],
+            recovery_evidence: signals.trigger("dismiss_escalation")[:recovery_evidence],
+            details: signals.trigger("dismiss_escalation")[:details]
           )
           return decisions
         end

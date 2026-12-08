@@ -38,23 +38,41 @@
   SHALL reuse the unchanged 120-second exclusive SDK drain, record exact stop
   intent, revalidate the bound source after acknowledgement, retain target
   launch fences and refuse a launch plan while original services remain live.
+  The detached bootstrap SHALL use one Procfile flag form and an explicit target
+  working root so the private readiness directory cannot become the workspace.
   A rejected pre-stop callback SHALL retain maintenance phase and its exact
   worker snapshots without stop intent. Recovery SHALL retain the target and
   SHALL NOT repeat uncertain signals.
+  Idle preflight SHALL count live GoodJob advisory claims and row claims with
+  active or unknown owners. Unclaimed interrupted history and claims owned
+  only by natively inactive processes SHALL remain available for recovery
+  without counting as executing work. The check SHALL preserve history,
+  attempts and scheduling inputs without acquiring job claims.
   *Code:* `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
   *Tests:* `spec/support/dev_executor_handoff_cases.py`,
-  `spec/support/dev_worker_generations_cases.py`.
+  `spec/support/dev_worker_generations_cases.py`,
+  `spec/lib/paid/dev_executor_job_preflight_spec.rb`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-017** — Paid SHALL complete an executor
   transition only after verifying exact new worker boots, clean target source,
   matching executor assertions, unchanged services/profiles/shared capacity,
   loaded GoodJob identity, target-owned web health and a detached healthy
   supervisor. Web identity SHALL use supervisor ancestry, source pins and
-  actual listener ownership rather than process-title text.
+  actual listener ownership rather than process-title text. When Ruby erases all
+  kernel environment entries while rewriting its title, web source provenance
+  SHALL require its exact source-pinned `bin/dev-web` parent, stable owned process
+  identities and target working directory. Incorrect or nonempty unpinned
+  environments, unrelated launchers and ambiguous health ownership SHALL defer.
   It SHALL release only its target fences and retain old retirement
   evidence. Failed or changed boots SHALL remain incomplete. Recovery from a
   partial release SHALL accept only the recorded target instances. Ordinary
   updates from the retired editing workspace SHALL remain deferred.
+  An explicit finish-only preservation signature MAY acknowledge editing changes
+  after bootstrap, retaining the original prepared signature. It SHALL match
+  current source before and after verification, require unchanged shared
+  dependencies and operating configuration, and retain all target and retirement
+  guards. Malformed, stale or racing acknowledgements SHALL NOT release fences
+  or write a checkpoint. Ordinary finish SHALL continue refusing source drift.
   *Code:* `bin/dev`, `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
   *Tests:* `spec/support/dev_executor_handoff_cases.py`.
 
@@ -238,7 +256,7 @@
   branch/worktree using normal hooks, preserving primary HEAD, index and edits.
   Unsafe paths, unresolved conflicts, excessive inputs, hook failures or source
   races SHALL defer before admission. Recovery SHALL retain the exact commit.
-  Untracked `.devcontainer` source SHALL retain the same path, secret, byte and
+  Untracked `.devcontainer` and `db/` source SHALL retain the same path, secret, byte and
   symlink checks as other source directories. The primary-only
   `in_progress_sessions.md` note SHALL remain outside the captured source while
   its edits remain part of the preservation signature.

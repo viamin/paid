@@ -4113,7 +4113,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           ReviewDependencyImages::AutomaticSelection.call(run: run)
           pr.update_columns(last_pr_scan_at: nil)
           expect(decision_types(activity.execute(project_id: project.id))).not_to include("queue_review_run", "queue_create_pr_run")
-          run.update!(status: "completed", base_commit_sha: review_head, review_posted_at: Time.current,
+          run.update!(status: "completed", expected_remote_head_sha: review_head, review_posted_at: Time.current,
             completed_at: Time.current)
 
           expect(recovery_types).to include("review_environment_unavailable")
@@ -4124,7 +4124,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         it "counts actual fallback failures and stops after the provider retry budget" do
           enable_paid_agent_review!(project, max_review_rounds: 5, max_review_goal_retries: 1)
           create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
-            source_pull_request_number: 42, base_commit_sha: review_head,
+            source_pull_request_number: 42, expected_remote_head_sha: review_head,
             external_metadata: { "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" } })
 
           result = activity.execute(project_id: project.id)
@@ -4143,7 +4143,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
       it "recovers a limited fallback when an unattempted compatible image is available", :optional_image_reuse do
         create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
-          source_pull_request_number: 42, base_commit_sha: review_head, review_posted_at: 1.hour.ago,
+          source_pull_request_number: 42, expected_remote_head_sha: review_head, review_posted_at: 1.hour.ago,
           external_metadata: { "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" } })
 
         types = recovery_types
@@ -4215,7 +4215,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       context "when a provider fails in a verified environment" do
         before do
-          create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic", base_commit_sha: review_head,
+          create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic", expected_remote_head_sha: review_head,
             source_pull_request_number: 42, external_metadata: {
               "automatic_review_dependencies" => { "version" => 1, "status" => "selected", "head_sha" => review_head, "agent_image_id" => review_image.id },
               "review_dependency_image" => ReviewDependencyImages::Selection.for_automatic_review(project: project, image_id: review_image.id),
@@ -4336,7 +4336,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           pr_review_phase: "ready",
           pr_followup_count: 0)
         create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
-          source_pull_request_number: 42, base_commit_sha: "abc123", review_posted_at: 1.hour.ago,
+          source_pull_request_number: 42, expected_remote_head_sha: "abc123", review_posted_at: 1.hour.ago,
           completed_at: 1.hour.ago, external_metadata: { "automatic_review_dependencies" => {
             "version" => 1, "status" => "fallback"
           } })
@@ -4460,7 +4460,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           pr_review_phase: "ready",
           pr_followup_count: 0)
         create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
-          source_pull_request_number: 42, base_commit_sha: "abc123", review_posted_at: 1.hour.ago,
+          source_pull_request_number: 42, expected_remote_head_sha: "abc123", review_posted_at: 1.hour.ago,
           completed_at: 1.hour.ago, external_metadata: { "automatic_review_dependencies" => {
             "version" => 1, "status" => "fallback"
           } })
@@ -10418,6 +10418,127 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "when a failure-streak escalation has current-head review progress" do
+      let(:recovery_evidence) do
+        {
+          head_sha: "abc123",
+          review_run_id: kind_of(Integer),
+          review_completed_at: kind_of(ActiveSupport::TimeWithZone)
+        }
+      end
+      let!(:recovered_issue) do
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation", "paid-escalated" ],
+          pr_review_phase: "escalated",
+          pr_escalation_reason: "failure_streak",
+          draft_review_count: 3,
+          pr_followup_count: 8,
+          review_goal_retry_count: 2,
+          stuck_confirmation_count: 2,
+          paid_state: "completed")
+      end
+
+      before do
+        recovered_issue.update_columns(last_pr_scan_at: 10.minutes.ago)
+        create_stale_review_runs!(recovered_issue, statuses: %w[failed failed failed])
+        create(:agent_run, :automatic,
+          project: project,
+          issue: recovered_issue,
+          source_pull_request_number: 42,
+          goal: "review",
+          status: "completed",
+          expected_remote_head_sha: "abc123",
+          created_at: 1.minute.ago,
+          started_at: 1.minute.ago,
+          completed_at: 1.minute.ago)
+        stub_github_for_pr(head_sha: "abc123")
+      end
+
+      # @spec PR-ESCALATION-032
+      it "emits a system dismissal without granting a new failure budget" do
+        result = activity.execute(project_id: project.id)
+
+        trigger = automation_scan_results(result).fetch(0)
+        expect(trigger[:triggers]).to include(
+          hash_including(
+            type: "dismiss_escalation",
+            owner_initiated: false,
+            escalation_reason: "failure_streak",
+            recovery_evidence: recovery_evidence
+          )
+        )
+        expect(recovered_issue.reload).to have_attributes(
+          pr_review_phase: "escalated",
+          draft_review_count: 3,
+          pr_followup_count: 8,
+          review_goal_retry_count: 2,
+          stuck_confirmation_count: 0
+        )
+      end
+    end
+
+    context "when a failure-streak escalation has only old-head review evidence" do
+      before do
+        issue = create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation", "paid-escalated" ],
+          pr_review_phase: "escalated",
+          pr_escalation_reason: "failure_streak",
+          paid_state: "completed")
+        create(:agent_run, :automatic,
+          project: project,
+          issue: issue,
+          source_pull_request_number: 42,
+          goal: "review",
+          status: "completed",
+          expected_remote_head_sha: "old-head",
+          created_at: 1.minute.ago,
+          started_at: 1.minute.ago,
+          completed_at: 1.minute.ago)
+        stub_github_for_pr(head_sha: "abc123")
+      end
+
+      # @spec PR-ESCALATION-032
+      it "does not manufacture recovery" do
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+      end
+    end
+
+    context "when a failure-streak escalation has only a completed current-head create_pr" do
+      before do
+        issue = create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation", "paid-escalated" ],
+          pr_review_phase: "escalated",
+          pr_escalation_reason: "failure_streak",
+          paid_state: "completed")
+        create(:agent_run, :automatic,
+          project: project,
+          issue: issue,
+          source_pull_request_number: 42,
+          goal: "create_pr",
+          status: "completed",
+          result_commit_sha: "abc123",
+          created_at: 1.minute.ago,
+          started_at: 1.minute.ago,
+          completed_at: 1.minute.ago)
+        stub_github_for_pr(
+          head_sha: "abc123",
+          checks: [ { name: "ci", conclusion: "failure" } ]
+        )
+      end
+
+      # @spec PR-ESCALATION-032
+      it "does not manufacture recovery without current-head review provenance" do
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+      end
+    end
+
     context "when an operationally escalated PR still has a pending operational failure" do
       before do
         issue = create(:issue, :pull_request,
@@ -11464,6 +11585,49 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         triggered_types = (automation_scan_results(result) || []).flat_map { |t| t[:triggers].map { |tr| tr[:type] } }
         expect(triggered_types).to include("escalate_to_owner")
+      end
+    end
+
+    context "when current-head failure-streak recovery still has review feedback" do
+      let!(:held_issue) do
+        create(:issue, :pull_request, project:, github_number: 42,
+          labels: %w[paid-generated paid-automation paid-escalated],
+          pr_review_phase: "escalated", pr_escalation_reason: "failure_streak", paid_state: "completed")
+      end
+
+      before do
+        held_issue.update_columns(last_pr_scan_at: 10.minutes.ago)
+        create_stale_review_runs!(held_issue, statuses: %w[failed failed failed])
+        create(:agent_run, :automatic, project:, issue: held_issue,
+          source_pull_request_number: 42, goal: "review", status: "completed",
+          expected_remote_head_sha: "abc123", created_at: 1.minute.ago,
+          started_at: 1.minute.ago, completed_at: 1.minute.ago)
+        stub_github_for_pr(head_sha: "abc123")
+      end
+
+      it "preserves the escalation for an unresolved current review thread" do # @spec PR-ESCALATION-032
+        allow(github_client).to receive(:review_threads).with(project.full_name, 42).and_return([
+          { is_resolved: false, comments: [ { body: "Fix this finding", path: "app/model.rb", line: 10, author: "viamin" } ] }
+        ])
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).flat_map { |entry| entry[:triggers] })
+          .not_to include(hash_including(type: "dismiss_escalation"))
+        expect(held_issue.reload.pr_review_phase).to eq("escalated")
+      end
+
+      %i[pull_request_reviews review_threads].each do |retrieval|
+        it "preserves the escalation when #{retrieval} is unavailable" do # @spec PR-ESCALATION-032
+          allow(github_client).to receive(retrieval).with(project.full_name, 42)
+            .and_raise(GithubClient::Error, "Review retrieval unavailable")
+
+          result = activity.execute(project_id: project.id)
+
+          expect(automation_scan_results(result).flat_map { |entry| entry[:triggers] })
+            .not_to include(hash_including(type: "dismiss_escalation"))
+          expect(held_issue.reload.pr_review_phase).to eq("escalated")
+        end
       end
     end
   end
