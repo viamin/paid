@@ -317,10 +317,15 @@ RSpec.describe Activities::RunAgentActivity do
 
   describe "#with_periodic_heartbeat" do
     let(:mock_context) { instance_double(Temporalio::Activity::Context) }
+    let(:heartbeat_handle) { instance_double(Temporalio::Client::AsyncActivityHandle, heartbeat: nil) }
     let(:logger) { instance_double(ActiveSupport::Logger, info: nil, warn: nil) }
 
     before do
+      activity_info = instance_double(Temporalio::Activity::Info, task_token: "activity-task-token")
+      temporal_client = instance_double(Temporalio::Client, async_activity_handle: heartbeat_handle)
+      allow(mock_context).to receive(:info).and_return(activity_info)
       allow(mock_context).to receive(:heartbeat)
+      allow(Paid).to receive(:temporal_worker_client).and_return(temporal_client)
       allow(activity).to receive(:logger).and_return(logger)
     end
 
@@ -330,6 +335,7 @@ RSpec.describe Activities::RunAgentActivity do
       result = activity.send(:with_periodic_heartbeat, "test", interval: 0.01) { 42 }
 
       expect(result).to eq(42)
+      expect(Paid.temporal_worker_client).to have_received(:async_activity_handle).with("activity-task-token")
     end
 
     it "emits heartbeats while the block is running" do
@@ -344,10 +350,10 @@ RSpec.describe Activities::RunAgentActivity do
     end
 
     # @spec TEMPORAL-ORCHESTRATION-029
-    it "records one secret-free stage observation after heartbeat submission" do
+    it "records one secret-free stage observation after server-acknowledged heartbeat delivery" do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
       provider = Queue.new
-      allow(mock_context).to receive(:heartbeat) { provider << :complete }
+      allow(heartbeat_handle).to receive(:heartbeat) { provider << :complete }
 
       expect(
         activity.send(:with_periodic_heartbeat, "executing", interval: 0.01, agent_run: agent_run) { provider.pop }
@@ -359,7 +365,7 @@ RSpec.describe Activities::RunAgentActivity do
         stage: "executing"
       )
       expect(logger).to have_received(:info).once.with(
-        message: "agent_execution.heartbeat_submitted",
+        message: "agent_execution.heartbeat_delivered",
         agent_run_id: agent_run.id,
         stage: "executing"
       )
@@ -368,9 +374,9 @@ RSpec.describe Activities::RunAgentActivity do
     # @spec TEMPORAL-ORCHESTRATION-029
     it "stops the running execution and surfaces a heartbeat delivery failure" do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
-      allow(mock_context).to receive(:heartbeat).and_raise(IOError, "bridge unavailable")
-      blocked_provider = Queue.new
-      cancellation = -> { blocked_provider << :stopped }
+      heartbeat_error = Temporalio::Error::RPCError.new("heartbeat RPC unavailable", code: 14, raw_grpc_status: nil)
+      allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_error)
+      blocked_provider, cancellation = Queue.new, -> { blocked_provider << :stopped }
 
       expect {
         activity.send(
@@ -379,13 +385,13 @@ RSpec.describe Activities::RunAgentActivity do
           interval: 0.01,
           on_heartbeat_failure: cancellation
         ) { blocked_provider.pop }
-      }.to raise_error(IOError, "bridge unavailable")
+      }.to raise_error(Temporalio::Error::RPCError, "heartbeat RPC unavailable")
 
       expect(logger).to have_received(:warn).with(
         hash_including(
           message: "agent_execution.heartbeat_delivery_failed",
           stage: "executing",
-          error_class: "IOError"
+          error_class: "Temporalio::Error::RPCError"
         )
       )
     end
@@ -394,7 +400,7 @@ RSpec.describe Activities::RunAgentActivity do
     it "ignores an infinite-loop check error after a successful heartbeat" do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
       provider = Queue.new
-      allow(mock_context).to receive(:heartbeat) { provider << :complete }
+      allow(heartbeat_handle).to receive(:heartbeat) { provider << :complete }
       allow(activity).to receive(:check_infinite_loop!).and_raise(ActiveRecord::ConnectionNotEstablished)
       heartbeat_run = instance_double(AgentRun, id: 42)
 

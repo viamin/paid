@@ -426,8 +426,8 @@
 - [x] **TEMPORAL-ORCHESTRATION-029** — While `RunAgent` waits for a container
   execution or model-recovery operation, it SHALL submit periodic Temporal
   heartbeats without treating provider output as heartbeat evidence. It SHALL
-  record bounded, secret-free stage observations before and after the first
-  heartbeat submission and for a delivery failure. A heartbeat delivery failure SHALL
+  record bounded, secret-free stage observations before the first heartbeat RPC,
+  after the server acknowledges it, and for a delivery failure. A heartbeat delivery failure SHALL
   stop the in-flight execution cooperatively and propagate to the existing
   finite activity retry policy; it SHALL not be swallowed as provider failure
   or fabricated as progress. Healthy quiet execution SHALL remain live, while

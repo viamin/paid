@@ -3295,13 +3295,13 @@ module Activities
       canceled = false
       interrupted = false
       heartbeat_failed = false
-      heartbeat_submitted = false
+      heartbeat_delivered = false
       begin
         # Periodically heartbeat while the worker thread is still running.
         until worker.join(interval)
-          record_heartbeat_submission_started(agent_run, details) unless heartbeat_submitted
+          record_heartbeat_submission_started(agent_run, details) unless heartbeat_delivered
           begin
-            context.heartbeat(*details)
+            deliver_heartbeat(context, details)
           rescue Temporalio::Error::CanceledError
             canceled = true
             raise
@@ -3312,8 +3312,8 @@ module Activities
             cancel_after_heartbeat_failure(on_heartbeat_failure, agent_run, details)
             raise
           end
-          record_heartbeat_submitted(agent_run, details) unless heartbeat_submitted
-          heartbeat_submitted = true
+          record_heartbeat_delivered(agent_run, details) unless heartbeat_delivered
+          heartbeat_delivered = true
           begin
             check_infinite_loop!(agent_run) if agent_run
           rescue InfiniteLoopError
@@ -3377,11 +3377,18 @@ module Activities
       )
     end
 
-    def record_heartbeat_submitted(agent_run, details)
+    def deliver_heartbeat(context, details)
+      Paid.temporal_worker_client
+        .async_activity_handle(context.info.task_token)
+        .heartbeat(*details)
+      context.heartbeat(*details)
+    end
+
+    def record_heartbeat_delivered(agent_run, details)
       return unless agent_run
 
       logger.info(
-        message: "agent_execution.heartbeat_submitted",
+        message: "agent_execution.heartbeat_delivered",
         agent_run_id: agent_run.id,
         stage: details.first.to_s
       )
