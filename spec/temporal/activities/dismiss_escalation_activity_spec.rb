@@ -115,6 +115,29 @@ RSpec.describe Activities::DismissEscalationActivity do
         expect(event.context["decision_status"]).to eq("applied")
       end
 
+      # @spec PR-ESCALATION-032
+      it "records system recovery provenance in the resume decision" do
+        evidence = {
+          head_sha: "abc123",
+          review_run_id: 99,
+          review_completed_at: "2026-12-08T10:00:00Z"
+        }
+
+        activity.execute(
+          issue_id: issue.id,
+          owner_initiated: false,
+          escalation_reason: Issue::PR_ESCALATION_REASON_FAILURE_STREAK,
+          recovery_evidence: evidence
+        )
+
+        event = OrchestrationDecision.last
+        expect(event.inputs).to include(
+          "owner_initiated" => false,
+          "escalation_reason" => "failure_streak",
+          "recovery_evidence" => evidence.stringify_keys
+        )
+      end
+
       it "still returns dismissed: true when decision logging fails" do
         allow(OrchestrationDecision).to receive(:record!).and_raise(ActiveRecord::StatementInvalid, "boom")
 

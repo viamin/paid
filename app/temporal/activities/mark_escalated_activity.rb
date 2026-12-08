@@ -89,8 +89,7 @@ module Activities
         failure_streak_still_holds?(
           project,
           issue,
-          current_head_sha: input[:current_head_sha],
-          current_head_updated_at: input[:current_head_updated_at]&.to_time
+          current_head_sha: input[:current_head_sha]
         )
       when Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
         progress_state = PullRequests::ProgressState.call(project:, issue:)
@@ -144,10 +143,10 @@ module Activities
     end
 
     # A scanner decision can be delayed behind a system recovery dismissal.
-    # Re-read durable progress before restoring the hold so a reset marker or
-    # current-head review cannot be overwritten by that stale decision.
+    # Re-read durable progress before restoring the hold so current-head review
+    # recovery cannot be overwritten by that stale decision.
     # @spec PR-ESCALATION-032
-    def failure_streak_still_holds?(project, issue, current_head_sha:, current_head_updated_at:)
+    def failure_streak_still_holds?(project, issue, current_head_sha:)
       return true if draft_originated?(issue, issue.pr_review_phase)
       return false if project.pr_escalation_limits_suspended?
       return true if current_head_sha.blank?
@@ -156,11 +155,10 @@ module Activities
         project:,
         issue:,
         current_head_sha:,
-        current_head_updated_at:,
         require_current_head_review: true
       )
       progress_state.consecutive_unsuccessful_automatic_runs.positive? ||
-        progress_state.last_meaningful_progress_at.blank?
+        progress_state.last_meaningful_progress_run_id.blank?
     end
 
     # Re-validates the scan-confirmation gate at escalation time. The count is

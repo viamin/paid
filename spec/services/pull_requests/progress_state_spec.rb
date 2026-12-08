@@ -59,6 +59,7 @@ RSpec.describe PullRequests::ProgressState, :no_db do
 
   let(:run_class) do
     Struct.new(
+      :id,
       :goal,
       :status,
       :trigger_type,
@@ -95,8 +96,9 @@ RSpec.describe PullRequests::ProgressState, :no_db do
   def build_run(goal:, status:, at:, review_posted_at: nil, operational_failure: false,
     provider_unavailable: false,
     base_commit_sha: nil, expected_remote_head_sha: nil, result_commit_sha: nil,
-    external_metadata: nil, started_at: nil, trigger_type: "automatic")
+    external_metadata: nil, started_at: nil, trigger_type: "automatic", id: 99)
     run_class.new(
+      id: id,
       goal: goal,
       status: status,
       trigger_type: trigger_type,
@@ -337,7 +339,8 @@ RSpec.describe PullRequests::ProgressState, :no_db do
     expect(result.last_meaningful_progress_at).to be_nil
   end
 
-  it "treats a review admitted at the current head as progress" do
+  # @spec PR-ESCALATION-032
+  it "returns the review run that established current-head recovery" do
     now = Time.zone.parse("2026-05-15 12:00:00")
     runs = [
       build_run(goal: "review", status: "completed", at: now - 5.minutes,
@@ -356,6 +359,8 @@ RSpec.describe PullRequests::ProgressState, :no_db do
 
     expect(result.consecutive_unsuccessful_automatic_runs).to eq(0)
     expect(result.last_meaningful_progress_at).to eq(now - 5.minutes)
+    expect(result.last_meaningful_progress_run_id).to eq(99)
+    expect(result.last_meaningful_progress_run_completed_at).to eq(now - 5.minutes)
   end
 
   it "uses persisted pre-run head provenance for older review runs" do

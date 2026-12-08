@@ -174,8 +174,7 @@ module Automation
             owner_reviewer_login: signals.owner_reviewer_login,
             reason: reason,
             reason_key: signals.escalation_reason_key,
-            current_head_sha: signals.current_head_sha,
-            current_head_updated_at: signals.current_head_updated_at
+            current_head_sha: signals.current_head_sha
           )
         ])
       end

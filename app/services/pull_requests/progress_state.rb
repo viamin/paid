@@ -29,6 +29,8 @@ module PullRequests
       :consecutive_operational_failures,
       :consecutive_provider_transient_outages,
       :last_meaningful_progress_at,
+      :last_meaningful_progress_run_id,
+      :last_meaningful_progress_run_completed_at,
       :latest_automatic_run_at,
       :latest_unsuccessful_run_at,
       :latest_unsuccessful_run_goal,
@@ -101,6 +103,7 @@ module PullRequests
       operational_streak = nil
       transient_in_op_streak = 0
       latest_failure = nil
+      progress_run = nil
       latest_automatic_run_at = nil
 
       each_relevant_run(explicit_reset_at:) do |run|
@@ -114,6 +117,7 @@ module PullRequests
 
         if meaningful_progress?(run)
           progress_at = [ progress_at, progress_timestamp(run) ].compact.max
+          progress_run = run
           break
         end
 
@@ -138,6 +142,8 @@ module PullRequests
         consecutive_operational_failures: operational_streak || 0,
         consecutive_provider_transient_outages: transient_in_op_streak,
         last_meaningful_progress_at: progress_at,
+        last_meaningful_progress_run_id: progress_run&.id,
+        last_meaningful_progress_run_completed_at: progress_run&.completed_at,
         latest_automatic_run_at: latest_automatic_run_at,
         latest_unsuccessful_run_at: latest_failure && run_timestamp(latest_failure),
         latest_unsuccessful_run_goal: latest_failure&.goal,

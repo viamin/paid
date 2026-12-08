@@ -156,7 +156,6 @@ RSpec.describe Automation::Strategies::AutoContinue do
         owner_reviewer_login: "alice",
         escalation_reason: nil,
         current_head_sha: "current-head",
-        current_head_updated_at: "2026-05-15T12:00:00Z",
         consecutive_unsuccessful_automatic_runs: 0,
         consecutive_operational_failures: 0,
         last_meaningful_progress_at: nil,
@@ -231,8 +230,7 @@ RSpec.describe Automation::Strategies::AutoContinue do
 
       expect(result.to_h[:decisions].first).to include(
         type: "escalate",
-        current_head_sha: "current-head",
-        current_head_updated_at: "2026-05-15T12:00:00Z"
+        current_head_sha: "current-head"
       )
     end
 

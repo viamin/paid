@@ -511,8 +511,7 @@ module Workflows
         :issue_id,
         :reason,
         :reason_key,
-        :current_head_sha,
-        :current_head_updated_at
+        :current_head_sha
       ).compact
 
       run_activity(Activities::MarkEscalatedActivity, activity_input, timeout: 30)
@@ -529,11 +528,14 @@ module Workflows
         {
           issue_id: pr_data[:issue_id],
           draft: pr_data[:draft] == true,
-          owner_initiated: pr_data[:owner_initiated] != false
-        },
+          owner_initiated: pr_data[:owner_initiated] != false,
+          escalation_reason: pr_data[:escalation_reason],
+          recovery_evidence: pr_data[:recovery_evidence],
+          details: pr_data[:details]
+        }.compact,
         timeout: 30)
       return unless result[:dismissed]
-      if pr_data[:owner_initiated] == false &&
+      if pr_data[:escalation_reason] == Issue::PR_ESCALATION_REASON_FAILURE_STREAK &&
           Temporalio::Workflow.patched("github-poll-system-dismissal-no-followup-v1")
         return
       end

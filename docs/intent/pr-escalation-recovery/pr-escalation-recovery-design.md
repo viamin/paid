@@ -102,7 +102,8 @@ stopped by a review-goal retry limit does not need a `create_pr`). Clearing the
 hold returns the PR to the scan, which picks the work on the next cycle.
 
 A fourth path clears the hold without an owner: an `operational_failures`
-escalation whose failure signals have recovered dismisses itself.
+escalation whose failure signals have recovered dismisses itself and resumes
+the existing follow-up path.
 
 A `failure_streak` escalation also clears itself when a fresh scanner pass has
 resolved the live pull-request head and exact-current-head review provenance
@@ -111,6 +112,9 @@ new head alone, review prose, cached checks, agent claims, or a failed GitHub
 read cannot establish recovery. This path only removes the obsolete escalation
 hold. It does not reset counters or reset
 markers, grant a token allowance, queue replacement work, approve, or merge.
+The dismissal decision durably records that it was system-initiated and binds
+the recovery to the exact head SHA and the establishing review run's ID and
+completion time.
 The transition remains idempotent: a delayed escalation decision revalidates
 the governing streak before applying, so a recovery observed after collection
 cannot be overwritten by an in-flight stale decision.

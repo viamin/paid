@@ -10419,6 +10419,13 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
 
     context "when a failure-streak escalation has current-head review progress" do
+      let(:recovery_evidence) do
+        {
+          head_sha: "abc123",
+          review_run_id: kind_of(Integer),
+          review_completed_at: kind_of(ActiveSupport::TimeWithZone)
+        }
+      end
       let!(:recovered_issue) do
         create(:issue, :pull_request,
           project: project, github_number: 42,
@@ -10453,7 +10460,12 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         trigger = automation_scan_results(result).fetch(0)
         expect(trigger[:triggers]).to include(
-          hash_including(type: "dismiss_escalation", owner_initiated: false)
+          hash_including(
+            type: "dismiss_escalation",
+            owner_initiated: false,
+            escalation_reason: "failure_streak",
+            recovery_evidence: recovery_evidence
+          )
         )
         expect(recovered_issue.reload).to have_attributes(
           pr_review_phase: "escalated",

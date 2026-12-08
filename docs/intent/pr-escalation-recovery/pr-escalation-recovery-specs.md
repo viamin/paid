@@ -90,7 +90,9 @@
   shows a `failure_streak` is recovered, the system SHALL dismiss only that obsolete
   system escalation. It SHALL preserve all follow-up and review counters,
   reset markers, token allowance/spend, attempts, and unrelated technical
-  blockers; it SHALL not queue replacement work, approve, or merge. Completed
+  blockers; it SHALL record the system-initiated dismissal with the exact head
+  SHA and establishing review run ID and completion time; and it SHALL not
+  queue replacement work, approve, or merge. Completed
   `create_pr` runs, old-head review evidence, unresolved current failure
   signals, owner holds, other escalation reasons, and failed live retrieval SHALL NOT manufacture
   recovery. A delayed escalation transition SHALL revalidate the governing
