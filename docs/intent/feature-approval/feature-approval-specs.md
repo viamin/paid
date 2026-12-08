@@ -293,7 +293,12 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
   only after structural evidence is exhausted and be cached by assessed revisions. A completed
   no-match MAY establish a missing-tree finding; unavailable, incomplete, or malformed semantic
   assessment SHALL remain `unverifiable` with its factual recovery reason and be retried by bounded
-  reconciliation. Completed responses SHALL include an explicit nullable issue
+  reconciliation. Inbox, API and dashboard surfaces SHALL distinguish semantic
+  assessment unavailability from incomplete GitHub access, retain the factual
+  evidence, and permit revision-bound linkage to verified existing work for
+  semantic unavailability without offering to file new implementation work.
+  Incomplete GitHub coverage SHALL retain its access/recheck recovery path.
+  Completed responses SHALL include an explicit nullable issue
   identity and a nonblank text explanation; missing, blank, or wrongly typed
   fields SHALL NOT establish missing or covered implementation work.
   Cache reuse SHALL be bound to the response-validation version. Unknown

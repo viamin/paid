@@ -343,6 +343,20 @@ RSpec.describe Api::V1::InboxEntrySerializer do
       expect(payload[:summary]).not_to include("Traceability gap")
     end
 
+    # @spec DESIGN-RECONCILIATION-001 OPERATOR-INBOX-020
+    it "offers semantic retry or verified owner linkage when assessment was unavailable" do
+      evidence = [ "No explicit qualified issue links were found", "Semantic response was malformed" ]
+      finding = create(:design_artifact_finding, project:, state: "unverifiable", evidence:)
+      entry = build_entry(Inbox::Queue::TRACEABILITY_GAP_KIND, record: finding, tasks: evidence)
+
+      payload = described_class.render(entry)
+
+      expect(payload).to include(
+        state: "unverifiable", evidence:,
+        recommended_action: "Retry semantic assessment or link verified existing work."
+      )
+    end
+
     # @spec AUTO-PICK-QUEUE-020
     it "serializes dependency_cycle path/edge nodes with title, labels, and authorized umbrella context" do
       parent = create(:issue, project: project, title: "Ship the whole epic")
