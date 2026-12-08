@@ -38,6 +38,8 @@
   SHALL reuse the unchanged 120-second exclusive SDK drain, record exact stop
   intent, revalidate the bound source after acknowledgement, retain target
   launch fences and refuse a launch plan while original services remain live.
+  The detached bootstrap SHALL use one Procfile flag form and an explicit target
+  working root so the private readiness directory cannot become the workspace.
   A rejected pre-stop callback SHALL retain maintenance phase and its exact
   worker snapshots without stop intent. Recovery SHALL retain the target and
   SHALL NOT repeat uncertain signals.
@@ -56,7 +58,11 @@
   matching executor assertions, unchanged services/profiles/shared capacity,
   loaded GoodJob identity, target-owned web health and a detached healthy
   supervisor. Web identity SHALL use supervisor ancestry, source pins and
-  actual listener ownership rather than process-title text.
+  actual listener ownership rather than process-title text. When Ruby erases all
+  kernel environment entries while rewriting its title, web source provenance
+  SHALL require its exact source-pinned `bin/dev-web` parent, stable owned process
+  identities and target working directory. Incorrect or nonempty unpinned
+  environments, unrelated launchers and ambiguous health ownership SHALL defer.
   It SHALL release only its target fences and retain old retirement
   evidence. Failed or changed boots SHALL remain incomplete. Recovery from a
   partial release SHALL accept only the recorded target instances. Ordinary
