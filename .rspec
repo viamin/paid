@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern spec/mcp/tools/trigger_readiness_bootstrap_spec.rb,spec/requests/agent_runs_spec.rb
+--seed 6066
+--format json
+--out tmp/test_prof/readiness-bootstrap-red.json
