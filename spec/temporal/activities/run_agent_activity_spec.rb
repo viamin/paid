@@ -3359,8 +3359,7 @@ RSpec.describe Activities::RunAgentActivity do
         # @spec CONTAINER-RUNTIME-085
         it "refuses unavailable lockfile inspection before running verification or committing" do
           allow(container_service).to receive(:execute)
-            .with([ "git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
-              ":(glob)**/Gemfile.lock", ":(glob)**/gems.locked" ], anything)
+            .with(array_including("paid-git-paths", "ls-files"), anything)
             .and_return(Containers::Provision::Result.failure(error: "inspection unavailable"))
           expect(PreCommitRequirements::Evaluate).not_to receive(:call)
           expect(git_ops).not_to receive(:commit_uncommitted_changes)
@@ -3384,7 +3383,7 @@ RSpec.describe Activities::RunAgentActivity do
         # @spec CONTAINER-RUNTIME-085
         it "propagates cancellation during lockfile inspection without committing" do
           cancellation = Temporalio::Error::CanceledError.new("cancelled lock inspection")
-          allow(container_service).to receive(:execute).with(array_including("git", "ls-files"), anything).and_raise(cancellation)
+          allow(container_service).to receive(:execute).with(array_including("paid-git-paths", "ls-files"), anything).and_raise(cancellation)
           expect(PreCommitRequirements::Evaluate).not_to receive(:call)
           expect(git_ops).not_to receive(:commit_uncommitted_changes)
 
