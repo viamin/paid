@@ -3272,6 +3272,9 @@ RSpec.describe Activities::RunAgentActivity do
 
       # @spec QUALITY-LOOPS-011
       it "retains coding pre-commit checks before automatic commits" do
+        allow(PreCommitRequirement).to receive(:resolve).and_return([
+          instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "test")
+        ])
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
         expect(PreCommitRequirements::Evaluate).to receive(:call).with(agent_run: agent_run)
           .ordered.and_return({ passed: true, results: [], blocking: false })
@@ -7634,7 +7637,7 @@ RSpec.describe Activities::RunAgentActivity do
         when :performance_only then [ instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "performance_measurement") ]
         else [ instance_double(PreCommitRequirement, run_before_commit?: false, check_type: "test") ]
         end
-        allow(PreCommitRequirement).to receive(:resolve).and_return(requirements)
+        expect(PreCommitRequirement).to receive(:resolve).once.and_return(requirements)
         allow(PreCommitRequirements::Evaluate).to receive(:call).and_call_original
         expect(activity).not_to receive(:reconnect_container)
         expect(git_ops).not_to receive(:with_preserved_dependency_locks)
