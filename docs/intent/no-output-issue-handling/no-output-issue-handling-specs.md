@@ -123,7 +123,7 @@
   *Code:* `app/services/llm/assess_no_output_disposition.rb`,
   `app/temporal/activities/handle_no_output_issue_run_activity.rb`.
 
-- [x] **NO-OUTPUT-ISSUE-012** — When durable no-output evidence identifies
+- [ ] **NO-OUTPUT-ISSUE-012** — When durable no-output evidence identifies
   delivered work, an existing owner, or an external prerequisite, the system
   SHALL obtain and persist a schema-validated disposition through
   `agent_harness`, bound to a digest of the assessed issue intent, bounded run
@@ -135,6 +135,13 @@
   clarifying question or retry invitation. Changed semantic inputs SHALL be
   reassessed; pauses, human holds, retry limits, and active ownership SHALL
   remain authoritative.
+  Reconciliation SHALL remove stale no-output questions and their Paid-owned
+  label when replacing them with delivered or technically blocked work, including
+  delivered work that remains paused. Fresh human-review holds SHALL be preserved.
+  A validated non-blocked reassessment SHALL resolve only the previous no-output
+  technical notification; unavailable assessments and provider failures SHALL
+  retain that notice. Disposition provenance and notification reconciliation
+  SHALL remain correct across activity retries.
   *Tests:* `spec/services/llm/assess_no_output_disposition_spec.rb`,
   `spec/temporal/activities/handle_no_output_issue_run_activity_spec.rb`,
   `spec/requests/api/v1/inbox_spec.rb`.

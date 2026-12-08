@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern spec/requests/api/v1/inbox_spec.rb,spec/services/llm/assess_no_output_disposition_spec.rb,spec/temporal/activities/handle_no_output_issue_run_activity_spec.rb
+--seed 6024
+--format json
+--out tmp/test_prof/no-output-lifecycle-red.json

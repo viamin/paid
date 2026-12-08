@@ -99,7 +99,7 @@ RSpec.describe "Mobile inbox API" do
     )
   end
 
-  it "projects a no-output technical prerequisite as remediation, not a clarifying question" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-029
+  it "projects a no-output technical prerequisite as remediation, not a clarifying question" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
     blocked_issue = create(:issue, project:, paid_state: "manual_review")
     notification = Notifications::Publish.call(
       account:, source: "no_output_technical_block", subject: blocked_issue, severity: :error, blocking: true,
@@ -115,6 +115,44 @@ RSpec.describe "Mobile inbox API" do
     expect(response.parsed_body.dig("entry", "remediation_steps")).to eq([
       "Temporal upstream fix #1234 is unreleased.", "The upstream release containing #1234 is available."
     ])
+  end
+
+  %w[blocked delivered].each do |disposition|
+    context "with a #{disposition} no-output reassessment" do
+      before do
+        client = instance_double(GithubClient, authenticated_login: nil, recent_issue_comments: [],
+          add_comment: nil, add_labels_to_issue: nil, remove_label_from_issue: nil,
+          remove_labels_from_issue: { removed: [], failed: [] })
+        allow(GithubClient).to receive(:new).and_return(client)
+        allow(Projects::EnsureStandardLabels).to receive(:call_best_effort)
+        project.update!(label_mappings: { "needs_input" => "paid-needs-input" }, automation_on_label_enabled: false)
+        run = create(:agent_run, :running, project:, issue:, iterations: 3, cost_cents: 100)
+        issue.update!(paused: true)
+        if disposition == "delivered"
+          Notifications::Publish.call(account:, source: "no_output_technical_block", subject: issue,
+            severity: :error, blocking: true, title: "Old prerequisite", description: "Old prerequisite")
+        end
+        assessment = { "disposition" => disposition, "rationale" => "Current evidence identifies this outcome.",
+          "next_action" => "Review the current prerequisite or acceptance evidence." }
+        if disposition == "blocked"
+          assessment["blocker"] = { "kind" => "external_prerequisite", "prerequisite" => "Wait for upstream #1234.",
+            "release_condition" => "The upstream fix is released." }
+        end
+        allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(assessment)
+
+        Activities::HandleNoOutputIssueRunActivity.new.execute(agent_run_id: run.id, output_present: true)
+      end
+
+      it "reconciles stale no-output questions and the badge count" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+        get "/api/v1/inbox", params: { kind: "clarifying_questions", project_id: project.id }, headers: headers
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body.fetch("entries")).to be_empty
+        get "/api/v1/inbox/count", headers: headers
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body.fetch("count")).to eq(disposition == "blocked" ? 1 : 0)
+        expect(issue.reload.paused).to be(true)
+      end
+    end
   end
 
   # @spec LAYERED-VERIFY-015 MOBILE-API-008 MCP-INBOX-TOOLS-002

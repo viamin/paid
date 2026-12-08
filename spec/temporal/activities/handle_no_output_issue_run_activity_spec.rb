@@ -481,7 +481,7 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
         expect(Llm::AssessNoOutputDisposition).to have_received(:call).once
       end
 
-      # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-029
+      # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
       it "routes an upstream block to an actionable prerequisite without creating a clarifying question" do
         issue = create(:issue, :in_progress, project: project)
         agent_run = create(:agent_run, :running, project:, issue:, iterations: 3, cost_cents: 100)
@@ -499,7 +499,7 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
           .to include("release_condition" => "The upstream release containing #1234 is available.")
       end
 
-      # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-029
+      # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
       it "replaces a stale needs-input question with the technical prerequisite" do
         issue = create(:issue, :needs_input, project:, labels: [ "paid-needs-input" ],
           needs_input_questions: [ "What should Paid do next?" ])
@@ -519,7 +519,7 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
           .with(project.full_name, issue.github_number, "paid-needs-input")
       end
 
-      # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-029
+      # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
       it "resolves a stale technical-block notification after reassessing the work as delivered" do
         issue = create(:issue, :in_progress, project:)
         agent_run = create(:agent_run, :running, project:, issue:, iterations: 3, cost_cents: 100)
@@ -557,6 +557,192 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
         activity.execute(agent_run_id: agent_run.id, output_present: true)
 
         expect(issue.reload).to have_attributes(paused: true, paid_state: "in_progress")
+      end
+    end
+
+    context "when reconciling an earlier no-output disposition" do
+      let(:reconciled_issue) { create(:issue, :in_progress, project:) }
+      let(:reconciled_run) { create(:agent_run, :running, project:, issue: reconciled_issue, iterations: 3, cost_cents: 100) }
+      let(:block_disposition) do
+        { "disposition" => "blocked", "rationale" => "The upstream fix is unreleased.",
+          "next_action" => "Wait for the upstream release.", "blocker" => {
+            "kind" => "external_prerequisite", "prerequisite" => "Temporal upstream fix #1234 is unreleased.",
+            "release_condition" => "The upstream release containing #1234 is available."
+          } }
+      end
+      let(:technical_notice) do
+        Notifications::Publish.call(account: project.account, source: "no_output_technical_block",
+          subject: reconciled_issue, severity: :error, blocking: true,
+          title: "Wait for the upstream fix", description: "The previous prerequisite is unresolved.")
+      end
+
+      [ [], [ "paid-needs-input" ] ].each do |labels|
+        it "replaces stale questions with a technical block with labels #{labels.inspect}" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+          reconciled_run
+          reconciled_issue.update!(paid_state: "needs_input", needs_input_questions: [ "Review the old run." ], labels:)
+          allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(block_disposition)
+
+          activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+
+          expect(reconciled_issue.reload).to have_attributes(paid_state: "in_progress", paused: true,
+            needs_input_questions: nil, needs_input_since: nil)
+          expect(client).to have_received(:remove_label_from_issue).with(project.full_name, reconciled_issue.github_number, "paid-needs-input") if labels.any?
+        end
+      end
+
+      it "retries removal of the stale question label after a GitHub failure" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+        reconciled_run
+        reconciled_issue.update!(paid_state: "needs_input", needs_input_questions: [ "Old question" ], labels: [ "paid-needs-input" ])
+        allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(block_disposition)
+        allow(client).to receive(:remove_label_from_issue).and_raise(GithubClient::Error, "temporarily unavailable")
+        activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+        allow(client).to receive(:remove_label_from_issue).and_return(nil)
+
+        activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+
+        expect(client).to have_received(:remove_label_from_issue).with(project.full_name, reconciled_issue.github_number, "paid-needs-input").twice
+        expect(Llm::AssessNoOutputDisposition).to have_received(:call).once
+        expect(Notification.where(source: "no_output_technical_block", subject: reconciled_issue, resolved_at: nil).count).to eq(1)
+      end
+
+      it "routes delivered stale questions to closure review without clearing the pause" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+        reconciled_run
+        reconciled_issue.update!(paid_state: "needs_input", paused: true,
+          needs_input_questions: [ "Review the old run." ], labels: [ "paid-needs-input", "paid-paused" ])
+        allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(
+          { "disposition" => "delivered", "rationale" => "Current delivery evidence exists.", "next_action" => "Review acceptance evidence." }
+        )
+
+        activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+
+        expect(reconciled_issue.reload).to have_attributes(paid_state: "recommend_close", paused: true, needs_input_questions: nil)
+        expect(client).to have_received(:remove_label_from_issue).with(project.full_name, reconciled_issue.github_number, "paid-needs-input")
+        expect(client).not_to have_received(:remove_label_from_issue).with(project.full_name, reconciled_issue.github_number, "paid-paused")
+      end
+
+      %w[delivered recommend_close].each do |disposition|
+        it "resolves the old technical notice after reassessment as #{disposition}" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+          reconciled_run
+          technical_notice
+          reconciled_issue.update!(paused: true)
+          other_notice = Notifications::Publish.call(account: project.account, source: "other_prerequisite",
+            subject: reconciled_issue, severity: :error, blocking: true, title: "Keep this prerequisite", description: "Separate owner")
+          allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(
+            { "disposition" => disposition, "rationale" => "Updated evidence replaces the previous blocker.", "next_action" => "Review current acceptance evidence." }
+          )
+
+          activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+
+          expect(technical_notice.reload.resolved_at).to be_present
+          expect(other_notice.reload.resolved_at).to be_nil
+          expect(reconciled_issue.reload.paused).to be(true)
+        end
+      end
+
+      it "resolves the old technical notice for a newly assessed genuine question" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+        reconciled_run
+        technical_notice
+        allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(
+          { "disposition" => "needs_input", "rationale" => "The prerequisite is met; an implementation choice remains.",
+            "next_action" => "Choose SQLite or Postgres." }
+        )
+
+        activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+
+        expect(technical_notice.reload.resolved_at).to be_present
+        expect(reconciled_issue.reload.needs_input_questions).to eq([ "Choose SQLite or Postgres." ])
+      end
+
+      it "retains the technical notice when semantic assessment is unavailable" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+        reconciled_run
+        technical_notice
+        allow(Llm::AssessNoOutputDisposition).to receive(:call).and_raise(
+          Llm::AssessNoOutputDisposition::DispositionFailure.new("unavailable", category: "invalid_disposition")
+        )
+
+        2.times { activity.execute(agent_run_id: reconciled_run.id, output_present: true) }
+
+        expect(technical_notice.reload.resolved_at).to be_nil
+      end
+
+      it "retries notification resolution after persisting a valid question assessment" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+        reconciled_run
+        technical_notice
+        allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(
+          { "disposition" => "needs_input", "rationale" => "The prerequisite is met; a product choice remains.",
+            "next_action" => "Choose SQLite or Postgres." }
+        )
+        allow(Notifications::Resolve).to receive(:call).and_raise(ActiveRecord::ConnectionTimeoutError, "try again")
+
+        expect {
+          activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+        }.to raise_error(ActiveRecord::ConnectionTimeoutError)
+        allow(Notifications::Resolve).to receive(:call).and_call_original
+        activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+
+        expect(technical_notice.reload.resolved_at).to be_present
+        expect(Llm::AssessNoOutputDisposition).to have_received(:call).once
+      end
+
+      it "resolves the technical notice after an authorized continuation" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+        FeatureFlags.enable!(:automation_phases, project:)
+        reconciled_run
+        technical_notice
+        create(:work_item_continuation_grant, project:, issue: reconciled_issue, start_phase: "coding", endpoint: "coding")
+        allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(
+          { "disposition" => "continue", "rationale" => "The prerequisite is met and coding is authorized.",
+            "next_action" => "Continue the existing implementation." }
+        )
+
+        activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+
+        expect(technical_notice.reload.resolved_at).to be_present
+        expect(Llm::AssessNoOutputDisposition).to have_received(:call).with(
+          agent_run: kind_of(AgentRun), diagnostic_output: kind_of(String), continuation_authorized: true
+        )
+      end
+
+      it "resolves the technical notice after a valid no-code-required completion" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+        technical_notice
+        reconciled_run.log!("stdout", <<~TEXT)
+          <!-- paid:no-code-required -->
+          <!-- no-code-required-rationale-start -->
+          The umbrella's required follow-up issues are already filed.
+          <!-- no-code-required-rationale-end -->
+        TEXT
+
+        activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+
+        expect(reconciled_issue.reload.paid_state).to eq("completed")
+        expect(technical_notice.reload.resolved_at).to be_present
+      end
+
+      it "retains the technical notice after a provider failure" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+        reconciled_run
+        technical_notice
+
+        activity.execute(agent_run_id: reconciled_run.id, output_present: false)
+
+        expect(technical_notice.reload.resolved_at).to be_nil
+      end
+
+      %w[blocked delivered].each do |disposition|
+        it "preserves a human-review hold recorded during #{disposition} assessment" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+          reconciled_run
+          allow(Llm::AssessNoOutputDisposition).to receive(:call) do
+            reconciled_issue.update!(paid_state: "manual_review", manual_review_reason: "Owner decision required",
+              needs_input_questions: [ "Keep the owner decision." ], labels: [ "paid-hold-review", "paid-needs-input" ])
+            disposition == "blocked" ? block_disposition : {
+              "disposition" => "delivered", "rationale" => "Delivery evidence exists.", "next_action" => "Review acceptance evidence."
+            }
+          end
+
+          activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+
+          expect(reconciled_issue.reload).to have_attributes(paid_state: "manual_review",
+            manual_review_reason: "Owner decision required", needs_input_questions: [ "Keep the owner decision." ])
+          expect(client).not_to have_received(:remove_label_from_issue)
+        end
       end
     end
 
