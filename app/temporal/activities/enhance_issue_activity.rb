@@ -113,11 +113,12 @@ module Activities
       max_rounds_reached = !parsed[:sufficient_context] && max_rounds_reached?(project, issue, agent_run)
       parsed = stop_after_max_rounds(parsed, project, issue, agent_run)
       draft = build_change_intent_draft(agent_run, project, issue, parsed)
-      establish_incident_repair_target(agent_run, issue, client, parsed)
       comment_body = comment_body_for(issue, parsed, draft)
       reconcile_structured_questions!(agent_run, parsed, comment_body)
       questions = needs_input_questions(parsed, comment_body)
       raise_parse_error!(agent_run, "sufficient_context false without clarifying questions") if needs_questions?(parsed, max_rounds_reached) && questions.empty?
+
+      establish_incident_repair_target(agent_run, issue, client, parsed)
 
       gh_comment = publish_enhancement(agent_run, project, issue, client, comment_body)
       label_result = apply_label_state(client, project, issue, parsed, agent_run)
