@@ -499,6 +499,52 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
           .to include("release_condition" => "The upstream release containing #1234 is available.")
       end
 
+      # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+      it "replaces a stale needs-input question with the technical prerequisite" do
+        issue = create(:issue, :needs_input, project:, labels: [ "paid-needs-input" ],
+          needs_input_questions: [ "What should Paid do next?" ])
+        agent_run = create(:agent_run, :running, project:, issue:, iterations: 3, cost_cents: 100)
+        allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(
+          { "disposition" => "blocked", "rationale" => "The upstream fix is unreleased.",
+            "next_action" => "Wait for the upstream release.", "blocker" => {
+              "kind" => "external_prerequisite", "prerequisite" => "Temporal upstream fix #1234 is unreleased.",
+              "release_condition" => "The upstream release containing #1234 is available."
+            } }
+        )
+
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(issue.reload).to have_attributes(paid_state: "in_progress", paused: true, needs_input_questions: nil)
+        expect(client).to have_received(:remove_label_from_issue)
+          .with(project.full_name, issue.github_number, "paid-needs-input")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+      it "resolves a stale technical-block notification after reassessing the work as delivered" do
+        issue = create(:issue, :in_progress, project:)
+        agent_run = create(:agent_run, :running, project:, issue:, iterations: 3, cost_cents: 100)
+        blocked = {
+          "disposition" => "blocked", "rationale" => "The upstream fix is unreleased.",
+          "next_action" => "Wait for the upstream release.", "blocker" => {
+            "kind" => "external_prerequisite", "prerequisite" => "Temporal upstream fix #1234 is unreleased.",
+            "release_condition" => "The upstream release containing #1234 is available."
+          }
+        }
+        delivered = {
+          "disposition" => "delivered", "rationale" => "The upstream fix is now delivered.",
+          "next_action" => "Review current acceptance evidence."
+        }
+        allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(blocked, delivered)
+
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+        notification = Notification.find_by!(source: "no_output_technical_block", subject: issue)
+        issue.update!(body: "The upstream release is now available.")
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(notification.reload.resolved_at).to be_present
+        expect(issue.reload).to have_attributes(paid_state: "in_progress", paused: true)
+      end
+
       # @spec NO-OUTPUT-ISSUE-012
       it "does not clear a delivered-while-paused issue's existing pause" do
         issue = create(:issue, :in_progress, project: project, paused: true)
