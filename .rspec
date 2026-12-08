@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern spec/services/lid/coherence_check_cli_spec.rb
+--seed 6227
+--format json
+--out tmp/test_prof/coherence-scope-red.json
