@@ -35,6 +35,9 @@
   it SHALL permit exactly one restart against the new pair, and repeated
   movement or a ref that cannot be resolved SHALL fail closed as unavailable
   evidence instead of publishing findings from the earlier comparison.
+  In a shallow review clone it SHALL obtain the merge-base history before
+  comparison. The final head check SHALL use the live PR head ref, not the
+  unchanged local checkout.
   *Code:* `app/services/prompts/goal_review_pull_request.rb`
   (`TEMPLATE`).
   *Tests:* `spec/db/prompt_seeds_spec.rb` ("review scope and finding

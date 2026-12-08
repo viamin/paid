@@ -53,6 +53,22 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
       expect(described_class::TEMPLATE).to match(/either pinned ref moved\s+again before posting/)
     end
 
+    it "obtains merge-base history before comparing a shallow review clone" do
+      comparison = described_class::TEMPLATE.match(/```bash(.*?)```/m)[1]
+
+      expect(comparison).to include("git rev-parse --is-shallow-repository")
+      expect(comparison).to include("--unshallow")
+      expect(comparison.index("--unshallow")).to be < comparison.index("git diff --name-status")
+    end
+
+    it "rechecks the head against the live PR ref rather than the local checkout" do
+      freshness = described_class::TEMPLATE.match(/GitHub's PR base SHA.*?clean review\./m)[0]
+
+      expect(freshness).to include('refs/pull/{{pr_number}}/head')
+      expect(freshness).to include('git rev-parse FETCH_HEAD')
+      expect(freshness).to include('$head_sha')
+    end
+
     # Acceptance criterion: review scope must explicitly cover PR base/head
     # diff, changed behavior, removed safeguards, caller/callee compatibility,
     # and project instructions, alongside the existing security/performance/

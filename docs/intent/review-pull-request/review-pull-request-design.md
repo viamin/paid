@@ -52,11 +52,13 @@ The review compares the admitted head with the current named base branch. GitHub
 can retain a historical base and file list after accepted-main imports (#6211).
 The reviewer must then fetch the named base, pin both commit SHAs, and inspect
 the complete local merge-base diff. Provider limits are not permission to truncate
-that diff or claim a clean review without obtaining it.
+that diff or claim a clean review without obtaining it. Shallow clones must
+first fetch the history needed to resolve the merge base.
 
 Both pinned refs are re-resolved immediately before posting: the named base is
 re-fetched and must still resolve to the pinned base SHA, and the head must
-still equal the pinned head SHA. A moved base or head restarts the review once
+still equal the pinned head SHA after fetching the live PR head ref, not merely
+reading the unchanged local checkout. A moved base or head restarts the review once
 against the new pair, because findings from the earlier comparison can omit or
 misattribute what the new base changed. Repeated movement or a ref that cannot
 be resolved is unavailable evidence and fails closed: the reviewer records the
