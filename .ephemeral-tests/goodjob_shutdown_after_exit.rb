@@ -3,7 +3,6 @@
 require_relative "../config/environment"
 require "json"
 require "open3"
-require "stringio"
 
 raise "Isolated test environment required" unless Rails.env.test?
 row = GoodJob::Job.find(ARGV.fetch(0))
@@ -17,21 +16,15 @@ begin
   end
   GoodJob::Process.where(id: owner).cleanup if owner
   row.reload
-  Object.const_set("MaintenanceShutdownProbeJob", Class.new(ActiveJob::Base))
-  ENV["PAID_EXECUTOR_REPLAY_REQUIRED"] = "false"
   code, status = Open3.capture2e({ "PYTHONPATH" => Rails.root.join("bin/lib").to_s },
     "python3", "-c", "from dev_executor_handoff import PREFLIGHT; print(PREFLIGHT)")
   raise "Preflight extraction failed" unless status.success?
 
-  previous = $stdout
-  captured = StringIO.new
-  begin
-    $stdout = captured
-    eval(code, TOPLEVEL_BINDING, "native_executor_preflight") # rubocop:disable Security/Eval
-  ensure
-    $stdout = previous
-  end
-  line = captured.string.lines.find { |value| value.start_with?("executor_preflight:") }
+  output, preflight_status = Open3.capture2e({ "PAID_EXECUTOR_REPLAY_REQUIRED" => "false" },
+    "bin/rails", "runner", "class MaintenanceShutdownProbeJob < ActiveJob::Base; end\n" + code)
+  raise "Native preflight failed" unless preflight_status.success?
+
+  line = output.lines.find { |value| value.start_with?("executor_preflight:") }
   raise "Preflight result missing" unless line
 
   data = JSON.parse(line.delete_prefix("executor_preflight:"))
