@@ -1271,17 +1271,40 @@ module Containers
 
       validation = <<~'RUBY'
         begin
+          directory = File.dirname(ARGV.fetch(0))
+          manifest = File.basename(ARGV[0]) == "gems.locked" && File.file?(File.join(directory, "gems.rb")) ? "gems.rb" : "Gemfile"
+          ENV["BUNDLE_GEMFILE"] = File.expand_path(File.join(directory, manifest))
+          require "bundler"
+        rescue LoadError, StandardError
+          exit 2
+        end
+        begin
           lock = Bundler.ui.silence { Bundler::LockfileParser.new($stdin.read) }
-          exit 1 if lock.specs.any? { |spec| !spec.source.checksum_store.missing?(spec) && spec.source.checksum_store.empty?(spec) }
-        rescue StandardError
+          invalid = lock.specs.any? do |spec|
+            next false unless spec.source.is_a?(Bundler::Source::Rubygems)
+
+            store = spec.source.checksum_store
+            !store.missing?(spec) && store.to_lock(spec) == spec.lock_name
+          end
+          exit 1 if invalid
+        rescue Bundler::LockfileError, Bundler::ChecksumMismatchError
           exit 1
+        rescue StandardError
+          exit 2
         end
       RUBY
       script = <<~'BASH'
         validator="$1"
         shift
         for path; do
-          git cat-file blob ":0:$path" | ruby -rbundler -e "$validator" || { printf '%s' "$path"; exit 1; }
+          if git cat-file blob ":0:$path" | ruby -e "$validator" "$path"; then
+            continue
+          else
+            statuses=("${PIPESTATUS[@]}")
+            printf '%s' "$path"
+            [[ "${statuses[0]}" == 0 ]] || exit 2
+            exit "${statuses[1]}"
+          fi
         done
       BASH
       begin
@@ -1290,12 +1313,13 @@ module Containers
       rescue StandardError => e
         raise if temporal_cancellation?(e)
 
-        raise Error, lockfile_validation_error(files)
+        raise Error, lockfile_validation_error(files, reason: "unavailable lockfile metadata")
       end
       return if result.success?
 
       affected = files.include?(result[:stdout]) ? [ result[:stdout] ] : files
-      raise Error, lockfile_validation_error(affected)
+      invalid = result[:exit_code] == 1 && files.include?(result[:stdout])
+      raise Error, lockfile_validation_error(affected, reason: invalid ? "invalid lockfile metadata" : "unavailable lockfile metadata")
     end
 
     def lockfile_validation_error(files, reason: "invalid or unavailable lockfile metadata")
