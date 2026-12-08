@@ -57,14 +57,8 @@ module Prompts
 
       GitHub's PR base SHA, file count and file API can retain a historical base
       after accepted-main imports. Use the complete pinned local comparison for
-      review scope. Immediately before posting, re-fetch the named base branch
-      and require `git rev-parse FETCH_HEAD` to still equal `$base_sha`; recheck
-      that the PR head still equals `$head_sha`. If either ref moved, restart
-      the review once against the new pair: re-pin both SHAs, regenerate the
-      comparison, and review the new diff. If either moves again or a ref
-      cannot be resolved, treat the comparison as unavailable evidence; never
-      post findings from the earlier diff. Do not truncate an oversized diff or
-      mistake unavailable evidence for a clean review.
+      review scope, and recheck the PR head before posting. Do not truncate an
+      oversized diff or mistake unavailable evidence for a clean review.
       You also have access to the GitHub API via a proxy for posting review comments.
 
       You can search the project's knowledge base to look up existing code,
@@ -309,9 +303,8 @@ module Prompts
       rm -f "$tmpfile"
       ```
 
-      If the base/head diff cannot be retrieved, or either pinned ref moved
-      again before posting, do not publish Case B or Case C. Record an
-      actionable unavailable stop with the concise reason instead.
+      If the base/head diff cannot be retrieved, do not publish Case B or Case
+      C. Record an actionable unavailable stop with the concise reason instead.
 
       If you ever need to send any other JSON payload to the proxy (for example a
       follow-up issue comment), apply the same pattern: write the body to a temp
