@@ -1336,9 +1336,10 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/services/pull_requests/progress_state_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_retry_limit_spec.rb`.
 
-- [x] **CONTAINER-RUNTIME-085** — When fallback publication stages a changed
+- [ ] **CONTAINER-RUNTIME-085** — When fallback publication stages a changed
   `Gemfile.lock` or `gems.locked`, Paid SHALL validate its checksum metadata with
-  Bundler in the existing owning container before committing. Invalid metadata,
+  Bundler in the existing owning container before committing. Option-like paths
+  SHALL remain literal validator arguments. Invalid metadata,
   empty RubyGems checksums on any recorded platform, or unavailable validation
   SHALL refuse the commit while preserving staged work. Failure SHALL identify
   affected staged paths and a Bundler repair/retry route in bounded diagnostics,

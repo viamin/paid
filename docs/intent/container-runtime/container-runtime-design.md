@@ -1445,6 +1445,7 @@ lockfile checksum metadata with the installed Bundler parser in the existing
 agent container. Git path lists cross normal execution sanitation as encoded
 NUL-delimited data, then decode before validation. Logs retain their existing
 NUL sanitation; path boundaries must not depend on raw NUL output surviving it.
+Treat option-like lockfile paths as literal validator arguments.
 Use native APIs shared by installed Bundler 2 and 4, and resolve
 PATH sources against the lockfile's own Gemfile or gems.rb directory. A malformed
 lock is invalid metadata; missing parser/tooling or manifest context is unavailable
