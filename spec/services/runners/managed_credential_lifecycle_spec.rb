@@ -8,9 +8,10 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   let(:user) { create(:user, account: account) }
   let(:valid_codex_auth) { file_fixture("codex_auth_valid.json").read }
 
-  def create_credential(runner_key:, token:, expires_at: nil, revoked_at: nil)
+  def create_credential(runner_key:, token:, expires_at: nil, revoked_at: nil, metadata: {})
     create(:runner_credential, account: account, created_by: user, runner_key: runner_key,
-      auth_kind: "oauth_token", token: token, expires_at: expires_at, revoked_at: revoked_at)
+      auth_kind: "oauth_token", token: token, expires_at: expires_at, revoked_at: revoked_at,
+      metadata: metadata)
   end
 
   def rotated_codex_auth
@@ -54,7 +55,8 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   describe ".persist_rotation!" do
     # @spec SUBSCRIPTION-RUNNER-AUTH-009 LLM-ROUTING-005
     it "does not let an unchanged session invalidate a concurrent rotation" do
-      credential = create_credential(runner_key: "codex", token: valid_codex_auth)
+      credential = create_credential(runner_key: "codex", token: valid_codex_auth,
+        metadata: { "source" => "device_code_login" })
       generation = credential.updated_at
 
       unchanged = described_class.persist_rotation!(credential, runner_key: "codex",
@@ -65,6 +67,8 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(unchanged.reason).to eq("no_rotated_credential")
       expect(rotated).to be_performed
       expect(credential.reload.token).to eq(rotated_codex_auth)
+      expect(credential.metadata["origin"]).to eq("runner_login")
+      expect(RunnerCredential.from_runner_login).to include(credential)
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-009 LLM-ROUTING-005
@@ -125,7 +129,8 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   describe ".refresh_if_near_expiry!" do
     it "refreshes a near-expiry Codex credential through agent-harness" do
       credential = create_credential(runner_key: "codex", token: valid_codex_auth,
-        expires_at: 1.minute.from_now)
+        expires_at: 1.minute.from_now,
+        metadata: { "source" => "device_code_login" })
       refreshed = JSON.parse(valid_codex_auth)
       refreshed["tokens"]["access_token"] = fresh_codex_access_token(account_id: refreshed.fetch("tokens").fetch("account_id"))
       stub_codex_harness_exchange(refreshed)
@@ -134,6 +139,8 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
 
       expect(outcome).to eq(:refreshed)
       expect(JSON.parse(credential.reload.token)["tokens"]["access_token"]).to eq(refreshed.fetch("tokens").fetch("access_token"))
+      expect(credential.metadata["origin"]).to eq("runner_login")
+      expect(RunnerCredential.from_runner_login).to include(credential)
     end
 
     it "skips when the credential is not near expiry" do

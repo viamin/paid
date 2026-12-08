@@ -85,6 +85,8 @@ RSpec.describe RunnerCredential do
       setup_token = create(:runner_credential)
       create(:runner_credential, metadata: { "source" => "browser_completed_login" })
       create(:runner_credential, metadata: { "source" => "device_code_login" })
+      create(:runner_credential,
+        metadata: { "origin" => "runner_login", "source" => "container_rotation_harvest" })
 
       expect(described_class.setup_tokens).to contain_exactly(setup_token)
     end

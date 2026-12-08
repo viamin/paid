@@ -545,7 +545,7 @@ RSpec.describe "Runners" do
       expect(response.body).to include(new_runner_login_flow_path(return_to: edit_runner_path(runner)))
       expect(response.body.scan(credential.name).size).to eq(1)
       expect(response.body).to include("Add setup token")
-      expect(response.body).not_to include("Manage setup tokens", "Token stored")
+      expect(response.body).not_to include("Manage setup tokens", "Token stored", "No credentials stored yet")
       expect(response.body).not_to include(credential.token)
     end
 
