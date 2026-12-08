@@ -1,20 +1,10 @@
 # frozen_string_literal: true
 
 module PartialCloseouts
-  # The executing authority for a report-only acceptance audit.
-  #
-  # An acceptance audit is not issue preparation: it is the closeout report
-  # whose result may authorize the delegated GitHub closure. Its authority is
-  # the delegated Merge/issue-closure policy captured when the audit was
-  # admitted, and that captured authority must still be current when the
-  # queued audit starts. A project that delegates no issue closure captured
-  # no authority to withdraw, so its report-only audit stays under the
-  # ordinary continuation guards.
-  #
-  # Dequeue and recovery read the same decision, so an audit never starts and
-  # is never re-seeded under an authority that has been withdrawn.
-  #
-  # @spec PARTIAL-CLOSEOUT-066 @spec PROJECT-DELEGATION-010
+  # Captured delegated Merge/issue-closure authority for report-only audits.
+  # Without a captured signature, the caller retains Issue preparation policy.
+  # Dequeue and recovery require the captured authority to remain current.
+  # @spec AUTOMATION-PHASES-020 PROJECT-DELEGATION-009
   class AuditAuthority
     Decision = Data.define(:permitted, :reason) do
       def permitted? = permitted
@@ -22,13 +12,6 @@ module PartialCloseouts
 
     def self.call(issue:, request: nil)
       new(issue:, request:).call
-    end
-
-    # Whether the delegated closeout authority is in force now. A withdrawn
-    # authority is an operator decision, so recovery must not revive the
-    # audit it withdrew.
-    def self.authority_in_place?(issue:)
-      Issues::AutoResolveCloseout.authority_signature(issue).present?
     end
 
     def initialize(issue:, request: nil)
