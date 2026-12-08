@@ -44,7 +44,10 @@ result = ActiveRecord::Base.transaction do
   c.execute("SET TRANSACTION READ ONLY")
   c.execute("SET LOCAL statement_timeout='5s'")
   active = TenantContext.with_system_access { AgentRun.where(status: %w[running provisioning]).count }
-  executing = c.select_value("SELECT count(*) FROM good_jobs WHERE performed_at IS NOT NULL AND finished_at IS NULL").to_i
+  unfinished = GoodJob::Job.where(finished_at: nil)
+  inactive = GoodJob::Process.inactive.reselect(:id)
+  claimed = unfinished.where.not(locked_by_id: nil).where.not(locked_by_id: inactive)
+  executing = claimed.or(unfinished.where(id: unfinished.advisory_locked.reselect(:id))).count
   names = c.select_values("SELECT DISTINCT CASE WHEN length(serialized_params->>'job_class') <= 200 THEN serialized_params->>'job_class' END FROM good_jobs WHERE finished_at IS NULL LIMIT 101")
   raise "Queued job inventory exceeds bound" if names.length > 100
   unknown = names.reject do |name|
