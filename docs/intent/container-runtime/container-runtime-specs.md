@@ -1336,7 +1336,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/services/pull_requests/progress_state_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_retry_limit_spec.rb`.
 
-- [x] **CONTAINER-RUNTIME-085** — When fallback publication stages a changed
+- [ ] **CONTAINER-RUNTIME-085** — When fallback publication stages a changed
   `Gemfile.lock` or `gems.locked`, Paid SHALL validate its checksum metadata with
   Bundler in the existing owning container before committing. Invalid metadata,
   empty RubyGems checksums on any recorded platform, or unavailable validation
@@ -1350,6 +1350,12 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   reconnect retries and cancellation outcomes; a reconnect failure reported
   through inspection SHALL retain the existing operational-failure
   classification for PR escalation.
+  Validation SHALL support installed Bundler 2 and 4 APIs and resolve PATH
+  sources against the lockfile's adjacent Gemfile or gems.rb. Invalid metadata
+  and unavailable parser/environment context SHALL have distinct diagnostics.
+  Verification inspection SHALL run only when resolved before-commit checks
+  execute; empty, performance-only and after-commit-only configurations SHALL
+  retain their no-container evaluation path.
   Valid intentional
   upgrades, legacy checksum-free locks and non-RubyGems sources SHALL retain
   their native semantics. Validation SHALL NOT rewrite pins, fetch dependencies,

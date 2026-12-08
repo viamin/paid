@@ -1260,6 +1260,14 @@ RSpec.describe Containers::GitOperations do
     end
 
     context "with staged Bundler lockfile metadata" do
+      def root_gemfile
+        true
+      end
+
+      def validation_bundler_version
+        nil
+      end
+
       let(:lockfile) do
         <<~LOCK
           GEM
@@ -1284,24 +1292,102 @@ RSpec.describe Containers::GitOperations do
         LOCK
       end
 
+      def path_lockfile
+        sources = <<~LOCK
+          GIT
+            remote: https://example.test/tool.git
+            revision: #{"c" * 40}
+            specs:
+              git-tool (1.0.0)
+
+          PATH
+            remote: vendor/tool
+            specs:
+              path-tool (1.0.0)
+
+        LOCK
+        sources + lockfile.sub("CHECKSUMS\n", "CHECKSUMS\n  git-tool (1.0.0)\n  path-tool (1.0.0)\n")
+      end
+
       def stub_staged_lockfiles(files)
         allow(container_service).to receive(:execute).and_return(success_result)
         stub_auto_commit_prerequisites(status_stdout: " M #{files.keys.first}\n", staged_stdout: "#{files.keys.join("\0")}\0")
         allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything) do |command, **|
           Dir.mktmpdir("paid-staged-lock") do |directory|
-            File.write(File.join(directory, "Gemfile"), "")
+            File.write(File.join(directory, "Gemfile"), "") if root_gemfile
             files.each do |filename, content|
               FileUtils.mkdir_p(File.dirname(File.join(directory, filename)))
               File.write(File.join(directory, filename), content)
             end
             system("git", "init", "--quiet", directory, exception: true)
             system("git", "-C", directory, "add", "--", *files.keys, exception: true)
-            stdout, stderr, status = Open3.capture3(*command, chdir: directory)
+            rubyopt = if validation_bundler_version
+              bootstrap = File.join(directory, "activate_bundler.rb")
+              File.write(bootstrap, "gem \"bundler\", #{validation_bundler_version.inspect}\nrequire \"bundler\"\n")
+              "-r#{bootstrap}"
+            end
+            stdout, stderr, status = Bundler.with_unbundled_env do
+              Open3.capture3({ "RUBYOPT" => rubyopt, "BUNDLE_GEMFILE" => nil }, *command, chdir: directory)
+            end
             if status.success?
               Containers::Provision::Result.success(stdout:, stderr:, exit_code: status.exitstatus)
             else
               Containers::Provision::Result.failure(error: "lock validation failed", stdout:, stderr:, exit_code: status.exitstatus)
             end
+          end
+        end
+      end
+
+      context "with installed Bundler 2" do
+        let(:validation_bundler_version) do
+          command = 'puts Gem::Specification.find_all_by_name("bundler").map(&:version).select { |v| v.segments.first == 2 }.max'
+          stdout, stderr, status = Bundler.with_unbundled_env { Open3.capture3("ruby", "-e", command) }
+          raise "Bundler 2 compatibility fixture unavailable: #{stderr}" unless status.success? && stdout.strip.start_with?("2.")
+
+          stdout.strip
+        end
+
+        it "publishes valid checksum metadata under the installed legacy Bundler" do # @spec CONTAINER-RUNTIME-085
+          stub_staged_lockfiles("Gemfile.lock" => lockfile)
+
+          expect(git_ops.commit_uncommitted_changes).to be(true)
+        end
+
+        it "still refuses a recorded empty checksum under legacy Bundler" do # @spec CONTAINER-RUNTIME-085
+          stub_staged_lockfiles("Gemfile.lock" => lockfile.sub(" sha256=#{"a" * 64}", ""))
+
+          expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /lockfile metadata/)
+          expect(container_service).not_to have_received(:execute).with(array_including("git", "commit"), anything)
+        end
+
+        it "preserves checksum-free Git and PATH entries under legacy Bundler" do # @spec CONTAINER-RUNTIME-085
+          stub_staged_lockfiles("Gemfile.lock" => path_lockfile)
+
+          expect(git_ops.commit_uncommitted_changes).to be(true)
+        end
+      end
+
+      context "without a repository-root Gemfile" do
+        let(:root_gemfile) { false }
+
+        it "validates a nested PATH lock against its adjacent Gemfile" do # @spec CONTAINER-RUNTIME-085
+          stub_staged_lockfiles("backend/Gemfile.lock" => path_lockfile, "backend/Gemfile" => "")
+
+          expect(git_ops.commit_uncommitted_changes).to be(true)
+        end
+
+        it "validates a native gems.locked PATH source against gems.rb" do # @spec CONTAINER-RUNTIME-085
+          stub_staged_lockfiles("gems.locked" => path_lockfile, "gems.rb" => "")
+
+          expect(git_ops.commit_uncommitted_changes).to be(true)
+        end
+
+        it "reports unavailable parser context without blaming valid lock metadata" do # @spec CONTAINER-RUNTIME-085
+          stub_staged_lockfiles("backend/Gemfile.lock" => path_lockfile)
+
+          expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error) do |error|
+            expect(error.message).to include("unavailable", "backend/Gemfile.lock")
+            expect(error.message).not_to include("invalid")
           end
         end
       end
@@ -1363,21 +1449,7 @@ RSpec.describe Containers::GitOperations do
 
       # @spec CONTAINER-RUNTIME-085
       it "preserves checksum-free Git and path source entries" do
-        sources = <<~LOCK
-          GIT
-            remote: https://example.test/tool.git
-            revision: #{"c" * 40}
-            specs:
-              git-tool (1.0.0)
-
-          PATH
-            remote: vendor/tool
-            specs:
-              path-tool (1.0.0)
-
-        LOCK
-        content = sources + lockfile.sub("CHECKSUMS\n", "CHECKSUMS\n  git-tool (1.0.0)\n  path-tool (1.0.0)\n")
-        stub_staged_lockfiles("Gemfile.lock" => content)
+        stub_staged_lockfiles("Gemfile.lock" => path_lockfile)
 
         expect(git_ops.commit_uncommitted_changes).to be(true)
       end

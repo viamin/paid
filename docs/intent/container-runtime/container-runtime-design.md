@@ -1442,12 +1442,18 @@ not authorize off-cycle resources or a runtime rollout.
 
 Before committing leftover agent changes, Git operations validate staged Bundler
 lockfile checksum metadata with the installed Bundler parser in the existing
-agent container. Validation covers every recorded platform, including entries
+agent container. Use native APIs shared by installed Bundler 2 and 4, and resolve
+PATH sources against the lockfile's own Gemfile or gems.rb directory. A malformed
+lock is invalid metadata; missing parser/tooling or manifest context is unavailable
+validation, not evidence that the lock is invalid. Validation covers every recorded platform, including entries
 unused on the current host. Empty RubyGems checksums and malformed metadata
 refuse the fallback commit; unavailable validation preserves staged work and
 reports a bounded failure naming the affected staged paths and a Bundler repair
 and retry route, without exposing lockfile contents or raw transport output.
 Paid-owned verification must preserve the dependency lockfile state it received.
+Only resolved runnable before-commit checks need that inspection. Empty,
+performance-only and after-commit-only configurations retain the evaluator's
+no-container path; inspection does not add a reconnect or failure before a check.
 A check that changes a lockfile blocks publication and retains that work for
 repair, even if the resulting metadata parses. Agent dependency edits already
 present before verification remain eligible for the staged validation.

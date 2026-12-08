@@ -7619,4 +7619,24 @@ RSpec.describe Activities::RunAgentActivity do
       end
     end
   end
+
+  describe "#evaluate_pre_commit_requirements without runnable checks" do
+    [ :none, :performance_only, :after_commit_only ].each do |configuration|
+      it "avoids container inspection for #{configuration}" do # @spec CONTAINER-RUNTIME-085
+        requirements = case configuration
+        when :none then []
+        when :performance_only then [ instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "performance_measurement") ]
+        else [ instance_double(PreCommitRequirement, run_before_commit?: false, check_type: "test") ]
+        end
+        allow(PreCommitRequirement).to receive(:resolve).and_return(requirements)
+        allow(PreCommitRequirements::Evaluate).to receive(:call).and_call_original
+        expect(activity).not_to receive(:reconnect_container)
+        expect(git_ops).not_to receive(:with_preserved_dependency_locks)
+
+        result = activity.send(:evaluate_pre_commit_requirements, agent_run)
+
+        expect(result).to eq(passed: true, results: [], blocking: false)
+      end
+    end
+  end
 end
