@@ -1,8 +1,8 @@
 --require spec_helper
 -I spec
 --default-path .
---pattern {spec/services/prompts/goal_review_pull_request_spec.rb}
+--pattern {spec/services/github_client_spec.rb,spec/services/prompts/goal_review_pull_request_spec.rb,spec/services/reviews/verification/pipeline_spec.rb,spec/temporal/activities/assess_followup_review_threads_activity_spec.rb,spec/temporal/activities/complete_existing_pr_run_activity_spec.rb,spec/temporal/activities/resolve_review_threads_activity_spec.rb}
 --format progress
 --format json
---out tmp/test_prof/review-base-owner-red.json
+--out tmp/test_prof/review-base-owner-green.json
 --seed 6212
