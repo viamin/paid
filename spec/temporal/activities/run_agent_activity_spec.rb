@@ -3303,6 +3303,7 @@ RSpec.describe Activities::RunAgentActivity do
           allow(container_service).to receive(:execute) do |command, **|
             if command.is_a?(Array) && command.first.in?(%w[git bash])
               stdout, stderr, status = Open3.capture3(*command, chdir: directory)
+              stdout = Containers::Provision.allocate.send(:normalize_output_chunk, stdout)
               Containers::Provision::Result.new(success: status.success?,
                 data: { stdout: stdout, stderr: stderr, exit_code: status.exitstatus },
                 error: status.success? ? nil : "native command failed")

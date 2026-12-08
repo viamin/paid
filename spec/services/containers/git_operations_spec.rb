@@ -1311,7 +1311,8 @@ RSpec.describe Containers::GitOperations do
 
       def stub_staged_lockfiles(files)
         allow(container_service).to receive(:execute).and_return(success_result)
-        stub_auto_commit_prerequisites(status_stdout: " M #{files.keys.first}\n", staged_stdout: "#{files.keys.join("\0")}\0")
+        staged = Containers::Provision.allocate.send(:normalize_output_chunk, "#{files.keys.join("\0")}\0")
+        stub_auto_commit_prerequisites(status_stdout: " M #{files.keys.first}\n", staged_stdout: staged)
         allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything) do |command, **|
           Dir.mktmpdir("paid-staged-lock") do |directory|
             File.write(File.join(directory, "Gemfile"), "") if root_gemfile
@@ -1329,6 +1330,7 @@ RSpec.describe Containers::GitOperations do
             stdout, stderr, status = Bundler.with_unbundled_env do
               Open3.capture3({ "RUBYOPT" => rubyopt, "BUNDLE_GEMFILE" => nil }, *command, chdir: directory)
             end
+            stdout = Containers::Provision.allocate.send(:normalize_output_chunk, stdout)
             if status.success?
               Containers::Provision::Result.success(stdout:, stderr:, exit_code: status.exitstatus)
             else
@@ -1336,6 +1338,13 @@ RSpec.describe Containers::GitOperations do
             end
           end
         end
+      end
+
+      it "refuses invalid metadata after multiple staged paths cross execution sanitation" do # @spec CONTAINER-RUNTIME-085
+        stub_staged_lockfiles("file.rb" => "ordinary source", "Gemfile.lock" => lockfile.sub(" sha256=#{"a" * 64}", ""))
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /lockfile metadata/)
+        expect(container_service).not_to have_received(:execute).with(array_including("git", "commit"), anything)
       end
 
       context "with installed Bundler 2" do
