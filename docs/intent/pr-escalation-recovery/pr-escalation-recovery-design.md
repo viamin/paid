@@ -114,7 +114,10 @@ hold. It does not reset counters or reset
 markers, grant a token allowance, queue replacement work, approve, or merge.
 The dismissal decision durably records that it was system-initiated and binds
 the recovery to the exact head SHA and the establishing review run's ID and
-completion time.
+completion time. Optional evidence fields retain the existing progress-result
+constructor contract. The scanner must successfully evaluate live feedback;
+unresolved findings or unavailable reviews/threads retain the hold. Owner
+dismissal retains its existing follow-up path.
 The transition remains idempotent: a delayed escalation decision revalidates
 the governing streak before applying, so a recovery observed after collection
 cannot be overwritten by an in-flight stale decision.

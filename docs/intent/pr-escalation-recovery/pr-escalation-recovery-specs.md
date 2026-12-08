@@ -85,7 +85,7 @@
   *Test:* `spec/temporal/activities/dismiss_escalation_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
-- [x] **PR-ESCALATION-032** — When a fresh pull-request scanner pass has
+- [ ] **PR-ESCALATION-032** — When a fresh pull-request scanner pass has
   established the exact current head and exact-current-head review provenance
   shows a `failure_streak` is recovered, the system SHALL dismiss only that obsolete
   system escalation. It SHALL preserve all follow-up and review counters,
@@ -95,7 +95,8 @@
   queue replacement work, approve, or merge. Completed
   `create_pr` runs, old-head review evidence, unresolved current failure
   signals, owner holds, other escalation reasons, and failed live retrieval SHALL NOT manufacture
-  recovery. A delayed escalation transition SHALL revalidate the governing
+  recovery. System dismissal SHALL require a successful live review-feedback
+  evaluation; owner-initiated dismissal SHALL retain its existing follow-up path. A delayed escalation transition SHALL revalidate the governing
   streak so it cannot overwrite a recovered state.
   *Code:* `PullRequests::ProgressState`,
   `ScanPaidPrsActivity#escalation_dismissal_details`,
