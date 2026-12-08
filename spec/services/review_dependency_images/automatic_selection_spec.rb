@@ -410,4 +410,35 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
       expect(attempted).to be(false)
     end
   end
+
+  context "when checkout advances past the admitted source without changing dependencies" do
+    before do
+      admit
+      run.update!(status: "failed", base_commit_sha: "b" * 40, expected_remote_head_sha: "e" * 40,
+        external_metadata: run.external_metadata.merge("review_dependency_capability" => { "status" => "available" }))
+      allow(client).to receive(:pull_request_ref_oids).with(project.full_name, 42)
+        .and_return(base: "b" * 40, head: "e" * 40)
+      allow(client).to receive(:file_content).with(project.full_name, path: "Gemfile", ref: "e" * 40).and_return("gemfile")
+      allow(client).to receive(:file_content).with(project.full_name, path: "Gemfile.lock", ref: "e" * 40).and_return("lockfile")
+      allow(client).to receive(:file_content).with(project.full_name, path: "bin/install-temporal-build-tools", ref: "e" * 40)
+        .and_raise(GithubClient::NotFoundError)
+      allow(client).to receive(:contents).with(project.full_name, path: "vendor", ref: "e" * 40).and_return([])
+    end
+
+    it "retains bounded retries of the verified image at the actual checkout head" do # @spec CONTAINER-RUNTIME-081
+      expect(described_class.recovery_available?(project:, pr_number: 42,
+        head_sha: "e" * 40, backend:, input_client: client)).to be(true)
+    end
+
+    context "without a verified capability" do
+      before do
+        run.update!(external_metadata: run.external_metadata.merge("review_dependency_capability" => { "status" => "unavailable" }))
+      end
+
+      it "retains the stop for the already-attempted image at that checkout" do # @spec CONTAINER-RUNTIME-081
+        expect(described_class.recovery_available?(project:, pr_number: 42,
+          head_sha: "e" * 40, backend:, input_client: client)).to be(false)
+      end
+    end
+  end
 end
