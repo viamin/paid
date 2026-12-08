@@ -37,6 +37,8 @@
   pair, and repeated movement or a ref that cannot be resolved SHALL fail
   closed as unavailable evidence instead of publishing findings from the
   earlier comparison.
+  Each failed fetch or SHA test SHALL make the paired check unsuccessful, even
+  if the other ref remains unchanged.
   *Code:* `app/services/prompts/goal_review_pull_request.rb`
   (`TEMPLATE`).
   *Tests:* `spec/db/prompt_seeds_spec.rb` ("review scope and finding

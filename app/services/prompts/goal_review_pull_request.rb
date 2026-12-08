@@ -61,9 +61,9 @@ module Prompts
       review scope. Immediately before posting, re-fetch and verify both refs:
 
       ```bash
-      git fetch --no-tags origin "refs/heads/$base_ref"
-      test "$(git rev-parse FETCH_HEAD)" = "$base_sha"
-      git fetch --no-tags origin "refs/pull/{{pr_number}}/head"
+      git fetch --no-tags origin "refs/heads/$base_ref" &&
+      test "$(git rev-parse FETCH_HEAD)" = "$base_sha" &&
+      git fetch --no-tags origin "refs/pull/{{pr_number}}/head" &&
       test "$(git rev-parse FETCH_HEAD)" = "$head_sha"
       ```
 

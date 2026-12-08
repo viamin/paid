@@ -56,6 +56,9 @@ reviewer deepens the repository before computing that diff. Provider limits are
 not permission to truncate that diff or claim a clean review without obtaining
 it.
 
+The paired shell check chains its fetches and tests so a later successful command
+cannot conceal an earlier failure.
+
 Both pinned refs are re-resolved immediately before posting: the named base is
 re-fetched and must still resolve to the pinned base SHA, and the head must
 be fetched from the provider's pull-request head ref and still resolve to the
