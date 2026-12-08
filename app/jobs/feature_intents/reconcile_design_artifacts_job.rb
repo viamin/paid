@@ -374,7 +374,17 @@ module FeatureIntents
       bullets = []
       current = nil
       in_metadata = false
+      fence = nil
       body.to_s.each_line do |line|
+        if fence
+          fence = nil if line.match?(/\A[ \t]{0,3}#{Regexp.escape(fence[0])}{#{fence.length},}[ \t]*\r?\n?\z/)
+          next
+        elsif (opening = line[/\A[ \t]{0,3}(`{3,}|~{3,})/, 1])
+          fence = opening
+          current = nil
+          next
+        end
+
         if line.match?(METADATA_HEADING_PATTERN)
           in_metadata = true
           current = nil
