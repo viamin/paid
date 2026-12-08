@@ -415,7 +415,7 @@ module Workflows
       run_activity(Activities::QueueAgentRunActivity, queue_input, timeout: 30)
     end
 
-    def queue_review_run(project_id, decision)
+    def queue_review_run(project_id, decision) # @spec TDD-PR-008
       return unless quality_gate_allows_run?(project_id, decision, goal: "review")
 
       run_activity(Activities::QueueAgentRunActivity, {
@@ -425,7 +425,7 @@ module Workflows
         goal: "review",
         focus: decision[:focus] || "general",
         tdd_review_purpose: decision[:tdd_review_purpose]
-      }, timeout: 30)
+      }.compact, timeout: 30)
     end
 
     # Starts the full feature orchestration workflow (plan → parallel execute → aggregate).
