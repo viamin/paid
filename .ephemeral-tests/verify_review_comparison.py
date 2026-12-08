@@ -60,7 +60,7 @@ try:
         before = command(['git', 'diff', '--name-only', f'{base}...{head}'], review, check=False)
         assert before.returncode != 0 and 'no merge base' in before.stderr
         proof.update(shallow_before=True, comparison_before_available=False, admitted_head=head, pinned_base=base)
-        command(['bash', '-e', '-c', initial], review, {'base_ref': 'main'})
+        command(['bash', '-c', initial], review, {'base_ref': 'main'})
         files = git(review, 'diff', '--name-only', f'{base}...{head}').splitlines()
         assert files == ['feature.txt', 'feature_more.txt']
         proof['complete_feature_paths'] = files
@@ -70,8 +70,9 @@ try:
         git(upstream, 'commit', '-m', 'fixture moved head')
         moved_head = git(upstream, 'rev-parse', 'HEAD')
         git(upstream, 'update-ref', 'refs/pull/1/head', moved_head)
-        head_check = command(['bash', '-e', '-c', final], review,
+        head_check = command(['bash', '-c', final], review,
                              {'base_ref': 'main', 'base_sha': base, 'head_sha': head}, check=False)
+        proof['head_check_exit'] = head_check.returncode
         assert head_check.returncode == 1 and git(review, 'rev-parse', 'FETCH_HEAD') == moved_head
         proof['moved_head_rejected'] = True
         git(upstream, 'checkout', 'main')
@@ -79,11 +80,12 @@ try:
         git(upstream, 'add', 'main.txt')
         git(upstream, 'commit', '-m', 'fixture moved base')
         moved_base = git(upstream, 'rev-parse', 'HEAD')
-        base_check = command(['bash', '-e', '-c', final], review,
+        base_check = command(['bash', '-c', final], review,
                              {'base_ref': 'main', 'base_sha': base, 'head_sha': moved_head}, check=False)
+        proof['base_check_exit'] = base_check.returncode
         assert base_check.returncode == 1 and git(review, 'rev-parse', 'FETCH_HEAD') == moved_base
         proof['moved_base_rejected'] = True
-        command(['bash', '-e', '-c', final], review,
+        command(['bash', '-c', final], review,
                 {'base_ref': 'main', 'base_sha': moved_base, 'head_sha': moved_head})
         assert git(review, 'rev-parse', 'HEAD') == head
         proof.update(fresh_pair_accepted=True, clone_HEAD_unchanged=True, status='passed')
