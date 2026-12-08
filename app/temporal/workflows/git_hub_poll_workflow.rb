@@ -535,7 +535,8 @@ module Workflows
         }.compact,
         timeout: 30)
       return unless result[:dismissed]
-      if pr_data[:escalation_reason] == Issue::PR_ESCALATION_REASON_FAILURE_STREAK &&
+      if pr_data[:owner_initiated] == false &&
+          pr_data[:escalation_reason] == Issue::PR_ESCALATION_REASON_FAILURE_STREAK &&
           Temporalio::Workflow.patched("github-poll-system-dismissal-no-followup-v1")
         return
       end

@@ -116,6 +116,7 @@ module Activities
     def execute(input)
       @pr_progress_states = {}
       @failure_streak_recovery_states = {}
+      @failure_streak_feedback_states = {}
       @live_pr_states = {}
       @review_environment_recoveries = {}
       @label_applied_at_cache = {}
@@ -652,7 +653,8 @@ module Activities
         draft: pr_data.draft == true,
         head_sha: head_sha,
         base_sha: pr_data.respond_to?(:base) ? pr_base_sha(pr_data) : nil,
-        head_updated_at: head_updated_at
+        head_updated_at: head_updated_at,
+        pr_data: pr_data
       }
       # @spec CONTAINER-RUNTIME-081
       if ReviewDependencyImages::AutomaticSelection.unavailable_at_head?(project: project,
@@ -1992,7 +1994,25 @@ module Activities
         require_current_head_review: true
       ))
       progress_state.consecutive_unsuccessful_automatic_runs.zero? &&
-        progress_state.last_meaningful_progress_run_id.present?
+        progress_state.last_meaningful_progress_run_id.present? &&
+        failure_streak_feedback_clear?(issue, observed)
+    end
+
+    def failure_streak_feedback_clear?(issue, observed)
+      return @failure_streak_feedback_states[issue.id] if @failure_streak_feedback_states.key?(issue.id)
+
+      project = issue.project
+      client = project.client
+      reviews = client.pull_request_reviews(project.full_name, issue.github_number)
+      unresolved_threads = client.review_threads(project.full_name, issue.github_number).reject { |thread| thread[:is_resolved] }
+      checks = client.check_runs_for_ref(project.full_name, observed.fetch(:head_sha))
+      @failure_streak_feedback_states[issue.id] = no_outstanding_review_feedback?(
+        project, client, issue, reviews, checks: checks, pr_data: observed[:pr_data], unresolved_threads: unresolved_threads
+      )
+    rescue GithubClient::Error => error
+      logger.warn(message: "pr_scanner.failure_streak_feedback_unavailable", project_id: project.id,
+        pr_number: issue.github_number, error_class: error.class.name)
+      @failure_streak_feedback_states[issue.id] = false
     end
 
     def failure_streak_recovery_evidence(issue)

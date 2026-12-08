@@ -3,7 +3,7 @@
 --format progress
 --color
 --default-path .
---pattern spec/services/automation/strategies/auto_continue_spec.rb,spec/services/automation/strategies/auto_review_spec.rb,spec/services/inbox/count_spec.rb,spec/services/inbox/queue_spec.rb,spec/services/pull_requests/progress_state_spec.rb,spec/temporal/activities/dismiss_escalation_activity_spec.rb,spec/temporal/activities/mark_escalated_activity_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb,spec/temporal/workflows/git_hub_poll_workflow_spec.rb
+--pattern spec/services/automation/strategies/auto_continue_spec.rb,spec/services/automation/strategies/auto_review_spec.rb,spec/services/inbox/count_spec.rb,spec/services/inbox/queue_spec.rb,spec/services/pull_requests/progress_state_spec.rb,spec/services/review_dependency_images/automatic_selection_spec.rb,spec/temporal/activities/dismiss_escalation_activity_spec.rb,spec/temporal/activities/mark_escalated_activity_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb,spec/temporal/workflows/git_hub_poll_workflow_spec.rb
 --seed 6156
 --format json
 --out tmp/test_prof/failure-streak-qualification.json
