@@ -41,9 +41,15 @@
   A rejected pre-stop callback SHALL retain maintenance phase and its exact
   worker snapshots without stop intent. Recovery SHALL retain the target and
   SHALL NOT repeat uncertain signals.
+  Idle preflight SHALL count live GoodJob advisory claims and row claims with
+  active or unknown owners. Unclaimed interrupted history and claims owned
+  only by natively inactive processes SHALL remain available for recovery
+  without counting as executing work. The check SHALL preserve history,
+  attempts and scheduling inputs without acquiring job claims.
   *Code:* `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
   *Tests:* `spec/support/dev_executor_handoff_cases.py`,
-  `spec/support/dev_worker_generations_cases.py`.
+  `spec/support/dev_worker_generations_cases.py`,
+  `spec/lib/paid/dev_executor_job_preflight_spec.rb`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-017** — Paid SHALL complete an executor
   transition only after verifying exact new worker boots, clean target source,
