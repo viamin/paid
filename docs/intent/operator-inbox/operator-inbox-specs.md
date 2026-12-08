@@ -1030,7 +1030,7 @@
   *Test:* `spec/services/inbox/clarifying_question_page_spec.rb`,
   `spec/requests/inbox_spec.rb`.
 
-- [x] **OPERATOR-INBOX-030** — When a no-output run is technically blocked by
+- [ ] **OPERATOR-INBOX-030** — When a no-output run is technically blocked by
   an existing owner or external prerequisite, Inbox and its API projection
   SHALL render the persisted prerequisite and release condition as an
   `action_required` remediation item, rather than a clarifying-question entry,

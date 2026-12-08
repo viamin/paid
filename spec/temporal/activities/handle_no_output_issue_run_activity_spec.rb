@@ -744,6 +744,71 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
           expect(client).not_to have_received(:remove_label_from_issue)
         end
       end
+
+      context "with an explicit human-review hold" do
+        let(:hold) do
+          { paid_state: "manual_review", manual_review_reason: "Owner decision required",
+            needs_input_questions: [ "Keep the owner decision." ] }
+        end
+
+        it "preserves a hold recorded while question assessment is unavailable" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+          reconciled_run
+          allow(Llm::AssessNoOutputDisposition).to receive(:call) do
+            reconciled_issue.update!(hold)
+            raise Llm::AssessNoOutputDisposition::DispositionFailure.new("unavailable", category: "invalid_disposition")
+          end
+
+          activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+
+          expect(reconciled_issue.reload).to have_attributes(hold)
+          expect(client).not_to have_received(:add_comment)
+        end
+
+        it "preserves a hold recorded during a genuine-question assessment" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+          reconciled_run
+          allow(Llm::AssessNoOutputDisposition).to receive(:call) do
+            reconciled_issue.update!(hold)
+            { "disposition" => "needs_input", "rationale" => "A product choice remains.",
+              "next_action" => "Choose SQLite or Postgres." }
+          end
+
+          activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+
+          expect(reconciled_issue.reload).to have_attributes(hold)
+          expect(client).not_to have_received(:add_comment)
+        end
+
+        {
+          "provider" => "Error: quota exceeded (429).",
+          "infrastructure" => "bwrap: no permissions to create a new namespace"
+        }.each do |kind, output|
+          it "preserves a human hold when the run has a #{kind} failure" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+            reconciled_run.log!("stdout", output)
+            reconciled_issue.update!(hold)
+
+            activity.execute(agent_run_id: reconciled_run.id, output_present: false)
+
+            expect(reconciled_issue.reload).to have_attributes(hold)
+            expect(reconciled_run.reload.status).to eq("failed")
+          end
+        end
+
+        it "does not turn a no-code declaration into acceptance of a held decision" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+          reconciled_run.log!("stdout", <<~TEXT)
+            <!-- paid:no-code-required -->
+            <!-- no-code-required-rationale-start -->
+            The requested documentation is already present.
+            <!-- no-code-required-rationale-end -->
+          TEXT
+          reconciled_issue.update!(hold)
+
+          activity.execute(agent_run_id: reconciled_run.id, output_present: true)
+
+          expect(reconciled_issue.reload).to have_attributes(hold)
+          expect(reconciled_issue.no_code_required_at).to be_nil
+          expect(client).not_to have_received(:add_comment)
+        end
+      end
     end
 
     context "when the agent declares a no-code-required completion" do
