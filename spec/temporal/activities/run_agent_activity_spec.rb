@@ -459,6 +459,30 @@ RSpec.describe Activities::RunAgentActivity do
       }.to raise_error(Temporalio::Error::CanceledError)
     end
 
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "translates server cancellation from the synchronous heartbeat" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      cancellation_details = Temporalio::Activity::CancellationDetails.new(cancel_requested: true)
+      heartbeat_error = Temporalio::Error::AsyncActivityCanceledError.new(cancellation_details)
+      provider = Queue.new
+      allow(heartbeat_handle).to receive(:heartbeat) do
+        provider << :complete
+        raise heartbeat_error
+      end
+      failure_callback = instance_spy(Proc)
+
+      expect {
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_heartbeat_failure: failure_callback
+        ) { provider.pop }
+      }.to raise_error(Temporalio::Error::CanceledError, "Activity canceled")
+
+      expect(failure_callback).not_to have_received(:call)
+    end
+
     it "raises InfiniteLoopError when a loop is detected" do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
 

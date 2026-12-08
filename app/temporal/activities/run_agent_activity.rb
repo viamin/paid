@@ -3301,6 +3301,9 @@ module Activities
           record_heartbeat_submission_started(agent_run, details) unless heartbeat_delivered
           begin
             deliver_heartbeat(context, details)
+          rescue Temporalio::Error::AsyncActivityCanceledError => error
+            canceled = true
+            raise Temporalio::Error::CanceledError.new(error.message), cause: error
           rescue Temporalio::Error::CanceledError
             canceled = true
             raise
