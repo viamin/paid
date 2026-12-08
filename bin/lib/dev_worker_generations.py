@@ -829,7 +829,7 @@ end
             try:
                 self.verify_web_service(control, source)
                 return
-            except HandoffError:
+            except (HandoffError, OSError, http.client.HTTPException):
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.2)

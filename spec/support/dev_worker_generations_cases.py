@@ -2,6 +2,7 @@
 import json
 import datetime
 import hashlib
+import http.client
 import subprocess
 import time
 import os
@@ -185,6 +186,20 @@ class GenerationCases(unittest.TestCase):
             self.manager.verify_startup_web(self.root / '.overmind.sock', source)
         self.assertEqual(attempts, [self.root / '.overmind.sock'] * 3)
         self.assertEqual(sleep.call_count, 2)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def test_startup_web_retries_transient_transport_failures(self):
+        source = self.root / 'generation/source'
+        source.mkdir(parents=True)
+        failures = (TimeoutError('timed out'), ConnectionResetError('connection reset'),
+                    http.client.RemoteDisconnected('closed'))
+        for failure in failures:
+            with self.subTest(failure=type(failure).__name__):
+                with patch.object(self.manager, 'verify_web_service', side_effect=[failure, None]) as service, \
+                        patch('dev_worker_generations.time.sleep') as sleep:
+                    self.manager.verify_startup_web(self.root / '.overmind.sock', source)
+                self.assertEqual(service.call_count, 2)
+                sleep.assert_called_once_with(0.2)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
     def test_startup_web_health_requires_an_owned_loopback_listener_and_a_200_response(self):
