@@ -1095,7 +1095,9 @@ class ExecutorCases(unittest.TestCase):
                 snapshot[102]['parent'] = options.get('parent', 101)
                 def metadata(path, *args):
                     if path.name == 'environ':
-                        return options.get('environment', b'') if path.parent.name == '102' else options.get('launcher_pin', pin)
+                        if path.parent.name == '102':
+                            return options.get('environment', b'')
+                        return options.get('launcher_pin', pin) if path.parent.name == '101' else pin
                     return options.get('launcher', b'bash\0bin/dev-web\0') if path.parent.name == '101' else b'sh\0'
                 def resolve(path, *args, **kwargs):
                     if path.name == 'exe':
