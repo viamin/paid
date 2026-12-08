@@ -49,7 +49,7 @@ class SourceSnapshot:
             secret_file = path.suffix.lower() in ('.key', '.pem', '.p12', '.pfx')
             if unsafe_name or secret_directory or plaintext_credentials or secret_file:
                 raise HandoffError('unsafe local snapshot path')
-            if os.fsencode(name) in untracked and not self.operational_note(name) and path.parts[0] not in ('app', 'bin', 'lib', 'config', 'docs', 'spec', '.github', '.agents', '.devcontainer'):
+            if os.fsencode(name) in untracked and not self.operational_note(name) and path.parts[0] not in ('app', 'bin', 'lib', 'config', 'db', 'docs', 'spec', '.github', '.agents', '.devcontainer'):
                 raise HandoffError('untracked file is outside local source directories')
             source = self.root / path
             if any(part.is_symlink() for part in [source, *source.parents] if part != self.root and self.root in part.parents):
