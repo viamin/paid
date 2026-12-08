@@ -85,7 +85,7 @@
   *Tests:* `spec/services/reviews/verification/post_tracked_review_spec.rb`,
   `spec/services/reviews/verification/pipeline_spec.rb`.
 
-## Head SHA pinning
+## Comparison pinning
 
 - [x] **REVIEW-VERIFY-007** — The pipeline SHALL pin the PR head SHA before
   finding candidates, obtain a complete immutable comparison against the current
@@ -94,7 +94,7 @@
   immediately before posting using uncached reads regardless of cached REST
   metadata. If either ref changed since pinning, including during comparison
   retrieval, the pipeline SHALL restart
-  once against the new head instead of
+  once against the new pair instead of
   publishing stale line comments; if either ref changes again, the run SHALL
   fail without posting. The posted review payload SHALL carry `commit_id` =
   the pinned SHA. Missing refs and incomplete or oversized comparisons SHALL

@@ -79,6 +79,50 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
       expect(status.exitstatus).to eq(1), stderr
     end
 
+    it "returns failure when only the head moved before posting" do
+      checks = described_class::TEMPLATE.match(/Immediately before posting.*?```bash\n(.*?)```/m)[1]
+      fixture = <<~'BASH'
+        base_ref=main
+        base_sha=current-base
+        head_sha=previous-head
+        fetched_ref=
+        git() {
+          if [ "$1" = fetch ]; then
+            fetched_ref="$4"
+          elif [ "$fetched_ref" = refs/heads/main ]; then
+            printf '%s' current-base
+          else
+            printf '%s' moved-head
+          fi
+        }
+      BASH
+
+      _stdout, stderr, status = Open3.capture3("bash", "-c", fixture + checks)
+
+      expect(status.exitstatus).to eq(1), stderr
+    end
+
+    it "does not compare a stale FETCH_HEAD when the initial base fetch fails" do
+      initial = described_class::TEMPLATE.match(/```bash\n(.*?)```/m)[1]
+      fixture = <<~'BASH'
+        base_ref=main
+        git() {
+          if [ "$1" = fetch ] && [ "$4" = 'refs/heads/main' ]; then
+            return 1
+          elif [ "$1" = diff ]; then
+            printf '%s' unexpected-comparison
+          else
+            printf '%s' stale-fetch-head
+          fi
+        }
+      BASH
+
+      stdout, stderr, status = Open3.capture3("bash", "-c", fixture + initial)
+
+      expect(stdout).not_to include("unexpected-comparison")
+      expect(status.exitstatus).to eq(1), stderr
+    end
+
     # Acceptance criterion: review scope must explicitly cover PR base/head
     # diff, changed behavior, removed safeguards, caller/callee compatibility,
     # and project instructions, alongside the existing security/performance/
