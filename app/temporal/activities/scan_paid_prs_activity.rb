@@ -1289,16 +1289,17 @@ module Activities
 
     def record_tdd_review_technical_stop(project, issue, pr_data:, reason:)
       head_sha = pr_head_sha(pr_data)
-      return unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/) && issue.parent_issue
+      return unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/)
 
       existing = PullRequests::TechnicalMergeBlockers.entries(issue)
         .find { |entry| entry["key"] == "tdd_review_capability" && entry["head_sha"] == head_sha }
       return if existing
 
+      owner_issue = issue.parent_issue || issue
       PullRequests::TechnicalMergeBlockers.record!(issue:, actor: project.effective_owner,
         key: "tdd_review_capability", head_sha:,
         reason:,
-        owner_issue_id: issue.parent_issue.id,
+        owner_issue_id: owner_issue.id,
         release_condition: "Verify a purpose-bound test-contract review on this PR head.")
     end
 

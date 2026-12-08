@@ -12780,6 +12780,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         goal: "create_pr",
         trigger_type: "automatic",
         completed_at: 3.hours.ago)
+      create(:agent_run, :completed, :review_goal,
+        project: project,
+        source_pull_request_number: 42,
+        trigger_type: "automatic",
+        review_posted_at: 2.hours.ago,
+        review_url: "https://github.com/#{project.full_name}/pull/42#pullrequestreview-1",
+        completed_at: 119.minutes.ago,
+        external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
       stub_github_for_pr(
         draft: true,
         checks: [ { name: "rspec", conclusion: "failure" } ],
@@ -12824,6 +12832,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         goal: "create_pr",
         trigger_type: "automatic",
         completed_at: 2.hours.ago)
+      create(:agent_run, :completed, :review_goal,
+        project: project,
+        source_pull_request_number: 42,
+        trigger_type: "automatic",
+        review_posted_at: 10.minutes.ago,
+        review_url: "https://github.com/#{project.full_name}/pull/42#pullrequestreview-2",
+        completed_at: 9.minutes.ago,
+        external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
       stub_github_for_pr(
         draft: true,
         checks: [ { name: "rspec", conclusion: "failure" } ],
@@ -13493,7 +13509,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       blocker = PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)
         .find { |entry| entry["key"] == "tdd_review_capability" }
       expect(blocker).to include(
-        "owner_issue_id" => pull_request.parent_issue.id,
+        "owner_issue_id" => pull_request.id,
         "release_condition" => "Verify a purpose-bound test-contract review on this PR head."
       )
     end
