@@ -12,10 +12,10 @@ module Inbox
     end
 
     def call
-      return unless source_issue
-
-      source_issue.with_lock do
-        source_issue.update!(paid_state: "completed") if recovery_hold?
+      source_issues.find_each do |source_issue|
+        source_issue.with_lock do
+          source_issue.update!(paid_state: "completed") if recovery_hold?(source_issue)
+        end
       end
     end
 
@@ -23,17 +23,21 @@ module Inbox
 
     attr_reader :pull_request
 
-    def source_issue
-      @source_issue ||= pull_request.parent_issue
+    def source_issues
+      producers = pull_request.project.agent_runs.where(goal: "create_pr",
+        pull_request_number: pull_request.github_number)
+      Issue.where(id: pull_request.parent_issue_id).or(
+        pull_request.project.issues.where(is_pull_request: false, id: producers.select(:issue_id))
+      )
     end
 
-    def recovery_hold?
+    def recovery_hold?(source_issue)
       source_issue.paid_state == "manual_review" &&
         ManualReviewRecovery.create_pr_reason?(issue: source_issue, pull_request:) &&
-        failed_create_pr_run?
+        failed_create_pr_run?(source_issue)
     end
 
-    def failed_create_pr_run?
+    def failed_create_pr_run?(source_issue)
       source_issue.agent_runs.where(
         goal: "create_pr",
         pull_request_number: pull_request.github_number,
