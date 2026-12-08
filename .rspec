@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
+--default-path .
+--pattern spec/services/prompts/goal_review_pull_request_spec.rb
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/container-review-red.json
+--seed 6212
