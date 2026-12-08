@@ -533,6 +533,10 @@ module Workflows
         },
         timeout: 30)
       return unless result[:dismissed]
+      if pr_data[:owner_initiated] == false &&
+          Temporalio::Workflow.patched("github-poll-system-dismissal-no-followup-v1")
+        return
+      end
 
       resumed_pr_data = {
         issue_id: result[:issue_id],

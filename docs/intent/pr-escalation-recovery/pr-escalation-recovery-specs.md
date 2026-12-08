@@ -97,11 +97,13 @@
   streak so it cannot overwrite a recovered state.
   *Code:* `PullRequests::ProgressState`,
   `ScanPaidPrsActivity#escalation_dismissal_details`,
-  `MarkEscalatedActivity#escalation_still_applies?`.
+  `MarkEscalatedActivity#escalation_still_applies?`,
+  `GitHubPollWorkflow#handle_dismiss_escalation`.
   *Test:* `spec/services/pull_requests/progress_state_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
   `spec/temporal/activities/dismiss_escalation_activity_spec.rb`,
-  `spec/temporal/activities/mark_escalated_activity_spec.rb`.
+  `spec/temporal/activities/mark_escalated_activity_spec.rb`,
+  `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`.
 
 - [x] **PR-ESCALATION-009** — When a trusted GitHub user removes the
   `paid-escalated` label from an escalated pull request, the next scan of that

@@ -103,6 +103,32 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       )
     end
 
+    # @spec PR-ESCALATION-032
+    it "releases a recovered system escalation without queuing replacement work" do
+      allow(workflow).to receive(:run_activity)
+        .with(
+          Activities::DismissEscalationActivity,
+          { issue_id: 7, draft: false, owner_initiated: false },
+          timeout: 30
+        )
+        .and_return({ dismissed: true, issue_id: 7, pr_number: 42, phase: "ready" })
+
+      workflow.execute_automation_decision(
+        project_id:,
+        decision: {
+          type: "dismiss_escalation", issue_id: 7, pr_number: 42,
+          draft: false, owner_initiated: false
+        }
+      )
+
+      expect(workflow).not_to have_received(:run_activity).with(
+        Activities::QueueAgentRunActivity, anything, timeout: anything
+      )
+      expect(workflow).not_to have_received(:run_activity).with(
+        Activities::RecordPrFollowupActivity, anything, timeout: anything
+      )
+    end
+
     it "routes request_review decisions to RequestReviewActivity" do
       workflow.execute_automation_decision(
         project_id:,

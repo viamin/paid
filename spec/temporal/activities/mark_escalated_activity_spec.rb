@@ -120,12 +120,14 @@ RSpec.describe Activities::MarkEscalatedActivity do
     # @spec PR-ESCALATION-032
     it "does not restore a stale escalation after progress resets its streak" do
       progress = instance_double(PullRequests::ProgressState::Result,
-        consecutive_unsuccessful_automatic_runs: 0)
+        consecutive_unsuccessful_automatic_runs: 0,
+        last_meaningful_progress_at: head_updated_at)
       allow(PullRequests::ProgressState).to receive(:call).with(
         project:,
         issue:,
         current_head_sha: "current-head",
-        current_head_updated_at: head_updated_at
+        current_head_updated_at: head_updated_at,
+        require_current_head_review: true
       ).and_return(progress)
 
       expect(activity.send(:failure_streak_still_holds?, project, issue,
@@ -135,12 +137,14 @@ RSpec.describe Activities::MarkEscalatedActivity do
 
     it "keeps the escalation when the current streak remains at the limit" do
       progress = instance_double(PullRequests::ProgressState::Result,
-        consecutive_unsuccessful_automatic_runs: 3)
+        consecutive_unsuccessful_automatic_runs: 3,
+        last_meaningful_progress_at: nil)
       allow(PullRequests::ProgressState).to receive(:call).with(
         project:,
         issue:,
         current_head_sha: "current-head",
-        current_head_updated_at: head_updated_at
+        current_head_updated_at: head_updated_at,
+        require_current_head_review: true
       ).and_return(progress)
 
       expect(activity.send(:failure_streak_still_holds?, project, issue,
@@ -151,6 +155,17 @@ RSpec.describe Activities::MarkEscalatedActivity do
     it "keeps the escalation when governing head evidence is unavailable" do
       expect(activity.send(:failure_streak_still_holds?, project, issue,
         current_head_sha: nil, current_head_updated_at: nil)).to be(true)
+    end
+
+    it "keeps the escalation when an empty streak has no durable recovery evidence" do
+      progress = instance_double(PullRequests::ProgressState::Result,
+        consecutive_unsuccessful_automatic_runs: 0,
+        last_meaningful_progress_at: nil)
+      allow(PullRequests::ProgressState).to receive(:call).and_return(progress)
+
+      expect(activity.send(:failure_streak_still_holds?, project, issue,
+        current_head_sha: "current-head",
+        current_head_updated_at: head_updated_at)).to be(true)
     end
   end
 
@@ -248,6 +263,31 @@ RSpec.describe Activities::MarkEscalatedActivity do
         activity.execute(issue_id: issue.id)
 
         expect(issue.reload.pr_escalation_reason).to eq("failure_streak")
+      end
+
+      # @spec PR-ESCALATION-032
+      it "accepts a JSON timestamp without treating an unresolved current-head run as recovery" do
+        issue.project.update!(max_pr_followup_runs: 1)
+        issue.update!(pr_review_phase: "ready")
+        head_updated_at = 1.hour.ago
+        create(:agent_run, :completed,
+          project: issue.project,
+          issue: issue,
+          goal: "create_pr",
+          trigger_type: "automatic",
+          source_pull_request_number: issue.github_number,
+          result_commit_sha: "current-head",
+          completed_at: 2.hours.ago)
+
+        result = activity.execute(
+          issue_id: issue.id,
+          reason_key: "failure_streak",
+          current_head_sha: "current-head",
+          current_head_updated_at: head_updated_at.iso8601
+        )
+
+        expect(result).to eq(updated: true)
+        expect(issue.reload.pr_review_phase).to eq("escalated")
       end
 
       it "stores operational escalation reasons separately" do

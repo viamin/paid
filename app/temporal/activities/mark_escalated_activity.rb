@@ -90,7 +90,7 @@ module Activities
           project,
           issue,
           current_head_sha: input[:current_head_sha],
-          current_head_updated_at: input[:current_head_updated_at]
+          current_head_updated_at: input[:current_head_updated_at]&.to_time
         )
       when Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
         progress_state = PullRequests::ProgressState.call(project:, issue:)
@@ -152,12 +152,15 @@ module Activities
       return false if project.pr_escalation_limits_suspended?
       return true if current_head_sha.blank?
 
-      PullRequests::ProgressState.call(
+      progress_state = PullRequests::ProgressState.call(
         project:,
         issue:,
         current_head_sha:,
-        current_head_updated_at:
-      ).consecutive_unsuccessful_automatic_runs >= project.max_pr_followup_runs.to_i
+        current_head_updated_at:,
+        require_current_head_review: true
+      )
+      progress_state.consecutive_unsuccessful_automatic_runs.positive? ||
+        progress_state.last_meaningful_progress_at.blank?
     end
 
     # Re-validates the scan-confirmation gate at escalation time. The count is
