@@ -20,7 +20,8 @@ module AgentRuns
   # source-issue create_pr replacement is cancelled when the issue still
   # holds recoverable produced implementation work; a create_pr run
   # scoped to an existing PR is an ordinary repair, never replacement
-  # coding (#5273).
+  # coding (#5273). A PR's own pause defers its unclaimed automatic repair
+  # without cancelling it; manual requests and claimed owners are preserved.
   class RecheckIssueEligibility
     # RDR-077: goal -> automation capability, so the dequeue recheck asks the
     # same effective policy the entry points asked when the run was created.
@@ -71,11 +72,12 @@ module AgentRuns
       @after_claim = after_claim
     end
 
-    # Returns true when the run was cancelled because its issue is no
-    # longer eligible; false when the run should proceed normally.
+    # Returns true when the scheduler must skip a cancelled or deferred run;
+    # false when the run should proceed normally.
     def call # @spec EAGER-QUEUE-005 ISSUE-ENHANCEMENT-018
       return cancel_phase_unauthorized_run if phase_revoked?
       return cancel_feature_admission_denied_run if feature_admission_denied?
+      return true if paused_pr_repair?
       return recheck_continuation if continuation_run?
       return recheck_automatic_enhancement_hold if automatic_enhancement_recheck?
       return cancel_produced_work_replacement if produced_work_replacement?
@@ -88,6 +90,20 @@ module AgentRuns
     private
 
     attr_reader :agent_run
+
+    # @spec AUTOMATION-ACTIVATION-004
+    def paused_pr_repair?
+      return false unless agent_run.automatic? && agent_run.create_pr_goal? &&
+        agent_run.queued? && agent_run.temporal_workflow_id.nil?
+
+      prs = agent_run.project.issues.pull_requests_only
+      target = if agent_run.source_pull_request_number.present?
+        prs.where(github_number: agent_run.source_pull_request_number)
+      else
+        prs.where(id: agent_run.issue_id)
+      end
+      target.where(paused: true).exists?
+    end
 
     def after_claim?
       @after_claim
