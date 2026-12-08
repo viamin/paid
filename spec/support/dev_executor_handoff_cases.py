@@ -1175,7 +1175,7 @@ class ExecutorCases(unittest.TestCase):
 
     def test_finish_checkpoint_refuses_unverified_or_changed_inputs_without_journal_writes(self):
         for failure in ('malformed', 'wrong-signature', 'source-race', 'dependencies', 'configuration',
-                        'target-source', 'original-live', 'target-health', 'partial-target'):
+                        'target-source', 'target-evidence', 'original-live', 'target-health', 'partial-target', 'checkpoint-change'):
             with self.subTest(failure=failure):
                 state = self.checkpoint_fixture()
                 if failure == 'dependencies':
@@ -1186,10 +1186,12 @@ class ExecutorCases(unittest.TestCase):
                     state['configuration']['.env'] = [0, 0, 0, 0]
                 if failure == 'partial-target':
                     state.update(phase='verified', target_observation={'workers': 'old-boots'})
+                if failure == 'checkpoint-change':
+                    state.update(phase='verified', source_preservation={'signature': 'b' * 64})
                 write_json(self.executor.path, state)
                 with ExitStack() as stack:
                     target = stack.enter_context(patch.object(self.executor, 'validate_target'))
-                    stack.enter_context(patch.object(self.executor, 'verify_evidence'))
+                    evidence = stack.enter_context(patch.object(self.executor, 'verify_evidence'))
                     stack.enter_context(patch.object(self.executor, 'preflight'))
                     signature = stack.enter_context(patch.object(self.executor, 'primary_signature', return_value='c' * 64))
                     originals = stack.enter_context(patch.object(self.executor, 'verify_originals_gone'))
@@ -1199,6 +1201,8 @@ class ExecutorCases(unittest.TestCase):
                         signature.side_effect = ['c' * 64, 'd' * 64]
                     if failure == 'target-source':
                         target.side_effect = HandoffError('target changed')
+                    if failure == 'target-evidence':
+                        evidence.side_effect = HandoffError('target evidence changed')
                     if failure == 'original-live':
                         originals.side_effect = HandoffError('original is live')
                     if failure == 'target-health':

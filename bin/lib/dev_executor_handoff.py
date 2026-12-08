@@ -473,12 +473,15 @@ class ExecutorHandoff:
         environment.update(state['environment'])
         return environment
 
-    def configure_target(self, state):
-        target = Path(state['target'])
-        private_directory(Path(state['readiness']))
+    def verify_shared_dependencies(self, target):
         for relative in ('package.json', 'yarn.lock'):
             if (self.manager.root / relative).read_bytes() != (target / relative).read_bytes():
                 raise HandoffError('existing JavaScript dependencies do not match the executor')
+
+    def configure_target(self, state):
+        target = Path(state['target'])
+        private_directory(Path(state['readiness']))
+        self.verify_shared_dependencies(target)
         bindings = {}
         for relative in ('.env', '.env.development', '.env.local', '.env.development.local',
                          'config/master.key', 'config/credentials/development.key', '.bundle/config',
@@ -586,9 +589,10 @@ class ExecutorHandoff:
         self.save(state)
         return state
 
-    def validate_bound(self, state, idle=False):
+    def validate_bound(self, state, idle=False, expected_primary_signature=None):
         self.validate_target(state['target'], state['revision'], state['readiness'])
-        if self.primary_signature() != state['primary_signature']:
+        expected = state['primary_signature'] if expected_primary_signature is None else expected_primary_signature
+        if self.primary_signature() != expected:
             raise HandoffError('editing source changed during the executor transition')
         for relative, expected in state['configuration'].items():
             source, destination = self.manager.root / relative, Path(state['target']) / relative
@@ -758,17 +762,31 @@ class ExecutorHandoff:
         finally:
             drain.close()
 
-    def finish(self):
+    def finish(self, preservation_signature=None):
         state = self.read()
+        if preservation_signature is not None and not re.fullmatch(r'[0-9a-f]{64}', preservation_signature):
+            raise HandoffError('preservation signature must be an exact SHA256')
         if state['phase'] == 'complete':
             return state
         if state['phase'] not in ('launching', 'verified'):
             raise HandoffError('executor bootstrap has not been requested')
-        self.validate_bound(state)
+        if preservation_signature is None:
+            self.validate_bound(state)
+        else:
+            checkpoint = state.get('source_preservation')
+            if checkpoint is not None and (not isinstance(checkpoint, dict) or checkpoint.get('signature') != preservation_signature):
+                raise HandoffError('recorded preservation checkpoint changed')
+            self.verify_shared_dependencies(Path(state['target']))
+            self.validate_bound(state, expected_primary_signature=preservation_signature)
         self.verify_originals_gone(state)
         actual = self.verify_target(state)
         if state.get('target_observation') and actual != state['target_observation']:
             raise HandoffError('recorded executor target instances changed')
+        if preservation_signature is not None:
+            if self.primary_signature() != preservation_signature:
+                raise HandoffError('editing source changed during checkpoint verification')
+            state.setdefault('source_preservation', {'signature': preservation_signature,
+                             'acknowledged_at': datetime.datetime.now(datetime.timezone.utc).isoformat()})
         state.update(phase='verified', target_observation=actual)
         self.save(state)
         self.release(state)
@@ -945,9 +963,12 @@ def main():
     parser.add_argument('--revision')
     parser.add_argument('--readiness', type=Path)
     parser.add_argument('--verification', type=Path)
+    parser.add_argument('--preservation-signature')
     arguments = parser.parse_args()
     manager = Generations(arguments.workspace)
     try:
+        if arguments.preservation_signature is not None and arguments.mode != 'finish':
+            raise HandoffError('preservation checkpoints require finish')
         private_directory(manager.directory)
         with Handoff.lock(manager.directory / 'update.lock'):
             executor = ExecutorHandoff(manager)
@@ -958,7 +979,10 @@ def main():
             else:
                 if any(value is not None for value in (arguments.target_workspace, arguments.revision, arguments.readiness, arguments.verification)):
                     raise HandoffError('recovery uses only the recorded target; target arguments require prepare')
-                result = getattr(executor, arguments.mode.replace('-', '_'))()
+                if arguments.mode == 'finish' and arguments.preservation_signature is not None:
+                    result = executor.finish(preservation_signature=arguments.preservation_signature)
+                else:
+                    result = getattr(executor, arguments.mode.replace('-', '_'))()
         print(json.dumps(result, sort_keys=True))
         return 0
     except (HandoffError, AdmissionError, OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.SubprocessError) as error:
