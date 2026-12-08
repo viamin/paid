@@ -123,7 +123,7 @@
   *Code:* `app/services/llm/assess_no_output_disposition.rb`,
   `app/temporal/activities/handle_no_output_issue_run_activity.rb`.
 
-- [ ] **NO-OUTPUT-ISSUE-012** — When durable no-output evidence identifies
+- [x] **NO-OUTPUT-ISSUE-012** — When durable no-output evidence identifies
   delivered work, an existing owner, or an external prerequisite, the system
   SHALL obtain and persist a schema-validated disposition through
   `agent_harness`, bound to a digest of the assessed issue intent, bounded run
