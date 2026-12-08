@@ -1,1 +1,7 @@
---require spec_helper\n--format progress\n--color\n--pattern spec/lib/paid/dev_executor_handoff_spec.rb\n--format json\n--out tmp/test_prof/report.json\n--seed 6220\n
+--require spec_helper
+--format progress
+--color
+--pattern spec/lib/paid/dev_executor_handoff_spec.rb
+--format json
+--out tmp/test_prof/report.json
+--seed 6220
