@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern spec/services/exception_handler/repair_target_spec.rb,spec/temporal/activities/enhance_issue_activity_spec.rb
+--seed 6176
+--format json
+--out tmp/test_prof/incident-target-red.json
