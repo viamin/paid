@@ -128,7 +128,8 @@ structural evidence, exactly like a relationship keyword or ownership-table
 row. An issue mentioned elsewhere in the same document — related work, a
 `Depends on`/`Blocked by` dependency, or incidental prose — is never read as
 that declaration and never authorizes or completes implementation work on its
-own. Compound historical/superseded statuses are deferred only
+own. Fenced Markdown examples are not live ownership declarations and cannot
+resolve traceability findings. Compound historical/superseded statuses are deferred only
 when their structural status form explicitly says so. External identities are
 read only from account-authorized project coverage; missing or inaccessible
 coverage is unknown, never evidence that local implementation work is missing.

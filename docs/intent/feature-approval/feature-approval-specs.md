@@ -306,7 +306,7 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
   `app/jobs/feature_intents/reconcile_design_artifacts_job.rb`,
   `app/jobs/feature_intents/design_artifact_reconciliation_sweep_job.rb`.
 
-- [x] **DESIGN-RECONCILIATION-005** — When an RDR's `## Metadata` section
+- [ ] **DESIGN-RECONCILIATION-005** — When an RDR's `## Metadata` section
   contains an `**Implementation prerequisite:**` or `**Implementation issue
   prerequisite:**` bullet whose text names the owning issue immediately after
   "tracked in" or "tracked by" (a GitHub issue URL, repository-qualified shorthand, or
@@ -315,7 +315,8 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
   keyword or ownership-table row. An issue mentioned elsewhere in the artifact
   — related work, a `Depends on`/`Blocked by` dependency, or incidental prose
   — SHALL NOT be read as this declaration and SHALL NOT alone authorize or
-  establish completion of implementation work. A verified owning issue SHALL
+  establish completion of implementation work. Fenced Markdown examples SHALL NOT
+  establish ownership or resolve an existing finding. A verified owning issue SHALL
   resolve an existing `missing_tree`/`partial_tree` finding for that artifact
   without requiring semantic assessment; an unauthorized or unrecognized
   owning reference SHALL remain `unverifiable` or `partial_tree` per the

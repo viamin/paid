@@ -621,6 +621,34 @@ response = instance_double(AgentHarness::Response, success?: false, output: nil)
     expect(AgentHarness.conductor).not_to have_received(:execute_direct)
   end
 
+  [ "```", "~~~" ].each do |fence|
+    # @spec DESIGN-RECONCILIATION-005
+    it "preserves a missing-tree finding when implementation ownership appears inside #{fence} fences" do
+      project.update!(owner: "viamin", repo: "paid")
+      create(:issue, project:, github_number: 5913)
+      stale = create(:design_artifact_finding, project:, account: project.account,
+        artifact_path: "docs/rdrs/RDR-083-host-scoped-hardware-concurrency.md", revision: "old",
+        state: "missing_tree", evidence: [ "No explicit qualified issue links were found" ])
+      artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(
+        path: stale.artifact_path, revision: "a" * 40,
+        body: <<~MARKDOWN
+          ## Metadata
+
+          - **Status:** Final
+          #{fence}markdown
+          - **Implementation prerequisite:** Implementation is tracked in #5913.
+          #{fence}
+        MARKDOWN
+      )
+      allow(FeatureIntents::DiscoverRdrArtifacts).to receive(:call).with(project:, after_path: nil, limit: described_class::ARTIFACT_BATCH_SIZE, revision: nil).and_return(discovery([ artifact ]))
+
+      described_class.perform_now(project.id)
+
+      expect(stale.reload.status).not_to eq("resolved")
+      expect(DesignArtifactAssociation.count).to eq(0)
+    end
+  end
+
   # @spec DESIGN-RECONCILIATION-005
   it "associates only the owner immediately following the implementation-tracking phrase" do
     project.update!(owner: "viamin", repo: "paid")
