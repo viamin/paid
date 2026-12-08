@@ -81,7 +81,14 @@ RSpec.describe "Excon dependency qualification" do
       "--format", "json", "--out", backend_report.to_s, *backend_files)
     report = JSON.parse(backend_report.read)
     expect(report.fetch("summary").values_at("failure_count", "pending_count", "errors_outside_of_examples_count")).to eq([ 0, 0, 0 ])
-    expect(report.fetch("examples").map { |example| example.fetch("file_path").delete_prefix("./") }.uniq.sort).to eq(backend_files.sort)
+    shared_examples = %w[
+      spec/support/shared_examples/docker_transport_deadline.rb
+      spec/support/shared_examples/execution_runner_contract.rb
+      spec/support/shared_examples/no_shared_filesystem_conformance.rb
+      spec/support/shared_examples/secure_execution_runner_contract.rb
+    ]
+    reported_files = report.fetch("examples").map { |example| example.fetch("file_path").delete_prefix("./") }.uniq
+    expect(reported_files.sort).to eq((backend_files + shared_examples).sort)
     output.join("candidate.lock").binwrite(candidate)
     output.join("qualification.json").write(JSON.pretty_generate(
       baseline: baseline, fixed: fixed, release: release.slice("number", "created_at", "sha", "ruby_version"),
