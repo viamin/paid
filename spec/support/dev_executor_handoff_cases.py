@@ -1084,6 +1084,9 @@ class ExecutorCases(unittest.TestCase):
             ({'launcher_pin': b'PAID_EXECUTOR_REVISION=foreign'}, False),
             ({'parent': 999}, False),
             ({'executable': '/usr/bin/python3'}, False),
+            ({'launcher_executable': '/usr/bin/python3'}, False),
+            ({'launcher_workspace': self.editing}, False),
+            ({'changed_parent': True}, False),
             ({'workspace': self.editing}, False),
             ({'changed': True}, False),
             ({'uid': os.getuid() + 1}, False),
@@ -1101,11 +1104,15 @@ class ExecutorCases(unittest.TestCase):
                     return options.get('launcher', b'bash\0bin/dev-web\0') if path.parent.name == '101' else b'sh\0'
                 def resolve(path, *args, **kwargs):
                     if path.name == 'exe':
+                        if path.parent.name == '101':
+                            return Path(options.get('launcher_executable', '/usr/bin/bash'))
                         return Path(options.get('executable', '/usr/local/bin/ruby'))
+                    if path.parent.name == '101':
+                        return options.get('launcher_workspace', self.target)
                     return options.get('workspace', self.target) if path.parent.name == '102' else self.target
                 def record(root, pid):
                     value = dict(snapshot[pid])
-                    if options.get('changed') and pid == 102:
+                    if (options.get('changed') and pid == 102) or (options.get('changed_parent') and pid == 101):
                         value['start_ticks'] += 1
                     return value
                 def stat(path, *args, **kwargs):
