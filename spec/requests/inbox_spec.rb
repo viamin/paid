@@ -2338,6 +2338,20 @@ RSpec.describe "Inbox" do
     expect(response.body).not_to include("Traceability gap: docs/rdrs/RDR-064.md")
   end
 
+  # @spec OPERATOR-INBOX-020 DESIGN-RECONCILIATION-001
+  it "keeps existing-work assignment available while semantic coverage is unavailable" do
+    finding = create(:design_artifact_finding, project: project, account: project.account, state: "semantic_unavailable",
+      artifact_path: "docs/rdrs/RDR-064.md", evidence: [ "Semantic assessment was unavailable" ])
+
+    get inbox_entry_path(entry_id(Inbox::Queue::TRACEABILITY_GAP_KIND, finding), kind: Inbox::Queue::TRACEABILITY_GAP_KIND)
+
+    document = Nokogiri::HTML(response.body)
+    expect(response.body).to include("Semantic coverage could not be assessed")
+    expect(response.body).to include("Semantic Coverage Unavailable")
+    expect(document.at_css(%(form[action="#{resolve_design_artifact_finding_path(finding)}"]))).to be_present
+    expect(document.at_css(%(form[action="#{file_issue_design_artifact_finding_path(finding)}"]))).to be_nil
+  end
+
   # @spec OPERATOR-INBOX-018
   it "exposes a file-issue action so operators can establish ownership when no issue covers the artifact" do
     finding = create(:design_artifact_finding, project: project, account: project.account)

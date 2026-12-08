@@ -240,7 +240,7 @@ module Inbox
     end
 
     def unverifiable_coverage_request?(entry)
-      entry.traceability_gap? && entry.record.try(:unverifiable?)
+    entry.traceability_gap? && entry.record.try(:coverage_unknown?)
     end
 
     def record_id_for(entry)

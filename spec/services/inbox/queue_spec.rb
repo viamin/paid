@@ -102,6 +102,18 @@ RSpec.describe Inbox::Queue do
       expect(entry.summary).not_to include("Traceability gap")
     end
 
+    # @spec OPERATOR-INBOX-020 DESIGN-RECONCILIATION-001
+    it "presents unavailable semantic coverage with its factual recovery action" do
+      create(:design_artifact_finding, project:, account: account, state: "semantic_unavailable",
+        artifact_path: "docs/rdrs/RDR-064.md", evidence: [ "Semantic assessment was unavailable" ])
+
+      entry = described_class.call(user: user, kind: described_class::TRACEABILITY_GAP_KIND).sole
+
+      expect(entry.title).to eq("Semantic coverage unavailable: docs/rdrs/RDR-064.md")
+      expect(entry.summary).to include("Semantic coverage could not be assessed")
+      expect(entry.summary).not_to include("GitHub coverage could not be read")
+    end
+
     # @spec DESIGN-RECONCILIATION-001 @spec INBOX-FOUNDATION-006
     it "excludes resolved and unauthorized traceability gaps" do
       resolved = create(:design_artifact_finding, project:, account: account, status: "resolved", resolved_at: Time.current)

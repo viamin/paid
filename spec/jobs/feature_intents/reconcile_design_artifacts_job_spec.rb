@@ -325,7 +325,7 @@ response = instance_double(AgentHarness::Response, success?: true,
 
     finding = DesignArtifactFinding.sole
     expect(finding).to have_attributes(
-      revision: artifact.revision, state: "unverifiable", status: "open",
+      revision: artifact.revision, state: "semantic_unavailable", status: "open",
       evidence: [ "No explicit qualified issue links were found", "Semantic assessment was unavailable" ]
     )
     expect(DesignArtifactAssociation.where(issue_identity: "acme/widget#5913")).to be_empty

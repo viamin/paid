@@ -292,8 +292,12 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
   Semantic candidate assessment SHALL use `agent_harness`
   only after structural evidence is exhausted and be cached by assessed revisions. A completed
   no-match MAY establish a missing-tree finding; unavailable, incomplete, or malformed semantic
-  assessment SHALL remain `unverifiable` with its factual recovery reason and be retried by bounded
-  reconciliation. Completed responses SHALL include an explicit nullable issue
+  assessment SHALL remain `semantic_unavailable` with its factual recovery reason and be retried by bounded
+  reconciliation. GitHub coverage that could not be read SHALL remain `unverifiable`.
+  Inbox, API, and dashboard surfaces SHALL distinguish those recovery actions;
+  semantic unavailability SHALL retain existing-work assignment and disposition
+  actions but SHALL NOT offer replacement-work creation until coverage is verified.
+  Completed responses SHALL include an explicit nullable issue
   identity and a nonblank text explanation; missing, blank, or wrongly typed
   fields SHALL NOT establish missing or covered implementation work.
   Cache reuse SHALL be bound to the response-validation version. Unknown

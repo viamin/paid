@@ -4,7 +4,7 @@
 # artifact at one immutable revision against the locally synchronized issue set.
 # @spec DESIGN-RECONCILIATION-001
 class DesignArtifactFinding < ApplicationRecord
-  STATES = %w[missing_tree partial_tree stale_metadata deferred unverifiable].freeze
+  STATES = %w[missing_tree partial_tree stale_metadata deferred unverifiable semantic_unavailable].freeze
   STATUSES = %w[open assigned deferred dismissed resolved].freeze
   # One shared actionability contract (also reused by
   # ReconcileDesignArtifacts::Result#actionable_findings): a finding whose
@@ -48,6 +48,10 @@ class DesignArtifactFinding < ApplicationRecord
   def informational? = !self.class.actionable_state?(state)
 
   def unverifiable? = state == "unverifiable"
+
+  def semantic_assessment_unavailable? = state == "semantic_unavailable"
+
+  def coverage_unknown? = unverifiable? || semantic_assessment_unavailable?
 
   private
 

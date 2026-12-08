@@ -382,8 +382,15 @@ module Api
           state: finding.state,
           evidence: finding.evidence,
           covered_at: finding.covered_at.iso8601,
-          recommended_action: finding.unverifiable? ? "Restore coverage access and recheck." : "Record an explicit owner or disposition."
+          recommended_action: traceability_recommended_action(finding)
         }
+      end
+
+      def traceability_recommended_action(finding)
+        return "Restore coverage access and recheck." if finding.unverifiable?
+        return "Record an explicit owner or disposition while retrying semantic assessment." if finding.semantic_assessment_unavailable?
+
+        "Record an explicit owner or disposition."
       end
     end
   end
