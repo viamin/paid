@@ -13493,6 +13493,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
     it "stops after repeated purpose-bound reviews remain unverified" do # @spec TDD-PR-008
       project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
       pull_request.update!(review_goal_retry_count: 3)
       stub_non_strict_tdd_review(
         review_body: "Implement the production behavior so this test passes.",
