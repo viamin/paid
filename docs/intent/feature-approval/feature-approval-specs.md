@@ -306,7 +306,7 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
   `app/jobs/feature_intents/reconcile_design_artifacts_job.rb`,
   `app/jobs/feature_intents/design_artifact_reconciliation_sweep_job.rb`.
 
-- [ ] **DESIGN-RECONCILIATION-005** — When an RDR's `## Metadata` section
+- [x] **DESIGN-RECONCILIATION-005** — When an RDR's `## Metadata` section
   contains an `**Implementation prerequisite:**` or `**Implementation issue
   prerequisite:**` bullet whose text names the owning issue immediately after
   "tracked in" or "tracked by" (a GitHub issue URL, repository-qualified shorthand, or
