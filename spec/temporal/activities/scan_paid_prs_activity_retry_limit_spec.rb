@@ -59,6 +59,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end)
       stub_const("IssueDouble", Class.new do
         def pr_auto_continue_token_limit_effective_limit(_project_limit); end
+
+        def mark_pr_ready!(head_sha:, expected_phase:); end
       end)
       stub_const("PrDataDouble", Class.new do
         def [](key); end
@@ -842,7 +844,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
   describe "#maybe_advance_to_ready", :no_db do
     before do
       stub_const("AdvanceReadyProjectStub", Class.new)
-      stub_const("AdvanceReadyIssueStub", Class.new)
+      stub_const("AdvanceReadyIssueStub", Class.new do
+        def with_lock; end
+
+        def mark_pr_ready!(head_sha:, expected_phase:); end
+      end)
       stub_const("AdvanceReadyPrDataStub", Class.new)
     end
 
@@ -856,16 +862,24 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         github_number: 42
       )
     end
-    let(:pr_data) { instance_double(AdvanceReadyPrDataStub, draft: false) }
+    let(:pr_data) do
+      instance_double(
+        AdvanceReadyPrDataStub,
+        draft: false,
+        head: instance_double(PrHeadDouble, sha: "ready123")
+      )
+    end
 
     it "invalidates cached PR progress after advancing the local phase to ready" do
-      allow(issue).to receive(:update!).with(pr_review_phase: "ready")
+      allow(issue).to receive(:with_lock).and_yield
+      allow(issue).to receive(:mark_pr_ready!).with(head_sha: "ready123", expected_phase: "draft")
       allow(activity).to receive(:invalidate_pr_progress_state).with(issue)
       allow(activity).to receive(:logger).and_return(instance_double(Logger, info: true))
 
       result = activity.send(:maybe_advance_to_ready, project, issue, pr_data)
 
       expect(result).to be(true)
+      expect(issue).to have_received(:mark_pr_ready!).with(head_sha: "ready123", expected_phase: "draft")
       expect(activity).to have_received(:invalidate_pr_progress_state).with(issue)
     end
   end
