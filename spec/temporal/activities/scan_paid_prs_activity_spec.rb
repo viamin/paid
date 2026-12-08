@@ -13700,6 +13700,32 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(decision_types_for(result)).to include("escalate")
       expect(decision_types_for(result)).not_to include("queue_create_pr_run")
     end
+
+    [ "strict", "non_strict" ].each do |project_mode|
+      it "preserves the strict human verdict when project mode is #{project_mode}" do # @spec TDD-PR-008
+        project.update!(tdd_mode: project_mode)
+        pull_request.update!(labels: [ "paid-generated", "paid-automation", "paid-test-changes-requested" ])
+        allow(Automation::FeatureActivation).to receive(:issue_tdd_mode).and_call_original
+        allow(Automation::FeatureActivation).to receive(:issue_tdd_mode)
+          .with(project: project, issue: pull_request).and_return("strict")
+        stub_current_non_strict_tdd_review(review_body: "Implement production behavior.")
+        stub_tdd_feedback_classification(outcome: "missing_implementation")
+        allow(Tdd::ClassifyTestReviewFeedback).to receive(:call).and_call_original
+
+        result = activity.execute(project_id: project.id)
+
+        expect(Tdd::ClassifyTestReviewFeedback).not_to have_received(:call)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
+          hash_including(type: "tdd_test_changes_requested")
+        )
+        decisions = result.fetch(:automation_results).flat_map { |entry| Array(entry[:decisions]) }
+        expect(decisions).to include(hash_including(type: "queue_create_pr_run",
+          payload: hash_including(tdd_phase: "test_writing")))
+        expect(decision_types_for(result)).not_to include("queue_review_run")
+        expect(pull_request.reload.review_goal_retry_count).to eq(0)
+        expect(PullRequests::TechnicalMergeBlockers.entries(pull_request)).to be_empty
+      end
+    end
   end
 
   private

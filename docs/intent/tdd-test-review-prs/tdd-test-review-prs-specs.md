@@ -96,7 +96,7 @@
   a valid proposed contract solely because production implementation is absent,
   and unavailable local test capability SHALL be reported as a limitation
   rather than a clean verdict. Trusted current rejection feedback SHALL be
-  classified through agent_harness before a follow-up is queued: feedback only
+  classified through agent_harness in non-strict mode before a follow-up is queued: feedback only
   about missing implementation SHALL remain unverified and queue a bounded,
   purpose-bound test-contract review; only its clean verdict may approve the
   tests,
@@ -104,7 +104,9 @@
   technical stop, and actual contract defects (including the defect portion of
   mixed feedback) SHALL retain their reviewer/thread provenance for test-only
   revision. An unavailable or contradictory classification SHALL stop
-  technically rather than approve or replay an impossible repair.
+  technically rather than approve or replay an impossible repair. Strict-mode
+  human verdicts SHALL retain their trusted feedback and test-only revision
+  without automated semantic reclassification.
   Technical stops SHALL use a linked non-PR source issue as owner. Missing or
   PR-valued source links SHALL surface an actionable source-link technical
   diagnostic without inventing an owner, approving tests or queuing more work.
