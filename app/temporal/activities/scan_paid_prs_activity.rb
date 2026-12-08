@@ -1275,9 +1275,9 @@ module Activities
 
     def recover_unverified_tdd_review(project, issue, pr_data:, reason:)
       if issue.review_goal_retry_count.to_i >= review_goal_max_retries(project)
-        record_tdd_review_technical_stop(project, issue, pr_data:, reason:)
+        stop_details = record_tdd_review_technical_stop(project, issue, pr_data:, reason:)
         return tdd_followup_trigger(issue, type: "tdd_review_technical_stop",
-          details: "Test-contract review remained unverified after bounded recovery")
+          details: stop_details || "Test-contract review remained unverified after bounded recovery")
       end
 
       draft_trigger_payload(issue, [ {
@@ -1295,19 +1295,24 @@ module Activities
         .find { |entry| entry["key"] == "tdd_review_capability" && entry["head_sha"] == head_sha }
       return if existing
 
-      owner_issue = issue.parent_issue || issue
+      owner_issue = issue.parent_issue
+      unless owner_issue && owner_issue.project_id == issue.project_id && !owner_issue.is_pull_request?
+        return "Link a source issue in this project before recording the test-review technical stop."
+      end
+
       PullRequests::TechnicalMergeBlockers.record!(issue:, actor: project.effective_owner,
         key: "tdd_review_capability", head_sha:,
         reason:,
         owner_issue_id: owner_issue.id,
         release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+      nil
     end
 
     def tdd_feedback_classification_unavailable(project, issue, pr_data:)
-      record_tdd_review_technical_stop(project, issue, pr_data:,
+      stop_details = record_tdd_review_technical_stop(project, issue, pr_data:,
         reason: "Trusted red-phase review feedback could not be classified safely.")
       tdd_followup_trigger(issue, type: "tdd_review_technical_stop",
-        details: "Trusted test-review feedback could not be classified safely")
+        details: stop_details || "Trusted test-review feedback could not be classified safely")
     end
 
     # A rejected test verdict is an automatic draft follow-up just like CI or

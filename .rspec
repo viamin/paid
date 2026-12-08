@@ -6,3 +6,5 @@
 -I spec
 --pattern spec/services/pull_requests/technical_merge_blockers_spec.rb,spec/services/tdd/classify_test_review_feedback_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb
 --seed 6048
+--format json
+--out tmp/test_prof/rspec-owner-6048.json
