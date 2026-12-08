@@ -1,4 +1,9 @@
 --require spec_helper
 --format progress
 --color
---profile 5
+--default-path .
+-I spec
+--pattern spec/services/containers/git_operations_spec.rb,spec/temporal/activities/run_agent_activity_spec.rb
+--seed 6208
+--format json
+--out tmp/test_prof/rspec-portability-6208.json
