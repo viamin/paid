@@ -1052,6 +1052,9 @@ module Inbox
     end
 
     def traceability_summary(finding)
+      if finding.semantic_assessment_unavailable?
+        return "Semantic coverage could not be assessed; retry assessment or link verified existing work. No implementation gap is claimed."
+      end
       return "GitHub coverage could not be read for this artifact; restore access or retry. No implementation gap is claimed." if finding.unverifiable?
 
       finding.state.humanize
