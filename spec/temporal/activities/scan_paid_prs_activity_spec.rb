@@ -12866,6 +12866,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         source_pull_request_number: 42,
         trigger_type: "automatic",
         review_posted_at: reviewed_at,
+        review_url: "https://github.com/#{project.full_name}/pull/42#pullrequestreview-2",
         completed_at: 9.minutes.ago,
         external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
       stub_github_for_pr(
