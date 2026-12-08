@@ -32,6 +32,11 @@ module Activities
 
       resolved_count = result[:resolved].size
       failed_count = result[:failed].size
+      if input[:expected_head_sha].present?
+        ReviewThreads::FollowupAssessment.record_resolution!(agent_run,
+          head_sha: input[:expected_head_sha], resolved_ids: result[:resolved], failed_count: failed_count,
+          thread_versions: input[:thread_versions])
+      end
 
       result[:failed].each do |failure|
         logger.warn(

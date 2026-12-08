@@ -127,6 +127,9 @@ RSpec.describe Activities::ResolveReviewThreadsActivity do
 
       # @spec FOCUSED-RUN-011
       it "resolves a finding when its assessed head and thread version are unchanged" do
+        agent_run.update!(status: "no_output", error_message: "no_changes")
+        ReviewThreads::FollowupAssessment.record!(agent_run, status: "authorized", reason: "supported_resolution",
+          head_sha: "assessed-head", thread_versions: thread_versions)
         expect(github_client).not_to receive(:pull_request)
         allow(github_client).to receive(:pull_request_ref_oids).with(project.full_name, 42)
           .and_return(base: "base-sha", head: "assessed-head")
@@ -142,6 +145,9 @@ RSpec.describe Activities::ResolveReviewThreadsActivity do
         )
 
         expect(result).to include(resolved_count: 1, failed_count: 0)
+        expect(ReviewThreads::FollowupAssessment.summary_for(agent_run.reload))
+          .to eq(status: "resolved", resolved_count: 1, failed_count: 0)
+        expect(agent_run.status).to eq("no_output")
       end
     end
 

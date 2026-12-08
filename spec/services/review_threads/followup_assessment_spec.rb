@@ -71,4 +71,42 @@ RSpec.describe ReviewThreads::FollowupAssessment do
     expect(record.to_json).not_to include("Fix input")
     expect(run.status).to eq("no_output")
   end
+
+  # @spec FOCUSED-RUN-016
+  it "retains confirmed same-head resolutions across repeated calls without changing execution state" do
+    captured_versions = described_class.versions_for([ thread, other_thread ], project: project)
+    described_class.record!(run, status: "authorized", reason: "supported_resolution", head_sha: "head",
+      thread_versions: captured_versions)
+
+    described_class.record_resolution!(run, head_sha: "head", resolved_ids: [ "thread_1" ], failed_count: 1, thread_versions: captured_versions)
+    expect(described_class.summary_for(run.reload)).to eq(status: "partially_resolved", resolved_count: 1, failed_count: 1)
+    described_class.record_resolution!(run, head_sha: "head", resolved_ids: [ "thread_2" ], failed_count: 0, thread_versions: captured_versions)
+    described_class.record_resolution!(run, head_sha: "head", resolved_ids: [], failed_count: 0, thread_versions: captured_versions)
+
+    expect(described_class.summary_for(run.reload)).to eq(status: "resolved", resolved_count: 2, failed_count: 0)
+    expect(run.status).to eq("no_output")
+    expect(run.error_message).to eq("no_changes")
+  end
+
+  # @spec FOCUSED-RUN-016
+  it "does not attach resolution evidence to an unavailable assessment or another head" do
+    described_class.record!(run, status: "unavailable", reason: "provider_unsuccessful", head_sha: "head", thread_versions: versions)
+    described_class.record_resolution!(run, head_sha: "head", resolved_ids: [ "thread_1" ], failed_count: 0, thread_versions: versions)
+    expect(described_class.summary_for(run.reload)).to include(status: "unavailable", resolved_count: 0)
+
+    described_class.record!(run, status: "authorized", reason: "supported_resolution", head_sha: "new-head", thread_versions: versions)
+    described_class.record_resolution!(run, head_sha: "head", resolved_ids: [ "thread_1" ], failed_count: 0, thread_versions: versions)
+    expect(described_class.summary_for(run.reload)).to include(status: "authorized", resolved_count: 0)
+  end
+
+
+  # @spec FOCUSED-RUN-016
+  it "refuses a receipt when the assessed feedback changed at the same head" do
+    described_class.record!(run, status: "authorized", reason: "supported_resolution", head_sha: "head", thread_versions: versions)
+
+    described_class.record_resolution!(run, head_sha: "head", resolved_ids: [ "thread_1" ], failed_count: 0,
+      thread_versions: { "thread_1" => "different-version" })
+
+    expect(described_class.summary_for(run.reload)).to include(status: "authorized", resolved_count: 0)
+  end
 end

@@ -65,12 +65,28 @@ module ApplicationHelper
     "rate_limited" => { bg: "bg-orange-100", text: "text-orange-700", label: "Rate Limited" }
   }.freeze
 
-  def agent_run_status_badge(status)
+  def agent_run_status_badge(status, run: nil)
     styles = AGENT_RUN_STATUS_STYLES[status] || AGENT_RUN_STATUS_STYLES["queued"]
-    tag.span(
+    badge = tag.span(
       styles[:label],
       class: "inline-flex items-center rounded-md #{styles[:bg]} px-2 py-1 text-xs font-medium #{styles[:text]}"
     )
+    summary = ReviewThreads::FollowupAssessment.summary_for(run) if run
+    return badge unless summary
+
+    label = case summary[:status]
+    when "resolved", "partially_resolved"
+      "#{pluralize(summary[:resolved_count], 'review thread')} resolved" +
+        (summary[:failed_count].positive? ? "; #{summary[:failed_count]} failed" : "")
+    when "pending" then "Review reconciliation pending"
+    when "unavailable" then "Review assessment unavailable"
+    when "inconclusive" then "Review findings unresolved"
+    when "authorized" then "Resolution approved"
+    when "resolution_failed" then "Thread resolution failed"
+    end
+    color = summary[:status] == "resolved" ? "text-green-700" : "text-amber-700"
+    safe_join([ badge, tag.span(label, class: "text-xs #{color}",
+      title: "Historical review outcome; does not establish current PR readiness.") ], " ")
   end
 
   def guardrail_violation_type_for(agent_run)
