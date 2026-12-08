@@ -73,6 +73,7 @@ module ReviewDependencyImages
     end
 
     def self.provision_options(run, options)
+      requested = run.external_metadata.to_h[KEY]
       snapshot = current!(run)
       return options unless snapshot
 
@@ -83,8 +84,17 @@ module ReviewDependencyImages
       verify_local!(snapshot, Containers.backend_for(host))
 
       options.merge(image: snapshot.fetch("image"))
-    rescue Docker::Error::NotFoundError
-      raise UnavailableError, "Prepared image is unavailable on selected host"
+    rescue UnavailableError, Docker::Error::DockerError => error
+      if run.trigger_type == "automatic" && run.goal == "review" && run.source_pull_request_number.present? &&
+          options[:image].blank? && requested.is_a?(Hash) && requested["selection_mode"] == "automatic" &&
+          AutomaticSelection.record_fallback!(run, reason: "image_validation_failed",
+            state: run.external_metadata.to_h[AutomaticSelection::KEY].to_h, rejected_selection: requested)
+        return options
+      end
+
+      raise UnavailableError, "Prepared image is unavailable on selected host" if error.is_a?(Docker::Error::NotFoundError)
+
+      raise
     end
   end
 end

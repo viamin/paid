@@ -19,6 +19,8 @@ module ReviewDependencyImages
 
       selected = run.external_metadata.to_h[Selection::KEY]
       return if selected.present? && !(selected.is_a?(Hash) && selected["selection_mode"] == "automatic")
+      state = run.external_metadata.to_h[KEY]
+      return if selected.blank? && state.is_a?(Hash) && state["version"] == 1 && state["status"] == "fallback"
 
       unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project)
         return record_fallback!(run, reason: "automatic_selection_disabled")
@@ -68,14 +70,14 @@ module ReviewDependencyImages
         (state["head_sha"].blank? || state["head_sha"] == head_sha)
     end
 
-    def self.record_fallback!(run, reason:, state: {})
+    def self.record_fallback!(run, reason:, state: {}, rejected_selection: nil)
       run.with_lock do
         return if run.container_id.present?
 
         selected = run.external_metadata.to_h[Selection::KEY]
         if selected.present?
           return unless selected.is_a?(Hash) && selected["selection_mode"] == "automatic" &&
-            !FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project)
+            (!FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project) || selected == rejected_selection)
         end
 
         run.update!(external_metadata: run.external_metadata.except(Selection::KEY).merge(
@@ -98,6 +100,8 @@ module ReviewDependencyImages
       snapshot = compatible_snapshot
       @run.with_lock do
         return if @run.container_id.present? || @run.external_metadata.to_h[Selection::KEY].present?
+        state = @run.external_metadata.to_h[KEY]
+        return if state.is_a?(Hash) && state["version"] == 1 && state["status"] == "fallback"
 
         @run.update!(external_metadata: @run.external_metadata.merge(
           KEY => @state.merge("status" => "selected", "agent_image_id" => snapshot.fetch("agent_image_id")),

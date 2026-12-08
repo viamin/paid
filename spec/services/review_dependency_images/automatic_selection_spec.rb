@@ -47,6 +47,32 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     run.reload.external_metadata["automatic_review_dependencies"]
   end
 
+  # @spec CONTAINER-RUNTIME-081
+  it "keeps an admitted ordinary fallback instead of selecting the same image on provisioning retry" do
+    run.update!(external_metadata: { described_class::KEY => {
+      "version" => 1, "status" => "fallback", "reason" => "image_validation_failed", "head_sha" => "c" * 40
+    } })
+    expect(client).not_to receive(:pull_request_ref_oids)
+
+    admit
+
+    expect(run.reload.external_metadata).not_to have_key(ReviewDependencyImages::Selection::KEY)
+    expect(admission).to include("status" => "fallback", "reason" => "image_validation_failed")
+  end
+
+  # @spec CONTAINER-RUNTIME-081
+  it "does not replace a fallback admitted during input resolution", :readiness_selection_race do
+    allow(client).to receive(:pull_request_ref_oids) do
+      described_class.record_fallback!(run, reason: "image_validation_failed")
+      { base: "b" * 40, head: "c" * 40 }
+    end
+
+    admit
+
+    expect(run.reload.external_metadata).not_to have_key(ReviewDependencyImages::Selection::KEY)
+    expect(admission).to include("status" => "fallback", "reason" => "image_validation_failed")
+  end
+
   # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
   it "falls back to ordinary container options when no compatible image exists" do
     dependency_build.update!(agent_image: nil)
