@@ -685,7 +685,7 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(run.error_message).to include("Authorization for analyze_issue was withdrawn")
     end
 
-    # @spec AUTOMATION-PHASES-020 @spec PROJECT-DELEGATION-010
+    # @spec AUTOMATION-PHASES-020 @spec PROJECT-DELEGATION-009
     it "keeps an authorized acceptance audit queued when issue preparation is disabled" do
       issue = stalled_closeout_issue
       delegate_issue_closure!
@@ -708,7 +708,7 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(run.error_message).to include("Authorization for analyze_issue was withdrawn")
     end
 
-    # @spec PROJECT-DELEGATION-010
+    # @spec PROJECT-DELEGATION-009
     it "cancels an acceptance audit whose delegated closure authority was withdrawn" do
       issue = stalled_closeout_issue
       delegate_issue_closure!
@@ -720,7 +720,7 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(run.error_message).to include("Authorization for analyze_issue was withdrawn")
     end
 
-    # @spec PARTIAL-CLOSEOUT-066
+    # @spec PARTIAL-CLOSEOUT-070
     it "marks a withdrawn acceptance audit as a deferral rather than an operator cancellation" do
       issue = stalled_closeout_issue
       delegate_issue_closure!
@@ -741,6 +741,52 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(described_class.call(run)).to be true
       expect(run.reload.status).to eq("cancelled")
       expect(run.error_message).to include("Authorization for analyze_issue was withdrawn")
+    end
+
+    # @spec AUTOMATION-PHASES-020 PARTIAL-CLOSEOUT-070
+    it "does not attach closeout recovery metadata to an ordinary phase cancellation" do
+      issue = create(:issue, project:, github_state: "open")
+      run = queued_auto_pick_run(issue:)
+      configure_phases({ "coding" => false })
+
+      expect(described_class.call(run)).to be(true)
+
+      expect(run.reload.status).to eq("cancelled")
+      expect(run.external_metadata).not_to have_key(AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-070
+    it "records audit deferral metadata in the same run update as cancellation" do
+      issue = stalled_closeout_issue
+      delegate_issue_closure!
+      run = automatic_acceptance_audit(issue)
+      revoke_issue_closure!
+      updates = []
+      subscriber = lambda do |*, payload|
+        updates << payload[:sql] if payload[:sql].start_with?('UPDATE "agent_runs"')
+      end
+
+      ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+        described_class.call(run)
+      end
+
+      expect(run.reload.status).to eq("cancelled")
+      expect(run.external_metadata[AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY]).to be(true)
+      expect(updates.size).to eq(1)
+    end
+
+    # @spec AUTOMATION-PHASES-020
+    it "does not let an audit-mode request authorize a coding goal" do
+      issue = stalled_closeout_issue
+      delegate_issue_closure!
+      run = automatic_acceptance_audit(issue)
+      run.update!(goal: "create_pr")
+      configure_phases({ "coding" => false, "issue_preparation" => false, "merge" => true })
+
+      policy = described_class.effective_policy_for(run)
+
+      expect(policy.permitted?).to be(false)
+      expect(policy.reason).to eq(:phase_disabled)
     end
 
     # @spec PARTIAL-CLOSEOUT-041

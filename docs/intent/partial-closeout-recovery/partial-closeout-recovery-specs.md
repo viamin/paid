@@ -4,6 +4,22 @@
 > recoverable (#4120). Status markers: `[x]` implemented · `[ ]` active gap ·
 > `[D]` deferred. Each ID is a grep target (`grep -r PARTIAL-CLOSEOUT-001`).
 
+- [ ] **PARTIAL-CLOSEOUT-070** — When the system cancels an acceptance audit
+  before execution because its governing authority was withdrawn, Paid SHALL
+  record a typed deferral marker in the same run update as cancellation.
+  Ordinary phase cancellations SHALL NOT carry this closeout-recovery marker.
+  A sweep MAY admit a fresh report-only audit only through current authority
+  and ordinary admission, preserving the cancelled run, consumed request and
+  source-generation attempt budget. Nondelegated audits SHALL report their
+  actual phase blocker rather than a closure withdrawal that never occurred.
+  Intentional cancellations and cancellations after execution started SHALL
+  NOT be revived. Repeated sweeps SHALL retain one open request and one live
+  audit; recovery SHALL NOT grant coding or closure authority.
+  *Code:* `AgentRuns::RecheckIssueEligibility`, `AgentRun#cancel!`,
+  `PartialCloseouts::AutoAudit`.
+  *Test:* `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-066** — When Paid accepts a refreshed source-closure
   assessment, it SHALL bind the result to the complete criterion inventory from
   the current approved-intent revision, retaining stable criterion identities

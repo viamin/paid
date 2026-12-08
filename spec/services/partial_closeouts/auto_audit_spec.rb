@@ -364,6 +364,115 @@ RSpec.describe PartialCloseouts::AutoAudit do
     expect(state.max_attempts).to eq(3)
   end
 
+  # @spec PARTIAL-CLOSEOUT-070
+  describe "pre-start authorization deferrals" do
+    before do
+      FeatureFlags.enable!(:automation_phases, project:)
+      configure_audit_phases(preparation: true)
+    end
+
+    def configure_audit_phases(preparation:)
+      project.update!(Automation::PhaseSettings::SETTINGS_KEY => {
+        Automation::PhaseSettings::PHASES_KEY => {
+          "issue_preparation" => preparation, "coding" => true, "merge" => true
+        }
+      })
+    end
+
+    def delegate_closure
+      FeatureFlags.enable!(:project_delegation, project:)
+      create(:project_delegation_posture, project:, selected_by: owner)
+    end
+
+    def cancelled_audit(system_deferral: true, started: false)
+      run = Issues::RequestAcceptanceAudit.call(issue:, actor: owner, origin: :automatic).agent_run
+      metadata = system_deferral ? { AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY => true } : {}
+      run.update!(status: "cancelled", completed_at: 1.hour.ago,
+        started_at: started ? 2.hours.ago : nil, external_metadata: metadata)
+      run
+    end
+
+    it "recovers a delegated deferral without enabling issue preparation or reviving history" do
+      delegate_closure
+      configure_audit_phases(preparation: false)
+      old = cancelled_audit
+      request = old.continuation_request
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run).to have_attributes(goal: "analyze_issue", trigger_type: "automatic")
+      expect(result.agent_run.continuation_request.evidence).to include(request.evidence)
+      expect(old.reload.status).to eq("cancelled")
+      expect(request.reload.status).to eq("consumed")
+      expect(Automation::PhaseSettings.call(project).phase_enabled?("issue_preparation")).to be(false)
+    end
+
+    it "recovers a nondelegated deferral under its enabled issue-preparation policy" do
+      old = cancelled_audit
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run.id).not_to eq(old.id)
+      expect(result.agent_run.continuation_request.evidence["closeout_policy_signature"]).to be_nil
+      expect(old.reload.status).to eq("cancelled")
+    end
+
+    it "reports a disabled preparation phase rather than a nonexistent closure withdrawal" do
+      cancelled_audit
+      configure_audit_phases(preparation: false)
+
+      expect(described_class.call(issue:).code).to eq(:phase_disabled)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "keeps a revoked captured closure authority blocked" do
+      delegate_closure
+      old = cancelled_audit
+      project.delegation_posture.update!(level: "conservative", revision: 2, enabled_action_classes: [])
+
+      expect(described_class.call(issue:).code).to eq(:closure_authority_withdrawn)
+      expect(issue.agent_runs.count).to eq(1)
+      expect(old.reload.status).to eq("cancelled")
+    end
+
+    it "does not revive an operator cancellation without the system marker" do
+      cancelled_audit(system_deferral: false)
+
+      expect(described_class.call(issue:).code).to eq(:already_audited)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "does not revive a marked cancellation after execution started" do
+      cancelled_audit(started: true)
+
+      expect(described_class.call(issue:).code).to eq(:already_audited)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "keeps pre-start deferrals inside the existing source-generation attempt budget" do
+      3.times { cancelled_audit }
+
+      expect(described_class.call(issue:).code).to eq(:retry_exhausted)
+      expect(issue.agent_runs.count).to eq(3)
+      expect(issue.agent_runs.pluck(:status)).to all(eq("cancelled"))
+    end
+
+    it "does not admit another successor while the recovered audit remains queued" do
+      delegate_closure
+      cancelled_audit
+      first = described_class.call(issue:)
+
+      second = described_class.call(issue:)
+
+      expect(first).to be_scheduled
+      expect(second).not_to be_scheduled
+      expect(issue.agent_runs.where(status: "queued").count).to eq(1)
+      expect(IssueContinuationRequest.where(issue:, status: "queued").count).to eq(1)
+    end
+  end
+
   # @spec PARTIAL-CLOSEOUT-056
   it "reports a deterministic failure as the retry state's reason" do
     first = described_class.call(issue:)

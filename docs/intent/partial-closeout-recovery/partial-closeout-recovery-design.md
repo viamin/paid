@@ -1266,6 +1266,23 @@ SQL/badge parity contract (QUEUE-TIER-007); automatic joins and already claimed
 work keep their ordering. Scheduling intent grants no new execution or closure
 authority, and the existing dequeue checks remain authoritative.
 
+### Pre-start authorization deferrals
+
+A system cancellation before an acceptance audit starts records a typed
+authorization-deferral marker with the cancellation. Ordinary phase
+cancellations need no closeout-recovery metadata. Recovery reuses dequeue's
+current effective policy: captured delegation must still match, while an
+audit without delegation remains under Issue preparation. A disabled phase
+is reported as that phase blocker, not as withdrawn closure authority.
+
+A fresh audit passes ordinary admission under the issue lock, retaining the
+old cancelled run and consumed request. Every attempt still counts against
+the existing source-generation budget, and the one-open-request and active-run
+constraints remain in force. A cancellation without the system marker or
+after execution started remains terminal for that generation. Recovery never
+turns scheduling priority into authority, starts replacement coding, or
+accepts the issue.
+
 ### Stale prerequisite-audit recovery (#5057)
 
 An active partial-closeout notification continues to block implementation,
