@@ -35,7 +35,7 @@
   *Code:* `config/initializers/exception_notification.rb`.
   *Test:* `spec/integration/exception_notification/rack_spec.rb`.
 
-- [ ] **EXCEPTION-NOTIFY-005** — When Paid files an allowlisted exception
+- [x] **EXCEPTION-NOTIFY-005** — When Paid files an allowlisted exception
   incident as an issue, it SHALL require the trusted issue-analysis and
   enhancement path to record a revision-bound, assessable repair target before
   implementation. The target SHALL be grounded by the agent in incident and
