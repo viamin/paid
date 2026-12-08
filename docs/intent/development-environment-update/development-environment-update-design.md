@@ -528,6 +528,12 @@ Use the existing unchanged 120-second exclusive SDK protocol for the complete
 old cohort. Revalidate target source after acknowledgement and before recording
 stop intent. Busy, changing or unknown observations defer before signals.
 
+Determine GoodJob liveness from native advisory claims and process ownership.
+Keep active and unknown row owners blocking, including claims that precede a
+perform timestamp. Retained interrupted history and natively inactive owners
+remain available for ordinary recovery. Preserve histories, attempt counts and
+scheduling inputs during the read-only check.
+
 An absent editing-checkout Overmind socket, including a command failure normalized
 by the generation manager, may use an orphaned primary tmux
 binding only after bounded discovery proves one user-owned server and its exact

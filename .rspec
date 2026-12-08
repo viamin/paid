@@ -3,7 +3,7 @@
 --color
 --profile 5
 
---pattern .ephemeral-tests/goodjob_shutdown_probe_spec.rb
+--pattern spec/lib/paid/dev_executor_job_preflight_spec.rb
 --format json
 --out tmp/test_prof/report.json
---seed 6074
+--seed 6216
