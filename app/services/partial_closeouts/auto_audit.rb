@@ -121,10 +121,13 @@ module PartialCloseouts
         run.external_metadata[AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY].present?
     end
 
-    # Recovery and dequeue use the same authority, including the ordinary
-    # Issue preparation policy when no delegated signature was captured.
+    # A fresh request captures current authority without reviving the old
+    # execution. An old delegated request cannot fall back after withdrawal.
     # @spec PARTIAL-CLOSEOUT-070
     def recover_deferral(run)
+      return if AuditAuthority.authority_in_place?(issue:)
+      return :closure_authority_withdrawn if run.continuation_request.evidence["closeout_policy_signature"].present?
+
       policy = AgentRuns::RecheckIssueEligibility.effective_policy_for(run)
       policy.reason if policy && !policy.permitted?
     end

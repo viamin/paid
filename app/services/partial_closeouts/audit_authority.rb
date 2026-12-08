@@ -3,7 +3,8 @@
 module PartialCloseouts
   # Captured delegated Merge/issue-closure authority for report-only audits.
   # Without a captured signature, the caller retains Issue preparation policy.
-  # Dequeue and recovery require the captured authority to remain current.
+  # Dequeue binds the captured signature; recovery needs current authority
+  # for a fresh request instead of restarting the cancelled execution.
   # @spec AUTOMATION-PHASES-020 PROJECT-DELEGATION-009
   class AuditAuthority
     Decision = Data.define(:permitted, :reason) do
@@ -12,6 +13,11 @@ module PartialCloseouts
 
     def self.call(issue:, request: nil)
       new(issue:, request:).call
+    end
+
+    def self.authority_in_place?(issue:)
+      issue.project&.reload
+      Issues::AutoResolveCloseout.authority_signature(issue).present?
     end
 
     def initialize(issue:, request: nil)

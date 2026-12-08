@@ -490,6 +490,21 @@ RSpec.describe PartialCloseouts::AutoAudit do
       expect(issue.agent_runs.where(status: "queued").count).to eq(1)
       expect(IssueContinuationRequest.where(issue:, status: "queued").count).to eq(1)
     end
+
+    it "captures newly delegated authority instead of upgrading the old nondelegated request" do
+      old = cancelled_audit
+      delegate_closure
+      configure_audit_phases(preparation: false)
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run.continuation_request.evidence.fetch("closeout_policy_signature"))
+        .to eq(Issues::AutoResolveCloseout.authority_signature(issue))
+      expect(old.continuation_request.evidence.fetch("closeout_policy_signature")).to be_nil
+      expect(old.reload.status).to eq("cancelled")
+      expect(old.continuation_request.reload.status).to eq("consumed")
+    end
   end
 
   # @spec PARTIAL-CLOSEOUT-056
