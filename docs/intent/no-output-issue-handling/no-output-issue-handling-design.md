@@ -172,6 +172,15 @@ owner or the external prerequisite and its release condition. It is surfaced
 as a blocking Inbox remediation item, not a clarifying question, and never
 suggests a retry before that release condition changes.
 
+A replacement disposition reconciles the old question state and Paid-owned
+needs-input label, even when delivery remains paused. Issue-state decisions
+reload under the issue lock so a newly recorded human-review hold wins.
+Validated non-blocked assessments resolve the old no-output technical notice
+through `Notifications::Resolve`; other prerequisites and notification history
+remain intact. Persisted provenance distinguishes a validated question from an
+unavailable-assessment fallback, so retries cannot retire a concrete blocker
+on unknown evidence.
+
 Reconciliation does not replace an explicit pause, human hold, retry limit,
 or active ownership. A persisted assessment is bound to a digest of its
 semantic inputs: issue title and body plus bounded run output. Paid-owned label
