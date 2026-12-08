@@ -25,6 +25,11 @@ class GithubClient
   DEFAULT_CHECK_RUNS_MAX_PAGES = 10
   PULL_REQUEST_REVIEWS_MAX_PAGES = 10
   WORKFLOW_RUNS_PER_PAGE = 100
+  OPTIONAL_SCREENSHOT_WORKFLOW_PATHS = %w[
+    .github/workflows/pr-screenshots.yml
+    .github/workflows/pr-screenshots-publish.yml
+  ].freeze
+  private_constant :OPTIONAL_SCREENSHOT_WORKFLOW_PATHS
   RETRY_MAX = 3
   RETRY_INTERVAL = 0.5
   RETRY_INTERVAL_RANDOMNESS = 0.5
@@ -862,6 +867,12 @@ class GithubClient
   #
   # Keep the highest run ID for each workflow, independent of response order.
   # Only a complete inventory can prove which exact-head runs it supersedes.
+  # In viamin/paid, .github/workflows/pr-screenshots.yml and
+  # .github/workflows/pr-screenshots-publish.yml are optional. Completed startup
+  # failures are omitted only after an additional uncached read proves matching
+  # workflow identity, canonical path and disabled_manually state. GitHub @ref
+  # suffixes are normalized; optional lookup outages retain every run. Global
+  # credential-refresh and rate-limit handling remain unchanged.
   #
   # @param repo [String] Repository in "owner/name" format
   # @param sha [String] Commit SHA
@@ -871,7 +882,7 @@ class GithubClient
     handle_errors do
       response = client.repository_workflow_runs(repo, head_sha: sha, per_page: WORKFLOW_RUNS_PER_PAGE)
 
-      truncated = response.total_count != response.workflow_runs.size || response.total_count > WORKFLOW_RUNS_PER_PAGE
+      truncated = !response.total_count.is_a?(Integer) || response.total_count != response.workflow_runs.size || response.total_count > WORKFLOW_RUNS_PER_PAGE
 
       if truncated
         Rails.logger.warn(
@@ -886,7 +897,10 @@ class GithubClient
       latest_per_workflow = response.workflow_runs.group_by(&:workflow_id)
         .transform_values { |workflow| workflow.max_by { |run| run.id.to_i } }
 
-      runs = latest_per_workflow.values.map do |wr|
+      applicable = latest_per_workflow.values.reject do |run|
+        !truncated && disabled_optional_startup?(repo, sha, run)
+      end
+      runs = applicable.map do |wr|
         superseded = unless truncated || wr.head_sha != sha || !wr.workflow_id.is_a?(Integer) || !wr.id.is_a?(Integer)
           response.workflow_runs.filter_map do |older|
             older.id if older.workflow_id == wr.workflow_id && older.head_sha == sha && older.id.is_a?(Integer) && older.id.positive? && older.id < wr.id
@@ -1889,9 +1903,17 @@ class GithubClient
   # @param number [Integer] Pull request number
   # @param per_page [Integer, nil] When set, fetches a single page of this size
   #   (no auto-pagination). When nil, auto-paginates all comments.
+  # @param review_id [Integer, nil] Fetch complete, bounded evidence for this review only.
   # @return [Array<Hash>] Comments with :id, :user_login, :body, :created_at, :path, :pull_request_review_id keys
-  def pull_request_review_comments(repo, number, per_page: nil)
+  # @spec REVIEW-PR-010
+  def pull_request_review_comments(repo, number, per_page: nil, review_id: nil)
     handle_errors do
+      if review_id
+        raise IncompleteReviewsError, "Review publication requires complete comment evidence" if per_page
+
+        next bounded_review_publication_comments(repo, number, review_id)
+      end
+
       comments = if per_page
         client.pull_request_comments(repo, number, per_page: per_page)
       else
@@ -2118,6 +2140,50 @@ class GithubClient
   }.freeze
 
   private
+
+  def bounded_review_publication_comments(repo, number, review_id)
+    unless review_id.to_s.match?(/\A[1-9]\d*\z/)
+      raise IncompleteReviewsError, "Review comment identity is unavailable"
+    end
+
+    path = "#{Octokit::Repository.path(repo)}/pulls/#{number}/reviews/#{review_id}/comments"
+    records = []
+    bytes = 0
+    REVIEW_THREAD_MAX_PAGES.times do |index|
+      page = client.get(path, per_page: 100, page: index + 1)
+      unless page.is_a?(Array) && page.all? { |comment| comment.respond_to?(:to_h) && comment.to_h.is_a?(Hash) }
+        raise IncompleteReviewsError, "Review comment page is malformed"
+      end
+
+      page_records = page.map { |comment| comment.to_h.deep_symbolize_keys }
+      records.concat(page_records)
+      bytes += page_records.to_json.bytesize
+      if records.size > REVIEW_THREAD_MAX_COMMENTS || bytes > REVIEW_THREAD_MAX_BYTES
+        raise IncompleteReviewsError, "Review comments exceed the evidence budget"
+      end
+      response = client.last_response
+      raise IncompleteReviewsError, "Review comment pagination is unavailable" unless response
+      next if response.rels[:next].present?
+
+      return records.map { |record| normalize_review_publication_comment(record, review_id) }
+    end
+    raise IncompleteReviewsError, "Review comments remain incomplete at the page budget"
+  end
+
+  def normalize_review_publication_comment(record, review_id)
+    unless record[:id].to_s.match?(/\A[1-9]\d*\z/) && record[:pull_request_review_id].to_s == review_id.to_s
+      raise IncompleteReviewsError, "Review comment lineage is unavailable"
+    end
+
+    {
+      id: record[:id],
+      user_login: record[:user].is_a?(Hash) ? record[:user][:login] : nil,
+      body: record[:body],
+      created_at: parse_timestamp(record[:created_at]),
+      path: record[:path],
+      pull_request_review_id: record[:pull_request_review_id]
+    }
+  end
 
   def issue_comments_batch_query(repo, owner, name, issue_numbers)
     nodes_subquery = issue_numbers.map do |number|
@@ -2670,6 +2736,37 @@ class GithubClient
       health_endpoint: health_endpoint,
       error: e.message
     )
+    false
+  end
+
+  # @spec AUTO-MERGE-016
+  def disabled_optional_startup?(repo, sha, run)
+    return false unless repo == "viamin/paid"
+    return false unless sha.is_a?(String) && !sha.empty? && run.head_sha == sha &&
+      run.id.is_a?(Integer) && run.id.positive? && run.workflow_id.is_a?(Integer) && run.workflow_id.positive? &&
+      run.status == "completed" && run.conclusion == "startup_failure"
+
+    path = run[:path]
+    return false unless path.is_a?(String)
+
+    path = path.split("@", 2).first
+    return false unless OPTIONAL_SCREENSHOT_WORKFLOW_PATHS.include?(path)
+
+    workflow = client.get("repos/#{repo}/actions/workflows/#{run.workflow_id}", headers: { "Cache-Control" => "no-cache" })
+    return false unless workflow.is_a?(Hash) || workflow.is_a?(Sawyer::Resource)
+    return false unless workflow[:id].is_a?(Integer) && workflow[:id] == run.workflow_id &&
+      workflow[:path] == path && workflow[:state] == "disabled_manually"
+
+    Rails.logger.info(message: "github_client.optional_workflow_disabled", repo: repo, sha: sha,
+      workflow_id: run.workflow_id, run_id: run.id, path: path, conclusion: run.conclusion)
+    true
+  rescue Octokit::Error, Faraday::Error => error
+    raise if error.is_a?(Octokit::Unauthorized) || error.is_a?(Octokit::TooManyRequests) ||
+      (error.is_a?(Octokit::Error) && error.response_status == 429) ||
+      (error.is_a?(Octokit::Forbidden) && error.message.include?("rate limit"))
+
+    Rails.logger.warn(message: "github_client.optional_workflow_state_unavailable", repo: repo, sha: sha,
+      workflow_id: run.workflow_id, run_id: run.id, path: path, error_class: error.class.name)
     false
   end
 

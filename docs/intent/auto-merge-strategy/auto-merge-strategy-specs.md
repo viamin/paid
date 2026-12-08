@@ -226,7 +226,11 @@
   tenant authorization, cost admission, or concurrent duplicate request SHALL
   fail closed. The normal conflict-repair scope gate SHALL consume only a
   complete current-head decision record and preserve original evidence when no
-  reassessment exists.
+  reassessment exists. A terminal timeout SHALL qualify only when the latest
+  coding and push phases completed in order and a subsequent failed completion
+  retains scope evidence bound to the same pre-run, base and result SHAs. Missing,
+  superseded, failed or reordered phases and mismatched evidence SHALL refuse
+  before provider or harness work. Reassessment SHALL preserve the timeout.
   *Code:* `app/services/conflict_repairs/reassess_scope.rb`,
   `app/models/conflict_repair_scope_evidence.rb`,
   `app/services/pull_requests/conflict_repair_scope_gate.rb`.
@@ -242,17 +246,35 @@
   outcomes are immutable, idempotent records, while a later successful bounded
   request may supersede unavailable evidence for the same artifact range.
 
+- [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
+  SHALL use one finite 45-second monotonic deadline, including provider metadata,
+  comparisons, isolated semantic preparation/execution/cleanup, and immutable
+  publication. Provider work SHALL reduce the remaining semantic allocation;
+  publication SHALL retain a bounded reserve within the same deadline. Exhaustion
+  SHALL never start a fallback or publish approval, and ordinary adapter rescues
+  SHALL not swallow the enclosing deadline or cancellation. Bounded phase timing
+  SHALL identify setup, comparison, semantic and publication costs without prompts,
+  credentials or raw provider output. Existing authority, tenant checks, immutable
+  evidence, finite retry attempts and merge stops remain authoritative.
+  *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`,
+  `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
+  `spec/services/llm/request_spec.rb`.
+
 - [x] **AUTO-MERGE-011** — When an automatic merge-conflict repair run
   reaches existing-PR completion, the completion activity SHALL bound the
   semantic scope assessment and its required durable bookkeeping within one
-  finite enclosing activity deadline. The execute-entry PR metadata read and
-  comparison reads that gather assessment evidence SHALL be bounded by that
+  finite enclosing activity deadline. The execute-entry PR metadata, uncached
+  base/head ref reads and comparison reads that gather assessment evidence SHALL be bounded by that
   same enclosing budget, and their elapsed time SHALL be deducted before the
   assessment request is admitted; the assessment request SHALL receive
   only the enclosing budget remaining after a deliberate publication
   reserve, and a retry of that activity SHALL reuse the persisted assessment
   bound to the exact recorded pre-run, integration-base, and pushed head
-  SHAs instead of re-assessing, so retries add no LLM spend. When no
+  SHAs instead of re-assessing, so retries add no LLM spend. The current
+  provider head SHALL match the
+  producer result before reuse or assessment, and the current base ref SHALL
+  supply the integration comparison. Missing refs, a moved head or failed ref
+  reads SHALL produce an unavailable assessment without an LLM request. When no
   assessment budget remains after the reserve — or a bounded PR metadata or
   comparison read exhausts it — the activity SHALL record an
   unavailable assessment without issuing a request. A malformed, unavailable,
@@ -284,7 +306,9 @@
   large-base-import/small-repair case stays within the established bounded
   context. Every unverified path SHALL receive bounded diff evidence as a
   complete or truthfully excerpt-marked patch or an explicit no-patch note
-  (binary or API-omitted). When the complete inventory or per-path evidence
+  (binary or API-omitted) for each applicable comparison side. Overlapping
+  paths SHALL reserve at least 200 characters per available textual side,
+  or that side's complete shorter patch, within the existing total budget. When the complete inventory or per-path evidence
   cannot be held within the established bounds, or path metadata contains
   control characters, Paid SHALL fail closed before the harness call with an
   explicit input-coverage reason rather than omit paths the response must
@@ -299,6 +323,7 @@
   `app/services/conflict_repairs/scope_evidence.rb`,
   `app/services/github_client.rb` (`#compare_files_payload`).
   *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`,
+  `spec/services/conflict_repairs/scope_evidence_spec.rb`,
   `spec/services/github_client_spec.rb`.
 - [x] **AUTO-MERGE-012** — Technical acceptance, integration, and verification
   stops SHALL be bounded internal PR state, independent of GitHub labels.
@@ -331,3 +356,77 @@
   `app/services/automation/signals/pull_request_collector.rb`.
   *Test:* `spec/jobs/auto_release_evaluation_job_spec.rb`,
   `spec/services/automation/signals/pull_request_collector_spec.rb`.
+
+- [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
+  artifact-only scope reassessment per failed automatic conflict-repair producer,
+  or timed-out producer satisfying AUTO-MERGE-011, when the current exact range
+  has unavailable evidence. Admission SHALL reserve
+  one existing follow-up allowance and atomically persist its job identity and
+  range. Current actor authorization, conflict-repair and continuation policy,
+  trusted unpaused work, cost and PR token limits SHALL remain enforced at
+  admission and execution, with authorization checked again before evidence
+  publication. Reassessment SHALL use the existing harness scope assessor,
+  fence both provider revisions, and have a 45-second ceiling. A completed
+  assessment allowance SHALL be consumed only by a valid approved or rejected
+  decision. Before each external execution, recovery SHALL durably reserve one
+  attempt from a finite default budget of three attempts within fifteen minutes
+  of admission; timeout and classified transient provider or transport failures
+  consume an attempt and actual cost, then use bounded backoff with jitter for a
+  successor delivery. Harness and provider retry classification SHALL use error type, HTTP
+  status or a typed transport cause; missing resources, other non-transient API
+  failures and unclassified errors SHALL be terminal. Generic explanation text
+  SHALL NOT grant retry authority.
+  Before persisting or enqueueing any successor, recovery SHALL recheck fresh
+  compatible protocol-2 consumer evidence. Lost compatibility SHALL refuse
+  further automatic delivery with an actionable restoration reason, preserving
+  the original job identity, deadline, consumed attempts and follow-up allowance.
+  Legacy queued deliveries SHALL retain their original admission time,
+  single execution allowance and consumed attempt history;
+  adding budget fields SHALL NOT restart their window. Deterministic incomplete or truncated comparison evidence,
+  invalid configuration or authentication failures, and valid approval or rejection
+  SHALL record an actionable terminal category and SHALL NOT repeat inference.
+  A queued request whose delivery failed before class instantiation with
+  `ActiveJob::UnknownJobClassError` MAY be redelivered once through the existing
+  job framework. Recovery SHALL retain its failed job record, consumed allowance and
+  failed delivery range, recheck current authority and budgets, and bind the
+  unchanged producer head to the current base. Replacement delivery identity SHALL
+  prevent replay of the failed job from executing the reserved assessment.
+  Started assessments and other
+  delivery failures SHALL NOT be retried through this exception.
+  Before initial reservation or replacement delivery, admission SHALL verify
+  fresh compatible GoodJob consumer advertisements and an available scheduler
+  for the recovery queue. Expanded retries SHALL require loaded protocol-2
+  bounded-attempt and typed assessor failure support. Missing, mixed-version, stale or partial capability
+  evidence SHALL enqueue no job and consume no new allowance. Advertisements
+  SHALL originate from the consumer process and prove loaded timeout-artifact
+  and replacement-range support; another process SHALL NOT stamp that identity.
+  Repeated scans, crashes and unavailable outcomes SHALL NOT replenish the
+  allowance. Approved or rejected current evidence SHALL NOT be reassessed
+  automatically. Recovery SHALL preserve the producer and original assessment;
+  only complete current approved evidence may release the scope gate, without
+  granting review, CI or merge credit.
+  *Code:* `app/services/conflict_repairs/automatic_scope_recovery.rb`,
+  `app/services/conflict_repairs/assess_scope.rb`,
+  `app/jobs/reassess_automatic_conflict_scope_job.rb`,
+  `app/services/conflict_repairs/scope_recovery_consumers.rb`,
+  `config/initializers/scope_recovery_consumer.rb`.
+  *Tests:* `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
+  `spec/services/conflict_repairs/assess_scope_spec.rb`,
+  `spec/models/good_job/process_scope_consumer_spec.rb`.
+
+- [x] **AUTO-MERGE-016** — When the repository administrator has explicitly
+  disabled a known optional screenshot workflow in `viamin/paid`, Paid MAY exclude
+  only its
+  pre-execution `startup_failure` from applicable workflow inventory after a
+  fresh provider read proves matching positive workflow identity, exact path
+  and `disabled_manually` state for the observed HEAD. Active, unknown,
+  unavailable, mismatched and incomplete observations SHALL remain blocking.
+  Canonical run paths SHALL ignore GitHub ref suffixes. Metadata lookup
+  permission and transport errors SHALL retain the run and other workflow
+  evidence without recording a shared GitHub health failure. Global credential
+  refresh and rate-limit handling SHALL remain unchanged.
+  Actual check failures and all CI, system and security workflow failures SHALL
+  remain unchanged. Historical provider records SHALL NOT be deleted or
+  rewritten, and Actions event policy SHALL NOT be broadened.
+  *Code:* `app/services/github_client.rb`.
+  *Tests:* `spec/services/github_client_spec.rb`.

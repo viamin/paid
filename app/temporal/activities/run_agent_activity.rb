@@ -410,11 +410,10 @@ module Activities
             bookkeeping_result = with_periodic_heartbeat("post_run_bookkeeping", runner) do
               # Evaluate pre-commit requirements against the working directory
               # before committing, so blocking failures prevent commits.
-              # Read-only audits use their selected verification plan rather
-              # than coding delivery hooks, which can consume the audit budget
-              # after its assessment has already returned.
-              # @spec LAYERED-VERIFY-010 LAYERED-VERIFY-024
-              if agent_run.repo_cloned? && !agent_run.enhance_issue_goal? && !agent_run.layered_verification_audit_goal?
+              # Review and audit goals retain their own validation, without
+              # coding delivery hooks or automatic commits after assessment.
+              # @spec LAYERED-VERIFY-010 LAYERED-VERIFY-024 QUALITY-LOOPS-011
+              if agent_run.repo_cloned? && !agent_run.goal.in?(%w[enhance_issue review layered_verification_audit])
                 record_verification_result(
                   agent_run,
                   fallback_result: runner_result[:verification_fallback_result]
@@ -3235,7 +3234,7 @@ module Activities
     #
     # The interval (default 30s) is well under the 120s heartbeat timeout
     # configured on the workflow side, giving plenty of margin.
-    # @spec TEMPORAL-ORCHESTRATION-029
+    # @spec TEMPORAL-ORCHESTRATION-034
     HEARTBEAT_INTERVAL = 30
 
     def with_periodic_heartbeat(*details, interval: HEARTBEAT_INTERVAL, agent_run: nil, on_heartbeat_failure: nil)

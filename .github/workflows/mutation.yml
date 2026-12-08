@@ -121,7 +121,7 @@ jobs:
         run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: true
@@ -216,7 +216,7 @@ jobs:
         run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: true

@@ -20,6 +20,7 @@ RSpec.describe DevcontainerFile, :no_db do
   let(:oh_my_pi_installer) { Rails.root.join(".devcontainer/install-oh-my-pi.sh").read }
   let(:ponytail_installer) { Rails.root.join(".devcontainer/install-ponytail.sh").read }
   let(:impeccable_installer) { Rails.root.join(".devcontainer/install-impeccable.sh").read }
+  let(:token_optimization_setup) { Rails.root.join(".devcontainer/setup-token-optimization.sh").read }
 
   it "installs opencode through the shared contract wrapper" do
     command = devcontainer.fetch("postCreateCommand").fetch("opencode")
@@ -65,6 +66,11 @@ RSpec.describe DevcontainerFile, :no_db do
     expect(impeccable_installer).to include('IMPECCABLE_PROVIDERS="${IMPECCABLE_PROVIDERS:-claude,codex,opencode,pi}"')
     expect(impeccable_installer).to include('IMPECCABLE_SCOPE="${IMPECCABLE_SCOPE:-global}"')
     expect(impeccable_installer).to include('npx --yes "$IMPECCABLE_PACKAGE" install')
+  end
+
+  # @spec AGENT-HARNESS-008
+  it "does not install the RTK OpenCode local plugin" do
+    expect(token_optimization_setup).not_to include("--opencode")
   end
 
   it "detaches plugin install steps from the lifecycle TTY so CLIs exit instead of hanging until timeout" do

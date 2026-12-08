@@ -8,6 +8,9 @@ RSpec.describe Automation::Strategies::AutoReview do
   let(:pull_request) do
     create(:issue, :pull_request, project: project, github_number: 42, paid_state: "new")
   end
+  let(:recovery_evidence) do
+    { head_sha: "abc123", review_run_id: 99, review_completed_at: "2026-12-08T10:00:00Z" }
+  end
 
   def evaluate(scan: nil)
     context = Automation::Context.build(
@@ -27,6 +30,31 @@ RSpec.describe Automation::Strategies::AutoReview do
   end
 
   describe "trigger routing" do
+    # @spec PR-ESCALATION-032
+    it "carries failure-streak recovery provenance into the dismissal decision" do
+      result = evaluate(scan: {
+        issue_id: pull_request.id, pr_number: 42,
+        phase: "escalated",
+        triggers: [ {
+          type: "dismiss_escalation",
+          owner_initiated: false,
+          escalation_reason: "failure_streak",
+          recovery_evidence: recovery_evidence,
+          details: "Current-head review recovered"
+        } ]
+      })
+
+      expect(result.to_h).to eq(decisions: [ {
+        type: "dismiss_escalation",
+        issue_id: pull_request.id,
+        draft: false,
+        owner_initiated: false,
+        escalation_reason: "failure_streak",
+        recovery_evidence: recovery_evidence,
+        details: "Current-head review recovered"
+      } ])
+    end
+
     # @spec REVIEW-PR-009
     it "does not queue a follow-up for a terminal review environment limitation" do
       result = evaluate(scan: {
@@ -34,6 +62,53 @@ RSpec.describe Automation::Strategies::AutoReview do
         pr_number: 42,
         phase: "ready",
         triggers: [ { type: "review_environment_unavailable" } ]
+      })
+
+      expect(result.to_h).to eq(decisions: [ { type: "noop" } ])
+    end
+
+    # @spec REVIEW-PR-009
+    %w[ci_failure merge_conflicts conversation_comments review_threads review_bot_threads changes_requested actionable_labels].each do |type|
+      %w[draft ready].each do |phase|
+        it "repairs #{type} in #{phase} despite a limited review" do
+          result = evaluate(scan: {
+            issue_id: pull_request.id, pr_number: 42, phase: phase,
+            current_draft_review_count: 2, current_followup_count: 3,
+            focus: "review_feedback",
+            triggers: [ { type: "review_environment_unavailable" }, { type: type } ]
+          })
+
+          decisions = result.to_h[:decisions]
+          expect(decisions).to include(hash_including(type: "queue_create_pr_run",
+            issue_id: pull_request.id, source_pull_request_number: 42))
+          expect(decisions.map { |decision| decision[:type] }).not_to include("queue_review_run", "merge", "mark_pr_ready")
+          if phase == "draft"
+            expect(decisions.first).to include(count_toward_draft_review_round: true, expected_draft_review_count: 2)
+          else
+            expect(decisions).to include(hash_including(type: "record_pr_followup", expected_followup_count: 3))
+          end
+        end
+      end
+    end
+
+    # @spec REVIEW-PR-009
+    %w[ready_for_owner review_goal_retry paid_agent_review_pending tdd_tests_approved].each do |type|
+      it "does not treat #{type} as repair work for an unavailable environment" do
+        result = evaluate(scan: {
+          issue_id: pull_request.id, pr_number: 42, phase: "ready",
+          triggers: [ { type: "review_environment_unavailable" }, { type: type } ]
+        })
+
+        expect(result.to_h).to eq(decisions: [ { type: "noop" } ])
+      end
+    end
+
+    # @spec REVIEW-PR-009
+    it "does not overlap an active review even with independent repair work" do
+      result = evaluate(scan: {
+        issue_id: pull_request.id, pr_number: 42, phase: "ready",
+        triggers: [ { type: "review_environment_unavailable" }, { type: "ci_failure" },
+          { type: "paid_agent_review_pending", active_run: true } ]
       })
 
       expect(result.to_h).to eq(decisions: [ { type: "noop" } ])

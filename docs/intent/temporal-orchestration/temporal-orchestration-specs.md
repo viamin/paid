@@ -6,6 +6,15 @@
 
 ## Client and Queue Topology
 
+- [x] **TEMPORAL-ORCHESTRATION-033** — While open agent executions contain
+  quality-gate, MCP provisioning or pre-clone proxy patch markers, the workflow
+  SHALL recognize those markers through SDK deprecation while preserving the
+  current activity sequence for newer, unmarked histories. A configured runtime
+  bound SHALL NOT substitute for observing that those executions have closed
+  (#6074).
+  *Tests:* `spec/temporal/workflow_replay_fixtures_spec.rb`.
+  *Code:* `Workflows::AgentExecutionWorkflow`.
+
 - [x] **TEMPORAL-ORCHESTRATION-001** — The orchestration layer SHALL connect to
   Temporal through the official Ruby SDK and SHALL expose separate poll and
   agent task queues so polling workflows are isolated from agent-execution
@@ -202,6 +211,21 @@
   *Tests:* `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
   `spec/temporal/activities/queue_agent_run_activity_concurrency_spec.rb`.
   *Code:* `Activities::QueueAgentRunActivity#execute`.
+
+- [x] **TEMPORAL-ORCHESTRATION-022** — When an agent-run admission commits,
+  a UI broadcast or render failure SHALL be logged with the persisted run ID
+  and SHALL NOT prevent its immediate `ProcessRunQueueJob` dispatch. A retry
+  that finds the committed queued run SHALL return that same run and re-enqueue
+  the existing queue processor without creating a replacement run or consuming
+  another admission allocation. Before admitting a new run, the activity SHALL
+  decline admission while database migrations are pending so newly loaded
+  execution paths do not receive work against a known-unready schema. The
+  inspection SHALL cover every configured migration database without replacing
+  the caller's active connection, losing tenant context, or ending its transaction.
+  *Tests:* `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
+  `spec/models/agent_run_spec.rb`.
+  *Code:* `Activities::QueueAgentRunActivity#execute`,
+  `AgentRun#broadcast_project_updates`.
 
 - [x] **TEMPORAL-ORCHESTRATION-014** — When a new agent workflow needs a
   proxy-health check before clone or push, it SHALL schedule the existing
@@ -412,7 +436,30 @@
   source, compatible shared budgets and operator-confirmed workflow
   compatibility before fencing old admission. Readiness SHALL bind to the
   actual gate path and inode; recovery and retirement SHALL revalidate the
-  complete cohort. It SHALL retire only quiescent
+  complete cohort. Before reopening replacement admission, the controller SHALL
+  validate every victim gate without waiting for another gate to drain. A changed
+  private regular victim gate SHALL block retirement without a termination
+  signal. During forward drain, replacement admission MAY resume only after
+  revalidating original boot/process identities, both sources, the complete
+  cohort, replacement readiness, unchanged shared pool manifests and leases,
+  and owned old fences. The journal SHALL retain the blocker and pool ownership
+  while the gate stays replaced; original workers SHALL remain fenced and alive.
+  A restored original gate SHALL clear the recorded blocker. Other validation failures
+  SHALL fence both generations. Serving recovery SHALL NOT authorize gate
+  rebinding, retirement, completion or another generation. Linux retirement
+  recovery MAY retire an original process only while all current victim gates
+  are exclusive, original boot/source/pool/process identities and fences remain
+  verified, and complete per-descriptor kernel lock observations establish no
+  shared FLOCK with a visible positive control in the same PID/mount namespace.
+  The controller SHALL repeat observations until the descriptor inventory is
+  stable; a descriptor that appears during an observation SHALL prevent that
+  observation from authorizing retirement.
+  Renamed or deleted gate locks SHALL block retirement. Incomplete visibility
+  SHALL leave retirement unavailable without stopping a verified replacement.
+  Empty descriptor lists and global lock scans SHALL NOT authorize retirement.
+  Recorded original gate identities and once-only signal intent SHALL persist
+  across interruption. Gate
+  identities SHALL be revalidated before retirement. It SHALL retire only quiescent
   original process instances. Drain timeout and controller interruption SHALL
   preserve admitted work and a resumable journal, with durable per-pool ownership
   until the handoff ends. Termination intent SHALL prevent repeated signals
@@ -420,18 +467,66 @@
   replacement before reopening old admission. Unknown identities, legacy
   capabilities, source changes or foreign requests SHALL defer without
   cancellation, forced exit, queue changes or increased concurrency.
-  *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`.
+  *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`,
+  `spec/lib/paid/worker_admission_native_spec.rb`.
   *Code:* `bin/dev-roll-workers`, `bin/lib/rolling_worker_handoff.py`.
 
-- [x] **TEMPORAL-ORCHESTRATION-029** — While `RunAgent` waits for a container
+- [x] **TEMPORAL-ORCHESTRATION-029** — While CloneRepo performs bounded
+  CodeGraph initialization and installation, it SHALL send periodic activity
+  heartbeats and propagate activity cancellation. Optional setup failure SHALL
+  remain nonfatal. The existing activity, heartbeat and command deadlines and
+  finite retry policy SHALL remain unchanged.
+  *Tests:* `spec/temporal/activities/clone_repo_activity_spec.rb`.
+  *Code:* `Activities::CloneRepoActivity`.
+
+- [x] **TEMPORAL-ORCHESTRATION-030** — When an SDK workflow-task interruption
+  escapes `AgentExecutionWorkflow` without an application outcome, new histories
+  SHALL propagate the same interruption without scheduling cleanup, janitor,
+  failure-publication, or infrastructure-requeue activities. Successful outcomes,
+  application failures, and cancellation SHALL retain their existing bounded
+  cleanup. A patch selected before the first activity SHALL preserve legacy
+  command ordering for unpatched histories; it SHALL not claim to repair histories
+  already contaminated by interruption-time cleanup (#6148).
+  *Tests:* `spec/temporal/workflows/agent_execution_workflow_terminal_control_spec.rb`.
+  *Code:* `Workflows::AgentExecutionWorkflow#execute`.
+
+- [x] **TEMPORAL-ORCHESTRATION-031** — Default slot-pool storage SHALL share
+  one identity across worker generations in the same workspace and container
+  boot, and use a different directory after a host or container restart.
+  Individual worker PIDs SHALL NOT partition that budget. Unknown boot identity
+  SHALL fail closed; explicit shared-directory overrides SHALL remain unchanged.
+  Existing pool replacement and capacity checks SHALL remain authoritative.
+  *Tests:* `spec/lib/paid/worker_admission_pool_directory_spec.rb`,
+  `spec/lib/paid/worker_admission/slot_pool_spec.rb`.
+  *Code:* `Paid::WorkerAdmission.slot_pool_directory`, `bin/temporal_worker`.
+
+- [x] **TEMPORAL-ORCHESTRATION-032** — When failure bookkeeping did not settle
+  a running run, the stale-run detector MAY record failure before the normal
+  execution-age cutoff only after a fresh FAILED observation for its exact
+  stored workflow identity (including a recorded execution run ID), completed
+  latest owned cleanup phases and no remaining container, runner or service
+  container identities. Retained worktree records SHALL be marked cleaned;
+  their paths and service configuration history SHALL be preserved without
+  repeating cleanup. It SHALL inspect at most five candidates per
+  sweep using nonretrying status reads bounded to five seconds each, then
+  recheck running state, identity and cleanup under lock. It SHALL preserve
+  finished runs, withheld verification, human issue decisions, original scope
+  evidence and retry counters; unknown or live workflows SHALL retain existing
+  recovery. It SHALL send no workflow command or renew execution authority.
+  *Tests:* `spec/jobs/stale_run_detector_job_terminal_workflow_spec.rb`,
+  `spec/jobs/stale_run_detector_job_spec.rb`.
+  *Code:* `StaleRunDetectorJob`.
+
+- [x] **TEMPORAL-ORCHESTRATION-034** — While `RunAgent` waits for a container
   execution or model-recovery operation, it SHALL submit periodic Temporal
   heartbeats without treating provider output as heartbeat evidence. It SHALL
   record bounded, secret-free stage observations before the first heartbeat RPC,
-  after the server acknowledges it, and for a delivery failure. A heartbeat delivery failure SHALL
-  stop the in-flight execution cooperatively and propagate to the existing
-  finite activity retry policy; it SHALL not be swallowed as provider failure
-  or fabricated as progress. Healthy quiet execution SHALL remain live, while
-  a genuinely hung provider remains bounded by its existing execution timeout.
+  after the server acknowledges it, and for a delivery failure. A heartbeat
+  delivery failure SHALL stop the in-flight execution cooperatively and propagate
+  to the existing finite activity retry policy; it SHALL not be swallowed as
+  provider failure or fabricated as progress. Healthy quiet execution SHALL
+  remain live, while a genuinely hung provider remains bounded by its existing
+  execution timeout.
   Cancellation and a late attempt's terminal-state guard SHALL retain their
   existing cleanup and ownership behavior (#5969).
   *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`,

@@ -83,6 +83,22 @@ RSpec.describe Workflows::GitHubPollWorkflow do
   describe "#execute_automation_decision" do
     let(:project_id) { 1 }
     let(:logger) { instance_double(Logger, warn: nil) }
+    let(:recovery_evidence) do
+      { head_sha: "abc123", review_run_id: 99, review_completed_at: "2026-12-08T10:00:00Z" }
+    end
+    let(:failure_streak_dismissal) do
+      {
+        type: "dismiss_escalation", issue_id: 7, pr_number: 42,
+        draft: false, owner_initiated: false,
+        escalation_reason: "failure_streak", recovery_evidence: recovery_evidence
+      }
+    end
+    let(:operational_dismissal) do
+      failure_streak_dismissal.except(:recovery_evidence).merge(escalation_reason: "operational_failures")
+    end
+    let(:operational_dismissal_result) do
+      { dismissed: true, issue_id: 7, pr_number: 42, phase: "ready", current_followup_count: 2 }
+    end
 
     before do
       allow(workflow).to receive(:run_activity)
@@ -100,6 +116,50 @@ RSpec.describe Workflows::GitHubPollWorkflow do
         Activities::DispatchClaudeReviewActivity,
         { project_id:, pr_number: 42 },
         timeout: 60
+      )
+    end
+
+    # @spec PR-ESCALATION-032
+    it "releases a recovered system escalation without queuing replacement work" do
+      allow(workflow).to receive(:run_activity)
+        .with(
+          Activities::DismissEscalationActivity,
+          failure_streak_dismissal.except(:type, :pr_number),
+          timeout: 30
+        )
+        .and_return({ dismissed: true, issue_id: 7, pr_number: 42, phase: "ready" })
+
+      workflow.execute_automation_decision(project_id:, decision: failure_streak_dismissal)
+
+      expect(workflow).not_to have_received(:run_activity).with(
+        Activities::QueueAgentRunActivity, anything, timeout: anything
+      )
+      expect(workflow).not_to have_received(:run_activity).with(
+        Activities::RecordPrFollowupActivity, anything, timeout: anything
+      )
+    end
+
+    # @spec PR-ESCALATION-008
+    it "queues follow-up work after operational recovery" do
+      allow(workflow).to receive(:run_activity)
+        .with(
+          Activities::DismissEscalationActivity,
+          operational_dismissal.except(:type, :pr_number),
+          timeout: 30
+        )
+        .and_return(operational_dismissal_result)
+
+      workflow.execute_automation_decision(project_id:, decision: operational_dismissal)
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::QueueAgentRunActivity,
+        hash_including(issue_id: 7, source_pull_request_number: 42, goal: "create_pr"),
+        timeout: 30
+      )
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::RecordPrFollowupActivity,
+        hash_including(issue_id: 7, expected_followup_count: 2),
+        timeout: 30
       )
     end
 
@@ -1166,6 +1226,27 @@ RSpec.describe Workflows::GitHubPollWorkflow do
         .with(Activities::RecordPrFollowupActivity,
           { project_id: project_id, issue_id: 10, labels_to_remove: [], expected_followup_count: 0 },
           timeout: 30)
+    end
+  end
+
+  describe "owner dismissal of a failure-streak escalation" do
+    let(:workflow) { described_class.new }
+
+    it "retains the owner-initiated follow-up path" do # @spec PR-ESCALATION-032
+      decision = { type: "dismiss_escalation", issue_id: 7, draft: false,
+                   owner_initiated: true, escalation_reason: "failure_streak" }
+      allow(workflow).to receive(:run_activity)
+      allow(workflow).to receive(:run_activity).with(
+        Activities::DismissEscalationActivity, decision.except(:type), timeout: 30
+      ).and_return({ dismissed: true, issue_id: 7, pr_number: 42, phase: "ready", current_followup_count: 2 })
+      allow(workflow).to receive(:quality_gate_allows_run?).and_return(true)
+
+      workflow.execute_automation_decision(project_id: 1, decision:)
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::QueueAgentRunActivity,
+        hash_including(issue_id: 7, source_pull_request_number: 42, goal: "create_pr"), timeout: 30
+      )
     end
   end
 end

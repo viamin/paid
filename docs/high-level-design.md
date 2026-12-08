@@ -160,6 +160,15 @@ account onboarding proposes the mode as the default project posture with a
 reviewable settings plan. The mode composes with — never replaces — the
 project's independent auto-merge and TDD test-review choices.
 
+A proposed independent LID planning-approval policy would let users review one
+complete, linked plan instead of approving each planning stage. Coverage and
+traceability would remain unchanged, and provisional decisions would not
+become implementation authority before approval of the exact plan revision.
+[RDR-085](rdrs/RDR-085-consolidated-lid-planning-approval.md) and the
+[LID-aware run design](intent/lid-aware-agent-runs/lid-aware-agent-runs-design.md#proposed-planning-approval-policy)
+record the proposal; current policy remains in force pending acceptance and
+Final handoff.
+
 Onboarding itself is planned to become chat-led: a fresh account picks a
 provider API key first, lands in a working Low-tier chat with an auditable
 concrete model choice, and is walked through the
@@ -543,3 +552,15 @@ procedures to their owning design and operational documents; see
 - `db/schema.rb` — canonical database schema with table and column comments
 - `docs/rdrs/` — architectural decision records
 - `CLAUDE.md` (canonical; `AGENTS.md` is a symlink) — operating workflow for agents
+
+## Central execution admission
+
+[RDR-084](rdrs/RDR-084-central-execution-admission.md) records the Final decision for one admission
+boundary for Paid-owned executions, including agents, image builds,
+interactive work, acceptance environments and maintenance. Its
+[LLD](intent/execution-admission/execution-admission-design.md) separates
+control-plane safety, protected interactive capacity and background work;
+[EARS](intent/execution-admission/execution-admission-specs.md) and the
+[producer inventory](intent/execution-admission/producer-inventory.md) retain
+explicit unimplemented coverage. The Final handoff permits ordinary delivery;
+it does not establish runtime implementation or change feature authority.

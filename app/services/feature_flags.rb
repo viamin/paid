@@ -29,6 +29,13 @@ class FeatureFlags
 
   # @spec SETTINGS-COPY-001
   DEFINITIONS = {
+    central_execution_admission: Definition.new(
+      name: :central_execution_admission,
+      owner: "execution-admission",
+      intent: "Route approved execution requests through scheduler-owned reservations and fenced provisioning.",
+      rollout_plan: "Default-off. Enable only verified adapters after shared accounting, failure recovery and ownership checks pass. Strict activation requires the complete producer inventory; rollback stops new converted work and preserves existing ownership and cleanup.",
+      cleanup_criteria: "Remove only after central admission and protected interactive capacity are accepted for every supported producer."
+    ),
     prepared_review_dependency_builds: Definition.new(
       name: :prepared_review_dependency_builds,
       owner: "container-runtime",
@@ -36,19 +43,19 @@ class FeatureFlags
       rollout_plan: "Default-off. Enable for a named project and finite build approval; keep prepared_review_dependencies off until build, native/boot and publication preflight passes.",
       cleanup_criteria: "Remove after preparation and review selection have completed their separate operating gates."
     ),
+    automatic_prepared_review_dependencies: Definition.new(
+      name: :automatic_prepared_review_dependencies,
+      owner: "container-runtime",
+      intent: "Select compatible registered dependency images for ordinary automatic PR reviews.",
+      rollout_plan: "Default-off. Enable per project after exact-input selection, fresh checkout verification and recorded environment-stop acceptance; explicit TIA pilot and build flags remain independent.",
+      cleanup_criteria: "Remove after automatic prepared review admission is accepted as the supported default."
+    ),
     prepared_review_dependencies: Definition.new(
       name: :prepared_review_dependencies,
       owner: "container-runtime",
       intent: "Opt individual Paid PR reviews into prepared locked dependency images.",
       rollout_plan: "Default-off. Enable a named pilot review only after successful build, fresh native/boot checks, cleanup and exact artifact publication; broader use requires its current-head review result.",
       cleanup_criteria: "Remove after the prepared-image pilot is accepted as a supported default."
-    ),
-    operational_supervisor: Definition.new(
-      name: :operational_supervisor,
-      owner: "operational-supervisor",
-      intent: "Gate default-off, shadow-only delivery-health observation for an individual project.",
-      rollout_plan: "Default-off; enable only selected projects after snapshot, incident, authorization, dashboard projection, and supervisor-health checks are verified.",
-      cleanup_criteria: "Remove only after the final supervisor audit accepts a default posture and any separately approved mitigation path."
     ),
     question_exploration: Definition.new(
       name: :question_exploration,

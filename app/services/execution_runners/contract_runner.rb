@@ -224,7 +224,7 @@ module ExecutionRunners
 
     def cleanup(handle:, force: false)
       @cleanup_calls << { handle: handle, force: force }
-      nil
+      true
     end
 
     private

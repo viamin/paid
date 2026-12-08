@@ -1,4 +1,4 @@
-"""Rolling Temporal handoff; only exclusive SDK admission locks authorize TERM.
+"""Rolling Temporal handoff with gate-bound SDK permit quiescence.
 
 @spec TEMPORAL-ORCHESTRATION-028
 """
@@ -14,6 +14,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -134,10 +135,94 @@ def stop_process(snapshot):
         os.close(descriptor)
 
 
+def descriptor_locks(path):
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, 'rb') as stream:
+        raw = stream.read(65537)
+    if len(raw) > 65536 or not raw.endswith(b'\n'):
+        raise HandoffError('kernel descriptor record is incomplete')
+    try:
+        lines = raw.decode('ascii').splitlines()
+        fields = dict(line.split(':', 1) for line in lines if line.split(':', 1)[0] in ('pos', 'flags', 'mnt_id', 'ino'))
+        for key in ('pos', 'mnt_id', 'ino'):
+            int(fields[key])
+        int(fields['flags'], 8)
+        result = []
+        for line in lines:
+            if not line.startswith('lock:'):
+                continue
+            parts = line.split()[1:]
+            if len(parts) != 8 or not re.fullmatch(r'\d+:', parts[0]):
+                raise ValueError('invalid lock record')
+            identity = parts[5].split(':')
+            if len(identity) != 3 or parts[1] not in ('FLOCK', 'POSIX', 'OFDLCK', 'ACCESS', 'LEASE', 'DELEG'):
+                raise ValueError('unknown kernel lock')
+            device = os.makedev(int(identity[0], 16), int(identity[1], 16))
+            inode = int(identity[2])
+            owner = int(parts[4])
+            if parts[1] == 'FLOCK' and (parts[2] != 'ADVISORY' or parts[3] not in ('READ', 'WRITE') or parts[6:] != ['0', 'EOF'] or inode != int(fields['ino'])):
+                raise ValueError('invalid flock record')
+            result.append({'kind': parts[1], 'mode': parts[3], 'pid': owner, 'device': device, 'inode': inode})
+        return result
+    except (ValueError, KeyError, UnicodeError, OverflowError) as error:
+        raise HandoffError('kernel descriptor record is malformed') from error
+
+
+def descriptor_inventory(process):
+    entries = tuple((process / 'fdinfo').iterdir())
+    if not entries or any(not path.name.isascii() or not path.name.isdecimal() for path in entries):
+        raise HandoffError('kernel descriptor inventory is unavailable')
+    return tuple(sorted(entries, key=lambda path: int(path.name)))
+
+
+def kernel_gate_quiescent(snapshot, *, deadline):
+    """Fenced permits retain their File and shared flock until SDK release."""
+    try:
+        process = Path('/proc') / str(snapshot['pid'])
+        for namespace in ('pid', 'mnt'):
+            actual = (process / 'ns' / namespace).stat()
+            expected_namespace = (Path('/proc/self/ns') / namespace).stat()
+            if (actual.st_dev, actual.st_ino) != (expected_namespace.st_dev, expected_namespace.st_ino):
+                raise HandoffError('kernel lock namespace differs')
+        with tempfile.TemporaryFile() as control:
+            fcntl.flock(control, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            identity = os.fstat(control.fileno())
+            expected = {'kind': 'FLOCK', 'mode': 'READ', 'pid': os.getpid(), 'device': identity.st_dev, 'inode': identity.st_ino}
+            if descriptor_locks(Path('/proc/self/fdinfo') / str(control.fileno())) != [expected]:
+                raise HandoffError('kernel shared-lock control is not visible')
+            stable_entries = None
+            while True:
+                if time.monotonic() >= deadline:
+                    raise HandoffError('kernel lock observation budget expired')
+                entries = descriptor_inventory(process)
+                complete = True
+                for path in entries:
+                    if time.monotonic() >= deadline:
+                        raise HandoffError('kernel lock observation budget expired')
+                    try:
+                        locks = descriptor_locks(path)
+                    except FileNotFoundError:
+                        # A closed permit is released; observe the changed set again.
+                        complete = False
+                        break
+                    if any(lock['kind'] == 'FLOCK' and lock['mode'] == 'READ' for lock in locks):
+                        return False
+                if complete and descriptor_inventory(process) == entries:
+                    if stable_entries == entries:
+                        return True
+                    stable_entries = entries
+                else:
+                    stable_entries = None
+                    time.sleep(.02)
+    except OSError as error:
+        raise HandoffError('kernel lock visibility is unavailable') from error
+
+
 class Handoff:
     def __init__(self, directory, old_paths, new_paths, *, compatible_workflows=False, inspect_process=inspect_process,
                  check_source=source_check, check_services=service_check,
-                 check_cohort=cohort_check, stop_process=stop_process):
+                 check_cohort=cohort_check, stop_process=stop_process,
+                 check_gate_quiescence=kernel_gate_quiescent):
         self.compatible_workflows = compatible_workflows
         self.directory = Path(directory).absolute()
         self.old_paths = {role: Path(path).absolute() for role, path in old_paths.items()}
@@ -147,6 +232,7 @@ class Handoff:
         self.check_services = check_services
         self.check_cohort = check_cohort
         self.stop_process = stop_process
+        self.check_gate_quiescence = check_gate_quiescence
         self.journal = self.directory / 'handoff.json'
 
     def snapshot(self, paths):
@@ -383,22 +469,43 @@ class Handoff:
             self.new_requests(state, fence=True)
             self.save(state, 'rollback_draining')
         self.fence(self.old_paths, generation)
-        if not rollback:
-            self.new_requests(state, release=True)
         victim_paths = self.new_paths if rollback else self.old_paths
         victims = state['new'] if rollback else state['old']
         self.fence(victim_paths, generation)
         locks = []
+        actual_gates = {}
+        changed = []
         try:
-            for path in sorted(set(victim_paths.values())):
+            # Validate every gate before waiting on one or reopening admission.
+            for role, path in sorted(victim_paths.items()):
                 descriptor = os.open(str(path) + '.admission.lock', os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
                 stream = os.fdopen(descriptor, 'r+')
                 locks.append(stream)
-                role = next(role for role, value in victim_paths.items() if value == path)
                 gate = victims[role]['admission_gate']
                 info = os.fstat(descriptor)
-                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or (info.st_dev, info.st_ino) != (gate['device'], gate['inode']):
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                    raise HandoffError('worker admission gate is unsafe')
+                actual_gates[role] = (info.st_dev, info.st_ino)
+                if (info.st_dev, info.st_ino) != (gate['device'], gate['inode']):
+                    changed.append(role)
+            if changed:
+                if rollback:
                     raise HandoffError('worker admission lock was replaced')
+                if state['phase'] == 'draining':
+                    self.serve_during_blocked_retirement(state, changed, deadline)
+                elif state['phase'] == 'retiring' and state.get('gate_recovery', {}).get('method') == 'linux_fdinfo_flocks':
+                    expected = {role: list(actual_gates[role]) for role in changed}
+                    if state['gate_recovery']['gates'] != expected:
+                        raise HandoffError('recovery gate changed during retirement')
+                    self.verify_blocked_generation(state, deadline)
+                else:
+                    raise HandoffError('worker admission lock was replaced')
+            elif state.pop('retirement_blocker', None) is not None:
+                # The journal must not keep a blocker the controller no longer observes.
+                self.save(state, state['phase'])
+            if not rollback:
+                self.new_requests(state, release=True)
+            for stream in locks:
                 while True:
                     try:
                         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -409,11 +516,31 @@ class Handoff:
                         time.sleep(0.02)
             if time.monotonic() >= deadline:
                 return state['phase']
+            if changed:
+                while True:
+                    try:
+                        quiet = all(not self.live(victims[role]) or self.check_gate_quiescence(victims[role], deadline=deadline)
+                                    for role in changed)
+                    except HandoffError:
+                        state.setdefault('retirement_blocker', {})['quiescence'] = 'unavailable'
+                        self.save(state, state['phase'])
+                        return state['phase']
+                    if quiet:
+                        break
+                    if time.monotonic() >= deadline:
+                        return state['phase']
+                    time.sleep(.02)
+                self.verify_blocked_generation(state, deadline)
+                state['gate_recovery'] = {'method': 'linux_fdinfo_flocks',
+                                          'gates': {role: list(actual_gates[role]) for role in changed}}
+            state.pop('retirement_blocker', None)
             self.check_cohort([*state['old'].values(), *state['new'].values()])
             if self.snapshot(survivor_paths) != survivor:
                 raise HandoffError('surviving worker changed during drain')
             for snapshot in survivor.values():
                 self.check_source(snapshot, deadline=deadline)
+            for role, path in victim_paths.items():
+                file_identity(Path(str(path) + '.admission.lock'), actual_gates[role])
             if state['phase'] not in ('retiring', 'rollback_retiring'):
                 for snapshot in victims.values():
                     self.verify_process(snapshot)
@@ -442,6 +569,39 @@ class Handoff:
         finally:
             for stream in locks:
                 stream.close()
+
+    def verify_blocked_generation(self, state, deadline):
+        # Serving needs shared-budget integrity, never proof of quiescence.
+        for role, snapshot in state['old'].items():
+            if state['phase'] == 'retiring' and not self.live(snapshot):
+                continue
+            marker = read_json(self.old_paths[role])
+            if marker.get('admission') != snapshot or marker.get('pid') != snapshot['pid'] or marker.get('revision') != snapshot['revision']:
+                raise HandoffError('original boot metadata changed')
+            self.verify_process(snapshot)
+            self.check_source(snapshot, deadline=deadline)
+            replacement = state['new'][role]
+            if snapshot['slot_pool'] != replacement['slot_pool'] or snapshot['profiles'][role] != replacement['profiles'][role]:
+                raise HandoffError('replacement no longer shares original slot budgets')
+            pool_check(snapshot['slot_pool'], role, snapshot['profiles'][role])
+        self.check_services(state['old'], state['new'])
+        self.check_cohort([*state['old'].values(), *state['new'].values()])
+        if self.snapshot(self.new_paths) != state['new']:
+            raise HandoffError('replacement changed before admission recovery')
+        for snapshot in state['new'].values():
+            self.check_source(snapshot, deadline=deadline)
+        for path in self.old_paths.values():
+            request = read_json(Path(str(path) + '.admission.request'))
+            if request != {'generation': state['generation'], 'kind': 'rolling'}:
+                raise HandoffError('serving recovery requires owned original fences')
+        if time.monotonic() >= deadline:
+            raise HandoffError('serving recovery observation budget expired')
+
+    def serve_during_blocked_retirement(self, state, changed, deadline):
+        self.verify_blocked_generation(state, deadline)
+        state['retirement_blocker'] = {'reason': 'admission_gate_changed', 'roles': changed}
+        self.save(state, 'draining')
+        return state['phase']
 
 
 def main():

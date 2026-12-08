@@ -11,6 +11,53 @@ RSpec.describe "IntegrationCredentials" do
   describe "GET /integration_credentials" do
     before { sign_in owner_user }
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "separately shows canonical runner OAuth connections from integration credentials" do
+      runner = owner_user.runners.find_or_create_by!(runner_key: "claude")
+      active = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Claude Runner OAuth", token: "runner-oauth-secret",
+        expires_at: 2.days.from_now)
+      expired = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Expired Claude Runner OAuth", token: "expired-runner-oauth-secret",
+        expires_at: 1.hour.ago)
+      revoked = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Revoked Claude Runner OAuth", token: "revoked-runner-oauth-secret",
+        revoked_at: 1.hour.ago)
+
+      get integration_credentials_path(category: "llm_provider", service_key: "claude")
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Runner OAuth connections")
+      expect(response.body).to include("used by subscription runners, not provider API keys")
+      expect(response.body).to include(active.name, expired.name, revoked.name)
+      expect(response.body).to include("Active", "Expired", "Revoked")
+      expect(response.body).to include("Stored securely; token material is never shown.")
+      expect(response.body).to include("Reconnect")
+      expect(response.body).to include(runner_runner_credential_path(runner, active))
+      expect(response.body).not_to include(active.token, expired.token, revoked.token)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "does not imply that an empty API-key list means no runner OAuth connection exists" do
+      create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Claude Runner OAuth", expires_at: 2.days.from_now)
+
+      get integration_credentials_path(category: "llm_provider", service_key: "claude")
+
+      expect(response.body).to include("No integration or API-key credentials yet")
+      expect(response.body).to include("Runner OAuth connections are listed separately above")
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "does not display another account's runner OAuth connection" do
+      other_credential = create(:runner_credential, runner_key: "claude", name: "Other Account OAuth")
+
+      get integration_credentials_path(category: "llm_provider", service_key: "claude")
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).not_to include(other_credential.name)
+    end
+
     it "filters credentials by category" do
       matching = create(:integration_credential, account: account, created_by: owner_user, service_key: "claude", category: "llm_provider", name: "Claude Token")
       create(:integration_credential, :gitlab, account: account, created_by: owner_user, name: "GitLab Token")

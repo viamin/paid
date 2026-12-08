@@ -118,7 +118,10 @@ module Automation
           decisions << Automation::Decision.dismiss_escalation(
             issue_id: signals.issue_id,
             draft: signals.draft,
-            owner_initiated: dismissal_owner_initiated?(signals)
+            owner_initiated: dismissal_owner_initiated?(signals),
+            escalation_reason: signals.trigger("dismiss_escalation")[:escalation_reason],
+            recovery_evidence: signals.trigger("dismiss_escalation")[:recovery_evidence],
+            details: signals.trigger("dismiss_escalation")[:details]
           )
           return decisions
         end
@@ -134,7 +137,12 @@ module Automation
         end
 
         # @spec REVIEW-PR-009
-        return decisions if trigger_types.include?("review_environment_unavailable")
+        if trigger_types.include?("review_environment_unavailable")
+          return decisions if review_actively_running?(signals)
+
+          repair_types = FOLLOWUP_TRIGGER_TYPES - %w[tdd_tests_approved]
+          return trigger_types.intersect?(repair_types) ? followup_decisions(signals) : decisions
+        end
 
         if trigger_types.include?("review_goal_retry")
           return review_goal_retry_decisions(signals, plugins, outcomes, trigger_types)

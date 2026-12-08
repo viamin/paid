@@ -489,7 +489,7 @@ module Containers
 
     # Stops the container to close any in-flight backend exec stream. The
     # caller waits for this bounded operation before surfacing its own error.
-    # @spec TEMPORAL-ORCHESTRATION-029
+    # @spec TEMPORAL-ORCHESTRATION-034
     def cancel_running_execution!
       return true unless container
 
@@ -1033,6 +1033,14 @@ module Containers
           end
         end
       end
+    # @spec RUNNER-FALLBACK-014
+    rescue TimeoutError => error
+      # Teardown closes the race with a watchdog selecting a late stop.
+      if watchdog_mutex
+        stop_requested = watchdog_mutex.synchronize { timeout_reason.present? }
+        error.diagnostics[:container_stop_requested] = error.diagnostics[:container_stop_requested] == true || stop_requested
+      end
+      raise
     end
 
     # @spec CONTAINER-RUNTIME-077
@@ -1061,7 +1069,7 @@ module Containers
     #   reference (e.g. ExecutionControlParkCleanupJob) when the run has
     #   since been re-dispatched to a new container that reuses the same
     #   named volume.
-    # @return [void]
+    # @return [Boolean] whether the container was removed or was already absent
     def cleanup(force: false, preserve_workspace_volume: false)
       cleanup_heartbeat_dir!
 
@@ -1069,10 +1077,13 @@ module Containers
       log_system("container.cleanup.start", container_id: container_id)
       preview_tunnel_released = false
 
+      container_removed = container.nil?
+
       if container
         begin
           stop_container(force: force)
           backend.delete_container(container, force: force, v: true)
+          container_removed = true
           preview_tunnel_released = release_preview_tunnel_reservation!
           log_system("container.cleanup.success")
           ExecutionAuditEvents::Lifecycle.record(
@@ -1107,6 +1118,7 @@ module Containers
           )
           begin
             backend.delete_container(container, force: true, v: true)
+            container_removed = true
             preview_tunnel_released = release_preview_tunnel_reservation!
             ExecutionAuditEvents::Lifecycle.record(
               event_name: "execution.resource_cleanup_succeeded",
@@ -1116,6 +1128,8 @@ module Containers
               resource_type: "container",
               resource_id: container_id
             )
+          rescue Docker::Error::NotFoundError
+            container_removed = true
           rescue Docker::Error::DockerError
             # Container may already be gone; the retry attempt itself is
             # already recorded above via execution.resource_cleanup_retried.
@@ -1125,9 +1139,13 @@ module Containers
 
       preview_tunnel_released ||= release_preview_tunnel_reservation!
       log_system("container.preview_tunnel_port_released", tunnel_port: preview_tunnel.tunnel_port) if preview_tunnel_released
-      @container = nil
-      cleanup_workspace_volume unless preserve_workspace_volume
-      cleanup_claimed_pool_entry
+      if container_removed
+        @container = nil
+        cleanup_workspace_volume unless preserve_workspace_volume
+        cleanup_claimed_pool_entry
+      end
+
+      container_removed
     end
 
     # Checks if the container is currently running.
@@ -5904,6 +5922,7 @@ module Containers
         return true
       rescue Docker::Error::DockerError => e
         emit.call("container.watchdog.stop_failed",
+          container_id: container.id,
           error: e.message,
           attempt: attempt + 1,
           max_attempts: WATCHDOG_STOP_ATTEMPTS)
@@ -5911,6 +5930,7 @@ module Containers
       end
 
       emit.call("container.watchdog.stop_exhausted",
+        container_id: container.id,
         message: "All #{WATCHDOG_STOP_ATTEMPTS} stop attempts failed")
       false
     end
