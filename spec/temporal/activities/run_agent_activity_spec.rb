@@ -3289,6 +3289,9 @@ RSpec.describe Activities::RunAgentActivity do
         let(:original) { "GEM\n  remote: https://rubygems.org/\n  specs:\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n\nBUNDLED WITH\n   4.0.14\n" }
 
         before do
+          allow(PreCommitRequirement).to receive(:resolve).and_return([
+            instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "test")
+          ])
           File.write(lockfile, original)
           allow(git_ops).to receive(:with_preserved_dependency_locks).and_call_original
           system("git", "init", "--quiet", directory, exception: true)
@@ -3731,6 +3734,9 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       it "does not retry permanent container-not-found reconnect failures" do
+        allow(PreCommitRequirement).to receive(:resolve).and_return([
+          instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "test")
+        ])
         allow(activity).to receive(:sleep)
         stub_reconnect_not_found_on_second_attempt
 

@@ -3909,6 +3909,10 @@ module Activities
     # Evaluates pre-commit requirements for the agent run.
     # Returns a hash with :passed, :results, and :blocking keys.
     def evaluate_pre_commit_requirements(agent_run)
+      if PreCommitRequirements::Evaluate.requirements_for(agent_run).empty?
+        return PreCommitRequirements::Evaluate.call(agent_run: agent_run)
+      end
+
       execution_environment = with_change_detection_retry(agent_run, operation: "dependency_lockfile_inspection") do
         reconnect_container(agent_run)
       end
