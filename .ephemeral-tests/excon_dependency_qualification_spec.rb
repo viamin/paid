@@ -62,7 +62,11 @@ RSpec.describe "Excon dependency qualification" do
     new_spec = "    excon (1.13.0)\n"
     new_checksum = "  excon (1.13.0) sha256=#{release.fetch('sha')}\n"
     expect(candidate).to include(new_spec, new_checksum)
-    expect(candidate.sub(new_spec, old_spec).sub(new_checksum, old_checksum)).to eq(original)
+    package = JSON.parse(native_command("curl", "--fail", "--silent", "--show-error", "--connect-timeout", "10", "--max-time", "30",
+      "https://rubygems.org/api/v2/rubygems/excon/versions/1.13.0.json"))
+    expect(package.fetch("dependencies").fetch("runtime")).to be_empty
+    expect(original).to include("#{old_spec}      logger\n")
+    expect(candidate.sub(new_spec, "#{old_spec}      logger\n").sub(new_checksum, old_checksum)).to eq(original)
     native_command("bundle", "check")
     fixed = JSON.parse(native_command("bundle", "exec", "ruby", control.to_s, "1.13.0"))
     audit = native_command("bundle", "exec", "bundler-audit", "check", "--update")
@@ -71,7 +75,8 @@ RSpec.describe "Excon dependency qualification" do
     output.join("qualification.json").write(JSON.pretty_generate(
       baseline: baseline, fixed: fixed, release: release.slice("number", "created_at", "sha", "ruby_version"),
       original_sha256: Digest::SHA256.hexdigest(original), candidate_sha256: Digest::SHA256.hexdigest(candidate),
-      unrelated_pins_preserved: true, native_cooldown_days: 3, frozen_check_passed: true, audit_passed: true
+      unrelated_pins_preserved: true, upgraded_package_metadata: "Excon no longer declares logger",
+      native_cooldown_days: 3, frozen_check_passed: true, audit_passed: true
     ))
   ensure
     lock.binwrite(original) if lock && original
