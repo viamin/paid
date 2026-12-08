@@ -1322,7 +1322,7 @@ RSpec.describe Containers::GitOperations do
             end
             system("git", "init", "--quiet", directory, exception: true)
             system("git", "-C", directory, "add", "--", *files.keys, exception: true)
-            rubyopt = if validation_bundler_version
+            rubyopt = if validation_bundler_version && command.include?("paid-staged-lockfiles")
               bootstrap = File.join(directory, "activate_bundler.rb")
               File.write(bootstrap, "gem \"bundler\", #{validation_bundler_version.inspect}\nrequire \"bundler\"\n")
               "-r#{bootstrap}"
