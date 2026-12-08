@@ -76,7 +76,7 @@
   *Test:* `spec/services/lid/planning_contract_spec.rb`,
   `spec/temporal/activities/create_pull_request_activity_spec.rb`.
 
-- [ ] **LID-RUNS-014** — When producing a coherence report, the checker SHALL
+- [x] **LID-RUNS-014** — When producing a coherence report, the checker SHALL
   discover annotations, intent definitions and drift candidates in the current
   checkout, excluding nested checkouts with a `.git` file or directory while
   preserving each discovery scope's generated-directory behavior. It SHALL
