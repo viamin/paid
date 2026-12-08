@@ -808,6 +808,19 @@ RSpec.describe Inbox::Count do
       expect(described_class.call(user:)).to eq(1)
       expect(Inbox::Queue.call(user:, kind: Inbox::Queue::PROJECT_SETUP_PENDING_KIND).map(&:project)).to eq([ project ])
     end
+
+    it "agrees with the list for unavailable repository profile detection" do # @spec PROJECT-READINESS-014
+      account = create(:account)
+      user = create(:user, account: account)
+      project = create(:project, account:, created_by: user, tdd_mode: "strict", readiness_gaps: [ {
+        "kind" => "repository_profile_unavailable",
+        "description" => "Repository profile detection is unavailable.",
+        "evidence" => { "detection" => "unavailable", "action" => "refresh_repository_profile" }
+      } ])
+
+      expect(described_class.call(user:)).to eq(1)
+      expect(Inbox::Queue.call(user:, kind: Inbox::Queue::PROJECT_SETUP_PENDING_KIND).map(&:project)).to eq([ project ])
+    end
   end
 
   # @spec INBOX-PHASE-RELEVANCE-005 @spec INBOX-PHASE-RELEVANCE-009

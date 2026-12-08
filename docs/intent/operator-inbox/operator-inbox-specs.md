@@ -173,8 +173,8 @@
   also appear as a `merge_approval` decision. A structured
   `paid-hold-review` on that pull request remains an independent human-only
   decision and SHALL remain visible. When GitHub later reports that pull
-  request ready or closed, reconciliation SHALL clear only this source
-  recovery hold while retaining its failed-run history. A missing parent link
+  request ready or closed, reconciliation SHALL clear only matching source
+  recovery holds while retaining their failed-run history. A missing parent link
   SHALL NOT strand the hold when a matching failed/retried `create_pr` run
   identifies its source issue in the same project. Unrelated manual-review
   reasons and independent pull-request holds SHALL remain unchanged.

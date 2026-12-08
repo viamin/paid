@@ -977,6 +977,25 @@ The agent-image workflow allows 90 minutes for a cold rebuild. Contract-owned
 CLI upgrades invalidate the installation layers together, and the workflow
 must retain enough time to rebuild them and run both smoke suites.
 
+### Native dependency readiness for coding images
+
+An ordinary coding image is not ready merely because the base operating-system
+compiler packages are present. When the frozen application dependencies select
+the source-pinned Temporal SDK, the image installs the exact Rust, Cargo and
+protoc recipe from `bin/install-temporal-build-tools`, together with its
+libclang and unzip inputs. The recipe owns the compatibility pin; the agent
+image must not substitute a distribution Cargo or arbitrary latest release.
+
+The image's smoke suite runs as the nonroot `agent` user against the checked-in
+Gemfile and lockfile, uses a writable temporary Bundler/Cargo cache, and
+requires the installed `temporalio` gem. This binds the result to the source
+revision and dependency identity in the checkout. The image workflow then
+records the tested immutable image digest in its normal metadata envelope.
+Until an image has that receipt, it is not a readiness success. A mutable
+development tag supplies no exact image provenance and must remain reported as
+such; recovery is to build and publish/select a compatible digest, not to
+rerun unchanged coding work or renew its allowance.
+
 ### Warden security-scanning CLI
 
 The agent image ships [warden](https://github.com/getsentry/warden) (npm

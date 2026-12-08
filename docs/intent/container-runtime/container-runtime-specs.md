@@ -4,6 +4,19 @@
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
+- [x] **CONTAINER-RUNTIME-086** — Before an ordinary coding image is admitted
+  for a repository revision whose frozen dependencies require Temporal's native
+  source build, Paid SHALL provide the repository-pinned Rust, Cargo, protoc,
+  libclang, and unzip inputs in that nonroot isolated image and smoke-test the
+  frozen dependency installation and `require "temporalio"` against the exact
+  lockfile revision. The receipt SHALL retain the image digest when available;
+  a mutable tag remains unavailable provenance rather than an asserted image
+  identity. A failed readiness check SHALL prevent that image from being
+  represented as ready and name rebuilding/publishing a compatible image as
+  the bounded recovery; it SHALL not retry coding work or reset its allowance.
+  *Tests:* `spec/config/agent_image_build_script_spec.rb`,
+  `scripts/test-agent-image-inner.sh`.
+
 - [x] **CONTAINER-RUNTIME-058** — When a selected run host differs from a
   configured service's host, Paid SHALL provision a separate host-scoped runtime
   on the selected host without moving or stopping existing consumers. Runtime
