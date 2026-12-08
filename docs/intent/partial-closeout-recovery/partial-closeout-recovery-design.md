@@ -1270,10 +1270,13 @@ authority, and the existing dequeue checks remain authoritative.
 
 A system cancellation before an acceptance audit starts records a typed
 authorization-deferral marker with the cancellation. Ordinary phase
-cancellations need no closeout-recovery metadata. Recovery reuses dequeue's
-current effective policy: captured delegation must still match, while an
-audit without delegation remains under Issue preparation. A disabled phase
-is reported as that phase blocker, not as withdrawn closure authority.
+cancellations need no closeout-recovery metadata. Dequeue requires the
+captured delegation signature to match before executing an old request.
+Recovery instead checks current authority for a fresh request: restored
+delegation can authorize a new audit with its new signature while the old
+execution stays cancelled. An audit without captured delegation remains under
+Issue preparation. A disabled phase is reported as that phase blocker, not as
+withdrawn closure authority.
 
 A fresh audit passes ordinary admission under the issue lock, retaining the
 old cancelled run and consumed request. Every attempt still counts against

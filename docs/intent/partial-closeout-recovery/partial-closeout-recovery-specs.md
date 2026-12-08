@@ -10,7 +10,9 @@
   Ordinary phase cancellations SHALL NOT carry this closeout-recovery marker.
   A sweep MAY admit a fresh report-only audit only through current authority
   and ordinary admission, preserving the cancelled run, consumed request and
-  source-generation attempt budget. Nondelegated audits SHALL report their
+  source-generation attempt budget. Restored delegated closure authority SHALL
+  permit a fresh request with the current policy signature without restarting
+  or rewriting the cancelled execution. Nondelegated audits SHALL report their
   actual phase blocker rather than a closure withdrawal that never occurred.
   Intentional cancellations and cancellations after execution started SHALL
   NOT be revived. Repeated sweeps SHALL retain one open request and one live
