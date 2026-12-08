@@ -760,6 +760,29 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         pr_issue
       end
 
+      # @spec AUTOMATION-ACTIVATION-004
+      it "does not scan a paused PR even when failing CI would trigger a repair" do
+        pr_issue.update!(paused: true)
+        stub_github_for_pr(checks: [ { name: "rspec", conclusion: "failure" } ])
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+        expect(result[:automation_results]).to be_empty
+        expect(pr_issue.reload.last_pr_scan_at).to be_nil
+      end
+
+      # @spec AUTOMATION-ACTIVATION-004
+      it "scans the same PR after its pause is removed" do
+        pr_issue.update!(paused: true)
+        stub_github_for_pr(checks: [ { name: "rspec", conclusion: "failure" } ])
+        expect(automation_scan_results(activity.execute(project_id: project.id))).to be_empty
+
+        pr_issue.update!(paused: false)
+
+        expect(decision_types(activity.execute(project_id: project.id))).to include("queue_create_pr_run")
+      end
+
       it "returns automation results instead of legacy trigger payloads" do
         stub_github_for_pr(checks: [ { name: "rspec", conclusion: "failure" } ])
 

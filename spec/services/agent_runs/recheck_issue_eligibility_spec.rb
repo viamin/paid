@@ -32,6 +32,58 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     expect(run.temporal_workflow_id).to be_nil
   end
 
+  # @spec AUTOMATION-ACTIVATION-004
+  context "when automatic work targets a paused pull request" do
+    let(:pr_issue) { create(:issue, :pull_request, project:, paused: true) }
+
+    it "defers an unclaimed repair without changing its identity or queue age" do
+      run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+      original = run.attributes
+
+      expect(described_class.call(run)).to be true
+      expect(run.reload.attributes).to eq(original)
+    end
+
+    it "rechecks the PR rather than its paused source issue" do
+      source = create(:issue, project:, paused: true)
+      pr_issue.update!(paused: false)
+      run = create(:agent_run, :queued, :automatic, project:, issue: source,
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+
+      expect(described_class.call(run)).to be false
+      expect(run.reload.status).to eq("queued")
+    end
+
+    it "defers a repair whose issue association is the source issue" do
+      source = create(:issue, project:)
+      run = create(:agent_run, :queued, :automatic, project:, issue: source,
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+
+      expect(described_class.call(run)).to be true
+      expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil)
+    end
+
+    it "preserves explicit manual authority" do
+      run = create(:agent_run, :queued, project:, issue: pr_issue, trigger_type: "manual",
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+
+      expect(described_class.call(run)).to be false
+      expect(run.reload.status).to eq("queued")
+    end
+
+    it "lets the same queued repair proceed after the PR resumes" do
+      run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+      expect(described_class.call(run)).to be true
+
+      pr_issue.update!(paused: false)
+
+      expect(described_class.call(run)).to be false
+      expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil)
+    end
+  end
+
   # @spec EAGER-QUEUE-018
   it "retires an unclaimed automatic non-auto-pick replacement while preserving a manual pushed result" do
     issue = create(:issue, project:, github_state: "open")
