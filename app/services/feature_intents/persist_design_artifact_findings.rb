@@ -133,7 +133,7 @@ module FeatureIntents
 
     def resolve_absent_findings(findings)
       paths = Array(artifacts).filter_map { |artifact| artifact[:path] }.uniq
-      paths -= findings.select(&:coverage_unknown?).map(&:artifact_path)
+      paths -= findings.select(&:unverifiable?).map(&:artifact_path)
       return if paths.empty?
 
       # Include decision-pending rows so an operator's assigned/deferred/

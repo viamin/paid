@@ -2340,8 +2340,8 @@ RSpec.describe "Inbox" do
 
   # @spec OPERATOR-INBOX-020 DESIGN-RECONCILIATION-001
   it "keeps existing-work assignment available while semantic coverage is unavailable" do
-    finding = create(:design_artifact_finding, project: project, account: project.account, state: "semantic_unavailable",
-      artifact_path: "docs/rdrs/RDR-064.md", evidence: [ "Semantic assessment was unavailable" ])
+    finding = create(:design_artifact_finding, project: project, account: project.account, state: "unverifiable",
+      artifact_path: "docs/rdrs/RDR-064.md", evidence: [ DesignArtifactFinding::NO_EXPLICIT_LINKS_EVIDENCE, "Semantic assessment was unavailable" ])
 
     get inbox_entry_path(entry_id(Inbox::Queue::TRACEABILITY_GAP_KIND, finding), kind: Inbox::Queue::TRACEABILITY_GAP_KIND)
 

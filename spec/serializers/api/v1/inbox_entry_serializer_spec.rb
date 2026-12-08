@@ -346,8 +346,8 @@ RSpec.describe Api::V1::InboxEntrySerializer do
     # @spec OPERATOR-INBOX-020 DESIGN-RECONCILIATION-001
     it "serializes unavailable semantic coverage with its retry action" do
       finding = create(:design_artifact_finding, project: project,
-        artifact_path: "docs/rdrs/RDR-124.md", revision: "abc123", state: "semantic_unavailable",
-        evidence: [ "Semantic assessment was unavailable" ])
+        artifact_path: "docs/rdrs/RDR-124.md", revision: "abc123", state: "unverifiable",
+        evidence: [ DesignArtifactFinding::NO_EXPLICIT_LINKS_EVIDENCE, "Semantic assessment was unavailable" ])
       entry = build_entry(Inbox::Queue::TRACEABILITY_GAP_KIND,
         record: finding, tasks: finding.evidence, title_text: "Semantic coverage unavailable: docs/rdrs/RDR-124.md")
 
@@ -355,6 +355,20 @@ RSpec.describe Api::V1::InboxEntrySerializer do
 
       expect(payload[:recommended_action]).to eq("Record an explicit owner or disposition while retrying semantic assessment.")
       expect(payload[:title]).to eq("Semantic coverage unavailable: docs/rdrs/RDR-124.md")
+    end
+
+    # @spec DESIGN-RECONCILIATION-001 OPERATOR-INBOX-020
+    it "offers semantic retry or verified owner linkage when assessment was unavailable" do
+      evidence = [ "No explicit qualified issue links were found", "Semantic response was malformed" ]
+      finding = create(:design_artifact_finding, project:, state: "unverifiable", evidence:)
+      entry = build_entry(Inbox::Queue::TRACEABILITY_GAP_KIND, record: finding, tasks: evidence)
+
+      payload = described_class.render(entry)
+
+      expect(payload).to include(
+        state: "unverifiable", evidence:,
+        recommended_action: "Record an explicit owner or disposition while retrying semantic assessment."
+      )
     end
 
     # @spec AUTO-PICK-QUEUE-020

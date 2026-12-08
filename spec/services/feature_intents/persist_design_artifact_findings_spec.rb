@@ -182,7 +182,7 @@ RSpec.describe FeatureIntents::PersistDesignArtifactFindings do
       end.not_to change(Issue, :count)
 
       expect(DesignArtifactFinding.sole).to have_attributes(
-        state: "semantic_unavailable", status: "open",
+        state: "unverifiable", status: "open",
         evidence: [ "No explicit qualified issue links were found", "Semantic assessment returned an invalid response" ]
       )
       expect(DesignArtifactAssociation.count).to eq(0)
@@ -205,7 +205,7 @@ RSpec.describe FeatureIntents::PersistDesignArtifactFindings do
 
       expect(finding.reload).to have_attributes(status: "assigned", resolution_issue: owner,
         resolution_actor: project.created_by, resolution_metadata: { "revision" => revision })
-      expect(project.design_artifact_findings.find_by!(state: "semantic_unavailable").status).to eq("open")
+      expect(project.design_artifact_findings.find_by!(state: "unverifiable").status).to eq("open")
 
       repaired = instance_double(AgentHarness::Response, success?: true,
         output: '{"issue_identity":"acme/widget#10","explanation":"It implements the RDR scope."}')
@@ -230,7 +230,7 @@ RSpec.describe FeatureIntents::PersistDesignArtifactFindings do
     described_class.call(project:, revision:, artifacts: [ semantic_artifact ], issues: [ { repository: "acme/widget", number: 10, state: "open" } ])
 
     expect(DesignArtifactFinding.sole).to have_attributes(
-      revision:, state: "semantic_unavailable", status: "assigned", resolution_issue: issue
+      revision:, state: "unverifiable", status: "assigned", resolution_issue: issue
     )
     described_class.call(
       project:, revision: "b" * 40, artifacts: [ semantic_artifact ],

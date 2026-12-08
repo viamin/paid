@@ -71,7 +71,6 @@ RSpec.describe DesignArtifactFinding do
       expect(described_class.actionable_state?("partial_tree")).to be(true)
       expect(described_class.actionable_state?("stale_metadata")).to be(true)
       expect(described_class.actionable_state?("unverifiable")).to be(true)
-      expect(described_class.actionable_state?("semantic_unavailable")).to be(true)
       expect(described_class.actionable_state?("deferred")).to be(false)
     end
   end
@@ -88,10 +87,14 @@ RSpec.describe DesignArtifactFinding do
   # @spec OPERATOR-INBOX-020 DESIGN-RECONCILIATION-001
   describe "#semantic_assessment_unavailable?" do
     it "distinguishes unavailable semantic coverage from unread GitHub coverage" do
-      finding = build(:design_artifact_finding, state: "semantic_unavailable")
+      finding = build(:design_artifact_finding, state: "unverifiable")
+
+      github_unknown = build(:design_artifact_finding, state: "unverifiable", evidence: [ "GitHub coverage was incomplete" ])
 
       expect(finding).to be_semantic_assessment_unavailable
-      expect(finding).not_to be_unverifiable
+      expect(finding).to be_unverifiable
+      expect(github_unknown).not_to be_semantic_assessment_unavailable
+      expect(github_unknown).to be_unverifiable
     end
   end
 
@@ -109,14 +112,16 @@ RSpec.describe DesignArtifactFinding do
 
     it "keeps unverifiable coverage failures actionable" do
       project = create(:project)
-      unavailable = create(:design_artifact_finding, project:, account: project.account, state: "unverifiable")
+      unavailable = create(:design_artifact_finding, project:, account: project.account, state: "unverifiable",
+        evidence: [ "GitHub coverage was incomplete" ])
 
       expect(project.design_artifact_findings.actionable_findings).to contain_exactly(unavailable)
     end
 
     it "keeps unavailable semantic coverage actionable" do
       project = create(:project)
-      unavailable = create(:design_artifact_finding, project:, account: project.account, state: "semantic_unavailable")
+      unavailable = create(:design_artifact_finding, project:, account: project.account, state: "unverifiable",
+        evidence: [ DesignArtifactFinding::NO_EXPLICIT_LINKS_EVIDENCE, "Semantic assessment was unavailable" ])
 
       expect(project.design_artifact_findings.actionable_findings).to contain_exactly(unavailable)
     end

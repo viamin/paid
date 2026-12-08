@@ -75,7 +75,7 @@ RSpec.describe FeatureIntents::ReconcileDesignArtifacts do
     )
 
     expect(result.findings.sole).to have_attributes(
-      state: "semantic_unavailable",
+      state: "unverifiable",
       evidence: [ "No explicit qualified issue links were found", "Semantic assessment was unavailable" ]
     )
     expect(result.associations).to be_empty

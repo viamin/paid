@@ -292,11 +292,12 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
   Semantic candidate assessment SHALL use `agent_harness`
   only after structural evidence is exhausted and be cached by assessed revisions. A completed
   no-match MAY establish a missing-tree finding; unavailable, incomplete, or malformed semantic
-  assessment SHALL remain `semantic_unavailable` with its factual recovery reason and be retried by bounded
-  reconciliation. GitHub coverage that could not be read SHALL remain `unverifiable`.
-  Inbox, API, and dashboard surfaces SHALL distinguish those recovery actions;
-  semantic unavailability SHALL retain existing-work assignment and disposition
-  actions but SHALL NOT offer replacement-work creation until coverage is verified.
+  assessment SHALL remain `unverifiable` with its factual recovery reason and be retried by bounded
+  reconciliation. Inbox, API and dashboard surfaces SHALL distinguish semantic
+  assessment unavailability from incomplete GitHub access, retain the factual
+  evidence, and permit revision-bound linkage to verified existing work for
+  semantic unavailability without offering to file new implementation work.
+  Incomplete GitHub coverage SHALL retain its access/recheck recovery path.
   Completed responses SHALL include an explicit nullable issue
   identity and a nonblank text explanation; missing, blank, or wrongly typed
   fields SHALL NOT establish missing or covered implementation work.
@@ -309,9 +310,15 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
   *Tests:* `spec/services/feature_intents/reconcile_design_artifacts_spec.rb`,
   `spec/services/feature_intents/persist_design_artifact_findings_spec.rb`,
   `spec/models/design_artifact_finding_spec.rb`,
+  `spec/services/inbox/queue_spec.rb`,
+  `spec/serializers/api/v1/inbox_entry_serializer_spec.rb`,
+  `spec/views/dashboard/inbox_detail_traceability_gap_partial_spec.rb`,
   `spec/jobs/feature_intents/reconcile_design_artifacts_job_spec.rb`,
   `spec/jobs/feature_intents/design_artifact_reconciliation_sweep_job_spec.rb`.
   *Code:* `app/models/design_artifact_finding.rb`,
+  `app/services/inbox/queue.rb`,
+  `app/serializers/api/v1/inbox_entry_serializer.rb`,
+  `app/views/dashboard/_inbox_detail_traceability_gap.html.erb`,
   `app/services/feature_intents/reconcile_design_artifacts.rb`,
   `app/services/feature_intents/persist_design_artifact_findings.rb`,
   `app/services/feature_intents/discover_rdr_artifacts.rb`,

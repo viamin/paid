@@ -76,8 +76,7 @@ An unambiguous structural association is retained with its provenance and revisi
 resolves an otherwise stale finding, and never repairs the source document. It produces
 one deduplicated finding per artifact/revision and
 reports evidence, coverage time, and an explicit state: `missing_tree`,
-`partial_tree`, `stale_metadata`, `deferred`, `unverifiable`, or
-`semantic_unavailable`.
+`partial_tree`, `stale_metadata`, `deferred`, or `unverifiable`.
 
 Issue coverage preloads shared project records in a separate query rather than
 joining full project rows into the issue result. Project audit history must not
@@ -137,15 +136,15 @@ coverage is unknown, never evidence that local implementation work is missing.
 A weak semantic candidate is not linked
 until an `agent_harness` assessment confirms it. A completed no-match may establish a
 missing-tree finding, while an unavailable, incomplete, or malformed assessment remains
-`semantic_unavailable` with its recovery reason. GitHub coverage that cannot be
-read remains `unverifiable`; Inbox, API, and dashboard surfaces distinguish that
-access recovery from a semantic-assessment retry. Semantic unavailability keeps
-the existing-work assignment and disposition actions available, but does not
-offer creation of replacement work until coverage is verified. A completed
-response requires an explicit nullable issue identity and a nonblank text
-explanation; missing or wrongly typed fields are not a no-match judgment. Cache
-reuse is bound to that validation version, so older ambiguous entries are
-reassessed once. Unknown coverage cannot
+unverifiable with its recovery reason. Inbox, API and dashboard projections distinguish
+semantic assessment unavailability from incomplete GitHub coverage using the
+existing factual evidence marker. Semantic unavailability permits linking verified
+existing work while retaining the unknown finding; it does not offer to file new
+implementation work. Incomplete GitHub coverage retains its access/recheck action.
+A completed response requires an explicit
+nullable issue identity and a nonblank text explanation; missing or wrongly typed
+fields are not a no-match judgment. Cache reuse is bound to that validation
+version, so older ambiguous entries are reassessed once. Unknown coverage cannot
 resolve earlier findings or their operator assignments; verified recovery can.
 The existing daily sweep is a bounded fallback; sync
 and design events prompt reassessment, while unchanged completed assessed inputs do not cause
