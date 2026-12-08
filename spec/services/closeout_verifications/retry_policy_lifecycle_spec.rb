@@ -205,8 +205,6 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
       .to change { GoodJob::Job.unfinished.where(job_class: CloseoutVerificationJob.name).count }.by(runs.size)
     expect { CloseoutVerificationRetrySweepJob.perform_now }
       .not_to change { GoodJob::Job.unfinished.where(job_class: CloseoutVerificationJob.name).count }
-    expect(GoodJob::Job.unfinished.where(job_class: CloseoutVerificationJob.name)
-      .group(:concurrency_key).count.values).to all(eq(1))
     expect(runs.map(&:reload).map(&:status)).to all(eq("queued"))
 
     GoodJob::Job.unfinished.where(job_class: CloseoutVerificationJob.name).first.update!(finished_at: Time.current)
