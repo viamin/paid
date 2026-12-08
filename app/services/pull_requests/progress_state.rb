@@ -36,6 +36,10 @@ module PullRequests
       :latest_unsuccessful_run_goal,
       :latest_unsuccessful_run_status
     ) do
+      def initialize(last_meaningful_progress_run_id: nil, last_meaningful_progress_run_completed_at: nil, **attributes)
+        super(**attributes, last_meaningful_progress_run_id:, last_meaningful_progress_run_completed_at:)
+      end
+
       # Returns true when every operational failure in the consecutive streak
       # is a purely transient provider outage (rate limits, circuit-open,
       # provider/runner exhaustion). These resolve on their own — no human
