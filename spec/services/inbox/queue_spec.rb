@@ -2233,5 +2233,20 @@ RSpec.describe Inbox::Queue do
 
       expect(source_issue.reload).to have_attributes(paid_state: "manual_review", manual_review_reason: reason)
     end
+
+    it "releases each matching source recovery hold for the ready PR" do # @spec OPERATOR-INBOX-002M
+      pull_request = create(:issue, :pull_request, project:, github_number: 9862,
+        parent_issue: nil, pr_review_phase: "draft")
+      reason = "Draft PR #9862 stopped before review readiness: Container stopped"
+      sources = [ 9863, 9864 ].map { |number| create_manual_review_issue(github_number: number, reason:) }
+      runs = sources.zip([ :timeout, :retried ]).map do |source, status|
+        create(:agent_run, status, project:, issue: source, pull_request_number: pull_request.github_number, goal: "create_pr")
+      end
+
+      pull_request.update!(pr_review_phase: "ready")
+
+      expect(sources.map(&:reload)).to all(have_attributes(paid_state: "completed", manual_review_reason: nil))
+      expect(runs.map { |run| run.reload.status }).to eq(%w[timeout retried])
+    end
   end
 end

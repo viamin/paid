@@ -388,8 +388,8 @@ Parking the source prevents ordinary failed-issue admission from
 starting a competing PR attempt. It also coordinates the source and PR
 projections: the source owns execution recovery while only an explicit
 `paid-hold-review` can independently put the draft PR in `merge_approval`.
-When the PR becomes ready or closes, resolve its source through the parent link
-or matching same-project failed/retried `create_pr` run. A missing parent link
+When the PR becomes ready or closes, resolve matching source holds through the parent link
+and same-project failed/retried `create_pr` runs. A missing parent link
 does not preserve a completed recovery hold. Clear only the matching recovery
 reason; retain unrelated holds, PR decisions, and failed-run history.
 
