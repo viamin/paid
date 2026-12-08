@@ -41,6 +41,18 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
       expect(described_class::TEMPLATE).to include("Do not truncate")
     end
 
+    it "rechecks the named base alongside the head immediately before posting" do
+      freshness = described_class::TEMPLATE.match(/GitHub's PR base SHA.*?clean review\./m)[0]
+
+      expect(freshness).to include("Immediately before posting")
+      expect(freshness).to include("re-fetch the named base branch")
+      expect(freshness).to include("still equal `$base_sha`")
+      expect(freshness).to include("still equals `$head_sha`")
+      expect(freshness).to match(/restart\s+the review once/)
+      expect(freshness).to match(/never\s+post findings from the earlier diff/)
+      expect(described_class::TEMPLATE).to match(/either pinned ref moved\s+again before posting/)
+    end
+
     # Acceptance criterion: review scope must explicitly cover PR base/head
     # diff, changed behavior, removed safeguards, caller/callee compatibility,
     # and project instructions, alongside the existing security/performance/

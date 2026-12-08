@@ -54,6 +54,14 @@ The reviewer must then fetch the named base, pin both commit SHAs, and inspect
 the complete local merge-base diff. Provider limits are not permission to truncate
 that diff or claim a clean review without obtaining it.
 
+Both pinned refs are re-resolved immediately before posting: the named base is
+re-fetched and must still resolve to the pinned base SHA, and the head must
+still equal the pinned head SHA. A moved base or head restarts the review once
+against the new pair, because findings from the earlier comparison can omit or
+misattribute what the new base changed. Repeated movement or a ref that cannot
+be resolved is unavailable evidence and fails closed: the reviewer records the
+unavailable stop instead of publishing findings from the earlier comparison.
+
 The augmentation explicitly enumerates the axes a reviewer must walk
 through the diff in order. Skipping an axis is the most common way a
 reviewer misses real defects or invents nitpicks:
