@@ -48,6 +48,9 @@ module Prompts
 
       ```bash
       # Set base_ref to the PR metadata's base.ref.
+      if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+        git fetch --no-tags --unshallow origin
+      fi
       git fetch --no-tags origin "refs/heads/$base_ref"
       base_sha=$(git rev-parse FETCH_HEAD)
       head_sha=$(git rev-parse HEAD)
@@ -59,7 +62,10 @@ module Prompts
       after accepted-main imports. Use the complete pinned local comparison for
       review scope. Immediately before posting, re-fetch the named base branch
       and require `git rev-parse FETCH_HEAD` to still equal `$base_sha`; recheck
-      that the PR head still equals `$head_sha`. If either ref moved, restart
+      that the PR head still equals `$head_sha`: fetch
+      `git fetch --no-tags origin "refs/pull/{{pr_number}}/head"` and compare
+      the fresh `git rev-parse FETCH_HEAD` with `$head_sha`, not local HEAD.
+      If either ref moved, restart
       the review once against the new pair: re-pin both SHAs, regenerate the
       comparison, and review the new diff. If either moves again or a ref
       cannot be resolved, treat the comparison as unavailable evidence; never
