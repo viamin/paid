@@ -67,6 +67,12 @@
   evidence. Failed or changed boots SHALL remain incomplete. Recovery from a
   partial release SHALL accept only the recorded target instances. Ordinary
   updates from the retired editing workspace SHALL remain deferred.
+  An explicit finish-only preservation signature MAY acknowledge editing changes
+  after bootstrap, retaining the original prepared signature. It SHALL match
+  current source before and after verification, require unchanged shared
+  dependencies and operating configuration, and retain all target and retirement
+  guards. Malformed, stale or racing acknowledgements SHALL NOT release fences
+  or write a checkpoint. Ordinary finish SHALL continue refusing source drift.
   *Code:* `bin/dev`, `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
   *Tests:* `spec/support/dev_executor_handoff_cases.py`.
 

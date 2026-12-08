@@ -590,6 +590,15 @@ controller loss, boot failure, exact target completion and preview preservation.
 Live acceptance must separately verify the actual all-role transition; fixtures
 alone do not establish operating adoption.
 
+After bootstrap, an intentional editing-checkout update may invalidate the
+preservation signature without changing the accepted operating target. Capture
+a fresh backup and signature, then explicitly pass `--preservation-signature`
+with `--mode finish`. The coordinator retains the prepared signature and records
+the acknowledged current signature only after verifying unchanged shared
+dependencies/configuration, exact old process absence, healthy target identities
+and no source race. Default completion still rejects editing drift; this option
+cannot prepare, stop, relaunch or select another target.
+
 ### Operator sequence
 
 Run the reviewed `bin/lib/dev_executor_handoff.py` coordinator with `--workspace`
