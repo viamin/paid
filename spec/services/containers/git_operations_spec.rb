@@ -1347,6 +1347,19 @@ RSpec.describe Containers::GitOperations do
         expect(container_service).not_to have_received(:execute).with(array_including("git", "commit"), anything)
       end
 
+      it "publishes a valid lockfile beneath a leading-dash directory" do # @spec CONTAINER-RUNTIME-085
+        stub_staged_lockfiles("-backend/Gemfile.lock" => lockfile)
+
+        expect(git_ops.commit_uncommitted_changes).to be(true)
+      end
+
+      it "reports invalid metadata beneath a leading-dash directory" do # @spec CONTAINER-RUNTIME-085
+        stub_staged_lockfiles("-backend/Gemfile.lock" => lockfile.sub(" sha256=#{"a" * 64}", ""))
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /invalid/)
+        expect(container_service).not_to have_received(:execute).with(array_including("git", "commit"), anything)
+      end
+
       context "with installed Bundler 2" do
         let(:validation_bundler_version) do
           command = 'puts Gem::Specification.find_all_by_name("bundler").map(&:version).select { |v| v.segments.first == 2 }.max'
