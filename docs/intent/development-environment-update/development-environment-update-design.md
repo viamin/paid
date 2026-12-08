@@ -346,7 +346,9 @@ a private local branch and worktree. Normal commit hooks remain mandatory. It
 preserves the primary HEAD, index, tracked edits and untracked source. Ignored
 configuration is supplied through the existing operating-configuration path;
 secret-looking paths, symlink edits, oversized captures, unresolved conflicts
-and source races defer before worker admission. Snapshots and their commit IDs
+and source races defer before worker admission. Snapshots include untracked
+database source such as migrations; pinned accepted-source transitions fingerprint
+those files without applying them to the target. Snapshots and their commit IDs
 remain local and retained for recovery. An automatic upstream request requires normal integration first when its
 revision is absent from the primary checkout. Explicit snapshot requests freeze
 only the local tree, including when main is behind, without claiming upstream
@@ -526,6 +528,12 @@ Use the existing unchanged 120-second exclusive SDK protocol for the complete
 old cohort. Revalidate target source after acknowledgement and before recording
 stop intent. Busy, changing or unknown observations defer before signals.
 
+Determine GoodJob liveness from native advisory claims and process ownership.
+Keep active and unknown row owners blocking, including claims that precede a
+perform timestamp. Retained interrupted history and natively inactive owners
+remain available for ordinary recovery. Preserve histories, attempt counts and
+scheduling inputs during the read-only check.
+
 An absent editing-checkout Overmind socket, including a command failure normalized
 by the generation manager, may use an orphaned primary tmux
 binding only after bounded discovery proves one user-owned server and its exact
@@ -563,7 +571,11 @@ Completion requires fresh target PID/start-time identities, clean target source,
 matching executor assertions, expected service and capacity identities, a durable
 healthy supervisor, web health and loaded GoodJob identity. Web identity uses
 supervisor ancestry, source pins and ownership of the IPv4 health listener;
-Puma's mutable process title is not an identity boundary. Only then archive
+Puma's mutable process title is not an identity boundary. If Ruby erases the
+kernel environment while expanding that title, retain source provenance through
+the exact pinned `bin/dev-web` parent and stable user-owned Ruby child in the
+target directory. A nonempty unpinned environment or unrelated parent still
+defers; listener ownership remains mandatory. Only then archive
 the old managed ownership with its retirement evidence and identify the accepted
 checkout as the operating workspace. Retain an explicit retirement marker in the
 editing checkout's generation file so older bootstrap and update scripts also
@@ -577,6 +589,15 @@ limitations. Fixture verification covers target/source drift, busy deferral,
 controller loss, boot failure, exact target completion and preview preservation.
 Live acceptance must separately verify the actual all-role transition; fixtures
 alone do not establish operating adoption.
+
+After bootstrap, an intentional editing-checkout update may invalidate the
+preservation signature without changing the accepted operating target. Capture
+a fresh backup and signature, then explicitly pass `--preservation-signature`
+with `--mode finish`. The coordinator retains the prepared signature and records
+the acknowledged current signature only after verifying unchanged shared
+dependencies/configuration, exact old process absence, healthy target identities
+and no source race. Default completion still rejects editing drift; this option
+cannot prepare, stop, relaunch or select another target.
 
 ### Operator sequence
 
