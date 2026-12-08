@@ -36,6 +36,7 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
   describe "review scope (#3897)" do # @spec REVIEW-PR-002
     it "requires an immutable local comparison when provider PR files retain accepted main changes" do
       expect(described_class::TEMPLATE).to include("historical base")
+      expect(described_class::TEMPLATE).to include("git fetch --no-tags --unshallow origin")
       expect(described_class::TEMPLATE).to include("git rev-parse HEAD")
       expect(described_class::TEMPLATE).to include("git diff --name-status")
       expect(described_class::TEMPLATE).to include("Do not truncate")
@@ -45,9 +46,10 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
       freshness = described_class::TEMPLATE.match(/GitHub's PR base SHA.*?clean review\./m)[0]
 
       expect(freshness).to include("Immediately before posting")
-      expect(freshness).to include("re-fetch the named base branch")
-      expect(freshness).to include("still equal `$base_sha`")
-      expect(freshness).to include("still equals `$head_sha`")
+      expect(freshness).to include('git fetch --no-tags origin "refs/heads/$base_ref"')
+      expect(freshness).to include('test "$(git rev-parse FETCH_HEAD)" = "$base_sha"')
+      expect(freshness).to include('git fetch --no-tags origin "refs/pull/{{pr_number}}/head"')
+      expect(freshness).to include('test "$(git rev-parse FETCH_HEAD)" = "$head_sha"')
       expect(freshness).to match(/restart\s+the review once/)
       expect(freshness).to match(/never\s+post findings from the earlier diff/)
       expect(described_class::TEMPLATE).to match(/either pinned ref moved\s+again before posting/)

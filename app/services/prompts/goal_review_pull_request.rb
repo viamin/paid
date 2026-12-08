@@ -48,6 +48,7 @@ module Prompts
 
       ```bash
       # Set base_ref to the PR metadata's base.ref.
+      git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags origin
       git fetch --no-tags origin "refs/heads/$base_ref"
       base_sha=$(git rev-parse FETCH_HEAD)
       head_sha=$(git rev-parse HEAD)
@@ -57,11 +58,18 @@ module Prompts
 
       GitHub's PR base SHA, file count and file API can retain a historical base
       after accepted-main imports. Use the complete pinned local comparison for
-      review scope. Immediately before posting, re-fetch the named base branch
-      and require `git rev-parse FETCH_HEAD` to still equal `$base_sha`; recheck
-      that the PR head still equals `$head_sha`. If either ref moved, restart
-      the review once against the new pair: re-pin both SHAs, regenerate the
-      comparison, and review the new diff. If either moves again or a ref
+      review scope. Immediately before posting, re-fetch and verify both refs:
+
+      ```bash
+      git fetch --no-tags origin "refs/heads/$base_ref"
+      test "$(git rev-parse FETCH_HEAD)" = "$base_sha"
+      git fetch --no-tags origin "refs/pull/{{pr_number}}/head"
+      test "$(git rev-parse FETCH_HEAD)" = "$head_sha"
+      ```
+
+      If either ref moved,
+      restart the review once against the new pair: re-pin both SHAs, regenerate
+      the comparison, and review the new diff. If either moves again or a ref
       cannot be resolved, treat the comparison as unavailable evidence; never
       post findings from the earlier diff. Do not truncate an oversized diff or
       mistake unavailable evidence for a clean review.
