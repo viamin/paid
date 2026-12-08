@@ -195,3 +195,18 @@
   `spec/mcp/tools/update_project_settings_spec.rb`
   *Code:* `Automation::PhaseSettings::Projection`,
   `Api::V1::Projects::AutomationPhasesController`, MCP phase/grant tools
+
+- [ ] **AUTOMATION-PHASES-020** — When an automatic report-only acceptance
+  audit reaches dequeue, Paid SHALL use its durable acceptance-audit request
+  and captured delegated Merge/issue-closure signature to recheck that
+  authority. An unchanged authorized signature SHALL permit the report-only
+  audit even when Issue preparation is disabled; a withdrawn signature SHALL
+  prevent execution. Without a captured signature, the audit SHALL retain
+  the ordinary Issue preparation policy. An audit-mode request SHALL NOT
+  authorize a coding goal. Scheduling priority SHALL NOT change execution
+  authority, and trust, evidence freshness, pauses, dependencies, human holds,
+  budgets and active-run deduplication SHALL remain authoritative.
+  *Tests:* `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
+  `spec/services/issues/request_acceptance_audit_spec.rb`
+  *Code:* `AgentRuns::RecheckIssueEligibility`,
+  `PartialCloseouts::AuditAuthority`, `Automation::Phases::RollbackProtection`
