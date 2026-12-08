@@ -3,7 +3,6 @@
 require "rails_helper"
 require "digest"
 require "fileutils"
-require "net/http"
 require "open3"
 require "time"
 
@@ -53,15 +52,9 @@ RSpec.describe "Excon dependency qualification" do
     native_command("bundle", "update", "excon", "--conservative",
       env: { "BUNDLE_FROZEN" => "false", "BUNDLE_COOLDOWN" => "3", "BUNDLE_JOBS" => "2" })
     candidate = lock.binread
-    uri = URI("https://rubygems.org/api/v1/versions/excon.json")
-    http = Net::HTTP.new(uri.host, uri.port)
-    http.use_ssl = true
-    http.open_timeout = 10
-    http.read_timeout = 30
-    response = http.get(uri.request_uri)
-    raise "Registry metadata unavailable" unless response.is_a?(Net::HTTPSuccess)
-
-    release = JSON.parse(response.body).find { |row| row.fetch("number") == "1.13.0" }
+    metadata = native_command("curl", "--fail", "--silent", "--show-error", "--connect-timeout", "10", "--max-time", "30",
+      "https://rubygems.org/api/v1/versions/excon.json")
+    release = JSON.parse(metadata).find { |row| row.fetch("number") == "1.13.0" }
     expect(Time.current.utc - Time.iso8601(release.fetch("created_at"))).to be >= 72.hours
     expect(Gem::Requirement.new(release.fetch("ruby_version"))).to be_satisfied_by(Gem::Version.new(RUBY_VERSION))
     old_spec = original.lines.find { |line| line.start_with?("    excon (") }
