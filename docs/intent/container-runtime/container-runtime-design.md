@@ -1454,7 +1454,8 @@ present before verification remain eligible for the staged validation.
 Lockfile failures use the existing `PostRunBookkeepingFailed` outcome and bounded
 container retention; they do not turn the responsible run into a success.
 Inspection preserves bounded reconnect retries and forwards cancellation rather
-than treating it as unavailable verification.
+than treating it as unavailable verification. An inspection reconnect failure
+retains the existing operational-failure classification for PR escalation.
 Legacy lockfiles without checksums and non-RubyGems sources
 retain Bundler's rules. Validation does not resolve dependencies, change pins,
 restore a prior lockfile, grant another attempt, or substitute for CI and review.

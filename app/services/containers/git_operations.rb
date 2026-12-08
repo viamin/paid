@@ -1287,9 +1287,9 @@ module Containers
       begin
         result = container_service.execute(
           [ "bash", "-o", "pipefail", "-c", script, "paid-staged-lockfiles", validation, *files ], timeout: 30, stream: false)
-      rescue Temporalio::Error::CanceledError
-        raise
-      rescue StandardError
+      rescue StandardError => e
+        raise if temporal_cancellation?(e)
+
         raise Error, lockfile_validation_error(files)
       end
       return if result.success?
@@ -1333,10 +1333,16 @@ module Containers
       end
 
       files.zip(hashes).to_h
-    rescue Error, Temporalio::Error::CanceledError
+    rescue Error
       raise
-    rescue StandardError
+    rescue StandardError => e
+      raise if temporal_cancellation?(e)
+
       raise Error, "Unable to inspect dependency lockfiles; restore Git validation and retry"
+    end
+
+    def temporal_cancellation?(error)
+      defined?(Temporalio::Error::CanceledError) && error.is_a?(Temporalio::Error::CanceledError)
     end
 
     def auto_commit_file_limit

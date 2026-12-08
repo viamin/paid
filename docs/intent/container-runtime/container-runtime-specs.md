@@ -1347,12 +1347,15 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   metadata changes; intended agent edits present before verification SHALL remain.
   Lockfile failures SHALL use existing post-run failure retention and SHALL NOT
   mark the responsible run successful. Inspection SHALL preserve bounded
-  reconnect retries and cancellation outcomes.
+  reconnect retries and cancellation outcomes; a reconnect failure reported
+  through inspection SHALL retain the existing operational-failure
+  classification for PR escalation.
   Valid intentional
   upgrades, legacy checksum-free locks and non-RubyGems sources SHALL retain
   their native semantics. Validation SHALL NOT rewrite pins, fetch dependencies,
   create another container, renew authority or replace normal CI/review gates.
-  *Tests:* `spec/services/containers/git_operations_spec.rb`,
+  *Tests:* `spec/models/agent_run_spec.rb`,
+  `spec/services/containers/git_operations_spec.rb`,
   `spec/temporal/activities/run_agent_activity_spec.rb`.
   *Code:* `Containers::GitOperations#validate_staged_files!`,
   `Activities::RunAgentActivity#evaluate_pre_commit_requirements`.
