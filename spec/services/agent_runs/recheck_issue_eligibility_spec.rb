@@ -36,6 +36,13 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
   context "when automatic work targets a paused pull request" do
     let(:pr_issue) { create(:issue, :pull_request, project:, paused: true) }
 
+    before do
+      labels_url = %r{\Ahttps://api\.github\.com/repos/#{Regexp.escape(project.full_name)}/issues/\d+/labels}
+      stub_request(:post, labels_url).to_return(status: 200, body: "[]",
+        headers: { "Content-Type" => "application/json" })
+      stub_request(:delete, labels_url).to_return(status: 204)
+    end
+
     it "defers an unclaimed repair without changing its identity or queue age" do
       run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
         goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
