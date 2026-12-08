@@ -297,7 +297,7 @@ worker adoption: failed admission still reports the update as deferred.
 
 ## Rolling Worker Updates
 
-Manual and automatic updates enter `bin/dev-update`. Before pulling into a
+Ordinary manual and automatic updates enter `bin/dev-update`. Before pulling into a
 worker's source checkout, the updater attempts a compatible rolling handoff.
 The generation manager owns private, persistent state under
 `tmp/dev-worker-generations`, detached immutable Git worktrees and separate
@@ -308,7 +308,7 @@ activity continues to invoke the same standalone updater.
 Compatibility is conservative and cumulative: compare each loaded worker
 revision and the control-plane checkout with the fetched target. Only activity,
 service, model, job, presentation, documentation and test changes can roll
-automatically. Workflow commands, configuration, schemas, dependencies,
+automatically. Without explicit qualification, workflow commands, configuration, schemas, dependencies,
 worker infrastructure and unknown paths require drained maintenance. The updater
 and its two snapshot/generation controller scripts run outside worker execution
 and may overlap; worker entrypoints, SDK/admission code and other bin/lib files
@@ -317,6 +317,37 @@ Legacy workers and supervisors that cannot isolate retirement retain the
 existing drained bootstrap path.
 After a managed generation exists, validation failures cannot fall through to
 an unrelated whole-supervisor restart.
+
+### Qualified forward rolling adoption
+
+An operator may use `python3 bin/lib/dev_qualified_rolling.py --workspace ROOT
+--mode prepare --revision SHA --verification EVIDENCE` to adopt an accepted
+main commit without changing the editing checkout. This explicit path requires
+fresh successful main verification, an active immutable generation, unchanged
+slot suppliers, shared-pool implementation, worker wrapper, shutdown protocol,
+worker configuration and data converter, and the same Temporal SDK version.
+The target must have frozen dependencies available and all of its migrations
+already applied. Only AgentExecutionWorkflow may differ; its registry and all
+open histories must pass the existing bounded replay qualification.
+
+The target is captured in the normal private generation layout. Before launch
+and before replacement admission, recheck source, operating configuration,
+schema and replay. Reuse standby boot, service identity, shared budgets,
+old-poller fencing and exact retirement. Active runs do not require global idle:
+replacement workers serve while old admitted tasks finish. GoodJob follows its
+existing graceful source-adoption protocol; web adoption remains separate.
+
+An owned `executor-transition.json` journal blocks ordinary updates and rollback
+until the qualified forward handoff and GoodJob adoption finish. Recovery uses
+`--mode resume` with no new target arguments. A prepared target is never replaced
+on retry, and an uncertain launch is never repeated. After replacement admission,
+pending editing changes remain for a later update; the pinned worker source and
+operating configuration still require verification. Failure retains both sources
+and the recorded target without cancelling work or widening budgets. This path
+does not qualify reverse replay or enable a disabled feature flag. Automatic
+path classification and the all-role accepted-executor transition are unchanged.
+
+### Shared rolling protocol
 
 A replacement boots in standby with the operating database names and shared
 slot pool, isolated readiness, inherited operating configuration and available
@@ -482,7 +513,7 @@ adoption. Legacy workers require a separately safe bootstrap; the updater does
 not signal an active legacy worker to install the protocol. Web adoption remains
 separate, and no receipt attests the dirty primary checkout as deployed.
 
-A pending GoodJob adoption does not fence an already serving local Temporal
+For ordinary local snapshots, a pending GoodJob adoption does not fence an already serving local Temporal
 generation or prevent another compatible pinned Temporal update. The updater
 continues to report pending GoodJob adoption separately. Mutable primary source
 updates still wait for GoodJob to leave that source.
