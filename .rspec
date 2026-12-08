@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
+--default-path .
+--pattern spec/models/agent_run_spec.rb
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/inspection-classification-red.json
+--seed 6208

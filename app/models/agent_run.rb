@@ -105,9 +105,7 @@ class AgentRun < ApplicationRecord
     "string contains null byte",
     "is closed; project resync",
     "No container provisioned",
-    "commit_uncommitted_changes failed",
-    # @spec CONTAINER-RUNTIME-085
-    "dependency_lockfile_inspection failed"
+    "commit_uncommitted_changes failed"
   ].freeze
   INFRA_FAILURE_KEYWORDS = [
     "Validation failed:",
