@@ -63,7 +63,7 @@ module AgentRuns
     # preparation: its authority is the delegated Merge/issue-closure policy
     # captured when the audit was admitted. Every other goal keeps the phase
     # that owns its capability.
-    # @spec AUTOMATION-PHASES-020 @spec PARTIAL-CLOSEOUT-066
+    # @spec AUTOMATION-PHASES-020 PARTIAL-CLOSEOUT-070
     def self.effective_policy_for(agent_run)
       if acceptance_audit_run?(agent_run)
         return unless agent_run.issue
@@ -88,7 +88,8 @@ module AgentRuns
     # The durable typed provenance of a report-only acceptance audit: its
     # continuation request records the mode the run was authorized under.
     def self.acceptance_audit_run?(agent_run)
-      agent_run.continuation_request&.evidence&.fetch("continuation_mode", nil) == "acceptance_audit"
+      agent_run.analyze_issue_goal? &&
+        agent_run.continuation_request&.evidence&.fetch("continuation_mode", nil) == "acceptance_audit"
     end
 
     def initialize(agent_run, after_claim: false)
@@ -308,8 +309,10 @@ module AgentRuns
       cancelled = agent_run.with_lock do
         next false unless cancellable_before_execution?
 
-        mark_authorization_withdrawn if deferral
-        agent_run.cancel!(error: reason)
+        metadata = if deferral && self.class.acceptance_audit_run?(agent_run)
+          agent_run.external_metadata.merge(AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY => true)
+        end
+        agent_run.cancel!(error: reason, external_metadata: metadata)
       end
 
       log_cancelled if cancelled
@@ -317,16 +320,6 @@ module AgentRuns
     rescue => e
       log_failure(e)
       false
-    end
-
-    # A queued run the system cancelled because its execution authority was
-    # withdrawn before it started. The marker separates that deferral from an
-    # operator's cancellation, so closeout recovery may re-seed the former
-    # and never revive the latter.
-    def mark_authorization_withdrawn
-      agent_run.update!(external_metadata: agent_run.external_metadata.merge(
-        AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY => true
-      ))
     end
 
     def cancellable_before_execution?

@@ -83,7 +83,7 @@ module PartialCloseouts
     # another attempt: a blocking Symbol, the transient-failed run to claim
     # through the shared mechanism, or nil for a fresh request under the
     # current approved intent.
-    # @spec PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-066
+    # @spec PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-070
     def retry_decision(source_revision)
       requests = acceptance_audit_requests(source_revision)
       intent_runs = audit_runs(requests, intent_revision: Assessment.intent_revision_for(issue))
@@ -101,7 +101,7 @@ module PartialCloseouts
       return if intent_runs.empty? || repairable_completion?(intent_runs.first, repair_snapshot)
 
       newest = intent_runs.first
-      return recover_deferral if deferred_attempt?(newest)
+      return recover_deferral(newest) if deferred_attempt?(newest)
 
       if newest.completed_at.blank? || newest.completed_at > AcceptanceAuditRetryJob.retry_delay(attempt_count + 1).ago
         arm_delayed_retry(newest, attempt_count + 1)
@@ -115,21 +115,18 @@ module PartialCloseouts
     # execution authority was withdrawn: a deferral the sweep may re-seed
     # through ordinary admission. An operator's cancellation carries no such
     # marker and stays a final answer for that generation.
-    # @spec PARTIAL-CLOSEOUT-066
+    # @spec PARTIAL-CLOSEOUT-070
     def deferred_attempt?(run)
-      run.status == "cancelled" && run.started_at.nil? &&
+      run.analyze_issue_goal? && run.status == "cancelled" && run.started_at.nil? &&
         run.external_metadata[AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY].present?
     end
 
-    # A withdrawn authority is an operator decision: the sweep re-seeds the
-    # deferred audit only while the delegated closeout authority is in force
-    # again, and otherwise reports the withdrawal instead of leaving the
-    # generation looking audited.
-    # @spec PARTIAL-CLOSEOUT-066
-    def recover_deferral
-      return :closure_authority_withdrawn unless AuditAuthority.authority_in_place?(issue:)
-
-      nil
+    # Recovery and dequeue use the same authority, including the ordinary
+    # Issue preparation policy when no delegated signature was captured.
+    # @spec PARTIAL-CLOSEOUT-070
+    def recover_deferral(run)
+      policy = AgentRuns::RecheckIssueEligibility.effective_policy_for(run)
+      policy.reason if policy && !policy.permitted?
     end
 
     # A current but misbound completion spends an attempt like every other
