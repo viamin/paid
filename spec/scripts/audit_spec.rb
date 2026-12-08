@@ -95,6 +95,22 @@ RSpec.describe "bin/audit" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  it "terminates a scanner that exceeds the run's time budget and fails the run" do
+    # @spec REPO-DEPENDENCY-AUDIT-012
+    Dir.mktmpdir("audit-spec", exec_tmpdir) do |dir|
+      script_path = prepare_fixture(dir, scripts: { "secret-scan" => stalling_scanner(dir) })
+
+      stdout, stderr, status, elapsed = run_with_budget(dir, script_path)
+
+      expect(status.exitstatus).to eq(2)
+      expect(elapsed).to be < 15
+      expect(stdout).not_to include("All security checks passed.")
+      expect(stderr).to include("time budget")
+      expect(invocations(dir)).to eq([ "secret-scan --repo" ])
+      expect(File.exist?(File.join(dir, "secret-scan.terminated"))).to be(true)
+    end
+  end
+
   it "stops without a retry when a phase reports a configuration error" do
     # @spec REPO-DEPENDENCY-AUDIT-011
     Dir.mktmpdir("audit-spec", exec_tmpdir) do |dir|
@@ -206,6 +222,27 @@ RSpec.describe "bin/audit" do # rubocop:disable RSpec/DescribeClass
     return [] unless File.exist?(path)
 
     File.read(path).lines.map(&:chomp)
+  end
+
+  # A scanner that stalls until its process group is terminated.
+  def stalling_scanner(dir)
+    <<~BASH
+      printf '%s\\n' "secret-scan $*" >> "#{dir}/audit-invocations.log"
+      trap 'printf "terminated\\n" > "#{dir}/secret-scan.terminated"; exit 143' TERM
+      sleep 30
+    BASH
+  end
+
+  def run_with_budget(dir, script_path, budget: "1")
+    started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    stdout, stderr, status = Open3.capture3(
+      env(dir).merge("SECURITY_AUDIT_MAX_ELAPSED_SECONDS" => budget),
+      script_path,
+      chdir: dir
+    )
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+
+    [ stdout, stderr, status, elapsed ]
   end
 
   def wait_for_file(path, timeout: 10)

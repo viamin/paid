@@ -122,7 +122,10 @@
   that its scan did not complete, the runner SHALL retry that phase alone
   with a bounded number of attempts, a growing delay between attempts, and
   a bounded total run time; the phases that already completed SHALL NOT be
-  repeated. When the bounds are exhausted the runner SHALL exit non-zero
+  repeated. The run-time bound SHALL be enforced while a scanner runs: a
+  scanner that reaches the deadline SHALL be terminated with its process
+  group, and the run SHALL fail as an incomplete scan without repeating
+  that phase. When the bounds are exhausted the runner SHALL exit non-zero
   and SHALL NOT report success.
   *Tests:* `spec/scripts/audit_spec.rb`.
   *Code:* `bin/audit`.

@@ -22,6 +22,10 @@
 # A completed finding and a configuration error stop the run on the first
 # attempt. Only a phase that did not complete is retried, and only that
 # phase is retried: the phases that already completed are not repeated.
+#
+# The whole run is bounded by a wall-clock budget. The budget is enforced
+# while a scanner runs: a scanner that exceeds it is terminated with its
+# process group, so a stalled scanner cannot outlive the budget.
 
 require "digest"
 require "open3"
@@ -45,20 +49,29 @@ module Security
 
   # Runs one audit component and classifies the status it exits with.
   class AuditCommand
-    def initialize(repo_root:)
+    POLL_INTERVAL_SECONDS = 0.05
+    TERMINATION_GRACE_SECONDS = 2
+
+    def initialize(repo_root:, deadline:)
       @repo_root = repo_root
+      @deadline = deadline
       @child_pid = nil
       install_signal_handlers
     end
 
     def run(command)
+      return timeout_outcome if deadline_expired?
+
       pid = Process.spawn(*command, chdir: @repo_root, pgroup: true)
       @child_pid = pid
-      _pid, status = Process.waitpid2(pid)
-      @child_pid = nil
+      status = wait_for_child(pid)
+      return timeout_outcome if status.nil?
+
       classify(status)
     rescue Errno::ENOENT, Errno::EACCES => e
       AuditOutcome.new(status: CONFIGURATION, reason: "could not be started (#{e.message})")
+    ensure
+      @child_pid = nil
     end
 
     private
@@ -89,9 +102,69 @@ module Security
     def terminate_child
       return unless @child_pid
 
-      Process.kill("TERM", -@child_pid)
+      kill_group(@child_pid, "TERM")
+    end
+
+    # The child is polled rather than waited on, so a scanner that stalls
+    # cannot keep the run past its deadline.
+    def wait_for_child(pid)
+      loop do
+        waited, status = Process.waitpid2(pid, Process::WNOHANG)
+        return status if waited
+        break if deadline_expired?
+
+        sleep POLL_INTERVAL_SECONDS
+      end
+
+      # The deadline passed: the scanner gets one last look before it is
+      # terminated, so a scanner that finished at the deadline keeps its
+      # own result instead of being reported as a timeout.
+      waited, status = Process.waitpid2(pid, Process::WNOHANG)
+      return status if waited
+
+      terminate_group(pid)
+      nil
+    end
+
+    # A scanner that ignores the deadline is terminated with its process
+    # group, so its descendants cannot outlive the run either.
+    def terminate_group(pid)
+      kill_group(pid, "TERM")
+      return if reap(pid)
+
+      kill_group(pid, "KILL")
+      reap(pid)
+    end
+
+    def reap(pid)
+      grace_deadline = monotonic_time + TERMINATION_GRACE_SECONDS
+      loop do
+        waited, = Process.waitpid2(pid, Process::WNOHANG)
+        return true if waited
+        return false if monotonic_time >= grace_deadline
+
+        sleep POLL_INTERVAL_SECONDS
+      end
+    rescue Errno::ECHILD
+      true
+    end
+
+    def kill_group(pid, signal)
+      Process.kill(signal, -pid)
     rescue Errno::ESRCH, Errno::EPERM
       nil
+    end
+
+    def deadline_expired?
+      monotonic_time >= @deadline
+    end
+
+    def timeout_outcome
+      AuditOutcome.new(status: INCOMPLETE, reason: "did not complete within the audit time budget")
+    end
+
+    def monotonic_time
+      Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end
   end
 
@@ -112,8 +185,8 @@ module Security
       @repo_root = repo_root
       @arguments = arguments
       @env = env
-      @started_at = monotonic_time
-      @command = AuditCommand.new(repo_root: repo_root)
+      @deadline = monotonic_time + max_elapsed_seconds
+      @command = AuditCommand.new(repo_root: repo_root, deadline: @deadline)
     end
 
     def run
@@ -160,8 +233,8 @@ module Security
     # A phase is retried only while it did not complete, the attempt and
     # time budgets allow another try, and the inputs it read are unchanged.
     def stop_reason(attempt, fingerprint)
+      return :time_budget_exhausted if time_remaining <= backoff(attempt)
       return :attempts_exhausted if attempt >= max_attempts
-      return :time_budget_exhausted if elapsed + backoff(attempt) > max_elapsed_seconds
       return :inputs_changed if fingerprint && working_tree_fingerprint != fingerprint
 
       nil
@@ -219,7 +292,7 @@ module Security
     end
 
     def max_elapsed_seconds
-      float_setting("SECURITY_AUDIT_MAX_ELAPSED_SECONDS", DEFAULT_MAX_ELAPSED_SECONDS)
+      positive_float_setting("SECURITY_AUDIT_MAX_ELAPSED_SECONDS", DEFAULT_MAX_ELAPSED_SECONDS)
     end
 
     def integer_setting(name, fallback)
@@ -232,12 +305,19 @@ module Security
       value&.finite? && value >= 0 ? value : fallback
     end
 
+    # A budget of zero would stop the run before its first phase, so it
+    # falls back to the default the way the attempt limit does.
+    def positive_float_setting(name, fallback)
+      value = float_setting(name, fallback)
+      value.positive? ? value : fallback
+    end
+
     def backoff(attempt)
       retry_delay_seconds * attempt
     end
 
-    def elapsed
-      monotonic_time - @started_at
+    def time_remaining
+      @deadline - monotonic_time
     end
 
     def monotonic_time

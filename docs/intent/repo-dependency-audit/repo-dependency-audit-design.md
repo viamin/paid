@@ -126,6 +126,12 @@ policy. The policy is deliberately narrow:
 - **Retries are bounded.** A phase is attempted at most three times in total
   and the whole run is bounded by a wall-clock budget; both bounds are
   configurable. The delay between attempts grows linearly.
+- **The wall-clock bound is enforced while a scanner runs.** The runner
+  polls the running scanner instead of waiting on it, so a scanner that
+  stalls — a registry request that never returns — cannot keep the run
+  alive past its budget. A scanner that reaches the deadline is terminated
+  with its process group, so its descendants cannot outlive the run either,
+  and the run fails as an incomplete scan without repeating the phase.
 - **An unclassified failure is not retried.** It fails visibly with its
   status instead of being assumed transient or clean.
 - **Cancellation propagates.** `SIGINT` and `SIGTERM` reach the running
@@ -245,6 +251,7 @@ recommendations) stays in the job log under `== Yarn audit ==`.
 | Deciding what to retry | Retry only a phase classified as an incomplete scan | Retry every non-zero exit; never retry | A completed finding and a configuration error are deterministic, so repeating them only delays the same red result. An incomplete scan is the only outcome that a later attempt can change. |
 | Where the retry lives | In the phase runner inside `bin/audit` | In the workflow; inside each component wrapper | The runner can retry the failed phase alone without repeating the phases that already completed. A workflow-level loop repeats the whole suite. Per-wrapper retries multiply with a runner-level retry. |
 | Reuse of completed phases | Reuse inside one execution, guarded by a working-tree fingerprint | Reuse across runs through a cache; no guard | A security cache that survives the run can report a stale clean result. The fingerprint check refuses to reuse a result when the inputs changed during the run. |
+| Enforcing the wall-clock bound | Poll the running scanner and terminate its process group at the deadline | Check the budget only between attempts | A scanner that stalls would otherwise run past its documented bound and past the technical-prerequisite timeout, which kills the run without a classified result. Terminating the process group also stops the scanner's descendants. |
 | Unclassified failures | Fail visibly without a retry | Treat every non-zero as transient | An unclassified failure has no evidence of transience, so retrying it only spends the runner's budget on a failure that will repeat. |
 | Brakeman and Bundler audit wrappers | Keep the scanners' own exit statuses as the classification | Parse the scanners' output | Brakeman and Bundler audit already distinguish findings, configuration errors, and crashes by exit status. Parsing their prose would be brittle and would risk mistaking a message for a result. |
 
