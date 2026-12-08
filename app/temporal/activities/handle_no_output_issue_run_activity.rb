@@ -373,14 +373,14 @@ module Activities
     def handle_provider_error(client, agent_run, agent_summary)
       agent_run.fail!(error: "Provider error detected in output: #{agent_summary.to_s.truncate(500)}")
       agent_run.log!("system", "Failed: provider error detected in output (not a real agent response)")
-      transition_issue_to_failed(agent_run)
+      return unless transition_issue_to_failed(agent_run)
       remove_trigger_labels(client, agent_run.project, agent_run.issue, agent_run.id)
     end
 
     def handle_infrastructure_error(client, agent_run, agent_summary)
       agent_run.fail!(error: "Infrastructure error detected in output: #{agent_summary.to_s.truncate(500)}")
       agent_run.log!("system", "Failed: infrastructure error detected in output (container/sandbox failure)")
-      transition_issue_to_failed(agent_run)
+      return unless transition_issue_to_failed(agent_run)
       remove_trigger_labels(client, agent_run.project, agent_run.issue, agent_run.id)
     end
 
@@ -392,14 +392,21 @@ module Activities
       issue = agent_run.issue
       return unless issue
 
-      issue.update!(paid_state: "failed") if issue.paid_state != "failed"
+      transition_issue_unless_manual_review(issue) do
+        issue.update!(paid_state: "failed") if issue.paid_state != "failed"
+        true
+      end
     end
 
     def handle_needs_input(client, agent_run, agent_summary, next_action = nil)
       project = agent_run.project
       issue = agent_run.issue
       guidance = next_action.presence || "A trusted collaborator should reply with the details required to continue."
-      issue.update!(paid_state: "needs_input", needs_input_questions: [ guidance ])
+      transitioned = transition_issue_unless_manual_review(issue) do
+        issue.update!(paid_state: "needs_input", needs_input_questions: [ guidance ])
+      end
+      return unless transitioned
+
       add_needs_input_label(client, project, issue)
       remove_recommend_close_label(client, project, issue, agent_run.id)
       remove_trigger_labels(client, project, issue, agent_run.id)
@@ -424,7 +431,10 @@ module Activities
     def handle_no_code_required(client, agent_run, rationale) # @spec NO-OUTPUT-ISSUE-006
       project = agent_run.project
       issue = agent_run.issue
-      return unless issue.complete_unless_reopen_review_pending!(no_code_required_at: Time.current)
+      completed = transition_issue_unless_manual_review(issue) do
+        issue.complete_unless_reopen_review_pending!(no_code_required_at: Time.current)
+      end
+      return unless completed
 
       remove_trigger_labels(client, project, issue, agent_run.id)
       remove_needs_input_label(client, project, issue, agent_run.id)
@@ -436,8 +446,7 @@ module Activities
     def handle_recommend_close(client, agent_run, agent_summary, delivered: false)
       project = agent_run.project
       issue = agent_run.issue
-      transitioned = issue.with_lock do
-        next false if issue.paid_state == "manual_review"
+      transitioned = transition_issue_unless_manual_review(issue) do
         next false if issue.paused? && issue.paid_state != "needs_input"
 
         attributes = { paid_state: "recommend_close" }
@@ -451,6 +460,14 @@ module Activities
         add_recommend_close_label(client, project, issue)
       end
       post_recommend_close_comment(client, agent_run, agent_summary, delivered:)
+    end
+
+    def transition_issue_unless_manual_review(issue)
+      issue.with_lock do
+        next false if issue.paid_state == "manual_review"
+
+        yield
+      end
     end
 
     def handle_technical_block(client, agent_run) # @spec NO-OUTPUT-ISSUE-012
