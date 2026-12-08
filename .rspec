@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
+--default-path .
+--pattern {spec/services/inbox/queue_spec.rb,spec/serializers/api/v1/inbox_entry_serializer_spec.rb,spec/views/dashboard/inbox_detail_traceability_gap_partial_spec.rb}
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/semantic-recovery-red.json
+--seed 6166
