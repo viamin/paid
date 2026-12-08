@@ -119,7 +119,17 @@ in prose is not a relationship: a line must declare a relationship keyword or
 field before it establishes coverage. Markdown GitHub issue URLs and qualified
 shorthand retain the URL repository identity (a `#number` link label does not
 also imply a local issue); declared ownership-table rows may pair a repository
-with a bare number. Compound historical/superseded statuses are deferred only
+with a bare number. An RDR's `## Metadata` `**Implementation prerequisite:**`
+(or `**Implementation issue prerequisite:**`) bullet is the canonical
+declaration of implementation ownership: when its text names the owning issue
+immediately after "tracked in"/"tracked by" (RDR-083's committed form), only
+that reference is
+structural evidence, exactly like a relationship keyword or ownership-table
+row. An issue mentioned elsewhere in the same document — related work, a
+`Depends on`/`Blocked by` dependency, or incidental prose — is never read as
+that declaration and never authorizes or completes implementation work on its
+own. Fenced Markdown examples are not live ownership declarations and cannot
+resolve traceability findings. Compound historical/superseded statuses are deferred only
 when their structural status form explicitly says so. External identities are
 read only from account-authorized project coverage; missing or inaccessible
 coverage is unknown, never evidence that local implementation work is missing.

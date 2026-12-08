@@ -30,11 +30,13 @@ module TechnicalPrerequisites
       @evidence = {}
     end
 
+    # @spec PARTIAL-CLOSEOUT-067
     def call
       inspection = CapabilityInspection.call(agent_run:, performance_recipe:)
       return persist_unavailable(inspection) unless inspection.runnable?
 
-      if agent_run.goal == AgentRun::CLOSEOUT_VERIFICATION_GOAL && (host = agent_run.external_metadata.dig("closeout_capacity", "host")).present?
+      capacity_key = ExecutionAdmission.capacity_key(agent_run)
+      if (host = agent_run.external_metadata.dig(capacity_key, "host")).present?
         unless inspection.compatible_hosts.include?(host)
           return persist_terminal("unavailable", error: "The admitted execution host is no longer compatible or available.")
         end

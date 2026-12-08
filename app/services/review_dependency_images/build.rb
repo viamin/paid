@@ -8,6 +8,7 @@ module ReviewDependencyImages
   class Build
     MAX_OUTPUT_BYTES = 2.megabytes
     MONITOR_INTERVAL_SECONDS = 2
+    SUPERVISOR = "sleep [Float(ARGV.fetch(0)) - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max"
     class OutputLimitError < StandardError; end
 
     # The supervisor's lifetime bounds work even if the API client disappears.
@@ -15,7 +16,7 @@ module ReviewDependencyImages
       set -eu
       apt-get update -qq
       apt-get install -y --no-install-recommends libclang-dev unzip iptables
-      install -d -o 1001 -g 1001 /workspace/review-build #{Manifest::BUNDLE_PATH} /tmp/bundle-config
+      install -d -o 1001 -g 1001 /workspace/review-build /workspace/review-native-check /workspace/review-native-tmp #{Manifest::BUNDLE_PATH} /tmp/bundle-config
     SH
     NETWORK_SETUP = <<~SH.freeze
       set -eu
@@ -46,6 +47,24 @@ module ReviewDependencyImages
       export PATH="$CARGO_HOME/bin:$HOME/.local/share/paid-temporal-build/protoc/bin:$PATH"
       bundle install --jobs 1 --retry 0
       bundle check
+      git worktree add --detach /workspace/review-native-check "$SOURCE_REVISION"
+      cd /workspace/review-native-check
+      ruby -e "$INPUT_VERIFIER"
+      export LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR=/workspace/review-native-tmp
+      printf '#!/bin/sh\\nexit 0\\n' > "$TMPDIR/executable-probe"
+      chmod 700 "$TMPDIR/executable-probe"
+      "$TMPDIR/executable-probe"
+      rm "$TMPDIR/executable-probe"
+      bundle exec ruby -rtemporalio/worker -rjson -rdigest -rtmpdir -e '
+        abort "Nonroot UTF-8 runtime required" unless Process.uid == 1001 && Encoding.default_external == Encoding::UTF_8
+        paths = File.readlines("/proc/self/maps").filter_map { |line| line.split.last if line.include?("temporalio_bridge") }.uniq
+        abort "Native bridge not loaded" if paths.empty?
+        puts JSON.generate(uid: Process.uid, tmpdir: Dir.tmpdir,
+          native_bridges: paths.to_h { |path| [path, Digest::SHA256.file(path).hexdigest] })
+      '
+      RAILS_ENV="test" bundle exec rspec spec/lib/paid/worker_admission_native_spec.rb spec/lib/paid/temporal_worker_dependency_boot_spec.rb --format progress
+      cd /workspace/review-build
+      git worktree remove --force /workspace/review-native-check
     SH
 
     def self.recipe_digest
@@ -58,40 +77,67 @@ module ReviewDependencyImages
       "require 'base64'; eval(Base64.strict_decode64('#{source}')); ReviewDependencyImages::Manifest.new(JSON.parse(Base64.strict_decode64('#{data}'))).verify_checkout!(Dir.pwd)"
     end
 
-    def self.call(build:, backend: Containers.backend)
-      new(build, backend).call
+    def self.call(build:, backend: Containers.backend, execution_permit: nil)
+      new(build, backend, execution_permit: execution_permit).call
     end
 
-    def initialize(build, backend)
+    def self.host_config(network:)
+      { "NetworkMode" => network, "Memory" => ReviewDependencyBuild::MEMORY_BYTES,
+       "CpuPeriod" => 100_000, "CpuQuota" => 100_000, "PidsLimit" => 128,
+       "SecurityOpt" => [ "no-new-privileges:true" ], "CapDrop" => [ "ALL" ],
+       "CapAdd" => %w[CHOWN DAC_OVERRIDE FOWNER SETUID SETGID NET_ADMIN],
+       "Sysctls" => { "net.ipv6.conf.all.disable_ipv6" => "1" } }
+    end
+
+    def initialize(build, backend, execution_permit: nil)
       @build = build
       @backend = backend
+      @execution_permit = execution_permit
+      @account = build.account
     end
 
     def call
+      if @execution_permit.nil? && @build.execution_reservations.exists?
+        raise ArgumentError, "Scheduler-owned images require an execution permit"
+      end
       claimed = false
       begin
-        @build.with_lock do
-          return @build unless @build.status == "queued"
+        if @execution_permit
+          claimed = @execution_permit.claim!(@build, @backend)
+          return @build unless claimed
+        else
+          @build.with_lock do
+            return @build unless @build.status == "queued"
 
-          @build.update!(status: "running", started_at: Time.current,
-            receipt: @build.receipt.merge("ownership_token" => @build.receipt["ownership_token"].presence || SecureRandom.hex(16), "network_intent" => "explicit_internet"))
-          claimed = true
+            @build.update!(status: "running", started_at: Time.current,
+              receipt: @build.receipt.merge("ownership_token" => @build.receipt["ownership_token"].presence || SecureRandom.hex(16), "network_intent" => "explicit_internet"))
+            claimed = true
+          end
         end
-        @deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + ReviewDependencyBuild::TIMEOUT_SECONDS
+        @deadline = @execution_permit ? @execution_permit.deadline : Process.clock_gettime(Process::CLOCK_MONOTONIC) + ReviewDependencyBuild::TIMEOUT_SECONDS
         raise ArgumentError, "Build backend changed" unless @backend.is_a?(Containers::Backends::LocalDocker) && @backend.identifier == @build.container_host
         raise ArgumentError, "Recipe changed; this attempt cannot run" unless @build.manifest.fetch("recipe") == self.class.recipe_digest
         raise Pundit::NotAuthorizedError unless ProjectPolicy.new(@build.user, @build.project).update?
-        raise ArgumentError, "Preparation disabled" unless FeatureFlags.enabled?(:prepared_review_dependency_builds, project: @build.project)
+        unless @execution_permit || FeatureFlags.enabled?(:prepared_review_dependency_builds, project: @build.project)
+          raise ArgumentError, "Preparation disabled"
+        end
 
-        Prepare.ensure_capacity!(project: @build.project, user: @build.user, backend: @backend, already_admitted: true)
+        unless @execution_permit
+          Prepare.ensure_capacity!(project: @build.project, user: @build.user, backend: @backend,
+            already_admitted: true)
+        end
+        @execution_permit&.verify!(@build, @backend)
         @network = NetworkPolicy.contract_for_policy(ExecutionRunners::NetworkingPolicy.explicit_internet)
         NetworkPolicy.ensure_network!(network: @network.network, backend: @backend, deadline: remaining)
         name = "paid-review-dependencies-#{@build.id}-#{@build.receipt.fetch('ownership_token')[0, 12]}"
         @build.update!(receipt: @build.receipt.merge("container_name" => name, "attempt_consumed" => true))
+        @execution_permit&.verify!(@build, @backend)
         @creation_requested = true
-        @container = @backend.create_container(container_config.merge("name" => name), deadline: remaining)
+        permit_options = @execution_permit ? { execution_permit: @execution_permit } : {}
+        @container = @backend.create_container(container_config.merge("name" => name), deadline: remaining, **permit_options)
         @build.update!(container_id: @container.id)
-        @backend.start_container(@container, deadline: remaining)
+        @execution_permit&.verify!(@build, @backend)
+        @backend.start_container(@container, deadline: remaining, **permit_options)
         monitor_storage
         execute!(SETUP, user: "0", phase: "native_tools", env: [ "DEBIAN_FRONTEND=noninteractive" ])
         execute!(NETWORK_SETUP, user: "0", phase: "network_isolation")
@@ -101,7 +147,10 @@ module ReviewDependencyImages
 
         # No review credentials were ever materialized in this container.
         @image = commit_container
-        @build.update!(receipt: @build.receipt.merge("local_image_id" => @image.id, "build_exit_code" => 0))
+        @execution_permit&.verify!(@build, @backend)
+        @build.with_lock do
+          @build.update!(receipt: @build.receipt.merge("local_image_id" => @image.id, "build_exit_code" => 0))
+        end
       rescue StandardError => error
         @error = error
         @deferred = error.is_a?(Prepare::DeferredError) && !@creation_requested
@@ -110,18 +159,11 @@ module ReviewDependencyImages
           @error ||= $!
           stop_monitor
           cleanup
-          receipt = @build.receipt.merge("cleanup_verified" => @cleanup_verified == true,
-            "error_class" => @error&.class&.name, "error_message" => (@error && AgentRun::ErrorMessageSanitizer.call(text: @error.message)), "failure" => (@deferred ? "capacity_deferred_before_execution" : (@error ? "preparation_failed" : nil)),
-            "attempt_consumed" => !@deferred)
-          receipt.merge!(error_receipt("monitor_error", @monitor_error))
-          receipt.merge!(error_receipt("monitor_cleanup_error", @monitor_cleanup_error))
-          receipt.merge!(error_receipt("cleanup_error", @cleanup_error))
-          receipt["response_failed_at"] = @response_failed_at.utc.iso8601(6) if @response_failed_at
-          if @deferred
-            receipt["deferrals"] = (Array(receipt["deferrals"]) + [ { "at" => Time.current.utc.iso8601, "reason" => receipt["error_message"] } ]).last(10)
+          if @execution_permit
+            @execution_permit.settle!(@build) { |owner| persist_result(owner) }
+          else
+            @build.with_lock { persist_result }
           end
-          status = @deferred ? "deferred" : (@error || !@cleanup_verified || !@image ? "failed" : "succeeded")
-          @build.update!(status: status, completed_at: Time.current, receipt: receipt)
         end
       end
       @build
@@ -129,7 +171,34 @@ module ReviewDependencyImages
 
     private
 
+    def persist_result(owner = nil)
+      return if owner && @build.current_execution_reservation&.id != owner.id
+
+      lost_authority = owner && owner.state != "running"
+      @error ||= ArgumentError.new("Image execution ownership changed before completion") if lost_authority
+      cancelled = owner && (owner.state == "cancelled" || owner.defer_reason == "operator_cancelled")
+      failure = cancelled ? "operator_cancelled" : (@deferred ? "capacity_deferred_before_execution" : (@error ? "preparation_failed" : nil))
+      receipt = @build.receipt.merge("cleanup_verified" => @cleanup_verified == true,
+        "error_class" => @error&.class&.name,
+        "error_message" => (@error && AgentRun::ErrorMessageSanitizer.call(text: @error.message)),
+        "failure" => failure, "attempt_consumed" => !@deferred)
+      if lost_authority && @image
+        receipt.except!("local_image_id", "build_exit_code")
+        receipt["unaccepted_image_id"] = @image.id
+      end
+      receipt.merge!(error_receipt("monitor_error", @monitor_error))
+      receipt.merge!(error_receipt("monitor_cleanup_error", @monitor_cleanup_error))
+      receipt.merge!(error_receipt("cleanup_error", @cleanup_error))
+      receipt["response_failed_at"] = @response_failed_at.utc.iso8601(6) if @response_failed_at
+      if @deferred
+        receipt["deferrals"] = (Array(receipt["deferrals"]) + [ { "at" => Time.current.utc.iso8601, "reason" => receipt["error_message"] } ]).last(10)
+      end
+      status = @deferred ? "deferred" : (@error || !@cleanup_verified || !@image ? "failed" : "succeeded")
+      @build.update!(status: status, completed_at: (owner&.terminal? && @build.completed_at) || Time.current, receipt: receipt)
+    end
+
     def commit_container
+      @execution_permit&.verify!(@build, @backend)
       @backend.commit_container(@container, deadline: remaining, changes: [ "USER agent", "WORKDIR /workspace", "CMD [\"/bin/bash\"]" ])
     rescue Docker::Error::TimeoutError
       @response_failed_at = Time.current
@@ -137,14 +206,14 @@ module ReviewDependencyImages
     end
 
     def container_config
-      { "Image" => @build.base_image, "Cmd" => [ "ruby", "-e", "sleep [Float(ARGV.fetch(0)) - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max", @deadline.to_s ],
+      { "Image" => @build.base_image, "Cmd" => [ "ruby", "-e", SUPERVISOR, @deadline.to_s ],
        "User" => "0", "Env" => [ "HOME=/home/agent" ],
        "Labels" => { "dev.paid.review-dependency-build" => @build.id.to_s, "dev.paid.review-dependency-owner" => @build.receipt.fetch("ownership_token") },
-       "HostConfig" => { "NetworkMode" => @network.network, "Memory" => ReviewDependencyBuild::MEMORY_BYTES, "CpuPeriod" => 100_000, "CpuQuota" => 100_000,
-                        "PidsLimit" => 128, "SecurityOpt" => [ "no-new-privileges:true" ], "CapDrop" => [ "ALL" ], "CapAdd" => %w[CHOWN DAC_OVERRIDE FOWNER SETUID SETGID NET_ADMIN], "Sysctls" => { "net.ipv6.conf.all.disable_ipv6" => "1" } } }
+       "HostConfig" => self.class.host_config(network: @network.network) }
     end
 
     def execute!(script, user:, phase:, env: [])
+      @execution_permit&.verify!(@build, @backend)
       text = +"".b
       digest = Digest::SHA256.new
       bytes = 0
@@ -201,7 +270,10 @@ module ReviewDependencyImages
         break if monitor_stopped?
 
         ActiveRecord::Base.connection_pool.with_connection do
-          Prepare.ensure_controls!(project: @build.project, backend: @backend)
+          TenantContext.with(@account) do
+            Prepare.ensure_controls!(project: @build.project, backend: @backend)
+            @execution_permit&.verify!(ReviewDependencyBuild.find(@build.id), @backend)
+          end
         end
         observation = @backend.backing_storage_observation
         next if valid_storage_observation?(observation)
@@ -250,12 +322,14 @@ module ReviewDependencyImages
     def cleanup
       return @cleanup_verified = !@creation_requested unless @container
 
-      @backend.delete_container(@container, force: true, deadline: 10)
-    rescue StandardError => error
-      @cleanup_error = error unless error.is_a?(Docker::Error::NotFoundError)
-    ensure
-      @cleanup_verified = owned_container_absent?
-      @error ||= @cleanup_error unless @cleanup_verified
+      begin
+        @backend.delete_container(@container, force: true, deadline: 10)
+      rescue StandardError => error
+        @cleanup_error = error unless error.is_a?(Docker::Error::NotFoundError)
+      ensure
+        @cleanup_verified = owned_container_absent?
+        @error ||= @cleanup_error unless @cleanup_verified
+      end
     end
 
     def owned_container_absent?

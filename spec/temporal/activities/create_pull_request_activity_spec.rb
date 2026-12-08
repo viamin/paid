@@ -1808,7 +1808,7 @@ allow(GithubClient).to receive(:new).and_return(github_client)
           hash_including(
             provider: :claude,
             model: "configured-mid",
-            timeout: Llm::GeneratePrDescription::TIMEOUT
+            timeout: (be > 0).and(be <= Llm::GeneratePrDescription::TIMEOUT)
           )
         )
       end

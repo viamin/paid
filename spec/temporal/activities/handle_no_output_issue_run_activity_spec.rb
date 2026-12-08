@@ -481,7 +481,7 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
         expect(Llm::AssessNoOutputDisposition).to have_received(:call).once
       end
 
-      # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-028
+      # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-029
       it "routes an upstream block to an actionable prerequisite without creating a clarifying question" do
         issue = create(:issue, :in_progress, project: project)
         agent_run = create(:agent_run, :running, project:, issue:, iterations: 3, cost_cents: 100)

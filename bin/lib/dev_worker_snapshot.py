@@ -4,6 +4,7 @@
 """
 import hashlib
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -15,7 +16,7 @@ from rolling_worker_handoff import HandoffError
 class SourceSnapshot:
     @staticmethod
     def operational_note(name):
-        return name == 'WORKLOG.md' or Path(name).match('docs/auto-pick-unblock-queue-*.md')
+        return name in ('WORKLOG.md', 'in_progress_sessions.md') or Path(name).match('docs/auto-pick-unblock-queue-*.md')
 
     def __init__(self, root):
         self.root = Path(root).resolve(strict=True)
@@ -33,9 +34,9 @@ class SourceSnapshot:
     def inputs(self):
         if self.git('diff', '--name-only', '--diff-filter=U'):
             raise HandoffError('resolve primary conflicts before taking a snapshot')
-        changed = self.git('diff', '--name-only', '-z', 'HEAD').split(b'\0')
-        untracked = self.git('ls-files', '--others', '--exclude-standard', '-z').split(b'\0')
-        names = sorted({os.fsdecode(name) for name in changed + untracked if name})
+        changed = set(self.git('diff', '--name-only', '-z', 'HEAD').split(b'\0'))
+        untracked = set(self.git('ls-files', '--others', '--exclude-standard', '-z').split(b'\0'))
+        names = sorted(os.fsdecode(name) for name in changed | untracked if name)
         if len(names) > 2048 or sum(len(os.fsencode(name)) + 1 for name in names) > 16384:
             raise HandoffError('local snapshot exceeds the file bound')
         files = {}
@@ -48,7 +49,7 @@ class SourceSnapshot:
             secret_file = path.suffix.lower() in ('.key', '.pem', '.p12', '.pfx')
             if unsafe_name or secret_directory or plaintext_credentials or secret_file:
                 raise HandoffError('unsafe local snapshot path')
-            if os.fsencode(name) in untracked and not self.operational_note(name) and path.parts[0] not in ('app', 'bin', 'lib', 'config', 'docs', 'spec', '.github', '.agents'):
+            if os.fsencode(name) in untracked and not self.operational_note(name) and path.parts[0] not in ('app', 'bin', 'lib', 'config', 'docs', 'spec', '.github', '.agents', '.devcontainer'):
                 raise HandoffError('untracked file is outside local source directories')
             source = self.root / path
             if any(part.is_symlink() for part in [source, *source.parents] if part != self.root and self.root in part.parents):
@@ -107,12 +108,39 @@ class SourceSnapshot:
                 'primary_revision': revision, 'primary_signature': before,
                 'primary_deployment_revision': primary_identity, 'files': list(files), 'excluded_operational_notes': excluded}
 
-    def discard(self, destination):
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def capture_commit(self, destination, revision):
+        if not re.fullmatch(r'[0-9a-f]{40}', revision):
+            raise HandoffError('snapshot revision must be a full commit SHA')
+        resolved = self.git('rev-parse', '--verify', revision + '^{commit}').decode().strip()
+        if resolved != revision:
+            raise HandoffError('snapshot revision must identify a commit')
+        before, files = self.inputs()
+        primary_identity = self.deployment_identity()
+        primary_revision = self.git('rev-parse', 'HEAD').decode().strip()
+        destination = Path(destination)
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.git('worktree', 'add', '-b', 'paid/local-snapshot/' + uuid.uuid4().hex, str(destination), revision)
+        try:
+            if self.inputs()[0] != before or self.deployment_identity() != primary_identity:
+                raise HandoffError('primary source changed during snapshot capture')
+            if self.git('rev-parse', 'HEAD', cwd=destination).decode().strip() != revision or self.git('status', '--porcelain', '--untracked-files=normal', cwd=destination):
+                raise HandoffError('pinned snapshot source changed during checkout')
+            return {'revision': revision, 'capture_mode': 'commit',
+                    'primary_revision': primary_revision, 'primary_signature': before,
+                    'primary_deployment_revision': None, 'observed_primary_deployment_revision': primary_identity,
+                    'files': [], 'excluded_primary_changes': list(files)}
+        except Exception:
+            self.discard(destination, force=True)
+            raise
+
+    def discard(self, destination, force=False):
         destination = Path(destination)
         branch = self.git('branch', '--show-current', cwd=destination).decode().strip()
         if not branch.startswith('paid/local-snapshot/'):
             raise HandoffError('refusing to discard a non-snapshot worktree')
-        self.git('worktree', 'remove', str(destination))
+        remove_arguments = ('worktree', 'remove', '--force', str(destination)) if force else ('worktree', 'remove', str(destination))
+        self.git(*remove_arguments)
         self.git('branch', '-D', branch)
 
     def deployment_identity(self):

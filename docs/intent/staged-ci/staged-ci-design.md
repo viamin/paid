@@ -51,7 +51,9 @@ project-settings interface after the corresponding remote gates are available:
 
 Required-gate workflows must not have workflow-level path filters: the gate must
 report even on unrelated ready PRs. Gate expensive jobs internally and let the
-aggregate accept skips only with explicit irrelevant-change evidence. This
+aggregate accept skips only with explicit irrelevant-change evidence for that
+job; missing detector output and failed or unrun selected work remain failing
+evidence. This
 supersedes workflow-level filtering for the mutation workflow. Specialized CI's
 lint outputs can justify skipping unrelated benchmarks or fuzzing.
 
@@ -103,3 +105,12 @@ language before enabling staged project policy. If publishing fails, restore
 default setup and the rehearsal flag while correcting the replacement workflow.
 Default scans must remain available throughout rehearsal; never use rehearsal
 as a permanent substitute for published security results.
+
+## Artifact scope
+
+The artifact check resolves the named PR base from the full checkout's fetched
+origin refs, freezes that commit OID, and compares the exact event head. A
+historical event base must not count already-accepted main imports as PR files.
+Missing base or head objects fail validation. Existing file-count, forbidden-path,
+binary and deletion-remediation rules remain unchanged. This proof belongs to
+the fetched snapshot; it does not claim live branches cannot advance afterward.

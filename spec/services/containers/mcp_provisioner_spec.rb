@@ -126,7 +126,7 @@ RSpec.describe Containers::McpProvisioner do
     end
 
     context "with docker_image definitions" do
-      let(:docker_container) { instance_double(Docker::Container, id: "mcp-abc123") }
+      let(:docker_container) { instance_double(Docker::Container, id: "mcp-abc123", info: {}) }
       let(:agent_run) do
         create_run_with_snapshot([
           {
@@ -261,7 +261,7 @@ RSpec.describe Containers::McpProvisioner do
       end
 
       context "when a prior attempt left stale containers" do
-        let(:stale_container) { instance_double(Docker::Container, id: "stale-abc") }
+        let(:stale_container) { instance_double(Docker::Container, id: "stale-abc", info: {}) }
 
         before do
           agent_run.update_columns(mcp_sidecar_container_ids: [ "stale-abc" ])
@@ -282,7 +282,7 @@ RSpec.describe Containers::McpProvisioner do
       end
 
       context "when a verification browser is already tracked on the run" do
-        let(:verification_container) { instance_double(Docker::Container, id: "browser-keep") }
+        let(:verification_container) { instance_double(Docker::Container, id: "browser-keep", info: {}) }
         let(:verification_container_json) do
           {
             "Config" => {
@@ -314,7 +314,7 @@ RSpec.describe Containers::McpProvisioner do
       end
 
       context "when a container already exists from a prior attempt" do
-        let(:existing_container) { instance_double(Docker::Container, id: "mcp-existing") }
+        let(:existing_container) { instance_double(Docker::Container, id: "mcp-existing", info: {}) }
 
         before do
           # adopt_or_create_sidecar tries Docker::Container.get first
@@ -358,7 +358,7 @@ RSpec.describe Containers::McpProvisioner do
     end
 
     context "with mixed npx and docker_image definitions" do
-      let(:docker_container) { instance_double(Docker::Container, id: "mcp-mixed123") }
+      let(:docker_container) { instance_double(Docker::Container, id: "mcp-mixed123", info: {}) }
       let(:agent_run) do
         create_run_with_snapshot([
           {
@@ -400,7 +400,7 @@ RSpec.describe Containers::McpProvisioner do
     end
 
     context "when docker sidecar fails to start" do
-      let(:docker_container) { instance_double(Docker::Container, id: "mcp-fail123") }
+      let(:docker_container) { instance_double(Docker::Container, id: "mcp-fail123", info: {}) }
       let(:agent_run) do
         create_run_with_snapshot([
           {
@@ -446,7 +446,7 @@ RSpec.describe Containers::McpProvisioner do
     end
 
     context "when sidecar containers exist" do
-      let(:docker_container) { instance_double(Docker::Container, id: "mcp-cleanup123") }
+      let(:docker_container) { instance_double(Docker::Container, id: "mcp-cleanup123", info: {}) }
 
       before do
         agent_run.update_columns(mcp_sidecar_container_ids: [ "mcp-cleanup123" ])

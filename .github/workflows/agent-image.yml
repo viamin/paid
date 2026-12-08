@@ -8,6 +8,8 @@ on:
       - docs/lid/**
       - docker/agent/**
       - Gemfile.lock
+      - Gemfile
+      - bin/install-temporal-build-tools
       - scripts/build-agent-image.sh
       - scripts/extract-runner-install-contract.rb
       - scripts/lib/install_contract_helpers.rb
@@ -28,6 +30,8 @@ on:
       - docs/lid/**
       - docker/agent/**
       - Gemfile.lock
+      - Gemfile
+      - bin/install-temporal-build-tools
       - scripts/build-agent-image.sh
       - scripts/extract-runner-install-contract.rb
       - scripts/lib/install_contract_helpers.rb
@@ -95,7 +99,9 @@ jobs:
                 .github/workflows/agent-image.yml|\
                 bin/coherence-check.mjs|\
                 docs/lid/**|\
+                Gemfile|\
                 docker/agent/*|\
+                bin/install-temporal-build-tools|\
                 scripts/build-agent-image.sh|\
                 scripts/extract-runner-install-contract.rb|\
                 scripts/lib/install_contract_helpers.rb|\
@@ -263,7 +269,7 @@ jobs:
 
       - name: Set up Ruby
         if: steps.changes.outputs.image_relevant == 'true'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38
         with:
           ruby-version: .tool-versions
 
@@ -565,7 +571,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38
         with:
           ruby-version: .tool-versions
 

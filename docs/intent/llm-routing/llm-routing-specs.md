@@ -86,7 +86,13 @@
   producing attempt; permanent authentication/configuration failures retain
   their existing precedence over transient failures. No entry may contain a
   prompt, response, credential, URL, HTTP body, or unbounded error text.
+  Traces attached to garbage-collectable frozen responses or failures SHALL survive garbage
+  collection while their subjects remain reachable, remain distinct for equal
+  but separate subjects (including frozen Strings), and become collectible with
+  unreachable subjects without requiring singleton classes. Noncollectible
+  immediate response values SHALL retain their existing return behavior.
   *Tests:* `spec/services/llm/request_spec.rb`,
+  `spec/services/llm/request_trace_lifetime_spec.rb`,
   `spec/services/llm/analyze_partial_closeout_spec.rb`.
 
 - [x] **LLM-ROUTING-013** — An isolated text request SHALL carry one finite

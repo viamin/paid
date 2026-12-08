@@ -56,6 +56,18 @@ Keep this path and the worker concurrency/poller settings unchanged between
 generations. Changing a stored pool capacity requires every generation to
 finish and stop first. Never delete lease or capacity files while workers run.
 
+Without an override, the default directory is scoped to the workspace and
+container boot. All SDK generations within that boot share it; restarting the
+host or container selects a fresh directory instead of stale inode metadata.
+Adopting this layout requires a drained update, or the same explicit directory
+for both overlapping generations. Never change pool paths while workers own work.
+
+Explicit directories remain persistent. If a restart remaps their inode identities,
+startup refuses them. Stop every generation, verify every configuration and lease
+file can be locked exclusively, then archive the whole quiescent directory and
+create a private empty replacement. Preserve the original files and evidence;
+do not reset a live pool or relax its identity checks.
+
 ## Prepare a replacement
 
 1. Prepare a separate clean checkout of the tested replacement commit and
@@ -134,6 +146,17 @@ silently readmitting work. Pool and gate identities also reject files replaced
 by cleanup or copied from another generation; repair them only after the
 affected generations have safely stopped.
 
+A replaced victim admission gate also leaves the handoff pending at exit 2.
+The old generation stays fenced and alive, `handoff.json` records
+`retirement_blocker: admission_gate_changed`, and the replacement keeps serving
+once the controller revalidates both generations, both sources, the shared pool
+manifests and the owned fences. Retirement then completes only when complete
+kernel lock evidence shows no victim descriptor retains a shared admission
+lock; restoring the original gate file instead clears the recorded blocker and
+resumes the ordinary drain. The controller never rebinds a gate identity and
+never signals a fenced worker. Any other validation failure fences both
+generations again.
+
 A `retiring` result does not authorize another termination signal. The journal
 records signal intent before sending TERM: a repeated TERM would trigger the
 worker's force-exit branch. If retirement remains pending beyond the normal
@@ -195,3 +218,27 @@ an incidental fallback.
 Untracked session notes and auto-pick working reports stay in the primary
 checkout. Snapshot receipts list these exclusions; tracked docs and new source
 are still captured with normal hooks.
+
+### Adopt a compatible committed fix while preserving other edits
+
+If another pending local change prevents a full snapshot, prepare a clean feature
+branch and commit only the reviewed compatible fixes with normal hooks. The
+updater requires the primary checkout to be on `main`, and this scenario leaves
+that checkout dirty, so make the commit in a separate worktree instead of in the
+primary checkout.
+
+The branch must descend from the active worker snapshot commit and from the
+current primary HEAD. The active worker snapshot commit is the `target` recorded
+in `tmp/dev-worker-generations/current.json`; `git branch --contains` locates the
+local snapshot branch holding it. The primary HEAD is `git rev-parse HEAD` in the
+primary checkout. A branch that misses either commit defers, because the
+replacement workers would otherwise run source that the primary web and GoodJob
+processes do not run.
+
+Then run `bin/dev-update --snapshot-revision COMMIT_SHA` using its full SHA.
+This path requires an existing immutable local generation and retains all
+rolling safety checks. It preserves unrelated primary edits and records their
+exclusion, so it does not certify that every local change is running. A pinned
+request defers while the recorded generation is still bootstrapping or in
+drained maintenance; finish that recorded work first. Resume an interrupted
+handoff with `bin/dev-update --recover`; the recorded target remains pinned.
