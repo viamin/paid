@@ -79,6 +79,31 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(run.reload.status).to eq("queued")
     end
 
+    it "observes a newly synchronized pause despite a cached issue association" do
+      pr_issue.update_columns(paused: false, paused_at: nil)
+      run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+      expect(run.issue.paused?).to be false
+
+      fetcher = Activities::FetchIssuesActivity.new
+      expect(fetcher.send(:sync_paused_state, project,
+        [ { id: pr_issue.id, github_state: "open", labels: [ Issue::PAUSED_LABEL ] } ])).to be true
+
+      expect(run.issue.paused?).to be false
+      expect(described_class.call(run)).to be true
+      expect(run.reload.status).to eq("queued")
+    end
+
+    it "preserves an already claimed workflow owner" do
+      run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number,
+        temporal_workflow_id: "existing-pr-repair-workflow")
+      original = run.attributes
+
+      expect(described_class.call(run, after_claim: true)).to be false
+      expect(run.reload.attributes).to eq(original)
+    end
+
     it "lets the same queued repair proceed after the PR resumes" do
       run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
         goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
