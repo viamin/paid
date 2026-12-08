@@ -370,9 +370,15 @@ RSpec.describe Activities::RunAgentActivity do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
       allow(mock_context).to receive(:heartbeat).and_raise(IOError, "bridge unavailable")
       blocked_provider = Queue.new
+      cancellation = -> { blocked_provider << :stopped }
 
       expect {
-        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01) { blocked_provider.pop }
+        activity.send(
+          :with_periodic_heartbeat,
+          "executing",
+          interval: 0.01,
+          on_heartbeat_failure: cancellation
+        ) { blocked_provider.pop }
       }.to raise_error(IOError, "bridge unavailable")
 
       expect(logger).to have_received(:warn).with(

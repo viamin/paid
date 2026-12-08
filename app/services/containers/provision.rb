@@ -487,6 +487,15 @@ module Containers
       with_codex_auth_lock(command) { execute_unlocked(command, timeout:, startup_timeout:, idle_timeout:, stream:, env:, preparation:, stdin_data:, heartbeat_path:, abort_patterns:, &block) }
     end
 
+    # Stops the container to close any in-flight backend exec stream. The
+    # caller waits for this bounded operation before surfacing its own error.
+    # @spec TEMPORAL-ORCHESTRATION-029
+    def cancel_running_execution!
+      return true unless container
+
+      watchdog_stop_container!(container)
+    end
+
     # Seals a prepared checkout before a report-only runner starts. The agent
     # executes as the unprivileged `agent` user, so root ownership prevents it
     # from restoring write access even though the workspace volume was mounted

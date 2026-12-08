@@ -1901,7 +1901,12 @@ module Activities
       # checkpoint heartbeats at runner attempt boundaries (lines 106, 129).
       # Runner calls can run for many minutes, so without periodic
       # heartbeats the 120s heartbeat_timeout would fire mid-execution.
-      result = with_periodic_heartbeat("executing", runner, agent_run: agent_run) do
+      result = with_periodic_heartbeat(
+        "executing",
+        runner,
+        agent_run: agent_run,
+        on_heartbeat_failure: -> { execution_environment.cancel_running_execution! }
+      ) do
         execution_environment.execute(
           command,
           timeout: effective_timeout,
@@ -3233,7 +3238,7 @@ module Activities
     # @spec TEMPORAL-ORCHESTRATION-029
     HEARTBEAT_INTERVAL = 30
 
-    def with_periodic_heartbeat(*details, interval: HEARTBEAT_INTERVAL, agent_run: nil)
+    def with_periodic_heartbeat(*details, interval: HEARTBEAT_INTERVAL, agent_run: nil, on_heartbeat_failure: nil)
       context = Temporalio::Activity::Context.current_or_nil
       return yield unless context
 
@@ -3289,6 +3294,7 @@ module Activities
       worker.report_on_exception = false
       canceled = false
       interrupted = false
+      heartbeat_failed = false
       heartbeat_submitted = false
       begin
         # Periodically heartbeat while the worker thread is still running.
@@ -3302,6 +3308,8 @@ module Activities
           rescue StandardError => error
             record_heartbeat_delivery_failure(agent_run, details, error)
             interrupted = true
+            heartbeat_failed = true
+            cancel_after_heartbeat_failure(on_heartbeat_failure, agent_run, details)
             raise
           end
           record_heartbeat_submitted(agent_run, details) unless heartbeat_submitted
@@ -3333,18 +3341,10 @@ module Activities
             worker.kill if worker.alive?
           end
         elsif interrupted
-          # Worker is still running — send Interrupt so the container
-          # stops, then wait briefly for cleanup.
-          #
-          # NOTE: Thread.raise(Interrupt) is a best-effort signal here.
-          # Containers::Provision#execute uses a watchdog that stops the
-          # container to unblock blocking I/O (Thread.raise is unreliable
-          # with Excon's blocking reads). For infinite-loop termination
-          # the container exec has typically already produced output and
-          # returned, so the Interrupt suffices. If the exec is mid-stream,
-          # the container's own wall-clock timeout will eventually stop it.
-          # A more robust approach would accept a cancellation proc to
-          # directly stop the container; tracked for future improvement.
+          # Heartbeat failure stops the backend exec first, then waits for
+          # the worker's ensure cleanup. Infinite-loop handling has no backend
+          # callback and proceeds directly to the thread interrupt fallback.
+          worker.join(5) if heartbeat_failed
           worker.raise(Interrupt) if worker.alive?
           # Poll instead of worker.join — Interrupt inherits from
           # SignalException (not StandardError), so Thread#join can
@@ -3390,6 +3390,17 @@ module Activities
     def record_heartbeat_delivery_failure(agent_run, details, error)
       logger.warn(
         message: "agent_execution.heartbeat_delivery_failed",
+        agent_run_id: agent_run&.id,
+        stage: details.first.to_s,
+        error_class: error.class.name
+      )
+    end
+
+    def cancel_after_heartbeat_failure(callback, agent_run, details)
+      callback&.call
+    rescue StandardError => error
+      logger.warn(
+        message: "agent_execution.heartbeat_cancellation_failed",
         agent_run_id: agent_run&.id,
         stage: details.first.to_s,
         error_class: error.class.name
