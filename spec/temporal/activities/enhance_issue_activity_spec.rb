@@ -61,6 +61,26 @@ RSpec.describe Activities::EnhanceIssueActivity do
       body: a_string_including("Collector provisioning retries are bounded"))
   end
 
+  # @spec EXCEPTION-NOTIFY-005
+  it "preserves the pending incident target when clarification output is invalid" do
+    create(:exception_incident, account: project.account, project: project,
+      github_issue_number: issue.github_number, github_issue_url: "#{project.github_url}/issues/#{issue.github_number}")
+    pending_body = "#{ExceptionHandler::RepairTarget::HEADING}\n#{ExceptionHandler::RepairTarget::PENDING}"
+    issue.update!(body: pending_body)
+    allow(client).to receive(:issue).and_return(OpenStruct.new(body: pending_body))
+    allow(client).to receive(:update_issue)
+    log_agent_stdout({ sufficient_context: false, comment_body: structured_comment_body,
+      repair_target: "Investigate collector timeouts; the collector owner must identify a bounded recovery check." }.to_json)
+
+    expect {
+      activity.execute(agent_run_id: agent_run.id)
+    }.to raise_error(Temporalio::Error::ApplicationError) { |error| expect(error.type).to eq("EnhanceIssueUnparseableOutput") }
+
+    expect(issue.reload.body).to eq(pending_body)
+    expect(client).not_to have_received(:update_issue)
+    expect(issue.paid_state).to eq("manual_review")
+  end
+
   # @spec AUTOMATION-PHASES-008
   it "completes an issue-preparation continuation grant when enhancement finishes" do
     grant = create(:work_item_continuation_grant, project:, issue:,
