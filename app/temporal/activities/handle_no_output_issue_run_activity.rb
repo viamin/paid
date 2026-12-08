@@ -140,7 +140,7 @@ module Activities
           agent_run.complete!
           agent_run.log!("system", "Completed without PR: #{outcome}")
         when "blocked"
-          handle_technical_block(agent_run)
+          handle_technical_block(client, agent_run)
           agent_run.complete!
           agent_run.log!("system", "Completed without PR: #{outcome}")
         else
@@ -149,6 +149,8 @@ module Activities
           agent_run.complete!
           agent_run.log!("system", "Completed without PR: #{outcome}")
         end
+
+        resolve_obsolete_technical_block(agent_run, outcome)
 
         logger.info(
           message: "agent_execution.no_output_issue_run",
@@ -222,7 +224,8 @@ module Activities
       )
       agent_run.update!(reconciliation: agent_run.reconciliation.merge(
         "no_output_disposition" => assessment,
-        "no_output_disposition_revision" => revision
+        "no_output_disposition_revision" => revision,
+        "no_output_disposition_source" => "assessment"
       ))
       assessment
     rescue Llm::AssessNoOutputDisposition::DispositionFailure, AgentHarness::ConfigurationError
@@ -257,7 +260,8 @@ module Activities
       }
       agent_run.update!(reconciliation: agent_run.reconciliation.merge(
         "no_output_disposition" => assessment,
-        "no_output_disposition_revision" => no_output_disposition_revision(agent_run.issue, diagnostic_output)
+        "no_output_disposition_revision" => no_output_disposition_revision(agent_run.issue, diagnostic_output),
+        "no_output_disposition_source" => "unavailable"
       ))
       assessment
     end
@@ -428,24 +432,40 @@ module Activities
       post_no_code_required_comment(client, agent_run, rationale)
     end
 
+    # @spec NO-OUTPUT-ISSUE-012
     def handle_recommend_close(client, agent_run, agent_summary, delivered: false)
       project = agent_run.project
       issue = agent_run.issue
-      unless issue.paused? || issue.paid_state == "manual_review"
-        issue.update!(paid_state: "recommend_close")
-        remove_trigger_labels(client, project, issue, agent_run.id)
+      transitioned = issue.with_lock do
+        next false if issue.paid_state == "manual_review"
+        next false if issue.paused? && issue.paid_state != "needs_input"
+
+        attributes = { paid_state: "recommend_close" }
+        attributes[:needs_input_questions] = nil if issue.paid_state == "needs_input"
+        issue.update!(attributes)
+        true
+      end
+      if transitioned
+        remove_trigger_labels(client, project, issue, agent_run.id) unless issue.paused?
         remove_needs_input_label(client, project, issue, agent_run.id)
         add_recommend_close_label(client, project, issue)
       end
       post_recommend_close_comment(client, agent_run, agent_summary, delivered:)
     end
 
-    def handle_technical_block(agent_run) # @spec NO-OUTPUT-ISSUE-012
+    def handle_technical_block(client, agent_run) # @spec NO-OUTPUT-ISSUE-012
       blocker = agent_run.reconciliation.dig("no_output_disposition", "blocker")
       issue = agent_run.issue
       return unless blocker && issue
 
-      issue.update!(paused: true) unless issue.paused?
+      issue.with_lock do
+        if issue.paid_state == "needs_input"
+          issue.update!(paused: true, paid_state: "in_progress", needs_input_questions: nil)
+        elsif !issue.paused?
+          issue.update!(paused: true)
+        end
+      end
+      remove_needs_input_label(client, agent_run.project, issue, agent_run.id) unless issue.paid_state == "manual_review"
       Notifications::Publish.call(
         account: agent_run.project.account,
         source: "no_output_technical_block",
@@ -461,6 +481,19 @@ module Activities
           "release_condition" => blocker.fetch("release_condition"),
           "remediation_steps" => [ blocker.fetch("prerequisite"), blocker.fetch("release_condition") ]
         }
+      )
+    end
+
+    # @spec NO-OUTPUT-ISSUE-012
+    def resolve_obsolete_technical_block(agent_run, outcome)
+      return unless %w[delivered recommend_close continue needs_input no_code_required].include?(outcome)
+      return if outcome == "needs_input" && agent_run.reconciliation["no_output_disposition_source"] != "assessment"
+      return if outcome == "no_code_required" && agent_run.issue.paid_state != "completed"
+
+      Notifications::Resolve.call(
+        account: agent_run.project.account,
+        source: "no_output_technical_block",
+        subject: agent_run.issue
       )
     end
 
