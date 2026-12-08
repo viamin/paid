@@ -134,9 +134,10 @@ module FeatureIntents
     def missing_tree(artifact)
       assessment = semantic_assessment_for(artifact)
       return if assessment.covered?
-      return [ "unverifiable", [ "No explicit qualified issue links were found", assessment.evidence ] ] unless assessment.complete?
+      evidence = [ DesignArtifactFinding::NO_EXPLICIT_LINKS_EVIDENCE, assessment.evidence ]
+      return [ "unverifiable", evidence ] unless assessment.complete?
 
-      [ "missing_tree", [ "No explicit qualified issue links were found", assessment.evidence ] ]
+      [ "missing_tree", evidence ]
     end
 
     def semantic_assessment_for(artifact)
