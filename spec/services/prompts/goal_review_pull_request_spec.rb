@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "open3"
 require_relative "../../../app/services/prompts/goal_review_pull_request"
 require_relative "../../../app/services/prompts/render"
 
@@ -53,6 +54,29 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
       expect(freshness).to match(/restart\s+the review once/)
       expect(freshness).to match(/never\s+post findings from the earlier diff/)
       expect(described_class::TEMPLATE).to match(/either pinned ref moved\s+again before posting/)
+    end
+
+    it "returns failure when only the named base moved before posting" do
+      checks = described_class::TEMPLATE.match(/Immediately before posting.*?```bash\n(.*?)```/m)[1]
+      fixture = <<~'BASH'
+        base_ref=main
+        base_sha=previous-base
+        head_sha=current-head
+        fetched_ref=
+        git() {
+          if [ "$1" = fetch ]; then
+            fetched_ref="$4"
+          elif [ "$fetched_ref" = refs/heads/main ]; then
+            printf '%s' moved-base
+          else
+            printf '%s' current-head
+          fi
+        }
+      BASH
+
+      _stdout, stderr, status = Open3.capture3("bash", "-c", fixture + checks)
+
+      expect(status.exitstatus).to eq(1), stderr
     end
 
     # Acceptance criterion: review scope must explicitly cover PR base/head
