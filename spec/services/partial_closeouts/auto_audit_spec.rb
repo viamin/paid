@@ -437,6 +437,25 @@ RSpec.describe PartialCloseouts::AutoAudit do
       expect(old.reload.status).to eq("cancelled")
     end
 
+    it "captures restored delegation in a fresh audit without reviving the cancelled request" do
+      delegate_closure
+      old = cancelled_audit
+      posture = project.delegation_posture
+      selected = posture.attributes.slice("level", "enabled_action_classes")
+      posture.update!(level: "conservative", revision: 2, enabled_action_classes: [])
+      expect(described_class.call(issue:).code).to eq(:closure_authority_withdrawn)
+      posture.update!(selected.merge("revision" => 3))
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      signature = result.agent_run.continuation_request.evidence.fetch("closeout_policy_signature")
+      expect(signature).to eq(Issues::AutoResolveCloseout.authority_signature(issue))
+      expect(signature).not_to eq(old.continuation_request.evidence.fetch("closeout_policy_signature"))
+      expect(old.reload.status).to eq("cancelled")
+      expect(old.continuation_request.reload.status).to eq("consumed")
+    end
+
     it "does not revive an operator cancellation without the system marker" do
       cancelled_audit(system_deferral: false)
 
