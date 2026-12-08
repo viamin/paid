@@ -322,10 +322,15 @@ RSpec.describe "bin/yarn-audit-check" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
-  it "fails the run when yarn emits unparseable JSON instead of advisories" do
+  it "fails the run when yarn exits non-zero with unparseable output" do
     # @spec REPO-DEPENDENCY-AUDIT-002, REPO-DEPENDENCY-AUDIT-010
     Dir.mktmpdir("yarn-audit-check-spec", exec_tmpdir) do |dir|
-      prepare_workspace(dir, allowlist: empty_allowlist, yarn_output: "{broken-json")
+      prepare_workspace(
+        dir,
+        allowlist: empty_allowlist,
+        yarn_output: "{broken-json",
+        yarn_exit: 1
+      )
 
       _stdout, stderr, status = Open3.capture3(env(dir), script_path(dir), chdir: dir)
 

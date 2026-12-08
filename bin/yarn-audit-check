@@ -89,11 +89,13 @@ module Security
       raw_events, stderr, status = run_yarn_audit
       findings, scanner_error, unusable = parse_events(raw_events)
 
+      return [ findings, scanner_error ] if scanner_error
+
+      raise UnusableOutputError, unusable if unusable && !raw_events.strip.empty?
+
       if failure_without_report?(status, findings)
         return [ nil, process_failure_detail(stderr, status) ]
       end
-
-      return [ findings, scanner_error ] if scanner_error
 
       raise UnusableOutputError, unusable if unusable
 
