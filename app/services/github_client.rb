@@ -1165,8 +1165,8 @@ class GithubClient
     end
   end
 
-  # Reads the named base branch and immutable PR head over uncached GraphQL.
-  # baseRefOid can retain a historical comparison base after main imports.
+  # Reads the recorded PR base and head over uncached GraphQL.
+  # named_base opts comparison readers into the current named branch tip.
   # @spec FOCUSED-RUN-011
   def pull_request_ref_oids(repo, number, named_base: false)
     owner, name = repo.split("/", 2)
