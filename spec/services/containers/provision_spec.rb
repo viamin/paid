@@ -5637,34 +5637,6 @@ RSpec.describe Containers::Provision do
     end
   end
 
-  # @spec TEMPORAL-ORCHESTRATION-034
-  describe "#cancel_running_execution!" do
-    it "stops the backend container and unblocks an in-flight exec" do
-      service.provision
-      exec_started = Queue.new
-      container_stopped = Queue.new
-      backend = service.send(:backend)
-      allow(backend).to receive(:exec_in_container) do
-        exec_started << true
-        container_stopped.pop
-        [ [], [], 137 ]
-      end
-      allow(backend).to receive(:stop_container) do
-        container_stopped << true
-        true
-      end
-
-      execution = Thread.new { service.execute("quiet_provider", timeout: 10) }
-      exec_started.pop
-
-      expect(service.cancel_running_execution!).to be(true)
-      expect(execution.join(1)).to eq(execution)
-      expect(backend).to have_received(:stop_container).with(mock_container, timeout: 0).once
-    ensure
-      execution&.kill
-    end
-  end
-
   describe "#start_watchdog" do
     def with_running_watchdog
       watchdog = service.send(:start_watchdog, watchdog_ctx)

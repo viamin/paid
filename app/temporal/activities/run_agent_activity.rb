@@ -407,7 +407,12 @@ module Activities
             # Do not run infinite-loop detection here: the agent is no longer
             # producing output, so re-scanning the same stdout snapshots during
             # git bookkeeping can falsely classify a successful run as looping.
-            bookkeeping_result = with_periodic_heartbeat("post_run_bookkeeping", runner) do
+            bookkeeping_result = with_periodic_heartbeat(
+              "post_run_bookkeeping",
+              runner,
+              agent_run: agent_run,
+              on_heartbeat_failure: -> { execution_environment.stop_container(force: true) }
+            ) do
               # Evaluate pre-commit requirements against the working directory
               # before committing, so blocking failures prevent commits.
               # Review and audit goals retain their own validation, without
@@ -1839,7 +1844,12 @@ module Activities
       pre_agent_sha = capture_head_sha(execution_environment, agent_run)
 
       # @spec RUNNER-FALLBACK-019
-      with_periodic_heartbeat("preflight", runner) do
+      with_periodic_heartbeat(
+        "preflight",
+        runner,
+        agent_run: agent_run,
+        on_heartbeat_failure: -> { execution_environment.stop_container(force: true) }
+      ) do
         run_runner_preflight!(
           agent_run: agent_run,
           execution_environment: execution_environment,
@@ -1904,7 +1914,7 @@ module Activities
         "executing",
         runner,
         agent_run: agent_run,
-        on_heartbeat_failure: -> { execution_environment.cancel_running_execution! }
+        on_heartbeat_failure: -> { execution_environment.stop_container(force: true) }
       ) do
         execution_environment.execute(
           command,
@@ -3236,6 +3246,7 @@ module Activities
     # configured on the workflow side, giving plenty of margin.
     # @spec TEMPORAL-ORCHESTRATION-034
     HEARTBEAT_INTERVAL = 30
+    HEARTBEAT_RPC_TIMEOUT = 10
 
     def with_periodic_heartbeat(*details, interval: HEARTBEAT_INTERVAL, agent_run: nil, on_heartbeat_failure: nil)
       context = Temporalio::Activity::Context.current_or_nil
@@ -3335,12 +3346,12 @@ module Activities
         # than blocking indefinitely — this allows the activity to shut
         # down promptly during worker shutdown or workflow cancellation.
         if canceled
-          worker.join(5)
+          wait_for_worker(worker)
           if worker.alive?
             # Use Thread#raise instead of Thread#kill so that ensure blocks
             # in the worker (e.g., Docker exec teardown) still execute.
             worker.raise(Interrupt)
-            worker.join(5)
+            wait_for_worker(worker)
             # Last resort if the thread is stuck in an uninterruptible call.
             worker.kill if worker.alive?
           end
@@ -3348,15 +3359,14 @@ module Activities
           # Heartbeat failure stops the backend exec first, then waits for
           # the worker's ensure cleanup. Infinite-loop handling has no backend
           # callback and proceeds directly to the thread interrupt fallback.
-          worker.join(5) if heartbeat_failed
+          wait_for_worker(worker) if heartbeat_failed
           worker.raise(Interrupt) if worker.alive?
           # Poll instead of worker.join — Interrupt inherits from
           # SignalException (not StandardError), so Thread#join can
           # propagate it to the calling thread and mask the
           # InfiniteLoopError already in flight. Thread#value has the
           # same issue. Polling with alive? avoids both problems.
-          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
-          sleep(0.05) while worker.alive? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+          wait_for_worker(worker)
           worker.kill if worker.alive?
         else
           worker.join
@@ -3382,10 +3392,18 @@ module Activities
     end
 
     def deliver_heartbeat(context, details)
+      context.heartbeat(*details)
       Paid.temporal_worker_client
         .async_activity_handle(context.info.task_token)
-        .heartbeat(*details)
-      context.heartbeat(*details)
+        .heartbeat(
+          *details,
+          rpc_options: Temporalio::Client::RPCOptions.new(timeout: HEARTBEAT_RPC_TIMEOUT)
+        )
+    end
+
+    def wait_for_worker(worker, timeout: 5)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+      sleep(0.05) while worker.alive? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
     end
 
     def record_heartbeat_delivered(agent_run, details)

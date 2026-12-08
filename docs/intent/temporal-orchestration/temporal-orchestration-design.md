@@ -392,8 +392,9 @@ activity deadlines, retry budgets, or agent admission authority.
 RunAgent periodic heartbeats use the activity task token through the worker
 client's synchronous async-activity heartbeat RPC. This makes server rejection
 and transport failure observable to the activity instead of relying on Core's
-fire-and-forget heartbeat enqueue. The ordinary activity-context heartbeat is
-also retained so SDK cancellation continues through its established path.
+fire-and-forget heartbeat enqueue. The ordinary activity-context heartbeat runs
+first so SDK cancellation stays responsive while the synchronous RPC uses a
+bounded deadline.
 
 ## Local rolling worker handoff
 
