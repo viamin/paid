@@ -3917,8 +3917,10 @@ class AgentRun < ApplicationRecord
   # inconsistent state mid-reconciliation).
   def clear_runner_reference!
     @current_handle = nil
-    update_columns(container_id: nil, container_host: nil, runner_handle: nil)
-    clear_runtime_image_selection!
+    self.class.transaction(requires_new: true) do
+      update_columns(container_id: nil, container_host: nil, runner_handle: nil)
+      clear_runtime_image_selection!
+    end
   end
 
   def reconcile_runner_handle_for_replacement!(runner, handle)
@@ -3940,8 +3942,10 @@ class AgentRun < ApplicationRecord
 
   def reconcile_missing_container!
     target_container_id = container_id
-    clear_execution_environment_reference_if_unchanged!(target_container_id)
-    clear_runtime_image_selection!
+    self.class.transaction(requires_new: true) do
+      clear_execution_environment_reference_if_unchanged!(target_container_id)
+      clear_runtime_image_selection!
+    end
     true
   end
 
@@ -3997,23 +4001,6 @@ class AgentRun < ApplicationRecord
   def historical_initiator_cancellation?
     persisted? && status == "cancelled" && status_in_database.in?(UNFINISHED_STATUSES) &&
       (changed_attribute_names_to_save - %w[status completed_at duration_seconds error_message updated_at]).empty?
-  end
-
-  def sync_legacy_provider_bridge_columns
-    LEGACY_PROVIDER_ATTRIBUTE_BRIDGES.each do |legacy_name, runner_name|
-      runner_value = self[runner_name]
-      legacy_value = self[legacy_name]
-
-      if will_save_change_to_attribute?(runner_name)
-        self[legacy_name] = runner_value
-      elsif will_save_change_to_attribute?(legacy_name)
-        self[runner_name] = legacy_value
-      elsif runner_value.nil? && !legacy_value.nil?
-        self[runner_name] = legacy_value
-      elsif legacy_value.nil? && !runner_value.nil?
-        self[legacy_name] = runner_value
-      end
-    end
   end
 
   # Guard: only fires when these specific columns are being changed, so unrelated
@@ -4473,7 +4460,10 @@ class AgentRun < ApplicationRecord
     ExecutionResource.schedule_cleanup_for!(agent_run: self)
     return cleanup_failed!(target_container_id, target_container_host) unless service.cleanup(force: true)
 
-    clear_execution_environment_reference_if_unchanged!(target_container_id)
+    self.class.transaction(requires_new: true) do
+      clear_execution_environment_reference_if_unchanged!(target_container_id)
+      clear_runtime_image_selection!
+    end
     ExecutionResource.mark_cleaned_for!(agent_run: self)
     record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host)
     true

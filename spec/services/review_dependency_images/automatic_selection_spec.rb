@@ -47,6 +47,18 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     run.reload.external_metadata["automatic_review_dependencies"]
   end
 
+  it "uses the compatible image instead of a runtime cached before automatic selection" do # @spec CONTAINER-RUNTIME-080 IMMUTABLE-IMAGE-002
+    run.record_runtime_image_selection!("resolved_image" => Containers::ImageResolver::BASE_IMAGE, "immutable" => false)
+
+    admit
+
+    allow(Docker::Image).to receive(:get).with(image.digest_reference).and_return(
+      instance_double(Docker::Image, id: dependency_build.receipt["local_image_id"], info: { "Architecture" => "arm64" }))
+    options = ReviewDependencyImages::Selection.provision_options(run, {})
+    provisioner = Containers::Provision.new(agent_run: run, **options)
+    expect(provisioner.options[:image]).to eq(image.digest_reference)
+  end
+
   # @spec CONTAINER-RUNTIME-081
   it "keeps an admitted ordinary fallback instead of selecting the same image on provisioning retry" do
     run.update!(external_metadata: { described_class::KEY => {

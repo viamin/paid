@@ -30,6 +30,19 @@ RSpec.describe ReviewDependencyImages::RecoverCheckout do # @spec CONTAINER-RUNT
     described_class.call(run: run, rejected_selection: selection, rejected_container_id: "rejected")
   end
 
+  def fail_runtime_reset_after_cleanup
+    cleanup_confirmed = false
+    allow(old_service).to receive(:cleanup) { cleanup_confirmed = true }
+    fail_metadata_write = true
+    allow(AgentRun.connection).to receive(:exec_update).and_wrap_original do |query, sql, *args, **kwargs|
+      if fail_metadata_write && cleanup_confirmed && sql.include?('UPDATE "agent_runs"') && sql.include?('"external_metadata"')
+        fail_metadata_write = false
+        raise ActiveRecord::StatementInvalid, "simulated metadata write failure"
+      end
+      query.call(sql, *args, **kwargs)
+    end
+  end
+
   it "replaces the rejected sandbox once in the same run without changing review authority" do
     run
     expect { expect(recover).to be(true) }.not_to change(AgentRun, :count)
@@ -52,12 +65,32 @@ RSpec.describe ReviewDependencyImages::RecoverCheckout do # @spec CONTAINER-RUNT
     expect(new_service).to have_received(:provision).once
   end
 
+  it "resolves an ordinary image instead of reusing the rejected runtime selection" do # @spec IMMUTABLE-IMAGE-002
+    reference = "ghcr.io/example/prepared@sha256:#{'a' * 64}"
+    run.record_runtime_image_selection!("requested_image" => reference, "resolved_image" => reference, "immutable" => false)
+    resolved_images = []
+    allow(Containers::Provision).to receive(:new).and_wrap_original do |constructor, **options|
+      provisioner = constructor.call(**options)
+      resolved_images << provisioner.options[:image]
+      allow(provisioner).to receive(:provision).and_return(Containers::Provision::Result.success(container_id: "ordinary", container_host: "local"))
+      provisioner
+    end
+
+    recover
+
+    expect(resolved_images).to eq([ Containers::ImageResolver::BASE_IMAGE ])
+    expect(run.reload.runtime_image_selection).to include("resolved_image" => Containers::ImageResolver::BASE_IMAGE)
+  end
+
   it "keeps the rejected container owned and never allocates when cleanup fails" do
+    selection = { "resolved_image" => "prepared:image" }
+    run.record_runtime_image_selection!(selection)
     allow(old_service).to receive(:cleanup).and_return(false)
 
     expect { recover }.to raise_error(Containers::Provision::ProvisionError)
 
     expect(run.reload.container_id).to eq("rejected")
+    expect(run.runtime_image_selection).to eq(selection)
     expect(new_service).not_to have_received(:provision)
     expect(run.external_metadata.dig(ReviewDependencyImages::AutomaticSelection::KEY, "status")).to eq("fallback")
   end
@@ -73,6 +106,24 @@ RSpec.describe ReviewDependencyImages::RecoverCheckout do # @spec CONTAINER-RUNT
     expect(new_service).to have_received(:provision).once
     expect(old_service).to have_received(:cleanup).once
     expect(run.reload.container_id).to eq("ordinary")
+  end
+
+  it "keeps ownership and image provenance together when clearing the old runtime fails" do # @spec IMMUTABLE-IMAGE-002
+    runtime = { "resolved_image" => "prepared:image" }
+    run.record_runtime_image_selection!(runtime)
+    fail_runtime_reset_after_cleanup
+
+    expect { recover }.to raise_error(Containers::Provision::ProvisionError)
+    expect(run.reload.container_id).to eq("rejected")
+    expect(run.runtime_image_selection).to eq(runtime)
+    expect(new_service).not_to have_received(:provision)
+
+    allow(Containers::Provision).to receive(:reconnect).with(agent_run: run, container_id: "rejected", worktree_path: "/workspace")
+      .and_raise(Containers::Provision::ProvisionError, "Container rejected not found")
+    expect(described_class.call(run: run)).to be(true)
+    expect(run.reload.runtime_image_selection).to be_nil
+    expect(new_service).to have_received(:provision).once
+    expect(old_service).to have_received(:cleanup).once
   end
 
   it "preserves an explicit selection installed before recovery" do

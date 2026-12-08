@@ -83,6 +83,12 @@ module ReviewDependencyImages
 
       verify_local!(snapshot, Containers.backend_for(host))
 
+      run.with_lock do
+        raise UnavailableError, "Prepared image selection changed" unless current!(run) == snapshot
+
+        run.clear_runtime_image_selection! if run.container_id.blank?
+      end
+
       options.merge(image: snapshot.fetch("image"))
     rescue UnavailableError, Docker::Error::DockerError => error
       if run.trigger_type == "automatic" && run.goal == "review" && run.source_pull_request_number.present? &&

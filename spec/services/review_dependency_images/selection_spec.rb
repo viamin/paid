@@ -50,6 +50,19 @@ RSpec.describe ReviewDependencyImages::Selection do # @spec CONTAINER-RUNTIME-06
     expect(described_class.provision_options(run, image: "existing:tag")).to eq(image: "existing:tag")
   end
 
+  it "uses an explicit prepared selection instead of a cached base image" do # @spec CONTAINER-RUNTIME-067 IMMUTABLE-IMAGE-002
+    pr = create(:issue, :pull_request, project: project)
+    run = create(:agent_run, project: project, issue: pr, goal: "review", source_pull_request_number: pr.github_number,
+      external_metadata: { described_class::KEY => described_class.for_review(project: project, image_id: image.id) })
+    run.record_runtime_image_selection!("resolved_image" => Containers::ImageResolver::BASE_IMAGE, "immutable" => false)
+    allow(Docker::Image).to receive(:get).with(image.digest_reference).and_return(
+      instance_double(Docker::Image, id: dependency_build.receipt["local_image_id"], info: { "Architecture" => "arm64" }))
+
+    options = described_class.provision_options(run, {})
+
+    expect(Containers::Provision.new(agent_run: run, **options).options[:image]).to eq(image.digest_reference)
+  end
+
   context "when an automatic fast-path selection becomes unavailable" do
     let(:snapshot) { described_class.for_automatic_review(project: project, image_id: image.id) }
     let(:run) do
@@ -64,6 +77,16 @@ RSpec.describe ReviewDependencyImages::Selection do # @spec CONTAINER-RUNTIME-06
 
     before do
       FeatureFlags.enable!(:automatic_prepared_review_dependencies, project: project)
+    end
+
+    it "discards a rejected prepared runtime cached before container creation" do # @spec CONTAINER-RUNTIME-081 IMMUTABLE-IMAGE-002
+      run.record_runtime_image_selection!("resolved_image" => image.digest_reference, "immutable" => false)
+      image.block!(reason: "Revoked after image resolution")
+
+      options = described_class.provision_options(run, {})
+
+      expect(Containers::Provision.new(agent_run: run, **options).options[:image]).to eq(Containers::ImageResolver::BASE_IMAGE)
+      expect(run.reload.external_metadata[ReviewDependencyImages::AutomaticSelection::KEY]).to include("status" => "fallback")
     end
 
     # @spec CONTAINER-RUNTIME-081
@@ -108,6 +131,19 @@ RSpec.describe ReviewDependencyImages::Selection do # @spec CONTAINER-RUNTIME-06
 
       expect { described_class.provision_options(run, {}) }.to raise_error(described_class::UnavailableError)
       expect(run.reload.external_metadata.fetch(described_class::KEY)).to eq(explicit)
+    end
+
+    it "rejects a changed selection after successful image lookup without clearing its runtime" do # @spec CONTAINER-RUNTIME-067 CONTAINER-RUNTIME-080
+      run.record_runtime_image_selection!("resolved_image" => "ordinary:cached")
+      explicit = described_class.for_review(project: project, image_id: image.id)
+      allow(Docker::Image).to receive(:get).with(image.digest_reference) do
+        run.update!(external_metadata: run.external_metadata.merge(described_class::KEY => explicit))
+        instance_double(Docker::Image, id: dependency_build.receipt["local_image_id"], info: { "Architecture" => "arm64" })
+      end
+
+      expect { described_class.provision_options(run, {}) }.to raise_error(described_class::UnavailableError)
+      expect(run.reload.external_metadata.fetch(described_class::KEY)).to eq(explicit)
+      expect(run.runtime_image_selection).to include("resolved_image" => "ordinary:cached")
     end
 
     # @spec CONTAINER-RUNTIME-080

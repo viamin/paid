@@ -80,7 +80,9 @@ module ReviewDependencyImages
             (!FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project) || selected == rejected_selection)
         end
 
-        run.update!(external_metadata: run.external_metadata.except(Selection::KEY).merge(
+        metadata = run.external_metadata.except(Selection::KEY)
+        metadata.delete(AgentRun::RUNTIME_IMAGE_KEY) if selected.present?
+        run.update!(external_metadata: metadata.merge(
           KEY => state.merge("version" => 1, "status" => "fallback", "reason" => reason)
         ))
       end
@@ -103,7 +105,7 @@ module ReviewDependencyImages
         state = @run.external_metadata.to_h[KEY]
         return if state.is_a?(Hash) && state["version"] == 1 && state["status"] == "fallback"
 
-        @run.update!(external_metadata: @run.external_metadata.merge(
+        @run.update!(external_metadata: @run.external_metadata.except(AgentRun::RUNTIME_IMAGE_KEY).merge(
           KEY => @state.merge("status" => "selected", "agent_image_id" => snapshot.fetch("agent_image_id")),
           Selection::KEY => snapshot
         ))
