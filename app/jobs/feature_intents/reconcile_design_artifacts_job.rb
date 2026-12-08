@@ -357,27 +357,23 @@ module FeatureIntents
         implementation_prerequisite_references(body)
     end
 
-    # The canonical RDR Metadata declaration of implementation ownership: an
-    # "Implementation prerequisite" bullet whose text names the owning issue
-    # after "tracked in"/"tracked by". An issue mentioned elsewhere in the
-    # document (related work, `Depends on`/`Blocked by`) is never swept in
-    # here, preserving the distinction between ownership and other mentions.
     # @spec DESIGN-RECONCILIATION-005
     def implementation_prerequisite_references(body)
-      metadata_bullet_text(body, IMPLEMENTATION_PREREQUISITE_BULLET_PATTERN).flat_map do |text|
+      metadata_bullet_text(body).flat_map do |text|
         reference = text[IMPLEMENTATION_TRACKED_REFERENCE_PATTERN, :reference]
         reference ? references_from(reference) : []
       end.uniq
     end
 
-    def metadata_bullet_text(body, start_pattern)
+    def metadata_bullet_text(body)
       bullets = []
       current = nil
       in_metadata = false
       fence = nil
       body.to_s.each_line do |line|
         if fence
-          fence = nil if line.match?(/\A[ \t]{0,3}#{Regexp.escape(fence[0])}{#{fence.length},}[ \t]*\r?\n?\z/)
+          closing = line[/\A[ \t]{0,3}(`{3,}|~{3,})[ \t]*\r?\n?\z/, 1]
+          fence = nil if closing && closing[0] == fence[0] && closing.length >= fence.length
           next
         elsif (opening = line[/\A[ \t]{0,3}(`{3,}|~{3,})/, 1])
           fence = opening
@@ -391,8 +387,8 @@ module FeatureIntents
         elsif line.match?(MARKDOWN_HEADING_PATTERN)
           in_metadata = false
           current = nil
-        elsif in_metadata && line.match?(start_pattern)
-          bullets << (current = line.sub(start_pattern, "").strip)
+        elsif in_metadata && line.match?(IMPLEMENTATION_PREREQUISITE_BULLET_PATTERN)
+          bullets << (current = line.sub(IMPLEMENTATION_PREREQUISITE_BULLET_PATTERN, "").strip)
         elsif in_metadata && current && continuation_line?(line)
           current << " " << line.strip
         else
