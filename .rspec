@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
+--default-path .
+--pattern {spec/temporal/activities/analyze_issue_activity_spec.rb,spec/temporal/activities/enhance_issue_activity_spec.rb}
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/incident-target-owner-red.json
+--seed 6176
