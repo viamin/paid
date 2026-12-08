@@ -81,10 +81,10 @@ module AgentRuns
         agent_run.queued? && agent_run.temporal_workflow_id.nil?
 
       prs = agent_run.project.issues.pull_requests_only
-      target = if agent_run.source_pull_request_number.present?
-        prs.where(github_number: agent_run.source_pull_request_number)
+      target = if issue&.is_pull_request?
+        prs.where(id: issue.id)
       else
-        prs.where(id: agent_run.issue_id)
+        prs.local_repository.where(github_number: agent_run.source_pull_request_number)
       end
       target.where(paused: true).exists?
     end
