@@ -196,7 +196,7 @@
   *Code:* `Automation::PhaseSettings::Projection`,
   `Api::V1::Projects::AutomationPhasesController`, MCP phase/grant tools
 
-- [ ] **AUTOMATION-PHASES-020** — When an automatic report-only acceptance
+- [x] **AUTOMATION-PHASES-020** — When an automatic report-only acceptance
   audit reaches dequeue, Paid SHALL use its durable acceptance-audit request
   and captured delegated Merge/issue-closure signature to recheck that
   authority. An unchanged authorized signature SHALL permit the report-only
