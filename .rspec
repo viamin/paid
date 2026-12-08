@@ -3,7 +3,7 @@
 --color
 --profile 5
 
---pattern spec/lib/paid/{dev_worker_snapshot,dev_executor_handoff,dev_worker_generations,rolling_worker_handoff,worker_admission_cohort}_spec.rb
+--pattern .ephemeral-tests/goodjob_shutdown_probe_spec.rb
 --format json
 --out tmp/test_prof/report.json
---seed 6214
+--seed 6074
