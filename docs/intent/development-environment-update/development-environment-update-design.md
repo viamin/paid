@@ -346,7 +346,9 @@ a private local branch and worktree. Normal commit hooks remain mandatory. It
 preserves the primary HEAD, index, tracked edits and untracked source. Ignored
 configuration is supplied through the existing operating-configuration path;
 secret-looking paths, symlink edits, oversized captures, unresolved conflicts
-and source races defer before worker admission. Snapshots and their commit IDs
+and source races defer before worker admission. Snapshots include untracked
+database source such as migrations; pinned accepted-source transitions fingerprint
+those files without applying them to the target. Snapshots and their commit IDs
 remain local and retained for recovery. An automatic upstream request requires normal integration first when its
 revision is absent from the primary checkout. Explicit snapshot requests freeze
 only the local tree, including when main is behind, without claiming upstream
@@ -525,6 +527,12 @@ must defer rather than select another target or restart the editing checkout.
 Use the existing unchanged 120-second exclusive SDK protocol for the complete
 old cohort. Revalidate target source after acknowledgement and before recording
 stop intent. Busy, changing or unknown observations defer before signals.
+
+Determine GoodJob liveness from native advisory claims and process ownership.
+Keep active and unknown row owners blocking, including claims that precede a
+perform timestamp. Retained interrupted history and natively inactive owners
+remain available for ordinary recovery. Preserve histories, attempt counts and
+scheduling inputs during the read-only check.
 
 An absent editing-checkout Overmind socket, including a command failure normalized
 by the generation manager, may use an orphaned primary tmux
