@@ -3303,9 +3303,11 @@ module Activities
             deliver_heartbeat(context, details)
           rescue Temporalio::Error::AsyncActivityCanceledError => error
             canceled = true
+            cancel_after_heartbeat_failure(on_heartbeat_failure, agent_run, details)
             raise Temporalio::Error::CanceledError.new(error.message), cause: error
           rescue Temporalio::Error::CanceledError
             canceled = true
+            cancel_after_heartbeat_failure(on_heartbeat_failure, agent_run, details)
             raise
           rescue StandardError => error
             record_heartbeat_delivery_failure(agent_run, details, error)

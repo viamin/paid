@@ -450,12 +450,16 @@ RSpec.describe Activities::RunAgentActivity do
     it "re-raises CanceledError from heartbeat" do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
       allow(mock_context).to receive(:heartbeat).and_raise(Temporalio::Error::CanceledError, "canceled")
+      provider = Queue.new
+      cancellation = -> { provider << :stopped }
 
       expect {
-        activity.send(:with_periodic_heartbeat, "test", interval: 0.01) do
-          sleep 0.05
-          :done
-        end
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_heartbeat_failure: cancellation
+        ) { provider.pop }
       }.to raise_error(Temporalio::Error::CanceledError)
     end
 
@@ -465,11 +469,9 @@ RSpec.describe Activities::RunAgentActivity do
       cancellation_details = Temporalio::Activity::CancellationDetails.new(cancel_requested: true)
       heartbeat_error = Temporalio::Error::AsyncActivityCanceledError.new(cancellation_details)
       provider = Queue.new
-      allow(heartbeat_handle).to receive(:heartbeat) do
-        provider << :complete
-        raise heartbeat_error
-      end
-      failure_callback = instance_spy(Proc)
+      allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_error)
+      failure_callback = -> { provider << :stopped }
+      expect(failure_callback).to receive(:call).and_call_original
 
       expect {
         activity.send(
@@ -479,8 +481,6 @@ RSpec.describe Activities::RunAgentActivity do
           on_heartbeat_failure: failure_callback
         ) { provider.pop }
       }.to raise_error(Temporalio::Error::CanceledError, "Activity canceled")
-
-      expect(failure_callback).not_to have_received(:call)
     end
 
     it "raises InfiniteLoopError when a loop is detected" do
