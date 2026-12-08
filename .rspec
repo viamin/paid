@@ -3,4 +3,4 @@
 --seed 6142
 --format progress
 --format json
---out tmp/test_prof/tia-main-integration-green.json
+--out tmp/test_prof/tia-excon-green.json
