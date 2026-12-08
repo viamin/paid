@@ -71,12 +71,24 @@ RSpec.describe "Excon dependency qualification" do
     fixed = JSON.parse(native_command("bundle", "exec", "ruby", control.to_s, "1.13.0"))
     audit = native_command("bundle", "exec", "bundler-audit", "check", "--update")
     expect(audit).to include("No vulnerabilities found")
+    backend_files = %w[
+      spec/services/containers/backends/local_docker_spec.rb
+      spec/services/containers/backends/local_docker_transport_spec.rb
+      spec/services/execution_runners/local_docker_runner_spec.rb
+    ]
+    backend_report = output.join("backend-report.json")
+    native_command("bundle", "exec", "rspec", "--options", "/dev/null", "--seed", "6236",
+      "--format", "json", "--out", backend_report.to_s, *backend_files)
+    report = JSON.parse(backend_report.read)
+    expect(report.fetch("summary").values_at("failure_count", "pending_count", "errors_outside_of_examples_count")).to eq([ 0, 0, 0 ])
+    expect(report.fetch("examples").map { |example| example.fetch("file_path").delete_prefix("./") }.uniq.sort).to eq(backend_files.sort)
     output.join("candidate.lock").binwrite(candidate)
     output.join("qualification.json").write(JSON.pretty_generate(
       baseline: baseline, fixed: fixed, release: release.slice("number", "created_at", "sha", "ruby_version"),
       original_sha256: Digest::SHA256.hexdigest(original), candidate_sha256: Digest::SHA256.hexdigest(candidate),
       unrelated_pins_preserved: true, upgraded_package_metadata: "Excon no longer declares logger",
-      native_cooldown_days: 3, frozen_check_passed: true, audit_passed: true
+      native_cooldown_days: 3, frozen_check_passed: true, audit_passed: true,
+      backend_files: backend_files, backend_summary: report.fetch("summary")
     ))
   ensure
     lock.binwrite(original) if lock && original
