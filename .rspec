@@ -1,4 +1,9 @@
 --require spec_helper
 --format progress
 --color
---profile 5
+--default-path .
+-I spec
+--pattern .ephemeral-tests/excon_dependency_qualification_spec.rb
+--seed 6236
+--format json
+--out tmp/test_prof/excon-6236-wrapper.json
