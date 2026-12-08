@@ -29,15 +29,16 @@
   and the legacy categories SHALL be preserved verbatim alongside the new
   axes. If provider PR files retain a historical base, it SHALL require a
   complete local comparison of the pinned admitted head and fetched named base,
-  without truncating the evidence or treating unavailable evidence as clean.
+  deepening a shallow review clone first, without truncating the evidence or
+  treating unavailable evidence as clean.
   Immediately before posting, it SHALL require re-resolving the named base and
-  rechecking the head so both still equal the pinned SHAs; if either ref moved,
-  it SHALL permit exactly one restart against the new pair, and repeated
-  movement or a ref that cannot be resolved SHALL fail closed as unavailable
-  evidence instead of publishing findings from the earlier comparison.
-  In a shallow review clone it SHALL obtain the merge-base history before
-  comparison. The final head check SHALL use the live PR head ref, not the
-  unchanged local checkout.
+  fetching the provider's pull-request head ref so both still equal the pinned
+  SHAs; if either ref moved, it SHALL permit exactly one restart against the new
+  pair, and repeated movement or a ref that cannot be resolved SHALL fail
+  closed as unavailable evidence instead of publishing findings from the
+  earlier comparison.
+  Each failed fetch or SHA test SHALL make the paired check unsuccessful, even
+  if the other ref remains unchanged.
   *Code:* `app/services/prompts/goal_review_pull_request.rb`
   (`TEMPLATE`).
   *Tests:* `spec/db/prompt_seeds_spec.rb` ("review scope and finding

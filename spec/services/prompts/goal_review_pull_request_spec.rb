@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "open3"
 require_relative "../../../app/services/prompts/goal_review_pull_request"
 require_relative "../../../app/services/prompts/render"
 
@@ -36,6 +37,7 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
   describe "review scope (#3897)" do # @spec REVIEW-PR-002
     it "requires an immutable local comparison when provider PR files retain accepted main changes" do
       expect(described_class::TEMPLATE).to include("historical base")
+      expect(described_class::TEMPLATE).to include("git fetch --no-tags --unshallow origin")
       expect(described_class::TEMPLATE).to include("git rev-parse HEAD")
       expect(described_class::TEMPLATE).to include("git diff --name-status")
       expect(described_class::TEMPLATE).to include("Do not truncate")
@@ -45,28 +47,80 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
       freshness = described_class::TEMPLATE.match(/GitHub's PR base SHA.*?clean review\./m)[0]
 
       expect(freshness).to include("Immediately before posting")
-      expect(freshness).to include("re-fetch the named base branch")
-      expect(freshness).to include("still equal `$base_sha`")
-      expect(freshness).to include("still equals `$head_sha`")
+      expect(freshness).to include('git fetch --no-tags origin "refs/heads/$base_ref"')
+      expect(freshness).to include('test "$(git rev-parse FETCH_HEAD)" = "$base_sha"')
+      expect(freshness).to include('git fetch --no-tags origin "refs/pull/{{pr_number}}/head"')
+      expect(freshness).to include('test "$(git rev-parse FETCH_HEAD)" = "$head_sha"')
       expect(freshness).to match(/restart\s+the review once/)
       expect(freshness).to match(/never\s+post findings from the earlier diff/)
       expect(described_class::TEMPLATE).to match(/either pinned ref moved\s+again before posting/)
     end
 
-    it "obtains merge-base history before comparing a shallow review clone" do
-      comparison = described_class::TEMPLATE.match(/```bash(.*?)```/m)[1]
+    it "returns failure when only the named base moved before posting" do
+      checks = described_class::TEMPLATE.match(/Immediately before posting.*?```bash\n(.*?)```/m)[1]
+      fixture = <<~'BASH'
+        base_ref=main
+        base_sha=previous-base
+        head_sha=current-head
+        fetched_ref=
+        git() {
+          if [ "$1" = fetch ]; then
+            fetched_ref="$4"
+          elif [ "$fetched_ref" = refs/heads/main ]; then
+            printf '%s' moved-base
+          else
+            printf '%s' current-head
+          fi
+        }
+      BASH
 
-      expect(comparison).to include("git rev-parse --is-shallow-repository")
-      expect(comparison).to include("--unshallow")
-      expect(comparison.index("--unshallow")).to be < comparison.index("git diff --name-status")
+      _stdout, stderr, status = Open3.capture3("bash", "-c", fixture + checks)
+
+      expect(status.exitstatus).to eq(1), stderr
     end
 
-    it "rechecks the head against the live PR ref rather than the local checkout" do
-      freshness = described_class::TEMPLATE.match(/GitHub's PR base SHA.*?clean review\./m)[0]
+    it "returns failure when only the head moved before posting" do
+      checks = described_class::TEMPLATE.match(/Immediately before posting.*?```bash\n(.*?)```/m)[1]
+      fixture = <<~'BASH'
+        base_ref=main
+        base_sha=current-base
+        head_sha=previous-head
+        fetched_ref=
+        git() {
+          if [ "$1" = fetch ]; then
+            fetched_ref="$4"
+          elif [ "$fetched_ref" = refs/heads/main ]; then
+            printf '%s' current-base
+          else
+            printf '%s' moved-head
+          fi
+        }
+      BASH
 
-      expect(freshness).to include('refs/pull/{{pr_number}}/head')
-      expect(freshness).to include('git rev-parse FETCH_HEAD')
-      expect(freshness).to include('$head_sha')
+      _stdout, stderr, status = Open3.capture3("bash", "-c", fixture + checks)
+
+      expect(status.exitstatus).to eq(1), stderr
+    end
+
+    it "does not compare a stale FETCH_HEAD when the initial base fetch fails" do
+      initial = described_class::TEMPLATE.match(/```bash\n(.*?)```/m)[1]
+      fixture = <<~'BASH'
+        base_ref=main
+        git() {
+          if [ "$1" = fetch ] && [ "$4" = 'refs/heads/main' ]; then
+            return 1
+          elif [ "$1" = diff ]; then
+            printf '%s' unexpected-comparison
+          else
+            printf '%s' stale-fetch-head
+          fi
+        }
+      BASH
+
+      stdout, stderr, status = Open3.capture3("bash", "-c", fixture + initial)
+
+      expect(stdout).not_to include("unexpected-comparison")
+      expect(status.exitstatus).to eq(1), stderr
     end
 
     # Acceptance criterion: review scope must explicitly cover PR base/head

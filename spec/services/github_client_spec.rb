@@ -2292,6 +2292,20 @@ RSpec.describe GithubClient do
   describe "#pull_request_ref_oids" do
     let(:repo) { "owner/repo" }
 
+    it "retains the recorded PR base identity for existing ref consumers" do # @spec FOCUSED-RUN-011
+      stub_request(:post, "#{api_base}/graphql").to_return(
+        status: 200,
+        body: { data: { repository: { pullRequest: {
+          baseRefOid: "recorded-base", headRefOid: "current-head",
+          baseRef: { target: { oid: "named-base" } }
+        } } } }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
+
+      expect(client.pull_request_ref_oids("owner/repo", 42)).to eq(base: "recorded-base", head: "current-head")
+    end
+
+
     # @spec FOCUSED-RUN-011
     it "uses the named base branch when GitHub retains a historical PR base" do
       stub_request(:post, "#{api_base}/graphql").to_return(
