@@ -43,14 +43,15 @@ and the run-scoped file boundary checks in
   expected red assertions, and final-PR work are outside that review; an
   unavailable local test environment remains a limitation, never a clean
   verdict.
-- Existing verdict routing: trusted feedback from an earlier or mixed-purpose
+- Non-strict verdict routing: trusted feedback from an earlier or mixed-purpose
   review is classified through agent_harness before Paid chooses the next
   phase. Missing-implementation-only feedback cannot verify the proposed test
   contract, so Paid retains the red-phase gate and retries the purpose-bound
   review within its existing budget. Capability-only feedback follows the same
   bounded recovery, and either unverified result records a technical stop once
   its budget is exhausted. Only the contract-defect part of mixed feedback
-  reaches a test-writing revision.
+  reaches a test-writing revision. Strict-mode human verdicts retain the trusted
+  feedback and test-only phase without automated semantic reclassification.
   Owned stops use the linked non-PR source issue. If that link is missing or
   points to a PR, retain the stopped test-review phase and report the source
   link repair needed; do not fabricate ownership or dispatch another attempt.
