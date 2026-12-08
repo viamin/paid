@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern spec/services/agent_runs/recheck_issue_eligibility_spec.rb,spec/services/automation/phases/rollback_protection_concurrency_spec.rb,spec/services/automation/phases/rollback_protection_spec.rb,spec/services/issues/request_acceptance_audit_spec.rb,spec/services/partial_closeouts/auto_audit_concurrency_spec.rb,spec/services/partial_closeouts/auto_audit_spec.rb
+--seed 6082
+--format json
+--out tmp/test_prof/acceptance-audit-recovery.json
