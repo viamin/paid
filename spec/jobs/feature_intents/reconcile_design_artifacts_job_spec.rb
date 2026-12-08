@@ -665,7 +665,8 @@ response = instance_double(AgentHarness::Response, success?: false, output: nil)
 
       described_class.perform_now(project.id)
 
-      expect(stale.reload.status).not_to eq("resolved")
+      expect(project.design_artifact_findings.open_findings.sole).to have_attributes(
+        artifact_path: artifact.path, revision: artifact.revision, state: "missing_tree")
       expect(DesignArtifactAssociation.count).to eq(0)
     end
   end
