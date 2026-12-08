@@ -1,4 +1,1 @@
---require spec_helper
---format progress
---color
---profile 5
+--require spec_helper\n--format progress\n--color\n--pattern spec/lib/paid/dev_executor_handoff_spec.rb\n--format json\n--out tmp/test_prof/report.json\n--seed 6220\n
