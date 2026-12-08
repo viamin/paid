@@ -47,6 +47,8 @@
   and assessment history and SHALL NOT claim live recovery or start a coding
   run. Invalid enhancement output SHALL preserve the pending marker locally
   and on the provider until required clarification questions are validated.
+  If the provider no longer contains the pending marker, target publication
+  SHALL preserve both bodies and leave the local pending gate intact.
   *Code:* `app/services/exception_handler/issue_filer.rb`,
   `app/services/exception_handler/repair_target.rb`,
   `app/temporal/activities/analyze_issue_activity.rb`,

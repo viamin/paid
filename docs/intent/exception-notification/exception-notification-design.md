@@ -68,7 +68,9 @@ incident and owning repository intent, and Paid replaces the marker in the
 source issue. The source-body revision then binds ordinary acceptance auditing.
 Validate the enhancement comment and required questions before replacing the
 pending marker locally or on the provider. Rejected output must leave that
-marker intact so a retry still requires an assessable target.
+marker intact so a retry still requires an assessable target. A missing marker in
+the fresh provider body also refuses publication without changing either body;
+the local pending marker continues to block implementation.
 
 When context cannot support a recovery claim, the target is a specific
 clarification or technical investigation with an owner and release condition.
