@@ -267,18 +267,27 @@ class GenerationCases(unittest.TestCase):
                 self.manager.verify_startup_supervisors([self.root / 'overmind.sock'], self.root)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
-    def test_startup_rejects_missing_asset_dependencies_before_launch(self):
-        with patch.object(self.manager, 'command') as command:
-            with self.assertRaisesRegex(HandoffError, 'yarn install --frozen-lockfile'):
-                self.manager.build_startup_assets(self.root, {})
-        command.assert_not_called()
+    def test_startup_builds_assets_from_the_primary_dependency_path_for_a_real_worktree(self):
+        (self.root / '.gitignore').write_text('node_modules\n')
+        (self.root / 'package.json').write_text(json.dumps({'scripts': {
+            'build': "node -e \"require('startup-asset-dependency')\"",
+            'build:css': "node -e \"require('startup-asset-dependency')\""}}))
+        dependency = self.root / 'node_modules/startup-asset-dependency'
+        dependency.mkdir(parents=True)
+        (dependency / 'index.js').write_text('module.exports = true\n')
+        for arguments in (['git', 'init'], ['git', 'config', 'user.email', 'test@example.com'],
+                          ['git', 'config', 'user.name', 'Test'], ['git', 'add', '.gitignore', 'package.json'],
+                          ['git', 'commit', '-m', 'fixture']):
+            subprocess.run(arguments, cwd=self.root, check=True, capture_output=True)
+        source = self.root / 'tmp/dev-worker-generations/recovery/source'
+        source.parent.mkdir(parents=True)
+        subprocess.run(['git', 'worktree', 'add', '--detach', str(source), 'HEAD'],
+                       cwd=self.root, check=True, capture_output=True)
+        self.assertFalse((source / 'node_modules').exists())
+        self.manager.build_startup_assets(source, dict(os.environ))
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
     def test_startup_builds_both_asset_bundles_before_launch(self):
-        binaries = self.root / 'node_modules/.bin'
-        binaries.mkdir(parents=True)
-        for name in ('tailwindcss', 'esbuild'):
-            (binaries / name).touch()
         with patch.object(self.manager, 'command') as command:
             self.manager.build_startup_assets(self.root, {})
         self.assertEqual([call.args[0] for call in command.call_args_list],

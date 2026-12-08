@@ -335,10 +335,11 @@ operating workspace. An active managed generation uses the controller's
 `startup` mode: live supervisors retain ownership; after a container restart,
 readiness predating PID 1, absent recorded PIDs, no live operating services,
 and refused supervisor sockets authorize relaunch of the recorded immutable
-source and operating databases. Startup checks dependencies and signing identity,
-and builds JavaScript and CSS before launching services. Missing local asset
-binaries defer with a frozen-lockfile install instruction, so a watcher waiting
-for an interactive package install cannot count as prepared assets. Startup
+source and operating databases. Startup checks Ruby dependencies and signing identity,
+and builds JavaScript and CSS before launching services. Asset preparation uses
+the recorded source's Yarn build commands, which resolve the primary checkout's
+ancestor `node_modules` for an immutable worktree; a failed build defers, so a
+watcher waiting for an interactive package install cannot count as prepared assets. Startup
 recreates the shared slot pool through the workers, and verifies fresh Temporal
 and GoodJob readiness. It does not pull, install dependencies, run migrations,
 or replace an incomplete handoff. Unknown or partial state fails visibly.

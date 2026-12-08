@@ -812,9 +812,6 @@ end
         return 0 if adopted else 2
 
     def build_startup_assets(self, source, environment):
-        for binary in ('tailwindcss', 'esbuild'):
-            if not (source / 'node_modules/.bin' / binary).is_file():
-                raise HandoffError('asset dependencies are missing; run yarn install --frozen-lockfile in the recorded source')
         for task in ('build', 'build:css'):
             self.command(['yarn', task], cwd=source, environment=environment, timeout=120)
 

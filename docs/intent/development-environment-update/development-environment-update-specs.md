@@ -240,7 +240,7 @@
   *Code:* `bin/dev-update`.
   *Test:* `spec/lib/dev_update_spec.rb`.
 
-- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-008** — When an update has compatible
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-008** — When an update has compatible
   cumulative source changes and supported workers, `bin/dev-update` SHALL
   prepare and verify a separately supervised immutable standby generation,
   reuse the shared-budget rolling admission protocol, admit new tasks before
@@ -259,8 +259,9 @@
   and GoodJob readiness. Before reporting startup success, cold recovery and
   same-boot re-runs SHALL require a bounded supervisor-owned web health check:
   the recorded source's web descendant that owns the IPv4 loopback listener
-  SHALL answer `/up` with 200. Before cold launch, startup SHALL require local asset
-  dependencies and complete both JavaScript and CSS builds. Live owners SHALL be preserved; partial or unknown
+  SHALL answer `/up` with 200. Before cold launch, startup SHALL complete both
+  JavaScript and CSS builds through the recorded source's Yarn resolution path.
+  Live owners SHALL be preserved; partial or unknown
   state SHALL fail visibly without starting duplicate services. Cold startup
   SHALL retain previous readiness through launch failure and require replacement
   boot identities with the same operating service identity before success.
