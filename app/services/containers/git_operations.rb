@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "base64"
 require "shellwords"
 
 module Containers
@@ -1239,11 +1240,8 @@ module Containers
     # previously tracked artifacts is a valid remediation and must not
     # be blocked by this guard.
     def validate_staged_files!
-      staged = execute_git("diff", "--cached", "--name-only", "--diff-filter=d", "-z")
-      raise Error, "Failed to list staged files for artifact validation: #{error_with_stderr(staged)}" if staged.failure?
-      return if staged[:stdout].blank?
-
-      files = staged[:stdout].split("\0")
+      files = git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z")
+      return if files.empty?
       file_limit = auto_commit_file_limit
 
       if files.size > file_limit
@@ -1330,14 +1328,9 @@ module Containers
     end
 
     def dependency_lockfile_state
-      listing = execute_git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+      files = git_paths("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
         ":(glob)**/Gemfile.lock", ":(glob)**/gems.locked", timeout: 30)
-      unless listing.success? && listing[:stdout].is_a?(String) &&
-          (listing[:stdout].empty? || listing[:stdout].end_with?("\0"))
-        raise Error, "Unable to inspect dependency lockfiles; restore Git validation and retry"
-      end
-
-      files = listing[:stdout].split("\0").select { |path| File.basename(path).in?(%w[Gemfile.lock gems.locked]) }.uniq.sort
+      files = files.select { |path| File.basename(path).in?(%w[Gemfile.lock gems.locked]) }.uniq.sort
       return {} if files.empty?
 
       script = <<~'BASH'
@@ -1680,6 +1673,25 @@ module Containers
           fi
         fi
       SHELL
+    end
+
+    def git_paths(*args, timeout: nil)
+      # Execution output removes NUL bytes, so encode Git's path delimiters in transit.
+      result = container_service.execute(
+        [ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", *args ],
+        timeout: timeout, stream: false)
+      raise Error, "Unable to list Git paths; restore Git validation and retry" unless result.success? && result[:stdout].is_a?(String)
+
+      paths = Base64.strict_decode64(result[:stdout].delete("\r\n"))
+      return [] if paths.empty?
+
+      unless paths.end_with?("\0") && paths.split("\0", -1)[0...-1].none?(&:empty?)
+        raise Error, "Incomplete Git path list; restore Git validation and retry"
+      end
+
+      paths.split("\0")
+    rescue ArgumentError
+      raise Error, "Invalid Git path encoding; restore Git validation and retry"
     end
 
     def execute_git(*args, timeout: nil)
