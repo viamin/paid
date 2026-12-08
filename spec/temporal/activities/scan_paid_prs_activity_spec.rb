@@ -10473,7 +10473,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           draft_review_count: 3,
           pr_followup_count: 8,
           review_goal_retry_count: 2,
-          stuck_confirmation_count: 2
+          stuck_confirmation_count: 0
         )
       end
     end
