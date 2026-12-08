@@ -1,5 +1,4 @@
 """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-010"""
-import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -67,6 +66,26 @@ class SnapshotCases(unittest.TestCase):
         self.assertEqual(result['capture_mode'], 'commit')
         self.assertIsNone(result['primary_deployment_revision'])
         self.assertEqual(set(result['excluded_primary_changes']), {'app/code.rb', 'config/pending.rb'})
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_capture_preserves_untracked_migrations_without_adopting_them(self):
+        revision = self.git('rev-parse', 'HEAD')
+        migration = self.root / 'db/migrate/20261208000000_pending.rb'
+        migration.parent.mkdir(parents=True)
+        migration.write_text('pending migration\n')
+        index = (self.root / '.git/index').read_bytes()
+        snapshot = SourceSnapshot(self.root)
+        signature, _ = snapshot.inputs()
+
+        result = snapshot.capture_commit(self.destination, revision)
+
+        self.assertEqual(migration.read_text(), 'pending migration\n')
+        self.assertFalse((self.destination / migration.relative_to(self.root)).exists())
+        self.assertEqual(result['excluded_primary_changes'], [str(migration.relative_to(self.root))])
+        self.assertEqual((self.root / '.git/index').read_bytes(), index)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), revision)
+        migration.write_text('edited pending migration\n')
+        self.assertNotEqual(snapshot.inputs()[0], signature)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_pinned_capture_rejects_unpinned_or_missing_commit_before_worktree_creation(self):
