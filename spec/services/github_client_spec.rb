@@ -2209,7 +2209,7 @@ RSpec.describe GithubClient do
   describe "#detailed_pull_request_files" do
     # @spec REVIEW-VERIFY-007
     it "compares current immutable refs instead of the historical PR file list" do
-      allow(client).to receive(:pull_request_ref_oids).with("owner/repo", 42)
+      allow(client).to receive(:pull_request_ref_oids).with("owner/repo", 42, named_base: true)
         .and_return(base: "current-base", head: "current-head")
       expect(client).to receive(:detailed_compare_files).with(
         "owner/repo", "current-base", "current-head", max_files: 100
@@ -2317,7 +2317,7 @@ RSpec.describe GithubClient do
         headers: { "Content-Type" => "application/json" }
       )
 
-      expect(client.pull_request_ref_oids("owner/repo", 42)).to eq(base: "current-base", head: "current-head")
+      expect(client.pull_request_ref_oids("owner/repo", 42, named_base: true)).to eq(base: "current-base", head: "current-head")
     end
 
     # @spec FOCUSED-RUN-011
@@ -2330,7 +2330,7 @@ RSpec.describe GithubClient do
         headers: { "Content-Type" => "application/json" }
       )
 
-      expect(client.pull_request_ref_oids("owner/repo", 42)).to eq(base: nil, head: "current-head")
+      expect(client.pull_request_ref_oids("owner/repo", 42, named_base: true)).to eq(base: nil, head: "current-head")
     end
 
 
@@ -2340,7 +2340,7 @@ RSpec.describe GithubClient do
           status: 200,
           body: {
             data: { repository: { pullRequest: {
-              baseRefOid: "historical-base", headRefOid: "head-sha", baseRef: { target: { oid: "base-sha" } }
+              baseRefOid: "base-sha", headRefOid: "head-sha", baseRef: { target: { oid: "different-named-base" } }
             } } }
           }.to_json,
           headers: { "Content-Type" => "application/json" }

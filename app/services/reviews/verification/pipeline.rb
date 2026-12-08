@@ -116,7 +116,7 @@ module Reviews
       end
 
       def current_refs
-        refs = @github_client.pull_request_ref_oids(@project.full_name, @agent_run.source_pull_request_number)
+        refs = @github_client.pull_request_ref_oids(@project.full_name, @agent_run.source_pull_request_number, named_base: true)
         if refs.values_at(:base, :head).any?(&:blank?)
           raise GithubClient::IncompleteComparisonError, "Current PR refs are unavailable"
         end

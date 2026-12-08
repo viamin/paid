@@ -48,11 +48,11 @@ module Prompts
 
       ```bash
       # Set base_ref to the PR metadata's base.ref.
-      git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags origin
-      git fetch --no-tags origin "refs/heads/$base_ref"
-      base_sha=$(git rev-parse FETCH_HEAD)
-      head_sha=$(git rev-parse HEAD)
-      git diff --name-status "$base_sha...$head_sha"
+      (git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags origin) &&
+      git fetch --no-tags origin "refs/heads/$base_ref" &&
+      base_sha=$(git rev-parse FETCH_HEAD) &&
+      head_sha=$(git rev-parse HEAD) &&
+      git diff --name-status "$base_sha...$head_sha" &&
       git diff "$base_sha...$head_sha"
       ```
 
