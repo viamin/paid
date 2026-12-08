@@ -33,6 +33,8 @@ module ExceptionHandler
 
       remote = @client.issue(@issue.project.full_name, @issue.github_number)
       body = replace_pending_target(remote.body.to_s)
+      return if body == remote.body.to_s
+
       @client.update_issue(@issue.project.full_name, @issue.github_number, body: body)
       @issue.update!(body: body)
       body
