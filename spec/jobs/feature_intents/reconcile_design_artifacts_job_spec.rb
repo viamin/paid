@@ -642,6 +642,28 @@ response = instance_double(AgentHarness::Response, success?: false, output: nil)
     expect(DesignArtifactAssociation.sole.issue_identity).to eq("viamin/paid#5913")
   end
 
+  # @spec DESIGN-RECONCILIATION-005
+  it "accepts long Markdown fence delimiters without compiling repeat ranges" do
+    project.update!(owner: "viamin", repo: "paid")
+    create(:issue, project:, github_number: 5913)
+    fence = "`" * 200_000
+    artifact = FeatureIntents::DiscoverRdrArtifacts::Artifact.new(
+      path: "docs/rdrs/RDR-083-host-scoped-hardware-concurrency.md", revision: "a" * 40,
+      body: <<~MARKDOWN
+        ## Metadata
+        #{fence}
+        example
+        #{fence}
+        - **Implementation prerequisite:** Implementation is tracked in #5913.
+      MARKDOWN
+    )
+    allow(FeatureIntents::DiscoverRdrArtifacts).to receive(:call).with(project:, after_path: nil, limit: described_class::ARTIFACT_BATCH_SIZE, revision: nil).and_return(discovery([ artifact ]))
+
+    described_class.perform_now(project.id)
+
+    expect(DesignArtifactAssociation.sole.issue_identity).to eq("viamin/paid#5913")
+  end
+
   [ "```", "~~~" ].each do |fence|
     # @spec DESIGN-RECONCILIATION-005
     it "preserves a missing-tree finding when implementation ownership appears inside #{fence} fences" do
