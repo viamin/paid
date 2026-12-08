@@ -114,6 +114,36 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(described_class.call(run)).to be false
       expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil)
     end
+
+    context "when a local and upstream PR share a number" do
+      let(:upstream_pr) do
+        create(:issue, :pull_request, project:, github_number: pr_issue.github_number,
+          source: Issue::UPSTREAM_PULL_REQUEST_SOURCE,
+          github_html_url: "https://github.com/upstream/repository/pull/#{pr_issue.github_number}")
+      end
+
+      before do
+        pr_issue.update!(paused: false)
+        upstream_pr.update_columns(paused: true)
+      end
+
+      it "does not defer a local repair because the upstream PR is paused" do
+        source = create(:issue, project:)
+        run = create(:agent_run, :queued, :automatic, project:, issue: source,
+          goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+
+        expect(described_class.call(run)).to be false
+        expect(run.reload.status).to eq("queued")
+      end
+
+      it "defers the repair associated with the paused upstream PR" do
+        run = create(:agent_run, :queued, :automatic, project:, issue: upstream_pr,
+          goal: "create_pr", auto_pick: false, source_pull_request_number: upstream_pr.github_number)
+
+        expect(described_class.call(run)).to be true
+        expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil)
+      end
+    end
   end
 
   # @spec EAGER-QUEUE-018
