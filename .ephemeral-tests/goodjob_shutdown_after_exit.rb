@@ -16,13 +16,20 @@ begin
   end
   GoodJob::Process.where(id: owner).cleanup if owner
   row.reload
+  puts "goodjob_shutdown_ownership:" + JSON.generate({ performed: row.performed_at.present?,
+    finished: row.finished_at.present?, native_running: row.running?, claim_recorded: row.locked_by_id.present? })
   code, status = Open3.capture2e({ "PYTHONPATH" => Rails.root.join("bin/lib").to_s },
     "python3", "-c", "from dev_executor_handoff import PREFLIGHT; print(PREFLIGHT)")
   raise "Preflight extraction failed" unless status.success?
 
+  fixture = <<~RUBY
+    require "rspec/mocks/standalone"
+    allow(Rails.env).to receive(:development?).and_return(true)
+    class MaintenanceShutdownProbeJob < ActiveJob::Base; end
+  RUBY
   output, preflight_status = Open3.capture2e({ "PAID_EXECUTOR_REPLAY_REQUIRED" => "false" },
-    "bin/rails", "runner", "class MaintenanceShutdownProbeJob < ActiveJob::Base; end\n" + code)
-  raise "Native preflight failed" unless preflight_status.success?
+    "bin/rails", "runner", fixture + code)
+  raise "Native preflight failed: #{output.lines.last(30).join}" unless preflight_status.success?
 
   line = output.lines.find { |value| value.start_with?("executor_preflight:") }
   raise "Preflight result missing" unless line
