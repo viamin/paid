@@ -1011,7 +1011,7 @@ module Activities
         type: "tdd_tests_approved",
         details: "Test review approved; implementation may begin") if review_state == "approved"
 
-      return tdd_rejection_trigger(project, client, issue, pr_data:) if review_state == "changes_requested"
+      return tdd_rejection_trigger(project, client, issue, tdd_mode:, pr_data:) if review_state == "changes_requested"
 
       return nil if tdd_mode == "strict"
 
@@ -1056,7 +1056,7 @@ module Activities
       end
 
       if tdd_review_rejected?(status_triggers)
-        return tdd_rejection_trigger(project, client, issue, reviews:, unresolved_threads:, pr_data:)
+        return tdd_rejection_trigger(project, client, issue, tdd_mode: "non_strict", reviews:, unresolved_threads:, pr_data:)
       end
 
       latest_paid_agent_review = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
@@ -1246,21 +1246,24 @@ module Activities
     end
 
     # @spec TDD-PR-007 TDD-PR-008
-    def tdd_rejection_trigger(project, client, issue, reviews: nil, unresolved_threads: nil, pr_data: nil)
+    def tdd_rejection_trigger(project, client, issue, tdd_mode:, reviews: nil, unresolved_threads: nil, pr_data: nil)
       return tdd_draft_review_limit_result(project, client, issue) if draft_review_limit_reached?(project, issue)
 
       feedback = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
       return escalate_trigger(issue, reason: "TDD test review requested changes, but no trusted current feedback is accessible") if feedback.blank?
 
-      classification = Tdd::ClassifyTestReviewFeedback.call(project:, feedback:)
-      return tdd_feedback_classification_unavailable(project, issue, pr_data:) unless classification
-      return recover_unverified_tdd_review(project, issue, pr_data:,
-        reason: "Missing-implementation feedback cannot verify the red-phase test contract.") if classification.outcome == "missing_implementation"
-      return recover_unverified_tdd_review(project, issue, pr_data:,
-        reason: "The red-phase test-contract review capability is unavailable.") if classification.outcome == "capability_unavailable"
+      if tdd_mode == "non_strict"
+        classification = Tdd::ClassifyTestReviewFeedback.call(project:, feedback:)
+        return tdd_feedback_classification_unavailable(project, issue, pr_data:) unless classification
+        return recover_unverified_tdd_review(project, issue, pr_data:,
+          reason: "Missing-implementation feedback cannot verify the red-phase test contract.") if classification.outcome == "missing_implementation"
+        return recover_unverified_tdd_review(project, issue, pr_data:,
+          reason: "The red-phase test-contract review capability is unavailable.") if classification.outcome == "capability_unavailable"
 
-      feedback = classification.feedback
-      return tdd_feedback_classification_unavailable(project, issue, pr_data:) if feedback.blank?
+        feedback = classification.feedback
+        return tdd_feedback_classification_unavailable(project, issue, pr_data:) if feedback.blank?
+      end
+
       if repeated_tdd_no_changes?(project, issue, feedback)
         return escalate_trigger(issue, reason: "TDD test revision reported no changes for the same unresolved feedback")
       end

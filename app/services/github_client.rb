@@ -1162,7 +1162,7 @@ class GithubClient
         comments: comments.map do |c|
           {
             id: c["id"], body: c["body"], path: c["path"], line: c["line"], author: c.dig("author", "login"),
-            created_at: parse_timestamp(c["createdAt"]), commit_id: c.dig("originalCommit", "oid")
+            created_at: c["createdAt"], commit_id: c.dig("originalCommit", "oid")
           }
         end
       }
