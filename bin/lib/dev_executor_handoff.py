@@ -866,7 +866,7 @@ class ExecutorHandoff:
         arguments = bounded_bytes(launcher / 'cmdline').split(b'\0')
         arguments = [value for value in arguments if value]
         if (len(arguments) != 2 or Path(os.fsdecode(arguments[0])).name != 'bash' or
-                arguments[1] != b'bin/dev-web' or
+                arguments[1] != b'bin/dev-web' or launcher.joinpath('exe').resolve(strict=True).name != 'bash' or
                 not re.fullmatch(r'ruby(?:\d+(?:\.\d+)*)?', directory.joinpath('exe').resolve(strict=True).name) or
                 directory.joinpath('cwd').resolve(strict=True) != Path(state['target']) or
                 any(path.stat().st_uid != os.getuid() for path in (directory, launcher))):
