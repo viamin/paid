@@ -81,7 +81,7 @@ prefix: PROJECT-READINESS
   `spec/requests/projects/service_containers_spec.rb`,
   `spec/models/agent_run_spec.rb`.
 
-- [ ] **PROJECT-READINESS-007** — When an authorized operator explicitly
+- [x] **PROJECT-READINESS-007** — When an authorized operator explicitly
   triggers bootstrap from a current `project_setup_pending` Inbox entry, the
   system SHALL queue one manual `bootstrap_readiness` run carrying the current
   readiness gaps and normal token accounting. It SHALL not create another
