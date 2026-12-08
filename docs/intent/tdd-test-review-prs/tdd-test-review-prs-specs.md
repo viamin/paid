@@ -110,6 +110,7 @@
   diagnostic without inventing an owner, approving tests or queuing more work.
   *Code:* `app/models/agent_run.rb`,
   `app/services/tdd/classify_test_review_feedback.rb`,
+  `app/services/automation/strategies/auto_review.rb`,
   `app/temporal/activities/scan_paid_prs_activity.rb`.
   *Test:* `spec/models/agent_run_spec.rb`,
   `spec/services/tdd/classify_test_review_feedback_spec.rb`,
