@@ -52,13 +52,18 @@ test('retains tracked, ignored and untracked source in the current checkout', ()
     write(root, '.gitignore', 'app/ignored.rb\n');
     write(root, 'app/ignored.rb', '\n# @spec IGNORED-001\n');
     write(root, 'app/local.rb', '\n# @spec LOCAL-001\n');
+    write(root, 'app/build_component.rb', '# @spec BUILD-001\n');
+    write(root, 'app/build/untagged.rb', 'class OwnedBuild\nend\n');
+    write(root, 'docs/intent/build/build-specs.md', '- [x] **BUILD-001** — Owned intent.\n');
     const extensions = ['rb', 'ts', 'tsx', 'js', 'jsx', 'py', 'go', 'rs'];
     for (const extension of extensions) {
       write(root, `app/type.${extension}`, `# @spec TYPE-${extension.toUpperCase()}-001\n`);
     }
 
     const output = report(root);
-    assert.match(output, /@spec annotations in code: 11 unique IDs/);
+    assert.match(output, /@spec annotations in code: 12 unique IDs/);
+    assert.match(output, /Spec definitions: 2 across docs\/intent\//);
+    assert.ok(output.includes('app/build/untagged.rb'));
     assert.match(output, /IGNORED-001\s+\(app\/ignored.rb:2\)/);
     assert.match(output, /LOCAL-001\s+\(app\/local.rb:2\)/);
     for (const extension of extensions) assert.ok(output.includes(`TYPE-${extension.toUpperCase()}-001`));

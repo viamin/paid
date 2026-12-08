@@ -78,8 +78,9 @@
 
 - [ ] **LID-RUNS-014** — When producing a coherence report, the checker SHALL
   discover annotations, intent definitions and drift candidates in the current
-  checkout, excluding generated directories and nested checkouts with a `.git`
-  file or directory. It SHALL retain eligible tracked, untracked and ignored
+  checkout, excluding nested checkouts with a `.git` file or directory while
+  preserving each discovery scope's generated-directory behavior. It SHALL
+  retain eligible tracked, untracked and ignored
   local source and current missing-reference findings, preserve binary and
   symlink exclusions, and support standalone reporting without requiring Git.
   *Code:* `bin/coherence-check.mjs`.
