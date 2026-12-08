@@ -347,9 +347,8 @@ preserves the primary HEAD, index, tracked edits and untracked source. Ignored
 configuration is supplied through the existing operating-configuration path;
 secret-looking paths, symlink edits, oversized captures, unresolved conflicts
 and source races defer before worker admission. Snapshots include untracked
-database source such as migrations; pinned accepted-source
-transitions fingerprint those files without applying them to the target.
-Snapshots and their commit IDs
+database source such as migrations; pinned accepted-source transitions fingerprint
+those files without applying them to the target. Snapshots and their commit IDs
 remain local and retained for recovery. An automatic upstream request requires normal integration first when its
 revision is absent from the primary checkout. Explicit snapshot requests freeze
 only the local tree, including when main is behind, without claiming upstream
