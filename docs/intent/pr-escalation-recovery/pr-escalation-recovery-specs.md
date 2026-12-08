@@ -85,7 +85,7 @@
   *Test:* `spec/temporal/activities/dismiss_escalation_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
-- [ ] **PR-ESCALATION-032** — When a fresh pull-request scanner pass has
+- [x] **PR-ESCALATION-032** — When a fresh pull-request scanner pass has
   established the exact current head and exact-current-head review provenance
   shows a `failure_streak` is recovered, the system SHALL dismiss only that obsolete
   system escalation. It SHALL preserve all follow-up and review counters,

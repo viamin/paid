@@ -1280,7 +1280,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
   `spec/services/review_dependency_images/selection_spec.rb`.
 
-- [ ] **CONTAINER-RUNTIME-081** — Automatic prepared-image selection SHALL be
+- [x] **CONTAINER-RUNTIME-081** — Automatic prepared-image selection SHALL be
   an optional fast path. Missing, incompatible, unregistered or unavailable images
   and bounded lookup failures SHALL record a sanitized fallback outcome and permit
   ordinary isolated review execution with bounded in-container dependency setup.
