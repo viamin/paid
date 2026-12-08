@@ -13719,8 +13719,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           hash_including(type: "tdd_test_changes_requested")
         )
         decisions = result.fetch(:automation_results).flat_map { |entry| Array(entry[:decisions]) }
-        expect(decisions).to include(hash_including(type: "queue_create_pr_run",
-          payload: hash_including(tdd_phase: "test_writing")))
+        revision = decisions.find { |decision| decision[:type] == "queue_create_pr_run" }
+        expect(revision).to include(tdd_phase: "test_writing", focus: "tdd_test_revision")
+        expect(revision.dig(:tdd_review_feedback, :reviews).first).to include(review_id: 1, body: "Implement production behavior.")
         expect(decision_types_for(result)).not_to include("queue_review_run")
         expect(pull_request.reload.review_goal_retry_count).to eq(0)
         expect(PullRequests::TechnicalMergeBlockers.entries(pull_request)).to be_empty
