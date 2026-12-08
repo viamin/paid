@@ -30,6 +30,11 @@
   axes. If provider PR files retain a historical base, it SHALL require a
   complete local comparison of the pinned admitted head and fetched named base,
   without truncating the evidence or treating unavailable evidence as clean.
+  Immediately before posting, it SHALL require re-resolving the named base and
+  rechecking the head so both still equal the pinned SHAs; if either ref moved,
+  it SHALL permit exactly one restart against the new pair, and repeated
+  movement or a ref that cannot be resolved SHALL fail closed as unavailable
+  evidence instead of publishing findings from the earlier comparison.
   *Code:* `app/services/prompts/goal_review_pull_request.rb`
   (`TEMPLATE`).
   *Tests:* `spec/db/prompt_seeds_spec.rb` ("review scope and finding
