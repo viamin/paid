@@ -238,7 +238,7 @@
   branch/worktree using normal hooks, preserving primary HEAD, index and edits.
   Unsafe paths, unresolved conflicts, excessive inputs, hook failures or source
   races SHALL defer before admission. Recovery SHALL retain the exact commit.
-  Untracked `.devcontainer` source SHALL retain the same path, secret, byte and
+  Untracked `.devcontainer` and `db/` source SHALL retain the same path, secret, byte and
   symlink checks as other source directories. The primary-only
   `in_progress_sessions.md` note SHALL remain outside the captured source while
   its edits remain part of the preservation signature.
