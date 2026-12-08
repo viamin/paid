@@ -13494,7 +13494,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     it "stops after repeated purpose-bound reviews remain unverified" do # @spec TDD-PR-008
       project.update!(tdd_mode: "non_strict")
       project.effective_owner.add_role(:owner, project.account)
-      pull_request.update!(review_goal_retry_count: 3)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue, review_goal_retry_count: 3)
       stub_non_strict_tdd_review(
         review_body: "Implement the production behavior so this test passes.",
         head_sha: "a" * 40
@@ -13510,9 +13511,51 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       blocker = PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)
         .find { |entry| entry["key"] == "tdd_review_capability" }
       expect(blocker).to include(
-        "owner_issue_id" => pull_request.id,
+        "owner_issue_id" => source_issue.id,
         "release_condition" => "Verify a purpose-bound test-contract review on this PR head."
       )
+    end
+
+    it "stops without inventing an owner when a TDD source issue is missing" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      pull_request.update!(parent_issue: nil, review_goal_retry_count: 3)
+      stub_non_strict_tdd_review(
+        review_body: "Implement the production behavior so this test passes.",
+        head_sha: "a" * 40
+      )
+      stub_tdd_feedback_classification(outcome: "missing_implementation")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
+        hash_including(type: "tdd_review_technical_stop", details: a_string_including("source issue"))
+      )
+      expect(decision_types_for(result)).not_to include("queue_review_run", "queue_create_pr_run")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      expect(pull_request.review_goal_retry_count).to eq(3)
+      expect(pull_request.labels).not_to include("paid-tests-approved", "paid-hold-review")
+    end
+
+    it "rejects a pull request as the TDD technical-stop owner" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      pull_request.update!(parent_issue: create(:issue, :pull_request, project: project, github_number: 43), review_goal_retry_count: 3)
+      stub_non_strict_tdd_review(
+        review_body: "Implement the production behavior so this test passes.",
+        head_sha: "a" * 40
+      )
+      stub_tdd_feedback_classification(outcome: "missing_implementation")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
+        hash_including(type: "tdd_review_technical_stop", details: a_string_including("source issue"))
+      )
+      expect(decision_types_for(result)).not_to include("queue_review_run", "queue_create_pr_run")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      expect(pull_request.review_goal_retry_count).to eq(3)
+      expect(pull_request.labels).not_to include("paid-tests-approved", "paid-hold-review")
     end
 
     it "does not replay a test-only revision after no changes to phase-incompatible feedback" do # @spec TDD-PR-008

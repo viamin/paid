@@ -51,6 +51,9 @@ and the run-scoped file boundary checks in
   bounded recovery, and either unverified result records a technical stop once
   its budget is exhausted. Only the contract-defect part of mixed feedback
   reaches a test-writing revision.
+  Owned stops use the linked non-PR source issue. If that link is missing or
+  points to a PR, retain the stopped test-review phase and report the source
+  link repair needed; do not fabricate ownership or dispatch another attempt.
 - Draft-round cap: test-revision follow-ups caused by a persistent rejected
   test verdict are subject to the same `max_draft_review_rounds` hard cap as
   every other automatic draft follow-up, including no-change outcomes. At the

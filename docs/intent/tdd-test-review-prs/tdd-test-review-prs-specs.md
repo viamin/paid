@@ -105,6 +105,9 @@
   mixed feedback) SHALL retain their reviewer/thread provenance for test-only
   revision. An unavailable or contradictory classification SHALL stop
   technically rather than approve or replay an impossible repair.
+  Technical stops SHALL use a linked non-PR source issue as owner. Missing or
+  PR-valued source links SHALL surface an actionable source-link technical
+  diagnostic without inventing an owner, approving tests or queuing more work.
   *Code:* `app/models/agent_run.rb`,
   `app/services/tdd/classify_test_review_feedback.rb`,
   `app/temporal/activities/scan_paid_prs_activity.rb`.
