@@ -477,7 +477,8 @@ class GithubClient
   # @param max_files [Integer] Maximum complete file list accepted
   # @param base_sha [String, nil] Admitted comparison base, when already captured
   # @param head_sha [String, nil] Admitted review head, when already captured
-  # @return [Array<Hash>] :filename, :status, :additions, :deletions, :patch
+  # @return [Array<Hash>] :filename, :sha, :status, :additions, :deletions,
+  #   :changes, :patch, :previous_filename (see #detailed_compare_files)
   # @spec REVIEW-VERIFY-007
   def detailed_pull_request_files(repo, number, max_files: 100, base_sha: nil, head_sha: nil)
     refs = pull_request_ref_oids(repo, number, named_base: true)
