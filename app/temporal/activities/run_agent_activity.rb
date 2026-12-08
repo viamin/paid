@@ -3314,6 +3314,8 @@ module Activities
             # worker's Interrupt and mask InfiniteLoopError).
             interrupted = true
             raise
+          rescue StandardError
+            # Best-effort; next iteration will retry.
           end
         end
       ensure
