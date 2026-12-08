@@ -10440,6 +10440,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       before do
+        recovered_issue.update_columns(last_pr_scan_at: 10.minutes.ago)
         create_stale_review_runs!(recovered_issue, statuses: %w[failed failed failed])
         create(:agent_run, :automatic,
           project: project,
@@ -11584,6 +11585,49 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         triggered_types = (automation_scan_results(result) || []).flat_map { |t| t[:triggers].map { |tr| tr[:type] } }
         expect(triggered_types).to include("escalate_to_owner")
+      end
+    end
+
+    context "when current-head failure-streak recovery still has review feedback" do
+      let!(:held_issue) do
+        create(:issue, :pull_request, project:, github_number: 42,
+          labels: %w[paid-generated paid-automation paid-escalated],
+          pr_review_phase: "escalated", pr_escalation_reason: "failure_streak", paid_state: "completed")
+      end
+
+      before do
+        held_issue.update_columns(last_pr_scan_at: 10.minutes.ago)
+        create_stale_review_runs!(held_issue, statuses: %w[failed failed failed])
+        create(:agent_run, :automatic, project:, issue: held_issue,
+          source_pull_request_number: 42, goal: "review", status: "completed",
+          expected_remote_head_sha: "abc123", created_at: 1.minute.ago,
+          started_at: 1.minute.ago, completed_at: 1.minute.ago)
+        stub_github_for_pr(head_sha: "abc123")
+      end
+
+      it "preserves the escalation for an unresolved current review thread" do # @spec PR-ESCALATION-032
+        allow(github_client).to receive(:review_threads).with(project.full_name, 42).and_return([
+          { is_resolved: false, comments: [ { body: "Fix this finding", path: "app/model.rb", line: 10, author: "viamin" } ] }
+        ])
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).flat_map { |entry| entry[:triggers] })
+          .not_to include(hash_including(type: "dismiss_escalation"))
+        expect(held_issue.reload.pr_review_phase).to eq("escalated")
+      end
+
+      %i[pull_request_reviews review_threads].each do |retrieval|
+        it "preserves the escalation when #{retrieval} is unavailable" do # @spec PR-ESCALATION-032
+          allow(github_client).to receive(retrieval).with(project.full_name, 42)
+            .and_raise(GithubClient::Error, "Review retrieval unavailable")
+
+          result = activity.execute(project_id: project.id)
+
+          expect(automation_scan_results(result).flat_map { |entry| entry[:triggers] })
+            .not_to include(hash_including(type: "dismiss_escalation"))
+          expect(held_issue.reload.pr_review_phase).to eq("escalated")
+        end
       end
     end
   end

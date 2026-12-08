@@ -1228,4 +1228,25 @@ RSpec.describe Workflows::GitHubPollWorkflow do
           timeout: 30)
     end
   end
+
+  describe "owner dismissal of a failure-streak escalation" do
+    let(:workflow) { described_class.new }
+
+    it "retains the owner-initiated follow-up path" do # @spec PR-ESCALATION-032
+      decision = { type: "dismiss_escalation", issue_id: 7, draft: false,
+                   owner_initiated: true, escalation_reason: "failure_streak" }
+      allow(workflow).to receive(:run_activity)
+      allow(workflow).to receive(:run_activity).with(
+        Activities::DismissEscalationActivity, decision.except(:type), timeout: 30
+      ).and_return({ dismissed: true, issue_id: 7, pr_number: 42, phase: "ready", current_followup_count: 2 })
+      allow(workflow).to receive(:quality_gate_allows_run?).and_return(true)
+
+      workflow.execute_automation_decision(project_id: 1, decision:)
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::QueueAgentRunActivity,
+        hash_including(issue_id: 7, source_pull_request_number: 42, goal: "create_pr"), timeout: 30
+      )
+    end
+  end
 end
