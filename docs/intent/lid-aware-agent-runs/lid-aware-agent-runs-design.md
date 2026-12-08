@@ -59,6 +59,15 @@ Finally, coherence checking is operational and intentionally soft-blocking:
 failed reports are persisted on the run and surfaced in the PR body rather
 than silently discarded.
 
+Coherence discovery belongs to the current checkout. Code annotations, intent
+definitions and drift candidates share the existing filesystem traversal, which
+omits generated directories and nested checkouts identified by a `.git` file or
+directory. The current root's own Git metadata does not exclude its source.
+Eligible tracked, untracked and ignored local source remains visible; other
+revisions cannot satisfy or introduce references in the current report. Binary
+files and source symlinks remain outside annotation discovery. Standalone use
+does not require a Git repository or change the report's soft-blocking status.
+
 External-agent entry points now expose the same contract explicitly instead of
 assuming callers will infer it from run metadata:
 
