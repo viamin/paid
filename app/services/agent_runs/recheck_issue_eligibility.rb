@@ -222,7 +222,9 @@ module AgentRuns
       issue.reload
       request = agent_run.continuation_request
       return cancel_continuation("Continuation authorization is no longer open.") unless request&.open?
-      return cancel_continuation("Continuation requester no longer has execution authority.") unless continuation_requester_authorized?(request)
+      unless continuation_requester_authorized?(request) || delegated_acceptance_audit_authorized?(request)
+        return cancel_continuation("Continuation requester no longer has execution authority.")
+      end
       if issue.closeout_closing?
         return cancel_continuation("Continuation superseded: GitHub closure is in progress.")
       end
@@ -254,6 +256,16 @@ module AgentRuns
     def continuation_requester_authorized?(request)
       requester = request.requested_by
       requester && ProjectPolicy.new(requester, agent_run.project).run_agent?
+    end
+
+    # An automatically admitted acceptance audit executes under its captured
+    # delegated closeout authority, not under the historical requester's
+    # ordinary run permission. The same signature comparison used by the
+    # phase recheck must still permit it at dequeue.
+    def delegated_acceptance_audit_authorized?(request)
+      return false unless agent_run.automatic? && self.class.acceptance_audit_run?(agent_run)
+
+      PartialCloseouts::AuditAuthority.call(issue:, request:)&.permitted?
     end
 
     def acceptance_audit_source_changed?(request)
