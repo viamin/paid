@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern spec/jobs/feature_intents/reconcile_design_artifacts_job_spec.rb
+--seed 6021
+--format json
+--out tmp/test_prof/fenced-ownership-red.json
