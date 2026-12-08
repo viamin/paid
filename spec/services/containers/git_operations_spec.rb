@@ -1383,6 +1383,7 @@ RSpec.describe Containers::GitOperations do
         end
 
         it "reports unavailable parser context without blaming valid lock metadata" do # @spec CONTAINER-RUNTIME-085
+          allow(self).to receive(:validation_bundler_version).and_return("0.0.0")
           stub_staged_lockfiles("backend/Gemfile.lock" => path_lockfile)
 
           expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error) do |error|

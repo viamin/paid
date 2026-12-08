@@ -1286,9 +1286,9 @@ module Containers
             store = spec.source.checksum_store
             !store.missing?(spec) && store.to_lock(spec) == spec.lock_name
           end
-          exit 1 if invalid
+          exit 65 if invalid
         rescue Bundler::LockfileError, Bundler::ChecksumMismatchError
-          exit 1
+          exit 65
         rescue StandardError
           exit 2
         end
@@ -1318,11 +1318,12 @@ module Containers
       return if result.success?
 
       affected = files.include?(result[:stdout]) ? [ result[:stdout] ] : files
-      invalid = result[:exit_code] == 1 && files.include?(result[:stdout])
+      # EX_DATAERR distinguishes invalid content from Ruby startup failures.
+      invalid = result[:exit_code] == 65 && files.include?(result[:stdout])
       raise Error, lockfile_validation_error(affected, reason: invalid ? "invalid lockfile metadata" : "unavailable lockfile metadata")
     end
 
-    def lockfile_validation_error(files, reason: "invalid or unavailable lockfile metadata")
+    def lockfile_validation_error(files, reason:)
       paths = files.first(3).map { |path| path.dump.truncate(200) }.join(", ")
       "Auto-commit rejected #{reason} for #{paths} (#{files.size} lockfiles). " \
         "Repair intended changes with Bundler and commit them before verification; restore unavailable validation, then retry."
