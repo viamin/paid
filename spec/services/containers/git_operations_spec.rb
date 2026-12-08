@@ -45,7 +45,7 @@ RSpec.describe Containers::GitOperations do
 
   def stub_auto_commit_prerequisites(status_stdout: "M  file.rb\n", staged_stdout: "file.rb\0")
     status_result = Containers::Provision::Result.success(stdout: status_stdout, stderr: "", exit_code: 0)
-    staged_result = Containers::Provision::Result.success(stdout: staged_stdout, stderr: "", exit_code: 0)
+    staged_result = Containers::Provision::Result.success(stdout: Base64.strict_encode64(staged_stdout), stderr: "", exit_code: 0)
 
     allow(container_service).to receive(:execute)
       .with([ "git", "status", "--porcelain" ], timeout: nil, stream: false)
@@ -56,7 +56,7 @@ RSpec.describe Containers::GitOperations do
       .and_return(success_result)
 
     allow(container_service).to receive(:execute)
-      .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+      .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
       .and_return(staged_result)
   end
 
@@ -83,8 +83,8 @@ RSpec.describe Containers::GitOperations do
       .with([ "git", "add", "-A" ], timeout: nil, stream: false)
       .and_return(success_result)
     allow(container_service).to receive(:execute)
-      .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
-      .and_return(Containers::Provision::Result.success(stdout: "file.rb\0", stderr: "", exit_code: 0))
+      .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+      .and_return(Containers::Provision::Result.success(stdout: Base64.strict_encode64("file.rb\0"), stderr: "", exit_code: 0))
   end
 
   describe "#clone_and_setup_branch" do
@@ -1311,7 +1311,7 @@ RSpec.describe Containers::GitOperations do
 
       def stub_staged_lockfiles(files)
         allow(container_service).to receive(:execute).and_return(success_result)
-        staged = Containers::Provision.allocate.send(:normalize_output_chunk, "#{files.keys.join("\0")}\0")
+        staged = "#{files.keys.join("\0")}\0"
         stub_auto_commit_prerequisites(status_stdout: " M #{files.keys.first}\n", staged_stdout: staged)
         allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything) do |command, **|
           Dir.mktmpdir("paid-staged-lock") do |directory|
@@ -1428,7 +1428,7 @@ RSpec.describe Containers::GitOperations do
       # @spec CONTAINER-RUNTIME-085
       it "refuses publication when lockfile validation is unavailable" do
         stub_staged_lockfiles("Gemfile.lock" => lockfile)
-        allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything)
+        allow(container_service).to receive(:execute).with(array_including("bash", "paid-staged-lockfiles"), anything)
           .and_return(Containers::Provision::Result.failure(error: "validator unavailable"))
 
         expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /lockfile metadata/)
@@ -1497,7 +1497,7 @@ RSpec.describe Containers::GitOperations do
       # @spec CONTAINER-RUNTIME-085
       it "identifies staged lockfiles when the validation command is unavailable" do
         stub_staged_lockfiles("Gemfile.lock" => lockfile, "nested/gems.locked" => lockfile)
-        allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything)
+        allow(container_service).to receive(:execute).with(array_including("bash", "paid-staged-lockfiles"), anything)
           .and_return(Containers::Provision::Result.failure(error: "command unavailable", exit_code: 127))
 
         expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error) do |error|
@@ -1509,7 +1509,7 @@ RSpec.describe Containers::GitOperations do
       it "preserves a transport failure's cause while providing a safe lock repair route" do
         stub_staged_lockfiles("Gemfile.lock" => lockfile)
         failure = Containers::Provision::ExecutionError.new("sensitive transport detail")
-        allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything).and_raise(failure)
+        allow(container_service).to receive(:execute).with(array_including("bash", "paid-staged-lockfiles"), anything).and_raise(failure)
 
         expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error) do |error|
           expect(error.cause).to equal(failure)
@@ -1523,7 +1523,7 @@ RSpec.describe Containers::GitOperations do
         files = (1..8).to_h { |number| [ "nested#{number}/Gemfile.lock", lockfile ] }
         stub_staged_lockfiles(files)
         output = "private lockfile contents" * 5_000
-        allow(container_service).to receive(:execute).with(array_including("bash", "-o", "pipefail"), anything)
+        allow(container_service).to receive(:execute).with(array_including("bash", "paid-staged-lockfiles"), anything)
           .and_return(Containers::Provision::Result.failure(error: output, stdout: output, stderr: output))
 
         expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error) do |error|
@@ -1564,9 +1564,9 @@ RSpec.describe Containers::GitOperations do
         .with([ "git", "add", "-A" ], timeout: nil, stream: false)
         .and_return(success_result)
 
-      staged_result = Containers::Provision::Result.success(stdout: "file.rb\0", stderr: "", exit_code: 0)
+      staged_result = Containers::Provision::Result.success(stdout: Base64.strict_encode64("file.rb\0"), stderr: "", exit_code: 0)
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect(container_service).to receive(:execute)
@@ -1630,9 +1630,9 @@ RSpec.describe Containers::GitOperations do
         .with([ "git", "add", "-A" ], timeout: nil, stream: false)
         .and_return(success_result)
 
-      staged_result = Containers::Provision::Result.success(stdout: "file.rb\0", stderr: "", exit_code: 0)
+      staged_result = Containers::Provision::Result.success(stdout: Base64.strict_encode64("file.rb\0"), stderr: "", exit_code: 0)
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect(container_service).to receive(:execute)
@@ -1700,9 +1700,9 @@ RSpec.describe Containers::GitOperations do
         .with([ "git", "add", "-A" ], timeout: nil, stream: false)
         .and_return(success_result)
 
-      staged_result = Containers::Provision::Result.success(stdout: "file.rb\0", stderr: "", exit_code: 0)
+      staged_result = Containers::Provision::Result.success(stdout: Base64.strict_encode64("file.rb\0"), stderr: "", exit_code: 0)
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       allow(container_service).to receive(:execute)
@@ -1723,9 +1723,9 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       files = (1..101).map { |i| ".bundle-pr-908/ruby/3.4.0/gems/gem-#{i}/lib.rb" }
-      staged_result = Containers::Provision::Result.success(stdout: "#{files.join("\0")}\0", stderr: "", exit_code: 0)
+      staged_result = Containers::Provision::Result.success(stdout: Base64.strict_encode64("#{files.join("\0")}\0"), stderr: "", exit_code: 0)
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect { git_ops.commit_uncommitted_changes }.to raise_error(
@@ -1746,9 +1746,9 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       files = (1..250).map { |i| "app/models/file#{i}.rb" }
-      staged_result = Containers::Provision::Result.success(stdout: "#{files.join("\0")}\0", stderr: "", exit_code: 0)
+      staged_result = Containers::Provision::Result.success(stdout: Base64.strict_encode64("#{files.join("\0")}\0"), stderr: "", exit_code: 0)
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       allow(container_service).to receive(:execute)
@@ -1770,9 +1770,9 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       files = (1..501).map { |i| "app/models/file#{i}.rb" }
-      staged_result = Containers::Provision::Result.success(stdout: "#{files.join("\0")}\0", stderr: "", exit_code: 0)
+      staged_result = Containers::Provision::Result.success(stdout: Base64.strict_encode64("#{files.join("\0")}\0"), stderr: "", exit_code: 0)
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect { git_ops.commit_uncommitted_changes }.to raise_error(
@@ -1793,13 +1793,30 @@ RSpec.describe Containers::GitOperations do
 
       staged_failure = Containers::Provision::Result.failure(error: "fatal: bad revision", exit_code: 128)
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_failure)
 
       expect { git_ops.commit_uncommitted_changes }.to raise_error(
         described_class::Error,
-        /Failed to list staged files for artifact validation/
+        /Unable to list Git paths/
       )
+    end
+
+    {
+      "invalid Base64" => "not!base64",
+      "missing final delimiter" => Base64.strict_encode64("Gemfile.lock"),
+      "empty interior path" => Base64.strict_encode64("file.rb\0\0Gemfile.lock\0")
+    }.each do |description, output|
+      # @spec CONTAINER-RUNTIME-085
+      it "refuses publication with #{description} in the transported path list" do
+        stub_auto_commit_prerequisites
+        result = Containers::Provision::Result.success(stdout: output, stderr: "", exit_code: 0)
+        allow(container_service).to receive(:execute).with(array_including("paid-git-paths"), anything)
+          .and_return(result)
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /Git path/)
+        expect(container_service).not_to have_received(:execute).with(array_including("git", "commit"), anything)
+      end
     end
 
     it "rejects commits with forbidden artifact directories" do
@@ -1813,11 +1830,11 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       staged_result = Containers::Provision::Result.success(
-        stdout: "app/models/user.rb\0vendor/bundle/gem/lib.rb\0",
+        stdout: Base64.strict_encode64("app/models/user.rb\0vendor/bundle/gem/lib.rb\0"),
         stderr: "", exit_code: 0
       )
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect { git_ops.commit_uncommitted_changes }.to raise_error(
@@ -1837,11 +1854,11 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       staged_result = Containers::Provision::Result.success(
-        stdout: "app/models/user.rb\0.bundle/config\0.venv/pyvenv.cfg\0",
+        stdout: Base64.strict_encode64("app/models/user.rb\0.bundle/config\0.venv/pyvenv.cfg\0"),
         stderr: "", exit_code: 0
       )
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect { git_ops.commit_uncommitted_changes }.to raise_error(
@@ -1861,11 +1878,11 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       staged_result = Containers::Provision::Result.success(
-        stdout: ".yarn-cache-tmp/package.tgz\0.cache-tmp/index\0",
+        stdout: Base64.strict_encode64(".yarn-cache-tmp/package.tgz\0.cache-tmp/index\0"),
         stderr: "", exit_code: 0
       )
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect { git_ops.commit_uncommitted_changes }.to raise_error(
@@ -1885,11 +1902,11 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       staged_result = Containers::Provision::Result.success(
-        stdout: "app/models/user.rb\0.codex/hooks.json\0",
+        stdout: Base64.strict_encode64("app/models/user.rb\0.codex/hooks.json\0"),
         stderr: "", exit_code: 0
       )
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect { git_ops.commit_uncommitted_changes }.to raise_error(
@@ -1909,11 +1926,11 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       staged_result = Containers::Provision::Result.success(
-        stdout: "app/models/user.rb\0.bundle-pr-123/config\0.tmp-build/cache.txt\0",
+        stdout: Base64.strict_encode64("app/models/user.rb\0.bundle-pr-123/config\0.tmp-build/cache.txt\0"),
         stderr: "", exit_code: 0
       )
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect { git_ops.commit_uncommitted_changes }.to raise_error(
@@ -1933,11 +1950,11 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       staged_result = Containers::Provision::Result.success(
-        stdout: "app/models/user.rb\0frontend/node_modules/react/index.js\0services/api/.venv/bin/python\0",
+        stdout: Base64.strict_encode64("app/models/user.rb\0frontend/node_modules/react/index.js\0services/api/.venv/bin/python\0"),
         stderr: "", exit_code: 0
       )
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect { git_ops.commit_uncommitted_changes }.to raise_error(
@@ -1957,11 +1974,11 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       staged_result = Containers::Provision::Result.success(
-        stdout: "app/models/user.rb\0lib/native_extension.so\0",
+        stdout: Base64.strict_encode64("app/models/user.rb\0lib/native_extension.so\0"),
         stderr: "", exit_code: 0
       )
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect { git_ops.commit_uncommitted_changes }.to raise_error(
@@ -1981,11 +1998,11 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       staged_result = Containers::Provision::Result.success(
-        stdout: "app/models/user.rb\0lib/temporalio_bridge.so.3.3\0",
+        stdout: Base64.strict_encode64("app/models/user.rb\0lib/temporalio_bridge.so.3.3\0"),
         stderr: "", exit_code: 0
       )
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect { git_ops.commit_uncommitted_changes }.to raise_error(
@@ -2005,11 +2022,11 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       staged_result = Containers::Provision::Result.success(
-        stdout: "docs/libfoo.so.3.md\0",
+        stdout: Base64.strict_encode64("docs/libfoo.so.3.md\0"),
         stderr: "", exit_code: 0
       )
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect(container_service).to receive(:execute)
@@ -2030,11 +2047,11 @@ RSpec.describe Containers::GitOperations do
         .and_return(success_result)
 
       staged_result = Containers::Provision::Result.success(
-        stdout: "app/models/user.rb\0",
+        stdout: Base64.strict_encode64("app/models/user.rb\0"),
         stderr: "", exit_code: 0
       )
       allow(container_service).to receive(:execute)
-        .with([ "git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
+        .with([ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", "diff", "--cached", "--name-only", "--diff-filter=d", "-z" ], timeout: nil, stream: false)
         .and_return(staged_result)
 
       expect(container_service).to receive(:execute)
