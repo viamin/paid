@@ -49,7 +49,7 @@ module Prompts
       ```bash
       # Set base_ref to the PR metadata's base.ref.
       if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-        git fetch --no-tags --unshallow origin
+        git fetch --no-tags --unshallow origin "refs/heads/$base_ref" "refs/pull/{{pr_number}}/head"
       fi
       git fetch --no-tags origin "refs/heads/$base_ref"
       base_sha=$(git rev-parse FETCH_HEAD)
