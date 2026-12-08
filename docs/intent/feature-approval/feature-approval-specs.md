@@ -313,6 +313,7 @@ its policy-specific Inbox projection in `CONFIDENCE-DELIVERY-016`.
   `spec/services/inbox/queue_spec.rb`,
   `spec/serializers/api/v1/inbox_entry_serializer_spec.rb`,
   `spec/views/dashboard/inbox_detail_traceability_gap_partial_spec.rb`,
+  `spec/requests/inbox_spec.rb`,
   `spec/jobs/feature_intents/reconcile_design_artifacts_job_spec.rb`,
   `spec/jobs/feature_intents/design_artifact_reconciliation_sweep_job_spec.rb`.
   *Code:* `app/models/design_artifact_finding.rb`,
