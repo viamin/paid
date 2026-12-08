@@ -18,7 +18,8 @@
   *Code:* `AgentRuns::RecheckIssueEligibility`, `AgentRun#cancel!`,
   `PartialCloseouts::AutoAudit`.
   *Test:* `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
-  `spec/services/partial_closeouts/auto_audit_spec.rb`.
+  `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_concurrency_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-066** — When Paid accepts a refreshed source-closure
   assessment, it SHALL bind the result to the complete criterion inventory from
