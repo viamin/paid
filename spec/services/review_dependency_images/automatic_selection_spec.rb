@@ -111,7 +111,7 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     %w[failed timeout no_output].each do |status|
       it "retains normal #{status} retries after the prepared environment was verified" do
         admit
-        run.update!(status: status, base_commit_sha: "c" * 40, external_metadata: run.external_metadata.merge(
+        run.update!(status: status, base_commit_sha: "b" * 40, expected_remote_head_sha: "c" * 40, external_metadata: run.external_metadata.merge(
           "review_dependency_capability" => { "status" => "available" }
         ))
         expect(recoverable).to be(true)
@@ -121,7 +121,7 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     # @spec CONTAINER-RUNTIME-081
     it "retains the environment stop after a verified run already posted its review" do
       admit
-      run.update!(status: "failed", base_commit_sha: "c" * 40, review_posted_at: Time.current, external_metadata: run.external_metadata.merge(
+      run.update!(status: "failed", base_commit_sha: "b" * 40, expected_remote_head_sha: "c" * 40, review_posted_at: Time.current, external_metadata: run.external_metadata.merge(
         "review_dependency_capability" => { "status" => "available" }
       ))
       expect(recoverable).to be(false)
@@ -130,7 +130,7 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     # @spec CONTAINER-RUNTIME-081
     it "retains a later unavailable outcome even when earlier verification succeeded" do
       admit
-      run.update!(status: "failed", base_commit_sha: "c" * 40, external_metadata: run.external_metadata.merge(
+      run.update!(status: "failed", base_commit_sha: "b" * 40, expected_remote_head_sha: "c" * 40, external_metadata: run.external_metadata.merge(
         described_class::KEY => admission.merge("status" => "unavailable"),
         "review_dependency_capability" => { "status" => "available" }
       ))
@@ -140,7 +140,7 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     # @spec CONTAINER-RUNTIME-081
     it "does not use an older verified failure to override a newer review attempt" do
       admit
-      run.update!(status: "failed", base_commit_sha: "c" * 40, external_metadata: run.external_metadata.merge(
+      run.update!(status: "failed", base_commit_sha: "b" * 40, expected_remote_head_sha: "c" * 40, external_metadata: run.external_metadata.merge(
         "review_dependency_capability" => { "status" => "available" }
       ))
       create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic", source_pull_request_number: 42)
@@ -149,7 +149,7 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
 
     # @spec CONTAINER-RUNTIME-081
     it "does not repeat an explicit review image already attempted at the checked-out head" do
-      run.update!(base_commit_sha: "c" * 40, external_metadata: {
+      run.update!(base_commit_sha: "b" * 40, expected_remote_head_sha: "c" * 40, external_metadata: {
         ReviewDependencyImages::Selection::KEY => { "agent_image_id" => image.id }
       })
       expect(recoverable).to be(false)
@@ -256,7 +256,7 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
   it "binds fallback attempt history to the current checked-out head" do
     FeatureFlags.disable!(:automatic_prepared_review_dependencies, project: project)
     admit
-    run.update!(base_commit_sha: "c" * 40)
+    run.update!(base_commit_sha: "b" * 40, expected_remote_head_sha: "c" * 40)
 
     expect(described_class.fallback_attempted?(project: project, pr_number: 42, head_sha: "c" * 40)).to be(true)
     expect(described_class.fallback_attempted?(project: project, pr_number: 42, head_sha: "e" * 40)).to be(false)
@@ -367,5 +367,47 @@ RSpec.describe ReviewDependencyImages::AutomaticSelection do
     expect { admit }.not_to raise_error
     expect(admission["status"]).to eq("fallback")
     expect(admission.to_json).not_to include("private transport detail")
+  end
+
+  describe "fallback head provenance" do
+    subject(:attempted) { described_class.fallback_attempted?(project:, pr_number: 42, head_sha: "c" * 40) }
+
+    before do
+      FeatureFlags.disable!(:automatic_prepared_review_dependencies, project:)
+      admit
+    end
+
+    it "uses the checked-out head when the base is a distinct merge-base" do # @spec CONTAINER-RUNTIME-081
+      run.update!(base_commit_sha: "b" * 40, expected_remote_head_sha: "c" * 40)
+
+      expect(attempted).to be(true)
+    end
+
+    it "does not treat the merge-base as the reviewed head" do # @spec CONTAINER-RUNTIME-081
+      run.update!(base_commit_sha: "c" * 40, expected_remote_head_sha: "e" * 40)
+
+      expect(attempted).to be(false)
+    end
+
+    it "retains legacy checked-out head provenance" do # @spec CONTAINER-RUNTIME-081
+      run.update!(base_commit_sha: "b" * 40, expected_remote_head_sha: nil,
+        external_metadata: run.external_metadata.merge("pre_run_head_sha" => "c" * 40))
+
+      expect(attempted).to be(true)
+    end
+
+    it "uses the admitted head before checkout records a head" do # @spec CONTAINER-RUNTIME-081
+      run.update!(base_commit_sha: "b" * 40, expected_remote_head_sha: nil,
+        external_metadata: run.external_metadata.merge(described_class::KEY => admission.merge("head_sha" => "c" * 40)))
+
+      expect(attempted).to be(true)
+    end
+
+    it "prefers checkout provenance when admission refers to an older head" do # @spec CONTAINER-RUNTIME-081
+      run.update!(base_commit_sha: "b" * 40, expected_remote_head_sha: "e" * 40,
+        external_metadata: run.external_metadata.merge(described_class::KEY => admission.merge("head_sha" => "c" * 40)))
+
+      expect(attempted).to be(false)
+    end
   end
 end
