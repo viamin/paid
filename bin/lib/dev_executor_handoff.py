@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shlex
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -19,7 +20,7 @@ import time
 import uuid
 from urllib.parse import quote
 
-from dev_worker_generations import BOOTSTRAP_ENVIRONMENT_OVERRIDES, Generations, private_directory, readiness_paths
+from dev_worker_generations import BOOTSTRAP_ENVIRONMENT_OVERRIDES, SDK_SUPERVISOR_ARGUMENTS, Generations, private_directory, readiness_paths
 from dev_worker_snapshot import SourceSnapshot
 from rolling_worker_handoff import Handoff, HandoffError, cohort_check, read_json, service_check, source_check
 from worker_admission import AdmissionError, Drain, process_start_ticks, write_json
@@ -224,6 +225,14 @@ class ExecutorHandoff:
             if snapshot.get(pid, {}).get('start_ticks') != owner['start_ticks']:
                 raise HandoffError('orphan primary supervisor changed')
             parents.add(pid)
+            for identity in (owner.get('controller'), owner.get('client')):
+                if identity:
+                    if snapshot.get(identity['pid'], {}).get('start_ticks') != identity['start_ticks']:
+                        raise HandoffError('recorded primary controller changed')
+                    raw = bounded_bytes(self.proc_root / str(identity['pid']) / 'cmdline')
+                    if hashlib.sha256(raw).hexdigest() != identity['command_sha256']:
+                        raise HandoffError('recorded primary controller changed')
+                    parents.add(identity['pid'])
         for pid, value in snapshot.items():
             current, seen = pid, set()
             while current in snapshot and current not in seen:
@@ -240,17 +249,113 @@ class ExecutorHandoff:
 
     def primary_rows(self, workspace):
         workspace = Path(workspace).resolve()
+        primary_socket = (self.manager.primary_socket_path() if workspace == self.manager.root
+                          else workspace / '.overmind.sock')
         try:
-            output = self.manager.command(['overmind', 'status', '--socket', str(workspace / '.overmind.sock')],
+            output = self.manager.command(['overmind', 'status', '--socket', str(primary_socket)],
                                           cwd=workspace, timeout=5)
         except (OSError, subprocess.SubprocessError, HandoffError):
             if workspace != self.manager.root or not self.manager.primary_socket_absent():
                 raise HandoffError('primary supervisor ownership is unavailable')
+            controller = self.recorded_primary_controller()
+            if controller:
+                return self.orphan_primary_rows(Path(controller['workspace']), controller)
             return self.orphan_primary_rows(workspace)
         return status_rows(output)
 
+    def recorded_primary_controller(self):
+        state = read_json(self.manager.state_path)
+        source = Path(state.get('source', ''))
+        if state.get('phase') != 'active' or state.get('local_snapshot') is not True or not source.is_dir():
+            return None
+        generation = Path(state['new_readiness']).resolve(strict=True)
+        source = source.resolve(strict=True)
+        if source != generation / 'source' or self.manager.directory not in generation.parents:
+            raise HandoffError('recorded primary source is unavailable')
+        procfile = generation / 'Procfile.primary'
+        primary_socket = str(self.manager.primary_socket_path())
+        # Both supervisors are recognized by their complete launch arguments. A
+        # changed or additional option means an unknown owner, so recovery
+        # defers before any signal instead of binding a different supervisor.
+        primary_options = ['--root', str(source), '--procfile', str(procfile),
+                           '--socket', primary_socket]
+        primary_commands = [['start', *primary_options],
+                            ['start', *SDK_SUPERVISOR_ARGUMENTS, *primary_options]]
+        sdk_commands = [
+            ['start', *SDK_SUPERVISOR_ARGUMENTS, '--root', str(source),
+             '--procfile', str(generation / name), '--socket', str(generation / 'overmind.sock')]
+            for name in ('Procfile', 'Procfile.startup')]
+        deadline = time.monotonic() + 5
+        candidates = []
+        for directory in self.proc_root.iterdir():
+            if time.monotonic() >= deadline:
+                raise HandoffError('recorded primary discovery exceeded its bound')
+            if not directory.name.isdigit():
+                continue
+            try:
+                if directory.stat().st_uid != os.getuid():
+                    continue
+                if bounded_bytes(directory / 'comm', 256).decode().strip() != 'overmind':
+                    continue
+                raw = bounded_bytes(directory / 'cmdline')
+                args = [os.fsdecode(part) for part in raw.split(b'\0') if part]
+                cwd = directory.joinpath('cwd').resolve(strict=True)
+                if cwd not in (source, self.manager.root) and primary_socket not in args:
+                    continue
+                if (directory.joinpath('exe').resolve(strict=True).name != 'overmind' or
+                        len(args) < 2 or args[1] != 'start'):
+                    raise HandoffError('recorded primary controller identity is unavailable')
+                if cwd == source and args[1:] in sdk_commands:
+                    self.verify_supervisor_socket(generation / 'overmind.sock', int(directory.name))
+                    continue
+                if cwd != source or args[1:] not in primary_commands:
+                    raise HandoffError('unknown live primary controller')
+                identity = process_record(self.proc_root, int(directory.name))
+                candidates.append({'pid': int(directory.name), 'start_ticks': identity['start_ticks'],
+                                   'workspace': str(source), 'procfile': str(procfile),
+                                   'command_sha256': hashlib.sha256(raw).hexdigest()})
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        if not candidates:
+            return None
+        info = procfile.lstat()
+        if (len(candidates) != 1 or not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or
+                info.st_mode & 0o022 or not 0 < info.st_size <= 65536):
+            raise HandoffError('recorded primary controller is ambiguous')
+        controller = candidates[0]
+        sockets = []
+        for line in bounded_bytes(self.proc_root / 'net/unix', 1048576).splitlines()[1:]:
+            fields = line.split(maxsplit=7)
+            if (len(fields) == 8 and fields[7] == os.fsencode(primary_socket) and
+                    fields[3:6] == [b'00010000', b'0001', b'01']):
+                sockets.append('socket:[' + fields[6].decode('ascii') + ']')
+        descriptors = list(self.proc_root.joinpath(str(controller['pid']), 'fd').iterdir())
+        if len(descriptors) > 1024 or len(sockets) != 1 or not any(
+                os.readlink(path) == sockets[0] for path in descriptors):
+            raise HandoffError('recorded primary kernel socket ownership is unavailable')
+        snapshot = process_snapshot(self.proc_root, deadline)
+        clients = []
+        for pid, record in snapshot.items():
+            if record['parent'] != controller['pid']:
+                continue
+            directory = self.proc_root / str(pid)
+            raw = bounded_bytes(directory / 'cmdline')
+            args = [os.fsdecode(part) for part in raw.split(b'\0') if part]
+            if directory.joinpath('exe').resolve(strict=True).name != 'tmux' or args.count('-L') != 1:
+                continue
+            index = args.index('-L')
+            if index + 1 >= len(args) or not re.fullmatch('overmind-' + re.escape(source.name) + r'-[A-Za-z0-9_-]{1,160}', args[index + 1]):
+                raise HandoffError('recorded primary tmux client identity is unavailable')
+            clients.append({'pid': pid, 'start_ticks': record['start_ticks'], 'socket_label': args[index + 1],
+                            'command_sha256': hashlib.sha256(raw).hexdigest()})
+        if len(clients) != 1:
+            raise HandoffError('recorded primary tmux client is ambiguous')
+        controller['client'] = clients[0]
+        controller['socket_label'] = clients[0]['socket_label']
+        return controller
+
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015 DEVELOPMENT-ENVIRONMENT-UPDATE-016
-    def orphan_primary_rows(self, workspace):
+    def orphan_primary_rows(self, workspace, controller=None):
         deadline = time.monotonic() + 5
         candidates = []
         for directory in self.proc_root.iterdir():
@@ -260,6 +365,8 @@ class ExecutorHandoff:
                 continue
             try:
                 name = bounded_bytes(directory / 'comm', 256).decode().strip()
+                if controller and name != 'tmux: server':
+                    continue
                 if name not in ('overmind', 'tmux: server') or directory.joinpath('cwd').resolve(strict=True) != workspace:
                     continue
                 if name == 'overmind':
@@ -270,6 +377,8 @@ class ExecutorHandoff:
                 labels = [args[index + 1] for index, value in enumerate(args[:-1]) if value == '-L']
                 if len(labels) != 1 or not re.fullmatch('overmind-' + re.escape(workspace.name) + r'-[A-Za-z0-9_-]{1,160}', labels[0]):
                     raise HandoffError('primary tmux socket label is unknown')
+                if controller and labels[0] != controller['socket_label']:
+                    continue
                 identity = process_record(self.proc_root, int(directory.name))
                 candidates.append({'kind': 'orphan_tmux', 'pid': int(directory.name),
                                    'start_ticks': identity['start_ticks'], 'socket_label': labels[0],
@@ -279,12 +388,16 @@ class ExecutorHandoff:
         if len(candidates) != 1:
             raise HandoffError('primary tmux supervisor is absent or ambiguous')
         owner = candidates[0]
+        if controller:
+            owner.update(controller={key: controller[key] for key in ('pid', 'start_ticks', 'command_sha256')},
+                         client={key: controller['client'][key] for key in ('pid', 'start_ticks', 'command_sha256')})
         command = ['tmux', '-L', owner['socket_label']]
         actual = self.manager.command(command + ['display-message', '-p', '#{pid}'], cwd=workspace, timeout=5)
         if actual != str(owner['pid']):
             raise HandoffError('primary tmux socket owner changed')
         expected = set()
-        for line in workspace.joinpath('Procfile.dev').read_text().splitlines():
+        procfile = Path(controller['procfile']) if controller else workspace / 'Procfile.dev'
+        for line in bounded_bytes(procfile).decode('utf-8').splitlines():
             if not line.strip() or line.lstrip().startswith('#'):
                 continue
             match = re.fullmatch(r'([A-Za-z][A-Za-z0-9_-]*): .+', line)
@@ -322,6 +435,12 @@ class ExecutorHandoff:
             raise HandoffError('primary pane inventory is incomplete')
         if process_record(self.proc_root, owner['pid'])['start_ticks'] != owner['start_ticks']:
             raise HandoffError('primary tmux supervisor changed')
+        for identity in (owner.get('controller'), owner.get('client')):
+            if identity:
+                raw = bounded_bytes(self.proc_root / str(identity['pid']) / 'cmdline')
+                if (process_record(self.proc_root, identity['pid'])['start_ticks'] != identity['start_ticks'] or
+                        hashlib.sha256(raw).hexdigest() != identity['command_sha256']):
+                    raise HandoffError('recorded primary controller changed')
         return rows
 
     def gates(self, state):

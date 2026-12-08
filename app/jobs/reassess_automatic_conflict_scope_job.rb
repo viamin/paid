@@ -3,7 +3,7 @@
 # Inheritance retains the existing run tenant resolution and concurrency key.
 # @spec AUTO-MERGE-015
 class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
-  SCOPE_RECOVERY_PROTOCOL = 2
+  SCOPE_RECOVERY_PROTOCOL = 3
   self.enqueue_after_transaction_commit = false
   self.perform_timeout = 45
   self.max_attempts = 1
@@ -16,7 +16,7 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
     return unless request
 
     requester = User.find_by(id: request["requested_by_id"])
-    result = ConflictRepairs::AutomaticScopeReassessment.call(agent_run: run, requested_by: requester)
+    result = ConflictRepairs::AutomaticScopeReassessment.call(agent_run: run, requested_by: requester, deadline: @scope_deadline)
     finish_result(run, result)
   rescue PerformTimeoutError
     retry_or_stop(run, "transient_harness_timeout", "perform_timeout") if run

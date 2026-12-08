@@ -13,6 +13,13 @@
   An orphaned primary tmux fallback SHALL require exact user-owned server and
   service-pane identities, no live primary Overmind and no unknown panes; its
   server and descendants SHALL remain bound through absence verification.
+  A live primary with a missing socket pathname MAY use its recorded generation
+  only after exact controller, primary Procfile, kernel socket ownership and
+  tmux-client label checks; its controller and selected service descendants
+  SHALL remain bound, while separate SDK or unrelated sessions stay untouched.
+  The recorded primary and the separate SDK supervisor SHALL each match their
+  complete launch arguments; a changed or additional option SHALL defer as an
+  unknown owner before signals.
   An AgentExecutionWorkflow source transition SHALL require bounded successful
   replay of every open execution against target code with a stable execution
   inventory. Unknown changes, replay failures, incomplete histories, unavailable
