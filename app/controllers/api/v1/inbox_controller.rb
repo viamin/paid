@@ -84,13 +84,18 @@ module Api
         render json: { issue_id: issue.id, status: issue.reload.paid_state }
       end
 
-      # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029 MOBILE-API-021
+      # @spec LAYERED-VERIFY-012 LAYERED-VERIFY-033 OPERATOR-INBOX-029 MOBILE-API-021
       def resolve_verified_layered_verification_finding
         authorize :inbox, policy_class: InboxPolicy
         entry = entry_for_mutation
         return render_entry_not_found unless entry&.layered_verification_finding?
 
         authorize entry.project, :manage_issues?, policy_class: ProjectPolicy
+        unless FeatureFlags.enabled?(:layered_verification_add_on, project: entry.project)
+          return render_error(:unprocessable_entity, :layered_verification_unavailable,
+            "layered verification is not enabled for this project")
+        end
+
         finding = Inbox::ResolveVerifiedLayeredVerificationFinding.call(
           finding: entry.record, user: current_user,
           **params.permit(:code_revision, :source_revision, :reason, check_result_ids: []).to_h.symbolize_keys

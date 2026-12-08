@@ -16,13 +16,15 @@ module Inbox
       @user = user
       @code_revision = code_revision.to_s
       @source_revision = source_revision.to_s
-      @check_result_ids = Array(check_result_ids).flat_map { |ids| ids.to_s.split(/[,[[:space:]]]+/) }.map(&:to_i).uniq
+      @check_result_ids = Array(check_result_ids).flat_map { |ids| ids.to_s.split(/[,[[:space:]]]+/) }
+        .filter_map { |id| Integer(id, 10, exception: false) }.uniq
       @reason = reason.to_s
     end
 
     def call
       validate_inputs!
       finding.with_lock do
+        validate_actionable_finding!
         validate_current_scope!
         results = targeted_results
         validate_results!(results)
@@ -39,6 +41,12 @@ module Inbox
     def validate_inputs!
       raise ArgumentError, "resolution rationale is required" if reason.blank?
       raise ArgumentError, "select targeted acceptance evidence" if check_result_ids.empty?
+    end
+
+    def validate_actionable_finding!
+      return if finding.status.in?(%w[open deferred])
+
+      raise InvalidEvidenceError, "The verification finding is not open for resolution."
     end
 
     def validate_current_scope!

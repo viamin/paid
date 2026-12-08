@@ -3100,6 +3100,7 @@ RSpec.describe "Inbox" do
   # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
   it "resolves a finding from the Inbox only with current targeted successful evidence" do
     finding = create_layered_verification_finding
+    enable_layered_verification(finding.project)
     source = "PAYMENTS-017 requires one captured charge."
     finding.obligation.update!(external_revision: Digest::SHA256.hexdigest(source))
     record_finding_observation(finding)
@@ -3125,6 +3126,7 @@ RSpec.describe "Inbox" do
   # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
   it "keeps a finding open and reports stale code scope from the Inbox" do
     finding = create_layered_verification_finding
+    enable_layered_verification(finding.project)
     source = "PAYMENTS-017 requires one captured charge."
     finding.obligation.update!(external_revision: Digest::SHA256.hexdigest(source))
     record_finding_observation(finding)
@@ -3145,6 +3147,24 @@ RSpec.describe "Inbox" do
     expect(finding.reload.status).to eq("open")
   end
 
+  # @spec LAYERED-VERIFY-012 LAYERED-VERIFY-033
+  it "refuses a verified repair when layered verification is disabled" do
+    finding = create_layered_verification_finding
+    key = entry_id(Inbox::Queue::LAYERED_VERIFICATION_FINDING_KIND, finding)
+    allow(FeatureFlags).to receive(:enabled?).and_call_original
+    allow(FeatureFlags).to receive(:enabled?)
+      .with(:layered_verification_add_on, project: finding.project).and_return(false)
+
+    post resolve_verified_layered_verification_finding_path(key), params: {
+      resolution: { code_revision: "b" * 40, source_revision: finding.obligation.external_revision,
+                    check_result_ids: [ 123 ], reason: "The scoped acceptance check now passes." }
+    }
+
+    expect(response).to redirect_to(inbox_entry_path(key))
+    expect(flash[:alert]).to eq("layered verification is not enabled for this project")
+    expect(finding.reload.status).to eq("open")
+  end
+
   def create_layered_verification_finding
     source = "PAYMENTS-017 requires one captured charge."
     allow(github_client).to receive(:file_content)
@@ -3162,6 +3182,11 @@ RSpec.describe "Inbox" do
       decision: { "question" => "How should this discrepancy be handled?",
                   "options" => %w[request_repair approve_clarification defer],
                   "consequences" => [ "Repair requires separate authorization." ] })
+  end
+
+  def enable_layered_verification(project)
+    allow(FeatureFlags).to receive(:enabled?).and_call_original
+    allow(FeatureFlags).to receive(:enabled?).with(:layered_verification_add_on, project:).and_return(true)
   end
 
   def record_finding_observation(finding)

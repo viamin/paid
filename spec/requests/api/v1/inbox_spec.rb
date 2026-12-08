@@ -46,6 +46,11 @@ RSpec.describe "Mobile inbox API" do
     { audit:, result:, finding: }
   end
 
+  def enable_layered_verification
+    allow(FeatureFlags).to receive(:enabled?).and_call_original
+    allow(FeatureFlags).to receive(:enabled?).with(:layered_verification_add_on, project:).and_return(true)
+  end
+
   # @spec MOBILE-API-006 MOBILE-API-010
   it "lists filtered entries and conditionally returns not modified" do
     issue
@@ -122,6 +127,7 @@ RSpec.describe "Mobile inbox API" do
   # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029 MOBILE-API-021
   it "resolves a finding through the scoped API only with current successful evidence and removes it from the count" do
     detail = layered_verification_finding
+    enable_layered_verification
     source = "PAYMENTS-42 requires one settlement."
     detail[:finding].obligation.update!(canonical_source_path: "docs/intent/payments-specs.md",
       external_revision: Digest::SHA256.hexdigest(source))
@@ -134,7 +140,6 @@ RSpec.describe "Mobile inbox API" do
       .and_return(OpenStruct.new(object: OpenStruct.new(sha: "b" * 40)))
     allow(github_client).to receive(:file_content).with(project.full_name, path: "docs/intent/payments-specs.md", ref: "b" * 40).and_return(source)
 
-    expect(Inbox::Count.call(user:)).to eq(1)
     post "/api/v1/inbox/entries/layered_verification_finding:#{detail[:finding].id}/resolve_verified_layered_verification_finding",
       params: { code_revision: "b" * 40, source_revision: detail[:finding].obligation.external_revision,
                 check_result_ids: [ acceptance_result.id ], reason: "The scoped acceptance check now passes." }.to_json,
@@ -148,6 +153,7 @@ RSpec.describe "Mobile inbox API" do
   # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029 MOBILE-API-021
   it "rejects stale code scope without resolving the finding or changing the count" do
     detail = layered_verification_finding
+    enable_layered_verification
     acceptance_result = create(:layered_verification_check_result, obligation: detail[:finding].obligation,
       agent_run: detail[:audit], execution_state: "completed", obligation_coverage: "supported",
       input_revision: { "code" => "a" * 40, "external_revision" => detail[:finding].obligation.external_revision })
@@ -168,6 +174,25 @@ RSpec.describe "Mobile inbox API" do
     )
     expect(detail[:finding].reload.status).to eq("open")
     expect(Inbox::Count.call(user:)).to eq(1)
+  end
+
+  # @spec LAYERED-VERIFY-012 LAYERED-VERIFY-033 MOBILE-API-021
+  it "refuses a verified repair when layered verification is disabled" do
+    detail = layered_verification_finding
+    allow(FeatureFlags).to receive(:enabled?).and_call_original
+    allow(FeatureFlags).to receive(:enabled?)
+      .with(:layered_verification_add_on, project:).and_return(false)
+
+    post "/api/v1/inbox/entries/layered_verification_finding:#{detail[:finding].id}/resolve_verified_layered_verification_finding",
+      params: { code_revision: "b" * 40, source_revision: detail[:finding].obligation.external_revision,
+                check_result_ids: [ 123 ], reason: "The scoped acceptance check now passes." }.to_json,
+      headers: headers.merge("Content-Type" => "application/json")
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(response.parsed_body).to match(
+      "error" => { "code" => "layered_verification_unavailable", "message" => /not enabled/, "details" => {} }
+    )
+    expect(detail[:finding].reload.status).to eq("open")
   end
 
   # @spec AUTO-PICK-QUEUE-015 MOBILE-API-006

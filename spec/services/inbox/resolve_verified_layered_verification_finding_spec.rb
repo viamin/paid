@@ -20,6 +20,31 @@ RSpec.describe Inbox::ResolveVerifiedLayeredVerificationFinding do
   end
 
   # @spec LAYERED-VERIFY-033
+  it "accepts whitespace-delimited evidence IDs without treating blanks as evidence" do
+    finding, result, user = finding_with_current_evidence
+
+    described_class.call(
+      finding:, user:, code_revision: "b" * 40, source_revision: finding.obligation.external_revision,
+      check_result_ids: [ "  #{result.id}" ], reason: "The scoped acceptance check now passes."
+    )
+
+    expect(finding.reload.decision.dig("verified_repair_resolutions", 0, "check_result_ids")).to eq([ result.id ])
+  end
+
+  # @spec LAYERED-VERIFY-033 LAYERED-VERIFY-017
+  it "rejects a second resolution until a recurrence reopens the finding" do
+    finding, first_result, user = finding_with_current_evidence
+    resolve_verified_repair(finding:, user:, result_id: first_result.id, reason: "First verified repair.")
+    second_result = current_result(finding, execution_state: "completed", obligation_coverage: "supported")
+
+    expect {
+      resolve_verified_repair(finding:, user:, result_id: second_result.id, reason: "Duplicate repair receipt.")
+    }.to raise_error(described_class::InvalidEvidenceError, /not open/)
+
+    expect(finding.reload.decision.fetch("verified_repair_resolutions").size).to eq(1)
+  end
+
+  # @spec LAYERED-VERIFY-033
   it "rejects acceptance evidence created before the first finding observation" do
     finding, stale_result, user = finding_with_current_evidence(result_before_observation: true)
 

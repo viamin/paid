@@ -4,6 +4,11 @@ require "rails_helper"
 require "ostruct"
 
 RSpec.describe Tools::ResolveVerifiedLayeredVerificationFinding do
+  before do
+    allow(FeatureFlags).to receive(:enabled?).and_call_original
+    allow(FeatureFlags).to receive(:enabled?).with(:layered_verification_add_on, project: kind_of(Project)).and_return(true)
+  end
+
   # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
   it "uses the shared confirmed resolution command and enforces project authorization" do
     account = create(:account)
@@ -29,6 +34,52 @@ RSpec.describe Tools::ResolveVerifiedLayeredVerificationFinding do
         reason: "The scoped acceptance check now passes.", confirmed: true
       )
     }.to raise_error(ActiveRecord::RecordNotFound)
+  end
+
+  # @spec LAYERED-VERIFY-012
+  it "is unavailable and refuses dispatch when layered verification is disabled" do
+    account = create(:account)
+    owner = create(:user, :owner, account:)
+    project = create(:project, account:, created_by: owner)
+    finding, result = current_finding(project:)
+    allow(FeatureFlags).to receive(:enabled?).with(:layered_verification_add_on, project:).and_return(false)
+
+    expect(described_class.available_to?(user: owner)).to be(false)
+    expect(described_class.available_for_chat?(user: owner, session: build(:chat_session, project:))).to be(false)
+    expect {
+      described_class.new(user: owner, session: nil).dispatch(
+        project_id: project.id, finding_id: finding.id, code_revision: "b" * 40,
+        source_revision: finding.obligation.external_revision, check_result_ids: [ result.id ],
+        reason: "The scoped acceptance check now passes.", confirmed: true
+      )
+    }.to raise_error(ArgumentError, /not enabled/)
+    expect(finding.reload.status).to eq("open")
+  end
+
+  # @spec LAYERED-VERIFY-033
+  it "converts stale revision and invalid evidence failures into client-visible argument errors" do
+    owner = create(:user, :owner, account: create(:account))
+    project = create(:project, account: owner.account, created_by: owner)
+    finding, result = current_finding(project:)
+
+    expect {
+      described_class.new(user: owner, session: nil).dispatch(
+        project_id: project.id, finding_id: finding.id, code_revision: "a" * 40,
+        source_revision: finding.obligation.external_revision, check_result_ids: [ result.id ],
+        reason: "The scoped acceptance check now passes.", confirmed: true
+      )
+    }.to raise_error(ArgumentError, /code revision changed/)
+
+    incomplete_result = create(:layered_verification_check_result, obligation: finding.obligation,
+      agent_run: finding.agent_run, execution_state: "incomplete", obligation_coverage: "supported",
+      input_revision: { "code" => "b" * 40, "external_revision" => finding.obligation.external_revision })
+    expect {
+      described_class.new(user: owner, session: nil).dispatch(
+        project_id: project.id, finding_id: finding.id, code_revision: "b" * 40,
+        source_revision: finding.obligation.external_revision, check_result_ids: [ incomplete_result.id ],
+        reason: "The scoped acceptance check now passes.", confirmed: true
+      )
+    }.to raise_error(ArgumentError, /completed, supported/)
   end
 
   private

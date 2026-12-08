@@ -97,12 +97,16 @@ class InboxController < ApplicationController
     redirect_to inbox_entry_path(params[:entry_id]), alert: error.message
   end
 
-  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
+  # @spec LAYERED-VERIFY-012 LAYERED-VERIFY-033 OPERATOR-INBOX-029
   def resolve_verified_layered_verification_finding
     entry = Inbox::Queue.find_entry(user: current_user, entry_id: params[:entry_id])
     return redirect_to(inbox_path, alert: "That verification finding is no longer available.") unless entry&.layered_verification_finding?
 
     authorize entry.project, :manage_issues?
+    unless FeatureFlags.enabled?(:layered_verification_add_on, project: entry.project)
+      return redirect_to(inbox_entry_path(params[:entry_id]), alert: "layered verification is not enabled for this project")
+    end
+
     resolution = params.require(:resolution).permit(:code_revision, :source_revision, :reason, check_result_ids: [])
     Inbox::ResolveVerifiedLayeredVerificationFinding.call(finding: entry.record, user: current_user, **resolution.to_h.symbolize_keys)
     redirect_to inbox_path, notice: "Verified repair resolution recorded."
