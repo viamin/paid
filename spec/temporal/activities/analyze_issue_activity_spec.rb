@@ -711,6 +711,19 @@ RSpec.describe Activities::AnalyzeIssueActivity do
         expect(issue.last_analyzer_missing_context_areas).to eq([])
       end
 
+      # @spec EXCEPTION-NOTIFY-005
+      it "keeps a pending incident repair target insufficient at the round cap" do
+        create(:exception_incident, account: project.account, project: project,
+          github_issue_number: issue.github_number, github_issue_url: "#{project.github_url}/issues/#{issue.github_number}")
+        issue.update!(body: "#{ExceptionHandler::RepairTarget::HEADING}\n#{ExceptionHandler::RepairTarget::PENDING}")
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result[:sufficient_context]).to be false
+        expect(result[:missing_context_areas]).to include("incident repair acceptance target")
+        expect(issue.reload.last_analyzer_sufficient_context).to be false
+      end
+
       it "does not override when a trusted human commented after the last enhancement round" do
         configure_app_backed_project
         allow(client).to receive(:issue_comments).and_return([

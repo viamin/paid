@@ -98,8 +98,8 @@ module Activities
       response = call_llm(agent_run, prompt_for(project, issue, comments, context, cycle_state))
       issue.clear_issue_analysis_backoff!
       parsed = parse_response!(agent_run, response)
-      parsed = require_incident_repair_target(issue, parsed)
       parsed = enforce_cap_override(issue, cycle_state, parsed)
+      parsed = require_incident_repair_target(issue, parsed)
       parsed = apply_body_integrity_flag(issue, parsed)
       persist_verdict!(issue, parsed)
 
