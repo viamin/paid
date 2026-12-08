@@ -702,7 +702,7 @@ class ExecutorHandoff:
             raise HandoffError('executor launch definition changed')
         prepared.write_text(content)
         prepared.chmod(0o600)
-        state['launch_plan'] = {'cwd': state['target'], 'argv': ['bin/dev', '--detach', '--procfile', str(prepared)],
+        state['launch_plan'] = {'cwd': state['target'], 'argv': ['bin/dev', '--detach', '-f', str(prepared), '--root', str(target)],
                                 'environment': state['environment'],
                                 'unset': [*BOOTSTRAP_ENVIRONMENT_OVERRIDES, *ROLE_ENVIRONMENT_OVERRIDES,
                                           *sorted(key for key in os.environ if key.startswith('GIT_'))]}
@@ -821,7 +821,7 @@ class ExecutorHandoff:
         for pid in snapshot:
             try:
                 self.verify_descendant(pid, rows['web']['pid'], snapshot)
-                self.verify_pin(pid, state)
+                self.verify_web_pin(pid, state, snapshot)
                 self.verify_web_health(pid)
                 web.append(pid)
             except (FileNotFoundError, ProcessLookupError, HandoffError):
@@ -851,6 +851,32 @@ class ExecutorHandoff:
         if (pins != [b'PAID_EXECUTOR_REVISION=' + state['revision'].encode()] or
                 directory.joinpath('cwd').resolve(strict=True) != Path(state['target']) or process_start_ticks(pid) != before):
             raise HandoffError('actual executor source or assertion disagrees')
+
+    def verify_web_pin(self, pid, state, snapshot):
+        try:
+            self.verify_pin(pid, state)
+            return
+        except HandoffError:
+            pass
+        directory = Path('/proc') / str(pid)
+        if any(b'=' in value for value in bounded_bytes(directory / 'environ').split(b'\0')):
+            raise HandoffError('web environment has no matching executor assertion')
+        parent = snapshot[pid]['parent']
+        launcher = Path('/proc') / str(parent)
+        arguments = bounded_bytes(launcher / 'cmdline').split(b'\0')
+        arguments = [value for value in arguments if value]
+        if (len(arguments) != 2 or Path(os.fsdecode(arguments[0])).name != 'bash' or
+                arguments[1] != b'bin/dev-web' or
+                not re.fullmatch(r'ruby(?:\d+(?:\.\d+)*)?', directory.joinpath('exe').resolve(strict=True).name) or
+                directory.joinpath('cwd').resolve(strict=True) != Path(state['target']) or
+                any(path.stat().st_uid != os.getuid() for path in (directory, launcher))):
+            raise HandoffError('web launch provenance is unavailable')
+        self.verify_pin(parent, state)
+        # Ruby may erase its original environment storage when expanding its title.
+        # Retain the pinned launcher only while both process identities stay fixed.
+        for observed in (parent, pid):
+            if process_record(Path('/proc'), observed) != snapshot[observed]:
+                raise HandoffError('web launch identity changed')
 
     @staticmethod
     def verify_web_health(pid):
