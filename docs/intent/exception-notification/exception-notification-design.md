@@ -66,6 +66,9 @@ Before a coding run, the trusted issue-analysis path routes that source through
 the existing enhancement agent. The agent grounds one assessable target in the
 incident and owning repository intent, and Paid replaces the marker in the
 source issue. The source-body revision then binds ordinary acceptance auditing.
+Validate the enhancement comment and required questions before replacing the
+pending marker locally or on the provider. Rejected output must leave that
+marker intact so a retry still requires an assessable target.
 
 When context cannot support a recovery claim, the target is a specific
 clarification or technical investigation with an owner and release condition.
