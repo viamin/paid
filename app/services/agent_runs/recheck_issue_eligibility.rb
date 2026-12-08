@@ -1,27 +1,11 @@
 # frozen_string_literal: true
 
 module AgentRuns
-  # RDR-032 hardening: recheck a queued run's issue eligibility at dequeue
-  # time. Eager queue seeding creates a queued run the moment an issue
-  # becomes eligible, but the issue can lose eligibility before the
-  # scheduler claims the run — a skip label added, a new blocking dependency,
-  # the issue closed, an untrusted creator, etc. Paid's internal workflow
-  # state is intentionally not a dequeue-time exclusion.
-  #
-  # Those stale queued runs would otherwise hold a unique-active-run slot
-  # and pollute the dashboard queue preview forever. Cancel them here so
-  # the re-enqueue hooks (sync, paid_state change, dependency close) can
-  # recreate the run when the issue becomes eligible again.
-  #
-  # Only eagerly-seeded auto-pick runs tied to an issue are rechecked:
-  # manual runs are an explicit operator request, create_issue / no-issue
-  # runs have nothing to recheck, and review goals are PR-scoped with
-  # their own retry/limit handling. Separately, a queued automatic
-  # source-issue create_pr replacement is cancelled when the issue still
-  # holds recoverable produced implementation work; a create_pr run
-  # scoped to an existing PR is an ordinary repair, never replacement
-  # coding (#5273). A PR's own pause defers its unclaimed automatic repair
-  # without cancelling it; manual requests and claimed owners are preserved.
+  # RDR-032: cancel stale eager auto-pick work so eligibility hooks can reseed it.
+  # Internal Paid workflow state is not an eligibility exclusion. Existing-PR
+  # repairs are distinct from source-issue replacement coding (#5273).
+  # A paused PR defers its unclaimed automatic repair without losing queue age.
+  # Manual requests and workflow owners retain their normal authorization.
   class RecheckIssueEligibility
     # RDR-077: goal -> automation capability, so the dequeue recheck asks the
     # same effective policy the entry points asked when the run was created.

@@ -48,7 +48,7 @@
   `spec/temporal/activities/evaluate_auto_release_activity_spec.rb`,
   `spec/jobs/auto_release_evaluation_job_spec.rb`.
 
-- [ ] **AUTOMATION-ACTIVATION-004** — Issue-scoped activation SHALL respect
+- [x] **AUTOMATION-ACTIVATION-004** — Issue-scoped activation SHALL respect
   the existing subtractive skip labels first: if an issue carries any effective
   auto-pick skip label, activation labels (including `paid-in-full`) SHALL NOT
   queue work for that issue. A pull request's own synchronized pause SHALL prevent
