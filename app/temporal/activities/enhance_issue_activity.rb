@@ -317,6 +317,7 @@ module Activities
 
       target = parsed[:repair_target]
       raise_parse_error!(agent_run, "incident repair target is missing") if target.to_s.strip.blank?
+      raise_parse_error!(agent_run, "incident repair target must be a string") unless target.is_a?(String)
 
       ExceptionHandler::RepairTarget.call(issue:, client:, target:)
     end
