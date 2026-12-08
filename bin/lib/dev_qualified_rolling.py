@@ -83,7 +83,7 @@ class QualifiedRolling:
 
     def read(self):
         journal = read_json(self.path)
-        if journal.get('protocol') != 1 or journal.get('kind') != 'qualified-rolling':
+        if type(journal.get('protocol')) is not int or journal['protocol'] != 1 or journal.get('kind') != 'qualified-rolling':
             raise HandoffError('unsupported qualified rolling journal')
         return journal
 
@@ -114,9 +114,12 @@ class QualifiedRolling:
                 raise HandoffError('qualified operating configuration changed')
         self.executor.verify_evidence(qualification)
         self.executor.preflight(qualification, False)
+        environment = self.executor.environment(qualification)
+        environment.update(BUNDLE_FROZEN='true', GOOD_JOB_EXECUTION_MODE='external',
+                           GOOD_JOB_ENABLE_CRON='false', GOOD_JOB_BOOTSTRAP_ON_START='false')
         output = self.manager.command(['bin/rails', 'runner', SCHEMA_CHECK],
                                       cwd=Path(qualification['target']),
-                                      environment=self.executor.environment(qualification), timeout=60)
+                                      environment=environment, timeout=60)
         if 'qualified_schema_ready' not in output.splitlines():
             raise HandoffError('target schema qualification is unavailable')
 
