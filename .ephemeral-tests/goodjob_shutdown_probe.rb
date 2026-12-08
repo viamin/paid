@@ -31,7 +31,7 @@ begin
   before = Process.clock_gettime(Process::CLOCK_MONOTONIC)
   capsule.shutdown(timeout: 25)
   row = GoodJob::Job.find_by(id: job.job_id)
-  result = { duration: duration, shutdown_seconds: Process.clock_gettime(Process::CLOCK_MONOTONIC) - before,
+  result = { job_id: job.job_id, duration: duration, shutdown_seconds: Process.clock_gettime(Process::CLOCK_MONOTONIC) - before,
     shutdown_complete: capsule.shutdown?, persisted: row.present?,
     performed: row&.performed_at.present?, finished: row&.finished_at.present?,
     native_running: row&.running? || false, claim_recorded: row&.locked_by_id.present?,
@@ -39,5 +39,5 @@ begin
   puts "goodjob_shutdown_probe:" + JSON.generate(result)
 ensure
   capsule.shutdown(timeout: 0)
-  GoodJob::Job.where(id: job.job_id).destroy_all if job
+  GoodJob::Job.where(id: job.job_id).destroy_all if job && duration.zero?
 end
