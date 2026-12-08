@@ -13504,10 +13504,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       result = activity.execute(project_id: project.id)
 
-      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
-        hash_including(type: "tdd_review_technical_stop")
-      )
-      expect(decision_types_for(result)).not_to include("queue_review_run")
+      expect(result.fetch(:prs_to_trigger)).to be_empty
+      expect(decision_types_for(result)).not_to include("queue_review_run", "queue_create_pr_run")
       blocker = PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)
         .find { |entry| entry["key"] == "tdd_review_capability" }
       expect(blocker).to include(
@@ -13528,8 +13526,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       result = activity.execute(project_id: project.id)
 
-      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
-        hash_including(type: "tdd_review_technical_stop", details: a_string_including("source issue"))
+      expect(result.fetch(:prs_to_trigger)).to be_empty
+      audit = OrchestrationDecision.where(project: project)
+        .where("inputs ->> 'record_id' = ?", pull_request.id.to_s).order(:id).last!
+      expect(audit.inputs.dig("metadata", "scan", "triggers")).to contain_exactly(
+        hash_including("type" => "tdd_review_technical_stop", "details" => a_string_including("source issue"))
       )
       expect(decision_types_for(result)).not_to include("queue_review_run", "queue_create_pr_run")
       expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
@@ -13549,8 +13550,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       result = activity.execute(project_id: project.id)
 
-      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
-        hash_including(type: "tdd_review_technical_stop", details: a_string_including("source issue"))
+      expect(result.fetch(:prs_to_trigger)).to be_empty
+      audit = OrchestrationDecision.where(project: project)
+        .where("inputs ->> 'record_id' = ?", pull_request.id.to_s).order(:id).last!
+      expect(audit.inputs.dig("metadata", "scan", "triggers")).to contain_exactly(
+        hash_including("type" => "tdd_review_technical_stop", "details" => a_string_including("source issue"))
       )
       expect(decision_types_for(result)).not_to include("queue_review_run", "queue_create_pr_run")
       expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty

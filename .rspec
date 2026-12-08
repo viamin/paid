@@ -4,7 +4,7 @@
 --profile 5
 --default-path .
 -I spec
---pattern spec/services/pull_requests/technical_merge_blockers_spec.rb,spec/services/tdd/classify_test_review_feedback_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb
+--pattern spec/services/pull_requests/technical_merge_blockers_spec.rb,spec/services/tdd/classify_test_review_feedback_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb,spec/services/automation/strategies/auto_review_spec.rb,spec/services/automation/strategies/auto_review_mixed_provider_behavior_spec.rb,spec/services/automation/strategies/auto_review_retry_semantics_spec.rb
 --seed 6048
 --format json
 --out tmp/test_prof/rspec-owner-6048.json

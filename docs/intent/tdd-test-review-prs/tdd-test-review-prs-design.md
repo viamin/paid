@@ -54,6 +54,9 @@ and the run-scoped file boundary checks in
   Owned stops use the linked non-PR source issue. If that link is missing or
   points to a PR, retain the stopped test-review phase and report the source
   link repair needed; do not fabricate ownership or dispatch another attempt.
+  The review strategy must retain that stop rather than turn its diagnostic
+  into a generic coding follow-up. The normal decision audit retains its
+  diagnostic; the legacy dispatch list stays empty.
 - Draft-round cap: test-revision follow-ups caused by a persistent rejected
   test verdict are subject to the same `max_draft_review_rounds` hard cap as
   every other automatic draft follow-up, including no-change outcomes. At the
