@@ -121,3 +121,17 @@
   `spec/services/containers/backends/local_docker_spec.rb`,
   `spec/services/containers/backends/remote_docker_spec.rb`,
   `spec/services/network_policy_spec.rb`.
+
+- [x] **LLM-ROUTING-014** — When isolated text execution returns a nonzero exit
+  status, Paid SHALL retain bounded process-return, termination-signal and
+  available memory-kill evidence before cleanup. Observed child signals SHALL
+  remain distinct from ordinary numeric exit codes. Missing OOM evidence SHALL
+  remain unknown. Diagnostic collection SHALL respect the existing deadline,
+  SHALL NOT mask the execution result, and SHALL expose only allowlisted
+  structural fields in request traces and persisted assessment receipts. It
+  SHALL NOT alter limits, provider classifications, retries or authority.
+  *Code:* `Containers::StandaloneTextExecutor`, `Llm::Request`,
+  `ReviewThreads::FollowupAssessment`.
+  *Tests:* `spec/services/containers/standalone_text_executor_spec.rb`,
+  `spec/services/llm/request_spec.rb`,
+  `spec/services/review_threads/followup_assessment_spec.rb`.
