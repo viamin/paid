@@ -33,6 +33,9 @@ All LLM calls go through `agent_harness` (`AgentHarness.send_message`,
 
 ## Stage 1 — Find (`Reviews::Verification::FindCandidates`)
 
+Existing ref consumers retain the recorded PR base identity. Review comparisons
+explicitly request the named branch tip, without changing that default.
+
 The pipeline resolves the current named base and admitted head, then retrieves
 their immutable comparison. Missing refs, a moved head, or an incomplete file
 list cannot become a clean review. A head move during retrieval uses the same

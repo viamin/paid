@@ -480,7 +480,7 @@ class GithubClient
   # @return [Array<Hash>] :filename, :status, :additions, :deletions, :patch
   # @spec REVIEW-VERIFY-007
   def detailed_pull_request_files(repo, number, max_files: 100, base_sha: nil, head_sha: nil)
-    refs = pull_request_ref_oids(repo, number)
+    refs = pull_request_ref_oids(repo, number, named_base: true)
     raise IncompleteComparisonError, "Current pull request refs are unavailable" if refs[:base].blank? || refs[:head].blank?
     if (base_sha && base_sha != refs[:base]) || (head_sha && head_sha != refs[:head])
       raise ComparisonMovedError, "Pull request refs moved before comparison"
@@ -1168,12 +1168,12 @@ class GithubClient
   # Reads the named base branch and immutable PR head over uncached GraphQL.
   # baseRefOid can retain a historical comparison base after main imports.
   # @spec FOCUSED-RUN-011
-  def pull_request_ref_oids(repo, number)
+  def pull_request_ref_oids(repo, number, named_base: false)
     owner, name = repo.split("/", 2)
     query = <<~GRAPHQL
       query($owner: String!, $name: String!, $number: Int!) {
         repository(owner: $owner, name: $name) {
-          pullRequest(number: $number) { baseRef { target { oid } } headRefOid }
+          pullRequest(number: $number) { baseRefOid baseRef { target { oid } } headRefOid }
         }
       }
     GRAPHQL
@@ -1182,7 +1182,8 @@ class GithubClient
     raise_graphql_errors(data, context: "reading refs for #{repo}##{number}")
     pull_request = data.dig("data", "repository", "pullRequest") || {}
 
-    { base: pull_request.dig("baseRef", "target", "oid"), head: pull_request["headRefOid"] }
+    base = named_base ? pull_request.dig("baseRef", "target", "oid") : pull_request["baseRefOid"]
+    { base: base, head: pull_request["headRefOid"] }
   end
 
   # Resolves a review thread on a pull request via GraphQL.
