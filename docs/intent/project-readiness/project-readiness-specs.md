@@ -81,7 +81,7 @@ prefix: PROJECT-READINESS
   `spec/requests/projects/service_containers_spec.rb`,
   `spec/models/agent_run_spec.rb`.
 
-- [x] **PROJECT-READINESS-007** — When an authorized operator explicitly
+- [ ] **PROJECT-READINESS-007** — When an authorized operator explicitly
   triggers bootstrap from a current `project_setup_pending` Inbox entry, the
   system SHALL queue one manual `bootstrap_readiness` run carrying the current
   readiness gaps and normal token accounting. It SHALL not create another
@@ -90,7 +90,9 @@ prefix: PROJECT-READINESS
   entry visible for a new explicit trigger, including its failure reason and
   a link to the run details. A successful Inbox trigger SHALL open the queued
   run's detail page; a refused trigger SHALL return to the Inbox with its
-  admission reason.
+  admission reason. An active `repository_profile_unavailable` gap SHALL refuse
+  bootstrap at the shared admission boundary for both HTTP and MCP callers,
+  even alongside known gaps, without creating an agent run or queue dispatch.
   It SHALL re-evaluate only after GitHub reports that the bootstrap PR merged,
   so the next snapshot is target-branch evidence.
   *Code:* `Projects::Readiness::Bootstrap`, `Projects::AgentRunsController`,

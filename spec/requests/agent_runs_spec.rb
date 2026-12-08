@@ -2457,6 +2457,21 @@ RSpec.describe "AgentRuns" do
         expect(response).to redirect_to(project_agent_run_path(project, run))
       end
 
+      it "refuses a direct bootstrap request when repository-profile evidence is unavailable" do # @spec PROJECT-READINESS-007 PROJECT-READINESS-014
+        project.update!(readiness_gaps: [
+          { "kind" => "repository_profile_unavailable", "description" => "Repository profile detection is unavailable.", "evidence" => {} }
+        ])
+        allow(ProcessRunQueueJob).to receive(:perform_later).and_call_original
+
+        expect {
+          post bootstrap_readiness_project_agent_runs_path(project)
+        }.not_to change(AgentRun, :count)
+
+        expect(response).to redirect_to(inbox_path)
+        expect(flash[:alert]).to include("Repository profile detection is unavailable")
+        expect(ProcessRunQueueJob).not_to have_received(:perform_later)
+      end
+
       it "does not queue a second unfinished bootstrap attempt" do
         create(:agent_run, project: project, goal: "bootstrap_readiness", status: "running")
 

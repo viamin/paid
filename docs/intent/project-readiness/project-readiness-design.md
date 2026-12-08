@@ -116,6 +116,11 @@ the top-level page. Their destinations do not render the `inbox-detail` Turbo
 frame, so frame-scoped navigation would otherwise replace the detail pane with
 Turbo's missing-content state.
 
+Bootstrap admission rejects an active `repository_profile_unavailable` gap
+under the project lock, before creating a run or dispatching the queue. HTTP
+and MCP callers share this boundary; hiding the Inbox action is not admission
+control. Other readiness, budget and unfinished-run checks remain in force.
+
 ## Bootstrap write boundary
 
 `bootstrap_readiness` is a distinct harness class, enforced at
