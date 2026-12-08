@@ -120,6 +120,11 @@ RSpec.describe "Mobile inbox API" do
   %w[blocked delivered].each do |disposition|
     context "with a #{disposition} no-output reassessment" do
       before do
+        client = instance_double(GithubClient, authenticated_login: nil, recent_issue_comments: [],
+          add_comment: nil, add_labels_to_issue: nil, remove_label_from_issue: nil,
+          remove_labels_from_issue: { removed: [], failed: [] })
+        allow(GithubClient).to receive(:new).and_return(client)
+        allow(Projects::EnsureStandardLabels).to receive(:call_best_effort)
         project.update!(label_mappings: { "needs_input" => "paid-needs-input" }, automation_on_label_enabled: false)
         run = create(:agent_run, :running, project:, issue:, iterations: 3, cost_cents: 100)
         issue.update!(paused: true)
@@ -127,11 +132,6 @@ RSpec.describe "Mobile inbox API" do
           Notifications::Publish.call(account:, source: "no_output_technical_block", subject: issue,
             severity: :error, blocking: true, title: "Old prerequisite", description: "Old prerequisite")
         end
-        client = instance_double(GithubClient, authenticated_login: nil, recent_issue_comments: [],
-          add_comment: nil, add_labels_to_issue: nil, remove_label_from_issue: nil,
-          remove_labels_from_issue: { removed: [], failed: [] })
-        allow(GithubClient).to receive(:new).and_return(client)
-        allow(Projects::EnsureStandardLabels).to receive(:call_best_effort)
         assessment = { "disposition" => disposition, "rationale" => "Current evidence identifies this outcome.",
           "next_action" => "Review the current prerequisite or acceptance evidence." }
         if disposition == "blocked"
