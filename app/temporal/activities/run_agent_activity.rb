@@ -411,7 +411,7 @@ module Activities
               "post_run_bookkeeping",
               runner,
               agent_run: agent_run,
-              on_heartbeat_failure: -> { execution_environment.stop_container(force: true) }
+              on_cancellation: -> { execution_environment.stop_container(force: true) }
             ) do
               # Evaluate pre-commit requirements against the working directory
               # before committing, so blocking failures prevent commits.
@@ -1848,7 +1848,7 @@ module Activities
         "preflight",
         runner,
         agent_run: agent_run,
-        on_heartbeat_failure: -> { execution_environment.stop_container(force: true) }
+        on_cancellation: -> { execution_environment.stop_container(force: true) }
       ) do
         run_runner_preflight!(
           agent_run: agent_run,
@@ -1914,7 +1914,7 @@ module Activities
         "executing",
         runner,
         agent_run: agent_run,
-        on_heartbeat_failure: -> { execution_environment.stop_container(force: true) }
+        on_cancellation: -> { execution_environment.stop_container(force: true) }
       ) do
         execution_environment.execute(
           command,
@@ -3248,7 +3248,7 @@ module Activities
     HEARTBEAT_INTERVAL = 30
     HEARTBEAT_RPC_TIMEOUT = 10
 
-    def with_periodic_heartbeat(*details, interval: HEARTBEAT_INTERVAL, agent_run: nil, on_heartbeat_failure: nil)
+    def with_periodic_heartbeat(*details, interval: HEARTBEAT_INTERVAL, agent_run: nil, on_cancellation: nil)
       context = Temporalio::Activity::Context.current_or_nil
       return yield unless context
 
@@ -3304,7 +3304,6 @@ module Activities
       worker.report_on_exception = false
       canceled = false
       interrupted = false
-      heartbeat_failed = false
       heartbeat_delivered = false
       begin
         # Periodically heartbeat while the worker thread is still running.
@@ -3314,17 +3313,15 @@ module Activities
             deliver_heartbeat(context, details)
           rescue Temporalio::Error::AsyncActivityCanceledError => error
             canceled = true
-            cancel_after_heartbeat_failure(on_heartbeat_failure, agent_run, details)
+            cancel_worker(on_cancellation, agent_run, details)
             raise Temporalio::Error::CanceledError.new(error.message), cause: error
           rescue Temporalio::Error::CanceledError
             canceled = true
-            cancel_after_heartbeat_failure(on_heartbeat_failure, agent_run, details)
+            cancel_worker(on_cancellation, agent_run, details)
             raise
           rescue StandardError => error
             record_heartbeat_delivery_failure(agent_run, details, error)
             interrupted = true
-            heartbeat_failed = true
-            cancel_after_heartbeat_failure(on_heartbeat_failure, agent_run, details)
             raise
           end
           record_heartbeat_delivered(agent_run, details) unless heartbeat_delivered
@@ -3356,10 +3353,6 @@ module Activities
             worker.kill if worker.alive?
           end
         elsif interrupted
-          # Heartbeat failure stops the backend exec first, then waits for
-          # the worker's ensure cleanup. Infinite-loop handling has no backend
-          # callback and proceeds directly to the thread interrupt fallback.
-          wait_for_worker(worker) if heartbeat_failed
           worker.raise(Interrupt) if worker.alive?
           # Poll instead of worker.join — Interrupt inherits from
           # SignalException (not StandardError), so Thread#join can
@@ -3425,7 +3418,7 @@ module Activities
       )
     end
 
-    def cancel_after_heartbeat_failure(callback, agent_run, details)
+    def cancel_worker(callback, agent_run, details)
       callback&.call
     rescue StandardError => error
       logger.warn(

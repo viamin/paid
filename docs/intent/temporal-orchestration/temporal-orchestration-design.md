@@ -394,7 +394,9 @@ client's synchronous async-activity heartbeat RPC. This makes server rejection
 and transport failure observable to the activity instead of relying on Core's
 fire-and-forget heartbeat enqueue. The ordinary activity-context heartbeat runs
 first so SDK cancellation stays responsive while the synchronous RPC uses a
-bounded deadline.
+bounded deadline. Delivery failure interrupts only the active container exec;
+the shared container remains running so the finite activity retry can reconnect
+to it and start the next attempt.
 
 ## Local rolling worker handoff
 

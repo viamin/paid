@@ -524,9 +524,10 @@
   after the server acknowledges it, and for a delivery failure. A heartbeat
   delivery failure SHALL stop the in-flight execution cooperatively and propagate
   to the existing finite activity retry policy; it SHALL not be swallowed as
-  provider failure or fabricated as progress. Healthy quiet execution SHALL
-  remain live, while a genuinely hung provider remains bounded by its existing
-  execution timeout.
+  provider failure, stop the shared container, or fabricate progress. The retry
+  SHALL be able to reconnect to the still-running container. Healthy quiet
+  execution SHALL remain live, while a genuinely hung provider remains bounded
+  by its existing execution timeout.
   Cancellation and a late attempt's terminal-state guard SHALL retain their
   existing cleanup and ownership behavior (#5969).
   *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`,

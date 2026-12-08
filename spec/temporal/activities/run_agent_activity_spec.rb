@@ -380,15 +380,12 @@ RSpec.describe Activities::RunAgentActivity do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
       allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_error)
       blocked_provider = Queue.new
-      cancellation = -> { blocked_provider << :stopped }
-      expect(cancellation).to receive(:call).and_call_original
 
       expect {
         activity.send(
           :with_periodic_heartbeat,
           "executing",
-          interval: 0.01,
-          on_heartbeat_failure: cancellation
+          interval: 0.01
         ) { blocked_provider.pop }
       }.to raise_error(Temporalio::Error::RPCError, "heartbeat RPC unavailable")
 
@@ -399,26 +396,6 @@ RSpec.describe Activities::RunAgentActivity do
           error_class: "Temporalio::Error::RPCError"
         )
       )
-    end
-
-    # @spec TEMPORAL-ORCHESTRATION-034
-    it "preserves the heartbeat failure when cooperative stop fails the worker" do
-      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
-      allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_error)
-      blocked_provider = Queue.new
-      cancellation = -> { blocked_provider << :stopped }
-
-      expect {
-        activity.send(
-          :with_periodic_heartbeat,
-          "executing",
-          interval: 0.01,
-          on_heartbeat_failure: cancellation
-        ) do
-          blocked_provider.pop
-          raise Containers::Provision::ExecutionError, "Docker exec error"
-        end
-      }.to raise_error(Temporalio::Error::RPCError, "heartbeat RPC unavailable")
     end
 
     # @spec TEMPORAL-ORCHESTRATION-034
@@ -501,7 +478,7 @@ RSpec.describe Activities::RunAgentActivity do
           :with_periodic_heartbeat,
           "test",
           interval: 0.01,
-          on_heartbeat_failure: cancellation
+          on_cancellation: cancellation
         ) { provider.pop }
       }.to raise_error(Temporalio::Error::CanceledError)
     end
@@ -513,19 +490,16 @@ RSpec.describe Activities::RunAgentActivity do
       heartbeat_error = Temporalio::Error::AsyncActivityCanceledError.new(cancellation_details)
       provider = Queue.new
       allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_error)
-      failure_callback = -> { provider << :stopped }
-      expect(failure_callback).to receive(:call).and_call_original
+      cancellation = -> { provider << :stopped }
+      expect(cancellation).to receive(:call).and_call_original
 
       expect {
         activity.send(
           :with_periodic_heartbeat,
           "test",
           interval: 0.01,
-          on_heartbeat_failure: failure_callback
-        ) do
-          provider.pop
-          raise Containers::Provision::ExecutionError, "Docker exec error"
-        end
+          on_cancellation: cancellation
+        ) { provider.pop }
       }.to raise_error(Temporalio::Error::CanceledError, "Activity canceled")
     end
 
@@ -3059,6 +3033,41 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#execute", :container_execution do
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "retries against the running container after heartbeat delivery fails" do
+      stub_const("Activities::RunAgentActivity::HEARTBEAT_INTERVAL", 0.01)
+      context = instance_double(Temporalio::Activity::Context)
+      activity_info = instance_double(Temporalio::Activity::Info, task_token: "activity-task-token")
+      heartbeat_handle = instance_double(Temporalio::Client::AsyncActivityHandle)
+      temporal_client = instance_double(Temporalio::Client, async_activity_handle: heartbeat_handle)
+      provider = Queue.new
+      attempts = 0
+
+      allow(context).to receive_messages(info: activity_info, heartbeat: nil)
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(context, context, nil)
+      allow(Paid).to receive(:temporal_worker_client).and_return(temporal_client)
+      allow(heartbeat_handle).to receive(:heartbeat).and_raise(
+        Temporalio::Error::RPCError.new("heartbeat RPC unavailable", code: 14, raw_grpc_status: nil)
+      )
+      allow(git_ops).to receive_messages(
+        head_sha: "pre_agent_sha_abc123",
+        commit_uncommitted_changes: false,
+        has_changes_since?: false
+      )
+      allow(container_service).to receive(:execute) do
+        attempts += 1
+        attempts == 1 ? provider.pop : exec_success
+      end
+      expect(container_service).not_to receive(:stop_container)
+
+      expect {
+        activity.execute(agent_run_id: agent_run.id)
+      }.to raise_error(Temporalio::Error::RPCError, "heartbeat RPC unavailable")
+
+      expect(container_service).to be_container_running
+      expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true)
+    end
+
     # @spec CONTAINER-RUNTIME-077
     it "records launch sizes when Docker rejects runner startup" do
       diagnostics = { argv_count: 3, argv_bytes: 150_440, max_argument_bytes: 150_000,
