@@ -118,6 +118,8 @@ module Activities
       outcome = classify_outcome(agent_run, output_present, diagnostic_output, no_code_required_rationale)
 
       track_phase(agent_run_id: agent_run_id, phase_key: "handle_no_output_issue_run", phase_group: "post", agent_run: agent_run, metadata: { outcome: outcome }) do
+        resolve_technical_block_notification(agent_run) unless outcome == "blocked"
+
         case outcome
         when "provider_error"
           handle_provider_error(client, agent_run, agent_summary)
@@ -140,7 +142,7 @@ module Activities
           agent_run.complete!
           agent_run.log!("system", "Completed without PR: #{outcome}")
         when "blocked"
-          handle_technical_block(agent_run)
+          handle_technical_block(client, agent_run)
           agent_run.complete!
           agent_run.log!("system", "Completed without PR: #{outcome}")
         else
@@ -440,12 +442,17 @@ module Activities
       post_recommend_close_comment(client, agent_run, agent_summary, delivered:)
     end
 
-    def handle_technical_block(agent_run) # @spec NO-OUTPUT-ISSUE-012
+    def handle_technical_block(client, agent_run) # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-029
       blocker = agent_run.reconciliation.dig("no_output_disposition", "blocker")
       issue = agent_run.issue
       return unless blocker && issue
 
-      issue.update!(paused: true) unless issue.paused?
+      if issue.paid_state == "needs_input"
+        issue.update!(paid_state: "in_progress", paused: true, needs_input_questions: nil)
+      elsif !issue.paused?
+        issue.update!(paused: true)
+      end
+      remove_needs_input_label(client, agent_run.project, issue, agent_run.id)
       Notifications::Publish.call(
         account: agent_run.project.account,
         source: "no_output_technical_block",
@@ -461,6 +468,14 @@ module Activities
           "release_condition" => blocker.fetch("release_condition"),
           "remediation_steps" => [ blocker.fetch("prerequisite"), blocker.fetch("release_condition") ]
         }
+      )
+    end
+
+    def resolve_technical_block_notification(agent_run)
+      Notifications::Resolve.call(
+        account: agent_run.project.account,
+        source: "no_output_technical_block",
+        subject: agent_run.issue
       )
     end
 
