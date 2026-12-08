@@ -264,7 +264,7 @@
   already own workers, compatible local snapshots SHALL reuse rolling handoff
   and rollback without changing the primary checkout or web service; GoodJob
   SHALL adopt the same committed source through
-  DEVELOPMENT-ENVIRONMENT-UPDATE-016.
+  DEVELOPMENT-ENVIRONMENT-UPDATE-021.
   Incompatible changes and uncaptured upstream updates SHALL defer explicitly;
   local snapshot operations SHALL NOT invoke setup or database pruning.
   *Tests:* `spec/support/dev_worker_generations_cases.py`,
@@ -308,7 +308,7 @@
   admission, retirement and rollback checks. Bootstrap, unpinned inputs and
   drained maintenance SHALL defer. The primary HEAD, index, pending edits and
   other services SHALL remain unchanged; GoodJob adoption SHALL follow
-  DEVELOPMENT-ENVIRONMENT-UPDATE-016. Checkout mutation or source races SHALL
+  DEVELOPMENT-ENVIRONMENT-UPDATE-021. Checkout mutation or source races SHALL
   defer before admission. Pending handoffs SHALL retain their existing pinned
   target. Receipts SHALL identify excluded primary changes and SHALL NOT
   authorize an adoption claim for the whole dirty primary source. Ordinary
@@ -346,3 +346,19 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
   NOT block reviewer execution or development-update completion, imply verified
   review readiness, or re-enable a disabled automatic prepared-image flag.
   *Tests:* `spec/services/review_dependency_images/prewarm_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-023** — When an operator requests a
+  qualified forward rolling adoption, Paid SHALL pin a clean private generation
+  to a freshly verified successful main revision, preserve editing source, and
+  require unchanged admission suppliers, shared pools, wrapper, shutdown,
+  worker configuration, data converter and Temporal SDK. Missing migrations,
+  dependencies, service identity or bounded workflow replay evidence SHALL defer
+  before replacement admission. Paid SHALL fence old pollers before serving
+  replacement work while preserving admitted owners and shared limits. Recovery
+  SHALL retain the exact target, refuse rollback and conflicting updates, and
+  never repeat an uncertain launch. Completion SHALL require exact old-worker
+  retirement and graceful GoodJob adoption; it SHALL NOT imply web adoption or
+  change disabled flags. Automatic updates SHALL retain conservative path checks.
+  *Code:* `bin/lib/dev_qualified_rolling.py`.
+  *Tests:* `spec/support/dev_qualified_rolling_cases.py`,
+  `spec/lib/paid/dev_qualified_rolling_spec.rb`.
