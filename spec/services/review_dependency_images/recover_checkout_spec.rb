@@ -168,6 +168,8 @@ RSpec.describe ReviewDependencyImages::RecoverCheckout do # @spec CONTAINER-RUNT
         expect { recover }.to raise_error(Containers::Provision::ProvisionError, /already active/)
         expect(old_service).not_to have_received(:cleanup)
       end
+      # Closing the client socket does not wait for server-side lock release.
+      expect(other.exec_params("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [ key ]).getvalue(0, 0)).to eq("t")
     ensure
       other.close
     end
