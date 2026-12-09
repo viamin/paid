@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern spec/services/reviews/verification/pipeline_spec.rb
+--seed 6212
+--format json
+--out tmp/test_prof/final-compare.json
