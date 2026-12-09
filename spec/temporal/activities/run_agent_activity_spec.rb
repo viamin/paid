@@ -3032,32 +3032,38 @@ RSpec.describe Activities::RunAgentActivity do
     end
   end
 
+  def stub_failed_heartbeat_then_successful_execution
+    context = instance_double(Temporalio::Activity::Context)
+    activity_info = instance_double(Temporalio::Activity::Info, task_token: "activity-task-token")
+    heartbeat_handle = instance_double(Temporalio::Client::AsyncActivityHandle)
+    temporal_client = instance_double(Temporalio::Client, async_activity_handle: heartbeat_handle)
+    provider = Queue.new
+    attempts = 0
+
+    allow(context).to receive_messages(info: activity_info, heartbeat: nil)
+    allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(context, context, nil)
+    allow(Paid).to receive(:temporal_worker_client).and_return(temporal_client)
+    allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_rpc_error)
+    allow(container_service).to receive(:execute) do
+      attempts += 1
+      attempts == 1 ? provider.pop : exec_success
+    end
+  end
+
+  def heartbeat_rpc_error
+    Temporalio::Error::RPCError.new("heartbeat RPC unavailable", code: 14, raw_grpc_status: nil)
+  end
+
   describe "#execute", :container_execution do
     # @spec TEMPORAL-ORCHESTRATION-034
     it "retries against the running container after heartbeat delivery fails" do
       stub_const("Activities::RunAgentActivity::HEARTBEAT_INTERVAL", 0.01)
-      context = instance_double(Temporalio::Activity::Context)
-      activity_info = instance_double(Temporalio::Activity::Info, task_token: "activity-task-token")
-      heartbeat_handle = instance_double(Temporalio::Client::AsyncActivityHandle)
-      temporal_client = instance_double(Temporalio::Client, async_activity_handle: heartbeat_handle)
-      provider = Queue.new
-      attempts = 0
-
-      allow(context).to receive_messages(info: activity_info, heartbeat: nil)
-      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(context, context, nil)
-      allow(Paid).to receive(:temporal_worker_client).and_return(temporal_client)
-      allow(heartbeat_handle).to receive(:heartbeat).and_raise(
-        Temporalio::Error::RPCError.new("heartbeat RPC unavailable", code: 14, raw_grpc_status: nil)
-      )
+      stub_failed_heartbeat_then_successful_execution
       allow(git_ops).to receive_messages(
         head_sha: "pre_agent_sha_abc123",
         commit_uncommitted_changes: false,
         has_changes_since?: false
       )
-      allow(container_service).to receive(:execute) do
-        attempts += 1
-        attempts == 1 ? provider.pop : exec_success
-      end
       expect(container_service).not_to receive(:stop_container)
 
       expect {
