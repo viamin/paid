@@ -1,6 +1,6 @@
 # Paid PR closeout and auto-pick unblock queue
 
-Snapshot: 2026-12-07 14:43 UTC. Refresh GitHub and Paid state before acting; this checklist
+Snapshot: 2026-12-06 18:43 UTC. Refresh GitHub and Paid state before acting; this checklist
 is a navigation aid, not merge authorization or current runtime evidence.
 
 ## Priority
@@ -20,34 +20,23 @@ Tracking: [#6154](https://github.com/viamin/paid/issues/6154).
 | [#5898](https://github.com/viamin/paid/pull/5898) | Bound stalled-closeout evidence queries | Merged as `ec1b6e06`; current full CI passed 32,919 examples with zero failures, including all 319 focused examples |
 | [#5894](https://github.com/viamin/paid/pull/5894) | Omit audit history from ordinary Project reads | Merged as `ea77cfeb`; current full CI passed 32,909 examples with zero failures, including all 453 focused examples; #6160 closed |
 
-The last verified checkout inventory (13:53 UTC) is at `ea1de55d`, with 60
-modified or untracked paths. Preserve all of them:
+At this snapshot the manually updated checkout is at `0564507a`, with nine
+remaining modified paths belonging to [#6162](https://github.com/viamin/paid/pull/6162).
+They match the scope-feature files at published `33e7531f`, which retained
+the prior `5b316524` implementation while importing accepted main. The prior
+full CI passed 33,037 examples with zero failures and five existing pending
+examples. Review found a provider-error retry-classification bug; its correction
+passed 159 examples and is being composed with the retained imports. There are no
+unbound modified paths in the verified inventory. Do not remove retained work
+or claim the checkout is clean.
 
-| Scope | Verified workspace binding | Remaining closeout |
-| --- | --- | --- |
-| [#6207](https://github.com/viamin/paid/pull/6207) | 29 feature paths match qualified `73ab7f2`; current `027eb409` changes only the dependency pin | Merged as `2aafbc20` after full CI passed 33,270 examples and all normal gates; #6206 closed, #6122 operating acceptance remains open |
-| [#6208](https://github.com/viamin/paid/pull/6208) | Initial guard app/spec match `384da8e`; two intent files contain only its owning additions | Initial full CI passed 33,262 examples; the corrected guard passed 965 examples across seven whole files and is awaiting combined full CI |
-| [#6166](https://github.com/viamin/paid/pull/6166) | Nine feature paths match `c5eb187` exactly | Five whole files passed 110 examples, including all eleven prior failures; current `18a5576` passed security and full CI (33,270 examples); independent review remains pending |
-| Accepted source | Ten paths match accepted `d5bb1489` | #6165 merged; #6103 remains open for fresh operating evidence |
-| Foreign work | Seven retained startup paths associated with #6189, plus the user note `in_progress_sessions.md` | Preserve these preimages; no claim that they equal the latest PR head |
-
-The #6208 follow-up preserves intended dependency edits, reports failed
-lockfiles without exposing contents, and uses existing retention for failed
-verification work. Its seven-file correction passed 965 examples after
-failing-first mutation, reconnect and cancellation checks. Combined full CI and
-operating adoption remain separate; the 13:53 workspace inventory predates it.
-
-[#6164](https://github.com/viamin/paid/pull/6164) merged as `0564507a`; #6092
-retains its original operating acceptance. [#6172](https://github.com/viamin/paid/pull/6172)
-merged as `2749c5b3`; source delivery does not establish scheduler adoption.
-[#5892](https://github.com/viamin/paid/pull/5892) merged as `aa521d34`; #5891
-retains operating migration, latency and collector acceptance.
-
-[#6203](https://github.com/viamin/paid/pull/6203) automatically merged as
-`8f3cb997` on December 7, closing #6202 and #6128 after its normal checks and
-review passed. Its qualified websocket-driver 0.9.2 pin is reused by the current
-PRs; it was not in the 13:53 workspace inventory. Refresh the dependency-install
-and worker-handoff receipts before assuming either has reached the local system.
+[#6164](https://github.com/viamin/paid/pull/6164) merged as `0564507a` after 94
+focused examples and full CI passed. #6092 remains open for its original
+operating acceptance. [#6172](https://github.com/viamin/paid/pull/6172) merged as
+`2749c5b3`; its source delivery does not establish operating scheduler adoption.
+[#5892](https://github.com/viamin/paid/pull/5892) merged as `aa521d34` after
+814 model/migration examples, full CI and a clean independent review passed.
+Issue #5891 remains open for operating migration, latency and collector acceptance.
 
 Keep preimages and reconcile the manually controlled checkout without removing
 foreign work. Do not claim auto-update is unblocked until its supported
@@ -67,15 +56,11 @@ Historical implementation evidence also remains in the owning issues and PRs.
 - [#5918](https://github.com/viamin/paid/pull/5918): merged as `cf161cc5`,
   retaining the manifest/encoding/entrypoint validation checks alongside
   accepted recovery behavior. Its earlier unique-contribution stop is resolved.
-- [#6142](https://github.com/viamin/paid/pull/6142): current `9d6ec4df`
-  retains its TIA changes and fork pin while importing the qualified security
-  pin. Thirteen whole files passed 158 examples; new full CI is pending. Its
-  dependency key still differs from the common review image; no image allowance
-  or matching-capability credit was renewed.
-- [#6011](https://github.com/viamin/paid/pull/6011): the 14:10 normal gate had
-  green checks and clear review/freshness/intent signals, but automatic
-  conflict-repair scope evidence remained unresolved. Preserve that gate;
-  #6207 source delivery alone does not complete the actual assessment.
+- [#6142](https://github.com/viamin/paid/pull/6142): TIA fallback improvements have
+  two dependency-input differences from registered Image6 (`Gemfile` and
+  `Gemfile.lock` at head `d4ea9341`). Follow its owner's current
+  matching-image and review work; the common explicit-image reuse proof does not
+  cover this PR.
 
 ## Acceptance boundaries to retain
 
