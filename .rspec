@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
+--default-path .
+--pattern {spec/models/agent_run_spec.rb,spec/services/agent_runs/recheck_issue_eligibility_spec.rb,spec/services/automation/phases/rollback_protection_concurrency_spec.rb,spec/services/automation/phases/rollback_protection_spec.rb,spec/services/issues/request_acceptance_audit_spec.rb,spec/services/partial_closeouts/auto_audit_concurrency_spec.rb,spec/services/partial_closeouts/auto_audit_spec.rb}
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/6082-accepted-main.json
+--seed 6082
