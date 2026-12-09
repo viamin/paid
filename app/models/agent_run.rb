@@ -3066,9 +3066,25 @@ class AgentRun < ApplicationRecord
     # @spec IMMUTABLE-IMAGE-002
     return if selection.blank?
 
-    metadata = external_metadata.is_a?(Hash) ? external_metadata.dup : {}
-    metadata[RUNTIME_IMAGE_KEY] = selection
-    persist_external_metadata_update!(metadata)
+    unless persisted?
+      metadata = external_metadata.is_a?(Hash) ? external_metadata.dup : {}
+      self.external_metadata = metadata.merge(RUNTIME_IMAGE_KEY => selection)
+      return
+    end
+
+    self.class.transaction(requires_new: true) do
+      value = self.class.connection.quote({ RUNTIME_IMAGE_KEY => selection }.to_json)
+      metadata = Arel.sql(
+        "(CASE WHEN jsonb_typeof(external_metadata) = 'object' " \
+        "THEN external_metadata ELSE '{}'::jsonb END) || #{value}::jsonb"
+      )
+      relation = self.class.where(id: id, container_id: container_id)
+      next false unless relation.update_all(external_metadata: metadata) == 1
+
+      self.external_metadata = relation.pick(:external_metadata)
+      clear_attribute_changes([ :external_metadata ])
+      true
+    end
   end
 
   def persist_external_metadata_update!(metadata)
@@ -3559,12 +3575,24 @@ class AgentRun < ApplicationRecord
   # already been re-dispatched to a different environment by the time teardown
   # finishes; an unconditional write here would silently wipe the new
   # environment's id out from under the run that is now using it.
-  def clear_execution_environment_reference_if_unchanged!(expected_container_id, also_clear: {})
+  def clear_execution_environment_reference_if_unchanged!(expected_container_id, also_clear: {}, also_match: {}, clear_runtime_image: false)
     updates = also_clear.merge(container_id: nil, container_host: nil)
-    cleared = self.class.where(id: id, container_id: expected_container_id).update_all(updates)
-    if container_id == expected_container_id
+    if clear_runtime_image
+      updates[:external_metadata] = Arel.sql(
+        "CASE WHEN jsonb_typeof(external_metadata) = 'object' " \
+        "THEN external_metadata - 'runtime_image' ELSE external_metadata END"
+      )
+    end
+    self.class.transaction(requires_new: true) do
+      relation = self.class.where(also_match.merge(id: id, container_id: expected_container_id))
+      next false unless relation.update_all(updates) == 1
+
+      next true unless container_id == expected_container_id && also_match.all? { |key, value| public_send(key) == value }
+
+      updates[:external_metadata] = self.class.where(id: id).pick(:external_metadata) if clear_runtime_image
       assign_attributes(updates)
-      clear_attribute_changes(updates.keys) if cleared == 1
+      clear_attribute_changes(updates.keys)
+      true
     end
   end
 
@@ -3920,45 +3948,30 @@ class AgentRun < ApplicationRecord
     false
   end
 
-  # Clears persisted container reference columns after a stale runner handle is
-  # cleaned up, so a subsequent provision starts from a clean slate. Also
-  # clears the recorded runtime image selection so a replacement container
-  # records the current catalog resolution instead of inheriting provenance
-  # from a container that no longer exists (RDR-059 / IMMUTABLE-IMAGE-002).
-  # Uses +update_columns+ to bypass validations (the run may be in an
-  # inconsistent state mid-reconciliation).
-  def clear_runner_reference!
-    @current_handle = nil
-    self.class.transaction(requires_new: true) do
-      update_columns(container_id: nil, container_host: nil, runner_handle: nil)
-      clear_runtime_image_selection!
-    end
-  end
-
   def reconcile_runner_handle_for_replacement!(runner, handle)
+    target_container_id = container_id
+    target_runner_handle = runner_handle
     ExecutionResource.schedule_cleanup_for!(agent_run: self)
     return cleanup_failed!(handle.identifier, handle.host) if runner.cleanup(handle: handle, force: true) == false
 
     # The stale machine's lifetime must be closed out here, before
-    # clear_runner_reference!/provision_via_runner's restamp moves
+    # provisioning's restamp moves
     # provisioning_started_at forward — cleanup_container never runs for
     # this handle, so this is the only place its usage gets recorded
     # (EXEC-USAGE-011).
     record_execution_usage_after_cleanup!(container_id: handle.identifier, container_host: handle.host)
-    clear_runner_reference!
-    true
+    cleared = clear_execution_environment_reference_for_runner_if_unchanged!(
+      target_container_id, target_runner_handle, clear_runtime_image: true
+    )
+    @current_handle = nil if cleared
+    cleared
   rescue ExecutionRunners::ProvisionError => e
     ExecutionResource.record_cleanup_failure_for!(agent_run: self, error: e)
     false
   end
 
   def reconcile_missing_container!
-    target_container_id = container_id
-    self.class.transaction(requires_new: true) do
-      clear_execution_environment_reference_if_unchanged!(target_container_id)
-      clear_runtime_image_selection!
-    end
-    true
+    clear_execution_environment_reference_if_unchanged!(container_id, clear_runtime_image: true)
   end
 
   def cleanup_failed!(container_id, container_host, error: nil)
@@ -3988,14 +4001,10 @@ class AgentRun < ApplicationRecord
     @current_handle = ExecutionRunners::RunnerHandle.from_json(target_runner_handle)
   end
 
-  def clear_execution_environment_reference_for_runner_if_unchanged!(expected_container_id, expected_runner_handle)
-    updates = { container_id: nil, container_host: nil, runner_handle: nil }
-    relation = self.class.where(id: id, container_id: expected_container_id, runner_handle: expected_runner_handle)
-    relation.update_all(updates)
-
-    return unless container_id == expected_container_id && runner_handle == expected_runner_handle
-
-    assign_attributes(updates)
+  def clear_execution_environment_reference_for_runner_if_unchanged!(expected_container_id, expected_runner_handle, clear_runtime_image: false)
+    clear_execution_environment_reference_if_unchanged!(expected_container_id,
+      also_clear: { runner_handle: nil }, also_match: { runner_handle: expected_runner_handle },
+      clear_runtime_image: clear_runtime_image)
   end
 
   def set_initiating_user_from_current_user
@@ -4472,13 +4481,10 @@ class AgentRun < ApplicationRecord
     ExecutionResource.schedule_cleanup_for!(agent_run: self)
     return cleanup_failed!(target_container_id, target_container_host) unless service.cleanup(force: true)
 
-    self.class.transaction(requires_new: true) do
-      clear_execution_environment_reference_if_unchanged!(target_container_id)
-      clear_runtime_image_selection!
-    end
-    ExecutionResource.mark_cleaned_for!(agent_run: self)
+    cleared = clear_execution_environment_reference_if_unchanged!(target_container_id, clear_runtime_image: true)
+    ExecutionResource.mark_cleaned_for!(agent_run: self) if cleared
     record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host)
-    true
+    cleared
   rescue StandardError => e
     Rails.logger.warn(
       message: "container_manager.reconcile_stale_failed",
