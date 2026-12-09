@@ -38,6 +38,8 @@
   SHALL reuse the unchanged 120-second exclusive SDK drain, record exact stop
   intent, revalidate the bound source after acknowledgement, retain target
   launch fences and refuse a launch plan while original services remain live.
+  The detached bootstrap SHALL use one Procfile flag form and an explicit target
+  working root so the private readiness directory cannot become the workspace.
   A rejected pre-stop callback SHALL retain maintenance phase and its exact
   worker snapshots without stop intent. Recovery SHALL retain the target and
   SHALL NOT repeat uncertain signals.
@@ -56,11 +58,21 @@
   matching executor assertions, unchanged services/profiles/shared capacity,
   loaded GoodJob identity, target-owned web health and a detached healthy
   supervisor. Web identity SHALL use supervisor ancestry, source pins and
-  actual listener ownership rather than process-title text.
+  actual listener ownership rather than process-title text. When Ruby erases all
+  kernel environment entries while rewriting its title, web source provenance
+  SHALL require its exact source-pinned `bin/dev-web` parent, stable owned process
+  identities and target working directory. Incorrect or nonempty unpinned
+  environments, unrelated launchers and ambiguous health ownership SHALL defer.
   It SHALL release only its target fences and retain old retirement
   evidence. Failed or changed boots SHALL remain incomplete. Recovery from a
   partial release SHALL accept only the recorded target instances. Ordinary
   updates from the retired editing workspace SHALL remain deferred.
+  An explicit finish-only preservation signature MAY acknowledge editing changes
+  after bootstrap, retaining the original prepared signature. It SHALL match
+  current source before and after verification, require unchanged shared
+  dependencies and operating configuration, and retain all target and retirement
+  guards. Malformed, stale or racing acknowledgements SHALL NOT release fences
+  or write a checkpoint. Ordinary finish SHALL continue refusing source drift.
   *Code:* `bin/dev`, `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
   *Tests:* `spec/support/dev_executor_handoff_cases.py`.
 
@@ -163,9 +175,18 @@
   cancelling owners or changing queues, task attempts, deadlines, concurrency
   or shutdown budgets. Process discovery SHALL emit only role PID/start-time
   identities, never raw process arguments, environment or credentials.
+  Explicit retirement of a historical acknowledged/stopped generation SHALL
+  preserve its original journal, require serialized ownership, prove every
+  original PID/start-time instance absent, verify a stable supervisor-identified
+  current cohort for both roles and require all recorded request paths absent.
+  Live or unknown originals, request ownership, cohort races, malformed metadata
+  and unknown visibility SHALL defer without changing workers or admission.
+  Retirement SHALL NOT acknowledge current quiescence or authorize stop/resume;
+  a new drain SHALL independently satisfy the existing acknowledgement contract.
   *Required tests:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/worker_admission_cohort_spec.rb`, the protocol's supplier and
   controller tests, and real unchanged-budget SDK/server adoption evidence.
+  *Retirement tests:* `spec/support/worker_admission_retirement_cases.py`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-018** — When the owner has accepted
   and deliberately activated the deferred-adoption policy after its bootstrap
@@ -264,7 +285,7 @@
   already own workers, compatible local snapshots SHALL reuse rolling handoff
   and rollback without changing the primary checkout or web service; GoodJob
   SHALL adopt the same committed source through
-  DEVELOPMENT-ENVIRONMENT-UPDATE-016.
+  DEVELOPMENT-ENVIRONMENT-UPDATE-021.
   Incompatible changes and uncaptured upstream updates SHALL defer explicitly;
   local snapshot operations SHALL NOT invoke setup or database pruning.
   *Tests:* `spec/support/dev_worker_generations_cases.py`,
@@ -308,7 +329,7 @@
   admission, retirement and rollback checks. Bootstrap, unpinned inputs and
   drained maintenance SHALL defer. The primary HEAD, index, pending edits and
   other services SHALL remain unchanged; GoodJob adoption SHALL follow
-  DEVELOPMENT-ENVIRONMENT-UPDATE-016. Checkout mutation or source races SHALL
+  DEVELOPMENT-ENVIRONMENT-UPDATE-021. Checkout mutation or source races SHALL
   defer before admission. Pending handoffs SHALL retain their existing pinned
   target. Receipts SHALL identify excluded primary changes and SHALL NOT
   authorize an adoption claim for the whole dirty primary source. Ordinary

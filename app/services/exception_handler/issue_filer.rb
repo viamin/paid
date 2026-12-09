@@ -200,6 +200,9 @@ module ExceptionHandler
         #{JSON.pretty_generate(@incident.context).truncate(2000)}
         ```
 
+        ## Repair acceptance target
+        Pending trusted incident analysis.
+
         ---
         *Filed automatically by Paid exception handler.*
       BODY

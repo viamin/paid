@@ -94,7 +94,7 @@ module Activities
     PERMISSION_REQUESTED_PATTERN = /permission requested:/i
     TOOL_PERMISSION_REJECTED_PATTERN = /the user rejected permission to use this specific tool call/i
 
-    def execute(input) # @spec NO-OUTPUT-ISSUE-001 NO-OUTPUT-ISSUE-002 NO-OUTPUT-ISSUE-003 NO-OUTPUT-ISSUE-004 NO-OUTPUT-ISSUE-005 NO-OUTPUT-ISSUE-008 NO-OUTPUT-ISSUE-010 NO-OUTPUT-ISSUE-011
+    def execute(input) # @spec NO-OUTPUT-ISSUE-001 NO-OUTPUT-ISSUE-002 NO-OUTPUT-ISSUE-003 NO-OUTPUT-ISSUE-004 NO-OUTPUT-ISSUE-005 NO-OUTPUT-ISSUE-008 NO-OUTPUT-ISSUE-010 NO-OUTPUT-ISSUE-011 NO-OUTPUT-ISSUE-012
       agent_run_id = input[:agent_run_id]
       output_present = input.fetch(:output_present, false)
 
@@ -135,12 +135,22 @@ module Activities
           record_no_progress_outcome(agent_run, issue, outcome:)
           agent_run.complete!
           agent_run.log!("system", "Completed without PR: #{outcome}")
+        when "delivered"
+          handle_recommend_close(client, agent_run, agent_summary, delivered: true)
+          agent_run.complete!
+          agent_run.log!("system", "Completed without PR: #{outcome}")
+        when "blocked"
+          handle_technical_block(client, agent_run)
+          agent_run.complete!
+          agent_run.log!("system", "Completed without PR: #{outcome}")
         else
           handle_recommend_close(client, agent_run, agent_summary)
           record_no_progress_outcome(agent_run, issue, outcome:)
           agent_run.complete!
           agent_run.log!("system", "Completed without PR: #{outcome}")
         end
+
+        resolve_obsolete_technical_block(agent_run, outcome)
 
         logger.info(
           message: "agent_execution.no_output_issue_run",
@@ -202,18 +212,24 @@ module Activities
     # that work was attempted, never that the source issue is resolved. Persist
     # the typed assessment before acting so retries do not make a second request
     # or turn an unchanged run into a different decision.
-    def no_output_disposition_for(agent_run, diagnostic_output) # @spec NO-OUTPUT-ISSUE-010 NO-OUTPUT-ISSUE-011
+    def no_output_disposition_for(agent_run, diagnostic_output) # @spec NO-OUTPUT-ISSUE-010 NO-OUTPUT-ISSUE-011 NO-OUTPUT-ISSUE-012
       persisted = agent_run.reconciliation.to_h["no_output_disposition"]
       continuation_authorized = continuation_authorized?(agent_run)
-      return persisted if valid_no_output_disposition?(persisted, continuation_authorized:)
+      revision = no_output_disposition_revision(agent_run.issue, diagnostic_output)
+      return persisted if valid_no_output_disposition?(persisted, continuation_authorized:) &&
+        agent_run.reconciliation.to_h["no_output_disposition_revision"] == revision
 
       assessment = Llm::AssessNoOutputDisposition.call(
         agent_run:, diagnostic_output:, continuation_authorized:
       )
-      agent_run.update!(reconciliation: agent_run.reconciliation.merge("no_output_disposition" => assessment))
+      agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+        "no_output_disposition" => assessment,
+        "no_output_disposition_revision" => revision,
+        "no_output_disposition_source" => "assessment"
+      ))
       assessment
     rescue Llm::AssessNoOutputDisposition::DispositionFailure, AgentHarness::ConfigurationError
-      fallback_no_output_disposition(agent_run)
+      fallback_no_output_disposition(agent_run, diagnostic_output)
     end
 
     def valid_no_output_disposition?(assessment, continuation_authorized:)
@@ -236,14 +252,22 @@ module Activities
         ).present?
     end
 
-    def fallback_no_output_disposition(agent_run)
+    def fallback_no_output_disposition(agent_run, diagnostic_output)
       assessment = {
         "disposition" => "needs_input",
         "rationale" => "Paid could not validate whether this no-PR run resolved the issue.",
         "next_action" => "Review the run output and state the remaining work or closure rationale before re-triggering."
       }
-      agent_run.update!(reconciliation: agent_run.reconciliation.merge("no_output_disposition" => assessment))
+      agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+        "no_output_disposition" => assessment,
+        "no_output_disposition_revision" => no_output_disposition_revision(agent_run.issue, diagnostic_output),
+        "no_output_disposition_source" => "unavailable"
+      ))
       assessment
+    end
+
+    def no_output_disposition_revision(issue, diagnostic_output)
+      Llm::AssessNoOutputDisposition.input_revision(issue:, diagnostic_output:)
     end
 
     def no_output_next_action(agent_run)
@@ -349,14 +373,14 @@ module Activities
     def handle_provider_error(client, agent_run, agent_summary)
       agent_run.fail!(error: "Provider error detected in output: #{agent_summary.to_s.truncate(500)}")
       agent_run.log!("system", "Failed: provider error detected in output (not a real agent response)")
-      transition_issue_to_failed(agent_run)
+      return unless transition_issue_to_failed(agent_run)
       remove_trigger_labels(client, agent_run.project, agent_run.issue, agent_run.id)
     end
 
     def handle_infrastructure_error(client, agent_run, agent_summary)
       agent_run.fail!(error: "Infrastructure error detected in output: #{agent_summary.to_s.truncate(500)}")
       agent_run.log!("system", "Failed: infrastructure error detected in output (container/sandbox failure)")
-      transition_issue_to_failed(agent_run)
+      return unless transition_issue_to_failed(agent_run)
       remove_trigger_labels(client, agent_run.project, agent_run.issue, agent_run.id)
     end
 
@@ -368,14 +392,21 @@ module Activities
       issue = agent_run.issue
       return unless issue
 
-      issue.update!(paid_state: "failed") if issue.paid_state != "failed"
+      transition_issue_unless_manual_review(issue) do
+        issue.update!(paid_state: "failed") if issue.paid_state != "failed"
+        true
+      end
     end
 
     def handle_needs_input(client, agent_run, agent_summary, next_action = nil)
       project = agent_run.project
       issue = agent_run.issue
       guidance = next_action.presence || "A trusted collaborator should reply with the details required to continue."
-      issue.update!(paid_state: "needs_input", needs_input_questions: [ guidance ])
+      transitioned = transition_issue_unless_manual_review(issue) do
+        issue.update!(paid_state: "needs_input", needs_input_questions: [ guidance ])
+      end
+      return unless transitioned
+
       add_needs_input_label(client, project, issue)
       remove_recommend_close_label(client, project, issue, agent_run.id)
       remove_trigger_labels(client, project, issue, agent_run.id)
@@ -400,7 +431,10 @@ module Activities
     def handle_no_code_required(client, agent_run, rationale) # @spec NO-OUTPUT-ISSUE-006
       project = agent_run.project
       issue = agent_run.issue
-      return unless issue.complete_unless_reopen_review_pending!(no_code_required_at: Time.current)
+      completed = transition_issue_unless_manual_review(issue) do
+        issue.complete_unless_reopen_review_pending!(no_code_required_at: Time.current)
+      end
+      return unless completed
 
       remove_trigger_labels(client, project, issue, agent_run.id)
       remove_needs_input_label(client, project, issue, agent_run.id)
@@ -408,14 +442,76 @@ module Activities
       post_no_code_required_comment(client, agent_run, rationale)
     end
 
-    def handle_recommend_close(client, agent_run, agent_summary)
+    # @spec NO-OUTPUT-ISSUE-012
+    def handle_recommend_close(client, agent_run, agent_summary, delivered: false)
       project = agent_run.project
       issue = agent_run.issue
-      issue.update!(paid_state: "recommend_close")
-      remove_trigger_labels(client, project, issue, agent_run.id)
-      remove_needs_input_label(client, project, issue, agent_run.id)
-      add_recommend_close_label(client, project, issue)
-      post_recommend_close_comment(client, agent_run, agent_summary)
+      transitioned = transition_issue_unless_manual_review(issue) do
+        next false if issue.paused? && issue.paid_state != "needs_input"
+
+        attributes = { paid_state: "recommend_close" }
+        attributes[:needs_input_questions] = nil if issue.paid_state == "needs_input"
+        issue.update!(attributes)
+        true
+      end
+      if transitioned
+        remove_trigger_labels(client, project, issue, agent_run.id) unless issue.paused?
+        remove_needs_input_label(client, project, issue, agent_run.id)
+        add_recommend_close_label(client, project, issue)
+      end
+      post_recommend_close_comment(client, agent_run, agent_summary, delivered:)
+    end
+
+    def transition_issue_unless_manual_review(issue)
+      issue.with_lock do
+        next false if issue.paid_state == "manual_review"
+
+        yield
+      end
+    end
+
+    def handle_technical_block(client, agent_run) # @spec NO-OUTPUT-ISSUE-012
+      blocker = agent_run.reconciliation.dig("no_output_disposition", "blocker")
+      issue = agent_run.issue
+      return unless blocker && issue
+
+      issue.with_lock do
+        if issue.paid_state == "needs_input"
+          issue.update!(paused: true, paid_state: "in_progress", needs_input_questions: nil)
+        elsif !issue.paused?
+          issue.update!(paused: true)
+        end
+      end
+      remove_needs_input_label(client, agent_run.project, issue, agent_run.id) unless issue.paid_state == "manual_review"
+      Notifications::Publish.call(
+        account: agent_run.project.account,
+        source: "no_output_technical_block",
+        subject: issue,
+        severity: :error,
+        blocking: true,
+        nav_section: "projects",
+        title: "No-output work is technically blocked",
+        description: blocker.fetch("prerequisite"),
+        metadata: {
+          "blocker_kind" => blocker.fetch("kind"),
+          "prerequisite" => blocker.fetch("prerequisite"),
+          "release_condition" => blocker.fetch("release_condition"),
+          "remediation_steps" => [ blocker.fetch("prerequisite"), blocker.fetch("release_condition") ]
+        }
+      )
+    end
+
+    # @spec NO-OUTPUT-ISSUE-012
+    def resolve_obsolete_technical_block(agent_run, outcome)
+      return unless %w[delivered recommend_close continue needs_input no_code_required].include?(outcome)
+      return if outcome == "needs_input" && agent_run.reconciliation["no_output_disposition_source"] != "assessment"
+      return if outcome == "no_code_required" && agent_run.issue.paid_state != "completed"
+
+      Notifications::Resolve.call(
+        account: agent_run.project.account,
+        source: "no_output_technical_block",
+        subject: agent_run.issue
+      )
     end
 
     def mark_complete_without_issue(agent_run)
@@ -572,7 +668,7 @@ module Activities
       )
     end
 
-    def post_recommend_close_comment(client, agent_run, agent_summary)
+    def post_recommend_close_comment(client, agent_run, agent_summary, delivered: false)
       project = agent_run.project
       automation_label = triggering_label_for(project)
       sanitized_summary = sanitize_summary_for_github(agent_summary)
@@ -581,8 +677,8 @@ module Activities
         RECOMMEND_CLOSE_COMMENT_MARKER,
         "**Recommend Close**",
         "",
-        "The agent completed but did not create a pull request. " \
-          "This issue may already be resolved, obsolete, or not actionable.",
+        delivered ? "Current delivery evidence was found. Paid has not accepted the source issue; use the normal acceptance and closure path." :
+          "The agent completed but did not create a pull request. This issue may already be resolved, obsolete, or not actionable.",
         ""
       ]
 
@@ -601,7 +697,11 @@ module Activities
         "add clarifying details and re-trigger the automation."
       end
 
-      lines.concat([
+      lines.concat(delivered ? [
+        "**Next steps:**",
+        "- Review current acceptance evidence and close through the normal closure path only if it is sufficient.",
+        ""
+      ] : [
         "**Next steps:**",
         "- If this issue is resolved, close it.",
         "- If more work is needed, #{retrigger_instruction}",
