@@ -87,7 +87,7 @@
 
 ## Comparison pinning
 
-- [x] **REVIEW-VERIFY-007** — The pipeline SHALL pin the PR head SHA before
+- [ ] **REVIEW-VERIFY-007** — The pipeline SHALL pin the PR head SHA before
   finding candidates, obtain a complete immutable comparison against the current
   named base branch, fetch verification code context at that SHA, and
   pin the merge base returned with that comparison, and re-check the head and
@@ -98,11 +98,14 @@
     publishing stale line comments; if the head or merge base changes again, the run SHALL
   fail without posting. The posted review payload SHALL carry `commit_id` =
   the pinned SHA. Missing refs and incomplete or oversized comparisons SHALL
-  fail without posting a clean review.
+  fail without posting a clean review. The container-review prompt SHALL use
+  the same head/merge-base stability rule; an unrelated named-base advance
+  SHALL NOT consume its one restart.
   *Code:* `app/services/reviews/verification/pipeline.rb`,
   `app/services/reviews/verification/post_tracked_review.rb`,
   `app/services/github_client.rb`.
-  *Tests:* `spec/services/reviews/verification/pipeline_spec.rb`,
+  *Tests:* `spec/services/prompts/goal_review_pull_request_spec.rb`,
+  `spec/services/reviews/verification/pipeline_spec.rb`,
   `spec/services/github_client_spec.rb`.
 
 - [x] **REVIEW-VERIFY-008** — Every inline comment SHALL reference a valid

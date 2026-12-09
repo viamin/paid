@@ -10,6 +10,12 @@ prefix: REVIEW-VERIFY
 > Find → Verify → Synthesize review pipeline piloted for the `paid_agent`
 > review method (#3898).
 
+Container review uses the same comparison identity as the verified-review pipeline:
+the admitted head and the merge base of the freshly fetched named base. A base
+advance that leaves that identity unchanged does not consume the one permitted
+restart. Missing refs or a changed head/merge base still fail closed after the
+existing restart budget.
+
 ## Purpose
 
 Today one containerized review run both *identifies* findings and *posts* the

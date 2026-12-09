@@ -78,16 +78,18 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
       expect(described_class::TEMPLATE).to match(/either pinned ref moved\s+again before posting/)
     end
 
-    it "returns failure when only the named base moved before posting" do
+    it "accepts an unrelated named-base advance with an unchanged comparison merge base" do
       checks = described_class::TEMPLATE.match(/Immediately before posting.*?```bash\n(.*?)```/m)[1]
       fixture = <<~'BASH'
         base_ref=main
-        base_sha=previous-base
+        merge_base_sha=stable-merge-base
         head_sha=current-head
         fetched_ref=
         git() {
           if [ "$1" = fetch ]; then
             fetched_ref="$4"
+          elif [ "$1" = merge-base ]; then
+            printf '%s' stable-merge-base
           elif [ "$fetched_ref" = refs/heads/main ]; then
             printf '%s' moved-base
           else
@@ -98,7 +100,7 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
 
       _stdout, stderr, status = Open3.capture3("bash", "-c", fixture + checks)
 
-      expect(status.exitstatus).to eq(1), stderr
+      expect(status.exitstatus).to eq(0), stderr
     end
 
     it "returns failure when only the head moved before posting" do
