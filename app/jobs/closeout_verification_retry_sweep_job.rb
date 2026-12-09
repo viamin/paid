@@ -3,7 +3,7 @@
 # Recovers eligible reviewed retry generations without restarting terminal runs.
 # @spec STAGED-CLOSEOUT-ADOPTION-015
 class CloseoutVerificationRetrySweepJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   BATCH_SIZE = 100
 

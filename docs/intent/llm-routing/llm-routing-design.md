@@ -182,3 +182,19 @@ credential mode, provenance, retries, and disposable-container cleanup.
 | Validate JSON locally | Subscription runners can perform text assessments | Requiring schema APIs excludes otherwise capable runners |
 | Reserve cleanup from candidate deadline | Prevents setup from receiving a second full execution allocation while retaining bounded removal and orphan-sweep recovery | Give cleanup unbounded time after execution |
 | Explicit failure without ownership | Prevents billing another tenant or silently using host credentials | Global vendor fallback hides incomplete configuration |
+
+## Isolated process failure evidence
+
+The standalone text wrapper records a failed child's return code and termination
+signal before translating it into the exec exit status. A signal is reported
+only from a negative child return code; exit 247 alone does not establish SIGKILL.
+The same receipt includes available cgroup v2 OOM-kill deltas, memory peak and
+memory limit. Missing kernel observations remain unknown.
+
+The executor retrieves a bounded, per-command receipt before container removal,
+within the existing request deadline and a short diagnostic observation limit.
+Missing or malformed receipts and diagnostic timeouts cannot replace the original
+execution outcome. Only allowlisted structural fields enter request attempt
+traces, assessment receipts and structured logs. No command text, environment,
+credential, provider output or raw diagnostic errors are retained. Memory limits,
+provider classification and retry policy remain unchanged.

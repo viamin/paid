@@ -5,7 +5,7 @@
 # shared retry service owns the locked claim and durable skip mechanics.
 # @spec AGENT-RETRY-014 AGENT-RETRY-015
 class RetryTimedOutIssueGoalJob < ApplicationJob
-  queue_as :default
+queue_as :within_30_seconds
 
   MAX_RETRIES = AgentRuns::TimeoutIssueGoalRetryPolicy::MAX_RETRIES
 

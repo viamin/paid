@@ -7,6 +7,7 @@ module Llm
   # Routes application text through owned, configured runners and credentials.
   class Request
     MAX_ATTEMPTS = 5
+    DEADLINE_PROTOCOL = 1
     FROZEN_ATTEMPT_TRACES = {}
     IMMEDIATE_ATTEMPT_TRACES = ObjectSpace::WeakMap.new
     FROZEN_ATTEMPT_TRACES_LOCK = Mutex.new
@@ -24,7 +25,7 @@ module Llm
 
     def initialize(prompt:, timeout:, agent_run: nil, project: nil, account: nil, user: nil, model: nil, runner: nil,
       fallback_runner_identifiers: [], per_runner_timeout: nil, response_validator: nil, request_id: nil, attempt_id: nil,
-      clock: Process.method(:clock_gettime))
+      clock: Process.method(:clock_gettime), deadline: nil)
       @runner_identifier = runner
       @model = model
       @agent_run = agent_run
@@ -46,9 +47,11 @@ module Llm
       @attempt_id = attempt_id
       @attempts = []
       @clock = clock
+      @enclosing_deadline = deadline
     end
 
     def call # @spec LLM-ROUTING-001 LLM-ROUTING-002 LLM-ROUTING-003 LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-008 LLM-ROUTING-009 LLM-ROUTING-012 LLM-ROUTING-013 MODEL-POLICY-015 MODEL-POLICY-016 MODEL-POLICY-024 PARTIAL-CLOSEOUT-031 PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-049 PARTIAL-CLOSEOUT-058 PARTIAL-CLOSEOUT-059
+      @deadline = [ monotonic_now + @timeout, @enclosing_deadline ].compact.min
       unless @user && (!@account || @user.account_id == @account.id)
         raise configuration_error("No owning user for this LLM request")
       end
@@ -58,7 +61,6 @@ module Llm
       @required_zdr = @project&.restricted? || agent_run&.external_metadata.to_h["zdr_required"] == true ||
         runners.first.zero_data_retention?
 
-      @deadline = monotonic_now + @timeout
       runners.each do |runner|
         remaining = @deadline - monotonic_now
         if remaining <= 0
@@ -221,6 +223,8 @@ module Llm
     end
 
     def perform_request(runner, timeout:, deadline:, attempt:)
+      attempt[:phase] = "setup"
+      phase_started = monotonic_now
       if runner.api_key? && runner.effective_api_secret.blank?
         raise AgentHarness::ConfigurationError, "Selected runner is missing its API credential"
       end
@@ -235,13 +239,46 @@ module Llm
       attempt[:model] = runtime.model
       validate_model_policy!(runner, @policy_model_id || runtime.model)
       text_transport_options = runner.api_key? ? {} : { text_transport: :cli }
+      timeout = [ timeout, deadline - monotonic_now ].min
+      raise AgentHarness::TimeoutError, "LLM request timeout exhausted during setup" unless timeout.positive?
+
+      finish_request_phase(attempt, phase_started)
+      attempt[:phase] = "provider"
+      phase_started = monotonic_now
       response = provider.send_message(prompt: @prompt, timeout: timeout, mode: :text, tools: :none, dangerous_mode: false,
         mcp_servers: [], provider_runtime: runtime, **text_transport_options)
+      raise AgentHarness::TimeoutError, "LLM request timeout exhausted during provider work" if monotonic_now >= deadline
       attempt[:provider] = response.provider.to_s if response.respond_to?(:provider) && response.provider.present?
       attempt[:model] = response.model if response.respond_to?(:model) && response.model.present?
       response
     ensure
-      executor&.close
+      original_error = $!
+      if executor&.respond_to?(:diagnostics)
+        attempt.merge!(executor.diagnostics.to_h.slice(*Containers::StandaloneTextExecutor::DIAGNOSTIC_FIELDS))
+      end
+      failed_phase = attempt[:phase] if original_error
+      finish_request_phase(attempt, phase_started) if phase_started
+      attempt[:phase] = "cleanup"
+      cleanup_started = monotonic_now
+      begin
+        executor&.close
+      rescue StandardError => cleanup_error
+        raise unless original_error
+
+        Rails.logger.warn(message: "llm.request_cleanup_failed", agent_run_id: agent_run&.id,
+          error_class: cleanup_error.class.name, original_error_class: original_error.class.name)
+      ensure
+        finish_request_phase(attempt, cleanup_started)
+        attempt[:phase] = failed_phase if failed_phase
+      end
+    end
+
+    def finish_request_phase(attempt, started)
+      elapsed_ms = ((monotonic_now - started) * 1000).round
+      (attempt[:phase_elapsed_ms] ||= {})[attempt[:phase]] = elapsed_ms
+      Rails.logger.info(message: "llm.request_phase", agent_run_id: agent_run&.id,
+        runner_id: attempt[:runner_id], ordinal: attempt[:ordinal], phase: attempt[:phase], elapsed_ms:,
+        remaining_ms: [ ((@deadline - monotonic_now) * 1000).round, 0 ].max)
     end
 
     attr_reader :agent_run

@@ -4,7 +4,7 @@
 class ReconcileImageExecutionsJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :maintenance
+queue_as :within_5_minutes
   self.perform_timeout = 60
   MAX_ATTEMPTS = 3
   BATCH_SIZE = 2

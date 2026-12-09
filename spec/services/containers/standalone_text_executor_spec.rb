@@ -86,6 +86,24 @@ RSpec.describe Containers::StandaloneTextExecutor do
     end
   end
 
+  # @spec LLM-ROUTING-014
+  it "distinguishes a killed child from a program that exits with numeric status 247" do
+    Dir.mktmpdir("paid-process-diagnostic", "/tmp") do |directory|
+      [ [ "import os,signal; os.kill(os.getpid(),signal.SIGKILL)", -9, 9 ],
+        [ "raise SystemExit(247)", 247, nil ] ].each_with_index do |(command, child_code, signal), index|
+        path = File.join(directory, "receipt-#{index}.json")
+        header = { command: [ "python3", "-c", command ], stdin_bytes: 0, preparation: [], diagnostic_path: path }.to_json
+        stdout, _stderr, status = Open3.capture3(
+          { "PAID_MAX_OUTPUT_BYTES" => "4096", "PAID_CREDENTIAL_IDENTITY" => nil },
+          "python3", "-c", described_class::MATERIALIZE_COMMAND, stdin_data: header + "\n")
+
+        expect(status.exitstatus).to eq(247)
+        expect(stdout).to be_empty
+        expect(JSON.parse(File.read(path))).to include("process_exit_code" => child_code, "termination_signal" => signal)
+      end
+    end
+  end
+
   context "with managed Claude native credentials" do # @spec SUBSCRIPTION-RUNNER-AUTH-018
     let(:runner) { user.runners.find_by!(runner_key: "claude") }
     let(:native) do
@@ -179,6 +197,112 @@ RSpec.describe Containers::StandaloneTextExecutor do
     ensure
       executor&.close
     end
+  end
+
+  # @spec LLM-ROUTING-014
+  it "collects bounded failure diagnostics before cleanup without changing exit 247" do
+    receipt = { exec_exit_code: 247, process_exit_code: -9, termination_signal: 9,
+      oom_killed: true, memory_peak_bytes: 1_073_741_824, memory_limit_bytes: 1_073_741_824,
+      secret: "must not escape" }.to_json
+    stub_text_exec do |_selected, command, _options, _stream|
+      command.include?(described_class::READ_DIAGNOSTIC) ? [ [ receipt ], [], 0 ] : [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+    result = executor.execute([ "provider", "request" ])
+
+    expect(result.exit_code).to eq(247)
+    expect(executor.diagnostics).to include(diagnostic_status: "available", process_exit_code: -9,
+      termination_signal: 9, oom_killed: true, memory_limit_bytes: 1_073_741_824)
+    expect(executor.diagnostics.to_json).not_to include("secret", "must not escape")
+    executor.close
+    expect(backend).to have_received(:delete_container).with(container, force: true)
+  end
+
+  # @spec LLM-ROUTING-014
+  it "preserves the original failure when diagnostic collection times out" do
+    stub_text_exec do |_selected, command, _options, _stream|
+      raise Docker::Error::TimeoutError, "private backend diagnostic" if command.include?(described_class::READ_DIAGNOSTIC)
+
+      [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+    expect(executor.execute([ "provider" ]).exit_code).to eq(247)
+    expect(executor.diagnostics).to eq(diagnostic_status: "unavailable")
+  ensure
+    executor&.close
+  end
+
+  # @spec LLM-ROUTING-014
+  it "does not diagnose OOM from an ordinary exit code or an absent kernel observation" do
+    receipt = { exec_exit_code: 247, process_exit_code: 247, termination_signal: nil }.to_json
+    stub_text_exec do |_selected, command, _options, _stream|
+      command.include?(described_class::READ_DIAGNOSTIC) ? [ [ receipt ], [], 0 ] : [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+    executor.execute([ "provider" ])
+
+    expect(executor.diagnostics).to include(diagnostic_status: "available", process_exit_code: 247)
+    expect(executor.diagnostics).not_to have_key(:termination_signal)
+    expect(executor.diagnostics).not_to have_key(:oom_killed)
+  ensure
+    executor&.close
+  end
+
+  # @spec LLM-ROUTING-014
+  it "does not spend another diagnostic allowance after the execution deadline" do
+    now = 0.0
+    stub_text_exec do |_selected, command, _options, _stream|
+      raise "Diagnostic read exceeded deadline" if command.include?(described_class::READ_DIAGNOSTIC)
+
+      now = 30.0
+      [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30, clock: ->(*) { now })
+
+    expect(executor.execute([ "provider" ]).exit_code).to eq(247)
+    expect(executor.diagnostics).to eq(diagnostic_status: "deadline_exhausted")
+  ensure
+    executor&.close
+  end
+
+  # @spec LLM-ROUTING-014
+  it "rejects oversized and malformed diagnostic receipts without masking failure" do
+    [ "not json", "x" * 4097, { exec_exit_code: 247, process_exit_code: -8 }.to_json ].each do |receipt|
+      stub_text_exec do |_selected, command, _options, _stream|
+        command.include?(described_class::READ_DIAGNOSTIC) ? [ [ receipt ], [], 0 ] : [ [], [], 247 ]
+      end
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+      expect(executor.execute([ "provider" ]).exit_code).to eq(247)
+      expect(executor.diagnostics).to eq(diagnostic_status: "unavailable")
+      executor.close
+    end
+  end
+
+  # @spec LLM-ROUTING-014
+  it "does not let diagnostic logging replace the original exit code" do
+    stub_text_exec { [ [], [], 247 ] }
+    allow(Rails.logger).to receive(:info).and_raise(IOError, "log unavailable")
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+    expect(executor.execute([ "provider" ]).exit_code).to eq(247)
+  ensure
+    executor&.close
+  end
+
+  # @spec LLM-ROUTING-014
+  it "propagates cancellation during diagnostic collection" do
+    stub_text_exec do |_selected, command, _options, _stream|
+      raise AgentHarness::CancelledError, "cancelled" if command.include?(described_class::READ_DIAGNOSTIC)
+
+      [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+    expect { executor.execute([ "provider" ]) }.to raise_error(AgentHarness::CancelledError)
+    expect(backend).to have_received(:delete_container).with(container, force: true)
   end
 
   # @spec LLM-ROUTING-003 LLM-ROUTING-005

@@ -525,9 +525,7 @@ RSpec.describe PartialCloseouts::Reconcile do
   end
 
   it "raises the intended validation when the agent gap omits a title" do
-    created = OpenStruct.new(number: 446, html_url: "https://example.test/issues/446", id: 446, title: "Fallback", body: "")
-    allow(client).to receive(:create_issue).and_return(created)
-    allow(Issues::UpsertFromGithub).to receive(:call).and_return(create(:issue, project: project, github_number: 446))
+    allow(client).to receive(:create_issue)
 
     expect {
       described_class.call(agent_run: run, assessment: gaps([ { "criterion" => "dispatch", "body" => "Wire dispatch" } ]))
@@ -648,17 +646,19 @@ RSpec.describe PartialCloseouts::Reconcile do
 
   # @spec NO-OUTPUT-ISSUE-007
   it "records the created number before the local upsert so a crash mid-reconcile does not duplicate the issue" do
-    created = OpenStruct.new(number: 448, html_url: "https://example.test/issues/448", id: 448, title: "Finish dispatch", body: "")
+    owner_number = parent.github_number + 1
+    created = OpenStruct.new(number: owner_number, html_url: "https://example.test/issues/#{owner_number}",
+      id: owner_number, title: "Finish dispatch", body: "")
     allow(client).to receive(:create_issue).and_return(created)
     allow(Issues::UpsertFromGithub).to receive(:call).and_raise(StandardError, "upsert crashed")
 
     expect {
       described_class.call(agent_run: run, assessment: gaps([ { "criterion" => "dispatch", "title" => "Finish dispatch", "body" => "Wire dispatch" } ]))
     }.to raise_error(StandardError, "upsert crashed")
-    expect(run.reconciliation.dig("gaps", "0", "owner_issue_number")).to eq(448)
+    expect(run.reconciliation.dig("gaps", "0", "owner_issue_number")).to eq(owner_number)
 
     # A later sync landed the created issue locally; the retry must reuse it.
-    synced = create(:issue, project: project, github_number: 448, github_state: "open")
+    synced = create(:issue, project: project, github_number: owner_number, github_state: "open")
     allow(Issues::UpsertFromGithub).to receive(:call).and_call_original
 
     described_class.call(agent_run: run, assessment: gaps([ { "criterion" => "dispatch", "title" => "Finish dispatch", "body" => "Wire dispatch" } ]))

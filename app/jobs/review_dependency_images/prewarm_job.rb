@@ -2,7 +2,7 @@
 
 # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-022
 class ReviewDependencyImages::PrewarmJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_5_minutes
   self.max_attempts = 1
   self.perform_timeout = 300
 

@@ -28,6 +28,8 @@ module Containers
       cpu_quota: 100_000,
       pids_limit: 100
     }.freeze
+    DIAGNOSTIC_FIELDS = %i[process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes diagnostic_status].freeze
+    READ_DIAGNOSTIC = "import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read(4097))".freeze
     OUTPUT_LIMIT_EXIT_CODE = 86
     MATERIALIZE_COMMAND = <<~'PYTHON'.freeze
       import json, os, pathlib, selectors, signal, subprocess, sys, threading, urllib.request
@@ -70,6 +72,20 @@ module Containers
       limit = int(os.environ["PAID_MAX_OUTPUT_BYTES"])
       for name in ("PAID_CREDENTIAL_URL", "PAID_CREDENTIAL_IDENTITY", "PAID_MAX_OUTPUT_BYTES"):
           environment.pop(name, None)
+      def memory_value(name):
+          try:
+              return int(pathlib.Path("/sys/fs/cgroup/" + name).read_text().strip())
+          except (OSError, ValueError):
+              return None
+
+      def oom_kills():
+          try:
+              values = dict(line.split() for line in pathlib.Path("/sys/fs/cgroup/memory.events").read_text().splitlines())
+              return int(values["oom_kill"])
+          except (OSError, ValueError, KeyError):
+              return None
+
+      oom_before = oom_kills()
       process = subprocess.Popen(command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
       def feed_stdin():
           try:
@@ -102,8 +118,27 @@ module Containers
           if exceeded:
               break
       process.wait()
+      if process.returncode != 0 and header.get("diagnostic_path"):
+          oom_after = oom_kills()
+          receipt = {
+              "exec_exit_code": 86 if exceeded else process.returncode & 255,
+              "process_exit_code": process.returncode,
+              "termination_signal": -process.returncode if process.returncode < 0 else None,
+              "memory_peak_bytes": memory_value("memory.peak"),
+              "memory_limit_bytes": memory_value("memory.max"),
+          }
+          if oom_before is not None and oom_after is not None and oom_after >= oom_before:
+              receipt["oom_killed"] = oom_after > oom_before
+          try:
+              descriptor = os.open(header["diagnostic_path"], os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+              with os.fdopen(descriptor, "w") as stream:
+                  json.dump(receipt, stream)
+          except OSError:
+              pass
       sys.exit(86 if exceeded else process.returncode)
     PYTHON
+
+    attr_reader :diagnostics
 
     def initialize(account:, runner:, timeout:, deadline: nil, clock: Process.method(:clock_gettime))
       @account = account
@@ -114,6 +149,8 @@ module Containers
     end
 
     def execute(command, timeout: nil, env: {}, preparation: nil, stdin_data: nil, output_observer: nil, **) # @spec LLM-ROUTING-003 LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-013
+      @diagnostics = nil
+      @diagnostic_path = "/tmp/paid-text-diagnostic-#{SecureRandom.hex(12)}.json"
       validate_input_size!(command, env, preparation, stdin_data)
       raise AgentHarness::TimeoutError, "Isolated text request timed out" if deadline_expired?
 
@@ -189,7 +226,7 @@ module Containers
       input = stdin_data.to_s
       header = { "command" => Array(command).map(&:to_s),
                  "preparation" => preparation_file_writes(preparation),
-                 "stdin_bytes" => input.bytesize }.to_json
+                 "stdin_bytes" => input.bytesize, "diagnostic_path" => @diagnostic_path }.to_json
       payload = header.dup.force_encoding(Encoding::BINARY)
       payload << "\n" << input.b
       StringIO.new(payload)
@@ -419,6 +456,7 @@ module Containers
       timeout = bounded_timeout(timeout)
       raise AgentHarness::TimeoutError, "Isolated text request timed out" unless timeout.positive?
 
+      diagnostic_deadline = monotonic_now + timeout
       timed_out = false
       finished = false
       mutex = Mutex.new
@@ -453,6 +491,10 @@ module Containers
         end
       end
       exit_code = Array(result).last
+      mutex.synchronize do
+        finished = true
+        completion.broadcast
+      end
       if output_exceeded
         raise AgentHarness::Error, "Isolated text request exceeded the #{MAX_OUTPUT_BYTES}-byte output limit"
       end
@@ -462,6 +504,7 @@ module Containers
       raise AgentHarness::TimeoutError, "Isolated text request timed out" if timed_out || exit_code.to_i == 124
       raise AgentHarness::Error, "Isolated text execution failed: exit status unavailable" if exit_code.nil?
 
+      capture_failure_diagnostics(exit_code.to_i, deadline: diagnostic_deadline) unless exit_code.to_i.zero?
       AgentHarness::CommandExecutor::Result.new(stdout: stdout, stderr: stderr,
         exit_code: exit_code.to_i, duration: nil)
     rescue Docker::Error::TimeoutError
@@ -476,6 +519,46 @@ module Containers
         completion&.broadcast
       end
       watchdog&.join(1)
+    end
+
+    # @spec LLM-ROUTING-014
+    def capture_failure_diagnostics(exit_code, deadline:)
+      @diagnostics = { diagnostic_status: "unavailable" }
+      timeout = [ 1.0, deadline - monotonic_now ].min
+      timeout = [ timeout, @deadline - monotonic_now ].min if @deadline
+      if timeout <= 0
+        @diagnostics[:diagnostic_status] = "deadline_exhausted"
+        return
+      end
+      stdout, _stderr, status = Containers.backend.exec_in_container(@container,
+        [ "python3", "-c", READ_DIAGNOSTIC, @diagnostic_path ], wait: timeout, deadline: timeout)
+      raw = Array(stdout).join
+      return unless status == 0 && raw.bytesize <= 4096
+
+      receipt = JSON.parse(raw)
+      return unless receipt.is_a?(Hash) && receipt["exec_exit_code"] == exit_code
+
+      code = receipt["process_exit_code"]
+      return unless code.is_a?(Integer) && (-64..255).cover?(code) && (code & 255) == exit_code
+
+      @diagnostics = { diagnostic_status: "available", process_exit_code: code }
+      @diagnostics[:termination_signal] = -code if code.negative? && receipt["termination_signal"] == -code
+      @diagnostics[:oom_killed] = receipt["oom_killed"] if [ true, false ].include?(receipt["oom_killed"])
+      %i[memory_peak_bytes memory_limit_bytes].each do |field|
+        value = receipt[field.to_s]
+        @diagnostics[field] = value if value.is_a?(Integer) && (0..1_000_000_000_000).cover?(value)
+      end
+    rescue AgentHarness::CancelledError
+      raise
+    rescue StandardError
+      @diagnostics = { diagnostic_status: "unavailable" }
+    ensure
+      begin
+        Rails.logger.info(message: "containers.standalone_text_executor.failure_diagnostic",
+          account_id: account.id, runner_id: runner.id, exec_exit_code: exit_code, **@diagnostics)
+      rescue StandardError
+        nil
+      end
     end
 
     def cleanup!

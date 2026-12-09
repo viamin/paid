@@ -173,9 +173,13 @@
   scan-time auto-merge eligibility and the last-mile merge activity, SHALL
   create an actionable `merge_approval` Inbox entry with a human-review
   summary, and SHALL require a human to remove it before automatic merging can
-  resume, including when `auto_merge_mode` is `all`. Existing labels SHALL NOT
-  be automatically removed when policy settings change. PR prose SHALL NOT be
-  parsed as a merge-control signal.
+  resume, including when `auto_merge_mode` is `all`. A terminal execution stop
+  on a draft pull request SHALL remain separately owned technical-recovery work
+  and SHALL NOT itself create a merge decision, while an explicit
+  `paid-hold-review` on that pull request SHALL remain an independent visible
+  human-only decision. Existing labels SHALL NOT be automatically removed when
+  policy settings change. PR prose SHALL NOT be parsed as a merge-control
+  signal.
   *Code:* `app/services/automation/strategies/auto_merge.rb`,
   `app/temporal/activities/merge_pull_request_activity.rb`,
   `app/services/inbox/merge_approval.rb`,
@@ -245,6 +249,20 @@
   SHALL re-read both base and head before publishing. Unavailable and stale
   outcomes are immutable, idempotent records, while a later successful bounded
   request may supersede unavailable evidence for the same artifact range.
+
+- [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
+  SHALL use one finite 45-second monotonic deadline, including provider metadata,
+  comparisons, isolated semantic preparation/execution/cleanup, and immutable
+  publication. Provider work SHALL reduce the remaining semantic allocation;
+  publication SHALL retain a bounded reserve within the same deadline. Exhaustion
+  SHALL never start a fallback or publish approval, and ordinary adapter rescues
+  SHALL not swallow the enclosing deadline or cancellation. Bounded phase timing
+  SHALL identify setup, comparison, semantic and publication costs without prompts,
+  credentials or raw provider output. Existing authority, tenant checks, immutable
+  evidence, finite retry attempts and merge stops remain authoritative.
+  *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`,
+  `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
+  `spec/services/llm/request_spec.rb`.
 
 - [x] **AUTO-MERGE-011** — When an automatic merge-conflict repair run
   reaches existing-PR completion, the completion activity SHALL bound the

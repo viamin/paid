@@ -4,7 +4,7 @@ module ConflictRepairs
   # Reuses the manual assessor with automatic authority and admitted-range fences.
   # @spec AUTO-MERGE-015
   class AutomaticScopeReassessment < ReassessScope
-    SCOPE_RECOVERY_PROTOCOL = 2
+    SCOPE_RECOVERY_PROTOCOL = 3
     private
 
     def requesting_actor_authorized?

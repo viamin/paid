@@ -4,7 +4,7 @@
 # state. Running this asynchronously keeps the AgentRun commit path aligned
 # with adjacent callbacks that enqueue background work.
 class FailureRecoveryDecisionJob < ApplicationJob
-  queue_as :default
+queue_as :within_5_minutes
 
   def perform(agent_run_id, run_snapshot = {})
     agent_run = AgentRun.find_by(id: agent_run_id)

@@ -55,6 +55,26 @@ RSpec.describe Activities::DismissEscalationActivity do
         expect(issue.operational_failure_reset_at).to eq(operational_failure_reset_at)
       end
 
+      # @spec PR-ESCALATION-032
+      it "preserves counters and allowances when a recovered failure streak is dismissed by the system" do
+        issue.update!(
+          pr_escalation_reason: Issue::PR_ESCALATION_REASON_FAILURE_STREAK,
+          pr_auto_continue_token_limit_override_usage: 100,
+          pr_auto_continue_token_limit_override_allowance: 50
+        )
+
+        activity.execute(issue_id: issue.id, owner_initiated: false)
+
+        issue.reload
+        expect(issue.pr_review_phase).to eq("ready")
+        expect(issue.review_goal_retry_count).to eq(3)
+        expect(issue.pr_followup_count).to eq(2)
+        expect(issue.draft_review_count).to eq(11)
+        expect(issue.stuck_confirmation_count).to eq(2)
+        expect(issue.pr_auto_continue_token_limit_override_usage).to eq(100)
+        expect(issue.pr_auto_continue_token_limit_override_allowance).to eq(50)
+      end
+
       it "cleans up stale escalation labels locally" do
         activity.execute(issue_id: issue.id)
 
@@ -93,6 +113,29 @@ RSpec.describe Activities::DismissEscalationActivity do
         event = OrchestrationDecision.last
         expect(event.decision_type).to eq("resume")
         expect(event.context["decision_status"]).to eq("applied")
+      end
+
+      # @spec PR-ESCALATION-032
+      it "records system recovery provenance in the resume decision" do
+        evidence = {
+          head_sha: "abc123",
+          review_run_id: 99,
+          review_completed_at: "2026-12-08T10:00:00Z"
+        }
+
+        activity.execute(
+          issue_id: issue.id,
+          owner_initiated: false,
+          escalation_reason: Issue::PR_ESCALATION_REASON_FAILURE_STREAK,
+          recovery_evidence: evidence
+        )
+
+        event = OrchestrationDecision.last
+        expect(event.inputs).to include(
+          "owner_initiated" => false,
+          "escalation_reason" => "failure_streak",
+          "recovery_evidence" => evidence.stringify_keys
+        )
       end
 
       it "still returns dismissed: true when decision logging fails" do

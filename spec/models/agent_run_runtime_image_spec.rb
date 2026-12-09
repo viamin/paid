@@ -63,8 +63,6 @@ RSpec.describe AgentRun do
         "resolved_image" => "ghcr.io/acme/paid-agent@sha256:#{'a' * 64}",
         "digest" => "sha256:#{'a' * 64}"
       )
-      allow(agent_run).to receive(:cleanup_container)
-
       agent_run.send(:reconcile_stale_container!, nil)
 
       expect(agent_run.reload.container_id).to be_nil
@@ -72,26 +70,31 @@ RSpec.describe AgentRun do
     end
   end
 
-  describe "#clear_runner_reference!" do
-    it "clears the recorded runtime image selection alongside container_id and runner_handle" do
-      agent_run = create(
-        :agent_run,
-        container_id: "dead-container-id",
-        container_host: "remote",
-        runner_handle: { "runner_type" => "local_docker" }
-      )
+  describe "#provision_execution_environment" do
+    # @spec CONTAINER-RUNTIME-016 IMMUTABLE-IMAGE-002
+    it "replaces a dead runner environment without inheriting its image selection" do
+      agent_run = create(:agent_run, container_id: "dead-container-id", container_host: "local")
+      old_handle = ExecutionRunners::RunnerHandle.new(runner_type: :local_docker,
+        identifier: "dead-container-id", host: "local", workspace_ref: "paid-workspace-#{agent_run.id}", metadata: {})
+      new_handle = old_handle.with(identifier: "fresh-container-id")
+      agent_run.update!(runner_handle: old_handle.to_storage)
       agent_run.record_runtime_image_selection!(
         "requested_image" => "paid-agent:latest",
         "resolved_image" => "ghcr.io/acme/paid-agent@sha256:#{'a' * 64}",
         "digest" => "sha256:#{'a' * 64}"
       )
+      FeatureFlags.enable!(:execution_runner_enabled, project: agent_run.project)
+      runner = instance_double(ExecutionRunners::LocalDockerRunner, running?: false, cleanup: true, provision: new_handle)
+      allow(ExecutionRunners).to receive(:resolve_for).with(agent_run).and_return(runner)
+      allow(Containers::PoolManager).to receive(:new).with(project: agent_run.project)
+        .and_return(instance_double(Containers::PoolManager, acquire: nil))
+      allow(PoolReplenishmentJob).to receive(:perform_later)
 
-      agent_run.send(:clear_runner_reference!)
+      expect(agent_run.provision_execution_environment).to be_success
 
-      expect(agent_run.reload.container_id).to be_nil
-      expect(agent_run.container_host).to be_nil
-      expect(agent_run.runner_handle).to be_nil
-      expect(agent_run.runtime_image_selection).to be_nil
+      expect(runner).to have_received(:cleanup).with(handle: old_handle, force: true)
+      expect(agent_run.reload).to have_attributes(container_id: "fresh-container-id", container_host: "local", runner_handle: new_handle.to_storage)
+      expect(agent_run.runtime_image_selection).to include("resolved_image" => "paid-agent:latest", "digest" => nil)
     end
   end
 end

@@ -4,6 +4,19 @@
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
+- [x] **CONTAINER-RUNTIME-086** — Before an ordinary coding image is admitted
+  for a repository revision whose frozen dependencies require Temporal's native
+  source build, Paid SHALL provide the repository-pinned Rust, Cargo, protoc,
+  libclang, and unzip inputs in that nonroot isolated image and smoke-test the
+  frozen dependency installation and `require "temporalio"` against the exact
+  lockfile revision. The receipt SHALL retain the image digest when available;
+  a mutable tag remains unavailable provenance rather than an asserted image
+  identity. A failed readiness check SHALL prevent that image from being
+  represented as ready and name rebuilding/publishing a compatible image as
+  the bounded recovery; it SHALL not retry coding work or reset its allowance.
+  *Tests:* `spec/config/agent_image_build_script_spec.rb`,
+  `scripts/test-agent-image-inner.sh`.
+
 - [x] **CONTAINER-RUNTIME-058** — When a selected run host differs from a
   configured service's host, Paid SHALL provision a separate host-scoped runtime
   on the selected host without moving or stopping existing consumers. Runtime
@@ -33,6 +46,18 @@
   `spec/services/containers/mcp_provisioner_tool_install_arm_spec.rb`.
   *Code:* `Containers::Provision#host_config`, `Containers::ProvisionForChat#host_config`,
   `Containers::McpProvisioner#create_hardened_tool_sidecar_container`.
+
+- [x] **CONTAINER-RUNTIME-062** — When CodeGraph configures Claude Code in a
+  hardened agent container, it SHALL honor `CLAUDE_CONFIG_DIR` and write the
+  effective global MCP configuration in the existing writable private Claude
+  directory. The image smoke acceptance SHALL execute that setup under the
+  production automatic-target command, writable config mounts, read-only
+  rootfs, non-root user, dropped-capability, and no-new-privileges contract,
+  then inspect the CodeGraph MCP entry. A setup failure SHALL remain explicit
+  while normal agent execution continues without the optional integration.
+  *Tests:* `scripts/test-agent-image.sh`,
+  `spec/services/containers/token_optimization_spec.rb`.
+  *Code:* `docker/agent/Dockerfile`, `Containers::TokenOptimization`.
 
 - [x] **CONTAINER-RUNTIME-060** — Trusted ownership, credential-directory,
   sealing, and firewall setup SHALL execute with bounded temporary root
@@ -1281,6 +1306,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   review credit or satisfy missing merge validation. Actual unposted execution
   failures SHALL retain bounded provider retries. A newly compatible unattempted
   image or changed head MAY permit normal recovery within existing budgets.
+  Attempt and retry identity SHALL use the recorded checkout head, then legacy
+  pre-run head, then admitted head when checkout provenance is absent. A merge-base
+  SHALL NOT establish the reviewed head or override later checkout provenance.
   *Code:* `ReviewDependencyImages::AutomaticSelection`,
   `Activities::ScanPaidPrsActivity`.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
@@ -1319,3 +1347,37 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/reviews/environment_blocked_runs_spec.rb`,
   `spec/services/pull_requests/progress_state_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_retry_limit_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-085** — When fallback publication stages a changed
+  `Gemfile.lock` or `gems.locked`, Paid SHALL validate its checksum metadata with
+  Bundler in the existing owning container before committing. Option-like paths
+  SHALL remain literal validator arguments. Invalid metadata,
+  empty RubyGems checksums on any recorded platform, or unavailable validation
+  SHALL refuse the commit while preserving staged work. Failure SHALL identify
+  affected staged paths and a Bundler repair/retry route in bounded diagnostics,
+  without including file contents or raw command output. Paid-owned verification
+  SHALL NOT publish lockfile mutations it introduces, including otherwise valid
+  metadata changes; intended agent edits present before verification SHALL remain.
+  Lockfile failures SHALL use existing post-run failure retention and SHALL NOT
+  mark the responsible run successful. Inspection SHALL preserve bounded
+  reconnect retries and cancellation outcomes; a reconnect failure reported
+  through inspection SHALL retain the existing operational-failure
+  classification for PR escalation.
+  Validation SHALL support installed Bundler 2 and 4 APIs and resolve PATH
+  sources against the lockfile's adjacent Gemfile or gems.rb. Invalid metadata
+  and unavailable parser/environment context SHALL have distinct diagnostics.
+  Staged and inspected Git path boundaries SHALL survive normal execution
+  sanitation without merging filenames or losing embedded whitespace. Invalid
+  or unavailable path transport SHALL refuse publication, not truncate evidence.
+  Verification inspection SHALL run only when resolved before-commit checks
+  execute; empty, performance-only and after-commit-only configurations SHALL
+  retain their no-container evaluation path.
+  Valid intentional
+  upgrades, legacy checksum-free locks and non-RubyGems sources SHALL retain
+  their native semantics. Validation SHALL NOT rewrite pins, fetch dependencies,
+  create another container, renew authority or replace normal CI/review gates.
+  *Tests:* `spec/models/agent_run_spec.rb`,
+  `spec/services/containers/git_operations_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `Containers::GitOperations#validate_staged_files!`,
+  `Activities::RunAgentActivity#evaluate_pre_commit_requirements`.

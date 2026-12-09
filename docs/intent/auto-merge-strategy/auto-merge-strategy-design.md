@@ -37,7 +37,10 @@ settle it, and the pull-request, run, and issue evidence in a durable
 operator-visible update; the label remains the merge blocker. Held PRs appear
 in the Inbox's merge-approval lane with a human-review summary, even if
 ordinary approval/check signals have not yet been evaluated. A human releases
-the hold by removing the label.
+the hold by removing the label. A terminal execution stop on a draft PR remains
+technical-recovery work and does not itself create a merge decision, but it
+does not absorb or suppress an explicit `paid-hold-review`: the recovery action
+and the concrete human-only decision remain independently visible.
 
 Technical merge blockers are Paid state on the pull request, independent of
 GitHub labels and label integration mode. Each bounded entry identifies a stable
@@ -352,3 +355,22 @@ fields only. Scope evidence uses the current base and requires the current head
 to match the producer artifact. Missing refs, a moved head or failed ref reads
 produce an unavailable assessment without an LLM request or additional budget.
 Exact-range assessment reuse requires a fresh match of those identities.
+
+## Standalone reassessment deadline
+
+Artifact-only scope recovery shares its existing 45-second perform ceiling across
+provider reads, comparisons, isolated semantic work and immutable publication.
+Comparison and setup time cannot grant a fresh inference budget. The assessor
+reserves publication time within that ceiling and uses a dedicated abort that
+ordinary adapter error handlers cannot turn into a retry. Expiration yields
+unavailable evidence only while bounded publication remains possible; otherwise
+the existing finite job retry path retains the unresolved scope stop. Structured
+phase timing names the boundary and elapsed budget without provider content.
+This does not renew the producer, allow coding, or change retry allowances.
+
+The standalone job's existing timeout wraps tenant/query-monitor setup as well
+as its perform body. Its absolute deadline reaches the assessor and text route;
+model resolution reduces the provider allocation, and late responses are not
+accepted. Scope consumer protocol 3 requires the inherited job wrapper and all
+assessor components, plus text deadline protocol 1. Missing or mixed loaded
+capabilities prevent new automatic admission without charging an allowance.

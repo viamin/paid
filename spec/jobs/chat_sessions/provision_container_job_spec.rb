@@ -234,8 +234,8 @@ RSpec.describe ChatSessions::ProvisionContainerJob, type: :job do
   end
 
   describe ".good_job_concurrency_config" do
-    it "runs on the low-priority queue" do
-      expect(described_class.queue_name).to eq("low_priority")
+    it "runs in the five-minute background pool" do
+      expect(described_class.queue_name).to eq("within_5_minutes")
     end
 
     it "limits provisioning to one job per account" do

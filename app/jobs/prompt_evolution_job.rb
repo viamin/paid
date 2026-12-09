@@ -8,7 +8,7 @@
 #
 # Skips prompts that already have a running A/B test or lack a current version.
 class PromptEvolutionJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_1_hour
 
   # Minimum completed runs required in the lookback window before
   # a prompt is considered for evolution.

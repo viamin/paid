@@ -3909,8 +3909,26 @@ module Activities
     # Evaluates pre-commit requirements for the agent run.
     # Returns a hash with :passed, :results, and :blocking keys.
     def evaluate_pre_commit_requirements(agent_run)
-      PreCommitRequirements::Evaluate.call(agent_run: agent_run)
+      return { passed: true, results: [], blocking: false } if PreCommitRequirements::Evaluate.requirements_for(agent_run).empty?
+
+      execution_environment = with_change_detection_retry(agent_run, operation: "dependency_lockfile_inspection") do
+        reconnect_container(agent_run)
+      end
+      git_ops = Containers::GitOperations.new(container_service: execution_environment, agent_run: agent_run)
+      git_ops.with_preserved_dependency_locks do
+        PreCommitRequirements::Evaluate.call(agent_run: agent_run)
+      end
+    rescue Temporalio::Error::CanceledError
+      raise
+    rescue Containers::GitOperations::Error => e
+      raise Temporalio::Error::ApplicationError.new(
+        "Post-run dependency lockfile validation failed: #{e.message}",
+        type: POST_RUN_BOOKKEEPING_ERROR_TYPE,
+        non_retryable: true
+      )
     rescue => e
+      raise if e.is_a?(Temporalio::Error::ApplicationError) && e.type == POST_RUN_BOOKKEEPING_ERROR_TYPE
+
       logger.warn(
         message: "agent_execution.pre_commit_evaluation_failed",
         agent_run_id: agent_run.id,
@@ -3950,6 +3968,8 @@ module Activities
       begin
         attempt += 1
         yield(attempt)
+      rescue Temporalio::Error::CanceledError
+        raise
       rescue StandardError => e
         transient = transient_container_error?(e)
 
@@ -4414,6 +4434,7 @@ module Activities
       {
         "sufficient_context": true or false,
         "comment_body": "Markdown comment with implementation context or concise numbered questions",
+        "repair_target": "Concrete, assessable repair criterion when the issue contains a pending repair acceptance target",
         "questions": [
           {
             "question": "One short standalone question?",
@@ -4439,6 +4460,13 @@ module Activities
       - ...
       ### Suggested approach
       - ...
+
+      When the issue contains `## Repair acceptance target` followed by `Pending trusted incident analysis.`,
+      include a non-empty `repair_target`. Ground it in the recorded incident and the owning
+      codebase intent. It must be a concrete criterion that an acceptance audit can assess;
+      do not claim that the incident has recovered. If the incident lacks enough context,
+      make the target a specific clarification or technical investigation with an owner and
+      a release condition. Do not add this field for ordinary issues.
 
       If sufficient_context is false, include a non-empty `questions` array and
       make comment_body include the same concise numbered question labels:

@@ -25,6 +25,20 @@ RSpec.describe Llm::Request do
     allow(standalone_executor).to receive(:close)
   end
 
+  # @spec LLM-ROUTING-014
+  it "keeps structural executor diagnostics in the request attempt trace" do
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(standalone_executor).to receive(:diagnostics).and_return(
+      process_exit_code: -9, termination_signal: 9, oom_killed: true, memory_limit_bytes: 1_073_741_824,
+      diagnostic_status: "available")
+    allow(response).to receive(:success?).and_return(false)
+
+    result = described_class.call(agent_run: run, prompt: "Assess", timeout: 30)
+
+    expect(described_class.attempt_trace_for(result).fetch(:attempts).sole).to include(
+      process_exit_code: -9, termination_signal: 9, oom_killed: true, diagnostic_status: "available")
+  end
+
   # @spec LLM-ROUTING-001 LLM-ROUTING-003 LLM-ROUTING-005
   it "uses a disposable text container for a configured subscription" do
     owner.settings.update!(kb_chat_runner: runner.routing_key)
@@ -70,6 +84,48 @@ RSpec.describe Llm::Request do
     expect(standalone_executor).to have_received(:close)
   end
 
+  # @spec AUTO-MERGE-011 LLM-ROUTING-013
+  it "identifies setup timeouts separately from provider execution" do
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(Runners::ResolveTierModel).to receive(:call).and_raise(AgentHarness::TimeoutError, "setup stalled")
+
+    expect {
+      described_class.call(agent_run: run, prompt: "Assess", timeout: 30)
+    }.to raise_error(AgentHarness::TimeoutError) { |error|
+      attempt = described_class.attempt_trace_for(error).fetch(:attempts).last
+      expect(attempt).to include(phase: "setup", phase_elapsed_ms: include("setup" => be_a(Numeric)))
+    }
+    expect(provider).not_to have_received(:send_message)
+  end
+
+  # @spec AUTO-MERGE-011 LLM-ROUTING-013
+  it "retains the provider failure phase after successful cleanup" do
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_raise(AgentHarness::TimeoutError, "provider stalled")
+
+    expect {
+      described_class.call(agent_run: run, prompt: "Assess", timeout: 30)
+    }.to raise_error(AgentHarness::TimeoutError) { |error|
+      attempt = described_class.attempt_trace_for(error).fetch(:attempts).last
+      expect(attempt).to include(phase: "provider",
+        phase_elapsed_ms: include("setup" => be_a(Numeric), "provider" => be_a(Numeric), "cleanup" => be_a(Numeric)))
+    }
+    expect(standalone_executor).to have_received(:close)
+  end
+
+  # @spec AUTO-MERGE-011 LLM-ROUTING-006
+  it "preserves an interrupt when executor cleanup also fails" do
+    interrupt = Interrupt.new("cancelled")
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(provider).to receive(:send_message).and_raise(interrupt)
+    allow(standalone_executor).to receive(:close).and_raise(IOError, "cleanup unavailable")
+
+    expect {
+      described_class.call(agent_run: run, prompt: "Assess", timeout: 30)
+    }.to raise_error { |error| expect(error).to equal(interrupt) }
+    expect(standalone_executor).to have_received(:close)
+  end
+
   # @spec LLM-ROUTING-013
   it "carries one candidate deadline across setup and provider execution" do
     now = 100.0
@@ -81,6 +137,57 @@ RSpec.describe Llm::Request do
     expect(Containers::StandaloneTextExecutor).to have_received(:new).with(
       hash_including(account: project.account, runner: runner, timeout: 60, deadline: 160.0)
     )
+  end
+
+  # @spec LLM-ROUTING-013 AUTO-MERGE-011
+  it "does not start provider work after model resolution exhausts the enclosing deadline" do
+    now = 100.0
+    clock = ->(_) { now }
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(Runners::ResolveTierModel).to receive(:call).and_wrap_original do |method, **options|
+      result = method.call(**options)
+      now = 120.0
+      result
+    end
+
+    expect {
+      described_class.call(agent_run: run, prompt: "Assess", timeout: 60, deadline: 120.0, clock:)
+    }.to raise_error(AgentHarness::TimeoutError)
+
+    expect(provider).not_to have_received(:send_message)
+    expect(standalone_executor).to have_received(:close)
+  end
+
+  # @spec LLM-ROUTING-013 AUTO-MERGE-011
+  it "passes only the budget remaining after model resolution to the provider" do
+    now = 100.0
+    clock = ->(_) { now }
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(Runners::ResolveTierModel).to receive(:call).and_wrap_original do |method, **options|
+      result = method.call(**options)
+      now = 110.0
+      result
+    end
+
+    described_class.call(agent_run: run, prompt: "Assess", timeout: 60, deadline: 120.0, clock:)
+
+    expect(provider).to have_received(:send_message).with(hash_including(timeout: 10.0))
+  end
+
+  # @spec LLM-ROUTING-013
+  it "deducts model setup from an ordinary request's configured timeout" do
+    now = 100.0
+    clock = ->(_) { now }
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(Runners::ResolveTierModel).to receive(:call).and_wrap_original do |method, **options|
+      result = method.call(**options)
+      now = 110.0
+      result
+    end
+
+    described_class.call(agent_run: run, prompt: "Assess", timeout: 30, clock:)
+
+    expect(provider).to have_received(:send_message).with(hash_including(timeout: 20.0))
   end
 
   # @spec LLM-ROUTING-013

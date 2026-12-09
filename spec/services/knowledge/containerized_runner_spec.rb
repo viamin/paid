@@ -15,6 +15,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       Docker::Container,
       id: "collector123",
       info: { "Config" => { "Env" => [] } },
+      json: {},
       start: true,
       stop: true,
       delete: true,

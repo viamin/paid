@@ -112,6 +112,61 @@ RSpec.describe Activities::MarkEscalatedActivity do
     allow(github_client).to receive(:recent_issue_comments).and_return([])
   end
 
+  describe "#failure_streak_still_holds?", :no_db do
+    let(:project) { instance_double(Project, pr_escalation_limits_suspended?: false, max_pr_followup_runs: 3) }
+    let(:issue) { instance_double(Issue, pr_review_phase: "ready") }
+    let(:head_updated_at) { Time.zone.parse("2026-05-15 12:00:00") }
+
+    # @spec PR-ESCALATION-032
+    it "does not restore a stale escalation after progress resets its streak" do
+      progress = instance_double(PullRequests::ProgressState::Result,
+        consecutive_unsuccessful_automatic_runs: 0,
+        last_meaningful_progress_at: head_updated_at,
+        last_meaningful_progress_run_id: 99)
+      allow(PullRequests::ProgressState).to receive(:call).with(
+        project:,
+        issue:,
+        current_head_sha: "current-head",
+        require_current_head_review: true
+      ).and_return(progress)
+
+      expect(activity.send(:failure_streak_still_holds?, project, issue,
+        current_head_sha: "current-head")).to be(false)
+    end
+
+    it "keeps the escalation when the current streak remains at the limit" do
+      progress = instance_double(PullRequests::ProgressState::Result,
+        consecutive_unsuccessful_automatic_runs: 3,
+        last_meaningful_progress_at: nil,
+        last_meaningful_progress_run_id: nil)
+      allow(PullRequests::ProgressState).to receive(:call).with(
+        project:,
+        issue:,
+        current_head_sha: "current-head",
+        require_current_head_review: true
+      ).and_return(progress)
+
+      expect(activity.send(:failure_streak_still_holds?, project, issue,
+        current_head_sha: "current-head")).to be(true)
+    end
+
+    it "keeps the escalation when governing head evidence is unavailable" do
+      expect(activity.send(:failure_streak_still_holds?, project, issue,
+        current_head_sha: nil)).to be(true)
+    end
+
+    it "keeps the escalation when an empty streak has no durable recovery evidence" do
+      progress = instance_double(PullRequests::ProgressState::Result,
+        consecutive_unsuccessful_automatic_runs: 0,
+        last_meaningful_progress_at: nil,
+        last_meaningful_progress_run_id: nil)
+      allow(PullRequests::ProgressState).to receive(:call).and_return(progress)
+
+      expect(activity.send(:failure_streak_still_holds?, project, issue,
+        current_head_sha: "current-head")).to be(true)
+    end
+  end
+
   describe "#default_reason", :no_db do
     let(:project) { double(max_draft_review_rounds: 4, max_pr_followup_runs: 3) }
 
@@ -164,10 +219,16 @@ RSpec.describe Activities::MarkEscalatedActivity do
         expect(issue.reload.pr_review_phase).to eq("escalated")
       end
 
-      it "updates pr_review_phase to escalated" do
+      # @spec PR-ESCALATION-033
+      it "records the scanned head as the escalation revision" do
+        issue.update!(last_scanned_head_sha: "a" * 40)
+
         activity.execute(issue_id: issue.id)
 
-        expect(issue.reload.pr_review_phase).to eq("escalated")
+        expect(issue.reload).to have_attributes(
+          pr_review_phase: "escalated",
+          pr_escalation_head_sha: "a" * 40
+        )
       end
 
       it "preserves the escalation hold without posting a comment in quiet mode" do
@@ -206,6 +267,29 @@ RSpec.describe Activities::MarkEscalatedActivity do
         activity.execute(issue_id: issue.id)
 
         expect(issue.reload.pr_escalation_reason).to eq("failure_streak")
+      end
+
+      # @spec PR-ESCALATION-032
+      it "does not treat a completed current-head create_pr run as review recovery" do
+        issue.project.update!(max_pr_followup_runs: 1)
+        issue.update!(pr_review_phase: "ready")
+        create(:agent_run, :completed,
+          project: issue.project,
+          issue: issue,
+          goal: "create_pr",
+          trigger_type: "automatic",
+          source_pull_request_number: issue.github_number,
+          result_commit_sha: "current-head",
+          completed_at: 2.hours.ago)
+
+        result = activity.execute(
+          issue_id: issue.id,
+          reason_key: "failure_streak",
+          current_head_sha: "current-head"
+        )
+
+        expect(result).to eq(updated: true)
+        expect(issue.reload.pr_review_phase).to eq("escalated")
       end
 
       it "stores operational escalation reasons separately" do

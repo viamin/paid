@@ -13,7 +13,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
   let!(:consumer) do
     GoodJob::Process.create!(state: {
       "hostname" => "scope-consumer", "pid" => Process.pid + 10_000,
-      "schedulers" => [ { "queues" => "default", "max_threads" => 2 } ],
+      "schedulers" => [ { "queues" => "within_5_minutes", "max_threads" => 2 } ],
       "paid_scope_recovery_consumer" => ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.deep_dup
     })
   end
@@ -50,7 +50,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       expect(issue.reload.pr_followup_count).to eq(0)
     end
 
-    %w[* +maintenance,default -maintenance].each do |queues|
+    %w[* +maintenance,within_5_minutes -maintenance].each do |queues|
       it "accepts compatible recovery consumers for #{queues}" do
         consumer.update!(state: consumer.state.merge("schedulers" => [ { "queues" => queues, "max_threads" => 1 } ]))
 
@@ -60,7 +60,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     end
 
     it "does not admit work to a scheduler that excludes its queue" do
-      consumer.update!(state: consumer.state.merge("schedulers" => [ { "queues" => "-default", "max_threads" => 1 } ]))
+      consumer.update!(state: consumer.state.merge("schedulers" => [ { "queues" => "-within_5_minutes", "max_threads" => 1 } ]))
 
       expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
       expect(issue.reload.pr_followup_count).to eq(0)
@@ -87,6 +87,20 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
       expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
       expect(issue.reload.pr_followup_count).to eq(0)
+    end
+
+    it "does not reserve work without the shared-deadline capability" do
+      consumer.update!(state: consumer.state.merge("paid_scope_recovery_consumer" =>
+        ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.except("shared_deadline")))
+
+      expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(issue.reload.pr_followup_count).to eq(0)
+    end
+
+    it "does not advertise the new deadline while the inherited job wrapper is legacy" do
+      stub_const("ReassessConflictRepairScopeJob::SCOPE_RECOVERY_PROTOCOL", 2)
+
+      expect(ConflictRepairs::ScopeRecoveryConsumers.capability).to be_nil
     end
 
     it "does not reserve work without a live consumer" do

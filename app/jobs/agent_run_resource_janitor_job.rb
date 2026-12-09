@@ -10,7 +10,7 @@ require "docker-api"
 # second attempt at container and volume removal, with retries handled by
 # the job's retry policy.
 class AgentRunResourceJanitorJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_30_seconds
 
   retry_on Docker::Error::DockerError, wait: :polynomially_longer, attempts: 3
 
