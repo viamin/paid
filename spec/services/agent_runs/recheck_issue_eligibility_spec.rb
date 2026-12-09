@@ -713,7 +713,7 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       issue = stalled_closeout_issue
       delegate_issue_closure!
       run = automatic_acceptance_audit(issue)
-      run.update!(issue: nil)
+      run.update!(issue: nil, work_item: create(:work_item, account: project.account))
 
       expect(run.continuation_request.evidence["closeout_policy_signature"]).to be_present
       expect(described_class.call(run)).to be true
