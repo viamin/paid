@@ -26,7 +26,7 @@ RSpec.describe Containers::TokenOptimization do
       }.each do |runner, extra_flags|
         it "runs rtk init with correct flags for #{runner}" do
           base = described_class::RTK_HOOKLESS_RUNNERS.include?(runner) ? [] : %w[--auto-patch --hook-only]
-          expected_command = [ "rtk", "init", "-g", *base, *extra_flags ]
+          expected_command = [ "timeout", "--kill-after=1s", "28s", "rtk", "init", "-g", *base, *extra_flags ]
 
           expect(container_service).to receive(:execute)
             .with(expected_command, timeout: described_class::RTK_INIT_TIMEOUT)
@@ -37,14 +37,14 @@ RSpec.describe Containers::TokenOptimization do
 
       it "accepts symbol runner keys" do
         expect(container_service).to receive(:execute)
-          .with([ "rtk", "init", "-g", "--codex" ], timeout: described_class::RTK_INIT_TIMEOUT)
+          .with([ "timeout", "--kill-after=1s", "28s", "rtk", "init", "-g", "--codex" ], timeout: described_class::RTK_INIT_TIMEOUT)
 
         described_class.rtk_init_for_runner(container_service: container_service, runner_key: :codex)
       end
 
       it "uses a bare init for hookless runners (no --hook-only/--auto-patch)" do
         expect(container_service).to receive(:execute)
-          .with([ "rtk", "init", "-g", "--codex" ], timeout: described_class::RTK_INIT_TIMEOUT)
+          .with([ "timeout", "--kill-after=1s", "28s", "rtk", "init", "-g", "--codex" ], timeout: described_class::RTK_INIT_TIMEOUT)
 
         described_class.rtk_init_for_runner(container_service: container_service, runner_key: "codex")
       end
@@ -87,10 +87,10 @@ RSpec.describe Containers::TokenOptimization do
       described_class.codegraph_setup(container_service: container_service)
 
       expect(container_service).to have_received(:execute).with(
-        [ "codegraph", "init" ], timeout: described_class::CODEGRAPH_INIT_TIMEOUT
+        [ "timeout", "--kill-after=1s", "118s", "codegraph", "init" ], timeout: described_class::CODEGRAPH_INIT_TIMEOUT
       )
       expect(container_service).to have_received(:execute).with(
-        [ "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
+        [ "timeout", "--kill-after=1s", "28s", "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
         env: { "CLAUDE_CONFIG_DIR" => "/home/agent/.claude" },
         timeout: described_class::CODEGRAPH_INSTALL_TIMEOUT
       )
@@ -100,7 +100,7 @@ RSpec.describe Containers::TokenOptimization do
   describe ".codegraph_init" do
     it "runs codegraph init in the workspace" do
       expect(container_service).to receive(:execute)
-        .with([ "codegraph", "init" ], timeout: described_class::CODEGRAPH_INIT_TIMEOUT)
+        .with([ "timeout", "--kill-after=1s", "118s", "codegraph", "init" ], timeout: described_class::CODEGRAPH_INIT_TIMEOUT)
 
       described_class.codegraph_init(container_service: container_service)
     end
@@ -122,7 +122,7 @@ RSpec.describe Containers::TokenOptimization do
   describe ".codegraph_install" do
     it "configures MCP globally without modifying project files" do
       expect(container_service).to receive(:execute)
-        .with([ "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
+        .with([ "timeout", "--kill-after=1s", "28s", "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
               env: { "CLAUDE_CONFIG_DIR" => "/home/agent/.claude" },
               timeout: described_class::CODEGRAPH_INSTALL_TIMEOUT)
 
