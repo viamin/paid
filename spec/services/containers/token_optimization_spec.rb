@@ -145,7 +145,7 @@ RSpec.describe Containers::TokenOptimization do
 
   # @spec AGENT-HARNESS-008
   describe "optional command deadlines" do
-    def with_blocked_optional_command
+    def with_blocked_optional_command(ignore_term: false)
       backend = instance_double(Containers::Backends::Base)
       container = instance_double(Docker::Container, id: "optional-tool-fixture")
       service = Containers::Provision.new(project: instance_double(Project), backend: backend)
@@ -155,7 +155,8 @@ RSpec.describe Containers::TokenOptimization do
       Dir.mktmpdir("optional-tool-deadline") do |directory|
         %w[codegraph rtk].each do |tool|
           path = File.join(directory, tool)
-          File.write(path, "#!/bin/sh\nexec #{Shellwords.escape(RbConfig.ruby)} -e 'sleep 20'\n")
+          program = ignore_term ? 'trap("TERM") {}; sleep 20' : "sleep 20"
+          File.write(path, "#!/bin/sh\nexec #{Shellwords.escape(RbConfig.ruby)} -e #{Shellwords.escape(program)}\n")
           File.chmod(0o755, path)
         end
         allow(service).to receive_messages(
@@ -201,6 +202,26 @@ RSpec.describe Containers::TokenOptimization do
           expect(Rails.logger).to have_received(:warn).with(hash_including(error: a_string_matching(/timed out|124/)))
         end
       end
+    end
+
+    it "kills a setup process that ignores TERM without stopping the container" do
+      with_blocked_optional_command(ignore_term: true) do |service, backend|
+        described_class.codegraph_init(container_service: service)
+
+        expect(backend).not_to have_received(:stop_container)
+        expect(Rails.logger).to have_received(:warn).with(hash_including(error: a_string_matching(/137/)))
+      end
+    end
+
+    it "reports unsuccessful setup as a warning rather than successful initialization" do
+      allow(container_service).to receive(:execute).and_return(
+        Containers::Provision::Result.failure(error: "setup rejected", exit_code: 2)
+      )
+
+      described_class.codegraph_init(container_service: container_service)
+
+      expect(Rails.logger).to have_received(:warn).with(hash_including(error: "setup rejected"))
+      expect(Rails.logger).not_to have_received(:info).with(hash_including(message: "container_manager.codegraph_initialized"))
     end
   end
 end
