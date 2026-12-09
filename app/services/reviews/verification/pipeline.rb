@@ -9,8 +9,9 @@ module Reviews
     # prompts, error classes, and token accounting stay separate; this class
     # owns only the cross-stage mechanics:
     #
-    # - pin both comparison refs before finding, re-check before posting,
-    #   retry once if either moves, and fail if they move again (REVIEW-VERIFY-007);
+    # - pin the head and comparison merge base before finding, re-check before
+    #   posting, retry once if either moves, and fail if they move again
+    #   (REVIEW-VERIFY-007);
     # - group confirmed candidates by (path, claim_key) into one deduplicated
     #   finding per claim (REVIEW-VERIFY-005);
     # - replace the synthesis body with the clean-review contract when no
@@ -92,7 +93,9 @@ module Reviews
         pr = pull_request
         @base_sha, @head_sha = current_refs.values_at(:base, :head)
 
-        files = fetch_files
+      comparison = fetch_comparison
+      files = comparison[:files]
+      @merge_base_sha = comparison[:merge_base_sha]
         changed_lines = ChangedLines.from_files(files)
         candidates = run_find(files, pr)
         verdicts = run_verify(candidates, files)
@@ -106,13 +109,17 @@ module Reviews
         @github_client.pull_request(@project.full_name, @agent_run.source_pull_request_number)
       end
 
-      def fetch_files
-        @github_client.detailed_pull_request_files(@project.full_name, @agent_run.source_pull_request_number,
+      def fetch_comparison
+        @github_client.detailed_pull_request_comparison(@project.full_name, @agent_run.source_pull_request_number,
           base_sha: @base_sha, head_sha: @head_sha)
       end
 
       def comparison_stable?
-        current_refs == { base: @base_sha, head: @head_sha }
+        refs = current_refs
+        return false unless refs[:head] == @head_sha
+
+        evidence = @github_client.detailed_compare_evidence(@project.full_name, refs[:base], refs[:head])
+        evidence[:merge_base_sha] == @merge_base_sha
       end
 
       def current_refs

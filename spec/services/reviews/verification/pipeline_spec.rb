@@ -8,7 +8,11 @@ RSpec.describe Reviews::Verification::Pipeline do
     configure_llm_routing(project: project)
     allow(project).to receive(:client).and_return(client)
     stub_pull_request_heads([ head_sha ])
-    allow(client).to receive_messages(detailed_pull_request_files: files, file_content: file_content)
+    allow(client).to receive_messages(
+      detailed_pull_request_comparison: comparison(files),
+      detailed_compare_evidence: comparison(files),
+      file_content: file_content
+    )
     allow(poster).to receive(:call).and_return(
       { review_id: 555, review_url: "https://github.com/o/r/pull/42#pullrequestreview-555", already_posted: false }
     )
@@ -52,6 +56,10 @@ RSpec.describe Reviews::Verification::Pipeline do
       output_tokens: output_tokens, model: "configured-mid")
   end
 
+  def comparison(comparison_files, merge_base_sha: "merge-base")
+    { files: comparison_files, merge_base_sha: }
+  end
+
   # Dispatches consecutive AgentHarness calls in pipeline order:
   # find, then one verify per candidate, then synthesize.
   def stub_llm_sequence(find_output:, verify_outputs:, synthesize_output:)
@@ -72,9 +80,9 @@ RSpec.describe Reviews::Verification::Pipeline do
       patch: patch_adding_line(7)
     } ]
     attempt_index = 0
-    allow(client).to receive(:detailed_pull_request_files) do
+    allow(client).to receive(:detailed_pull_request_comparison) do
       attempt_index += 1
-      attempt_index == 1 ? old_files : new_files
+      comparison(attempt_index == 1 ? old_files : new_files)
     end
     allow(client).to receive(:file_content).and_return(
       "line one\nline two\nnew line three\nnew line four\nnew line five\nnew line six\nnew line seven\n"
@@ -291,10 +299,10 @@ RSpec.describe Reviews::Verification::Pipeline do
       allow(client).to receive(:pull_request_ref_oids).and_return(
         { base: "base-one", head: head_sha }, { base: "base-two", head: head_sha }
       )
-      allow(client).to receive(:detailed_pull_request_files) do |*_, **options|
+      allow(client).to receive(:detailed_pull_request_comparison) do |*_, **options|
         raise GithubClient::ComparisonMovedError unless options[:base_sha] == "base-two"
 
-        files
+        comparison(files)
       end
 
       result = run_pipeline
@@ -306,43 +314,41 @@ RSpec.describe Reviews::Verification::Pipeline do
     end
 
     # @spec REVIEW-VERIFY-007
-    it "retries a base movement after verification instead of posting the earlier diff" do
+    it "does not retry when the named base advances without changing the merge base" do
       allow(client).to receive(:pull_request_ref_oids).and_return(
         { base: "base-one", head: head_sha }, { base: "base-two", head: head_sha }
       )
-      stub_files_for_retry
-      stub_retry_llm_sequence
 
       result = run_pipeline
 
-      expect(result[:metrics][:attempts]).to eq(2)
-      expect(poster).to have_received(:call).once.with(
-        agent_run: agent_run, body: anything,
-        comments: [ hash_including(line: 7, body: "Fresh anchor.") ], commit_sha: head_sha
-      )
+      expect(result[:metrics][:attempts]).to eq(1)
+      expect(poster).to have_received(:call).once
     end
 
     # @spec REVIEW-VERIFY-007
-    it "fails without posting when the base keeps advancing at the same head" do
+    it "retries when a base advance changes the comparison merge base" do
       allow(client).to receive(:pull_request_ref_oids).and_return(
         { base: "base-one", head: head_sha }, { base: "base-two", head: head_sha },
-        { base: "base-two", head: head_sha }, { base: "base-three", head: head_sha }
+        { base: "base-two", head: head_sha }, { base: "base-two", head: head_sha }
       )
       stub_files_for_retry
       stub_retry_llm_sequence
+      allow(client).to receive(:detailed_compare_evidence).and_return(
+        comparison(files, merge_base_sha: "new-merge-base"), comparison(files)
+      )
 
-      expect { run_pipeline }.to raise_error(described_class::HeadMovedError)
-      expect(poster).not_to have_received(:call)
+      expect(run_pipeline.dig(:metrics, :attempts)).to eq(2)
+      expect(poster).to have_received(:call).once
     end
 
     # @spec REVIEW-VERIFY-007
     it "pins the uncached head when REST metadata still reports the prior head" do
       new_head = "bbb222bbb222"
       allow(client).to receive(:pull_request_ref_oids).and_return({ base: "base-sha", head: new_head })
-      allow(client).to receive(:detailed_pull_request_files)
+      allow(client).to receive(:detailed_pull_request_comparison)
         .with(project.full_name, 42, base_sha: "base-sha", head_sha: head_sha).and_raise(GithubClient::ComparisonMovedError)
-      allow(client).to receive(:detailed_pull_request_files)
-        .with(project.full_name, 42, base_sha: "base-sha", head_sha: new_head).and_return(files)
+      allow(client).to receive(:detailed_pull_request_comparison)
+        .with(project.full_name, 42, base_sha: "base-sha", head_sha: new_head).and_return(comparison(files))
 
       run_pipeline
 
@@ -381,10 +387,10 @@ RSpec.describe Reviews::Verification::Pipeline do
     it "retries when the head moves before comparison retrieval and pins the replacement head" do
       new_head = "bbb222bbb222"
       stub_pull_request_heads([ head_sha, new_head, new_head ])
-      allow(client).to receive(:detailed_pull_request_files)
+      allow(client).to receive(:detailed_pull_request_comparison)
         .with(project.full_name, 42, base_sha: "base-sha", head_sha: head_sha).and_raise(GithubClient::ComparisonMovedError)
-      allow(client).to receive(:detailed_pull_request_files)
-        .with(project.full_name, 42, base_sha: "base-sha", head_sha: new_head).and_return(files)
+      allow(client).to receive(:detailed_pull_request_comparison)
+        .with(project.full_name, 42, base_sha: "base-sha", head_sha: new_head).and_return(comparison(files))
 
       result = run_pipeline
 
@@ -396,7 +402,7 @@ RSpec.describe Reviews::Verification::Pipeline do
 
     # @spec REVIEW-VERIFY-007
     it "does not publish a clean review when comparison evidence is incomplete" do
-      allow(client).to receive(:detailed_pull_request_files).and_raise(GithubClient::IncompleteComparisonError)
+      allow(client).to receive(:detailed_pull_request_comparison).and_raise(GithubClient::IncompleteComparisonError)
 
       expect { run_pipeline }.to raise_error(GithubClient::IncompleteComparisonError)
       expect(poster).not_to have_received(:call)
@@ -428,7 +434,7 @@ RSpec.describe Reviews::Verification::Pipeline do
       result = run_pipeline
 
       expect(result[:metrics][:attempts]).to eq(2)
-      expect(client).to have_received(:detailed_pull_request_files).twice
+      expect(client).to have_received(:detailed_pull_request_comparison).twice
       expect(poster).to have_received(:call).once.with(
         agent_run: agent_run, body: anything,
         comments: [ hash_including(path: "app/services/foo.rb", line: 7, body: "Fresh anchor.") ],

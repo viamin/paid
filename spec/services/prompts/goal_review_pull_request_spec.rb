@@ -38,9 +38,31 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
     it "requires an immutable local comparison when provider PR files retain accepted main changes" do
       expect(described_class::TEMPLATE).to include("historical base")
       expect(described_class::TEMPLATE).to include("git fetch --no-tags --unshallow origin")
+      expect(described_class::TEMPLATE).to include('test "$(git rev-parse --is-shallow-repository)" = "false"')
       expect(described_class::TEMPLATE).to include("git rev-parse HEAD")
       expect(described_class::TEMPLATE).to include("git diff --name-status")
       expect(described_class::TEMPLATE).to include("Do not truncate")
+    end
+
+    it "stops when fallback fetching leaves the review clone shallow" do
+      initial = described_class::TEMPLATE.match(/```bash\n(.*?)```/m)[1]
+      fixture = <<~'BASH'
+        base_ref=main
+        git() {
+          if [ "$1" = fetch ] && [ "$2" = --no-tags ] && [ "$3" = --unshallow ]; then
+            return 1
+          elif [ "$1" = rev-parse ] && [ "$2" = "--is-shallow-repository" ]; then
+            printf '%s' true
+          elif [ "$1" = diff ]; then
+            printf '%s' unexpected-comparison
+          fi
+        }
+      BASH
+
+      stdout, stderr, status = Open3.capture3("bash", "-c", fixture + initial)
+
+      expect(stdout).not_to include("unexpected-comparison")
+      expect(status.exitstatus).to eq(1), stderr
     end
 
     it "rechecks the named base alongside the head immediately before posting" do

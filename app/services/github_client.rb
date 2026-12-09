@@ -481,13 +481,19 @@ class GithubClient
   #   :changes, :patch, :previous_filename (see #detailed_compare_files)
   # @spec REVIEW-VERIFY-007
   def detailed_pull_request_files(repo, number, max_files: 100, base_sha: nil, head_sha: nil)
+    detailed_pull_request_comparison(repo, number, max_files:, base_sha:, head_sha:)[:files]
+  end
+
+  # Returns complete files and the merge base from one immutable comparison.
+  # @spec REVIEW-VERIFY-007
+  def detailed_pull_request_comparison(repo, number, max_files: 100, base_sha: nil, head_sha: nil)
     refs = pull_request_ref_oids(repo, number, named_base: true)
     raise IncompleteComparisonError, "Current pull request refs are unavailable" if refs[:base].blank? || refs[:head].blank?
     if (base_sha && base_sha != refs[:base]) || (head_sha && head_sha != refs[:head])
       raise ComparisonMovedError, "Pull request refs moved before comparison"
     end
 
-    detailed_compare_files(repo, refs[:base], refs[:head], max_files: max_files)
+    detailed_compare_evidence(repo, refs[:base], refs[:head], max_files:)
   end
 
   # Lists files changed between two immutable commits with full metadata,
@@ -501,6 +507,16 @@ class GithubClient
   # @raise [IncompleteComparisonError] if the local or upstream limit prevents a complete listing
   # @return [Array<Hash>] :filename, :status, :additions, :deletions, :changes, :patch
   def detailed_compare_files(repo, base, head, max_files: 100)
+    detailed_comparison(repo, base, head, max_files:, require_merge_base: false)[:files]
+  end
+
+  # Returns the complete file list and merge base from the same provider read.
+  # @spec REVIEW-VERIFY-007
+  def detailed_compare_evidence(repo, base, head, max_files: 100)
+    detailed_comparison(repo, base, head, max_files:, require_merge_base: true)
+  end
+
+  def detailed_comparison(repo, base, head, max_files:, require_merge_base:)
     handle_errors do
       comparison = client.compare(repo, base, head)
       files = comparison.files
@@ -511,9 +527,15 @@ class GithubClient
         raise IncompleteComparisonError, "GitHub comparison file evidence is incomplete"
       end
 
-      compare_files_payload(files)
+      merge_base_sha = comparison.merge_base_commit&.sha
+      if require_merge_base && merge_base_sha.blank?
+        raise IncompleteComparisonError, "GitHub comparison merge base is unavailable"
+      end
+
+      { files: compare_files_payload(files), merge_base_sha: }
     end
   end
+  private :detailed_comparison
 
   # Compares two commits and returns the list of changed file paths.
   #

@@ -107,18 +107,18 @@ Duplicate claims therefore yield exactly one comment: they share a group.
 ## Comparison pinning
 
 The pipeline pins the PR head SHA from an uncached ref lookup when it fetches
-the diff and retains the named base SHA used for that immutable comparison.
+the diff and retains the merge base returned with that immutable comparison.
 Cached REST metadata supplies only the title and body. File content for
 verification is fetched at that SHA. Final comment anchors are validated
 against the changed-line ranges parsed from that head's patches
-(`Reviews::Verification::ChangedLines`). Immediately before posting, both refs
-are re-fetched through the same uncached API:
+(`Reviews::Verification::ChangedLines`). Immediately before posting, the head
+and current comparison merge base are re-fetched through uncached reads:
 
 - unchanged → post, with `commit_id` = pinned SHA so GitHub itself anchors the
   comments to that commit;
-- either ref changed → restart the whole pipeline once against the new pair (never post
-  stale line comments);
-- either ref changed again → fail the run (`ReviewHeadMoved`, non-retryable). The
+- the head or merge base changed → restart the whole pipeline once against the
+  new comparison (never post stale line comments);
+- either changes again → fail the run (`ReviewHeadMoved`, non-retryable). The
   existing `review_goal_retry` machinery re-queues the review; no review is
   posted against a head the pipeline never examined.
 

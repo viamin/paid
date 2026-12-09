@@ -2223,9 +2223,9 @@ RSpec.describe GithubClient do
     it "compares current immutable refs instead of the historical PR file list" do
       allow(client).to receive(:pull_request_ref_oids).with("owner/repo", 42, named_base: true)
         .and_return(base: "current-base", head: "current-head")
-      expect(client).to receive(:detailed_compare_files).with(
+      expect(client).to receive(:detailed_compare_evidence).with(
         "owner/repo", "current-base", "current-head", max_files: 100
-      ).and_return([ { filename: "only-feature.rb" } ])
+      ).and_return(files: [ { filename: "only-feature.rb" } ], merge_base_sha: "merge-base")
 
       expect(client.detailed_pull_request_files("owner/repo", 42, base_sha: "current-base", head_sha: "current-head"))
         .to eq([ { filename: "only-feature.rb" } ])
@@ -2279,7 +2279,9 @@ RSpec.describe GithubClient do
       # @spec REVIEW-VERIFY-007
       it "retrieves the complete feature comparison in the base repository using the fork commit" do
         stub_request(:get, "#{api_base}/repos/owner/repo/compare/#{base_sha}...#{fork_head}")
-          .to_return(status: 200, body: { files: [ file_metadata ] }.to_json,
+          .to_return(status: 200, body: {
+            merge_base_commit: { sha: "merge-base" }, files: [ file_metadata ]
+          }.to_json,
             headers: { "Content-Type" => "application/json" })
 
         files = client.detailed_pull_request_files("owner/repo", 42, head_sha: fork_head)
@@ -2659,6 +2661,7 @@ RSpec.describe GithubClient do
         .to_return(
           status: 200,
           body: {
+            merge_base_commit: { sha: "merge-base" },
             files: [
               { filename: "app/models/provider.rb", sha: "b" * 40, status: "modified",
                 additions: 3, deletions: 1, changes: 4, patch: "@@ -1 +1\n-old\n+new" }
@@ -2711,6 +2714,22 @@ RSpec.describe GithubClient do
         { filename: "app/models/provider.rb", previous_filename: "", sha: "b" * 40, status: "modified",
           additions: 3, deletions: 1, changes: 4, patch: "@@ -1 +1\n-old\n+new" }
       ])
+    end
+
+    it "returns the merge base with files from the same comparison read" do # @spec REVIEW-VERIFY-007
+      expect(client.detailed_compare_evidence(repo, "base123", "head456")).to include(
+        merge_base_sha: "merge-base",
+        files: [ hash_including(filename: "app/models/provider.rb") ]
+      )
+    end
+
+    it "refuses evidence without a merge base" do # @spec REVIEW-VERIFY-007
+      stub_request(:get, "#{api_base}/repos/#{repo}/compare/base123...head456")
+        .to_return(status: 200, body: { files: [] }.to_json,
+          headers: { "Content-Type" => "application/json" })
+
+      expect { client.detailed_compare_evidence(repo, "base123", "head456") }
+        .to raise_error(GithubClient::IncompleteComparisonError)
     end
 
     it "preserves blob identity and rename provenance for the immutable commit range" do
