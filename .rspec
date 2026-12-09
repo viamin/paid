@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
+--default-path .
+--pattern {spec/services/containers/standalone_text_executor_spec.rb,spec/services/llm/request_spec.rb,spec/services/review_threads/followup_assessment_spec.rb}
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/review-6223-main.json
+--seed 6223
