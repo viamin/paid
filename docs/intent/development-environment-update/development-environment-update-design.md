@@ -211,7 +211,18 @@ for known unchanged, mixed or stopped cohorts, starts without repeating complete
 setup when that phase was recorded, and verifies a completed target without a
 new stop or pull. Unsupported journal coverage or unknown identities defer;
 recovery retains normal Git-failure-lock handling and never renews actor
-allowances. Migration-sensitive updates
+allowances. A historical acknowledged generation recorded as stopped may be
+explicitly retired through `worker_admission.py --mode retire` without
+controlling today's workers. Retirement requires
+serialized controller ownership, exact original-process absence, a stable
+supervisor-identified current cohort covering both roles, and no request on any
+recorded launch gate. Unknown identity, visibility, ownership or a changing
+cohort defers retirement. Preserve the original journal in an owned archive and
+record the observed current cohort separately. Retirement neither acknowledges
+current quiescence nor authorizes stop, resume or adoption; a subsequent drain
+must obtain its own complete acknowledgement.
+
+Migration-sensitive updates
 fetch and pin the exact target before draining; the later fast-forward pull
 cannot silently select a newer main. The Bash client retains its original
 CLOEXEC coprocess descriptors, reads durable completion before closing them,

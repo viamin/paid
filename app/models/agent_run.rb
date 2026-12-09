@@ -62,6 +62,7 @@ class AgentRun < ApplicationRecord
   # tdd_mode != "off". nil means the run is not TDD-governed (existing
   # behavior). See Tdd::WriteGuard for the enforced allowed/forbidden matrix.
   TDD_PHASES = %w[test_writing test_fixing refactor].freeze
+  TDD_TEST_REVIEW_PURPOSE = "test_contract"
   # Goals that read an issue body and reason about it without needing aggressive
   # codebase exploration. Routed to economical runners by default so they don't
   # land on heavy-exploration runners that consume 15-20x more tokens.
@@ -3132,8 +3133,19 @@ class AgentRun < ApplicationRecord
   # source_pull_request_number is always present for review goals.
   #
   # @return [String] The review prompt
+  # @spec TDD-PR-008
   def prompt_for_review
-    "Review pull request ##{source_pull_request_number} in #{project.full_name}."
+    return "Review pull request ##{source_pull_request_number} in #{project.full_name}." unless tdd_test_review?
+
+    <<~PROMPT
+      Review pull request ##{source_pull_request_number} in #{project.full_name} as a TDD red-phase test-contract review.
+
+      Assess whether the proposed tests and permitted intent documentation describe the requested behavior. Do not require production implementation: its absence and failing contract assertions are expected in this phase. Do not request production changes, green CI, previews, identity changes, or final-PR work. If local test capability is unavailable, report that limitation without a clean-review marker or a test-contract rejection unless you found an actual defect in the proposed tests. Post a clean review only when the test contract is adequate; otherwise request only concrete test or permitted LID-document changes.
+    PROMPT
+  end
+
+  def tdd_test_review?
+    review_goal? && external_metadata.to_h["tdd_review_purpose"] == TDD_TEST_REVIEW_PURPOSE
   end
 
   # Returns the runner that actually produced the output for this run.
