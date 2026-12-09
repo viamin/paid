@@ -355,6 +355,11 @@ Exact-range assessment reuse requires a fresh match of those identities.
 
 ## Standalone reassessment deadline
 
+Standalone reassessment binds comparisons and evidence reuse to uncached base
+and head refs, then rechecks both before publication. Normalized PR metadata
+cannot establish those identities. Missing refs or a moved range retain the
+scope stop within the existing deadline.
+
 Artifact-only scope recovery shares its existing 45-second perform ceiling across
 provider reads, comparisons, isolated semantic work and immutable publication.
 Comparison and setup time cannot grant a fresh inference budget. The assessor

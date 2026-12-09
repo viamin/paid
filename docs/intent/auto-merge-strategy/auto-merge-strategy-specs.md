@@ -247,6 +247,12 @@
   request may supersede unavailable evidence for the same artifact range.
 
 - [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
+  SHALL bind evidence reuse, comparisons and publication to uncached current base
+  and head refs. Missing refs, a head different from the immutable result, or a
+  range change during assessment SHALL retain unavailable scope evidence.
+  *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`.
+
+- [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
   SHALL use one finite 45-second monotonic deadline, including provider metadata,
   comparisons, isolated semantic preparation/execution/cleanup, and immutable
   publication. Provider work SHALL reduce the remaining semantic allocation;

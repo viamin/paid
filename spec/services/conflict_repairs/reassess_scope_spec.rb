@@ -22,7 +22,72 @@ RSpec.describe ConflictRepairs::ReassessScope do
     allow(project).to receive(:client).and_return(client)
     allow(CostBudgets::Check).to receive(:call).and_return({ allowed: true })
     allow(client).to receive(:pull_request).with(project.full_name, 42).and_return(pr)
+    allow(client).to receive(:pull_request_ref_oids).with(project.full_name, 42)
+      .and_return({ head: "result-sha", base: "base-sha" })
     allow(client).to receive(:compare_summary).and_return({ files: [] })
+  end
+
+  context "with uncached range identities" do
+    before do
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
+        ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair",
+          base_imported_paths: [], repair_authored_paths: []))
+    end
+
+    # @spec AUTO-MERGE-011
+    it "compares the current base when normalized PR metadata is stale" do
+      allow(client).to receive(:pull_request_ref_oids).and_return({ head: "result-sha", base: "current-base" })
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(client).to have_received(:compare_summary).with(project.full_name, "pre-sha", "current-base")
+      expect(result.evidence).to have_attributes(status: "approved", integration_base_sha: "current-base")
+    end
+
+    # @spec AUTO-MERGE-011
+    it "refuses semantic work when current HEAD differs from the immutable producer" do
+      allow(client).to receive(:pull_request_ref_oids).and_return({ head: "new-head", base: "base-sha" })
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(ConflictRepairs::AssessScope).not_to have_received(:call)
+      expect(result.evidence.status).to eq("unavailable")
+    end
+
+    # @spec AUTO-MERGE-011
+    it "does not reuse an approval for a stale normalized integration base" do
+      previous = ConflictRepairScopeEvidence.create!(agent_run: run, account: project.account, project:, issue:,
+        requested_by: requester, pre_run_sha: "pre-sha", integration_base_sha: "base-sha",
+        result_sha: "result-sha", provider_head_sha: "result-sha", status: "approved", explanation: "old range",
+        base_imported_paths: [], repair_authored_paths: [])
+      allow(client).to receive(:pull_request_ref_oids).and_return({ head: "result-sha", base: "current-base" })
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence).not_to eq(previous)
+      expect(result.evidence.integration_base_sha).to eq("current-base")
+      expect(ConflictRepairs::AssessScope).to have_received(:call).once
+    end
+
+    # @spec AUTO-MERGE-011
+    it "retains the scope stop when current refs are unavailable" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(nil)
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(ConflictRepairs::AssessScope).not_to have_received(:call)
+      expect(result.evidence.status).to eq("unavailable")
+    end
+
+    # @spec AUTO-MERGE-011
+    it "rejects a moved current range even when both normalized responses agree" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(
+        { head: "result-sha", base: "base-sha" }, { head: "result-sha", base: "moved-base" })
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence).to have_attributes(status: "unavailable", integration_base_sha: "moved-base")
+    end
   end
 
   context "with one assessment deadline" do
