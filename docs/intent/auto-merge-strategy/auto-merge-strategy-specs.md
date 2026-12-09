@@ -340,6 +340,15 @@
   and its release condition separately from human approval. Technical state
   SHALL NOT create a human-approval Inbox item, grant approval, or change labels.
   Existing human holds SHALL remain enforced until explicitly released.
+  An otherwise idle authorized ready PR SHALL offer ordinary same-PR follow-up
+  work for valid explicit blockers, carrying current head, exact versions and
+  release conditions. Missing/paused owners and unavailable/pending checks SHALL
+  defer work. Identical started attempts SHALL NOT repeat on each poll; material
+  head, entry or check changes MAY be reconsidered within existing limits.
+  Queue/dequeue SHALL reject stale unstarted work and defer provider outages.
+  The prompt SHALL require attributable evidence and exact-version public-tool
+  resolution without manufacturing source edits. Existing policy, trust, pauses,
+  review gates, budgets, deduplication and merge checks SHALL remain enforced.
   *Code:* `app/services/pull_requests/technical_merge_blockers.rb`.
   *Test:* `spec/services/pull_requests/technical_merge_blockers_spec.rb`,
   `spec/mcp/tools/update_technical_merge_blocker_spec.rb`.

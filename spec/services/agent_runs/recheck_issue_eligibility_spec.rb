@@ -21,6 +21,33 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     )
   end
 
+  context "with queued technical acceptance work" do # @spec AUTO-MERGE-012
+    let(:pr_issue) { create(:issue, :pull_request, project:) }
+    let(:run) do
+      create(:agent_run, :queued, :automatic, project:, issue: pr_issue, goal: "create_pr",
+        source_pull_request_number: pr_issue.github_number,
+        external_metadata: { "technical_merge_blocker_followup" => {
+          "head_sha" => "a" * 40, "entries" => [], "checks" => [] } })
+    end
+    let(:repository) { instance_double(Automation::Providers::Github::RepositoryProvider) }
+
+    before do
+      allow(Automation::Providers::Resolver).to receive(:repository_for).with(project).and_return(repository)
+      allow(repository).to receive(:fetch_pull_request).and_return(Struct.new(:head_sha).new("b" * 40))
+    end
+
+    it "cancels stale unstarted work without clearing a merge blocker" do
+      expect(described_class.call(run)).to be(true)
+      expect(run.reload.status).to eq("cancelled")
+    end
+
+    it "never cancels a running owner" do
+      run.update!(status: "running", started_at: Time.current, temporal_workflow_id: "actual-workflow")
+      expect(described_class.call(run)).to be(false)
+      expect(run.reload.status).to eq("running")
+    end
+  end
+
   it "does not cancel an eligible issue's run and returns false" do
     issue = create(:issue, project: project, github_state: "open")
     run = queued_auto_pick_run(issue: issue)
