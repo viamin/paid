@@ -60,12 +60,25 @@ module WorkerSettings
         end
       end
 
+      # @spec RAILS-CONTROL-PLANE-050
+      def with_legacy_aliases(value)
+        parse(value).map do |name, threads|
+          aliases = LEGACY.select { |_legacy, target| target == name }.keys
+          "#{([ name ] + aliases).join(',')}:#{threads}"
+        end.join(";")
+      end
+
       private
 
       def normalized(queues)
         result = queues.each_with_object({}) do |(name, threads), values|
           target = LEGACY.fetch(name, name)
           values[target] = values.fetch(target, 0) + threads
+        end
+        # Legacy default mixed chat and dispatch; move one spare slot to chat.
+        if queues.fetch("default", 0) > 1 && !queues.key?("within_5_seconds")
+          result["within_30_seconds"] -= 1
+          result["within_5_seconds"] = 1
         end
         result.transform_values! { |threads| [ threads, 1 ].max }
         TARGETS.each_key { |name| result[name] = [ result.fetch(name, 0), 1 ].max }

@@ -91,7 +91,7 @@ RSpec.describe GoodJob, :no_db do # @spec RAILS-CONTROL-PLANE-003
 
       expect(queue_entries.first).to start_with("within_5_seconds:")
       expect(queue_entries.map { |e| e.split(":").first }).to eq(
-        %w[within_5_seconds within_30_seconds within_5_minutes within_1_hour shadow_evaluation]
+        %w[within_5_seconds within_30_seconds,default,metrics within_5_minutes,maintenance,knowledge within_1_hour,low_priority shadow_evaluation]
       )
     end
 

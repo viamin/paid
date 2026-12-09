@@ -95,7 +95,7 @@ RSpec.describe "Worker pool load behavior" do
     it "serves every latency queue in a separate pool" do
       queue_order = Rails.application.config.good_job.queues
         .split(";")
-        .map { |entry| entry.split(":").first }
+        .map { |entry| entry.split(":").first.split(",").first }
 
       expect(queue_order).to match_array(%w[within_5_seconds within_30_seconds within_5_minutes within_1_hour shadow_evaluation])
     end

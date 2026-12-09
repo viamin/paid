@@ -41,6 +41,13 @@ Every latency pool and shadow evaluation keeps one slot. Surplus threads are
 trimmed from slower pools first. A ceiling below five, malformed allocation, or
 custom-pool allocation that cannot fit its protected minimum fails startup.
 
+Native consumer filters also serve the historical names within those same
+pools: thirty-second includes default/metrics, five-minute includes
+maintenance/knowledge, and hourly includes low_priority. These aliases add no
+threads and keep older producers working during adoption. The interactive pool
+has no legacy aliases. Legacy deliveries remain visible under their stored names
+until migrated; they can occupy the mapped background slots.
+
 For an external worker, size `DB_POOL` for execution threads plus GoodJob's
 utility connections and any job subthreads. `bin/jobs` verifies and grows its
 pool at startup. In-process jobs additionally share the web process's connection
@@ -49,23 +56,24 @@ budget. Check the PostgreSQL server connection ceiling across all processes.
 ### Adopting the queue change
 
 1. Record current process identities, source, allocation and queued deliveries.
-2. Arrange a bounded, supervised drain without cancelling active jobs or agent
-   workflows. Adopt the qualified source in every producer, including web and
-   both Temporal workers; cached job classes can otherwise keep publishing old
-   queue names. Preserve existing queue pauses and restore owned controls if
-   the drain must be deferred.
-3. With old producers stopped and deliveries drained, run from qualified source
+2. Replace the GoodJob worker through its supported supervisor and ordinary
+   graceful shutdown contract. Verify the new filters and effective seven-thread
+   allocation; stored settings override the supervisor's inherited environment.
+   Legacy aliases keep existing agent producers compatible, so this queue change
+   does not require stopping their SDK workers.
+3. From qualified source, run
    `bin/rails runner 'puts WorkerSettings::MigrateJobQueues.call.to_json'`.
    Each invocation visits at most 500 unclaimed legacy deliveries. Repeat while
    migration progresses; inspect any remaining unknown classes or claimed work.
-4. Verify the new allocation and start the processes through their supported supervisor.
+4. Inspect remaining active or unknown deliveries; legacy filters continue serving
+   work that migration deliberately preserves.
 5. Confirm the live scheduler pools, native starts, web health and memory evidence.
 
 Migration uses GoodJob's execution advisory lock and a row lock. It preserves
 identity, arguments, attempts, schedules and active ownership, updating only a
 legacy queue and its serialized queue field. Finished, performed, claimed,
 unknown-class and custom-queue deliveries are left intact. Do not retire an old
-pool while its remaining deliveries lack a supported disposition. Changing a
+filter while its remaining deliveries lack a supported disposition. Changing a
 class declaration alone does not migrate persisted deliveries.
 
 ### Measurements and tuning

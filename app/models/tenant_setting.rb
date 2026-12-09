@@ -438,7 +438,12 @@ class TenantSetting < ApplicationRecord
   def self.read_worker_setting_from_db(key)
     return nil unless table_exists?
 
-    setting = (Current.account || Account.order(:id).first)&.tenant_setting
+    # @spec RAILS-CONTROL-PLANE-051
+    setting = if Current.account
+      Current.account.tenant_setting
+    else
+      TenantContext.with_system_access { Account.order(:id).first&.tenant_setting }
+    end
     return nil unless setting
 
     value = setting.worker_settings&.dig(key.to_s)

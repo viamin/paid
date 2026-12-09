@@ -17,7 +17,7 @@ RSpec.describe WorkerSettings::GoodJobQueues do
 
     it "translates and combines historical pool allocations" do
       expect(described_class.normalize("default:2;maintenance:1;metrics:1;knowledge:1;low_priority:1")).to eq(
-        "within_30_seconds:3;within_5_minutes:2;within_1_hour:1;within_5_seconds:1;shadow_evaluation:1"
+        "within_30_seconds:2;within_5_minutes:2;within_1_hour:1;within_5_seconds:1;shadow_evaluation:1"
       )
     end
 
@@ -59,7 +59,7 @@ RSpec.describe WorkerSettings::GoodJobQueues do
     it "normalizes historical settings within the actual budget" do
       result = described_class.reconcile("default:2;maintenance:1;metrics:1;knowledge:1;low_priority:1", max_threads: 7)
       expect(described_class.parse(result)).to eq(
-        "within_5_seconds" => 1, "within_30_seconds" => 3, "within_5_minutes" => 1,
+        "within_5_seconds" => 1, "within_30_seconds" => 2, "within_5_minutes" => 2,
         "within_1_hour" => 1, "shadow_evaluation" => 1
       )
     end
@@ -73,6 +73,11 @@ RSpec.describe WorkerSettings::GoodJobQueues do
       expect { described_class.reconcile("invalid", max_threads: 7) }
         .to raise_error(ArgumentError, /Invalid GoodJob queue allocation/)
     end
+
+    it "preserves explicitly configured interactive capacity when legacy names coexist" do
+      result = described_class.reconcile("default:2;metrics:1;within_5_seconds:2", max_threads: 8)
+      expect(described_class.parse(result)).to include("within_30_seconds" => 3, "within_5_seconds" => 2)
+    end
   end
 
   describe ".parse" do
@@ -84,6 +89,25 @@ RSpec.describe WorkerSettings::GoodJobQueues do
       [ "default", "default:many", "default:-1", ":2", "default:2:3", "default:1;", "default:1;default:2" ].each do |value|
         expect(described_class.parse(value)).to be_nil
       end
+    end
+  end
+
+  # @spec RAILS-CONTROL-PLANE-050
+  describe ".with_legacy_aliases" do
+    it "serves old producers in the existing pools without exposing interactive capacity" do
+      filters = described_class.with_legacy_aliases(described_class::DEFAULT_ALLOCATION)
+
+      expect(filters).to eq(
+        "within_5_seconds:1;within_30_seconds,default,metrics:2;" \
+        "within_5_minutes,maintenance,knowledge:2;within_1_hour,low_priority:1;shadow_evaluation:1"
+      )
+      expect(filters.split(";").size).to eq(5)
+      expect(filters.split(";").sum { |entry| entry.split(":").last.to_i }).to eq(7)
+    end
+
+    it "keeps custom allocations and their thread counts unchanged" do
+      expect(described_class.with_legacy_aliases("custom:2;within_30_seconds:3"))
+        .to eq("custom:2;within_30_seconds,default,metrics:3")
     end
   end
 end

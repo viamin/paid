@@ -19,10 +19,11 @@ module Paid
     # the per-queue threads inside the pool budget.
     # @spec INTENT-CONFORMANCE-ROLLOUT-011
     def queues(env = ENV)
-      WorkerSettings::GoodJobQueues.reconcile(
+      allocation = WorkerSettings::GoodJobQueues.reconcile(
         resolve_from_db("good_job_queues", env_key: "GOOD_JOB_QUEUES", env: env, default: DEFAULT_QUEUES),
         max_threads: max_threads(env)
       )
+      WorkerSettings::GoodJobQueues.with_legacy_aliases(allocation)
     end
 
     def resolve_from_db(key, env_key:, env:, default:)

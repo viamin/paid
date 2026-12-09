@@ -540,7 +540,9 @@ failures when no tmux socket responds.
 - [x] **RAILS-CONTROL-PLANE-046** — GoodJob SHALL default to seven execution
   threads across isolated latency pools allocated 1/2/2/1/1 in increasing target
   order, with shadow evaluation last. Legacy allocation names SHALL normalize
-  before budget reconciliation. Every pool SHALL retain one protected slot;
+  before budget reconciliation; a multi-thread legacy default pool SHALL donate
+  one slot to interactive work unless interactive capacity is explicitly set.
+  Every pool SHALL retain one protected slot;
   slower pools SHALL relinquish surplus threads first. An allocation that
   cannot fit its configured ceiling SHALL fail explicitly. Validated queue
   names SHALL permit numeric latency targets.
@@ -572,3 +574,20 @@ failures when no tmux socket responds.
   delay and target without job arguments or credentials.
   *Tests:* `spec/jobs/application_job_latency_spec.rb`.
   *Code:* `ApplicationJob`.
+
+- [x] **RAILS-CONTROL-PLANE-050** — Native GoodJob filters SHALL consume legacy
+  queue names alongside their mapped latency queues without adding pools or
+  execution threads. The five-second interactive pool SHALL remain isolated
+  from legacy background queues. Older producers SHALL remain compatible
+  during adoption; their queued deliveries SHALL NOT require an SDK restart.
+  *Tests:* `spec/services/worker_settings/good_job_queues_spec.rb`,
+  `spec/config/good_job_configuration_spec.rb`.
+  *Code:* `WorkerSettings::GoodJobQueues`, `Paid::GoodJobConfig`.
+
+- [x] **RAILS-CONTROL-PLANE-051** — Worker configuration lookup without a tenant
+  context SHALL read the shared bootstrap account under explicit system access
+  and restore the caller's RLS state. A caller with tenant context SHALL retain
+  that account's settings. Stored settings SHALL override inherited environment
+  values during worker startup.
+  *Tests:* `spec/models/tenant_setting_spec.rb`.
+  *Code:* `TenantSetting.read_worker_setting_from_db`.

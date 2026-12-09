@@ -68,8 +68,8 @@ guarantees or authority to bypass provider, tenant or container admission.
 
 The exhaustive inventory includes namespaced and inherited jobs. Agent dispatch
 retains priority -10 and its existing admission, singleton and bounded-loop
-controls. Expensive calculations and feedback collection cannot occupy the chat
-or dispatch pools. Shadow evaluation retains its own pool because its external
+controls. Current declarations keep expensive calculations and feedback out of
+the chat and dispatch pools. Shadow evaluation retains its own pool because its external
 calls can occupy a thread for long periods.
 
 GoodJob serves isolated thread pools in one external worker process. Seven is
@@ -77,7 +77,21 @@ the default total; an explicit operator budget remains authoritative. Every pool
 retains at least one slot. Reconciliation trims slower pools first and refuses
 a budget below the protected minimum rather than silently exceeding it. Legacy
 allocation names normalize into the latency classes without dropping requested
-threads before budget reconciliation. Queue names may contain digits.
+threads before budget reconciliation. When the legacy default pool has multiple
+slots and no explicit interactive allocation, one becomes the interactive slot.
+Queue names may contain digits.
+
+Stored worker settings override inherited environment values. Startup without
+tenant context intentionally reads the first account's shared configuration
+under scoped system access, restoring the caller's RLS state afterward. Calls
+with tenant context continue to use that account's settings.
+
+Native filters include legacy names in their mapped background pools: default
+and metrics share thirty-second capacity, maintenance and knowledge share
+five-minute capacity, and low_priority shares hourly capacity. This uses
+GoodJob's comma-separated filters within the same thread allocation, allowing
+older producers to continue during adoption. Legacy work can still occupy those
+background slots until migrated; it cannot occupy the five-second pool.
 
 Queue-monitor observations report the oldest due, unclaimed delivery's wait
 from its scheduled time, or creation time when unscheduled. Future deliveries
@@ -87,13 +101,15 @@ their own scheduled-to-start delay; sampled monitor results do not establish
 continuous five-second compliance. Provider cooldown and container admission
 remain separate observations.
 
-Changing class defaults does not rewrite persisted jobs. A confirmed operating
-handoff drains the old worker, runs the queued-delivery migration, then starts
-the new pools. Migration takes GoodJob's execution advisory lock and a row lock;
+Changing class defaults does not rewrite persisted jobs. Replace the GoodJob
+worker through its ordinary graceful shutdown contract and verify its new
+filters before migrating deliveries. An SDK restart is unnecessary for queue
+compatibility; existing agent work continues to publish into served legacy
+filters. Migration takes GoodJob's execution advisory lock and a row lock;
 it changes only legacy queue names and their serialized queue field on
 unperformed, unfinished, unclaimed deliveries. Identity, arguments, attempts,
 schedule and ownership remain intact. Unknown classes and custom queues remain
-unchanged and must be accounted for before retiring their old pool.
+unchanged. Legacy filters remain served even when active work cannot be migrated.
 
 These pools reserve worker slots, not physical memory or provider entitlement.
 The execution-admission segment owns protected chat memory and child allocation;
