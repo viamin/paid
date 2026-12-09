@@ -22,14 +22,15 @@ RSpec.describe ApplicationHelper, :no_db do
       expect(message).to include(Issue::PAUSED_LABEL)
     end
 
-    it "does not promise PR automation will stop for a pull request" do
+    it "describes deferred PR automation while preserving active and manual work" do # @spec AUTOMATION-ACTIVATION-004
       pr = stub_issue(github_number: 7, is_pull_request: true)
 
       message = helper.issue_pause_confirm_message(pr)
 
       expect(message).to include("Pause PR #7?")
-      expect(message).not_to include("Automation will skip")
-      expect(message).to include("PR review automation is not yet gated by pause")
+      expect(message).to include("Automatic PR scans and unclaimed repairs will wait")
+      expect(message).to include("active work and manual requests continue")
+      expect(message).to include(Issue::PAUSED_LABEL)
     end
   end
 end

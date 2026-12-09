@@ -48,7 +48,7 @@
   `spec/temporal/activities/evaluate_auto_release_activity_spec.rb`,
   `spec/jobs/auto_release_evaluation_job_spec.rb`.
 
-- [x] **AUTOMATION-ACTIVATION-004** — Issue-scoped activation SHALL respect
+- [ ] **AUTOMATION-ACTIVATION-004** — Issue-scoped activation SHALL respect
   the existing subtractive skip labels first: if an issue carries any effective
   auto-pick skip label, activation labels (including `paid-in-full`) SHALL NOT
   queue work for that issue. A pull request's own synchronized pause SHALL prevent
@@ -56,6 +56,9 @@
   the run or resetting its queue age. Resuming the PR SHALL make the same queued
   repair eligible again. A paused source issue SHALL NOT pause a separate PR;
   explicit manual requests and executing workflow owners SHALL remain unaffected.
+  Automatic authorization SHALL include repairs inheriting manual queue priority
+  and follow-ups marked automatic. Pause confirmation and persisted column
+  metadata SHALL describe this deferral contract.
   *Code:* `app/services/automation/feature_activation.rb`,
   `app/services/automation/label_policy.rb`,
   `app/temporal/activities/scan_paid_prs_activity.rb`,

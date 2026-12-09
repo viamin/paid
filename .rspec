@@ -3,7 +3,7 @@
 --color
 --default-path .
 -I spec
---pattern spec/services/agent_runs/recheck_issue_eligibility_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb,spec/temporal/activities/scan_paid_prs_activity_retry_limit_spec.rb
+--pattern spec/services/agent_runs/recheck_issue_eligibility_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb,spec/temporal/activities/scan_paid_prs_activity_retry_limit_spec.rb,spec/helpers/application_helper_pause_toggle_spec.rb
 --seed 6235
 --format json
 --out tmp/test_prof/rspec-paused-pr-6235.json
