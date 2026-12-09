@@ -698,8 +698,10 @@ module Activities
       when "ready"
         if maybe_restart_draft(project, issue, pr_data)
           scan_draft_pr(project, client, issue, pr_data: pr_data)
-        else
+        elsif !pr_data.draft && issue.mark_pr_ready!(head_sha: head_sha, expected_phase: "ready")
           scan_ready_pr(project, client, issue, pr_data: pr_data)
+        else
+          retry_trigger = nil
         end
       when "escalated"
         if escalation_dismissed?(issue)
@@ -1707,12 +1709,13 @@ module Activities
     # Dismissal and draft-restart detection run ahead of this method in
     # scan_pr. Owner approval is checked here because it is an owner action
     # clearing the way to merge, not automation continuing on its own.
-    # @spec PR-ESCALATION-001
+    # @spec PR-ESCALATION-001 @spec PR-ESCALATION-033
     def scan_escalated_pr(project, client, issue, pr_data: nil)
       return nil unless project.auto_merge_enabled?
 
       pr_data ||= fetch_pr_data(client, project, issue)
       return nil if pr_data.blank?
+      return nil if pr_data.draft == true
 
       return owner_approved_trigger(issue) if owner_approval_clears_merge?(project, client, issue, pr_data)
 
@@ -1983,47 +1986,93 @@ module Activities
       resolve_focus(triggers)
     end
 
-    # Detect when a user converts a ready/escalated PR back to draft on GitHub.
-    # Reset counts and transition to "restarted" phase so the scanner treats it
-    # like a fresh draft PR. Returns true if the phase was restarted.
-    # @spec PR-ESCALATION-005
+    # Detect an authorized conversion to draft. An escalated PR needs evidence
+    # of a trusted conversion event in this cycle and at this cycle's revision;
+    # its current draft boolean is not itself an authority grant.
+    # @spec PR-ESCALATION-005 @spec PR-ESCALATION-033
     def maybe_restart_draft(project, issue, pr_data)
       return false unless pr_data&.draft
+      return false unless issue.pr_review_phase.in?(%w[ready escalated])
 
-      had_escalated_label = issue.has_label?(PAID_ESCALATED_LABEL)
+      expected_identity = draft_restart_identity(issue)
+      boundary, cycle_head = draft_restart_boundary(issue)
+      return false if boundary.blank? || cycle_head.blank? || pr_head_sha(pr_data) != cycle_head
 
-      if issue.escalated_phase?
-        # Converting an escalated PR to draft is one of the owner-initiated
-        # clearing paths, so it goes through the single clearing operation
-        # rather than a parallel reset that could drift from it.
-        issue.clear_escalation!(draft: true)
-      else
-        reset_at = Time.current
-        issue.update!(
-          pr_review_phase: "restarted",
-          pr_escalation_reason: nil,
-          awaiting_approval_since: nil,
-          draft_review_count: 0,
-          pr_followup_count: 0,
-          review_goal_retry_count: 0,
-          review_goal_retry_reset_at: reset_at,
-          operational_failure_reset_at: reset_at,
-          ci_retry_requested_at: nil,
-          labels: issue.labels - [ PAID_ESCALATED_LABEL ]
-        )
+      events = draft_transition_events(project, issue)
+      return false unless authorized_draft_restart?(project, issue, pr_data, events)
+
+      had_escalated_label = false
+      issue.with_lock do
+        return false unless draft_restart_identity(issue) == expected_identity
+        return false unless authorized_draft_restart?(project, issue, pr_data, events)
+
+        had_escalated_label = issue.has_label?(PAID_ESCALATED_LABEL)
+        if issue.escalated_phase?
+          issue.clear_escalation!(draft: true)
+        else
+          restart_non_escalated_draft(issue)
+        end
       end
-
       remove_escalated_label_from_github(project, issue) if had_escalated_label
+
       invalidate_pr_progress_state(issue)
-
-      logger.info(
-        message: "pr_scanner.phase_restarted",
-        project_id: project.id,
-        pr_number: issue.github_number,
-        previous_phase: issue.pr_review_phase_before_last_save
-      )
-
+      logger.info(message: "pr_scanner.phase_restarted", project_id: project.id,
+        pr_number: issue.github_number, previous_phase: issue.pr_review_phase_before_last_save)
       true
+    end
+
+    def draft_restart_identity(issue)
+      [ issue.pr_review_phase, *draft_restart_boundary(issue) ]
+    end
+
+    def restart_non_escalated_draft(issue)
+      reset_at = Time.current
+      issue.update!(
+        pr_review_phase: "restarted",
+        pr_ready_cycle_started_at: nil,
+        pr_ready_cycle_head_sha: nil,
+        pr_escalation_reason: nil,
+        awaiting_approval_since: nil,
+        draft_review_count: 0,
+        pr_followup_count: 0,
+        review_goal_retry_count: 0,
+        review_goal_retry_reset_at: reset_at,
+        operational_failure_reset_at: reset_at,
+        ci_retry_requested_at: nil,
+        labels: issue.labels - [ PAID_ESCALATED_LABEL ]
+      )
+    end
+
+    def authorized_draft_restart?(project, issue, pr_data, events)
+      return false if issue.escalated_phase? && issue.local_control_state?
+
+      boundary, head_sha = draft_restart_boundary(issue)
+      return false if boundary.blank? || head_sha.blank?
+      return false unless pr_head_sha(pr_data) == head_sha
+
+      events.any? do |event|
+        event.event == :converted_to_draft &&
+          event.created_at && event.created_at >= boundary &&
+          project.trusted_github_user?(event.actor_login)
+      end
+    end
+
+    def draft_restart_boundary(issue)
+      if issue.escalated_phase?
+        [ issue.pr_escalation_started_at, issue.pr_escalation_head_sha ]
+      else
+        [ issue.pr_ready_cycle_started_at, issue.pr_ready_cycle_head_sha ]
+      end
+    end
+
+    def draft_transition_events(project, issue)
+      Automation::Signals::ProviderContext.for(project).work_item_provider.fetch_issue_timeline(
+        repo: project.full_name, number: issue.github_number
+      )
+    rescue Automation::Providers::WorkItemProvider::ProviderError => e
+      logger.warn(message: "pr_scanner.draft_transition_history_unavailable", project_id: project.id,
+        pr_number: issue.github_number, error_class: e.class.name, error: e.message)
+      []
     end
 
     # @spec PR-ESCALATION-008 @spec PR-ESCALATION-032
@@ -2192,7 +2241,11 @@ module Activities
       return false unless issue.draft_phase?
 
       previous_phase = issue.pr_review_phase
-      issue.update!(pr_review_phase: "ready")
+      issue.with_lock do
+        return false unless issue.draft_phase?
+
+        issue.mark_pr_ready!(head_sha: pr_head_sha(pr_data), expected_phase: issue.pr_review_phase)
+      end
       invalidate_pr_progress_state(issue)
 
       logger.info(
