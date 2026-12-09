@@ -14,6 +14,8 @@ module Activities
       project = Project.find(input[:project_id])
       pr_number = input[:pr_number]
       issue = Issue.find(input[:issue_id])
+      expected_phase = issue.pr_review_phase
+      return { marked_ready: false, pr_number: pr_number } unless expected_phase.in?(%w[draft restarted ready])
 
       client = project.client
       pr_data = client.pull_request(project.full_name, pr_number)
@@ -42,7 +44,7 @@ module Activities
         )
       end
 
-      marked_ready = issue.mark_pr_ready!(head_sha: pr_data.head.sha, expected_phase: issue.pr_review_phase)
+      marked_ready = issue.mark_pr_ready!(head_sha: pr_data.head.sha, expected_phase: expected_phase)
       return { marked_ready: false, pr_number: pr_number } unless marked_ready
 
       Projects::EnsureStandardLabels.call_best_effort(project: project, logger: logger)

@@ -692,8 +692,7 @@ module Activities
       when "ready"
         if maybe_restart_draft(project, issue, pr_data)
           scan_draft_pr(project, client, issue, pr_data: pr_data)
-        elsif !pr_data.draft
-          issue.mark_pr_ready!(head_sha: head_sha, expected_phase: "ready")
+        elsif !pr_data.draft && issue.mark_pr_ready!(head_sha: head_sha, expected_phase: "ready")
           scan_ready_pr(project, client, issue, pr_data: pr_data)
         else
           retry_trigger = nil
@@ -1898,12 +1897,14 @@ module Activities
       return false unless issue.pr_review_phase.in?(%w[ready escalated])
 
       expected_identity = draft_restart_identity(issue)
+      boundary, cycle_head = draft_restart_boundary(issue)
+      return false if boundary.blank? || cycle_head.blank? || pr_head_sha(pr_data) != cycle_head
+
       events = draft_transition_events(project, issue)
       return false unless authorized_draft_restart?(project, issue, pr_data, events)
 
       had_escalated_label = false
       issue.with_lock do
-        issue.reload
         return false unless draft_restart_identity(issue) == expected_identity
         return false unless authorized_draft_restart?(project, issue, pr_data, events)
 
