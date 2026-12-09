@@ -57,8 +57,11 @@ check_tool "   warden" warden --version
 echo ""
 echo "2. CodeGraph Claude MCP setup:"
 # @spec CONTAINER-RUNTIME-062
-CODEGRAPH_TELEMETRY=0 \
-    codegraph install --yes --location=global --no-permissions
+if ! CODEGRAPH_TELEMETRY=0 \
+    timeout --kill-after=1s 28s codegraph install --yes --location=global --no-permissions; then
+    echo "   ERROR: CodeGraph MCP setup did not complete within its process budget"
+    FAILURES=$((FAILURES + 1))
+fi
 
 if ! node -e '
 const fs = require("fs");
