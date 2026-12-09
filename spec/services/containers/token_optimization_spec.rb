@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "open3"
+require "shellwords"
 
 RSpec.describe Containers::TokenOptimization do
   let(:container_service) { instance_double(Containers::Provision) }
@@ -138,6 +140,67 @@ RSpec.describe Containers::TokenOptimization do
       expect(Rails.logger).to have_received(:warn).with(
         hash_including(message: "container_manager.codegraph_install_failed")
       )
+    end
+  end
+
+  # @spec AGENT-HARNESS-008
+  describe "optional command deadlines" do
+    def with_blocked_optional_command
+      backend = instance_double(Containers::Backends::Base)
+      container = instance_double(Docker::Container, id: "optional-tool-fixture")
+      service = Containers::Provision.new(project: instance_double(Project), backend: backend)
+      service.instance_variable_set(:@container, container)
+      child_pid = nil
+
+      Dir.mktmpdir("optional-tool-deadline") do |directory|
+        %w[codegraph rtk].each do |tool|
+          path = File.join(directory, tool)
+          File.write(path, "#!/bin/sh\nexec #{Shellwords.escape(RbConfig.ruby)} -e 'sleep 20'\n")
+          File.chmod(0o755, path)
+        end
+        allow(service).to receive_messages(
+          options: { timeout_seconds: 3 },
+          environment_variables: [ "PATH=#{directory}:#{ENV.fetch('PATH')}" ],
+          watchdog_poll_interval: 0.01,
+          oom_exit_diagnostics: {}
+        )
+        allow(service).to receive(:log_system)
+        allow(backend).to receive(:exec_in_container) do |_container, command, **options|
+          environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
+          Open3.popen3(environment, *command, pgroup: true) do |stdin, stdout, stderr, waiter|
+            child_pid = waiter.pid
+            stdin.close
+            [ stdout.read, stderr.read, waiter.value.exitstatus || 137 ]
+          end
+        ensure
+          child_pid = nil
+        end
+        allow(backend).to receive(:stop_container) do
+          Process.kill("TERM", -child_pid) if child_pid
+        end
+        yield service, backend
+      end
+    ensure
+      Process.kill("KILL", -child_pid) if child_pid
+    end
+
+    before do
+      stub_const("Containers::TokenOptimization::CODEGRAPH_INIT_TIMEOUT", 3)
+      stub_const("Containers::TokenOptimization::CODEGRAPH_INSTALL_TIMEOUT", 3)
+      stub_const("Containers::TokenOptimization::RTK_INIT_TIMEOUT", 3)
+    end
+
+    %i[codegraph_init codegraph_install rtk_init_for_runner].each do |operation|
+      it "preserves the agent container when #{operation} exceeds its process deadline" do
+        with_blocked_optional_command do |service, backend|
+          arguments = { container_service: service }
+          arguments[:runner_key] = "claude" if operation == :rtk_init_for_runner
+          described_class.public_send(operation, **arguments)
+
+          expect(backend).not_to have_received(:stop_container)
+          expect(Rails.logger).to have_received(:warn).with(hash_including(error: a_string_matching(/timed out|124/)))
+        end
+      end
     end
   end
 end
