@@ -40,7 +40,8 @@ module PullRequests
     end
 
     def followup_current?(issue:, evidence:, head_sha:)
-      return false unless evidence.is_a?(Hash) && evidence.keys.sort == %w[checks entries head_sha issue_id pull_request_number]
+      return false unless evidence.is_a?(Hash) && evidence.keys.all? { |key| key.is_a?(String) } &&
+        evidence.keys.sort == %w[checks entries head_sha issue_id pull_request_number]
       return false unless evidence["issue_id"] == issue.id && evidence["pull_request_number"] == issue.github_number
       return false unless head_sha.is_a?(String) && head_sha.match?(/\A[0-9a-f]{40}\z/) && evidence["head_sha"] == head_sha
 

@@ -349,9 +349,19 @@
   The prompt SHALL require attributable evidence and exact-version public-tool
   resolution without manufacturing source edits. Existing policy, trust, pauses,
   review gates, budgets, deduplication and merge checks SHALL remain enforced.
-  *Code:* `app/services/pull_requests/technical_merge_blockers.rb`.
+  *Code:* `app/services/pull_requests/technical_merge_blockers.rb`,
+  `app/temporal/activities/scan_paid_prs_activity.rb`,
+  `app/temporal/activities/queue_agent_run_activity.rb`,
+  `app/services/automation/strategies/auto_review.rb`,
+  `app/services/agent_runs/recheck_issue_eligibility.rb`,
+  `app/services/prompts/build_for_pr.rb`.
   *Test:* `spec/services/pull_requests/technical_merge_blockers_spec.rb`,
-  `spec/mcp/tools/update_technical_merge_blocker_spec.rb`.
+  `spec/mcp/tools/update_technical_merge_blocker_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
+  `spec/services/automation/strategies/auto_review_spec.rb`,
+  `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
+  `spec/services/prompts/build_for_pr_spec.rb`.
 
 - [x] **AUTO-MERGE-014** — When Paid evaluates an automatic merge path, it
   SHALL inventory workflow runs for the exact pull-request HEAD

@@ -78,19 +78,33 @@ module AgentRuns
 
     # @spec AUTO-MERGE-012
     def stale_technical_followup?
-      return false unless agent_run.create_pr_goal? && cancellable_before_execution?
-      return false unless agent_run.external_metadata.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
+      return false unless agent_run.create_pr_goal? && agent_run.started_at.nil? && cancellable_before_execution?
+      metadata = agent_run.external_metadata
+      return false unless metadata.is_a?(Hash) && metadata.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
 
-      evidence = agent_run.external_metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
-      return cancel_run(reason: "Technical blocker follow-up target is unavailable.") unless issue&.is_pull_request?
+      evidence = metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
+      unless issue&.is_pull_request? && issue.project_id == agent_run.project_id && issue.github_number == agent_run.source_pull_request_number
+        return cancel_run(reason: "Technical blocker follow-up target is unavailable.")
+      end
 
       head = PullRequests::TechnicalMergeBlockers.followup_head(issue)
-      return true unless head
+      return defer_technical_followup unless head
       return false if PullRequests::TechnicalMergeBlockers.followup_current?(issue: issue.reload, evidence:, head_sha: head)
 
       cancel_run(reason: "Technical blocker follow-up no longer matches the current PR head or blocker state.")
     rescue Automation::Providers::RepositoryProvider::ProviderError => e
       log_failure(e)
+      defer_technical_followup
+    end
+
+    def defer_technical_followup
+      if after_claim?
+        agent_run.with_lock do
+          if agent_run.queued? && agent_run.started_at.nil? && agent_run.temporal_workflow_id == AgentRun::CLAIMED_SENTINEL
+            agent_run.update!(temporal_workflow_id: nil)
+          end
+        end
+      end
       true
     end
 

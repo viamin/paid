@@ -813,6 +813,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         it "keeps the normal follow-up ceiling authoritative" do
           create_list(:agent_run, 3, project:, issue: pr_issue, status: "completed", goal: "create_pr",
             source_pull_request_number: pr_issue.github_number, started_at: 1.hour.ago)
+          pr_issue.update!(pr_followup_count: 3)
           expect(decision_types(activity.execute(project_id: project.id))).not_to include("queue_create_pr_run")
         end
       end
