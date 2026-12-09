@@ -48,6 +48,15 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(run.reload.status).to eq("queued")
     end
 
+    it "releases its unstarted claim when provider data becomes unavailable after claim" do
+      run.update!(temporal_workflow_id: AgentRun::CLAIMED_SENTINEL)
+      allow(repository).to receive(:fetch_pull_request)
+        .and_raise(Automation::Providers::RepositoryProvider::ProviderError, "Provider unavailable")
+
+      expect(described_class.call(run, after_claim: true)).to be(true)
+      expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil, started_at: nil)
+    end
+
     it "never cancels a running owner" do
       run.update!(status: "running", started_at: Time.current, temporal_workflow_id: "actual-workflow")
       expect(described_class.call(run)).to be(false)
