@@ -4,5 +4,5 @@
 --pattern {spec/services/pull_requests/technical_merge_blockers_spec.rb,spec/services/automation/strategies/auto_review_spec.rb,spec/temporal/activities/scan_paid_prs_activity_spec.rb,spec/temporal/activities/queue_agent_run_activity_spec.rb,spec/services/agent_runs/recheck_issue_eligibility_spec.rb,spec/services/prompts/build_for_pr_spec.rb}
 --format progress
 --format json
---out tmp/test_prof/technical-blocker-green.json
+--out tmp/test_prof/technical-blocker-final.json
 --order rand:5373
