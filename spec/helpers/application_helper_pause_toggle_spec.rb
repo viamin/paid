@@ -29,7 +29,7 @@ RSpec.describe ApplicationHelper, :no_db do
 
       expect(message).to include("Pause PR #7?")
       expect(message).to include("Automatic PR scans and unclaimed repairs will wait")
-      expect(message).to include("active work and manual requests continue")
+      expect(message).to include("admitted work and manual requests continue")
       expect(message).to include(Issue::PAUSED_LABEL)
     end
   end

@@ -55,7 +55,8 @@
   automatic scanning and defer unclaimed automatic PR repairs without replacing
   the run or resetting its queue age. Resuming the PR SHALL make the same queued
   repair eligible again. A paused source issue SHALL NOT pause a separate PR;
-  explicit manual requests and executing workflow owners SHALL remain unaffected.
+  explicit manual requests, already-queued reviews and executing workflow owners
+  SHALL remain unaffected.
   Automatic authorization SHALL include repairs inheriting manual queue priority
   and follow-ups marked automatic. Pause confirmation and persisted column
   metadata SHALL describe this deferral contract.

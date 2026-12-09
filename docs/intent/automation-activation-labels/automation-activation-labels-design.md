@@ -81,7 +81,8 @@ A pull request's own synchronized `paused` state excludes it from automatic PR
 scanning and defers its unclaimed automatic repair runs at dequeue. Deferral
 preserves the queued run and its age; removing the pause lets that run proceed.
 A paused source issue does not pause its separate pull request. Explicit manual
-requests and work already owned by an executing workflow retain their authority.
+requests, already-queued reviews, and work owned by an executing workflow retain
+their authority. Pause does not cancel admitted work.
 Automatic authorization includes inherited manual queue priority and automatic
 follow-up metadata. Confirmation copy and column metadata describe this contract.
 Existing phase revocation, trust, tenant, and merge guards still apply.
