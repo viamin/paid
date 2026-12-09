@@ -12,14 +12,14 @@ is reviewed in `spec/config/application_job_queue_priority_spec.rb`.
 | Queue | Start target | Default threads | Work |
 | --- | --- | --- | --- |
 | `within_5_seconds` | 5 seconds | 1 | Chat turns, confirmations, chat resumption, live broadcasts |
-| `within_30_seconds` | 30 seconds | 2 | Agent dispatch/cancellation, credential validation, active-container metrics, time-sensitive recovery |
-| `within_5_minutes` | 5 minutes | 2 | Workspace provisioning, follow-up-question generation, acceptance scheduling, ordinary automation |
+| `within_30_seconds` | 30 seconds | 2 | Agent dispatch/cancellation, credential validation, user-awaited intake questions, active-container metrics, time-sensitive recovery |
+| `within_5_minutes` | 5 minutes | 2 | Workspace provisioning, acceptance scheduling, ordinary automation |
 | `within_1_hour` | 1 hour | 1 | Profile recalculation, historical analytics, enrichment, retention |
 | `shadow_evaluation` | 1 hour | 1 | Isolated long-running external evaluations |
 
 Targets measure waiting until execution starts, not time until completion.
-Background workspace preparation and intake-question generation stay outside
-the single interactive thread.
+Background workspace preparation, intake-question generation and credential
+validation stay outside the single interactive thread.
 
 The seven threads run in isolated pools within one external GoodJob process.
 Queues do not reserve physical memory. Background container admission must

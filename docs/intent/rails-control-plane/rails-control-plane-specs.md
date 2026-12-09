@@ -593,9 +593,9 @@ failures when no tmux socket responds.
   *Code:* `TenantSetting.read_worker_setting_from_db`.
 
 - [x] **RAILS-CONTROL-PLANE-052** — Background chat workspace provisioning and
-  its retry enqueue, and context-intake follow-up-question generation SHALL use
-  the five-minute start pool. Onboarding credential validation SHALL use the
-  thirty-second start pool. These jobs SHALL NOT occupy the interactive pool;
+  its retry enqueue SHALL use the five-minute start pool. Context-intake
+  follow-up-question generation and onboarding credential validation SHALL use
+  the thirty-second start pool. These jobs SHALL NOT occupy the interactive pool;
   chat turns, tool confirmations, chat resumption and live broadcasts SHALL
   retain the five-second start target without changing execution timeouts or
   the total worker-thread budget.

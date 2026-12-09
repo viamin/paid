@@ -78,7 +78,6 @@ RSpec.describe ApplicationJob, :no_db do
         IntentConformance::ReviewJob
         Issues::AssessPartialCompletionJob
         Issues::SyncPriorityLabelsToPullRequestJob
-        Knowledge::ContextIntake::GenerateFollowUpQuestionsJob
         LegacyPartialCloseoutReconciliationSweepJob
         LinearTicketSyncJob
         LiveTargetCloseoutVerificationSweepJob
@@ -136,6 +135,7 @@ RSpec.describe ApplicationJob, :no_db do
         GithubTokenHealthCheckJob
         GithubTokenValidationJob
         Issues::ReenqueueEligibleJob
+        Knowledge::ContextIntake::GenerateFollowUpQuestionsJob
         MainCiReconciliationJob
         Notifications::CheckProviderQuotasJob
         Notifications::CheckRunnerQuotasJob
@@ -205,7 +205,7 @@ RSpec.describe ApplicationJob, :no_db do
   it "keeps background preparation out of the interactive worker" do
     expect(ChatSessions::ProvisionContainerJob.new.queue_name).to eq("within_5_minutes")
     expect(ChatSessions::ReenqueuePendingProvisionJob.new.queue_name).to eq("within_5_minutes")
-    expect(Knowledge::ContextIntake::GenerateFollowUpQuestionsJob.new.queue_name).to eq("within_5_minutes")
+    expect(Knowledge::ContextIntake::GenerateFollowUpQuestionsJob.new.queue_name).to eq("within_30_seconds")
     expect(Onboarding::ValidateChatApiKeyJob.new.queue_name).to eq("within_30_seconds")
     expect(ChatSessions::ResumeRateLimitedJob.new.queue_name).to eq("within_5_seconds")
     expect(DashboardBroadcastJob.new.queue_name).to eq("within_5_seconds")

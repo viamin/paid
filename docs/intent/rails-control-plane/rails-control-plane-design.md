@@ -61,20 +61,21 @@ guarantees or authority to bypass provider, tenant or container admission.
 | Queue | Target | Initial threads | Work |
 | --- | --- | --- | --- |
 | `within_5_seconds` | 5 seconds | 1 | Chat turns, tool confirmations, chat resumption and live broadcasts |
-| `within_30_seconds` | 30 seconds | 2 | Dispatch, cancellation, credential validation, active-container measurements and time-sensitive recovery |
-| `within_5_minutes` | 5 minutes | 2 | Background workspace provisioning, follow-up-question generation, acceptance scheduling and ordinary automation |
+| `within_30_seconds` | 30 seconds | 2 | Dispatch, cancellation, credential validation, user-awaited intake questions, active-container measurements and time-sensitive recovery |
+| `within_5_minutes` | 5 minutes | 2 | Background workspace provisioning, acceptance scheduling and ordinary automation |
 | `within_1_hour` | 1 hour | 1 | Historical analysis, profile calculation, enrichment and retention |
 | `shadow_evaluation` | 1 hour | 1 | Isolated long-running external evaluations |
 
-Background workspace preparation and LLM-generated intake questions use the
-five-minute pool so they cannot occupy the single interactive thread. Credential
-validation uses the thirty-second pool; inline onboarding chat remains available.
+Background workspace preparation uses the five-minute pool so it cannot occupy
+the single interactive thread. Intake questions use the thirty-second pool
+because the wizard may be waiting for them; credential validation shares that
+start target while inline onboarding chat remains available.
 These targets measure wait until start, not execution duration.
 
 The exhaustive inventory includes namespaced and inherited jobs. Agent dispatch
 retains priority -10 and its existing admission, singleton and bounded-loop
-controls. Current declarations keep expensive calculations and feedback out of
-the chat and dispatch pools. Shadow evaluation retains its own pool because its external
+controls. Historical analysis and feedback collection stay outside the chat and
+dispatch pools. Shadow evaluation retains its own pool because its external
 calls can occupy a thread for long periods.
 
 GoodJob serves isolated thread pools in one external worker process. Seven is
