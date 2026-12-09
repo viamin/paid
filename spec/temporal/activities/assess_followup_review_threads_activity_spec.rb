@@ -618,4 +618,54 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
       expect(Llm::Request).not_to have_received(:call)
     end
   end
+
+  context "when recording confirmed resolution receipts" do
+    before do
+      agent_run.update!(status: "no_output", error_message: "no_changes")
+      allow(github_client).to receive(:resolve_review_threads_batch).with([ "thread_1" ])
+        .and_return(resolved: [ "thread_1" ], failed: [])
+    end
+
+    def resolve_assessment(assessment)
+      Activities::ResolveReviewThreadsActivity.new.execute(
+        agent_run_id: agent_run.id, thread_ids: assessment[:thread_ids],
+        expected_head_sha: assessment[:head_sha], thread_versions: assessment[:thread_versions]
+      )
+    end
+
+    # @spec FOCUSED-RUN-017
+    it "records a confirmed receipt for a thread with an untrusted reply" do
+      mixed = thread.merge(comment_count: 2, original_comment_id: "trusted_1",
+        comments: [ trusted_comment.merge(id: "trusted_1"), { id: "untrusted_1", author: "outsider", body: "UNTRUSTED_RECEIPT_MARKER" } ])
+      allow(github_client).to receive(:review_threads).with(project.full_name, 42).and_return([ mixed ])
+      assessment = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect(assessment[:thread_versions]).to eq("thread_1" => ReviewThreads::ContentDigest.call(mixed))
+      expect(resolve_assessment(assessment)).to include(resolved_count: 1, failed_count: 0)
+      expect(ReviewThreads::FollowupAssessment.summary_for(agent_run.reload)).to include(status: "resolved", resolved_count: 1)
+      expect(Llm::Request).to have_received(:call) do |**arguments|
+        expect(arguments.fetch(:prompt)).not_to include("UNTRUSTED_RECEIPT_MARKER")
+      end
+    end
+
+    # @spec FOCUSED-RUN-017
+    it "records a confirmed receipt when the raw client omits the comment count" do
+      assessment = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect(assessment[:thread_versions]).to eq("thread_1" => ReviewThreads::ContentDigest.call(thread))
+      expect(resolve_assessment(assessment)).to include(resolved_count: 1, failed_count: 0)
+      expect(ReviewThreads::FollowupAssessment.summary_for(agent_run.reload)).to include(status: "resolved", resolved_count: 1)
+    end
+
+    # @spec FOCUSED-RUN-017
+    it "keeps unrelated trusted threads outside the confirmed receipt scope" do
+      captured = thread.merge(comment_count: 1)
+      unrelated = captured.merge(id: "unrelated_thread")
+      allow(github_client).to receive(:review_threads).with(project.full_name, 42).and_return([ captured, unrelated ])
+      assessment = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect(resolve_assessment(assessment)).to include(resolved_count: 1, failed_count: 0)
+      expect(ReviewThreads::FollowupAssessment.summary_for(agent_run.reload)).to include(status: "resolved", resolved_count: 1)
+    end
+  end
 end

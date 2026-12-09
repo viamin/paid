@@ -25,7 +25,7 @@ module ReviewThreads
       state
     end
 
-    # @spec FOCUSED-RUN-016
+    # @spec FOCUSED-RUN-017
     def record_resolution!(run, head_sha:, resolved_ids:, failed_count:, thread_versions:)
       thread_versions = thread_versions.stringify_keys
       run.with_lock do
@@ -43,7 +43,7 @@ module ReviewThreads
       end
     end
 
-    # @spec FOCUSED-RUN-016
+    # @spec FOCUSED-RUN-017
     def summary_for(run)
       return unless run.status == "no_output" && run.error_message == "no_changes" &&
         run.goal == "create_pr" && run.source_pull_request_number.present?

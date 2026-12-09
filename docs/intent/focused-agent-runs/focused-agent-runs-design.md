@@ -311,3 +311,9 @@ Pending, unavailable, inconclusive and authorized-but-unconfirmed outcomes remai
 distinct. These historical outcomes neither claim current PR readiness nor grant
 review, test or merge credit. The authorized agent inspection tool exposes the
 same summary without changing status, retry budgets or scanner admission.
+
+Resolution checks raw GitHub versions before mutation, then projects the captured
+threads through the existing trusted-comment filter for the local receipt. The
+receipt must still match the current authorized assessment at the same head. Raw
+and trusted digests are not interchangeable; untrusted replies never reach the
+assessment prompt or renew coding eligibility.

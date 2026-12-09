@@ -11,7 +11,7 @@ RSpec.describe ApplicationHelper, :no_db do
     expect(badge).to include("bg-amber-100")
   end
 
-  # @spec FOCUSED-RUN-016
+  # @spec FOCUSED-RUN-017
   it "shows confirmed thread resolution beside the unchanged execution status" do
     run = AgentRun.new(status: "no_output", error_message: "no_changes", goal: "create_pr", source_pull_request_number: 42,
       external_metadata: { "review_thread_assessment" => {
@@ -26,7 +26,7 @@ RSpec.describe ApplicationHelper, :no_db do
     expect(run.status).to eq("no_output")
   end
 
-  # @spec FOCUSED-RUN-016
+  # @spec FOCUSED-RUN-017
   it "does not mistake authorization or a stale receipt for confirmed resolution" do
     run = AgentRun.new(status: "no_output", error_message: "no_changes", goal: "create_pr", source_pull_request_number: 42,
       external_metadata: { "review_thread_assessment" => {
@@ -41,7 +41,7 @@ RSpec.describe ApplicationHelper, :no_db do
     expect(badge).not_to include("thread resolved")
   end
 
-  # @spec FOCUSED-RUN-016
+  # @spec FOCUSED-RUN-017
   it "keeps unavailable assessment visible without implying successful resolution" do
     run = AgentRun.new(status: "no_output", error_message: "no_changes", goal: "create_pr", source_pull_request_number: 42,
       external_metadata: { "review_thread_assessment" => { "status" => "unavailable" } })
@@ -50,7 +50,7 @@ RSpec.describe ApplicationHelper, :no_db do
   end
 
 
-  # @spec FOCUSED-RUN-016
+  # @spec FOCUSED-RUN-017
   it "distinguishes partial resolution and pending reconciliation" do
     run = AgentRun.new(status: "no_output", error_message: "no_changes", goal: "create_pr", source_pull_request_number: 42,
       external_metadata: { "review_thread_assessment" => { "status" => "pending" } })
