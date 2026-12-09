@@ -1,10 +1,14 @@
 """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-008"""
 import json
+import datetime
+import hashlib
+import subprocess
+import time
 import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from dev_worker_generations import Generations, compatible_changes, readiness_paths
 from rolling_worker_handoff import HandoffError
@@ -17,7 +21,282 @@ class GenerationCases(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.manager = Generations(self.root, readiness=self.root / 'ready')
         self.manager.environment['RAILS_ENV'] = 'development'
+        adoption = patch.object(self.manager, 'adopt_jobs', return_value=True)
+        adoption.start()
+        self.addCleanup(adoption.stop)
         self.manager.directory.mkdir(mode=0o700, parents=True)
+        primary_environment = patch.object(self.manager, 'primary_supervisor_environment', return_value={})
+        primary_environment.start()
+        self.addCleanup(primary_environment.stop)
+
+    def resolved_key(self, fingerprint='a' * 64):
+        """Answer the signing probe with one resolved key."""
+        return patch.object(self.manager, 'command', return_value='paid_signing:' + fingerprint)
+
+    def operating_command(self, arguments, **_options):
+        """Answer the operating probes with fixed operating configuration."""
+        if arguments[0] == 'git':
+            return 'a' * 40
+        if arguments[0:3] == ['bundle', 'exec', 'ruby']:
+            if '-rjson' in arguments:
+                return '["operating_primary", "operating_cable"]'
+            return 'paid_signing:' + 'a' * 64
+        return ''
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_primary_supervisor_inspection_skips_an_inaccessible_process(self):
+        process = MagicMock()
+        process.name = '1234'
+        process.stat.return_value.st_uid = os.getuid()
+        process.joinpath.return_value.resolve.side_effect = PermissionError
+        with patch('dev_worker_generations.Path.iterdir', return_value=[process]):
+            self.assertEqual(list(self.manager.primary_supervisors()), [])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_an_unobserved_primary_environment_defers_before_sharing_the_fallback(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.write_text('stale-fallback-key')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        environment = {'SECRET_KEY_BASE': 'updater-only-key'}
+        before = dict(environment)
+        with patch.object(self.manager, 'primary_supervisor_environment', return_value=None), \
+                self.resolved_key() as command:
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, environment)
+        command.assert_not_called()
+        self.assertEqual(environment, before)
+        self.assertFalse((source / 'tmp/local_secret.txt').exists())
+        self.assertEqual(primary.read_text(), 'stale-fallback-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_an_inaccessible_primary_environment_cannot_authorize_the_fallback(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.write_text('stale-fallback-key')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        process = MagicMock()
+        process.name = '1234'
+        process.stat.return_value.st_uid = os.getuid()
+        process.joinpath.return_value.resolve.side_effect = PermissionError
+        with patch.object(self.manager, 'primary_supervisor_environment',
+                          side_effect=lambda: Generations.primary_supervisor_environment(self.manager)), \
+                patch('dev_worker_generations.Path.iterdir', return_value=[process]), self.resolved_key() as command:
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+        command.assert_not_called()
+        self.assertFalse((source / 'tmp/local_secret.txt').exists())
+        self.assertEqual(primary.read_text(), 'stale-fallback-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_losing_primary_environment_observation_defers_before_launch(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.write_text('fixture-development-key')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        environment = dict(self.manager.environment)
+        with self.resolved_key():
+            expected = self.manager.share_development_secret(source, environment)
+        with patch.object(self.manager, 'primary_supervisor_environment', return_value=None), \
+                self.resolved_key() as command:
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.verify_signing_configuration(source, environment, expected)
+        command.assert_not_called()
+        self.assertEqual((source / 'tmp/local_secret.txt').resolve(), primary)
+        self.assertEqual(primary.read_text(), 'fixture-development-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_snapshot_links_the_primary_signing_file_before_parallel_worker_boot(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.write_text('fixture-development-key')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        with self.resolved_key():
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        destination = source / 'tmp/local_secret.txt'
+        self.assertTrue(destination.is_symlink())
+        self.assertEqual(destination.resolve(), primary.resolve())
+        self.assertEqual(destination.read_text(), 'fixture-development-key')
+        with self.resolved_key():
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        self.assertTrue(destination.is_symlink())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_an_empty_primary_signing_file_defers_instead_of_spreading_a_boot_race(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.touch()
+        with self.assertRaisesRegex(HandoffError, 'signing'):
+            self.manager.share_development_secret(self.root / 'replacement/source', dict(self.manager.environment))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_missing_fallback_signing_file_defers_without_generating_a_new_primary_key(self):
+        with self.resolved_key('missing'):
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(self.root / 'replacement/source', dict(self.manager.environment))
+        self.assertFalse((self.root / 'tmp/local_secret.txt').exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_explicit_environment_signing_configuration_needs_no_local_file(self):
+        source = self.root / 'replacement/source'
+        environment = dict(self.manager.environment)
+        with patch.object(self.manager, 'primary_supervisor_environment', return_value={'SECRET_KEY_BASE': 'primary-secret'}), \
+                self.resolved_key():
+            self.manager.share_development_secret(source, environment)
+        self.assertEqual(environment['SECRET_KEY_BASE'], 'primary-secret')
+        self.assertFalse((source / 'tmp/local_secret.txt').exists())
+        self.assertFalse((self.root / 'tmp/local_secret.txt').exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_shell_only_secret_is_not_shared_with_the_replacement_worker(self):
+        source = self.root / 'replacement/source'
+        environment = dict(self.manager.environment, SECRET_KEY_BASE='shell-secret')
+        with self.resolved_key():
+            self.manager.share_development_secret(source, environment)
+        self.assertNotIn('SECRET_KEY_BASE', environment)
+        self.assertFalse((source / 'tmp/local_secret.txt').exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_blank_primary_secret_defers_before_the_replacement_boot(self):
+        source = self.root / 'replacement/source'
+        with patch.object(self.manager, 'primary_supervisor_environment', return_value={'SECRET_KEY_BASE': ' '}), \
+                self.resolved_key():
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_the_signing_probe_reads_the_environment_of_the_running_primary(self):
+        source = self.root / 'replacement/source'
+        with patch.object(self.manager, 'primary_supervisor_environment', return_value={'SECRET_KEY_BASE': 'primary-secret'}), \
+                self.resolved_key() as command:
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        primary_probe, worker_probe = command.call_args_list
+        self.assertEqual(primary_probe.kwargs['cwd'], self.root)
+        self.assertEqual(worker_probe.kwargs['cwd'], source)
+        self.assertEqual(primary_probe.kwargs['environment'], worker_probe.kwargs['environment'])
+        self.assertEqual(primary_probe.kwargs['environment']['SECRET_KEY_BASE'], 'primary-secret')
+        self.assertNotIn('-rdotenv', primary_probe.args[0])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_replacement_key_that_differs_from_the_primary_defers_before_the_boot(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.write_text('fixture-development-key')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        def command(arguments, **options):
+            digest = 'b' * 64 if options.get('cwd') == self.root else 'c' * 64
+            return 'paid_signing:' + digest
+        with patch.object(self.manager, 'command', side_effect=command):
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+        self.assertTrue((source / 'tmp/local_secret.txt').is_symlink())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_failing_signing_probe_defers_with_a_signing_error(self):
+        source = self.root / 'replacement/source'
+        with patch.object(self.manager, 'command', side_effect=HandoffError('generation operation failed: bundle')):
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_vanished_primary_signing_file_defers_before_the_replacement_launch(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.write_text('fixture-development-key')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        with self.resolved_key():
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        primary.unlink()
+        with self.assertRaisesRegex(HandoffError, 'signing'):
+            self.manager.verify_signing_configuration(source, dict(self.manager.environment), 'a' * 64)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_an_existing_snapshot_signing_file_is_preserved_and_rejected(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.write_text('primary-fixture')
+        source = self.root / 'replacement/source'
+        destination = source / 'tmp/local_secret.txt'
+        destination.parent.mkdir(parents=True)
+        destination.write_text('standby-fixture')
+        with self.assertRaisesRegex(HandoffError, 'signing'):
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        self.assertEqual(destination.read_text(), 'standby-fixture')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_symlinked_primary_fallback_file_defers_before_sharing(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory() as directory:
+            external = Path(directory) / 'key'
+            external.write_text('fixture-key')
+            primary.symlink_to(external)
+            source = self.root / 'replacement/source'
+            with self.resolved_key(), self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+            self.assertFalse((source / 'tmp/local_secret.txt').is_symlink())
+            self.assertEqual(external.read_text(), 'fixture-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_symlinked_primary_temporary_directory_defers_before_sharing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            external = Path(directory) / 'local_secret.txt'
+            external.write_text('fixture-key')
+            (self.root / 'tmp').rename(self.root / 'original-tmp')
+            (self.root / 'tmp').symlink_to(directory, target_is_directory=True)
+            source = self.root / 'replacement/source'
+            with self.resolved_key(), self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.share_development_secret(source, dict(self.manager.environment))
+            self.assertFalse((source / 'tmp/local_secret.txt').is_symlink())
+            self.assertEqual(external.read_text(), 'fixture-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_primary_file_replaced_by_a_symlink_defers_at_launch_verification(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(exist_ok=True)
+        primary.write_text('fixture-key')
+        source = self.root / 'replacement/source'
+        with self.resolved_key():
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        with tempfile.TemporaryDirectory() as directory:
+            external = Path(directory) / 'key'
+            external.write_text('fixture-key')
+            primary.unlink()
+            primary.symlink_to(external)
+            with self.resolved_key(), self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.verify_signing_configuration(source, dict(self.manager.environment), 'a' * 64)
+            self.assertEqual(external.read_text(), 'fixture-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_primary_directory_replaced_by_a_symlink_defers_at_launch_verification(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(exist_ok=True)
+        primary.write_text('fixture-key')
+        source = self.root / 'replacement/source'
+        with self.resolved_key():
+            self.manager.share_development_secret(source, dict(self.manager.environment))
+        with tempfile.TemporaryDirectory() as directory:
+            external = Path(directory) / 'local_secret.txt'
+            external.write_text('fixture-key')
+            primary.parent.rename(self.root / 'original-tmp')
+            (self.root / 'tmp').symlink_to(directory, target_is_directory=True)
+            with self.resolved_key(), self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.verify_signing_configuration(source, dict(self.manager.environment), 'a' * 64)
+            self.assertEqual(external.read_text(), 'fixture-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_signing_link_cannot_follow_an_external_temporary_directory(self):
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.write_text('primary-fixture')
+        source = self.root / 'replacement/source'
+        source.mkdir(parents=True)
+        (source / 'tmp').symlink_to(self.root / 'tmp', target_is_directory=True)
+        with self.assertRaisesRegex(HandoffError, 'temporary'):
+            self.manager.share_development_secret(source, dict(self.manager.environment))
 
     def test_only_known_compatible_paths_roll(self):
         self.assertTrue(compatible_changes(['app/services/containers/provision.rb',
@@ -40,11 +319,23 @@ class GenerationCases(unittest.TestCase):
         self.assertEqual(self.manager.run(), 3)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
-    def test_local_snapshot_completion_never_updates_primary_or_other_services(self):
+    def test_local_snapshot_completion_adopts_jobs_without_updating_primary(self):
         state = {'phase': 'handoff', 'target': 'a' * 40, 'local_snapshot': True}
         with patch.object(self.manager, 'handoff', return_value='complete'), \
                 patch.object(self.manager, 'update_primary') as update:
             self.assertEqual(self.manager.resume(state), 0)
+            update.assert_not_called()
+        self.assertEqual(json.loads(self.manager.state_path.read_text())['phase'], 'active')
+        self.manager.adopt_jobs.assert_called_once_with(state)
+
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-021
+    def test_snapshot_temporal_workers_stay_active_while_goodjob_is_pending(self):
+        state = {'phase': 'handoff', 'target': 'a' * 40, 'local_snapshot': True}
+        self.manager.adopt_jobs.return_value = False
+        with patch.object(self.manager, 'handoff', return_value='complete'), \
+                patch.object(self.manager, 'update_primary') as update:
+            self.assertEqual(self.manager.resume(state), 2)
             update.assert_not_called()
         self.assertEqual(json.loads(self.manager.state_path.read_text())['phase'], 'active')
 
@@ -224,6 +515,153 @@ class GenerationCases(unittest.TestCase):
             destination = capture.return_value.capture.call_args.args[0]
             capture.return_value.discard.assert_called_once_with(destination)
             self.assertFalse(destination.parent.exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_snapshot_requires_an_existing_immutable_local_generation(self):
+        with patch.object(self.manager, 'git', return_value='main'), \
+                patch('dev_worker_generations.Handoff') as controller:
+            with self.assertRaisesRegex(HandoffError, 'immutable'):
+                self.manager.prepare_snapshot(None, local_only=True, revision='c' * 40)
+            controller.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_snapshot_routes_only_explicit_requests_and_preserves_pending_target(self):
+        state = {'phase': 'active', 'target': 'a' * 40, 'local_snapshot': True}
+        self.manager.save(state)
+        with patch.object(self.manager, 'prepare_snapshot', return_value=0) as prepare:
+            self.assertEqual(self.manager.run('snapshot', revision='c' * 40), 0)
+            prepare.assert_called_once_with(state, local_only=True, revision='c' * 40)
+        with self.assertRaisesRegex(HandoffError, 'explicit'):
+            self.manager.run('auto', revision='c' * 40)
+        state['phase'] = 'handoff'
+        self.manager.save(state)
+        with patch.object(self.manager, 'resume', return_value=2) as resume, \
+                patch.object(self.manager, 'prepare_snapshot') as prepare:
+            self.assertEqual(self.manager.run('snapshot', revision='c' * 40), 2)
+            resume.assert_called_once_with(state)
+            prepare.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_a_pinned_request_defers_against_a_recorded_bootstrap(self):
+        self.manager.save({'phase': 'bootstrap_draining', 'target': 'a' * 40})
+        with patch.object(self.manager, 'resume_snapshot') as resume:
+            with self.assertRaisesRegex(HandoffError, 'immutable'):
+                self.manager.run('snapshot', revision='c' * 40)
+            resume.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_a_pinned_request_defers_against_a_drained_maintenance(self):
+        self.manager.save({'phase': 'stopped', 'target': 'a' * 40})
+        with patch.object(self.manager, 'drain') as drain:
+            with self.assertRaisesRegex(HandoffError, 'immutable'):
+                self.manager.run('snapshot', revision='c' * 40)
+            drain.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_snapshot_retains_ancestry_and_cumulative_compatibility_gates(self):
+        previous = {'new_readiness': str(self.root / 'old'), 'local_snapshot': True}
+        fixture = self.fixture()
+        old = fixture.handoff.snapshot(fixture.old)
+        for mode in ('dropped_source', 'incompatible', 'compatible'):
+            with self.subTest(mode=mode):
+                def git(*arguments):
+                    if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
+                        return 'main'
+                    if arguments == ('rev-parse', 'HEAD'):
+                        return 'd' * 40
+                    if arguments[0] == 'rev-parse':
+                        return 'c' * 40
+                    if arguments[0] == 'merge-base':
+                        self.assertEqual(arguments[1], '--is-ancestor')
+                        self.assertIn(arguments[2], {item['revision'] for item in old.values()} | {'d' * 40})
+                        self.assertEqual(arguments[3], 'c' * 40)
+                        if mode == 'dropped_source':
+                            raise HandoffError('not a descendant')
+                        return ''
+                    if arguments[0] == 'diff':
+                        return 'config/pending.rb\0' if mode == 'incompatible' else 'app/services/repair.rb\0'
+                    raise AssertionError(arguments)
+                with patch.object(self.manager, 'git', side_effect=git), \
+                        patch('dev_worker_generations.Handoff') as handoff, \
+                        patch('dev_worker_generations.cohort_check'), patch('dev_worker_generations.source_check'), \
+                        patch('dev_worker_generations.SourceSnapshot') as capture, \
+                        patch.object(self.manager, 'check_headroom'), patch.object(self.manager, 'check_database_headroom'), \
+                        patch.object(self.manager, 'resume', return_value=0) as resume:
+                    handoff.return_value.snapshot.return_value = old
+                    capture.return_value.capture_commit.return_value = {'revision': 'c' * 40, 'primary_deployment_revision': None}
+                    if mode == 'compatible':
+                        self.assertEqual(self.manager.prepare_snapshot(previous, local_only=True, revision='c' * 40), 0)
+                        capture.return_value.capture_commit.assert_called_once()
+                        capture.return_value.capture.assert_not_called()
+                        self.assertEqual(resume.call_args.args[0]['target'], 'c' * 40)
+                    else:
+                        with self.assertRaises(HandoffError):
+                            self.manager.prepare_snapshot(previous, local_only=True, revision='c' * 40)
+                        resume.assert_not_called()
+                        if mode == 'dropped_source':
+                            capture.assert_not_called()
+                        else:
+                            capture.return_value.discard.assert_called_once()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_a_pinned_revision_must_descend_from_the_primary_head(self):
+        previous = {'new_readiness': str(self.root / 'old'), 'local_snapshot': True}
+        fixture = self.fixture()
+        old = fixture.handoff.snapshot(fixture.old)
+        checked = []
+
+        def git(*arguments):
+            if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
+                return 'main'
+            if arguments == ('rev-parse', 'HEAD'):
+                return 'd' * 40
+            if arguments[0] == 'rev-parse':
+                return 'c' * 40
+            if arguments[0] == 'merge-base':
+                checked.append(arguments[2])
+                if arguments[2] == 'd' * 40:
+                    raise HandoffError('not a descendant')
+                return ''
+            if arguments[0] == 'diff':
+                return 'app/services/repair.rb\0'
+            raise AssertionError(arguments)
+
+        with patch.object(self.manager, 'git', side_effect=git), \
+                patch('dev_worker_generations.Handoff') as handoff, \
+                patch('dev_worker_generations.cohort_check'), patch('dev_worker_generations.source_check'), \
+                patch('dev_worker_generations.SourceSnapshot') as capture, \
+                patch.object(self.manager, 'check_headroom'), patch.object(self.manager, 'check_database_headroom'):
+            handoff.return_value.snapshot.return_value = old
+            capture.return_value.capture_commit.return_value = {'revision': 'c' * 40, 'primary_deployment_revision': None}
+            with self.assertRaisesRegex(HandoffError, 'descend'):
+                self.manager.prepare_snapshot(previous, local_only=True, revision='c' * 40)
+        self.assertIn('d' * 40, checked)
+        capture.return_value.capture_commit.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_a_failed_ancestry_check_names_the_failing_condition(self):
+        previous = {'new_readiness': str(self.root / 'old'), 'local_snapshot': True}
+        fixture = self.fixture()
+        old = fixture.handoff.snapshot(fixture.old)
+
+        def git(*arguments):
+            if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
+                return 'main'
+            if arguments == ('rev-parse', 'HEAD'):
+                return 'd' * 40
+            if arguments[0] == 'rev-parse':
+                return 'c' * 40
+            if arguments[0] == 'merge-base':
+                raise HandoffError('generation operation failed: git')
+            raise AssertionError(arguments)
+
+        with patch.object(self.manager, 'git', side_effect=git), \
+                patch('dev_worker_generations.Handoff') as handoff, \
+                patch('dev_worker_generations.cohort_check'), patch('dev_worker_generations.source_check'):
+            handoff.return_value.snapshot.return_value = old
+            with self.assertRaises(HandoffError) as failure:
+                self.manager.prepare_snapshot(previous, local_only=True, revision='c' * 40)
+        self.assertIn('must descend from', str(failure.exception))
 
     def orphan_fixture(self):
         proc = self.root / 'proc'
@@ -471,6 +909,8 @@ class GenerationCases(unittest.TestCase):
             self.assertFalse(any(call.args[0] in ('merge', 'pull', 'worktree') for call in calls.call_args_list))
 
     def test_replacement_pins_operating_identity_without_persisting_secrets(self):
+        self.root.joinpath('tmp').mkdir(exist_ok=True)
+        self.root.joinpath('tmp/local_secret.txt').write_text('fixture-development-key')
         generation = self.root / 'replacement'
         source = generation / 'source'
         source.mkdir(parents=True)
@@ -480,13 +920,7 @@ class GenerationCases(unittest.TestCase):
         state['pool'] = str(self.root / 'operating-pool')
         self.manager.environment['DATABASE_URL'] = 'postgres://example:private-password@localhost/paid'
         self.root.joinpath('.env').write_text('PRIVATE_TOKEN=private-token')
-        def command(arguments, **_options):
-            if arguments[0] == 'git':
-                return 'a' * 40
-            if arguments[0:3] == ['bundle', 'exec', 'ruby']:
-                return '["operating_primary", "operating_cable"]'
-            return ''
-        with patch.object(self.manager, 'command', side_effect=command), \
+        with patch.object(self.manager, 'command', side_effect=self.operating_command), \
                 patch.object(self.manager, 'controller') as controller, \
                 patch('dev_worker_generations.subprocess.run') as run, patch('dev_worker_generations.source_check'):
             run.return_value.returncode = 0
@@ -500,12 +934,70 @@ class GenerationCases(unittest.TestCase):
         self.assertNotIn('private-password', procfile)
         self.assertNotIn('private-token', procfile)
         self.assertTrue(source.joinpath('.env').is_symlink())
+        self.assertTrue(source.joinpath('tmp/local_secret.txt').is_symlink())
+        self.assertNotIn('fixture-development-key', procfile)
+        self.assertEqual(state['signing_digest'], 'a' * 64)
+        self.assertNotIn('fixture-development-key', json.dumps(state))
 
     def test_database_capacity_failure_defers_before_replacement_boot(self):
         profiles = {'agent': {'profiles': {'agent': {}}}, 'poll': {'profiles': {'poll': {}}}}
         with patch.object(self.manager, 'command', return_value='worker_capacity:{"available": 1, "required": 20}'):
             with self.assertRaisesRegex(HandoffError, 'headroom'):
                 self.manager.check_database_headroom(profiles)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_nonempty_fallback_key_change_after_verification_defers_before_launch(self):
+        import hashlib
+        primary = self.root / 'tmp/local_secret.txt'
+        primary.parent.mkdir(exist_ok=True)
+        primary.write_text('original-key')
+        generation = self.root / 'replacement'
+        source = generation / 'source'
+        source.mkdir(parents=True)
+        state = {'source': str(source), 'target': 'a' * 40,
+                 'new_readiness': str(generation), 'pool': str(self.root / 'pool')}
+        def command(arguments, **options):
+            if arguments[0:2] == ['overmind', 'start']:
+                raise HandoffError('fixture observed unsafe launch')
+            if arguments[0:3] == ['bundle', 'exec', 'ruby'] and '-rjson' not in arguments:
+                return 'paid_signing:' + hashlib.sha256(primary.read_bytes()).hexdigest()
+            return self.operating_command(arguments, **options)
+        def status(*_arguments, **_options):
+            primary.write_text('replacement-key')
+            return MagicMock(returncode=1)
+        with patch.object(self.manager, 'command', side_effect=command) as commands, \
+                patch('dev_worker_generations.subprocess.run', side_effect=status):
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.start(state)
+            self.assertFalse(any(call.args[0][0:2] == ['overmind', 'start'] for call in commands.call_args_list))
+        self.assertEqual(primary.read_text(), 'replacement-key')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_changed_explicit_or_credential_key_defers_before_launch_without_a_fallback(self):
+        generation = self.root / 'replacement'
+        source = generation / 'source'
+        source.mkdir(parents=True)
+        state = {'source': str(source), 'target': 'a' * 40,
+                 'new_readiness': str(generation), 'pool': str(self.root / 'pool')}
+        probes = iter(['a' * 64, 'a' * 64, 'b' * 64])
+        def command(arguments, **options):
+            if arguments[0:2] == ['overmind', 'start']:
+                raise HandoffError('fixture observed unsafe launch')
+            return self.operating_command(arguments, **options)
+        with patch.object(self.manager, 'command', side_effect=command) as commands, \
+                patch.object(self.manager, 'signing_probe', side_effect=lambda *_: next(probes)), \
+                patch('dev_worker_generations.subprocess.run', return_value=MagicMock(returncode=1)):
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.start(state)
+            self.assertFalse(any(call.args[0][0:2] == ['overmind', 'start'] for call in commands.call_args_list))
+        self.assertFalse((source / 'tmp/local_secret.txt').exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def test_a_changed_replacement_credential_defers_even_when_the_primary_key_is_unchanged(self):
+        source = self.root / 'replacement/source'
+        with patch.object(self.manager, 'signing_probe', side_effect=['a' * 64, 'b' * 64]):
+            with self.assertRaisesRegex(HandoffError, 'signing'):
+                self.manager.verify_signing_configuration(source, dict(self.manager.environment), 'a' * 64)
 
     def test_native_maintenance_acknowledgement_precedes_exact_instance_retirement(self):
         state = {'phase': 'active', 'target': 'a' * 40, 'new_readiness': str(self.root / 'old')}
@@ -534,18 +1026,14 @@ class GenerationCases(unittest.TestCase):
             command.assert_not_called()
 
     def test_uncertain_launch_cannot_start_a_second_replacement_supervisor(self):
+        self.root.joinpath('tmp').mkdir(exist_ok=True)
+        self.root.joinpath('tmp/local_secret.txt').write_text('fixture-development-key')
         generation = self.root / 'replacement'
         source = generation / 'source'
         source.mkdir(parents=True)
         state = {'source': str(source), 'target': 'a' * 40, 'new_readiness': str(generation),
                  'pool': str(self.root / 'pool'), 'launch_requested': True}
-        def command(arguments, **_options):
-            if arguments[0] == 'git':
-                return 'a' * 40
-            if arguments[0:3] == ['bundle', 'exec', 'ruby']:
-                return '["operating_primary", "operating_cable"]'
-            return ''
-        with patch.object(self.manager, 'command', side_effect=command) as commands, \
+        with patch.object(self.manager, 'command', side_effect=self.operating_command) as commands, \
                 patch('dev_worker_generations.subprocess.run') as run:
             run.return_value.returncode = 1
             with self.assertRaisesRegex(HandoffError, 'launch is uncertain'):
@@ -554,20 +1042,18 @@ class GenerationCases(unittest.TestCase):
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
     def test_launcher_disables_restart_through_environment_without_empty_cli_arguments(self):
+        self.root.joinpath('tmp').mkdir(exist_ok=True)
+        self.root.joinpath('tmp/local_secret.txt').write_text('fixture-development-key')
         generation = self.root / 'replacement'
         source = generation / 'source'
         source.mkdir(parents=True)
         state = {'source': str(source), 'target': 'a' * 40, 'new_readiness': str(generation), 'pool': str(self.root / 'pool')}
         def command(arguments, **options):
-            if arguments[0] == 'git':
-                return 'a' * 40
-            if arguments[0:3] == ['bundle', 'exec', 'ruby']:
-                return '["operating_primary", "operating_cable"]'
             if arguments[0:2] == ['overmind', 'start']:
                 self.assertNotIn('', arguments)
                 self.assertEqual(options['environment']['OVERMIND_AUTO_RESTART'], '')
                 raise HandoffError('fixture launch observed')
-            return ''
+            return self.operating_command(arguments, **options)
         with patch.object(self.manager, 'command', side_effect=command), patch('dev_worker_generations.subprocess.run') as run:
             run.return_value.returncode = 1
             with self.assertRaisesRegex(HandoffError, 'launch observed'):
@@ -589,6 +1075,111 @@ class GenerationCases(unittest.TestCase):
             handoff.return_value.snapshot.return_value = fixture.handoff.snapshot(fixture.old)
             self.assertEqual(self.manager.prepare(state), 0)
             command.assert_called_once_with(['bin/rails', 'prompts:sync_defaults'], timeout=60)
+
+
+
+class GoodJobAdoptionCases(unittest.TestCase):
+    """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-021"""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.source = self.root / ('tmp/dev-worker-generations/' + 'a' * 32 + '/source')
+        (self.source / 'bin').mkdir(parents=True)
+        (self.source / 'bin/jobs').write_text('sleep 300\n')
+        subprocess.run(['git', 'init', '-q', str(self.source)], check=True)
+        subprocess.run(['git', '-C', str(self.source), 'add', 'bin/jobs'], check=True)
+        subprocess.run(['git', '-C', str(self.source), '-c', 'user.name=Fixture', '-c',
+                        'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'], check=True)
+        self.revision = subprocess.check_output(['git', '-C', str(self.source), 'rev-parse', 'HEAD']).decode().strip()
+        self.worker = subprocess.Popen(['ruby', 'bin/jobs'], cwd=self.source,
+                                       env={**os.environ, 'RUBYOPT': ''})
+        self.addCleanup(self.stop_worker)
+        self.manager = Generations(self.root, readiness=self.root / 'ready', timeout=0.01)
+        self.manager.directory.mkdir(parents=True, exist_ok=True)
+        self.manager.directory.chmod(0o700)
+        self.marker = self.manager.initial_readiness / 'paid-worker-ready-jobs'
+        self.marker.parent.mkdir()
+        self.state = {'phase': 'adopted', 'target': self.revision, 'source': str(self.source)}
+        self.start = (Path('/proc') / str(self.worker.pid) / 'stat').read_text().split(') ', 1)[1].split()[19]
+        self.payload = {'pid': self.worker.pid, 'revision': self.revision,
+                        'heartbeat_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                        'good_job_source': {'protocol': 1, 'process_start': self.start,
+                            'source': str(self.source), 'receipt_digest': 'd' * 64,
+                            'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+                            'deployment_revision': 'development:' + self.revision + ':' + hashlib.sha256(b'').hexdigest()}}
+        # Wait only for this actual child to enter its requested process image.
+        deadline = time.monotonic() + 5
+        while b'bin/jobs' not in (Path('/proc') / str(self.worker.pid) / 'cmdline').read_bytes().split(b'\0'):
+            if time.monotonic() >= deadline:
+                self.fail('fixture child did not enter Ruby')
+            time.sleep(0.01)
+        self.write_marker()
+
+    def stop_worker(self):
+        self.worker.terminate()
+        try:
+            self.worker.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.worker.kill()
+            self.worker.wait(timeout=5)
+
+    def write_marker(self):
+        self.marker.write_text(json.dumps(self.payload))
+        self.marker.chmod(0o600)
+
+    def test_verifies_native_process_source_and_persists_the_receipt_without_stopping_it(self):
+        self.assertTrue(self.manager.adopt_jobs(self.state))
+        self.assertEqual(self.state['good_job_adoption']['status'], 'adopted')
+        self.assertIsNone(self.worker.poll())
+
+    def test_legacy_worker_is_pending_without_restart_or_signal(self):
+        self.payload.pop('good_job_source')
+        self.write_marker()
+        self.assertFalse(self.manager.adopt_jobs(self.state))
+        self.assertEqual(self.state['good_job_adoption']['status'], 'legacy_worker')
+        self.assertIsNone(self.worker.poll())
+
+    def test_stale_heartbeat_and_reused_process_identity_are_not_adoption(self):
+        original = self.payload['heartbeat_at']
+        self.payload['heartbeat_at'] = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=91)).isoformat()
+        self.write_marker()
+        self.assertEqual(self.manager.jobs_observation(self.state), ('awaiting_readiness', None))
+        self.payload['heartbeat_at'] = original
+        self.payload['good_job_source']['process_start'] = str(int(self.start) + 1)
+        self.write_marker()
+        self.assertEqual(self.manager.jobs_observation(self.state), ('awaiting_readiness', None))
+
+    def test_observation_timeout_preserves_source_and_expected_database_limits(self):
+        self.payload['revision'] = 'b' * 40
+        self.write_marker()
+        self.assertFalse(self.manager.adopt_jobs(self.state))
+        self.assertEqual(self.state['phase'], 'adopted')
+        self.assertEqual(self.state['good_job_adoption']['receipt_digest'], 'd' * 64)
+        self.payload['good_job_source']['receipt_digest'] = 'e' * 64
+        self.write_marker()
+        self.assertFalse(self.manager.adopt_jobs(self.state))
+        self.assertEqual(self.state['good_job_adoption']['status'], 'database_or_limits_changed')
+        self.assertIsNone(self.worker.poll())
+
+    def test_restarted_worker_rebaselines_a_pinned_receipt_and_adopts(self):
+        # A pending adoption pinned the receipt of an earlier worker process.
+        self.state['good_job_adoption'] = {'target': self.revision, 'status': 'awaiting_source',
+                                           'receipt_digest': 'd' * 64, 'process': '1:0:stale-boot'}
+        # The current, fully valid worker reports a different receipt after a restart.
+        self.payload['good_job_source']['receipt_digest'] = 'e' * 64
+        self.write_marker()
+        self.assertTrue(self.manager.adopt_jobs(self.state))
+        self.assertEqual(self.state['good_job_adoption']['status'], 'adopted')
+        self.assertEqual(self.state['good_job_adoption']['receipt_digest'], 'e' * 64)
+        self.assertIsNone(self.worker.poll())
+
+    def test_changed_source_and_missing_process_cannot_use_an_old_ready_marker(self):
+        (self.source / 'bin/jobs').write_text('changed\n')
+        self.assertEqual(self.manager.jobs_observation(self.state), ('awaiting_readiness', None))
+        self.worker.terminate()
+        self.worker.wait(timeout=5)
+        self.assertEqual(self.manager.jobs_observation(self.state), ('awaiting_readiness', None))
 
 
 if __name__ == '__main__':

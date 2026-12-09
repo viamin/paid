@@ -71,7 +71,7 @@ jobs:
 
       - name: Detect specialized CI inputs
         id: specialized_changes
-        # @spec SPECIALIZED-CI-001 SPECIALIZED-CI-002 SPECIALIZED-CI-003
+        # @spec SPECIALIZED-CI-001 SPECIALIZED-CI-002 SPECIALIZED-CI-003 SPECIALIZED-CI-005
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -91,7 +91,7 @@ jobs:
             git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$changed_files"
             while IFS= read -r -d '' path; do
               case "$path" in
-                config/*|lib/*|db/*|bin/*|Gemfile|Gemfile.lock|Rakefile|config.ru|.tool-versions|.ruby-version|.rspec|.simplecov|package.json|yarn.lock|.yarnrc*|.yarn/*|docker-compose.yml|.github/workflows/ci.yml)
+                config/*|lib/*|db/*|bin/*|Gemfile|Gemfile.lock|Rakefile|config.ru|.tool-versions|.ruby-version|.rspec|.simplecov|docker-compose.yml|.github/workflows/*|.github/actions/*)
                   contracts=true
                   migrations=true
                   performance=true
@@ -118,14 +118,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -135,7 +135,7 @@ jobs:
         run: bundle install --jobs 4 --retry 3
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .tool-versions
           cache: 'yarn'
@@ -356,14 +356,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -374,6 +374,16 @@ jobs:
 
       - name: Set up database
         run: bin/rails db:create db:schema:load
+
+      - name: Check ApplicationJob queue assignments
+        # @spec TEST-SUITE-050
+        run: |
+          started_at=$(date +%s)
+          status=0
+          bin/rspec spec/config/application_job_queue_priority_spec.rb || status=$?
+          elapsed_seconds=$(( $(date +%s) - started_at ))
+          printf 'ApplicationJob queue inventory elapsed: %ss\n' "$elapsed_seconds" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Check MCP write-tool inventory
         run: |
@@ -531,14 +541,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -551,7 +561,7 @@ jobs:
         run: bin/prepare-test-bundle
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .tool-versions
           cache: 'yarn'
@@ -951,14 +961,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -971,7 +981,7 @@ jobs:
         run: bin/prepare-test-bundle
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .tool-versions
           cache: 'yarn'
@@ -1306,14 +1316,14 @@ jobs:
         if: always() && !cancelled()
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: always() && !cancelled() && steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1466,14 +1476,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1631,14 +1641,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1836,14 +1846,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1880,14 +1890,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1987,14 +1997,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -2004,7 +2014,7 @@ jobs:
         run: bundle install --jobs 4 --retry 3
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .tool-versions
           cache: 'yarn'
@@ -2149,8 +2159,8 @@ jobs:
 
   ready-validation:
     name: CI ready validation
-    needs: [lint, schemathesis, performance]
-    # @spec STAGED-CI-005
+    needs: [lint, pact-provider-verification, schemathesis, migrations, performance]
+    # @spec STAGED-CI-005 STAGED-CI-012
     if: >-
       always() && !cancelled()
       && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
@@ -2164,15 +2174,21 @@ jobs:
       - name: Require ready validation
         env:
           LINT_RESULT: ${{ needs.lint.result }}
+          PACT_RESULT: ${{ needs.pact-provider-verification.result }}
           SCHEMA_RESULT: ${{ needs.schemathesis.result }}
+          MIGRATIONS_RESULT: ${{ needs.migrations.result }}
           PERFORMANCE_RESULT: ${{ needs.performance.result }}
           CONTRACTS_CHANGED: ${{ needs.lint.outputs.contracts_changed }}
+          MIGRATIONS_CHANGED: ${{ needs.lint.outputs.migrations_changed }}
           PERFORMANCE_CHANGED: ${{ needs.lint.outputs.performance_changed }}
         run: |
           [ "$LINT_RESULT" = success ] || exit 1
-          if [ "$SCHEMA_RESULT" != success ]; then
-            [ "$SCHEMA_RESULT" = skipped ] && [ "$CONTRACTS_CHANGED" = false ] || exit 1
-          fi
-          if [ "$PERFORMANCE_RESULT" != success ]; then
-            [ "$PERFORMANCE_RESULT" = skipped ] && [ "$PERFORMANCE_CHANGED" = false ] || exit 1
-          fi
+          require_specialist() {
+            local result="$1"
+            local changed="$2"
+            [ "$result" = success ] || { [ "$result" = skipped ] && [ "$changed" = false ]; }
+          }
+          require_specialist "$PACT_RESULT" "$CONTRACTS_CHANGED" || exit 1
+          require_specialist "$SCHEMA_RESULT" "$CONTRACTS_CHANGED" || exit 1
+          require_specialist "$MIGRATIONS_RESULT" "$MIGRATIONS_CHANGED" || exit 1
+          require_specialist "$PERFORMANCE_RESULT" "$PERFORMANCE_CHANGED" || exit 1

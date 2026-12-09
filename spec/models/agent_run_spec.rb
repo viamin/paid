@@ -900,6 +900,17 @@ RSpec.describe AgentRun do
 
           expect(run.tdd_phase).to be_nil
         end
+
+        it "scopes a purpose-bound review to the red-phase test contract" do # @spec TDD-PR-008
+          run = create(:agent_run, :review_goal, project: project,
+            external_metadata: { "tdd_review_purpose" => "test_contract" })
+
+          expect(run.tdd_test_review?).to be(true)
+          expect(run.send(:prompt_for_review)).to include(
+            "Do not require production implementation",
+            "local test capability is unavailable"
+          )
+        end
       end
 
       describe "#tdd_test_writing_phase?" do
@@ -4278,6 +4289,41 @@ RSpec.describe AgentRun do
       expect(first_attempt.queue_priority_tier).to eq(:operator_coding)
     end
 
+    it "orders a dependency bottleneck ahead of PR review and repair work" do # @spec QUEUE-TIER-011
+      project = create(:project)
+      bottleneck = create(:agent_run, :queued, :automatic, project:, goal: "create_pr", auto_pick: true,
+        dependency_bottleneck_priority_requested_at: Time.current)
+      review = create(:agent_run, :queued, :automatic, :review_goal, project:, source_pull_request_number: 41)
+      repair = create(:agent_run, :queued, :automatic, project:, goal: "create_pr", source_pull_request_number: 42)
+
+      expect(described_class.next_queued_run).to eq(bottleneck)
+      expect(bottleneck.queue_priority_tier).to eq(:dependency_bottleneck)
+      expect([ review, repair ].map(&:queue_priority_tier)).to all(start_with("pr_"))
+    end
+
+    it "distinguishes unobserved admission from a recorded capacity denial" do # @spec QUEUE-TIER-012
+      run = create(:agent_run, :queued, queue_entered_at: 5.minutes.ago)
+
+      expect(run.queue_admission_explanation[:admission]).to eq(state: "unobserved")
+
+      ExecutionAuditEvents::Lifecycle.record(event_name: "execution.rejected", actor_id: "scheduler", agent_run: run,
+        metadata: { reason: "insufficient_docker_capacity" })
+
+      expect(run.queue_admission_explanation[:admission]).to include(state: "denied", reason: "insufficient_docker_capacity")
+      expect(run.queue_admission_explanation[:queue_age_seconds]).to be >= 300
+    end
+
+    it "ignores admission denials from an earlier queue episode" do # @spec QUEUE-TIER-012
+      run = create(:agent_run, :queued, queue_entered_at: 10.minutes.ago)
+      create(:execution_audit_event, agent_run: run, project: run.project, account: run.project.account,
+        event_name: "execution.rejected", occurred_at: 5.minutes.ago,
+        metadata: { reason: "insufficient_docker_capacity" })
+
+      run.update!(queue_entered_at: 1.minute.ago)
+
+      expect(run.queue_admission_explanation[:admission]).to eq(state: "unobserved")
+    end
+
     it "prioritizes PR-continuation work within the same priority tier" do
       project = create(:project)
       _fresh = create(:agent_run, :queued, trigger_type: "manual", project: project, created_at: 2.minutes.ago)
@@ -4934,40 +4980,40 @@ RSpec.describe AgentRun do
       expect(run.queue_priority_label).to eq("1 - Manual")
     end
 
-    it "returns '6 - Auto-continue' for automatic runs with a source PR" do
+    it "returns '7 - Auto-continue' for automatic runs with a source PR" do
       run = create(:agent_run, trigger_type: "automatic", source_pull_request_number: 42)
 
-      expect(run.queue_priority_label).to eq("6 - Auto-continue")
+      expect(run.queue_priority_label).to eq("7 - Auto-continue")
     end
 
-    it "returns '10 - Auto-pick' for automatic runs without a source PR" do
+    it "returns '11 - Auto-pick' for automatic runs without a source PR" do
       run = create(:agent_run, trigger_type: "automatic")
 
-      expect(run.queue_priority_label).to eq("10 - Auto-pick")
+      expect(run.queue_priority_label).to eq("11 - Auto-pick")
     end
 
-    it "returns '3 - PR · P1' for a PR-continuation run with the P1 label" do
+    it "returns '4 - PR · P1' for a PR-continuation run with the P1 label" do
       project = create(:project)
       create(:issue, project: project, labels: [ "P1" ], is_pull_request: true, github_number: 201)
       run = create(:agent_run, trigger_type: "automatic", project: project, source_pull_request_number: 201)
 
-      expect(run.queue_priority_label).to eq("3 - PR · P1")
+      expect(run.queue_priority_label).to eq("4 - PR · P1")
     end
 
-    it "returns '4 - PR · P2' for a PR-continuation run with the P2 label" do
+    it "returns '5 - PR · P2' for a PR-continuation run with the P2 label" do
       project = create(:project)
       create(:issue, project: project, labels: [ "P2" ], is_pull_request: true, github_number: 202)
       run = create(:agent_run, trigger_type: "automatic", project: project, source_pull_request_number: 202)
 
-      expect(run.queue_priority_label).to eq("4 - PR · P2")
+      expect(run.queue_priority_label).to eq("5 - PR · P2")
     end
 
-    it "returns '5 - PR · P3' for a PR-continuation run with the P3 label" do
+    it "returns '6 - PR · P3' for a PR-continuation run with the P3 label" do
       project = create(:project)
       create(:issue, project: project, labels: [ "P3" ], is_pull_request: true, github_number: 203)
       run = create(:agent_run, trigger_type: "automatic", project: project, source_pull_request_number: 203)
 
-      expect(run.queue_priority_label).to eq("5 - PR · P3")
+      expect(run.queue_priority_label).to eq("6 - PR · P3")
     end
   end
 
@@ -5104,12 +5150,12 @@ RSpec.describe AgentRun do
       end
     end
 
-    it "returns '7 - P1' for P1-labeled fresh issues" do
+    it "returns '8 - P1' for P1-labeled fresh issues" do
       project = create(:project)
       issue = create(:issue, project: project, labels: [ "P1" ])
       run = create(:agent_run, trigger_type: "automatic", project: project, issue: issue)
 
-      expect(run.queue_priority_label).to eq("7 - P1")
+      expect(run.queue_priority_label).to eq("8 - P1")
     end
   end
 
@@ -5227,6 +5273,23 @@ RSpec.describe AgentRun do
       expect(project).to have_received(:broadcast_stats_update)
       expect(project).not_to have_received(:broadcast_cost_snapshot_update)
       expect(project).to have_received(:broadcast_agent_run_detail_update).with(agent_run)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-022
+    it "logs a broadcast delivery failure with the persisted run ID" do
+      broadcast_error = IOError.new("Redis unavailable")
+      allow(project).to receive(:broadcast_agent_runs_update)
+        .and_raise(broadcast_error)
+      allow(Rails.logger).to receive(:error)
+
+      agent_run = nil
+      expect { agent_run = create(:agent_run, project: project) }.not_to raise_error
+      expect(Rails.logger).to have_received(:error).with(hash_including(
+        message: "agent_run.broadcast_failed",
+        agent_run_id: agent_run.id,
+        project_id: project.id,
+        error_class: "IOError"
+      ))
     end
 
     it "broadcasts all updates on status change" do

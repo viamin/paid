@@ -32,7 +32,28 @@ Set the execution group's stable Ruby language and disabled-fallback defaults on
 inside its fixture transaction; per-example refetch and rollback restore them
 after scenario-specific language or fallback changes.
 
+Authentication and fallback execution groups initialize their stable subscription
+runner configuration once in a nested fixture transaction. Load a fresh user for
+group initialization so cached associations on the outer shared fixture cannot
+outlive a nested rollback. Each example refetches its user and creates fresh
+issues, runs and mutable execution state; scenario-specific runner changes roll
+back before the next example.
+
+Circuit classification examples use a one-failure threshold when the assertion
+is whether a failure counts. Separate multi-attempt examples retain the configured
+three-failure transition, cooldown and recovery checks. This avoids repeating an
+entire execution merely to expose the same classification decision.
+Log-window examples may bulk-insert their boundary dataset while ordinary logging
+and chunked-output examples retain the real logging interface. Boundary records
+must belong to the current attempt so the test distinguishes the row-count limit
+from the attempt-time filter.
+
 ## Execution
+
+Specialist-job input selection is independent of the five disjoint RSpec
+shards, combined coverage aggregation, system-test workflow, and security
+workflow. Narrowing an irrelevant specialist job must not enable selective
+test-impact analysis, weaken CodeQL, or reduce any of those required checks.
 
 The runner startup-budget regression freezes its wall clock within the example,
 so setup latency cannot consume the exact remaining budget under assertion.
@@ -103,6 +124,12 @@ and test budgets. The stable final test check reports a failed trusted
 preflight as a failure, while remaining skipped when the preflight is
 intentionally skipped for an untrusted pull request. Tool authors update the reviewed inventory whenever they
 add, remove, rename, or change the write classification of an MCP tool.
+
+The required preflight also runs the exhaustive ApplicationJob queue inventory
+before impact planning and sharded tests, reusing its Ruby and database setup.
+It retains explicit queue assignments, records elapsed time even on failure,
+and propagates the original result through the existing shard dependency and
+stable test gate. Local `bin/ci` runs the same inventory before lint and audit.
 
 The same shard paths install the pinned ast-grep binary before running specs.
 Each release-asset transfer has explicit connection and total-transfer bounds.
@@ -314,7 +341,10 @@ Publication requires the exact repository, default branch, source SHA, producing
 CI run/attempt and every required full-verification workflow to be complete and
 successful. Missing, skipped, neutral, unavailable and truncated evidence are
 unverified. A newer attempt supersedes older success. Recheck the default-branch
-head and attempts immediately before publication and abort on observed movement.
+ancestry and attempts immediately before publication. A verified producer may remain
+usable after main advances when it is an ancestor of the trusted evaluator and
+the collection recipes match. Recheck that the producer and evaluator remain
+ancestors of current main; divergent history or changed verification prevents publication.
 The manifest identifies the verified revision; it does not assert that revision
 is still the current head after publication. An incomplete or failed publication leaves the prior baseline available.
 
@@ -334,6 +364,18 @@ workflows retain their required full application and native verification.
 
 Consumers discover baselines by the reviewed publisher workflow identity and
 successful default-branch run provenance, then verify artifact IDs and digests.
+Search newest first for a recipe-compatible ancestor of the tested candidate.
+Discover named artifacts through the repository index and bind their workflow-run
+IDs to trusted publishers; do not list artifacts once per publisher. Search at
+most eight candidate archives and accept at most 64 MiB of compressed archive
+data in total. Exhausting either budget requires full fallback with
+`baseline_search_budget_exceeded`; a small declared size cannot expand the
+remaining download allowance. Per-archive decompression limits still apply.
+An interrupted transfer cannot restore its byte allowance; retain full fallback
+instead of starting another archive download.
+Record skipped recipe and ancestry mismatches instead of interpreting them as
+missing Git history. A malformed artifact or superseded producer proof remains
+untrusted; searching cannot convert it into valid coverage.
 Revalidate the producing workflows' latest attempts and terminal results before
 trusting the manifest; unavailable or superseded proof causes full fallback.
 An artifact name or producer-supplied success flag alone establishes no trust.
@@ -379,7 +421,8 @@ identities leave missed-failure evidence unknown.
 
 Use full fallback for schema/migrations, dependencies and lockfiles,
 configuration, CI/build/collector scripts, shared test support/factories,
-JavaScript/assets/templates, passive data/document inputs, and any unmapped,
+JavaScript/assets/templates, passive data/document inputs outside the audited
+intent-Markdown class, and any unmapped,
 invalid or unsupported path. Ruby line traces do not establish dependencies for
 native code, subprocesses, external data or file-content inspection. Preserve
 an explicitly reviewed always-run inventory for structural/source-inspection
@@ -465,8 +508,8 @@ without enabling automatic collection for subsequent revisions. The existing
 preflight supplies one collection decision to normal and recovered shards;
 both kill switches take precedence. PRs, other branches and manual rehearsals
 cannot use the bootstrap. The baseline publisher accepts only the matching
-trusted main-push producer and retains all complete-green, current-main and
-recipe checks. Clear the SHA after retaining the verified baseline receipt.
+trusted main-push producer and retains all complete-green, verified-main
+ancestry and recipe checks. Clear the SHA after retaining the verified baseline receipt.
 This opt-in grants no selective-execution or merge authority.
 
 Revalidate PR and default-branch identity in the final gate. A compatible older
@@ -591,7 +634,9 @@ execution and dependency-image historical-recipe specs as explicit always-run
 contracts. Mapping eligibility and trusted-measurement contracts also remain
 always-run because implementation digests read source bytes without invoking
 the changed method. These contracts read or execute Paid source outside the
-parent example's traced calls. Their inclusion must not depend on the current
+parent example's traced calls. The frozen-response lifetime contract also remains
+mandatory because its Ruby child executes the request implementation outside
+parent coverage. Their inclusion must not depend on the current
 presence of constants in that source. This coverage is one part of the source-input audit; the audit flag
 remains false until the complete inventory and indirect readers are accepted.
 
@@ -744,3 +789,19 @@ their own mutation boundaries. Do not restore a suite-wide prepared-statement
 opt-out to mask a local fixture problem. Existing complete DATABASE_URL routing,
 transactional fixtures, callbacks, RLS roles and the aggregate coverage gate
 remain authoritative.
+
+### Audited intent-document inputs
+
+Markdown under `docs/intent/` accompanies LID-linked changes. The reviewed
+source-input audit identifies its local readers and retains their structural
+contracts in the always-run set. Empty regular UTF-8 Markdown uses the same
+audited-input path; structural contracts still validate its contents.
+The local Markdown reader in the operations
+contract catalog is covered by its existing always-run spec; config, script,
+library and Paid structural contracts also remain always-run. API schemas,
+corpus manifests and operator guides outside this namespace retain full scope.
+Declare these paths to the predictor as known
+inputs, preserving any recorded document-to-spec dependencies. This declaration
+does not remove a document from the committed delta or omit a mapped consumer.
+Other document roots, data formats, executables, symlinks and unknown inputs
+remain conservative. Source-reader changes require renewing this audit.

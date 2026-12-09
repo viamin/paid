@@ -25,8 +25,8 @@ class SnapshotCases(unittest.TestCase):
         self.git('commit', '-m', 'test: initialize fixture')
         self.destination = Path(self.temp.name) / 'generation/source'
 
-    def git(self, *args):
-        return subprocess.check_output(['git', '-C', str(self.root), *args], stderr=subprocess.DEVNULL).decode().strip()
+    def git(self, *args, cwd=None):
+        return subprocess.check_output(['git', '-C', str(cwd or self.root), *args], stderr=subprocess.DEVNULL).decode().strip()
 
     def test_preserves_head_index_edits_modes_and_untracked_source(self):
         original_head = self.git('rev-parse', 'HEAD')
@@ -46,7 +46,59 @@ class SnapshotCases(unittest.TestCase):
         self.assertEqual((self.root / '.git/index').read_bytes(), index)
         self.assertEqual((self.root / 'app/code.rb').read_text(), 'effective\n')
         self.assertTrue(result['revision'])
-        self.assertTrue(subprocess.check_output(['git', '-C', str(self.destination), 'branch', '--show-current']).decode().startswith('paid/local-snapshot/'))
+        self.assertTrue(self.git('branch', '--show-current', cwd=self.destination).startswith('paid/local-snapshot/'))
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_capture_preserves_dirty_primary_and_declares_partial_adoption(self):
+        revision = self.git('rev-parse', 'HEAD')
+        (self.root / 'app/code.rb').write_text('pending local change\n')
+        self.git('add', 'app/code.rb')
+        (self.root / 'config').mkdir()
+        (self.root / 'config/pending.rb').write_text('unadopted configuration\n')
+        index = (self.root / '.git/index').read_bytes()
+
+        result = SourceSnapshot(self.root).capture_commit(self.destination, revision)
+
+        self.assertEqual((self.destination / 'app/code.rb').read_text(), 'original\n')
+        self.assertFalse((self.destination / 'config/pending.rb').exists())
+        self.assertEqual(self.git('rev-parse', 'HEAD'), revision)
+        self.assertEqual((self.root / '.git/index').read_bytes(), index)
+        self.assertEqual(result['revision'], revision)
+        self.assertEqual(result['capture_mode'], 'commit')
+        self.assertIsNone(result['primary_deployment_revision'])
+        self.assertEqual(set(result['excluded_primary_changes']), {'app/code.rb', 'config/pending.rb'})
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_capture_rejects_unpinned_or_missing_commit_before_worktree_creation(self):
+        for revision in ('HEAD', '--help', 'a' * 40, 'bad'):
+            with self.subTest(revision=revision), self.assertRaises(HandoffError):
+                SourceSnapshot(self.root).capture_commit(self.destination, revision)
+            self.assertFalse(self.destination.exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_capture_rejects_primary_changes_during_checkout_hooks(self):
+        revision = self.git('rev-parse', 'HEAD')
+        hook = self.root / '.git/hooks/post-checkout'
+        hook.write_text('#!/bin/sh\nprintf changed > ' + str(self.root / 'app/code.rb') + '\n')
+        hook.chmod(0o755)
+        with self.assertRaisesRegex(HandoffError, 'changed'):
+            SourceSnapshot(self.root).capture_commit(self.destination, revision)
+        self.assert_pinned_snapshot_was_discarded()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_capture_rejects_a_hook_mutated_source_tree(self):
+        revision = self.git('rev-parse', 'HEAD')
+        hook = self.root / '.git/hooks/post-checkout'
+        hook.write_text('#!/bin/sh\nprintf changed > "$PWD/app/code.rb"\n')
+        hook.chmod(0o755)
+        with self.assertRaisesRegex(HandoffError, 'changed'):
+            SourceSnapshot(self.root).capture_commit(self.destination, revision)
+        self.assert_pinned_snapshot_was_discarded()
+
+    def assert_pinned_snapshot_was_discarded(self):
+        self.assertFalse(self.destination.exists())
+        self.assertNotIn(str(self.destination), self.git('worktree', 'list', '--porcelain'))
+        self.assertEqual(self.git('branch', '--list', 'paid/local-snapshot/*'), '')
 
     def test_deletions_are_captured(self):
         (self.root / 'app/code.rb').unlink()
@@ -56,8 +108,7 @@ class SnapshotCases(unittest.TestCase):
     def test_discard_removes_the_registered_worktree_and_private_branch(self):
         snapshot = SourceSnapshot(self.root)
         snapshot.capture(self.destination)
-        branch = subprocess.check_output(
-            ['git', '-C', str(self.destination), 'branch', '--show-current']).decode().strip()
+        branch = self.git('branch', '--show-current', cwd=self.destination)
 
         snapshot.discard(self.destination)
 
@@ -85,6 +136,72 @@ class SnapshotCases(unittest.TestCase):
         (self.root / 'app/private.key').write_text('secret\n')
         with self.assertRaises(HandoffError):
             SourceSnapshot(self.root).capture(self.destination)
+
+    def test_untracked_devcontainer_source_is_captured_without_primary_edits(self):
+        script = self.root / '.devcontainer/start-application.sh'
+        script.parent.mkdir()
+        script.write_text('#!/bin/sh\nexec bin/setup\n')
+        script.chmod(0o755)
+        head = self.git('rev-parse', 'HEAD')
+        index = (self.root / '.git/index').read_bytes()
+        SourceSnapshot(self.root).capture(self.destination)
+        self.assertEqual((self.destination / '.devcontainer/start-application.sh').read_bytes(), script.read_bytes())
+        self.assertEqual((self.destination / '.devcontainer/start-application.sh').stat().st_mode & 0o777, 0o755)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), head)
+        self.assertEqual((self.root / '.git/index').read_bytes(), index)
+
+    def test_session_index_remains_primary_only_and_signature_tracks_its_edits(self):
+        note = self.root / 'in_progress_sessions.md'
+        note.write_text('TIA session\n')
+        signature, _ = SourceSnapshot(self.root).inputs()
+        result = SourceSnapshot(self.root).capture(self.destination)
+        self.assertEqual(result['excluded_operational_notes'], ['in_progress_sessions.md'])
+        self.assertTrue(note.exists())
+        self.assertFalse((self.destination / note.name).exists())
+        note.write_text('updated TIA session\n')
+        self.assertNotEqual(SourceSnapshot(self.root).inputs()[0], signature)
+
+    def test_untracked_migration_is_captured_and_preserved_in_primary(self):
+        migration = self.root / 'db/migrate/20261208000000_add_example.rb'
+        migration.parent.mkdir(parents=True)
+        migration.write_text('class AddExample; end\n')
+        head = self.git('rev-parse', 'HEAD')
+        index = (self.root / '.git/index').read_bytes()
+
+        result = SourceSnapshot(self.root).capture(self.destination)
+
+        self.assertIn(str(migration.relative_to(self.root)), result['files'])
+        self.assertEqual((self.destination / migration.relative_to(self.root)).read_bytes(), migration.read_bytes())
+        self.assertEqual(self.git('rev-parse', 'HEAD'), head)
+        self.assertEqual((self.root / '.git/index').read_bytes(), index)
+        self.assertTrue(migration.exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_capture_preserves_and_fingerprints_untracked_migration(self):
+        revision = self.git('rev-parse', 'HEAD')
+        migration = self.root / 'db/migrate/20261208000000_add_example.rb'
+        migration.parent.mkdir(parents=True)
+        migration.write_text('class AddExample; end\n')
+        snapshot = SourceSnapshot(self.root)
+        signature, _ = snapshot.inputs()
+        index = (self.root / '.git/index').read_bytes()
+
+        result = snapshot.capture_commit(self.destination, revision)
+
+        self.assertEqual(result['excluded_primary_changes'], [str(migration.relative_to(self.root))])
+        self.assertFalse((self.destination / 'db').exists())
+        self.assertEqual(migration.read_text(), 'class AddExample; end\n')
+        self.assertEqual(self.git('rev-parse', 'HEAD'), revision)
+        self.assertEqual((self.root / '.git/index').read_bytes(), index)
+        migration.write_text('class ChangedExample; end\n')
+        self.assertNotEqual(snapshot.inputs()[0], signature)
+
+    def test_untracked_migration_symlink_remains_unsafe(self):
+        migration = self.root / 'db/migrate/20261208000000_add_example.rb'
+        migration.parent.mkdir(parents=True)
+        migration.symlink_to(self.root / 'app/code.rb')
+        with self.assertRaises(HandoffError):
+            SourceSnapshot(self.root).inputs()
 
     def test_edited_symlink_cannot_copy_external_data(self):
         (self.root / 'app/new.rb').symlink_to('/etc/passwd')

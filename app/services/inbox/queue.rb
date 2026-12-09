@@ -175,10 +175,10 @@ module Inbox
         kind == DEPENDENCY_CYCLE_KIND
       end
 
-      # Lane chips default to the kind name, but an unverifiable finding is an
-      # access/coverage problem and must not wear the traceability-gap label.
+      # Unavailable coverage must not imply a missing work tree or the wrong recovery action.
       # @spec OPERATOR-INBOX-020
       def badge_label
+        return "Semantic Coverage Unavailable" if traceability_gap? && record.try(:semantic_assessment_unavailable?)
         return "Coverage Unavailable" if traceability_gap? && record.try(:unverifiable?)
 
         kind.tr("_", " ").titleize
@@ -371,7 +371,7 @@ module Inbox
     # @spec INBOX-FOUNDATION-003 @spec INBOX-FOUNDATION-009 @spec INBOX-FOUNDATION-012
     # @spec OPERATOR-INBOX-002C @spec OPERATOR-INBOX-002D @spec OPERATOR-INBOX-002E @spec OPERATOR-INBOX-002J
     def call
-      sort_entries(Inbox::Search.call(entries: apply_scope(build_entries), query:))
+      sort_entries(Inbox::Search.call(entries: scoped_entries(build_entries), query:))
     end
 
     # Unfiltered source entries for read-only projections such as the phase
@@ -383,7 +383,7 @@ module Inbox
     def find_entry(entry_id)
       source_entries = build_entries
       SCOPES.each do |candidate_scope|
-        entry = apply_scope(source_entries, candidate_scope).find { |candidate| candidate.id == entry_id }
+        entry = scoped_entries(source_entries, candidate_scope).find { |candidate| candidate.id == entry_id }
         return entry if entry
       end
 
@@ -409,51 +409,8 @@ module Inbox
       kinds.first if kinds.one?
     end
 
-    # @spec INBOX-PHASE-RELEVANCE-002 @spec INBOX-PHASE-RELEVANCE-009
-    def apply_scope(entries, selected_scope = scope)
-      case selected_scope
-      when DISABLED_PHASES_SCOPE
-        return [] unless phase_governed?(entries)
-
-        entries.reject { |entry| relevance_for(entry).actionable? }
-      when REMOVED_SCOPE then entries.select { |entry| suppressed_ids.include?(entry.id) }
-      else
-        relevant_entries = phase_governed?(entries) ? entries.select { |entry| relevance_for(entry).actionable? } : entries
-        relevant_entries.reject { |entry| suppressed_ids.include?(entry.id) }
-      end
-    end
-
-    # One relevance computation shared by every scope, so the Disabled phases,
-    # Removed, and default views can never disagree about one entry.
-    def relevance_for(entry)
-      relevance_by_id.fetch(entry.id)
-    end
-
-    def relevance_by_id
-      @relevance_by_id ||= Inbox::PhaseRelevance.for_entries(
-        build_entries, governed_project_ids: governed_project_ids(build_entries)
-      ).tap do |results|
-        build_entries.each { |entry| entry.instance_variable_set(:@relevance, results.fetch(entry.id)) }
-      end
-    end
-
-    def suppressed_ids
-      @suppressed_ids ||= Inbox::Removals::Suppression.call(user:, entries: build_entries).to_a
-    end
-
-    # Phase relevance is only applied to projects whose rollout flag is on;
-    # while the flag is off every entry stays in the default list exactly as
-    # before. Resolved once per distinct project so an ungoverned queue pays
-    # no extra queries.
-    def phase_governed?(entries)
-      governed_project_ids(entries).any?
-    end
-
-    def governed_project_ids(entries)
-      @governed_project_ids ||= begin
-        project_ids = entries.filter_map { |entry| entry.project&.id }.uniq
-        Automation::RolloutGuard.enabled_project_ids(project_ids)
-      end
+    def scoped_entries(entries, selected_scope = scope)
+      Inbox::Scope.call(user:, entries:, scope: selected_scope)
     end
 
     def build_entries
@@ -1089,12 +1046,16 @@ module Inbox
     end
 
     def traceability_title(finding)
+      return "Semantic coverage unavailable: #{finding.artifact_path}" if finding.semantic_assessment_unavailable?
       return "Coverage unavailable: #{finding.artifact_path}" if finding.unverifiable?
 
       "Traceability gap: #{finding.artifact_path}"
     end
 
     def traceability_summary(finding)
+      if finding.semantic_assessment_unavailable?
+        return "Semantic coverage could not be assessed; retry assessment or link verified existing work. No implementation gap is claimed."
+      end
       return "GitHub coverage could not be read for this artifact; restore access or retry. No implementation gap is claimed." if finding.unverifiable?
 
       finding.state.humanize

@@ -296,4 +296,74 @@ RSpec.describe Knowledge::Collectors::ChurnHotspotCollector, :no_db do
       end
     end
   end
+
+  # @spec KNOWLEDGE-014
+  describe "#collect_page" do
+    before { stub_collector_commands }
+
+    it "visits each ranked file once in bounded pages matching #collect" do
+      stub_const("Knowledge::Collectors::ChurnHotspotCollector::FILES_PER_PAGE", 2)
+      cursors = []
+      all_artifacts = []
+      cursor = nil
+
+      loop do
+        artifacts, next_cursor = collector.collect_page(cursor: cursor)
+        all_artifacts.concat(artifacts)
+        break unless next_cursor
+
+        expect(cursors).not_to include(next_cursor)
+        cursors << next_cursor
+        cursor = next_cursor
+      end
+
+      expect(cursors).not_to be_empty
+      expect(all_artifacts.map { |a| a[:identifier] }).to eq(collector.collect.map { |a| a[:identifier] })
+    end
+
+    it "returns a bounded page and a resume cursor pointing at the last stored file" do
+      stub_const("Knowledge::Collectors::ChurnHotspotCollector::FILES_PER_PAGE", 2)
+
+      artifacts, next_cursor = collector.collect_page
+
+      expect(artifacts.size).to eq(2)
+      expect(next_cursor).to eq(artifacts.last[:identifier])
+    end
+  end
+
+  # @spec KNOWLEDGE-014
+  describe "#each_page" do
+    before { stub_collector_commands }
+
+    it "returns no cursor once every ranked file fits in the page" do
+      stub_const("Knowledge::Collectors::ChurnHotspotCollector::FILES_PER_PAGE", 10)
+
+      artifacts, next_cursor = collector.each_page
+
+      expect(next_cursor).to be_nil
+      expect(artifacts.size).to eq(5)
+    end
+
+    it "resumes from the start rather than skipping files when the cursor file is gone" do
+      stub_const("Knowledge::Collectors::ChurnHotspotCollector::FILES_PER_PAGE", 2)
+
+      artifacts, _next_cursor = collector.each_page(cursor: "does/not/exist.rb")
+
+      expect(artifacts.size).to eq(2)
+      expect(artifacts.first[:identifier]).to eq(collector.collect.first[:identifier])
+    end
+
+    context "when no repo path is available" do
+      let(:worktree_entry) { nil }
+
+      before do
+        stub_popen3(%w[sh -c command\ -v\ ruby-maat], stdout: "/usr/local/bin/ruby-maat\n")
+        allow(Rails.root).to receive(:join).and_return(Pathname.new("/nonexistent/path"))
+      end
+
+      it "raises SkipCollector, like #collect" do
+        expect { collector.each_page }.to raise_error(Knowledge::SkipCollector, "repository path not available")
+      end
+    end
+  end
 end

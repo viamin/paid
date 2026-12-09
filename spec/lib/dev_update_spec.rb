@@ -40,6 +40,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
   # See spec/lib/dev_script_spec.rb for rationale.
   around do |example|
     previous = ENV["DEV_SUPERVISOR_FAST_DIAGNOSTICS"]
+    previous_socket = ENV.delete("OVERMIND_SOCKET")
     ENV["DEV_SUPERVISOR_FAST_DIAGNOSTICS"] = "1"
     # Isolate the worker readiness flag directory (TMPDIR) per example so the
     # stub workers' flag files cannot leak across examples or into the host's
@@ -54,6 +55,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     end
   ensure
     ENV["DEV_SUPERVISOR_FAST_DIAGNOSTICS"] = previous
+    ENV["OVERMIND_SOCKET"] = previous_socket
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-013
@@ -119,6 +121,32 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       expect(status.exitstatus).to eq(2)
       expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
       expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "routes a pinned snapshot revision through normal generation admission" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"),
+        "import sys, json\nopen('generation-args', 'w').write(json.dumps(sys.argv[1:]))\nraise SystemExit(2)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
+      _, _, status = Open3.capture3(env, script_path, "--snapshot-revision", "c" * 40, chdir: dir)
+      expect(status.exitstatus).to eq(2)
+      expect(File.read(File.join(dir, "generation-args"))).to include('"--mode", "snapshot", "--revision", "' + "c" * 40 + '"')
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "rejects an unpinned snapshot ref before generation operations" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "open('generation-ran', 'w').write('unexpected')\n")
+      _, _, status = Open3.capture3(poll_env, script_path, "--snapshot-revision", "HEAD", chdir: dir)
+      expect(status.exitstatus).to eq(1)
+      expect(File.exist?(File.join(dir, "generation-ran"))).to be(false)
     end
   end
 
@@ -724,7 +752,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).to eq([ "git pull" ])
 
       updater_log = read_updater_log(dir)
-      expect(updater_log).to include("does not support task-safe worker quiescence")
+      expect(updater_log).to include("Worker admission could not be verified")
       expect(updater_log).to include("TEMPORAL-ORCHESTRATION-021")
       expect(updater_log).not_to include("Full restart update complete.")
     end
@@ -742,7 +770,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
 
       expect(status.success?).to be(false), "stdout: #{stdout}\nstderr: #{stderr}"
       expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).to eq([ "git pull" ])
-      expect(read_updater_log(dir)).to include("does not support task-safe worker quiescence")
+      expect(read_updater_log(dir)).to include("Worker admission could not be verified")
     end
   end
 
@@ -896,7 +924,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
 
         expect(status.success?).to be(false), "stdout: #{stdout}\nstderr: #{stderr}"
         expect_calls(dir, [ "git pull", "ensure-worktree-databases", "rails db:migrate" ])
-        expect(read_updater_log(dir)).to include("Database migrations are current.", "does not support task-safe worker quiescence")
+        expect(read_updater_log(dir)).to include("Database migrations are current.", "Worker discovery failed:")
         expect(File.read(File.join(dir, "migrate-schema-env.log")).strip).to eq("1")
       end
     end

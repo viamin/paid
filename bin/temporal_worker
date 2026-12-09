@@ -1,6 +1,15 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require_relative "../lib/paid/temporal_worker_config"
+
+begin
+  worker_mode = Paid::TemporalWorkerConfig.bind_launch_mode!(ARGV)
+rescue ArgumentError => error
+  warn error.message
+  exit 1
+end
+
 require_relative "../config/boot"
 require_relative "../app/services/trusted_measurements"
 require_relative "../app/services/trusted_measurements/deployment_signal"
@@ -55,12 +64,6 @@ workflows = Workflows.constants.map { |c| Workflows.const_get(c) }
 # GitHubPollWorkflow runs on the poll queue; everything else on the agent queue.
 poll_workflows = workflows.select { |w| w == Workflows::GitHubPollWorkflow }
 agent_workflows = workflows.reject { |w| w == Workflows::GitHubPollWorkflow }
-begin
-  worker_mode = Paid::TemporalWorkerConfig.bind_launch_mode!(ARGV)
-rescue ArgumentError => error
-  warn error.message
-  exit 1
-end
 
 puts "Starting Temporal worker..."
 puts "Worker mode: #{worker_mode}"
@@ -176,7 +179,7 @@ unless worker_mode == "poll"
     "workflow_task_polls" => agent_workflow_task_polls, "activity_task_polls" => agent_activity_task_polls
   }
 end
-slot_pool_directory = ENV.fetch("PAID_WORKER_SLOT_POOL_DIRECTORY", File.join(startup_root, "tmp/worker-slot-pools"))
+slot_pool_directory = Paid::WorkerAdmission.slot_pool_directory(workspace: startup_root)
 FileUtils.mkdir_p(slot_pool_directory, mode: 0o700)
 slot_pool_directory = File.realpath(slot_pool_directory)
 # Bind to resolved Rails configuration, including Dotenv and URL normalization.

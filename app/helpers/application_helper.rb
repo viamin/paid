@@ -173,6 +173,7 @@ module ApplicationHelper
     pr_p3: { bg: "bg-amber-100", text: "text-amber-700" },
     pr_continue: { bg: "bg-violet-100", text: "text-violet-700" },
     operator_coding: { bg: "bg-indigo-100", text: "text-indigo-700" },
+    dependency_bottleneck: { bg: "bg-cyan-100", text: "text-cyan-700" },
     issue_p1: { bg: "bg-red-100", text: "text-red-700" },
     issue_p2: { bg: "bg-orange-100", text: "text-orange-700" },
     issue_p3: { bg: "bg-amber-100", text: "text-amber-700" },
@@ -284,16 +285,14 @@ module ApplicationHelper
     )
   end
 
-  # Confirmation copy for the pause toggle. Issue auto-pick is gated by
-  # `paused`, but PR review/escalation automation is not yet gated (see the
-  # AddPausedToIssues migration comment), so the PR copy must not promise that
-  # automation will stop.
-  def issue_pause_confirm_message(issue)
+  # Pause defers new automation without interrupting admitted work.
+  def issue_pause_confirm_message(issue) # @spec AUTOMATION-ACTIVATION-004
     kind = issue_kind_label(issue, style: :short_lower)
     number = issue.github_number
     label = Issue::PAUSED_LABEL
     if issue.is_pull_request?
-      "Pause #{kind} ##{number}? Adds a #{label} label on GitHub. PR review automation is not yet gated by pause."
+      "Pause #{kind} ##{number}? Automatic PR scans and unclaimed repairs will wait; " \
+        "admitted work and manual requests continue. Adds a #{label} label on GitHub."
     else
       "Pause #{kind} ##{number}? Automation will skip it and a #{label} label is added on GitHub."
     end

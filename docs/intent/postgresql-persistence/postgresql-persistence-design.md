@@ -124,6 +124,33 @@ a historical rollback must restore the exact pre-example catalog, including
 policies and enable/force flags added by later migrations; replaying only an
 older migration list is not sufficient cleanup for a randomized suite.
 
+PgHero duplicate-index repairs remove only verified non-unique indexes
+covered by a valid, non-partial B-tree index with the same leading columns.
+Removal and recreation run concurrently; rollback restores the original
+index definition while preserving the covering index and application rows.
+
+Project audit history excludes operational activity timestamps, cost/token totals,
+and `updated_at` itself. Logidze retains each substantive version's timestamp in
+its `ts` metadata, so ignoring `updated_at` prevents otherwise excluded writes
+from appending timestamp-only versions. Business attributes and agent run counts
+remain audited. The versioned projects trigger changes future recording only;
+it does not compact or rewrite existing history. Its migration restores the
+previous trigger on rollback (POSTGRESQL-PERSISTENCE-044).
+
+Inline Logidze updates use typed row copies with a null journal for business-row
+conversion, preserving hstore serialization while avoiding repeated conversion
+of the existing history. Journal equality is checked separately when business
+attributes are unchanged. Detached logging retains its original row shape.
+The versioned function preserves filters, overflow fallback, timestamp and
+history-management behavior; rollback restores v05 without rewriting stored
+history (POSTGRESQL-PERSISTENCE-046).
+
+Project uses Logidze's `ignore_log_data` option to omit history from ordinary
+reads and locked reloads. Callers needing history opt in with `with_log_data`
+or `reload_log_data`; database audit recording remains enabled. This avoids
+transferring large historical payloads on operational reads without rewriting
+history or changing tenant policies (POSTGRESQL-PERSISTENCE-045).
+
 Quality metrics retain unique run/type and full prompt-history compound
 indexes, including unscored metrics excluded from the partial recent-score
 index. A concurrent migration removes only the redundant run and prompt-version
@@ -138,6 +165,16 @@ policies, and production `pg_stat_statements` monitoring. The development
 PostgreSQL container preloads `pg_stat_statements` for PgHero's current query
 stats; production monitoring remains operational evolution.
 These steps are not blockers to the implemented PostgreSQL foundation.
+
+### User scheduling cursor audit
+
+The user-settings round-robin cursor is operational scheduling state, independent
+of the user's selection mode, runner configuration and weights. Persist cursor
+advancement normally but exclude `runner_round_robin_state` and `updated_at`
+from version changes. Continue auditing preferences with timestamp metadata.
+Use a versioned reversible trigger update; preserve all existing history without
+compaction or rewriting old versions. The logger's business-row optimization
+prevents retained historical cursor versions from dominating excluded writes.
 
 ## Redundant-index rollup
 
