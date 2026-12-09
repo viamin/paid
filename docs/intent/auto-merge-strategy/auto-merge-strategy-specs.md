@@ -246,7 +246,7 @@
   outcomes are immutable, idempotent records, while a later successful bounded
   request may supersede unavailable evidence for the same artifact range.
 
-- [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
+- [x] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
   SHALL bind evidence reuse, comparisons and publication to uncached current base
   and head refs. Missing refs, a head different from the immutable result, or a
   range change during assessment SHALL retain unavailable scope evidence.

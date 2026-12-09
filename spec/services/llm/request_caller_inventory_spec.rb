@@ -35,6 +35,7 @@ RSpec.describe Llm::Request do
     app/services/style_guide_evolution/mutate.rb
     app/services/style_guides/compress.rb
     app/services/style_guides/extract.rb
+    app/services/tdd/classify_test_review_feedback.rb
     app/temporal/activities/analyze_issue_activity.rb
     app/temporal/activities/analyze_knowledge_gaps_activity.rb
     app/temporal/activities/assess_followup_review_threads_activity.rb

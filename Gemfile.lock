@@ -10,8 +10,8 @@ GIT
 
 GIT
   remote: https://github.com/viamin/crystalball.git
-  revision: 4d8a6c04b65f9a8554044a3b6cc66a6220e4dbb8
-  ref: 4d8a6c04b65f9a8554044a3b6cc66a6220e4dbb8
+  revision: 7699367ffe5c5be3531e2c06cd49a01fcf7614a8
+  ref: 7699367ffe5c5be3531e2c06cd49a01fcf7614a8
   specs:
     crystalball (0.7.0)
       git (>= 1.13, < 4.0)
