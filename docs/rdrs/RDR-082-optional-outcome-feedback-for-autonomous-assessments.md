@@ -17,7 +17,7 @@
   operation; complements RDR-070/071 assessment and delivery, RDR-009 tuning,
   and RDR-077/078/080 execution authority. Details below.
 - **Intent**: [Outcome feedback design](../intent/outcome-feedback/outcome-feedback-design.md)
-  and [proposed requirements](../intent/outcome-feedback/outcome-feedback-specs.md).
+  and [finalized requirements](../intent/outcome-feedback/outcome-feedback-specs.md).
 
 ## Problem
 
@@ -80,6 +80,13 @@ does not make the original report incorrect. Approval of a feature does not
 automatically approve every criterion, test, or assessment beneath it.
 
 ## Load-bearing assumptions
+
+Delivery labels in this RDR refer to [#5343](https://github.com/viamin/paid/issues/5343)
+(P02), [#5344](https://github.com/viamin/paid/issues/5344) (P03),
+[#5345](https://github.com/viamin/paid/issues/5345) (P04),
+[#5346](https://github.com/viamin/paid/issues/5346) (P05),
+[#5347](https://github.com/viamin/paid/issues/5347) (P06), and
+[#5348](https://github.com/viamin/paid/issues/5348) (P07).
 
 | Assumption | Status | Verification method | Concrete evidence or plan | If wrong |
 | --- | --- | --- | --- | --- |
@@ -259,7 +266,7 @@ exists to interrupt.
 | Work | State at observation | Classification and action |
 | --- | --- | --- |
 | #5341 and #5342 | Open | Retained umbrella and finalization record. #5342 supplies this prerequisite; it does not admit runtime work. |
-| #5343–#5348 | Open | Retained ordered delivery work. Their declared dependencies are the only tree dependencies added by this decision. |
+| #5343 (P02), #5344 (P03), #5345 (P04), #5346 (P05), #5347 (P06), and #5348 (P07) | Open | Retained ordered delivery work. Their declared dependencies are the only tree dependencies added by this decision. |
 | #5340 | Closed PR | Retained reusable benchmark/evaluation UX repair; related, not a replacement prerequisite. |
 | #4594 | Closed | Narrowed historical solo-maintainer evaluation work. Its mandatory-labeling role is superseded only for autonomous operation; its preserved benchmark and approval-gated evidence remain valid history. |
 | #412 | Closed | Unrelated legacy GitHub reaction/review metric proposal. Reuse its `QualityMetric` vocabulary only where evidence semantics match; do not revive reaction sentiment as outcome feedback. |
