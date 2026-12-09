@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern {.ephemeral-tests/retained_constraint_schema_spec.rb,spec/migrations/validate_chat_sessions_clarifying_question_issue_foreign_key_spec.rb,spec/migrations/validate_chat_sessions_feature_intent_foreign_key_spec.rb,spec/migrations/validate_dispatch_circuit_breakers_last_probe_run_foreign_key_spec.rb,spec/migrations/validate_feature_intent_decisions_source_agent_run_foreign_key_spec.rb,spec/migrations/validate_project_delegation_postures_level_constraint_spec.rb,spec/migrations/validate_projects_git_push_fallback_token_foreign_key_spec.rb,spec/migrations/validate_projects_github_installation_foreign_key_spec.rb}
+--seed 5617
+--format json
+--out tmp/test_prof/constraint-batch.json
