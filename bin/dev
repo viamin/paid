@@ -5,6 +5,12 @@ set -u
 APP_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APP_ROOT" || exit
 
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-017
+if [ -e "$APP_ROOT/tmp/dev-worker-generations/executor-transition.json" ] || [ -L "$APP_ROOT/tmp/dev-worker-generations/executor-transition.json" ]; then
+  echo "An executor transition owns this checkout. Use its recorded operating workspace." >&2
+  exit 1
+fi
+
 # shellcheck source=bin/lib/dev_supervisor.sh
 source "${APP_ROOT}/bin/lib/dev_supervisor.sh"
 
@@ -12,6 +18,14 @@ DEFAULT_OVERMIND_SOCKET="${APP_ROOT}/.overmind.sock"
 export OVERMIND_SOCKET="${OVERMIND_SOCKET:-$DEFAULT_OVERMIND_SOCKET}"
 if [[ "$OVERMIND_SOCKET" != /* ]]; then
   export OVERMIND_SOCKET="${APP_ROOT}/${OVERMIND_SOCKET}"
+fi
+
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+if [ -e "$APP_ROOT/tmp/dev-worker-generations/current.json" ] || [ -L "$APP_ROOT/tmp/dev-worker-generations/current.json" ]; then
+  if [ "${PAID_MANAGED_WORKERS_STOPPED:-0}" != 1 ] || ! python3 "$APP_ROOT/bin/lib/dev_worker_generations.py" --workspace "$APP_ROOT" --mode verify-stopped; then
+    echo "Managed worker generations are active. Use bin/dev-update to update or recover them." >&2
+    exit 1
+  fi
 fi
 
 if ! command -v overmind &> /dev/null
@@ -187,6 +201,20 @@ if [ "${SKIP_DEV_CLEANUP:-0}" != "1" ]; then
   bin/rake dev:cleanup 2>/dev/null || true
 fi
 
+# @spec RAILS-CONTROL-PLANE-041
+# Give the jobs wrapper time to reap its child after GoodJob's drain watchdog.
+job_shutdown_timeout="${GOOD_JOB_SHUTDOWN_TIMEOUT:-25}"
+job_force_exit_buffer="${GOOD_JOB_FORCE_EXIT_BUFFER_SECONDS:-10}"
+overmind_timeout="${OVERMIND_TIMEOUT:-5}"
+if ! [[ "$job_shutdown_timeout" =~ ^[0-9]+$ && "$job_force_exit_buffer" =~ ^[0-9]+$ && "$overmind_timeout" =~ ^[0-9]+$ ]]; then
+  echo "Development shutdown timeouts must be non-negative integers" >&2
+  exit 2
+fi
+job_supervisor_timeout=$((10#$job_shutdown_timeout + 10#$job_force_exit_buffer + 10))
+if (( 10#$overmind_timeout > job_supervisor_timeout )); then
+  job_supervisor_timeout=$((10#$overmind_timeout))
+fi
+
 dev_supervisor_snapshot_state "bin-dev-before-start"
 
 dev_supervisor_monitor_overmind "$$" "bin-dev-monitor" &
@@ -194,7 +222,7 @@ DEV_SUPERVISOR_MONITOR_PID=$!
 dev_supervisor_log_line "$(dev_supervisor_overmind_log)" \
   "started overmind monitor pid=${DEV_SUPERVISOR_MONITOR_PID}"
 
-if dev_supervisor_run_overmind overmind start -f Procfile.dev -F "$(dev_supervisor_tmux_config)" "$@" \
+if dev_supervisor_run_overmind overmind start --timeout "$job_supervisor_timeout" --can-die "jobs,worker_poll,worker_agent${OVERMIND_CAN_DIE:+,$OVERMIND_CAN_DIE}" -f Procfile.dev -F "$(dev_supervisor_tmux_config)" "$@" \
   > >(tee -a "$(dev_supervisor_overmind_log)") \
   2> >(tee -a "$(dev_supervisor_overmind_log)" >&2); then
   :

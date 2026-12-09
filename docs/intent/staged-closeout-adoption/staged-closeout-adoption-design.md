@@ -111,6 +111,12 @@ existing permitted registry. Checkout validations resolve an enabled effective
 `TrustedMeasurements::ALLOWLIST`. The stored immutable digest is recomputed at
 admission, so a changed recipe/check makes the mapping ineligible.
 
+An enabled recipe may opt out of ordinary pre-commit execution while remaining
+available for reviewed postmerge acceptance. Such a recipe cannot back a
+`pre_merge` mapping: approval and current-target checks require that pre-merge
+recipes still run before commits. Mapping approval remains separate from recipe
+registration and never starts execution.
+
 The project closeout adoption surface and its JSON representation use the same
 service and `ProjectPolicy#update?` authorization as any API/agent caller.
 Project settings link to an HTML review page for enrollment, criterion/check
@@ -211,7 +217,15 @@ may admit a fresh generation after at least one minute, subject to the same
 current target, mapping, enrollment, phase, pause and budget guards. Cancellation
 never automatically retries the same identity. Each generation has its own run
 and immutable terminal receipt; webhook replay cannot execute or renew an old
-receipt. A bounded periodic retry sweep recovers missed retry observations.
+receipt. A bounded periodic retry sweep recovers missed retry observations. It
+reconciles each observed run's mapping identity rather than re-admitting every
+mapping of its source PR once per candidate. A queued live-target identity has
+at most one unfinished delivery; a finished or lost delivery may be replaced
+without creating a generation or changing its attempt allowance.
+Waiting, claimed and performing deliveries count toward the same unfinished
+limit, including both advisory and persisted process ownership. A concurrent
+sweep cannot append a waiting delivery behind a currently performing one.
+Native queued identities continue through the shared queue wake-up and claim path.
 Closed source issues cannot admit checks, retries or automatic acceptance audits.
 An explicit source-issue pause also blocks new admissions and defers queued
 verification claims without collecting evidence or consuming the attempt. The
@@ -228,3 +242,15 @@ The original request and report remain immutable; the same unchanged intent and
 closure-policy signature may request a fresh normal audit for that new source
 revision, retaining the existing per-source audit retry limit. Revoked policy or
 changed intent cannot use this refresh path.
+
+## Native execution capacity
+
+A queued verification is not a hardware reservation. Its native claim must use
+the ordinary scheduler advisory lock and shared run admission before changing
+the existing AgentRun to running. Claim clears the default container host and
+records the planned host and provisioning start, so shared host and rate limits
+include the reservation before provisioning. The admitted host remains pinned
+through execution. A denied or busy claim stays queued with a bounded factual reason;
+the periodic retry sweep reobserves queued identities without creating another
+attempt or renewing its allowance. Read-only live measurements do not provision
+an agent container and keep their existing collection guards.

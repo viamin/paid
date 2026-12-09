@@ -31,7 +31,7 @@ RSpec.describe "Postgres service provisioning through the ExecutionRunners bound
     allow(Containers::Provision).to receive(:ensure_network!)
     allow(Containers::Provision).to receive(:network_for).with(agent_run: agent_run).and_return(NetworkPolicy::NETWORK_NAME)
 
-    docker_container = instance_double(Docker::Container, id: "abc123")
+    docker_container = instance_double(Docker::Container, id: "abc123", info: {})
     allow(Docker::Image).to receive(:create)
     allow(Docker::Container).to receive(:create).and_return(docker_container)
     allow(docker_container).to receive(:start)

@@ -574,6 +574,30 @@
               <p class="mt-1 ml-7 text-xs text-gray-500">Detect and address reviews from all bot accounts (e.g. Codex, Claude, Copilot), not just the configured review type. Human reviews follow existing configured behavior.</p>
             </div>
 
+            <%# @spec MAIN-CI-007 %>
+            <% main_ci_recovery = rs["main_ci_recovery"] || {} %>
+            <div class="space-y-3 rounded-md border border-gray-100 bg-gray-50 p-3">
+              <div class="flex items-center">
+                <input type="hidden" name="project[review_settings][main_ci_recovery][enabled]" value="0">
+                <input type="checkbox" name="project[review_settings][main_ci_recovery][enabled]" value="1" id="project_main_ci_recovery_enabled"
+                  <% if main_ci_recovery["enabled"] %>checked<% end %>
+                  class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600">
+                <label for="project_main_ci_recovery_enabled" class="ml-3 block text-sm font-medium leading-6 text-gray-900">Enable failed main CI recovery</label>
+              </div>
+              <p class="ml-7 text-xs text-gray-500">Records failed required main verification and blocks ordinary automatic merges until current main is fully green. Configure only workflows that run complete verification for both main and recovery pull requests.</p>
+              <div>
+                <label for="project_main_ci_recovery_required_workflows" class="block text-xs font-medium text-gray-600">Required workflow paths (one per line)</label>
+                <textarea name="project[review_settings][main_ci_recovery][required_workflows_text]" id="project_main_ci_recovery_required_workflows" rows="3" autocomplete="off"
+                  class="mt-1 block w-full rounded-md border-0 px-2 py-1 text-sm text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-indigo-600"><%= Array(main_ci_recovery["required_workflows"]).join("\n") %></textarea>
+              </div>
+              <div>
+                <label for="project_main_ci_recovery_executor_revision" class="block text-xs font-medium text-gray-600">Known-good executor revision</label>
+                <input type="text" name="project[review_settings][main_ci_recovery][executor_revision]" id="project_main_ci_recovery_executor_revision"
+                  value="<%= main_ci_recovery["executor_revision"] %>" pattern="[0-9a-f]{40}" minlength="40" maxlength="40" autocomplete="off"
+                  class="mt-1 block w-full rounded-md border-0 px-2 py-1 text-sm text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-indigo-600">
+              </div>
+            </div>
+
             <div id="review-methods" class="space-y-4 border-t border-gray-200 pt-4">
               <p class="text-sm font-medium text-gray-700">Review Methods</p>
 

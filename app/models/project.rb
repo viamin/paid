@@ -27,7 +27,7 @@ class Project < ApplicationRecord
   DEFAULT_ISSUE_TRACKER_URLS = {
     "linear" => "https://linear.app"
   }.freeze
-  has_logidze
+  has_logidze ignore_log_data: true
   MERGE_METHODS = %w[squash merge rebase].freeze
   AUTO_RELEASE_GRANULARITIES = %w[off patch_only minor_only major_only all].freeze
   KNOWLEDGE_STATUSES = %w[pending collecting ready failed stale].freeze
@@ -323,6 +323,8 @@ class Project < ApplicationRecord
   has_many :layered_verification_findings, dependent: :delete_all
   # @spec LAYERED-VERIFY-023
   has_many :layered_verification_review_packages, dependent: :delete_all
+  has_many :review_dependency_builds, dependent: :destroy
+  has_one :main_ci_state, dependent: :destroy
   has_many :agent_runs, dependent: :destroy
   # RDR-077: explicit continuation grants authorized by a manual start.
   has_many :work_item_continuation_grants, dependent: :destroy
@@ -526,8 +528,23 @@ class Project < ApplicationRecord
     enqueue_readiness_evaluation
   end
 
+  # TDD/verification setting changes always requeue evaluation. A profile-only
+  # change requeues only when a capability can produce a gap, so the normal
+  # knowledge-collection job's first profile import does not trigger a redundant
+  # repository re-scan for default projects (TDD off, verification disabled).
   def readiness_settings_changed?
-    saved_change_to_tdd_mode? || saved_change_to_screenshot_settings?
+    saved_change_to_tdd_mode? || saved_change_to_screenshot_settings? ||
+      (repo_profile_relevant_change? && readiness_evaluation_required?)
+  end
+
+  # Detection refreshes scan metadata (`detected_at`) on every run, so only a
+  # semantic profile change requeues evaluation; an evaluation-owned refresh
+  # that updates only scan metadata must not re-enqueue itself.
+  # @spec PROJECT-READINESS-014
+  def repo_profile_relevant_change?
+    return false unless saved_change_to_repo_profile?
+
+    Projects::RepoProfile.relevant_change?(*saved_change_to_repo_profile)
   end
 
   # @spec PROJECT-READINESS-006
@@ -2469,6 +2486,11 @@ class Project < ApplicationRecord
       end
     end
 
+    # @spec STAGED-CI-004
+    unless Ci::StagePolicy.new(review_settings).valid?
+      errors.add(:review_settings, "ci_stages requires distinct ready_checks and optional deferred_checks name arrays")
+    end
+    errors.add(:review_settings, "has invalid main CI recovery policy") unless MainCi::Policy.new(self).valid?
     validate_review_methods_config(normalized)
   end
 

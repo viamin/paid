@@ -5,6 +5,7 @@ module Activities
     activity_name "QueueAgentRun"
     GOALS_REQUIRING_TRUSTED_ISSUE = %w[create_pr].freeze
 
+    # @spec TEMPORAL-ORCHESTRATION-022
     def execute(input)
       project_id = input[:project_id]
       issue_id = input[:issue_id]
@@ -21,6 +22,7 @@ module Activities
       count_toward_draft_review_round = input.fetch(:count_toward_draft_review_round, false)
       expected_draft_review_count = input[:expected_draft_review_count]
       action_evidence = normalized_action_evidence(input[:action_evidence])
+      tdd_review_purpose = input[:tdd_review_purpose]
 
       project = Project.find(project_id)
       goal ||= project.account.tenant_setting&.default_goal || "create_pr"
@@ -125,7 +127,8 @@ module Activities
               # authorization still comes from the automatic workflow.
               external_metadata: run_external_metadata(
                 automatic_authorization: automatic_authorization,
-                action_evidence: action_evidence
+                action_evidence: action_evidence,
+                tdd_review_purpose: tdd_review_purpose
               ),
               auto_pick: auto_pick,
               count_toward_draft_review_round: count_toward_draft_review_round,
@@ -139,6 +142,8 @@ module Activities
             reason = automatic_phase_block_reason(run, phase_rollout_observed)
             if reason
               [ nil, false, false, false, reason ]
+            elsif !schema_ready?(project)
+              return { queued: false, skipped: true, reason: "schema_not_ready" }
             else
               consume_enhancement_round!(issue) if automatic_enhancement?(goal, trigger_type, issue)
               run.save!
@@ -203,6 +208,7 @@ module Activities
           existing_goal: agent_run.goal,
           cross_goal: agent_run.goal != goal
         )
+        ProcessRunQueueJob.perform_later if agent_run.queued?
         return { agent_run_id: agent_run.id, queued: false, duplicate: true,
                  cross_goal: agent_run.goal != goal }
       end
@@ -233,13 +239,29 @@ module Activities
 
     private
 
+    # @spec TEMPORAL-ORCHESTRATION-022
+    def schema_ready?(project)
+      # Keep the admission connection and its tenant transaction in place.
+      ActiveRecord::Migration.check_pending_migrations
+      true
+    rescue ActiveRecord::PendingMigrationError => error
+      logger.error(
+        message: "queue_agent_run.schema_not_ready",
+        project_id: project.id,
+        error_class: error.class.name,
+        error: error.message
+      )
+      false
+    end
+
     def normalized_action_evidence(evidence)
       evidence.is_a?(Hash) ? evidence.stringify_keys : {}
     end
 
-    def run_external_metadata(automatic_authorization:, action_evidence:)
+    def run_external_metadata(automatic_authorization:, action_evidence:, tdd_review_purpose:)
       metadata = automatic_authorization ? { "automatic_authorization" => true } : {}
       metadata["action_evidence"] = action_evidence if action_evidence.present?
+      metadata["tdd_review_purpose"] = tdd_review_purpose if tdd_review_purpose.present?
       metadata
     end
 

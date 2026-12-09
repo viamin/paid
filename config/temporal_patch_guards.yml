@@ -14,9 +14,25 @@ workflows:
     create-sub-issues-idempotent-retry-v1:
       introduced_on: "2026-07-04"
   Workflows::GitHubPollWorkflow:
+    github-poll-system-dismissal-no-followup-v1:
+      introduced_on: "2026-12-08"
+    github-poll-pr-handoff-progress-v1:
+      introduced_on: "2026-11-28"
+    github-poll-pr-scan-pages-v1:
+      introduced_on: "2026-11-28"
     github-poll-activity-heartbeats-v1:
       introduced_on: "2026-07-08"
   Workflows::AgentExecutionWorkflow:
+    agent-execution-quality-gate-v1:
+      introduced_on: "2026-04-21"
+    provision_mcp_servers_v1:
+      introduced_on: "2026-05-04"
+    check_proxy_health_before_clone:
+      introduced_on: "2026-04-01"
+    cleanup-after-workflow-outcome-v1:
+      introduced_on: "2026-12-06"
+    source-closure-cli-budget-v1:
+      introduced_on: "2026-11-29"
     evidence-backed-followup-review-resolution-v1:
       introduced_on: "2026-11-22"
     cleanup-owned-resources-v1:
@@ -58,6 +74,8 @@ workflows:
     agent-execution-maintenance-tool-evidence-v1:
       introduced_on: "2026-11-19"
   Workflows::SourceClosureRecoveryWorkflow:
+    source-closure-recovery-cli-budget-v1:
+      introduced_on: "2026-11-29"
     source-closure-recovery-control-routing-v1:
       introduced_on: "2026-11-21"
     source-closure-timeout-cause-v1:

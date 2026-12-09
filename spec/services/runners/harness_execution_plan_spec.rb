@@ -5,6 +5,16 @@ require "securerandom"
 
 # @spec AGENT-HARNESS-001
 RSpec.describe Runners::HarnessExecutionPlan do
+  # @spec AGENT-HARNESS-001
+  it "preserves Codex stdin bytes without adding them to argv", :no_db do
+    prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
+    plan = described_class.for_runner_key(runner_key: "codex", prompt: prompt)
+
+    expect(plan.stdin_data).to eq(prompt)
+    expect(plan.command.last).to eq("-")
+    expect(plan.command.sum(&:bytesize)).to be < 4_096
+  end
+
   describe ".for_runner_key", :no_db do
     let(:configured_mcp_servers) do
       [
@@ -173,7 +183,7 @@ RSpec.describe Runners::HarnessExecutionPlan do
 
       plan = described_class.call(runner: runner, prompt: "ping")
 
-      expect(plan.command).to eq(%w[opencode run ping])
+      expect(plan.command).to eq(%w[opencode run -- ping])
       expect(plan.env).to include(
         "OPENROUTER_API_KEY" => "sk-openrouter-secret",
         "OPENAI_BASE_URL" => "https://openrouter.ai/api/v1",

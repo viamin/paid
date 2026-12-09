@@ -148,6 +148,9 @@
   subject to remaining checks and policy, not promise a merge. The web
   detail, API, chat context, and displayed blocker next actions SHALL use
   the same guidance.
+  Queue, badge and filter availability SHALL batch recovery policy and state
+  reads independently of candidate count, while final merge authorization
+  continues to use fresh uncached persisted evidence.
   *Code:* `app/services/inbox/merge_approval.rb`, `app/services/inbox/queue.rb`,
   `app/services/inbox/count.rb`, `app/services/inbox/availability.rb`,
   `app/views/dashboard/_inbox_detail_merge_approval.html.erb`,
@@ -1012,3 +1015,31 @@
   *Test:* `spec/services/inbox/decision_brief_spec.rb`,
   `spec/serializers/api/v1/inbox_entry_serializer_spec.rb`,
   `spec/services/inbox/chat_context_spec.rb`, `spec/requests/inbox_spec.rb`.
+
+- [x] **OPERATOR-INBOX-028** — When an operator lists only
+  `clarifying_questions` Inbox entries, the collection SHALL paginate before
+  retaining entry payloads. It SHALL preserve the lane's waiting order,
+  authorized project visibility, personal removals, phase relevance, and
+  allowlisted search behavior across every reachable page. A deep page MAY
+  scan preceding lightweight candidates, but SHALL retain at most one fixed
+  candidate batch plus the rendered page; it SHALL NOT construct and slice the
+  complete queue. Crafted page input SHALL not widen project visibility, and a
+  page past the end SHALL retain navigation to actionable work.
+  *Code:* `app/services/inbox/clarifying_question_page.rb`,
+  `app/services/inbox/scope.rb`, `app/controllers/inbox_controller.rb`.
+  *Test:* `spec/services/inbox/clarifying_question_page_spec.rb`,
+  `spec/requests/inbox_spec.rb`.
+
+- [x] **OPERATOR-INBOX-030** — When a no-output run is technically blocked by
+  an existing owner or external prerequisite, Inbox and its API projection
+  SHALL render the persisted prerequisite and release condition as an
+  `action_required` remediation item, rather than a clarifying-question entry,
+  duplicate badge count, or retry instruction. Superseded questions and notifications
+  SHALL leave their old lanes while pauses and explicit human-review holds remain
+  intact. A genuine unresolved product question SHALL remain
+  in the clarifying-question lane.
+  *Tests:* `spec/requests/api/v1/inbox_spec.rb`,
+  `spec/temporal/activities/handle_no_output_issue_run_activity_spec.rb`.
+  *Code:* `app/services/inbox/queue.rb`,
+  `app/serializers/api/v1/inbox_entry_serializer.rb`,
+  `app/temporal/activities/handle_no_output_issue_run_activity.rb`.

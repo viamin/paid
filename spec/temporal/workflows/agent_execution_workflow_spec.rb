@@ -6,6 +6,10 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
   let(:workflow) { described_class.new }
   let(:thread_version) { "sha256:#{"a" * 64}" }
 
+  before do
+    allow(Temporalio::Workflow).to receive(:deprecate_patch)
+  end
+
   describe "class" do
     it "inherits from BaseWorkflow" do
       expect(described_class.superclass).to eq(Workflows::BaseWorkflow)
@@ -44,6 +48,18 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
   describe "source-closure assessment recovery" do
     before do
       allow(Temporalio::Workflow).to receive(:patched).and_return(true)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-044
+    it "preserves the original assessment command before the CLI budget patch" do
+      allow(Temporalio::Workflow).to receive(:patched).with("source-closure-cli-budget-v1").and_return(false)
+      allow(workflow).to receive(:run_activity).and_return({})
+
+      expect(workflow.send(:assess_source_closure_or_park, 42)).to eq(waiting: false)
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::AssessSourceClosureActivity, { agent_run_id: 42 }, timeout: 120,
+        retry_policy: described_class::SOURCE_CLOSURE_RETRY_POLICY
+      )
     end
 
     def source_closure_activity_error(cause, retry_state:)
@@ -109,7 +125,8 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
       workflow.send(:assess_source_closure_or_park, 42)
 
       expect(workflow).to have_received(:run_activity).with(Activities::AssessSourceClosureActivity,
-        { agent_run_id: 42 }, timeout: 120, retry_policy: described_class::SOURCE_CLOSURE_RETRY_POLICY)
+        { agent_run_id: 42, extended_cli_budget: true }, timeout: 540,
+        schedule_to_close_timeout: 1800, retry_policy: described_class::SOURCE_CLOSURE_RETRY_POLICY)
     end
 
     # @spec PARTIAL-CLOSEOUT-044 TEMPORAL-ORCHESTRATION-017

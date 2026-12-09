@@ -1,15 +1,16 @@
 # frozen_string_literal: true
 
 class TechnicalPrerequisiteValidationJob < ApplicationJob
-  queue_as :low_priority
+queue_as :within_5_minutes
   self.perform_timeout = 20.minutes
+  self.enqueue_after_transaction_commit = false
 
   discard_on ActiveRecord::RecordNotFound
 
-  # @spec PARTIAL-CLOSEOUT-032 PARTIAL-CLOSEOUT-042 PARTIAL-CLOSEOUT-050
-  def perform(agent_run_id)
+  # @spec PARTIAL-CLOSEOUT-032 PARTIAL-CLOSEOUT-042 PARTIAL-CLOSEOUT-050 PARTIAL-CLOSEOUT-067
+  def perform(agent_run_id, dispatch_id = nil)
     agent_run = AgentRun.find(agent_run_id)
-    start_result = start!(agent_run)
+    start_result = start!(agent_run, dispatch_id:)
     return handoff_terminal_validation(agent_run) unless start_result == :started
 
     result = TechnicalPrerequisites::ValidateExecution.call(
@@ -35,13 +36,11 @@ class TechnicalPrerequisiteValidationJob < ApplicationJob
     limit.eql?(PreCommitRequirement::DEFAULT_NATIVE_TIMEOUT_SECONDS) ? {} : { native_timeout_seconds: limit }
   end
 
-  # A validation run is claimed by this job alone: it is synthetic, so the
-  # agent run queue never dispatches it. The run starts queued, moves to
-  # running here, and a run that already reached a terminal state is never
-  # re-executed.
-  def start!(agent_run)
+  # The scheduler reserves the run; this worker consumes that dispatch once.
+  def start!(agent_run, dispatch_id:)
     agent_run.with_lock do
-      return :terminal unless agent_run.status == "queued"
+      queued = agent_run.status == "queued"
+      return :terminal unless queued || TechnicalPrerequisites::ExecutionAdmission.claimable?(agent_run:, dispatch_id:)
 
       pause_message = paused_performance_measurement_message(agent_run)
       if pause_message
@@ -54,7 +53,12 @@ class TechnicalPrerequisiteValidationJob < ApplicationJob
         return :authorization_required
       end
 
-      agent_run.update!(status: "running", started_at: Time.current)
+      if queued
+        TechnicalPrerequisites::ExecutionAdmission.wake_queue(agent_run:)
+        return :deferred
+      end
+
+      return :terminal unless TechnicalPrerequisites::ExecutionAdmission.claim(agent_run:, dispatch_id:)
     end
     :started
   end
@@ -66,8 +70,19 @@ class TechnicalPrerequisiteValidationJob < ApplicationJob
   end
 
   def authorization_current?(agent_run)
+    return false unless project_operator_authorized?(agent_run)
+
     identifier = recipe(agent_run)["technical_authorization_id"]
     identifier.blank? || TechnicalPrerequisites::Authorization.granted?(issue: agent_run.issue, identifier:)
+  end
+
+  def project_operator_authorized?(agent_run)
+    return true unless recipe(agent_run)["source_kind"] == "project_revision"
+    return false unless agent_run.synthetic? && agent_run.goal == AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL
+    return false unless recipe(agent_run)["source_run_id"].nil? && agent_run.issue&.project_id == agent_run.project_id
+
+    operator = agent_run.initiating_user
+    operator.present? && ProjectPolicy.new(operator, agent_run.project).update?
   end
 
   def authorization_error_message

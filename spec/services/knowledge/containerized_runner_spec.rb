@@ -14,6 +14,8 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     instance_double(
       Docker::Container,
       id: "collector123",
+      info: { "Config" => { "Env" => [] } },
+      json: {},
       start: true,
       stop: true,
       delete: true,
@@ -26,7 +28,10 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
   end
 
   before do
+    allow(mock_container).to receive(:connection).and_return(Docker.connection)
+    allow(mock_container).to receive(:connection=)
     allow(Docker::Container).to receive(:create).and_return(mock_container)
+    allow(Docker::Container).to receive(:get).with("collector123", {}, anything).and_return(mock_container)
     allow(Docker::Volume).to receive_messages(create: mock_volume, get: mock_volume)
     allow(Docker::Network).to receive(:get).with("bridge").and_return(mock_bridge_network)
     # Stub host-side git clone
@@ -198,12 +203,12 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
 
       # chown to root so the agent user cannot restore write permissions
       expect(mock_container).to have_received(:exec).with(
-        [ "chown", "-R", "root:root", "/workspace" ],
-        user: "root"
+        [ "/usr/bin/chown", "-R", "root:root", "/workspace" ],
+        hash_including(user: "root", Privileged: true)
       )
       expect(mock_container).to have_received(:exec).with(
-        [ "chmod", "-R", "a=rX", "/workspace" ],
-        user: "root"
+        [ "/usr/bin/chmod", "-R", "a=rX", "/workspace" ],
+        hash_including(user: "root", Privileged: true)
       )
     end
 
@@ -216,15 +221,12 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       described_class.new(project: project, commit_sha: commit_sha).run
 
       expect(mock_container).to have_received(:exec).with(
-        [ "mkdir", "-p", "/workspace/log", "/workspace/tmp" ],
-        user: "root"
+        [ "/usr/bin/mkdir", "-p", "/workspace/log", "/workspace/tmp" ],
+        hash_including(user: "root", Privileged: true)
       )
     end
 
-    # Ordering invariant: mkdir MUST precede chmod -R a=rX. After that
-    # chmod, /workspace is read-only even for root (CapDrop: ALL strips
-    # CAP_DAC_OVERRIDE), so a reorder would break directory creation in
-    # production while leaving mock-based tests green.
+    # Prepare Rails writable paths before sealing the source tree.
     it "creates Rails writable dirs before applying the read-only chmod" do
       call_order = []
       allow(mock_container).to receive(:exec) do |cmd, **|
@@ -235,9 +237,9 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       described_class.new(project: project, commit_sha: commit_sha).run
 
       mkdir_index = call_order.index do |cmd|
-        cmd.is_a?(Array) && cmd.first == "mkdir" && cmd.include?("/workspace/log")
+        cmd.is_a?(Array) && cmd.first == "/usr/bin/mkdir" && cmd.include?("/workspace/log")
       end
-      lockdown_index = call_order.index { |cmd| cmd == [ "chmod", "-R", "a=rX", "/workspace" ] }
+      lockdown_index = call_order.index { |cmd| cmd == [ "/usr/bin/chmod", "-R", "a=rX", "/workspace" ] }
 
       expect(mkdir_index).not_to be_nil
       expect(lockdown_index).not_to be_nil
@@ -248,18 +250,18 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       described_class.new(project: project, commit_sha: commit_sha).run
 
       expect(mock_container).to have_received(:exec).with(
-        [ "chown", "-R", "agent:agent", "/workspace/log", "/workspace/tmp" ],
-        user: "root"
+        [ "/usr/bin/chown", "-R", "agent:agent", "/workspace/log", "/workspace/tmp" ],
+        hash_including(user: "root", Privileged: true)
       )
       expect(mock_container).to have_received(:exec).with(
-        [ "chmod", "-R", "u+rwX", "/workspace/log", "/workspace/tmp" ],
-        user: "root"
+        [ "/usr/bin/chmod", "-R", "u+rwX", "/workspace/log", "/workspace/tmp" ],
+        hash_including(user: "root", Privileged: true)
       )
     end
 
     it "raises ContainerError when mkdir of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
-        .with([ "mkdir", "-p", "/workspace/log", "/workspace/tmp" ], user: "root")
+        .with([ "/usr/bin/mkdir", "-p", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Permission denied" ], 1 ])
 
       expect {
@@ -272,7 +274,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
 
     it "raises ContainerError when chown of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
-        .with([ "chown", "-R", "agent:agent", "/workspace/log", "/workspace/tmp" ], user: "root")
+        .with([ "/usr/bin/chown", "-R", "agent:agent", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
 
       expect {
@@ -285,7 +287,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
 
     it "raises ContainerError when chmod of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
-        .with([ "chmod", "-R", "u+rwX", "/workspace/log", "/workspace/tmp" ], user: "root")
+        .with([ "/usr/bin/chmod", "-R", "u+rwX", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
 
       expect {
@@ -298,7 +300,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
 
     it "raises ContainerError when chown fails during seeding" do
       allow(mock_container).to receive(:exec)
-        .with([ "chown", "-R", "root:root", "/workspace" ], user: "root")
+        .with([ "/usr/bin/chown", "-R", "root:root", "/workspace" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
 
       expect {
@@ -311,7 +313,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
 
     it "raises ContainerError when chmod fails during seeding" do
       allow(mock_container).to receive(:exec)
-        .with([ "chmod", "-R", "a=rX", "/workspace" ], user: "root")
+        .with([ "/usr/bin/chmod", "-R", "a=rX", "/workspace" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
 
       expect {
@@ -326,8 +328,8 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       described_class.new(project: project, commit_sha: commit_sha).run
 
       expect(mock_container).to have_received(:exec).with(
-        [ "sh", "-c", a_string_including("config/database.yml") ],
-        user: "root"
+        [ "/bin/sh", "-c", a_string_including("config/database.yml") ],
+        hash_including(user: "root", Privileged: true)
       )
     end
 
@@ -335,14 +337,14 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       described_class.new(project: project, commit_sha: commit_sha).run
 
       expect(mock_container).to have_received(:exec).with(
-        [ "sh", "-c", a_string_including("if [ -f '/workspace/config/database.yml' ] && [ ! -L '/workspace/config/database.yml' ]") ],
-        user: "root"
+        [ "/bin/sh", "-c", a_string_including("if [ -f '/workspace/config/database.yml' ] && [ ! -L '/workspace/config/database.yml' ]") ],
+        hash_including(user: "root", Privileged: true)
       )
     end
 
     it "raises ContainerError when database.yml stub write fails" do
       allow(mock_container).to receive(:exec)
-        .with([ "sh", "-c", a_string_including("database.yml") ], user: "root")
+        .with([ "/bin/sh", "-c", a_string_including("database.yml") ], hash_including(user: "root", Privileged: true))
         .and_return([ [], [ "write error" ], 1 ])
 
       expect {
@@ -357,13 +359,13 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       described_class.new(project: project, commit_sha: commit_sha).run
 
       expect(mock_container).to have_received(:exec).with(
-        [ "mkdir", "-p", "/workspace/log", "/workspace/tmp" ], user: "root"
+        [ "/usr/bin/mkdir", "-p", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true)
       ).ordered
       expect(mock_container).to have_received(:exec).with(
-        [ "sh", "-c", a_string_including("database.yml") ], user: "root"
+        [ "/bin/sh", "-c", a_string_including("database.yml") ], hash_including(user: "root", Privileged: true)
       ).ordered
       expect(mock_container).to have_received(:exec).with(
-        [ "chmod", "-R", "a=rX", "/workspace" ], user: "root"
+        [ "/usr/bin/chmod", "-R", "a=rX", "/workspace" ], hash_including(user: "root", Privileged: true)
       ).ordered
     end
 

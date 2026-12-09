@@ -39,6 +39,8 @@ module Automation
       def wait_for_reviews? = review_settings.wait_for_reviews?
       def address_all_bot_reviews? = review_settings.address_all_bot_reviews?
 
+      def ci_check_deferred?(name) = review_settings.deferred_ci_checks.include?(name)
+
       def method_for(name)
         review_settings.method_for(name)
       end

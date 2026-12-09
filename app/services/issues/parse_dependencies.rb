@@ -81,6 +81,10 @@ module Issues
       ((?:(?:[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+)?\#\d+[\s,]*)+)
     /xi
 
+    # `Blocks #N` identifies work gated by the current issue, so it cannot
+    # serve as a prerequisite declaration for the current issue.
+    REVERSE_DIRECTION_BLOCKS_PATTERN = /\bblocks?\s+(?:[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+)?\#[1-9]\d*/i
+
     INLINE_REMOVAL_PATTERN = /
       \b(?:
         no\s+longer\s+(?:                              # "no longer ..."
@@ -337,7 +341,7 @@ module Issues
     # Within a "## Dependencies" section, recognise deployment directives and
     # bare references only in Markdown list items. This keeps implementation
     # inventories in ordinary prose from becoming unintended prerequisites.
-    def extract_section_refs(section_body, local_deps, cross_deps) # @spec DEPENDENCY-DECLARATIONS-001, DEPENDENCY-DECLARATIONS-002, DEPENDENCY-DECLARATIONS-003, DEPENDENCY-DECLARATIONS-009
+    def extract_section_refs(section_body, local_deps, cross_deps) # @spec DEPENDENCY-DECLARATIONS-001, DEPENDENCY-DECLARATIONS-002, DEPENDENCY-DECLARATIONS-003, DEPENDENCY-DECLARATIONS-009, DEPENDENCY-DECLARATIONS-012
       scratch = without_contextual_dependency_clauses(without_markdown_code(section_body))
       scratch = scratch.gsub(NON_DEPENDENCY_PATTERN, "")
 
@@ -382,6 +386,7 @@ module Issues
 
     def flush_list_item(item, local_deps, cross_deps, skip_directive_items:)
       return unless item
+      return if skip_directive_items && item.match?(REVERSE_DIRECTION_BLOCKS_PATTERN)
 
       refs = if skip_directive_items && contains_dependency_directive?(item)
         bare_list_item_refs(item)

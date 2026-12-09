@@ -18,7 +18,7 @@ HLD → LLDs → EARS → Tests → Code
 
 ## Status
 
-Empty — nothing mapped yet. Paid adopts LID going-forward (Full mode,
-brownfield), so this overlay grows as arrow segments are created under
-`docs/intent/`. See `docs/intent/README.md` for when to add a segment and the
+The index maps audited segments and records their remaining work. Orientation
+pages are added as segments are mapped. Paid adopts LID going-forward (Full
+mode, brownfield); this overlay grows with `docs/intent/`. See `docs/intent/README.md` for when to add a segment and the
 root `AGENTS.md` for the full workflow.

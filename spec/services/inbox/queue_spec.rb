@@ -102,6 +102,30 @@ RSpec.describe Inbox::Queue do
       expect(entry.summary).not_to include("Traceability gap")
     end
 
+    # @spec OPERATOR-INBOX-020 DESIGN-RECONCILIATION-001
+    it "presents unavailable semantic coverage with its factual recovery action" do
+      create(:design_artifact_finding, project:, account: account, state: "unverifiable",
+        artifact_path: "docs/rdrs/RDR-064.md", evidence: [ DesignArtifactFinding::NO_EXPLICIT_LINKS_EVIDENCE, "Semantic assessment was unavailable" ])
+
+      entry = described_class.call(user: user, kind: described_class::TRACEABILITY_GAP_KIND).sole
+
+      expect(entry.title).to eq("Semantic coverage unavailable: docs/rdrs/RDR-064.md")
+      expect(entry.summary).to include("Semantic coverage could not be assessed")
+      expect(entry.summary).not_to include("GitHub coverage could not be read")
+    end
+
+    # @spec DESIGN-RECONCILIATION-001 OPERATOR-INBOX-020
+    it "presents unavailable semantic assessment without claiming GitHub access is broken" do
+      evidence = [ "No explicit qualified issue links were found", "Semantic assessment was unavailable" ]
+      create(:design_artifact_finding, project:, account:, state: "unverifiable", evidence:)
+
+      entry = described_class.call(user:, kind: described_class::TRACEABILITY_GAP_KIND).sole
+
+      expect(entry.summary).to include("Semantic coverage could not be assessed", "link verified existing work")
+      expect(entry.summary).not_to include("restore access")
+      expect(entry.tasks).to eq(evidence)
+    end
+
     # @spec DESIGN-RECONCILIATION-001 @spec INBOX-FOUNDATION-006
     it "excludes resolved and unauthorized traceability gaps" do
       resolved = create(:design_artifact_finding, project:, account: account, status: "resolved", resolved_at: Time.current)
@@ -1440,6 +1464,26 @@ RSpec.describe Inbox::Queue do
 
       create_merge_approval_pr(github_number: 220)
       create_merge_approval_pr(github_number: 221)
+      multi_row_queries = count_queries do
+        described_class.call(user: user, kind: described_class::MERGE_APPROVAL_KIND)
+      end
+
+      expect(multi_row_queries).to eq(single_row_queries)
+    end
+
+    # @spec OPERATOR-INBOX-002K MAIN-CI-008
+    it "batch-loads enabled recovery state instead of querying per merge-approval PR" do
+      project.update!(review_settings: project.review_settings.merge("main_ci_recovery" => {
+        "enabled" => true, "required_workflows" => [ ".github/workflows/ci.yml" ], "executor_revision" => "e" * 40
+      }))
+      MainCiState.create!(project: project, account: project.account, status: "healthy", verified_sha: "b" * 40)
+      create_merge_approval_pr(github_number: 226)
+      single_row_queries = count_queries do
+        described_class.call(user: user, kind: described_class::MERGE_APPROVAL_KIND)
+      end
+
+      create_merge_approval_pr(github_number: 227)
+      create_merge_approval_pr(github_number: 228)
       multi_row_queries = count_queries do
         described_class.call(user: user, kind: described_class::MERGE_APPROVAL_KIND)
       end

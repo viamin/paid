@@ -22,7 +22,8 @@ RSpec.describe Containers::Provision do
       delete: true,
       refresh!: true,
       info: { "State" => { "Running" => true, "ExitCode" => 0 } },
-      exec: nil
+      json: {},
+      exec: [ [], [], 0 ]
     )
   end
 

@@ -124,6 +124,33 @@ a historical rollback must restore the exact pre-example catalog, including
 policies and enable/force flags added by later migrations; replaying only an
 older migration list is not sufficient cleanup for a randomized suite.
 
+PgHero duplicate-index repairs remove only verified non-unique indexes
+covered by a valid, non-partial B-tree index with the same leading columns.
+Removal and recreation run concurrently; rollback restores the original
+index definition while preserving the covering index and application rows.
+
+Project audit history excludes operational activity timestamps, cost/token totals,
+and `updated_at` itself. Logidze retains each substantive version's timestamp in
+its `ts` metadata, so ignoring `updated_at` prevents otherwise excluded writes
+from appending timestamp-only versions. Business attributes and agent run counts
+remain audited. The versioned projects trigger changes future recording only;
+it does not compact or rewrite existing history. Its migration restores the
+previous trigger on rollback (POSTGRESQL-PERSISTENCE-044).
+
+Inline Logidze updates use typed row copies with a null journal for business-row
+conversion, preserving hstore serialization while avoiding repeated conversion
+of the existing history. Journal equality is checked separately when business
+attributes are unchanged. Detached logging retains its original row shape.
+The versioned function preserves filters, overflow fallback, timestamp and
+history-management behavior; rollback restores v05 without rewriting stored
+history (POSTGRESQL-PERSISTENCE-046).
+
+Project uses Logidze's `ignore_log_data` option to omit history from ordinary
+reads and locked reloads. Callers needing history opt in with `with_log_data`
+or `reload_log_data`; database audit recording remains enabled. This avoids
+transferring large historical payloads on operational reads without rewriting
+history or changing tenant policies (POSTGRESQL-PERSISTENCE-045).
+
 Quality metrics retain unique run/type and full prompt-history compound
 indexes, including unscored metrics excluded from the partial recent-score
 index. A concurrent migration removes only the redundant run and prompt-version
@@ -138,3 +165,34 @@ policies, and production `pg_stat_statements` monitoring. The development
 PostgreSQL container preloads `pg_stat_statements` for PgHero's current query
 stats; production monitoring remains operational evolution.
 These steps are not blockers to the implemented PostgreSQL foundation.
+
+### User scheduling cursor audit
+
+The user-settings round-robin cursor is operational scheduling state, independent
+of the user's selection mode, runner configuration and weights. Persist cursor
+advancement normally but exclude `runner_round_robin_state` and `updated_at`
+from version changes. Continue auditing preferences with timestamp metadata.
+Use a versioned reversible trigger update; preserve all existing history without
+compaction or rewriting old versions. The logger's business-row optimization
+prevents retained historical cursor versions from dominating excluded writes.
+
+## Redundant-index rollup
+
+The 2026-11-29 rollup manifest maps each source PR and immutable head to its
+migration version, targets and regression tests. Preserve migration identities
+so previously applied repairs are not replayed under a new version. Generate
+one canonical schema from the combined migrations; do not combine branch schema
+dumps. Constraint repairs and application changes remain separate.
+
+Combined acceptance compares indexes, rows, constraints, RLS flags, policies,
+triggers and functions before removal and after reverse rollback. Historical
+schema-creation tests replay through Rails inside rollback-only fixture DDL
+transactions. Target tests restore their initial catalog state even on failure.
+Source finding issues remain open until the operating dev database verifies
+adoption. Consolidation does not constitute live catalog acceptance.
+
+The review-dependency build identity index is a valid unique btree on
+`project_id, dependency_key`, so it supplies the project-id prefix lookup after
+the redundant nonunique project-id index is removed. The migration refuses to
+remove a changed or invalid index definition and uses concurrent operations in
+both directions.

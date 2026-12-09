@@ -293,8 +293,26 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
       expect(RunnerAuthAttempt.where(runner_key: "codex", attempt_stage: "harvest").last.runner_credential).to eq(credential)
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "releases the shared Codex credential lease before command execution" do
+      authorize_harvest(credential)
+      svc = build_service(credential: credential)
+      lockfile = svc.send(:codex_managed_auth_lockfile_path)
+      allow(container).to receive(:info).and_return({ "State" => { "Running" => true, "ExitCode" => 0 } })
+      allow(local_backend).to receive(:exec_in_container) do |_container, command, **_options|
+        unless command == Runners::ManagedCredentialLifecycle.rotation_read_command("codex")
+          File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |other_session|
+            expect(other_session.flock(File::LOCK_EX | File::LOCK_NB)).to be_truthy
+          end
+        end
+        [ [], [], 0 ]
+      end
+
+      svc.execute([ "codex", "exec", "prompt" ])
+    end
+
     # @spec SUBSCRIPTION-RUNNER-AUTH-009
-    it "executes under the materialized credential lease after selection changes" do
+    it "harvests the materialized credential after selection changes without an execution lease" do
       authorize_harvest(credential)
       newer = create_codex_credential(token: valid_codex_auth)
       svc = build_service(credential: newer)
@@ -309,8 +327,7 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
 
       svc.execute([ "codex", "exec", "prompt" ])
 
-      lease = RunnerAuthAttempt.where(runner_key: "codex", attempt_stage: "lease").last
-      expect(lease).to have_attributes(auth_source: "managed", runner_credential: credential)
+      expect(RunnerAuthAttempt.where(runner_key: "codex", attempt_stage: "lease")).to be_empty
       expect(JSON.parse(credential.reload.token).dig("tokens", "refresh_token")).to eq("v1.rotated-refresh-token")
       expect(newer.reload.token).to eq(valid_codex_auth)
     end
@@ -331,8 +348,7 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
       svc.execute([ "codex", "exec", "prompt" ])
 
       expect(svc).not_to have_received(:sync_codex_auth_file_to_source!)
-      expect(RunnerAuthAttempt.where(runner_key: "codex", attempt_stage: "lease").last)
-        .to have_attributes(auth_source: "managed", runner_credential: credential)
+      expect(RunnerAuthAttempt.where(runner_key: "codex", attempt_stage: "lease")).to be_empty
       expect(RunnerAuthAttempt.where(runner_key: "codex", attempt_stage: "harvest").last.failure_reason)
         .to eq("materialization_stale")
     end
@@ -407,6 +423,94 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
   describe "per-credential lease serialization (AC3)" do
     let(:credential) { create_codex_credential(token: valid_codex_auth) }
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "does not mistake a caller's rescued error for a failed execution" do
+      svc = lease_service
+      reset_lockfile(svc)
+      allow(svc).to receive(:harvest_codex_managed_credential!).and_raise(IOError, "harvest unavailable")
+
+      begin
+        raise ArgumentError, "caller recovered"
+      rescue ArgumentError
+        expect do
+          svc.send(:with_codex_session_harvest, Struct.new(:auth_source).new("managed")) { :ran }
+        end.to raise_error(IOError, "harvest unavailable")
+      end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "preserves cancellation when harvest also raises" do
+      svc = lease_service
+      reset_lockfile(svc)
+      allow(svc).to receive(:harvest_codex_managed_credential!).and_raise(IOError, "harvest unavailable")
+
+      expect do
+        svc.send(:with_codex_session_harvest, Struct.new(:auth_source).new("managed")) { raise Interrupt, "execution interrupted" }
+      end.to raise_error(Interrupt, "execution interrupted")
+      expect(svc).to have_received(:harvest_codex_managed_credential!).once
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "preserves the execution failure when cleanup diagnostics cannot be recorded" do
+      svc = lease_service
+      reset_lockfile(svc)
+      executing = false
+      allow(svc).to receive(:log_system).and_wrap_original do |original, *args, **kwargs|
+        raise ActiveRecord::ConnectionNotEstablished, "diagnostics unavailable" if executing
+
+        original.call(*args, **kwargs)
+      end
+      allow(svc).to receive(:harvest_codex_managed_credential!).and_raise(IOError, "harvest unavailable")
+
+      expect do
+        svc.send(:with_codex_session_harvest, Struct.new(:auth_source).new("managed")) do
+          executing = true
+          raise Containers::Provision::TimeoutError, "execution timed out"
+        end
+      end.to raise_error(Containers::Provision::TimeoutError, "execution timed out") do |error|
+        expect(error.cause).to be_nil
+      end
+    end
+
+    it "preserves the execution error when lease cleanup also fails" do
+      svc = lease_service
+      reset_lockfile(svc)
+      allow(svc).to receive(:harvest_codex_managed_credential!).and_raise(IOError, "harvest unavailable")
+
+      expect do
+        svc.send(:with_codex_session_harvest, Struct.new(:auth_source).new("managed")) { raise Containers::Provision::TimeoutError, "execution timed out" }
+      end.to raise_error(Containers::Provision::TimeoutError, "execution timed out")
+    end
+
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "does not execute when the managed lease times out" do
+      svc = lease_service
+      allow(svc).to receive(:acquire_lock_with_timeout).and_return(false)
+      executed = false
+
+      expect do
+        svc.send(:with_codex_managed_auth_lock) { executed = true }
+      end.to raise_error(Containers::Provision::ProvisionError, /credential lease/) do |error|
+        expect(error.class.name).to eq("Containers::Provision::ManagedCredentialBusyError")
+      end
+
+      expect(executed).to be(false)
+      expect(svc).not_to have_received(:harvest_codex_managed_credential!)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "harvests rotations before releasing the lease when execution raises" do
+      svc = lease_service
+      reset_lockfile(svc)
+
+      expect do
+        svc.send(:with_codex_session_harvest, Struct.new(:auth_source).new("managed")) { raise IOError, "connection lost" }
+      end.to raise_error(IOError, "connection lost")
+
+      expect(svc).to have_received(:harvest_codex_managed_credential!).once
+    end
+
     def lease_service(stub_lease_recorder: true)
       svc = build_service(credential: credential)
       allow(svc).to receive_messages(
@@ -426,7 +530,7 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
       expect(svc_a.send(:codex_managed_auth_lockfile_path)).not_to eq(svc_b.send(:codex_managed_auth_lockfile_path))
     end
 
-    it "serializes concurrent execs sharing the same credential" do
+    it "serializes concurrent login preparation sharing the same credential" do
       svc = lease_service
       reset_lockfile(svc)
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "ostruct"
 
 RSpec.describe Activities::CompleteReviewGoalActivity do
   let(:activity) { described_class.new }
@@ -8,6 +9,10 @@ RSpec.describe Activities::CompleteReviewGoalActivity do
   let(:github_client) { instance_double(GithubClient) }
 
   def stub_review_lookup(agent_run, enabled_bot_logins: Set["paid-code-reviewer[bot]"])
+    allow(github_client).to receive_messages(
+      pull_request: OpenStruct.new(head: OpenStruct.new(sha: "head-sha")),
+      pull_request_review_comments: []
+    )
     allow(AgentRun).to receive(:find).and_call_original
     allow(AgentRun).to receive(:find).with(agent_run.id).and_return(agent_run)
     allow(agent_run.project).to receive_messages(
@@ -18,6 +23,19 @@ RSpec.describe Activities::CompleteReviewGoalActivity do
 
   describe "#execute" do
     context "when a review was posted" do
+      before do
+        allow(AgentRun).to receive(:find).and_wrap_original do |original, id|
+          run = original.call(id)
+          publication = Reviews::Publication::ReviewArtifact.provider_result(
+            submission: Reviews::Publication::ReviewArtifact.submission(body: "A useful summary."),
+            review: { id: 123, body: "A useful summary.", commit_id: "head-sha", state: "COMMENTED" },
+            comments: [], current_head_sha: "head-sha"
+          )
+          run.update!(review_proxy_diagnostics: { publication: publication.diagnostics }) unless run.finished?
+          run
+        end
+      end
+
       it "marks the agent run as completed" do
         agent_run = create(:agent_run, :running, :review_goal, project: project,
           review_posted_at: 1.minute.ago)
@@ -59,6 +77,17 @@ RSpec.describe Activities::CompleteReviewGoalActivity do
         expect(issue.reload.review_goal_retry_count).to eq(0)
       end
 
+      it "preserves the retry count until a test-contract verdict is accepted" do # @spec TDD-PR-008
+        issue = create(:issue, project: project, review_goal_retry_count: 2)
+        agent_run = create(:agent_run, :running, :review_goal, project: project,
+          issue: issue, review_posted_at: 1.minute.ago,
+          external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(issue.reload.review_goal_retry_count).to eq(2)
+      end
+
       it "does not overwrite cancelled runs" do
         issue = create(:issue, project: project, review_goal_retry_count: 2)
         agent_run = create(:agent_run, :cancelled, :review_goal, project: project,
@@ -72,7 +101,88 @@ RSpec.describe Activities::CompleteReviewGoalActivity do
       end
     end
 
+    context "when validating recovered publication" do
+      let(:recovery_issue) { create(:issue, project:, review_goal_retry_count: 2) }
+      let(:recovery_run) { create(:agent_run, :running, :review_goal, project:, issue: recovery_issue) }
+      let(:provider_review) do
+        review_payload(id: 456, body: "#{described_class::PAID_REVIEW_MARKER}\n## Code Review\n\n")
+          .merge(commit_id: "head-sha")
+      end
+
+      before do
+        stub_review_lookup(recovery_run)
+        allow(github_client).to receive_messages(
+          pull_request_reviews: [ provider_review ],
+          pull_request: OpenStruct.new(head: OpenStruct.new(sha: "head-sha")),
+          pull_request_review_comments: []
+        )
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not recover a marker-only review as delivered" do
+        expect {
+          activity.execute(agent_run_id: recovery_run.id)
+        }.to raise_error(Temporalio::Error::ApplicationError, /publication is incomplete/)
+
+        expect(recovery_run.reload).to have_attributes(status: "failed", review_posted_at: nil)
+        expect(recovery_issue.reload.review_goal_retry_count).to eq(2)
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not use a preexisting timestamp as proof of content delivery" do
+        recorded_at = 1.minute.ago
+        recovery_run.update!(review_posted_at: recorded_at, review_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-456")
+
+        expect {
+          activity.execute(agent_run_id: recovery_run.id)
+        }.to raise_error(Temporalio::Error::ApplicationError, /publication is incomplete/)
+
+        expect(recovery_run.reload.status).to eq("failed")
+        expect(recovery_run.review_posted_at).to be_within(0.001).of(recorded_at)
+        expect(recovery_issue.reload.review_goal_retry_count).to eq(2)
+      end
+
+      # @spec REVIEW-PR-010
+      it "retains an unavailable provider-evidence outcome during reconciliation" do
+        provider_review[:body] += "A useful summary."
+        allow(github_client).to receive(:pull_request_review_comments).and_raise(GithubClient::Error, "Unavailable")
+
+        expect {
+          activity.execute(agent_run_id: recovery_run.id)
+        }.to raise_error(Temporalio::Error::ApplicationError, /publication is provider evidence unavailable/)
+
+        expect(recovery_run.reload.review_proxy_diagnostics.dig("publication", "publication_status"))
+          .to eq("provider_evidence_unavailable")
+      end
+
+      # @spec REVIEW-PR-010
+      it "does not reconcile a review from a stale commit" do
+        provider_review[:body] += "A useful summary."
+        provider_review[:commit_id] = "old-head"
+
+        expect {
+          activity.execute(agent_run_id: recovery_run.id)
+        }.to raise_error(Temporalio::Error::ApplicationError, /publication is incomplete/)
+
+        expect(recovery_run.reload.status).to eq("failed")
+      end
+    end
+
     context "when no review was posted" do
+      # @spec REVIEW-PR-010
+      it "fails incomplete publication evidence without reconciling it as delivery" do
+        agent_run = create(:agent_run, :running, :review_goal, project: project,
+          review_proxy_diagnostics: { "publication" => { "publication_status" => "incomplete" } })
+
+        expect {
+          activity.execute(agent_run_id: agent_run.id)
+        }.to raise_error(Temporalio::Error::ApplicationError, /publication is incomplete/) { |error|
+          expect(error.type).to eq("ReviewPublicationIncomplete")
+        }
+
+        expect(agent_run.reload).to have_attributes(status: "failed", review_posted_at: nil)
+      end
+
       it "reconciles a GitHub review id from the agent output" do
         agent_run = create(:agent_run, :running, :review_goal, project: project)
         stub_review_lookup(agent_run)
@@ -273,6 +383,7 @@ RSpec.describe Activities::CompleteReviewGoalActivity do
       id: id,
       user_login: user_login,
       state: "COMMENTED",
+      commit_id: "head-sha",
       body: body,
       submitted_at: Time.current
     }

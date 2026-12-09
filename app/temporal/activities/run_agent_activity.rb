@@ -140,6 +140,7 @@ module Activities
     # alerted before the backoff fully elapses.
     INSUFFICIENT_CREDITS_BACKOFF = 1.hour
     SUBSCRIPTION_USAGE_LIMIT_BACKOFF = 30.minutes
+    CREDENTIAL_LEASE_RETRY_DELAY = 30.seconds
     CHANGE_DETECTION_MAX_ATTEMPTS = 3
     CHANGE_DETECTION_RETRY_BACKOFF = 0.25
     POST_RUN_BOOKKEEPING_ERROR_TYPE = "PostRunBookkeepingFailed"
@@ -243,6 +244,7 @@ module Activities
         last_error = nil
         last_attempted_label = nil
         timeout_error = nil
+        credential_retry_at = nil
         rate_limit_reset_at = nil
         rate_limit_kinds = []
         skipped_rate_limited_count = 0
@@ -408,11 +410,10 @@ module Activities
             bookkeeping_result = with_periodic_heartbeat("post_run_bookkeeping", runner) do
               # Evaluate pre-commit requirements against the working directory
               # before committing, so blocking failures prevent commits.
-              # Read-only audits use their selected verification plan rather
-              # than coding delivery hooks, which can consume the audit budget
-              # after its assessment has already returned.
-              # @spec LAYERED-VERIFY-010 LAYERED-VERIFY-024
-              if agent_run.repo_cloned? && !agent_run.enhance_issue_goal? && !agent_run.layered_verification_audit_goal?
+              # Review and audit goals retain their own validation, without
+              # coding delivery hooks or automatic commits after assessment.
+              # @spec LAYERED-VERIFY-010 LAYERED-VERIFY-024 QUALITY-LOOPS-011
+              if agent_run.repo_cloned? && !agent_run.goal.in?(%w[enhance_issue review layered_verification_audit])
                 record_verification_result(
                   agent_run,
                   fallback_result: runner_result[:verification_fallback_result]
@@ -464,6 +465,22 @@ module Activities
               review_threads_already_addressed: runner_result.fetch(:review_threads_already_addressed, false),
               final_runner: attempt_label
             }
+          # @spec RUNNER-FALLBACK-017
+          rescue Containers::Provision::ManagedCredentialBusyError => e
+            last_error = "credential_busy"
+            credential_retry_at = CREDENTIAL_LEASE_RETRY_DELAY.from_now
+            attempt_duration = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - attempt_started_at).round(1)
+            agent_run.record_runner_attempt(
+              attempt_label,
+              success: false,
+              error_type: "credential_busy",
+              error_message: e.message,
+              duration_seconds: attempt_duration,
+              **resolved_run_info
+            )
+            logger.info(message: "agent_execution.credential_busy", runner: runner,
+              agent_run_id: agent_run.id, duration_seconds: attempt_duration)
+            break if agent_run.reload.finished? || agent_run.paused?
           rescue RunnerRateLimitError => e
             last_error = "rate_limited"
             rate_limit_kinds << e.limit_kind
@@ -611,7 +628,7 @@ module Activities
             )
             break if fallback_remaining.blank?
 
-            if container_unavailable_for_fallback?(agent_run)
+            if e.diagnostics[:container_stop_requested] == true || container_unavailable_for_fallback?(agent_run)
               break unless recover_container_for_fallback!(
                 agent_run: agent_run,
                 runner: runner,
@@ -649,6 +666,7 @@ module Activities
               error_type: "error",
               error_message: e.message,
               duration_seconds: attempt_duration,
+              diagnostics: e.diagnostics,
               **resolved_run_info
             )
             logger.warn(
@@ -724,6 +742,7 @@ module Activities
               error_type: "error",
               error_message: e.message,
               duration_seconds: attempt_duration,
+              diagnostics: e.diagnostics,
               **resolved_run_info
             )
 
@@ -813,6 +832,9 @@ module Activities
           # was not a real runner issue, so there is nothing to re-schedule.
           # (agent_run was reloaded above, so the model method sees current state)
           ProcessRunQueueJob.perform_later if timed_out && !agent_run.cancelled_by_cleanup?
+        elsif !agent_run.finished? && last_error == "credential_busy"
+          agent_run.rate_limit!(error: "Managed subscription credential is currently in use",
+            reset_at: credential_retry_at)
         elsif !agent_run.finished? && (last_error == "rate_limited" || all_skipped_unavailable)
           runner_list = runners.any? ? runner_attempt_labels(runners, agent_run, user_settings.user).join(", ") : "none"
           unavailable_message = if error_type == "NoCompatibleRunnerAvailable"
@@ -858,11 +880,12 @@ module Activities
 
     # Custom error classes for runner-specific failures
     class RunnerRateLimitError < StandardError
-      attr_reader :reset_at, :limit_kind
+      attr_reader :reset_at, :limit_kind, :diagnostics
 
-      def initialize(message, reset_at: nil, limit_kind: nil)
+      def initialize(message, reset_at: nil, limit_kind: nil, diagnostics: {})
         super(message)
         @limit_kind = limit_kind
+        @diagnostics = diagnostics.is_a?(Hash) ? diagnostics : {}
         @reset_at = reset_at || (SUBSCRIPTION_USAGE_LIMIT_BACKOFF.from_now if limit_kind == :subscription_usage)
       end
     end
@@ -877,7 +900,14 @@ module Activities
       end
     end
 
-    class RunnerExecutionError < StandardError; end
+    class RunnerExecutionError < StandardError
+      attr_reader :diagnostics
+
+      def initialize(message = nil, diagnostics: {})
+        @diagnostics = diagnostics
+        super(message)
+      end
+    end
     class RunnerModelRejectedError < RunnerExecutionError
       attr_reader :model_id
 
@@ -886,14 +916,7 @@ module Activities
         super(message)
       end
     end
-    class PreflightTimeoutError < RunnerExecutionError
-      attr_reader :diagnostics
-
-      def initialize(message, diagnostics: {})
-        @diagnostics = diagnostics
-        super(message)
-      end
-    end
+    class PreflightTimeoutError < RunnerExecutionError; end
     class RunnerInfraExecutionError < RunnerExecutionError; end
     ProviderExecutionError = RunnerExecutionError
     class RunnerTimeoutError < StandardError
@@ -1267,7 +1290,9 @@ module Activities
     #
     # @return [Array<String>] Runner names in priority order
     def build_runner_order(agent_run, user_settings)
-      if agent_run.runner
+      if agent_run.selected_runner_only?
+        runners = [ agent_run.runner&.routing_key ].compact
+      elsif agent_run.runner
         runners = [ agent_run.runner.routing_key ]
         if user_settings.fallback_enabled
           runners.concat(user_settings.fallback_priority_for(primary_runner: agent_run.runner.routing_key, identifiers: true))
@@ -1319,7 +1344,7 @@ module Activities
         runners = tier_capable
       end
 
-      @rate_limit_fallbacks = load_rate_limit_fallbacks(user_settings.user)
+      @rate_limit_fallbacks = agent_run.selected_runner_only? ? {} : load_rate_limit_fallbacks(user_settings.user)
       @inserted_rate_limit_fallbacks = Set.new
 
       # Reorder based on per-issue provider failure history so that runners
@@ -1612,9 +1637,10 @@ module Activities
     end
 
     def rate_limit_diagnostics(error)
-      return {} unless error.limit_kind
+      safe = error.diagnostics.is_a?(Hash) ? error.diagnostics.stringify_keys : {}
+      return safe unless error.limit_kind
 
-      { "limit_kind" => error.limit_kind.to_s }
+      safe.merge("limit_kind" => error.limit_kind.to_s)
     end
 
     # Records a successful runner execution.
@@ -1704,6 +1730,8 @@ module Activities
     end
 
     def fallback_to_default_runner?(agent_run)
+      return false if agent_run.selected_runner_only?
+
       return true if agent_run.runner.present?
 
       runner_key = Runner.runner_key_for_agent_type(agent_run.agent_type)
@@ -1810,14 +1838,17 @@ module Activities
 
       pre_agent_sha = capture_head_sha(execution_environment, agent_run)
 
-      run_runner_preflight!(
-        agent_run: agent_run,
-        execution_environment: execution_environment,
-        command_context: command_context,
-        runner: runner,
-        execution_env: command_env,
-        provider_runtime: provider_runtime
-      )
+      # @spec RUNNER-FALLBACK-019
+      with_periodic_heartbeat("preflight", runner) do
+        run_runner_preflight!(
+          agent_run: agent_run,
+          execution_environment: execution_environment,
+          command_context: command_context,
+          runner: runner,
+          execution_env: command_env,
+          provider_runtime: provider_runtime
+        )
+      end
 
       agent_run.log!("system", "Starting #{runner} agent in container")
       agent_run.log!("system", "Prompt: #{prompt.truncate(500)}")
@@ -1877,6 +1908,7 @@ module Activities
           idle_timeout: heartbeat.idle_timeout_for(effective_idle_timeout),
           env: command_env,
           preparation: command_preparation,
+          **command_stdin_options(command_context, prompt, agent_run: agent_run),
           heartbeat_path: heartbeat.available? ? heartbeat.heartbeat_path : nil,
           abort_patterns: aggregated_abort_patterns
         )
@@ -1952,7 +1984,9 @@ module Activities
       end
 
       # Other execution error
-      raise RunnerExecutionError, "Agent exited with code #{result[:exit_code]}#{exit_annotation(result)}: #{output.truncate(500)}"
+      raise RunnerExecutionError.new(
+        "Agent exited with code #{result[:exit_code]}#{exit_annotation(result)}: #{output.truncate(500)}",
+        diagnostics: result[:diagnostics] || {})
     rescue Containers::Provision::TimeoutError => e
       # execution_started_at is nil if the timeout fires before execution
       # begins (e.g. during start!/callbacks); recent_timeout_output
@@ -2028,10 +2062,13 @@ module Activities
       # this runner as "unavailable") and so the loop re-provisions a fresh
       # container for the next runner.
       if container_not_running_error?(e.message)
-        raise RunnerInfraExecutionError, "Container died during execution: #{e.message}"
+        raise RunnerInfraExecutionError.new(
+          "Container died during execution: #{e.message}",
+          diagnostics: e.diagnostics
+        )
       end
 
-      raise RunnerExecutionError, "Docker exec error: #{e.message}"
+      raise RunnerExecutionError.new("Docker exec error: #{e.message}", diagnostics: e.diagnostics)
     end
 
     # @spec RUNNER-FALLBACK-014, CONTAINER-RUNTIME-050
@@ -2053,14 +2090,14 @@ module Activities
       harness_provider = preflight_provider_instance(command_context)
       harness_preflight_passed = false
       if harness_provider && !subscription_auth
-        run_harness_preflight!(
+        harness_preflight = run_harness_preflight!(
           agent_run: agent_run,
           harness_provider: harness_provider,
           runner: runner,
           execution_env: execution_env,
           provider_runtime: provider_runtime
         )
-        harness_preflight_passed = true
+        harness_preflight_passed = harness_preflight == :performed
       end
 
       prompt = runner_preflight_prompt_for(runner)
@@ -2079,7 +2116,7 @@ module Activities
           prompt: prompt
         )
       rescue Containers::Provision::TimeoutError => e
-        environment_available = smoke_attempt < 2 && smoke_retry_environment_available?(
+        environment_available = smoke_attempt < 2 && e.diagnostics[:container_stop_requested] != true && smoke_retry_environment_available?(
           agent_run,
           execution_environment,
           container_id: smoke_environment_id
@@ -2101,7 +2138,10 @@ module Activities
         )
         reason += " after harness preflight passed" if harness_preflight_passed
         reason += ". This points to the runner CLI path (container egress, proxy, auth wiring, or upstream API responsiveness). Original error: #{e.message}"
-        raise_preflight_timeout!(agent_run: agent_run, runner: runner, reason: reason, diagnostics: e.diagnostics)
+        diagnostics = e.diagnostics.merge(preflight_environment_diagnostics(agent_run, execution_environment)).merge(
+          stage: "smoke_preflight", smoke_attempts: smoke_attempt, harness_preflight_passed: harness_preflight_passed)
+        agent_run.log!("system", "agent_execution.preflight_diagnostics", metadata: diagnostics.merge(runner: runner))
+        raise_preflight_timeout!(agent_run: agent_run, runner: runner, reason: reason, diagnostics: diagnostics)
       end
 
       sanitized_output = smoke_output(result, prompt)
@@ -2151,10 +2191,12 @@ module Activities
 
       reason = preflight_exit_reason(result, sanitized_output)
       if preflight_sigkill_infra_failure?(result)
-        raise_preflight_infra_failure!(agent_run: agent_run, runner: runner, reason: reason)
+        raise_preflight_infra_failure!(agent_run: agent_run, runner: runner, reason: reason,
+          diagnostics: result[:diagnostics] || {})
       end
 
-      raise_preflight_failure!(agent_run: agent_run, runner: runner, reason: reason)
+      raise_preflight_failure!(agent_run: agent_run, runner: runner, reason: reason,
+        diagnostics: result[:diagnostics] || {})
     rescue Containers::Provision::OutputAbortError => e
       detail = e.detail.to_s
       raise_classified_provider_state!(
@@ -2209,6 +2251,7 @@ module Activities
           idle_timeout: preflight_timeout,
           env: env,
           preparation: preparation,
+          **command_stdin_options(command_context, prompt, agent_run: agent_run),
           abort_patterns: aggregated_abort_patterns
         )
         return result if result.success? || attempt >= 2 || !runner_storage_failure?(runner, smoke_output(result, prompt))
@@ -2267,27 +2310,75 @@ module Activities
       strip_prompt_echo([ stderr, stdout ].compact.join("\n").strip, prompt)
     end
 
-    # @spec RUNNER-FALLBACK-013
+    # @spec RUNNER-FALLBACK-013 RUNNER-FALLBACK-018
     def run_harness_preflight!(agent_run:, harness_provider:, runner:, execution_env:, provider_runtime:)
       result = harness_provider.preflight_check(**harness_preflight_options(harness_provider, execution_env, provider_runtime))
 
-      return if result[:healthy]
+      diagnostics = safe_preflight_diagnostics(result)
+      agent_run.log!("system", "agent_execution.preflight_diagnostics",
+        metadata: diagnostics.merge(runner: runner, stage: "harness_preflight"))
+      return result[:preflight]&.to_sym == :skipped ? :skipped : :performed if result[:healthy]
 
-      if result[:error_category]&.to_sym == :rate_limited
-        reset_at = result[:reset_at] || SUBSCRIPTION_USAGE_LIMIT_BACKOFF.from_now
+      if result[:error_category]&.to_sym == :rate_limited || diagnostics[:code] == "rate_limited"
+        subscription_limit = result[:error_category]&.to_sym == :rate_limited || diagnostics[:limit_type] == "subscription"
+        reset_at = result[:reset_at] || diagnostics[:retry_after_seconds]&.seconds&.from_now || SUBSCRIPTION_USAGE_LIMIT_BACKOFF.from_now
+        reason = subscription_limit ? "Subscription usage limit reached for #{runner}" : "Rate limited by #{runner}"
         raise ProviderRateLimitError.new(
-          "Subscription usage limit reached for #{runner}",
+          reason,
           reset_at: reset_at,
-          limit_kind: :subscription_usage
+          limit_kind: (:subscription_usage if subscription_limit),
+          diagnostics: diagnostics
         )
       end
 
       reason = "Harness preflight failed: #{result[:reason] || 'Preflight check failed'}"
-      raise_preflight_failure!(agent_run: agent_run, runner: runner, reason: reason)
+      raise_preflight_failure!(agent_run: agent_run, runner: runner, reason: reason, diagnostics: diagnostics)
     rescue AgentHarness::ConfigurationError, KeyError
       # Runner config unavailable — skip harness preflight and let the
       # smoke execution catch any real issues.
       nil
+    end
+
+    # @spec RUNNER-FALLBACK-018
+    def safe_preflight_diagnostics(result)
+      raw = result[:diagnostics].is_a?(Hash) ? result[:diagnostics].symbolize_keys : {}
+      safe = {}
+      preflight = result[:preflight].to_s
+      safe[:preflight] = preflight if %w[performed skipped].include?(preflight)
+      status = raw[:status].to_s
+      safe[:provider_status] = status if %w[succeeded failed skipped].include?(status)
+      operation = raw[:operation].to_s
+      safe[:provider_operation] = operation if %w[chat cli_smoke].include?(operation)
+      categories = %w[authentication authorization auth_expired billing cancelled configuration context_length
+        invalid_request invalid_response transient permanent timeout unavailable rate_limited unknown unsupported]
+      category = result[:error_category].to_s
+      safe[:error_category] = category if categories.include?(category)
+      status = raw[:http_status]
+      safe[:http_status] = status if status.is_a?(Integer) && status.between?(100, 599)
+      safe[:retryable] = raw[:retryable] if [ true, false ].include?(raw[:retryable])
+      delay = raw[:retry_after_seconds]
+      safe[:retry_after_seconds] = delay if delay.is_a?(Numeric) && delay.finite? && delay.between?(0, 86_400)
+      limit_type = raw[:limit_type].to_s
+      safe[:limit_type] = limit_type if %w[subscription metered_credits].include?(limit_type)
+      codes = %w[authentication_error unauthorized forbidden invalid_request model_not_found timeout connection_error
+        rate_limited server_error unavailable billing_unavailable cancelled connection_failed empty_response
+        invalid_configuration invalid_credential invalid_tool_arguments overloaded permission_denied refusal
+        context_length_exceeded service_unavailable unclassified_provider_error unsupported_capability unsupported_runtime provider_check_succeeded]
+      code = raw[:code].to_s
+      safe[:code] = code if codes.include?(code)
+      safe[:code] = raw[:code] if raw[:code].is_a?(Integer) && raw[:code].between?(0, 999_999)
+      stage = raw[:stage].to_s
+      safe[:provider_stage] = stage if %w[preflight auth transport request response cli smoke provider_request request_validation provider_selection cli_execution].include?(stage)
+      safe[:diagnostics_status] = safe.empty? ? "unavailable" : "available"
+      safe
+    end
+
+    def preflight_environment_diagnostics(agent_run, execution_environment)
+      status = execution_environment.respond_to?(:container_status) ? execution_environment.container_status : {}
+      { container_id: agent_run.container_id, container_host: agent_run.container_host,
+        inspection_status: status.present? ? "available" : "unavailable" }.merge(
+          status.slice(:running, :exit_code, :oom_killed, :memory_limit_bytes)
+        )
     end
 
     def harness_preflight_options(harness_provider, execution_env, provider_runtime)
@@ -3027,9 +3118,9 @@ module Activities
       result[:container_running] != true
     end
 
-    def raise_preflight_failure!(agent_run:, runner:, reason:)
+    def raise_preflight_failure!(agent_run:, runner:, reason:, diagnostics: {})
       log_preflight_failure(agent_run: agent_run, runner: runner, reason: reason)
-      raise RunnerExecutionError, "Preflight check failed: #{reason}"
+      raise RunnerExecutionError.new("Preflight check failed: #{reason}", diagnostics: diagnostics)
     end
 
     def raise_preflight_timeout!(agent_run:, runner:, reason:, diagnostics: {})
@@ -3051,9 +3142,9 @@ module Activities
       reason
     end
 
-    def raise_preflight_infra_failure!(agent_run:, runner:, reason:)
+    def raise_preflight_infra_failure!(agent_run:, runner:, reason:, diagnostics: {})
       log_preflight_failure(agent_run: agent_run, runner: runner, reason: reason)
-      raise RunnerInfraExecutionError, "Preflight check failed: #{reason}"
+      raise RunnerInfraExecutionError.new("Preflight check failed: #{reason}", diagnostics: diagnostics)
     end
 
     # True when an error message indicates the container is gone (died, stopped,
@@ -3272,13 +3363,13 @@ module Activities
         harness_runtime_command(runner_entry, prompt, agent_run: agent_run)
       elsif runner_entry&.requires_direct_outbound?
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
-        runner_entry.direct_outbound_exec_command(command_prefix: plan.command[0..-2], prompt: prompt)
+        runner_entry.direct_outbound_exec_command(command_prefix: plan.command[0..-2], prompt: plan.command.last)
       elsif runner_entry&.api_key?
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
-        api_key_auth_command(runner_entry, plan.command[0..-2], prompt)
+        api_key_auth_command(runner_entry, plan.command[0..-2], plan.command.last)
       elsif RunnerSupport.subscription_auth_unset_vars_for(command_context.runner).any?
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
-        subscription_auth_command(command_context.runner, plan.command[0..-2], prompt)
+        subscription_auth_command(command_context.runner, plan.command[0..-2], plan.command.last)
       else
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
         plan.command[0..-2] + [ plan.command.last ]
@@ -3354,7 +3445,8 @@ module Activities
       Runners::HarnessExecutionPlan::Result.new(
         command: command,
         env: plan.env,
-        preparation: plan.preparation
+        preparation: plan.preparation,
+        stdin_data: plan.stdin_data
       )
     rescue ArgumentError
       plan
@@ -3370,7 +3462,8 @@ module Activities
       Runners::HarnessExecutionPlan::Result.new(
         command: command,
         env: plan.env,
-        preparation: plan.preparation
+        preparation: plan.preparation,
+        stdin_data: plan.stdin_data
       )
     end
 
@@ -3408,6 +3501,20 @@ module Activities
         user: command_context.user,
         agent_run: agent_run
       ).preparation
+    end
+
+    # @spec AGENT-HARNESS-006
+    def command_stdin_options(command_context, prompt, agent_run: nil)
+      runner_entry = runner_entry_for(command_context.runner_candidate, command_context.user)
+      return {} unless runner_entry || harness_execution_plan_supported?(command_context.runner)
+
+      plan = if runner_entry&.agent_harness_runtime?
+        direct_outbound_execution_plan(runner_entry, prompt, agent_run: agent_run)
+      else
+        harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry,
+          user: command_context.user, agent_run: agent_run)
+      end
+      plan.stdin_data.nil? ? {} : { stdin_data: plan.stdin_data }
     end
 
     def harness_execution_plan_supported?(runner_key)
@@ -3802,8 +3909,26 @@ module Activities
     # Evaluates pre-commit requirements for the agent run.
     # Returns a hash with :passed, :results, and :blocking keys.
     def evaluate_pre_commit_requirements(agent_run)
-      PreCommitRequirements::Evaluate.call(agent_run: agent_run)
+      return { passed: true, results: [], blocking: false } if PreCommitRequirements::Evaluate.requirements_for(agent_run).empty?
+
+      execution_environment = with_change_detection_retry(agent_run, operation: "dependency_lockfile_inspection") do
+        reconnect_container(agent_run)
+      end
+      git_ops = Containers::GitOperations.new(container_service: execution_environment, agent_run: agent_run)
+      git_ops.with_preserved_dependency_locks do
+        PreCommitRequirements::Evaluate.call(agent_run: agent_run)
+      end
+    rescue Temporalio::Error::CanceledError
+      raise
+    rescue Containers::GitOperations::Error => e
+      raise Temporalio::Error::ApplicationError.new(
+        "Post-run dependency lockfile validation failed: #{e.message}",
+        type: POST_RUN_BOOKKEEPING_ERROR_TYPE,
+        non_retryable: true
+      )
     rescue => e
+      raise if e.is_a?(Temporalio::Error::ApplicationError) && e.type == POST_RUN_BOOKKEEPING_ERROR_TYPE
+
       logger.warn(
         message: "agent_execution.pre_commit_evaluation_failed",
         agent_run_id: agent_run.id,
@@ -3843,6 +3968,8 @@ module Activities
       begin
         attempt += 1
         yield(attempt)
+      rescue Temporalio::Error::CanceledError
+        raise
       rescue StandardError => e
         transient = transient_container_error?(e)
 
@@ -4307,6 +4434,7 @@ module Activities
       {
         "sufficient_context": true or false,
         "comment_body": "Markdown comment with implementation context or concise numbered questions",
+        "repair_target": "Concrete, assessable repair criterion when the issue contains a pending repair acceptance target",
         "questions": [
           {
             "question": "One short standalone question?",
@@ -4332,6 +4460,13 @@ module Activities
       - ...
       ### Suggested approach
       - ...
+
+      When the issue contains `## Repair acceptance target` followed by `Pending trusted incident analysis.`,
+      include a non-empty `repair_target`. Ground it in the recorded incident and the owning
+      codebase intent. It must be a concrete criterion that an acceptance audit can assess;
+      do not claim that the incident has recovered. If the incident lacks enough context,
+      make the target a specific clarification or technical investigation with an owner and
+      a release condition. Do not add this field for ordinary issues.
 
       If sufficient_context is false, include a non-empty `questions` array and
       make comment_body include the same concise numbered question labels:

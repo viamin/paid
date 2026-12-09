@@ -87,6 +87,17 @@ resolved through the same Paid authority and network-policy path as agent
 containers, with Paid-controlled DNS and proxy enforcement rather than guest
 or repository-managed credentials.
 
+Prepared dependency images extend the same isolation boundary to expensive
+review setup. An owner may opt an individual review into a project-bound,
+immutable dependency environment assembled separately from provider execution.
+Reusing verified dependency artifacts reduces repeated setup without sharing a
+writable bundle across runs. Image identity and a successful dependency check
+establish environment capability; only executed tests establish test results.
+The ordinary review, acceptance and merge gates retain their authority. The
+[container runtime design](intent/container-runtime/container-runtime-design.md)
+owns preparation, invalidation and selection; the review-goal design owns
+truthful review outcomes when capability is unavailable.
+
 ## Approach: Human Final Say
 
 Every code change goes through a pull request. By default a human merges each
@@ -148,6 +159,15 @@ implementation of that feature's work runs. Existing projects opt in; new
 account onboarding proposes the mode as the default project posture with a
 reviewable settings plan. The mode composes with — never replaces — the
 project's independent auto-merge and TDD test-review choices.
+
+A proposed independent LID planning-approval policy would let users review one
+complete, linked plan instead of approving each planning stage. Coverage and
+traceability would remain unchanged, and provisional decisions would not
+become implementation authority before approval of the exact plan revision.
+[RDR-085](rdrs/RDR-085-consolidated-lid-planning-approval.md) and the
+[LID-aware run design](intent/lid-aware-agent-runs/lid-aware-agent-runs-design.md#proposed-planning-approval-policy)
+record the proposal; current policy remains in force pending acceptance and
+Final handoff.
 
 Onboarding itself is planned to become chat-led: a fresh account picks a
 provider API key first, lands in a working Low-tier chat with an auditable
@@ -502,6 +522,22 @@ Performance improvements must preserve behavior, tenant isolation and mandatory
 checks. See `docs/intent/test-suite-performance/` for partitioning, coverage
 aggregation and measurement intent.
 
+Test impact analysis starts as a shadow measurement within contributor CI. The
+existing full test runs and 80% whole-suite coverage gate remain authoritative.
+A reviewed, immutable Crystalball fork revision records dependencies through the
+normal RSpec runner, including shared setup. Only complete, fully verified main
+runs may supply trusted maps. Predictions bind the cumulative committed change
+from the last verified green main revision to the exact candidate, with explicit
+fallbacks when evidence is unavailable or cannot cover a changed input.
+
+Shadow results report predicted selections, fallback reasons, missed regressions
+and total elapsed cost, including collection and artifact handling. Enabling
+selective PR execution requires a separate measured rollout decision and an
+accepted main-verification recovery path. Draft/ready CI policy and normal merge
+authority continue to apply. The
+[test-suite performance design](intent/test-suite-performance/test-suite-performance-design.md)
+owns contributor execution and these measurements.
+
 ## LID adoption posture
 
 This repository adopts LID in **Full** mode on a **going-forward** basis. The
@@ -524,3 +560,15 @@ procedures to their owning design and operational documents; see
 - `db/schema.rb` — canonical database schema with table and column comments
 - `docs/rdrs/` — architectural decision records
 - `CLAUDE.md` (canonical; `AGENTS.md` is a symlink) — operating workflow for agents
+
+## Central execution admission
+
+[RDR-084](rdrs/RDR-084-central-execution-admission.md) records the Final decision for one admission
+boundary for Paid-owned executions, including agents, image builds,
+interactive work, acceptance environments and maintenance. Its
+[LLD](intent/execution-admission/execution-admission-design.md) separates
+control-plane safety, protected interactive capacity and background work;
+[EARS](intent/execution-admission/execution-admission-specs.md) and the
+[producer inventory](intent/execution-admission/producer-inventory.md) retain
+explicit unimplemented coverage. The Final handoff permits ordinary delivery;
+it does not establish runtime implementation or change feature authority.

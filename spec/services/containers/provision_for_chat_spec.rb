@@ -11,6 +11,8 @@ RSpec.describe Containers::ProvisionForChat do
     instance_double(
       Docker::Container,
       id: "chat-container-abc123",
+      info: { "Config" => { "Env" => [] } },
+      json: {},
       start: true,
       stop: true,
       delete: true,
@@ -21,7 +23,10 @@ RSpec.describe Containers::ProvisionForChat do
   let(:mock_volume) { instance_double(Docker::Volume, remove: true) }
 
   before do
+    allow(mock_container).to receive(:connection).and_return(Docker.connection)
+    allow(mock_container).to receive(:connection=)
     allow(Docker::Container).to receive(:create).and_return(mock_container)
+    allow(Docker::Container).to receive(:get).with("chat-container-abc123", {}, anything).and_return(mock_container)
     allow(Docker::Volume).to receive(:create).and_return(mock_volume)
     allow(Docker::Volume).to receive(:get).and_raise(Docker::Error::NotFoundError)
     allow(Rails.application.config.x).to receive(:paid_proxy_port).and_return(3000)
@@ -107,10 +112,12 @@ RSpec.describe Containers::ProvisionForChat do
     it "creates container with security hardening" do
       expect(Docker::Container).to receive(:create).with(
         hash_including(
+          "HostConfig" => hash_including(
           "ReadonlyRootfs" => true,
           "CapDrop" => [ "ALL" ],
           "CapAdd" => [ "NET_RAW" ],
           "SecurityOpt" => [ "no-new-privileges:true" ]
+          )
         )
       ).and_return(mock_container)
 
@@ -153,17 +160,17 @@ RSpec.describe Containers::ProvisionForChat do
     end
 
     it "fixes ownership after starting container" do
-      expected_cmd = [ "chown", "-R", "agent:agent", "/workspace" ] +
+      expected_cmd = [ "/usr/bin/chown", "-R", "agent:agent", "/workspace" ] +
         described_class::STATE_VOLUME_DIRS
 
       expect(mock_container).to receive(:start).ordered
       expect(mock_container).to receive(:exec).with(
-        [ "mkdir", "-p", *described_class::STATE_VOLUME_DIRS ],
-        user: "root"
+        [ "/usr/bin/mkdir", "-p", *described_class::STATE_VOLUME_DIRS ],
+        hash_including(user: "root", Privileged: true)
       ).ordered.and_return([ [], [], 0 ])
       expect(mock_container).to receive(:exec).with(
         expected_cmd,
-        user: "root"
+        hash_including(user: "root", Privileged: true)
       ).ordered.and_return([ [], [], 0 ])
       # seed_workspace! exec call
       allow(mock_container).to receive(:exec).with(
@@ -358,12 +365,12 @@ RSpec.describe Containers::ProvisionForChat do
 
       it "skips workspace seeding" do
         expect(mock_container).to receive(:exec).with(
-          [ "mkdir", "-p", *described_class::STATE_VOLUME_DIRS ],
-          user: "root"
+          [ "/usr/bin/mkdir", "-p", *described_class::STATE_VOLUME_DIRS ],
+          hash_including(user: "root", Privileged: true)
         ).ordered.and_return([ [], [], 0 ])
         expect(mock_container).to receive(:exec).with(
-          [ "chown", "-R", "agent:agent", "/workspace", *described_class::STATE_VOLUME_DIRS ],
-          user: "root"
+          [ "/usr/bin/chown", "-R", "agent:agent", "/workspace", *described_class::STATE_VOLUME_DIRS ],
+          hash_including(user: "root", Privileged: true)
         ).ordered.and_return([ [], [], 0 ])
         described_class.call(chat_session: chat_session)
       end

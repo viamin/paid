@@ -76,6 +76,23 @@ RSpec.describe "Inbox split pane", system_driver: :rack_test, type: :system do
     )
   end
 
+  it "directs an unknown repository profile to settings instead of bootstrap" do # @spec PROJECT-READINESS-014
+    project.update!(tdd_mode: "strict", readiness_gaps: [ {
+      "kind" => "repository_profile_unavailable",
+      "description" => "Repository profile detection is unavailable.",
+      "evidence" => { "detection" => "unavailable", "action" => "refresh_repository_profile" }
+    } ])
+
+    sign_in_as(user)
+    visit inbox_entry_path("#{Inbox::Queue::PROJECT_SETUP_PENDING_KIND}:#{project.id}",
+      project_id: project.id,
+      kind: Inbox::Queue::PROJECT_SETUP_PENDING_KIND)
+
+    expect(page).to have_content("Verify repository access in project settings")
+    expect(page).to have_link("Open project settings", href: edit_project_path(project))
+    expect(page).not_to have_button("Start bootstrap run")
+  end
+
   # @spec OPERATOR-INBOX-002C OPERATOR-INBOX-015
   it "returns a stale blocked-PR direct link to the filtered Inbox" do
     sign_in_as(user)

@@ -9,12 +9,17 @@ module ConflictRepairs
   # carries the complete bounded path inventory with mechanically verified base
   # imports separated from paths needing classification, so the validator never
   # demands classification of evidence it did not supply (#5312).
-  # @spec AUTO-MERGE-010 AUTO-MERGE-011 AUTO-MERGE-013
+  # @spec AUTO-MERGE-010 AUTO-MERGE-011 AUTO-MERGE-013 AUTO-MERGE-015
   class AssessScope
+    SCOPE_RECOVERY_PROTOCOL = 3
     TIMEOUT = 45
     MINIMUM_REQUEST_SECONDS = 1
     MAX_COMPARE_FILES = 300
-    Result = Data.define(:status, :explanation, :base_imported_paths, :repair_authored_paths) do
+    Result = Data.define(:status, :explanation, :base_imported_paths, :repair_authored_paths, :failure_category) do
+      def initialize(status:, explanation:, base_imported_paths:, repair_authored_paths:, failure_category: nil)
+        super
+      end
+
       def approved? = status == "approved"
 
       def to_h
@@ -67,27 +72,30 @@ module ConflictRepairs
 
     def self.call(...) = new(...).call
 
-    def initialize(agent_run:, base_comparison:, result_comparison:, timeout: TIMEOUT)
+    def initialize(agent_run:, base_comparison:, result_comparison:, timeout: TIMEOUT, deadline: nil)
       @agent_run = agent_run
       @base_comparison = base_comparison
       @result_comparison = result_comparison
       @timeout = timeout
+      @deadline = deadline
     end
 
     def call
-      return unavailable("Repair comparison may be truncated") if comparisons_may_be_truncated?
+      return unavailable("Repair comparison may be truncated", failure_category: "deterministic_incomplete") if comparisons_may_be_truncated?
       return unavailable("Scope assessment exceeded the enclosing activity deadline") if @timeout.to_f < MINIMUM_REQUEST_SECONDS
 
       coverage_failure = evidence.coverage_failure
-      return unavailable(coverage_failure) if coverage_failure
+      return unavailable(coverage_failure, failure_category: "deterministic_incomplete") if coverage_failure
 
-      response = Llm::Request.call(prompt: prompt, agent_run: @agent_run, timeout: @timeout)
+      options = { prompt: prompt, agent_run: @agent_run, timeout: @timeout }
+      options[:deadline] = @deadline if @deadline
+      response = Llm::Request.call(**options)
       return unavailable("Scope assessment did not complete") unless response.success?
 
       result_from(response.output) || unavailable("Scope assessment returned an invalid response")
     rescue AgentHarness::Error => e
-      Rails.logger.warn(message: "conflict_repairs.scope_assessment_failed", agent_run_id: agent_run.id, error_class: e.class.name, error: e.message)
-      unavailable("Scope assessment was unavailable")
+      Rails.logger.warn(message: "conflict_repairs.scope_assessment_failed", agent_run_id: agent_run.id, error_class: e.class.name)
+      unavailable("Scope assessment was unavailable (#{e.class.name})", failure_category: harness_failure_category(e))
     end
 
     private
@@ -144,8 +152,22 @@ module ConflictRepairs
       end
     end
 
-    def unavailable(explanation)
-      Result.new(status: "unavailable", explanation:, base_imported_paths: [], repair_authored_paths: [])
+    def harness_failure_category(error)
+      case error
+      when AgentHarness::AuthenticationError, AgentHarness::AuthorizationError then "authentication_failure"
+      when AgentHarness::ConfigurationError then "configuration_failure"
+      when AgentHarness::TimeoutError then "transient_harness_timeout"
+      when AgentHarness::RateLimitError then "transient_provider"
+      else
+        causes = [ error.original_error, error.cause ]
+        return "transient_transport" if causes.any? { |cause| cause.is_a?(Faraday::TimeoutError) || cause.is_a?(Faraday::ConnectionFailed) || cause.is_a?(Faraday::SSLError) }
+
+        "deterministic_unavailable"
+      end
+    end
+
+    def unavailable(explanation, failure_category: "deterministic_unavailable")
+      Result.new(status: "unavailable", explanation:, base_imported_paths: [], repair_authored_paths: [], failure_category:)
     end
   end
 end

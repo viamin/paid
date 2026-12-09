@@ -12,21 +12,26 @@ RSpec.describe Containers::StandaloneTextExecutor do
   let(:backend) { instance_double(Containers::Backends::LocalDocker) }
   let(:container) { instance_double(Docker::Container) }
   let(:agent_owner) { "1001:1001\n" }
-  let(:captured_inputs) { [] }
+  let(:transport_state) { { inputs: [] } }
+
+  def captured_inputs
+    transport_state[:inputs]
+  end
 
   before do
     allow(Containers).to receive(:backend).and_return(backend)
-    allow(backend).to receive(:remote?).and_return(false)
-    allow(container).to receive(:id).and_return("standalone-text-container")
+    allow(backend).to receive_messages(remote?: false, get_container: container)
+    allow(container).to receive_messages(id: "standalone-text-container", info: { "Config" => { "Env" => [] } })
     allow(NetworkPolicy).to receive(:ensure_network!)
     allow(backend).to receive_messages(create_container: container, start_container: true,
       stop_container: true, delete_container: true)
     allow(backend).to receive(:exec_in_container).with(container,
-      [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ],
+      [ "/bin/sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ],
       hash_including(user: "root"))
       .and_return([ [ agent_owner ], [], 0 ])
     allow(backend).to receive(:exec_in_container_with_stdin) do |_selected, _command, **options|
       captured_inputs << options.fetch(:stdin).string
+      capture_materialization(options)
       [ [], [], 0 ]
     end
   end
@@ -34,13 +39,27 @@ RSpec.describe Containers::StandaloneTextExecutor do
   def stub_text_exec
     allow(backend).to receive(:exec_in_container) do |selected, command, options = {}, &stream|
       next [ [ agent_owner ], [], 0 ] if options[:user] == "root"
+      next [ [ transport_state[:receipt] ], [], 0 ] if command == [ "sh", "-lc", "cat /home/agent/.paid-standalone-credential" ]
 
       yield(selected, command, options, stream)
     end
     allow(backend).to receive(:exec_in_container_with_stdin) do |selected, command, **options, &stream|
       captured_inputs << options.fetch(:stdin).string
+      capture_materialization(options)
       yield(selected, command, options, stream)
     end
+  end
+
+  def capture_materialization(options)
+    encoded = Array(options[:Env]).find { |entry| entry.start_with?("PAID_CREDENTIAL_IDENTITY=") }
+    identity = Containers::StandaloneTextCredential.verify(encoded.to_s.split("=", 2).last)
+    return unless identity && identity[:credential_id]
+
+    source = account.runner_credentials.find(identity.fetch(:credential_id))
+    receipt = identity.slice(:account_id, :runner_id, :materialization_id)
+      .merge(credential_id: source.id, credential_generation: source.updated_at.iso8601(6))
+    transport_state[:receipt] = Rails.application.message_verifier("standalone-text-credential")
+      .generate(receipt, purpose: "standalone-text-materialization")
   end
 
   def input_header_of(payload)
@@ -71,7 +90,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
     expect(input_header_of(payload.call)).to include("command" => [ "codex", "exec", "hello" ])
     expect(text_options(inputs).fetch(:stdin)).to be_a(StringIO)
     expect(backend).to have_received(:exec_in_container).with(container,
-      [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], user: "root")
+      [ "/bin/sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], hash_including(user: "root", Privileged: true))
   end
 
   # @spec LLM-ROUTING-006
@@ -81,7 +100,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
 
     described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
 
-    expect(backend).to have_received(:create_container).with(hash_including("ReadonlyRootfs" => true))
+    expect(backend).to have_received(:create_container).with(hash_including("HostConfig" => hash_including("ReadonlyRootfs" => true)))
     expect(input_header_of(captured_inputs.last)).to include("command" => [ "codex", "exec", "hello" ])
   end
 
@@ -145,7 +164,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
     expect(backend).to have_received(:create_container).with(anything, deadline: 7.0)
     expect(backend).to have_received(:start_container).with(container, deadline: 7.0)
     expect(backend).to have_received(:exec_in_container).with(container, anything,
-      user: "root", deadline: 6.0)
+      hash_including(user: "root", Privileged: true, deadline: a_value_within(0.1).of(6.0)))
   end
 
   # @spec LLM-ROUTING-013
@@ -170,7 +189,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
 
   # @spec LLM-ROUTING-013
   it "supports the deadline contract when isolated text uses the Swarm backend" do
-    swarm_backend = instance_double(Containers::Backends::Swarm, remote?: false)
+    swarm_backend = instance_double(Containers::Backends::Swarm, remote?: false, get_container: container)
     allow(Containers).to receive(:backend).and_return(swarm_backend)
     allow(swarm_backend).to receive_messages(create_container: container, start_container: true,
       stop_container: true, delete_container: true,
@@ -184,7 +203,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
     expect(swarm_backend).to have_received(:create_container).with(anything, deadline: 7.0)
     expect(swarm_backend).to have_received(:start_container).with(container, deadline: 7.0)
     expect(swarm_backend).to have_received(:exec_in_container).with(container, anything,
-      user: "root", deadline: 7.0)
+      hash_including(user: "root", Privileged: true, deadline: a_value_within(0.1).of(7.0)))
     expect(swarm_backend).to have_received(:stop_container).with(container, deadline: 7.0, timeout: 0)
     expect(swarm_backend).to have_received(:delete_container).with(container, deadline: 7.0, force: true)
   end
@@ -375,8 +394,8 @@ RSpec.describe Containers::StandaloneTextExecutor do
     described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
 
     expect(backend).to have_received(:create_container).with(hash_including(
-      "ReadonlyRootfs" => true,
       "HostConfig" => hash_including(
+        "ReadonlyRootfs" => true,
         "Tmpfs" => {
           "/tmp" => "exec,size=#{64 * 1024 * 1024},mode=1777",
           "/home/agent" => "size=#{256 * 1024 * 1024},mode=0700,uid=1000,gid=1000"
@@ -420,12 +439,12 @@ RSpec.describe Containers::StandaloneTextExecutor do
   # @spec LLM-ROUTING-006
   it "classifies incomplete home preparation as a transport failure and removes the container" do
     allow(backend).to receive(:exec_in_container).with(container,
-      [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], user: "root")
+      [ "/bin/sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], hash_including(user: "root", Privileged: true))
       .and_return([ [], [], nil ])
 
     expect do
       described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
-    end.to raise_error(AgentHarness::Error, /home preparation exit status unavailable/)
+    end.to raise_error(AgentHarness::ConfigurationError, /Trusted setup failed/)
 
     expect(backend).to have_received(:delete_container).with(container, force: true)
   end
@@ -433,7 +452,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
   # @spec LLM-ROUTING-006
   it "classifies a Docker home preparation timeout as a request timeout" do
     allow(backend).to receive(:exec_in_container).with(container,
-      [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], user: "root")
+      [ "/bin/sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], hash_including(user: "root", Privileged: true))
       .and_raise(Docker::Error::TimeoutError, "read timeout")
 
     expect do
@@ -552,6 +571,20 @@ RSpec.describe Containers::StandaloneTextExecutor do
     expect(backend).to have_received(:stop_container).with(container, timeout: 0).at_least(:once)
   end
 
+  # @spec SUBSCRIPTION-RUNNER-AUTH-002
+  it "skips Codex harvest when no managed credential was captured" do
+    stub_text_exec { [ [], [], 0 ] }
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+    executor.execute([ "codex", "exec", "hello" ])
+    create(:runner_credential, account: account, runner: runner,
+      token: file_fixture("codex_auth_valid.json").read)
+
+    executor.close
+
+    expect(backend).not_to have_received(:exec_in_container).with(container,
+      [ "sh", "-lc", "base64 -w0 /home/agent/.codex/auth.json" ], hash_including(user: "agent"))
+  end
+
   describe "rotating managed credentials" do
     let(:valid_codex_auth) { file_fixture("codex_auth_valid.json").read }
     let(:credential) do
@@ -585,6 +618,17 @@ RSpec.describe Containers::StandaloneTextExecutor do
       end
     end
 
+    def stub_rotation_deadline
+      allow(backend).to receive(:exec_in_container) do |_selected, command, options = {}|
+        next [ [ agent_owner ], [], 0 ] if options[:user] == "root"
+        next [ [ transport_state[:receipt] ], [], 0 ] if command == [ "sh", "-lc", "cat /home/agent/.paid-standalone-credential" ]
+        next [ [], [], 0 ] unless command.include?("base64 -w0 /home/agent/.codex/auth.json")
+
+        yield
+        raise Docker::Error::TimeoutError, "deadline reached"
+      end
+    end
+
     def expect_credential_lease_released
       File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |file|
         expect { Timeout.timeout(0.5) { file.flock(File::LOCK_EX) } }.not_to raise_error
@@ -602,8 +646,98 @@ RSpec.describe Containers::StandaloneTextExecutor do
       credential.update!(token: valid_codex_auth)
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "includes signed Codex provenance in the credential identity" do
+      inputs = []
+      stub_text_exec do |_selected, _command, options|
+        inputs << options
+        [ [], [], 0 ]
+      end
+
+      described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
+      identity = text_options(inputs).fetch(:Env).find { |entry| entry.start_with?("PAID_CREDENTIAL_IDENTITY=") }.split("=", 2).last
+
+      expect(Containers::StandaloneTextCredential.verify(identity)).to include(
+        credential_id: credential.id, credential_generation: credential.updated_at.iso8601(6))
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "harvests a rotation after refreshed Codex materialization" do
+      refreshed = JSON.parse(valid_codex_auth)
+      refreshed["tokens"]["refresh_token"] = "v1.endpoint-refreshed-token"
+      stub_text_exec do |_selected, command, options|
+        next [ [ Base64.strict_encode64(rotated_codex_auth) ], [], 0 ] if command.include?("base64 -w0 /home/agent/.codex/auth.json")
+
+        if options[:Env]
+          credential.update!(token: JSON.generate(refreshed), updated_at: credential.updated_at + 1.second)
+          capture_materialization(options)
+        end
+        [ [], [], 0 ]
+      end
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+      executor.execute([ "codex", "exec", "hello" ])
+      executor.close
+
+      expect(JSON.parse(credential.reload.token)).to eq(JSON.parse(rotated_codex_auth))
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "leases the captured Codex credential for harvest after a newer login is added" do
+      stub_execs(rotation_stdout: Base64.strict_encode64(rotated_codex_auth))
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+      executor.execute([ "codex", "exec", "hello" ])
+      newer = create(:runner_credential, account: account, runner: runner, token: valid_codex_auth)
+      allow(Runners::ManagedCredentialLifecycle).to receive(:with_managed_auth_lease).and_call_original
+
+      executor.close
+
+      expect(Runners::ManagedCredentialLifecycle).to have_received(:with_managed_auth_lease)
+        .with(runner_key: "codex", credential: credential, timeout: anything)
+      expect(JSON.parse(credential.reload.token)).to eq(JSON.parse(rotated_codex_auth))
+      expect(newer.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects a receipt left by a different Codex execution" do
+      stub_execs(rotation_stdout: Base64.strict_encode64(rotated_codex_auth))
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+      executor.execute([ "codex", "exec", "hello" ])
+      first_receipt = transport_state[:receipt]
+      executor.execute([ "codex", "exec", "again" ])
+      transport_state[:receipt] = first_receipt
+
+      executor.close
+
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "preserves a credential changed after Codex materialization" do
+      stub_execs(rotation_stdout: Base64.strict_encode64(rotated_codex_auth))
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+      executor.execute([ "codex", "exec", "hello" ])
+      credential.update!(updated_at: credential.updated_at + 1.second)
+
+      executor.close
+
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects an unsigned Codex materialization receipt" do
+      stub_execs(rotation_stdout: Base64.strict_encode64(rotated_codex_auth))
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+      executor.execute([ "codex", "exec", "hello" ])
+      transport_state[:receipt] = "unsigned"
+
+      executor.close
+
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
     # @spec LLM-ROUTING-013
-    it "does not wait past the candidate deadline for a contended credential lease" do
+    it "executes Codex without waiting for another session credential lease" do
       stub_execs
       now = 100.0
       lease_timeouts = []
@@ -615,10 +749,25 @@ RSpec.describe Containers::StandaloneTextExecutor do
         false
       end
 
-      expect { executor.execute([ "codex", "exec", "hello" ]) }.to raise_error(AgentHarness::TimeoutError)
+      expect { executor.execute([ "codex", "exec", "hello" ]) }.not_to raise_error
 
-      expect(backend).not_to have_received(:exec_in_container_with_stdin)
-      expect(lease_timeouts.first).to eq(1.0)
+      expect(backend).to have_received(:exec_in_container_with_stdin)
+      expect(lease_timeouts).to be_empty
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009
+    it "binds the materialization identity to the credential it will harvest" do
+      stub_execs
+      issued = nil
+      allow(Containers::StandaloneTextCredential).to receive(:issue) do |**options|
+        issued = options
+        create(:runner_credential, account: account, created_by: user, runner: runner)
+        "scoped-identity"
+      end
+
+      described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
+
+      expect(issued).to include(credential: credential)
     end
 
     # @spec LLM-ROUTING-013
@@ -629,19 +778,15 @@ RSpec.describe Containers::StandaloneTextExecutor do
         clock: ->(_) { now })
       executor.execute([ "codex", "exec", "hello" ])
       now = 105.9
-      allow(backend).to receive(:exec_in_container) do |_selected, command, options = {}, &_stream|
-        next [ [ agent_owner ], [], 0 ] if options[:user] == "root"
-
-        if command.include?("base64 -w0 /home/agent/.codex/auth.json")
-          now = 106.0
-          raise Docker::Error::TimeoutError, "deadline reached"
-        end
-        [ [], [], 0 ]
-      end
+      stub_rotation_deadline { now = 106.0 }
 
       expect { executor.close }.not_to raise_error
 
-      expect(backend).to have_received(:exec_in_container).with(container, anything,
+      expect(backend).to have_received(:exec_in_container).with(container,
+        [ "sh", "-lc", "base64 -w0 /home/agent/.codex/auth.json" ],
+        hash_including(user: "agent", deadline: be_within(0.001).of(0.1)))
+      expect(backend).to have_received(:exec_in_container).with(container,
+        [ "sh", "-lc", "cat /home/agent/.paid-standalone-credential" ],
         hash_including(user: "agent", deadline: be_within(0.001).of(0.1)))
       expect(backend).not_to have_received(:delete_container)
     end

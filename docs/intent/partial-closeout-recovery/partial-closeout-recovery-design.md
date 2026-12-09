@@ -42,6 +42,23 @@ carry an authorization identity and cannot be satisfied by technical evidence.
 
 Technical validation records its pinned checkout, reviewed recipe, selected
 environment/image/tool identity, criterion, result, and cleanup provenance.
+Before claiming native execution, prerequisite validations share the ordinary
+scheduler advisory lock and capacity admission with merged-revision closeout
+verification. Admission reserves the selected host through the existing running
+AgentRun before provisioning. A busy scheduler or capacity denial leaves the
+same run queued with an inspectable reason; a bounded periodic sweep redelivers
+queued validations without creating a new attempt. Every claim rechecks human
+authorization and existing performance-pause policy. Execution remains pinned
+to the admitted host and fails closed if that host becomes incompatible.
+An authorized project operator may also queue a reviewed non-performance check
+for an explicit immutable revision and project issue, without an implementation
+run. This admission records project-revision provenance and the operator's
+criterion; it does not manufacture delivery history or authorize rollout.
+Its bounded result is projected onto the validation run itself so canonical
+issue evidence and audit revisions can discover it without an originating
+implementation run. The projection retains explicit project-revision provenance;
+other run kinds cannot use this fallback. Deferred project-revision execution
+rechecks the initiating operator's current project-update permission.
 Native validation uses the source run's produced revision when available,
 falling back to its pinned base only when no produced revision exists. This
 ensures a post-implementation check includes the changes being validated.
@@ -119,18 +136,27 @@ its selected PRs.
 
 The closeout assessor receives the current source issue's title and bounded body
 as acceptance intent. Its delivery packet lists only authoritatively linked
-merged PRs from `Issues::CloseoutEvidence`, with each PR's URL and bounded
-description plus the linked implementation run's bounded summary, commit, and
-recorded verification outcome when available. The packet labels source text,
-PR descriptions, and agent reports as untrusted claims, identifies omitted or
-truncated material, and does not count merge status or an agent report alone as
-criterion satisfaction. Missing evidence remains unknown. Omitted or truncated
-source intent or merged PR descriptions are recorded on the assessment and
-cannot authorize source closure. Shortened run summaries remain labeled in the
-packet for semantic evaluation without automatically blocking a complete
-source and PR description. If source intent or a PR description changes after
-the audit reads it, the input is incomplete and cannot authorize closure. The
-Inbox names the need to narrow or complete the evidence before another audit.
+merged PRs from `Issues::CloseoutEvidence`, with each PR's URL and complete
+description supplied once within a finite 72,000-character limit plus the linked
+implementation run's bounded summary, commit, and recorded verification outcome
+when available. The packet labels source text, PR descriptions, and agent
+reports as untrusted claims, identifies omitted or truncated material, and does
+not count merge status or an agent report alone as criterion satisfaction.
+Missing evidence remains unknown. An exhausted PR-description limit records the
+affected PR identity and a Paid-owned retrieval recovery action; it does not ask
+an operator to shorten approved source acceptance criteria. Omitted or
+truncated source intent or merged PR descriptions cannot authorize source
+closure. Shortened run summaries remain labeled in the packet for semantic
+evaluation without automatically blocking a complete source and PR description.
+If source intent or a PR description changes after the audit reads it, the input
+is incomplete and cannot authorize closure. The recovery action retains the
+assessor's substantive next work as the action to resume after evidence is
+complete.
+Legacy assessments recorded truncation reasons without component identities.
+For a fresh assessment with that legacy shape, use the former 6,000-character
+limit and the same tenant-bound linked descriptions to recover the affected PR
+identities. This presentation must preserve the recorded verdict and substantive
+next action; it does not perform another audit or renew its allowance.
 The existing intent and outcome-generation revisions bind the assessment to
 the supplied source, terminal outcomes, and current PR descriptions. The audit
 snapshots the revisions read before the LLM call, so a concurrent edit makes
@@ -221,6 +247,10 @@ execution: both boundaries use the shared request service and the existing
 `agent_run.source_closure_recovery_requested` against the original AgentRun.
 The event retains the actor, original run, pinned branch and result/source
 commit identities, request phase and boundary, and the accepted queue job ID.
+The shared service holds the original run row lock while rechecking its waiting
+state and accepting the enqueue/audit decision, so a competing state transition
+cannot create a fictitious accepted request. The audit write uses its own
+savepoint so an audit SQL failure cannot roll back the accepted queue delivery.
 An enqueue refusal records no accepted-request event. If the job was accepted
 but the audit write fails, the boundary reports that specific partial outcome
 without retrying or representing it as a claim, started recovery, or completed
@@ -238,6 +268,14 @@ billing mode. Missing or disabled runners and unavailable managed credentials fa
 explicitly. Failed responses identify the runner and safe status metadata
 without provider payloads or credentials. Harness authentication exceptions
 retain their type. Assessment failures never become acceptance evidence.
+
+Source-closure assessments allow a primary CLI up to 420 seconds within a
+480-second shared request budget. A measured GLM-5.3 assessment required 345
+seconds. The activity deadline is 540 seconds and its three attempts share a
+1,800-second schedule deadline. Existing workflow histories retain their
+recorded input and deadlines through registered patch guards; their activity
+attempts retain the previous 60/100-second request budgets. These allowances
+do not reset recovery counters or weaken response validation.
 
 ### Malformed report-only assessment recovery (#5184)
 
@@ -427,20 +465,26 @@ The projection revalidates the underlying recipe, requires the authoritative
 merge target, and checks mapping/criterion identity. Run IDs and bounded
 command/native results provide primary provenance. Packet omissions and
 truncation make audit coverage incomplete; an omission digest still changes
-the source revision when hidden evidence changes. Superseded terminal records
-remain visible within the bound and are marked stale; older records beyond
-the cap are accounted for by omission count and digest, rather than silently
-discarded before bounding. Current evidence also requires an authoritative
+the source revision when hidden evidence changes. The packet reserves its
+bounded current-criterion capacity before it admits bounded stale retry
+history, so every current distinct criterion reaches the assessor together
+instead of being displaced by retries. A current set larger than that explicit
+capacity is a resumable incomplete-evidence condition: the projection names a
+bounded prefix and digests omitted criteria, admission defers, and no omission is interpreted
+as proof. Superseded terminal records remain visible within the history bound
+and are marked stale; older records beyond the cap are accounted for by
+omission count and digest, rather than silently discarded before bounding.
+Current evidence also requires an authoritative
 completion timestamp within the reviewed freshness period. The packet exposes
 its absolute expiry; expiration changes the source revision once, invalidating
 a cached acceptance verdict without clock-driven churn on already-stale
 history.
 
 Native stdout and stderr use the executor's 20,000-byte bound per stream,
-rather than the independent 2,000-byte trusted-measurement result bound. Up to
-eight records therefore contribute at most 320,000 native-output bytes before
-JSON escaping (at most 1,920,000 bytes for escaped ASCII control characters).
-The existing record, command, error, and measurement bounds remain independent.
+rather than the independent 2,000-byte trusted-measurement result bound. The
+explicit current-criterion and historical capacities bound aggregate native
+output before JSON escaping. The existing record, command, error, and
+measurement bounds remain independent.
 Complete retained native output passes through unchanged; a digest or success
 summary cannot replace missing primary evidence. Capture records an explicit
 output-truncation boolean before clipping, and projection propagates it into
@@ -635,7 +679,9 @@ invalidation bursts into one queued recomputation while permitting one queued
 follow-up when inputs change during a running recomputation. The reconciliation
 fingerprint includes the current counts of active time-bound analysis backoffs
 and unsynced-PR grace periods, so expiry makes a checkpoint stale even when no
-row is updated.
+row is updated. Each durable input scope computes its count and latest update
+in one grouped PostgreSQL query, preserving zero-count signatures for projects
+without rows and the existing tenant-scoped relations.
 
 ### Recovery: `IssueContinuationRequest` (scoped authorization)
 
@@ -1083,11 +1129,31 @@ The 900-second maximum leaves time within the 20-minute job deadline for checkou
 and deterministic cleanup.
 
 The validation run is report-only. It carries its own goal, so it never
-inherits the implementation-admission gate of an implementation goal — a
-stalled issue whose feature intent is not released can still collect evidence
-— and it is a synthetic operational run, so the agent execution queue never
-dispatches it. Its lifecycle is the job that owns it: queued, running, then a
-terminal state that a cancelled or failed run never overwrites. The executor
+inherits the implementation-admission gate of an implementation goal; a
+stalled issue whose feature intent is not released can still collect evidence.
+Native prerequisite validations and merged-revision closeout checks compete
+through `ProcessRunQueueJob` with ordinary runs. They retain account fairness,
+priority, pause/control, compatible-host, capacity and infrastructure-spend
+policy. Synthetic preview operations and live-target read-only observations
+remain outside this native dispatch path.
+
+The scheduler reserves the admitted host on the same native run and durably
+hands it to its existing execution job. It does not select an LLM runner or
+start an agent Temporal workflow. Reservation and job persistence share a
+transaction; failed handoff leaves the original run queued. A persisted
+dispatch identity is consumed once before provisioning. Duplicate or legacy
+job deliveries may wake the scheduler but cannot independently claim queued
+native work. Delayed execution rechecks the original authorization and pause
+policy, and cancellation or a terminal result cannot be overwritten. The
+running reservation counts against shared capacity while the execution job
+waits; `started_at` marks actual native execution rather than queue admission.
+A dispatch that remains unstarted beyond the stale-claim threshold is rechecked
+under the run lock and released through the existing deferral path. It retains
+its inputs and execution allowance, consumes the existing bounded stale-requeue
+budget, and wakes ordinary queue selection. Exhaustion leaves it terminal.
+An executing dispatch or a run with provisioned resources is not unclaimed;
+late deliveries cannot consume an expired dispatch identity.
+The executor
 reloads that lifecycle state around provisioning and before command execution,
 so cancellation stops work at the next external-operation boundary; its ensure
 path still removes any workspace, container, or sidecar already provisioned.
@@ -1139,6 +1205,20 @@ source-evidence and approved-intent revisions on the originating run. The Inbox
 and authorized chat context read that record and compare its revisions with
 current deterministic evidence; they never call an LLM during rendering. A
 revision mismatch is visibly stale, and missing evidence remains unknown.
+Each accepted assessment also persists a criterion inventory with stable
+identities. A separate semantic request establishes the inventory from current
+source intent before the completion verdict, without using native successes or
+verdict states to choose its scope. A first or revised-intent verdict cannot establish
+its own inventory. Both requests share the existing bounded assessment timeout.
+An empty inventory or source intent beyond the existing evidence bound cannot
+authorize closure. Deterministic code requires every previously current identity
+to be present exactly once when evidence refreshes without an intent change. This
+prevents a successful scoped native check from erasing a release, adoption,
+human, or external obligation. An intent revision creates a fresh inventory and
+retains the older assessment as history. Inventory-less legacy assessments stay
+visible but cannot authorize closure. An optimistic malformed report may still
+request the existing bounded binding-repair audit when all required measured
+evidence is ready; this does not make the old report eligible for closure.
 Current owner state is resolved from the project-scoped issue record, so a
 closed child cannot silently satisfy an unmet criterion. The assessment also
 records a classification (`awaiting_final_audit`, `blocked_implementation`,
@@ -1240,7 +1320,9 @@ visible rather than being implied away. Current closeout-assessment freshness
 is shown on each path, and stale assessment never establishes acceptance.
 
 Traversal is account-scoped, limited to visible current lane membership, and
-bounded by node, ranked-row, and path limits. Graph issue rows join projects for
+bounded by node, ranked-row, and path limits. The account-scoped blocking-edge
+relation is materialized once per traversal so recursive rounds reuse its joins
+instead of repeating tenant and blocking-state work at every ancestor depth. Graph issue rows join projects for
 account filtering but preload shared project records separately, so project
 audit history is not repeated for every graph node. Canonical auto-pick admission is
 evaluated only for roots in the bounded ranked result, so projects whose roots
@@ -1294,3 +1376,14 @@ dequeue, and leaves the notification in place until assessment reconciliation
 records sufficient evidence. Current assessments and unchanged retry
 generations do not create another audit. A notification that also records
 unresolved external prerequisites keeps its gate until those states clear.
+
+### Stalled candidate evidence query
+
+The stalled-closeout SQL prefilter first limits run-recorded evidence to each
+source issue, then applies the existing project, goal and canonical PR URL
+conditions. An OFFSET 0 optimization boundary prevents PostgreSQL from replacing
+this narrow issue lookup with repeated intersections of a broad project/goal
+index. Tenant policies remain active inside the source lookup. This avoids
+loading historical merged evidence across all projects for a small open-issue
+candidate set. Parent-linked and no-code evidence and admission exclusions stay
+unchanged for one project and project lists.

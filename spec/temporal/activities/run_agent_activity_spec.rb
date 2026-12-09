@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "open3"
+require "tmpdir"
 
 # @spec PROMPT-EVOLUTION-003, RUNNER-FALLBACK-001, RUNNER-FALLBACK-002, RUNNER-FALLBACK-011, RUNNER-FALLBACK-012
 RSpec.describe Activities::RunAgentActivity do
@@ -42,6 +44,7 @@ RSpec.describe Activities::RunAgentActivity do
       install_git_hooks: nil,
       install_co_author_hook: nil
     )
+    allow(git_ops).to receive(:with_preserved_dependency_locks).and_yield
 
     # Fallback reprovisioning reaches AgentRun#provision_container, which
     # derives and persists execution authority grants (RDR-058) before
@@ -236,7 +239,8 @@ RSpec.describe Activities::RunAgentActivity do
         timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS,
         provider_runtime: have_attributes(api_provider: "minimax", model: "minimax/MiniMax-M3")
       ).and_return(
-        { healthy: false, reason: "MiniMax Token Plan rate limit reached", error_category: :rate_limited, reset_at: reset_at }
+        { healthy: false, reason: "MiniMax Token Plan rate limit reached", error_category: :rate_limited, reset_at: reset_at,
+          diagnostics: { http_status: 429, retryable: true, retry_after_seconds: 30, code: "rate_limited", stage: "request" } }
       )
       harness_provider
     end
@@ -245,7 +249,11 @@ RSpec.describe Activities::RunAgentActivity do
   def expect_minimax_rate_limited_fallback(agent_run:, minimax_runner:, fallback:, reset_at:)
     expect(agent_run.reload.runners_attempted).to include(
       include("runner" => minimax_runner.routing_key, "error_type" => "rate_limited",
-        "diagnostics" => { "limit_kind" => "subscription_usage" })
+        "diagnostics" => {
+          "error_category" => "rate_limited", "http_status" => 429, "retryable" => true,
+          "retry_after_seconds" => 30, "code" => "rate_limited", "provider_stage" => "request",
+          "diagnostics_status" => "available", "limit_kind" => "subscription_usage"
+        })
     )
     expect(agent_run.runners_attempted).to include(include("success" => true, "runner" => fallback.runner_key))
     state = user.runner_states.find_by!(runner_name: minimax_runner.state_key)
@@ -502,6 +510,76 @@ RSpec.describe Activities::RunAgentActivity do
     end
   end
 
+  # @spec RUNNER-FALLBACK-018
+  describe "normalized harness rate limits", :normalized_preflight_limits do
+    let(:harness_provider) { AgentHarness::Providers::Opencode.new }
+    let(:limit_type) { :subscription }
+    let(:preflight_diagnostics) do
+      { category: :transient, code: :rate_limited, status: :failed,
+        retry_after_seconds: 120, limit_type: limit_type }
+    end
+
+    before do
+      allow(harness_provider).to receive(:preflight_check).and_return(
+        healthy: false, preflight: :performed, error_category: :transient,
+        diagnostics: preflight_diagnostics)
+    end
+
+    # @spec RUNNER-FALLBACK-013
+    it "retains subscription cooldowns from normalized public diagnostic codes" do
+      expect {
+        activity.send(:run_harness_preflight!, agent_run: agent_run, harness_provider: harness_provider,
+          runner: "opencode", execution_env: {}, provider_runtime: nil)
+      }.to raise_error(described_class::ProviderRateLimitError) { |error|
+        expect(error.limit_kind).to eq(:subscription_usage)
+        expect(error.reset_at).to be_within(5.seconds).of(120.seconds.from_now)
+        expect(error.diagnostics).to include(code: "rate_limited", limit_type: "subscription")
+      }
+    end
+
+    context "with unrecognized limit metadata" do
+      let(:limit_type) { "untrusted-limit-payload" }
+
+      # @spec RUNNER-FALLBACK-013 RUNNER-FALLBACK-018
+      it "omits arbitrary metadata without asserting a subscription usage limit" do
+        expect {
+          activity.send(:run_harness_preflight!, agent_run: agent_run, harness_provider: harness_provider,
+            runner: "opencode", execution_env: {}, provider_runtime: nil)
+        }.to raise_error(described_class::ProviderRateLimitError) { |error|
+          expect(error.limit_kind).to be_nil
+          expect(error.diagnostics.to_s).not_to include("untrusted-limit-payload")
+        }
+      end
+    end
+
+    context "without subscription evidence" do
+      let(:limit_type) { nil }
+
+      # @spec RUNNER-FALLBACK-013
+      it "retains a generic cooldown without asserting a subscription usage limit" do
+        expect {
+          activity.send(:run_harness_preflight!, agent_run: agent_run, harness_provider: harness_provider,
+            runner: "opencode", execution_env: {}, provider_runtime: nil)
+        }.to raise_error(described_class::ProviderRateLimitError) { |error|
+          expect(error.limit_kind).to be_nil
+          expect(error.reset_at).to be_within(5.seconds).of(120.seconds.from_now)
+        }
+      end
+    end
+  end
+
+  it "retains the GLM preflight stage without inventing a successful provider check" do
+    diagnostics = activity.send(:safe_preflight_diagnostics,
+      healthy: true, preflight: :skipped, diagnostics: {
+        status: :skipped, code: :unsupported_runtime, operation: :chat,
+        stage: :provider_selection, provider_message: "secret"
+      })
+
+    expect(diagnostics).to include(preflight: "skipped", provider_status: "skipped",
+      provider_operation: "chat", provider_stage: "provider_selection", code: "unsupported_runtime")
+    expect(diagnostics.to_s).not_to include("secret")
+  end
+
   describe "#build_command" do
     it "builds a sh -c wrapper for Codex subscription auth" do
       context = described_class::CommandContext.new(
@@ -517,7 +595,23 @@ RSpec.describe Activities::RunAgentActivity do
       expect(script).to include("-u OPENAI_API_KEY")
       expect(script).to include("codex")
       expect(command[3]).to eq("--")
-      expect(command[4]).to eq("say 'hi'")
+      expect(command[4]).to eq("-")
+      expect(activity.send(:command_stdin_options, context, "say 'hi'")).to eq(stdin_data: "say 'hi'")
+    end
+
+    # @spec AGENT-HARNESS-006
+    it "keeps large Codex review input out of every shell argument" do
+      run = create(:agent_run, :running, project: project, goal: "review", source_pull_request_number: 42)
+      context = described_class::CommandContext.new(runner_candidate: "codex", runner: "codex", user: nil)
+      prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
+
+      command = activity.send(:build_command, context, prompt, agent_run: run)
+      options = activity.send(:command_stdin_options, context, prompt, agent_run: run)
+
+      expect(command.last).to eq("-")
+      expect(command.sum(&:bytesize)).to be < 4_096
+      expect(options).to eq(stdin_data: prompt)
+      expect(command[2]).to include("--disable apps", "--add-dir")
     end
 
     it "disables Codex app connectors for review-goal runs" do
@@ -535,7 +629,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(script).to include("apps")
       expect(script).to include("--add-dir")
       expect(script).to include("/tmp/bundle")
-      expect(command.last).to eq("review prompt")
+      expect(command.last).to eq("-")
     end
 
     it "keeps Codex app connectors enabled for non-review runs" do
@@ -567,7 +661,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(script).to include("codex")
       expect(script).to include("--add-dir")
       expect(script).to include("/tmp/bundle")
-      expect(command.last).to eq("say 'hi'")
+      expect(command.last).to eq("-")
     end
 
     it "preserves trailing Codex harness args when adding bundle access and review disables" do
@@ -620,7 +714,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(command[4]).to eq("say 'hi'")
     end
 
-    it "preserves multi-line prompts as a positional parameter" do
+    it "preserves multi-line Codex prompts through explicit stdin" do
       multiline_prompt = "First line\nSecond line\n  indented third"
       context = described_class::CommandContext.new(
         runner_candidate: "codex",
@@ -629,7 +723,8 @@ RSpec.describe Activities::RunAgentActivity do
       )
       command = activity.send(:build_command, context, multiline_prompt)
 
-      expect(command.last).to eq(multiline_prompt)
+      expect(command.last).to eq("-")
+      expect(activity.send(:command_stdin_options, context, multiline_prompt)).to eq(stdin_data: multiline_prompt)
       expect(command[2]).not_to include("\n")
     end
 
@@ -839,7 +934,7 @@ RSpec.describe Activities::RunAgentActivity do
         env = activity.send(:command_env_for, opencode_context, "ping")
         preparation = activity.send(:command_preparation_for, opencode_context, "ping")
 
-        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "ping" ])
+        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", "ping" ])
         expect(env).to include("OPENROUTER_API_KEY" => "sk-openrouter-secret", "OPENAI_BASE_URL" => "https://openrouter.ai/api/v1")
         expect(preparation.file_writes.first.path).to eq("~/.config/opencode/opencode.json")
         config = JSON.parse(preparation.file_writes.first.content)
@@ -853,7 +948,7 @@ RSpec.describe Activities::RunAgentActivity do
 
         command = activity.send(:build_command, opencode_context, prompt)
 
-        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", prompt ])
+        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", prompt ])
       end
     end
 
@@ -961,7 +1056,7 @@ RSpec.describe Activities::RunAgentActivity do
       command = activity.send(:build_command, opencode_context, "ping", agent_run: agent_run)
       preparation = activity.send(:command_preparation_for, opencode_context, "ping")
 
-      expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "ping" ])
+      expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", "ping" ])
       expect(preparation.file_writes.first.content).to include("\"model\": \"openrouter/moonshotai/kimi-k2-0905\"")
     end
   end
@@ -1006,7 +1101,7 @@ RSpec.describe Activities::RunAgentActivity do
 
       expect(runtime).to have_attributes(
         model: "minimax/MiniMax-M3",
-        chat_base_url: "https://api.minimax.io/anthropic/v1",
+        chat_base_url: "https://api.minimax.io/anthropic",
         chat_model: "MiniMax-M3"
       )
     end
@@ -1300,7 +1395,8 @@ RSpec.describe Activities::RunAgentActivity do
         command = activity.send(:build_command, context, prompt, agent_run: agent_run)
 
         expect(command[2]).to include("--model gpt-6-astra", "PAID_CODEX_SUBSCRIPTION_AUTH", "env -u OPENAI_API_KEY")
-        expect(command.last).to eq(prompt)
+        expect(command.last).to eq("-")
+        expect(activity.send(:command_stdin_options, context, prompt, agent_run: agent_run)).to eq(stdin_data: prompt)
       end
     end
   end
@@ -2044,6 +2140,29 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#build_runner_order" do
+    # @spec RUNNER-FALLBACK-016
+    it "does not replace a missing selected-only runner with a default" do
+      primary = user.runners.find_by!(runner_key: "claude")
+      agent_run.update!(runner: primary, external_metadata: { "runner_selection_mode" => "selected_only" })
+      agent_run.update_column(:runner_id, nil)
+      agent_run.reload
+      user.settings.update!(fallback_enabled: true)
+
+      expect(activity.send(:build_runner_order, agent_run, user.settings)).to be_empty
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "keeps a selected-only run on its saved runner despite enabled fallbacks" do
+      primary = user.runners.find_by!(runner_key: "claude")
+      alternate = create(:runner, user: user, runner_key: "codex")
+      agent_run.update!(runner: primary, external_metadata: { "runner_selection_mode" => "selected_only" })
+      user.settings.update!(fallback_enabled: true, fallback_runners: [ alternate.routing_key ])
+
+      expect(activity.send(:build_runner_order, agent_run, user.settings)).to eq([ primary.routing_key ])
+      expect(activity.instance_variable_get(:@rate_limit_fallbacks)).to eq({})
+      expect(activity.send(:fallback_to_default_runner?, agent_run)).to be(false)
+    end
+
     def record_runner_quota!(runner_name:, remaining:, checked_at:)
       user.runner_states.find_or_create_by!(runner_name: runner_name).record_quota_status!(
         remaining: remaining,
@@ -2801,6 +2920,146 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#execute", :container_execution do
+    # @spec CONTAINER-RUNTIME-077
+    it "records launch sizes when Docker rejects runner startup" do
+      diagnostics = { argv_count: 3, argv_bytes: 150_440, max_argument_bytes: 150_000,
+                      exec_env_count: 2, exec_env_bytes: 80, max_exec_env_entry_bytes: 50 }
+      allow(git_ops).to receive(:head_sha).and_return("pre_agent_sha_abc123")
+      allow(container_service).to receive(:execute).and_raise(
+        Containers::Provision::ExecutionError.new(
+          "Docker exec error: argument list too long",
+          diagnostics: diagnostics
+        )
+      )
+
+      expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+      expect(agent_run.reload.runners_attempted).to contain_exactly(
+        include("success" => false, "error_type" => "error", "diagnostics" => diagnostics.stringify_keys)
+      )
+    end
+
+    # @spec RUNNER-FALLBACK-017
+    context "when a managed credential is busy" do
+      let(:codex_runner) { create(:runner, user: user, runner_key: "codex") }
+      let(:credential_busy) { Containers::Provision::ManagedCredentialBusyError.new("codex") }
+
+      before do
+        agent_run.update!(runner: codex_runner, agent_type: "codex", status: "running", started_at: 1.minute.ago)
+        allow(git_ops).to receive_messages(head_sha: "pre_agent_sha_abc123", commit_uncommitted_changes: false, has_changes_since?: false)
+        allow(activity).to receive(:record_runner_failure).and_call_original
+        allow(activity).to receive(:persist_rate_limit).and_call_original
+        allow(container_service).to receive(:execute).and_raise(credential_busy)
+      end
+
+      it "parks the existing run without a credential, quota, or runner failure" do
+        freeze_time do
+          expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+          expect(agent_run.reload).to be_recoverable_rate_limited
+          expect(agent_run.rate_limited_until).to eq(30.seconds.from_now)
+          expect(agent_run.error_message).to include("credential", "in use")
+          expect(agent_run.runners_attempted).to include(include("error_type" => "credential_busy"))
+          expect(activity).not_to have_received(:record_runner_failure)
+          expect(activity).not_to have_received(:persist_rate_limit)
+        end
+      end
+
+      it "uses the next eligible runner without executing the busy credential" do
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
+        allow(container_service).to receive(:execute).and_return(exec_success)
+        allow(activity).to receive(:run_agent_with_runner).and_wrap_original do |original, run, candidate, *args|
+          raise credential_busy if candidate == codex_runner.routing_key
+
+          original.call(run, candidate, *args)
+        end
+
+        expect(activity.execute(agent_run_id: agent_run.id)[:success]).to be(true)
+        expect(agent_run.reload.runners_attempted).to include(
+          include("error_type" => "credential_busy"), include("success" => true)
+        )
+        expect(agent_run).not_to be_rate_limited
+        expect(activity).not_to have_received(:record_runner_failure)
+        expect(activity).not_to have_received(:persist_rate_limit)
+      end
+
+      it "keeps a selected-only run waiting on its selected runner" do
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
+        agent_run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+        allow(activity).to receive(:run_agent_with_runner).and_call_original
+
+        expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+        expect(agent_run.reload).to be_recoverable_rate_limited
+        expect(activity).to have_received(:run_agent_with_runner)
+          .with(agent_run, codex_runner.routing_key, anything, anything).once
+        expect(agent_run.runners_attempted).to contain_exactly(include("error_type" => "credential_busy"))
+      end
+
+      it "preserves a later substantive fallback failure" do
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
+        allow(activity).to receive(:run_agent_with_runner) do |_run, candidate, *_args|
+          raise credential_busy if candidate == codex_runner.routing_key
+
+          raise described_class::RunnerExecutionError, "substantive execution failure"
+        end
+
+        expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+        expect(agent_run.reload.status).to eq("failed")
+        expect(agent_run.rate_limited_until).to be_nil
+        expect(agent_run.runners_attempted.last).to include("error_type" => "error")
+      end
+
+      it "does not try a fallback after cancellation during credential contention" do
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
+        allow(container_service).to receive(:execute) do
+          agent_run.cancel!(error: "Cancelled while waiting for a credential")
+          raise credential_busy
+        end
+        allow(activity).to receive(:run_agent_with_runner).and_call_original
+
+        expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+        expect(agent_run.reload.status).to eq("cancelled")
+        expect(agent_run.rate_limited_until).to be_nil
+        expect(activity).to have_received(:run_agent_with_runner).once
+        expect(agent_run.runners_attempted).to contain_exactly(include("error_type" => "credential_busy"))
+        expect(activity).not_to have_received(:record_runner_failure)
+      end
+
+      it "does not try a fallback after a guardrail pauses the waiting run" do
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
+        allow(container_service).to receive(:execute) do
+          agent_run.pause!(violation_type: "cost_limit")
+          raise credential_busy
+        end
+        allow(activity).to receive(:run_agent_with_runner).and_call_original
+
+        expect(activity.execute(agent_run_id: agent_run.id)).to include(paused: true)
+
+        expect(agent_run.reload).to be_paused
+        expect(agent_run.rate_limited_until).to be_nil
+        expect(activity).to have_received(:run_agent_with_runner)
+          .with(agent_run, codex_runner.routing_key, anything, anything).once
+      end
+
+      it "preserves an execution timeout before a later busy credential" do
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "claude_code" ])
+        allow(activity).to receive(:run_agent_with_runner) do |_run, candidate, *_args|
+          raise described_class::RunnerTimeoutError, "wall clock timeout" if candidate == codex_runner.routing_key
+
+          raise credential_busy
+        end
+        allow(ProcessRunQueueJob).to receive(:perform_later)
+
+        expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+        expect(agent_run.reload.status).to eq("timeout")
+        expect(agent_run.rate_limited_until).to be_nil
+      end
+    end
+
     # @spec RUNNER-FALLBACK-007, RUNNER-FALLBACK-008, RUNNER-FALLBACK-009
     context "when Codex needs durable model recovery" do
       let(:recovery_fixture) do
@@ -2853,43 +3112,67 @@ RSpec.describe Activities::RunAgentActivity do
         allow(git_ops).to receive_messages(head_sha: "pre_agent_sha_abc123", commit_uncommitted_changes: false)
       end
 
-      it "executes the agent CLI inside the container" do
-        allow(git_ops).to receive(:has_changes_since?).and_return(false)
-
-expect(container_service).to receive(:execute).with(
-             satisfy { |cmd| cmd.is_a?(Array) },
-             hash_including(timeout: anything)
-           ).and_return(exec_success)
-
-        activity.execute(agent_run_id: agent_run.id)
-      end
-
-      # @spec NO-OUTPUT-ISSUE-008
-      it "tags output from the main agent command" do
-        allow(git_ops).to receive(:has_changes_since?).and_return(false)
-
-        activity.execute(agent_run_id: agent_run.id)
-
-        expect(agent_run.reload.runners_attempted).to include(
-          include("success" => true, "execution_kind" => "main_agent")
-        )
-      end
-
-      it "captures HEAD SHA before running the agent" do
-        allow(git_ops).to receive(:has_changes_since?).and_return(false)
-
+      # @spec TEMPORAL-ORCHESTRATION-005, NO-OUTPUT-ISSUE-008, TEST-SUITE-051
+      it "executes a successful run and persists its result and attribution" do
+        allow(git_ops).to receive(:has_changes_since?).with("pre_agent_sha_abc123").and_return(false)
         expect(git_ops).to receive(:head_sha).and_return("pre_agent_sha_abc123")
-
-        activity.execute(agent_run_id: agent_run.id)
-      end
-
-      it "initializes rtk for the runner before preflight" do
-        allow(git_ops).to receive(:has_changes_since?).and_return(false)
-
+        expect(container_service).to receive(:execute).with(
+          satisfy { |command| command.is_a?(Array) }, hash_including(timeout: anything)
+        ).and_return(exec_success)
         expect(Containers::TokenOptimization).to receive(:rtk_init_for_runner)
           .with(container_service: container_service, runner_key: anything)
 
         activity.execute(agent_run_id: agent_run.id)
+      end
+
+      context "when runner preflight waits", :preflight_heartbeat do
+        let(:preflight_context) { instance_double(Temporalio::Activity::Context) }
+
+        before do
+          allow(git_ops).to receive(:has_changes_since?).and_return(false)
+          allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(preflight_context)
+          allow(preflight_context).to receive(:heartbeat)
+          allow(activity).to receive(:with_periodic_heartbeat).and_wrap_original do |original, *details, **options, &block|
+            if details.first == "preflight"
+              original.call(*details, **options, interval: 0.01, &block)
+            else
+              block.call
+            end
+          end
+        end
+
+        # @spec RUNNER-FALLBACK-019
+        it "heartbeats before a blocked preflight finishes" do
+          heartbeats = Queue.new
+          received_heartbeat = false
+          allow(preflight_context).to receive(:heartbeat) do |*details|
+            heartbeats << details if details.first == "preflight"
+          end
+          allow(activity).to receive(:run_runner_preflight!) do
+            received_heartbeat = Timeout.timeout(1) { heartbeats.pop.first == "preflight" }
+          rescue Timeout::Error
+            received_heartbeat = false
+          end
+
+          expect(activity).not_to receive(:check_infinite_loop!)
+          result = activity.execute(agent_run_id: agent_run.id)
+
+          expect(result[:success]).to be(true)
+          expect(received_heartbeat).to be(true)
+          expect(preflight_context).to have_received(:heartbeat).with("preflight", anything).at_least(:once)
+        end
+
+        # @spec RUNNER-FALLBACK-019
+        it "propagates cancellation during preflight without executing the agent" do
+          allow(preflight_context).to receive(:heartbeat) do |*details|
+            raise Temporalio::Error::CanceledError, "cancelled preflight" if details.first == "preflight"
+          end
+          allow(activity).to receive(:run_runner_preflight!) { sleep 0.05 }
+          expect(container_service).not_to receive(:execute)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError, "cancelled preflight")
+        end
       end
 
       it "marks the run running before runner setup and preflight" do # @spec TEMPORAL-ORCHESTRATION-005
@@ -2901,7 +3184,15 @@ expect(container_service).to receive(:execute).with(
           expect(agent_run.reload.status).to eq("running")
         end
 
-        activity.execute(agent_run_id: agent_run.id)
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        aggregate_failures do
+          expect(result).to include(success: true, has_changes: false, final_runner: "claude_code")
+          expect(agent_run.reload).to have_attributes(status: "running", final_runner: "claude_code")
+          expect(agent_run.runners_attempted).to include(
+            include("success" => true, "execution_kind" => "main_agent")
+          )
+        end
       end
 
       it "stamps started_at when an admitted run begins execution" do
@@ -2942,29 +3233,12 @@ expect(container_service).to receive(:execute).with(
         expect(agent_run.reload.external_metadata).to include("pre_run_head_sha" => "original_pre_run_sha_123")
       end
 
-      it "starts the agent run before execution" do
-        allow(git_ops).to receive(:has_changes_since?).and_return(false)
-
-        activity.execute(agent_run_id: agent_run.id)
-
-        expect(agent_run.reload.status).to eq("running")
-      end
-
       it "returns has_changes: true when agent made new commits" do
         allow(git_ops).to receive(:has_changes_since?).with("pre_agent_sha_abc123").and_return(true)
 
         result = activity.execute(agent_run_id: agent_run.id)
 
         expect(result[:has_changes]).to be true
-        expect(result[:success]).to be true
-      end
-
-      it "returns has_changes: false when agent made no changes" do
-        allow(git_ops).to receive(:has_changes_since?).with("pre_agent_sha_abc123").and_return(false)
-
-        result = activity.execute(agent_run_id: agent_run.id)
-
-        expect(result[:has_changes]).to be false
         expect(result[:success]).to be true
       end
 
@@ -2977,6 +3251,163 @@ expect(container_service).to receive(:execute).with(
         expect(result[:has_changes]).to be false
         expect(git_ops).not_to have_received(:commit_uncommitted_changes)
         expect(git_ops).not_to have_received(:has_changes_since?)
+      end
+
+      context "when the run is a review" do
+        [ false, true ].each do |changed|
+          # @spec QUALITY-LOOPS-011
+          it "retains change detection without coding checks or commits when changes are #{changed}" do
+            agent_run.update!(goal: "review", source_pull_request_number: 42)
+            allow(git_ops).to receive(:has_changes_since?).with("pre_agent_sha_abc123").and_return(changed)
+            expect(PreCommitRequirements::Evaluate).not_to receive(:call)
+            expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+            result = activity.execute(agent_run_id: agent_run.id)
+
+            expect(result).to include(success: true, has_changes: changed, output_present: true)
+            expect(git_ops).to have_received(:has_changes_since?).with("pre_agent_sha_abc123")
+          end
+        end
+      end
+
+      # @spec QUALITY-LOOPS-011
+      it "retains coding pre-commit checks before automatic commits" do
+        allow(PreCommitRequirement).to receive(:resolve).and_return([
+          instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "test")
+        ])
+        allow(git_ops).to receive(:has_changes_since?).and_return(false)
+        expect(PreCommitRequirements::Evaluate).to receive(:call).with(agent_run: agent_run)
+          .ordered.and_return({ passed: true, results: [], blocking: false })
+        expect(git_ops).to receive(:commit_uncommitted_changes).ordered.and_return(false)
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result).to include(success: true, has_changes: false)
+      end
+
+      context "with a native dependency lockfile" do
+        let(:git_ops) { Containers::GitOperations.new(container_service: container_service, agent_run: agent_run) }
+        let(:directory) { Dir.mktmpdir("paid-verification-lock") }
+        let(:lockfile) { File.join(directory, "Gemfile.lock") }
+        let(:original) { "GEM\n  remote: https://rubygems.org/\n  specs:\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n\nBUNDLED WITH\n   4.0.14\n" }
+
+        before do
+          allow(PreCommitRequirement).to receive(:resolve).and_return([
+            instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "test")
+          ])
+          File.write(lockfile, original)
+          allow(git_ops).to receive(:with_preserved_dependency_locks).and_call_original
+          system("git", "init", "--quiet", directory, exception: true)
+          system("git", "-C", directory, "add", "--", "Gemfile.lock", exception: true)
+          allow(git_ops).to receive(:has_changes_since?).and_return(true)
+          allow(container_service).to receive(:execute) do |command, **|
+            if command.is_a?(Array) && command.first.in?(%w[git bash])
+              stdout, stderr, status = Open3.capture3(*command, chdir: directory)
+              stdout = Containers::Provision.allocate.send(:normalize_output_chunk, stdout)
+              Containers::Provision::Result.new(success: status.success?,
+                data: { stdout: stdout, stderr: stderr, exit_code: status.exitstatus },
+                error: status.success? ? nil : "native command failed")
+            else
+              exec_success
+            end
+          end
+        end
+
+        after { FileUtils.remove_entry(directory) }
+
+        # @spec CONTAINER-RUNTIME-085
+        it "refuses incidental lockfile changes without publishing or discarding the work" do
+          changed = original.sub("4.0.14", "4.0.15")
+          allow(PreCommitRequirements::Evaluate).to receive(:call) do
+            File.write(lockfile, changed)
+            { passed: true, results: [], blocking: false }
+          end
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError) do |error|
+            expect(error.type).to eq("PostRunBookkeepingFailed")
+            expect(error.message).to include("Gemfile.lock", "Bundler", "retry")
+          end
+          expect(File.read(lockfile)).to eq(changed)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "retains intentional dependency edits already present before verification" do
+          changed = original.sub("4.0.14", "4.0.15")
+          File.write(lockfile, changed)
+          allow(PreCommitRequirements::Evaluate).to receive(:call)
+            .and_return({ passed: true, results: [], blocking: false })
+          expect(git_ops).to receive(:commit_uncommitted_changes).and_return(true)
+
+          result = activity.execute(agent_run_id: agent_run.id)
+
+          expect(result).to include(success: true, has_changes: true)
+          expect(File.read(lockfile)).to eq(changed)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "retains an intentional lockfile deletion already present before verification" do
+          File.unlink(lockfile)
+          allow(PreCommitRequirements::Evaluate).to receive(:call)
+            .and_return({ passed: true, results: [], blocking: false })
+          expect(git_ops).to receive(:commit_uncommitted_changes).and_return(true)
+
+          expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true, has_changes: true)
+          expect(File).not_to exist(lockfile)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "refuses unavailable lockfile inspection before running verification or committing" do
+          allow(container_service).to receive(:execute)
+            .with(array_including("paid-git-paths", "ls-files"), anything)
+            .and_return(Containers::Provision::Result.failure(error: "inspection unavailable"))
+          expect(PreCommitRequirements::Evaluate).not_to receive(:call)
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError) do |error|
+            expect(error.type).to eq("PostRunBookkeepingFailed")
+            expect(error.message).to include("restore Git validation and retry")
+          end
+          expect(File.read(lockfile)).to eq(original)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "retains ordinary fail-closed handling when the verification service itself fails" do
+          allow(PreCommitRequirements::Evaluate).to receive(:call).and_raise("verification service unavailable")
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect(activity.execute(agent_run_id: agent_run.id)).to include(success: false, error: "pre_commit_requirements_failed")
+          expect(File.read(lockfile)).to eq(original)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "propagates cancellation during lockfile inspection without committing" do
+          cancellation = Temporalio::Error::CanceledError.new("cancelled lock inspection")
+          allow(container_service).to receive(:execute).with(array_including("paid-git-paths", "ls-files"), anything).and_raise(cancellation)
+          expect(PreCommitRequirements::Evaluate).not_to receive(:call)
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError) { |error| expect(error).to equal(cancellation) }
+          expect(File.read(lockfile)).to eq(original)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "propagates post-run reconnect cancellation without retrying or committing" do
+          cancellation = Temporalio::Error::CanceledError.new("cancelled reconnect")
+          attempts = 0
+          allow(Containers::Provision).to receive(:reconnect) do
+            attempts += 1
+            raise cancellation if attempts == 2
+
+            container_service
+          end
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError) { |error| expect(error).to equal(cancellation) }
+          expect(attempts).to eq(2)
+        end
       end
 
       context "when the run is a layered-verification audit" do
@@ -3306,6 +3737,9 @@ expect(container_service).to receive(:execute).with(
       end
 
       it "does not retry permanent container-not-found reconnect failures" do
+        allow(PreCommitRequirement).to receive(:resolve).and_return([
+          instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "test")
+        ])
         allow(activity).to receive(:sleep)
         stub_reconnect_not_found_on_second_attempt
 
@@ -3315,7 +3749,7 @@ expect(container_service).to receive(:execute).with(
           aggregate_failures do
             expect(error.type).to eq("PostRunBookkeepingFailed")
             expect(error.non_retryable).to be(true)
-            expect(error.message).to include("Post-run commit_uncommitted_changes failed after 1 attempts")
+            expect(error.message).to include("Post-run dependency_lockfile_inspection failed after 1 attempts")
             expect(error.message).to include("Containers::Provision::ProvisionError")
             expect(error.message).to include("not found")
           end
@@ -3366,15 +3800,6 @@ expect(container_service).to receive(:execute).with(
 
         expect(commit_attempts).to eq(3)
         expect_change_detection_retry_logs(logger, operation: "commit_uncommitted_changes")
-      end
-
-      it "records the final_runner on success" do
-        allow(git_ops).to receive(:has_changes_since?).and_return(false)
-
-        result = activity.execute(agent_run_id: agent_run.id)
-
-        expect(result[:final_runner]).to eq("claude_code")
-        expect(agent_run.reload.final_runner).to eq("claude_code")
       end
 
       it "heartbeats during post-run bookkeeping after runner execution" do
@@ -3506,18 +3931,10 @@ expect(container_service).to receive(:execute).with(
         allow(container_service).to receive(:execute).and_return(exec_failure)
       end
 
-      it "raises AllProvidersExhausted when all runners fail" do
+      it "persists execution failure and raises exhaustion" do
         expect {
           activity.execute(agent_run_id: agent_run.id)
         }.to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
-      end
-
-      it "marks the agent run as failed" do
-        begin
-          activity.execute(agent_run_id: agent_run.id)
-        rescue Temporalio::Error::ApplicationError
-          # expected
-        end
 
         expect(agent_run.reload.status).to eq("failed")
       end
@@ -3550,24 +3967,19 @@ expect(container_service).to receive(:execute).with(
         expect(state.circuit_state).to eq("closed")
       end
 
-      it "records the runner attempt as cancelled_by_cleanup" do
-        expect {
-          activity.execute(agent_run_id: agent_run.id)
-        }.to raise_error(Temporalio::Error::ApplicationError)
+      it "preserves cleanup state, records cancellation and does not queue processing" do
+        expect(ProcessRunQueueJob).not_to receive(:perform_later)
 
-        attempts = agent_run.reload.runners_attempted
-        expect(attempts.last["error_type"]).to eq("cancelled_by_cleanup")
-        expect(attempts.last["success"]).to be false
-      end
-
-      it "preserves the cleanup error_message and timeout status on the run" do
         expect {
           activity.execute(agent_run_id: agent_run.id)
         }.to raise_error(Temporalio::Error::ApplicationError)
 
         agent_run.reload
-        expect(agent_run.status).to eq("timeout")
-        expect(agent_run.error_message).to start_with(params.fetch(:prefix))
+        aggregate_failures do
+          expect(agent_run.runners_attempted.last).to include("error_type" => "cancelled_by_cleanup", "success" => false)
+          expect(agent_run.status).to eq("timeout")
+          expect(agent_run.error_message).to start_with(params.fetch(:prefix))
+        end
       end
 
       it "stops iterating runners instead of attempting fallbacks" do
@@ -3578,14 +3990,6 @@ expect(container_service).to receive(:execute).with(
         }.to raise_error(Temporalio::Error::ApplicationError)
 
         expect(agent_run.reload.runners_attempted.size).to eq(1)
-      end
-
-      it "does not enqueue ProcessRunQueueJob" do
-        expect(ProcessRunQueueJob).not_to receive(:perform_later)
-
-        expect {
-          activity.execute(agent_run_id: agent_run.id)
-        }.to raise_error(Temporalio::Error::ApplicationError)
       end
     end
 
@@ -3641,14 +4045,6 @@ expect(container_service).to receive(:execute).with(
         expect(agent_run.status).to eq("rate_limited")
         expect(agent_run.rate_limited_until).to be_present
         expect(agent_run.error_message).to include("rate limited")
-      end
-
-      it "detects Claude-specific usage limit error" do
-        expect {
-          activity.execute(agent_run_id: agent_run.id)
-        }.to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
-
-        expect(agent_run.reload.status).to eq("rate_limited")
       end
 
       # @spec RUNNER-FALLBACK-006
@@ -3737,9 +4133,16 @@ expect(container_service).to receive(:execute).with(
           container_id: "abc123")
       end
 
+      # @spec TEST-SUITE-051
+      before_all do
+        TenantContext.with_system_access do
+          fixture_user = User.find(user.id)
+          fixture_user.runners.find_or_create_by!(runner_key: "cursor")
+          fixture_user.settings.update!(fallback_enabled: true, fallback_runners: [ "cursor" ])
+        end
+      end
+
       before do
-        user.runners.find_or_create_by!(runner_key: "cursor")
-        user.settings.update!(fallback_enabled: true, fallback_runners: [ "cursor" ])
         allow(activity).to receive(:logger).and_return(instance_double(ActiveSupport::Logger, info: nil, warn: nil, error: nil))
         allow(git_ops).to receive_messages(
           head_sha: "pre_agent_sha_abc123",
@@ -3876,96 +4279,21 @@ expect(container_service).to receive(:execute).with(
         expect(diagnostic).not_to include("private-terminal-noise")
       end
 
-      it "keeps completed MCP text content out of Codex provider auth classification" do # @spec RUNNER-FALLBACK-015
-        result = Containers::Provision::Result.success(
-          stdout: codex_mcp_tool_output(content: "Fixture contains authentication_error, not a provider failure"),
-          stderr: "",
-          exit_code: 0
-        )
+      it "ignores agent-authored MCP and command data during provider classification" do # @spec RUNNER-FALLBACK-015
+        events = [
+          codex_mcp_tool_output(content: "Fixture contains authentication_error, not a provider failure"),
+          codex_mcp_tool_output(arguments: { query: "authentication_error" }, content: "completed without a provider error"),
+          codex_mcp_tool_output(content: "completed", structured_content: { "nested" => [ { "detail" => "authentication_error" } ] }),
+          codex_mcp_tool_output(content: "completed", structured_content: { "nested" => [ { "detail" => "quota exceeded: rate limit reached" } ] }),
+          codex_mcp_tool_output(content: "unavailable", error: { "message" => "authentication_error" }, status: "failed"),
+          codex_command_output(content: "authentication_error in source fixture")
+        ]
+        result = Containers::Provision::Result.success(stdout: events.join("\n"), stderr: "", exit_code: 0)
         allow(container_service).to receive(:execute).and_return(exec_success, result)
 
         expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true, final_runner: "codex")
-
         expect(agent_run.reload).not_to be_auth_expired
         expect(agent_run.runners_attempted).to contain_exactly(hash_including("runner" => "codex", "success" => true))
-      end
-
-      it "keeps auth-shaped completed MCP arguments out of Codex provider auth classification" do # @spec RUNNER-FALLBACK-015
-        result = Containers::Provision::Result.success(
-          stdout: codex_mcp_tool_output(
-            arguments: { query: "authentication_error" },
-            content: "completed without a provider error"
-          ),
-          stderr: "",
-          exit_code: 0
-        )
-        allow(container_service).to receive(:execute).and_return(exec_success, result)
-
-        expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true, final_runner: "codex")
-
-        expect(agent_run.reload).not_to be_auth_expired
-        expect(agent_run.runners_attempted).to contain_exactly(hash_including("runner" => "codex", "success" => true))
-      end
-
-      it "keeps nested MCP structured content out of Codex provider auth classification" do # @spec RUNNER-FALLBACK-015
-        result = Containers::Provision::Result.success(
-          stdout: codex_mcp_tool_output(
-            content: "completed",
-            structured_content: { "nested" => [ { "detail" => "authentication_error" } ] }
-          ),
-          stderr: "",
-          exit_code: 0
-        )
-        allow(container_service).to receive(:execute).and_return(exec_success, result)
-
-        expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true, final_runner: "codex")
-
-        expect(agent_run.reload).not_to be_auth_expired
-      end
-
-      it "keeps nested MCP quota and rate-limit results out of provider classification" do # @spec RUNNER-FALLBACK-015
-        result = Containers::Provision::Result.success(
-          stdout: codex_mcp_tool_output(
-            content: "completed",
-            structured_content: { "nested" => [ { "detail" => "quota exceeded: rate limit reached" } ] }
-          ),
-          stderr: "",
-          exit_code: 0
-        )
-        allow(container_service).to receive(:execute).and_return(exec_success, result)
-
-        expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true, final_runner: "codex")
-
-        expect(agent_run.reload).not_to be_auth_expired
-        expect(agent_run.runners_attempted).to contain_exactly(hash_including("runner" => "codex", "success" => true))
-      end
-
-      it "keeps a failed MCP tool's auth-shaped error out of provider auth classification" do # @spec RUNNER-FALLBACK-015
-        result = Containers::Provision::Result.success(
-          stdout: codex_mcp_tool_output(
-            content: "unavailable",
-            error: { "message" => "authentication_error" },
-            status: "failed"
-          ),
-          stderr: "",
-          exit_code: 0
-        )
-        allow(container_service).to receive(:execute).and_return(exec_success, result)
-
-        expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true, final_runner: "codex")
-        expect(agent_run.reload).not_to be_auth_expired
-      end
-
-      it "preserves command output redaction without classifying it as provider auth" do # @spec RUNNER-FALLBACK-015
-        result = Containers::Provision::Result.success(
-          stdout: codex_command_output(content: "authentication_error in source fixture"),
-          stderr: "",
-          exit_code: 0
-        )
-        allow(container_service).to receive(:execute).and_return(exec_success, result)
-
-        expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true, final_runner: "codex")
-        expect(agent_run.reload).not_to be_auth_expired
       end
 
       it "retains a final provider diagnostic without a trailing newline" do # @spec RUNNER-FALLBACK-015
@@ -4087,8 +4415,9 @@ expect(container_service).to receive(:execute).with(
         activity.execute(agent_run_id: agent_run.id)
 
         expect(container_service).to have_received(:execute).with(
-          array_including("Reply with exactly OK."),
+          array_including("-"),
           hash_including(
+            stdin_data: "Reply with exactly OK.",
             timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS,
             idle_timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS
           )
@@ -4155,6 +4484,23 @@ expect(container_service).to receive(:execute).with(
             user: user
           )
         }.to raise_error(described_class::RunnerExecutionError, /streaming event/)
+      end
+
+      # @spec RUNNER-FALLBACK-014
+      it "does not retry a container with watchdog stop intent while Docker still reports running" do
+        timeout_error = Containers::Provision::TimeoutError.new(
+          "Command timed out after 60 seconds", diagnostics: { container_stop_requested: true })
+        allow(container_service).to receive(:execute).and_raise(timeout_error)
+
+        expect {
+          run_direct_outbound_preflight(activity: activity, agent_run: agent_run,
+            container_service: container_service, provider: create_opencode_provider_for(user), user: user)
+        }.to raise_error(described_class::PreflightTimeoutError, /after 1 attempt/) { |error|
+          expect(error.diagnostics).to include(container_stop_requested: true)
+        }
+
+        expect(container_service).to have_received(:execute).once
+        expect(container_service).not_to have_received(:container_running?)
       end
 
       it "succeeds if the smoke execution passes on the retry after a first timeout" do
@@ -4502,54 +4848,53 @@ expect(container_service).to receive(:execute).with(
         expect_all_runners_exhausted(activity: activity, agent_run: skipped_run)
       end
 
+      # @spec TEST-SUITE-052
       it "does not trip the circuit breaker for model-not-found (deterministic config) errors" do
         runner = user.runners.find_by!(runner_key: "claude")
         user.settings.update!(
           fallback_enabled: false,
           fallback_runners: [],
-          circuit_breaker_failure_threshold: 3
+          circuit_breaker_failure_threshold: 1
         )
         allow(activity).to receive(:run_agent_with_runner).and_raise(
           described_class::RunnerExecutionError,
           "Runner model not found error from claude: Error: Model not found: bad-model\nProviderModelNotFoundError"
         )
 
-        3.times do
-          run = create_runner_backed_agent_run(project: project, runner: runner)
-          expect_all_runners_exhausted(activity: activity, agent_run: run)
-        end
+        run = create_runner_backed_agent_run(project: project, runner: runner)
+        expect_all_runners_exhausted(activity: activity, agent_run: run)
 
         state = user.runner_states.find_by(runner_name: runner.state_key)
         expect(state).to be_nil.or(satisfy(&:circuit_closed?))
       end
 
+      # @spec TEST-SUITE-052
       it "does not trip the circuit breaker for cli-version-outdated (deterministic config) errors" do
         runner = user.runners.find_by!(runner_key: "claude")
         user.settings.update!(
           fallback_enabled: false,
           fallback_runners: [],
-          circuit_breaker_failure_threshold: 3
+          circuit_breaker_failure_threshold: 1
         )
         allow(activity).to receive(:run_agent_with_runner).and_raise(
           described_class::RunnerExecutionError,
           "Agent exited with code 1: The 'gpt-5.5' model requires a newer version of Codex CLI"
         )
 
-        3.times do
-          run = create_runner_backed_agent_run(project: project, runner: runner)
-          expect_all_runners_exhausted(activity: activity, agent_run: run)
-        end
+        run = create_runner_backed_agent_run(project: project, runner: runner)
+        expect_all_runners_exhausted(activity: activity, agent_run: run)
 
         state = user.runner_states.find_by(runner_name: runner.state_key)
         expect(state).to be_nil.or(satisfy(&:circuit_closed?))
       end
 
+      # @spec TEST-SUITE-052
       it "does not trip the circuit breaker for preflight exit 137 infrastructure failures" do
         runner = user.runners.find_by!(runner_key: "claude")
         user.settings.update!(
           fallback_enabled: false,
           fallback_runners: [],
-          circuit_breaker_failure_threshold: 3
+          circuit_breaker_failure_threshold: 1
         )
         allow(activity).to receive(:run_agent_with_runner).and_raise(
           described_class::RunnerInfraExecutionError,
@@ -4558,21 +4903,20 @@ expect(container_service).to receive(:execute).with(
         allow(Containers::Provision).to receive(:reconnect).and_return(container_service)
         allow(container_service).to receive(:container_running?).and_return(true)
 
-        3.times do
-          run = create_runner_backed_agent_run(project: project, runner: runner)
-          expect_all_runners_exhausted(activity: activity, agent_run: run)
-        end
+        run = create_runner_backed_agent_run(project: project, runner: runner)
+        expect_all_runners_exhausted(activity: activity, agent_run: run)
 
         state = user.runner_states.find_by(runner_name: runner.state_key)
         expect(state).to be_nil.or(satisfy(&:circuit_closed?))
       end
 
+      # @spec TEST-SUITE-052
       it "trips the circuit breaker when preflight exit 137 leaves the container running" do
         runner = user.runners.find_by!(runner_key: "claude")
         user.settings.update!(
           fallback_enabled: false,
           fallback_runners: [],
-          circuit_breaker_failure_threshold: 3
+          circuit_breaker_failure_threshold: 1
         )
         allow(activity).to receive(:run_agent_with_runner).and_raise(
           described_class::RunnerExecutionError,
@@ -4581,10 +4925,8 @@ expect(container_service).to receive(:execute).with(
         allow(Containers::Provision).to receive(:reconnect).and_return(container_service)
         allow(container_service).to receive(:container_running?).and_return(true)
 
-        3.times do
-          run = create_runner_backed_agent_run(project: project, runner: runner)
-          expect_all_runners_exhausted(activity: activity, agent_run: run)
-        end
+        run = create_runner_backed_agent_run(project: project, runner: runner)
+        expect_all_runners_exhausted(activity: activity, agent_run: run)
 
         state = user.runner_states.find_by(runner_name: runner.state_key)
         expect(state).to be_circuit_open
@@ -4649,7 +4991,7 @@ expect(container_service).to receive(:execute).with(
         )
       end
 
-      # @spec RUNNER-FALLBACK-013
+      # @spec RUNNER-FALLBACK-013 RUNNER-FALLBACK-018
       it "uses the structured MiniMax Token Plan limit to mark the attempt and fall back" do
         api_key = create(:runner_api_key, user: user, api_service_type: "minimax")
         minimax_runner = create(:runner, :api_key, user: user, runner_key: "opencode",
@@ -4734,6 +5076,68 @@ expect(container_service).to receive(:execute).with(
         expect(agent_run.runners_attempted.first).to include("error_type" => "error")
       end
 
+      # @spec RUNNER-FALLBACK-018
+      it "retains safe harness diagnostics and drops provider payloads" do
+        provider = Object.new
+        provider.define_singleton_method(:preflight_check) do |**_|
+          { healthy: false, reason: "provider unavailable", error_category: :transient,
+            diagnostics: { http_status: 503, retryable: true, retry_after_seconds: 20,
+                           code: "server_error", stage: "request", body: "secret-token", endpoint: "https://secret" } }
+        end
+        allow(activity).to receive(:run_harness_preflight!).and_call_original
+
+        expect {
+          activity.send(:run_harness_preflight!, agent_run: agent_run,
+            harness_provider: provider, runner: "opencode", execution_env: {}, provider_runtime: nil)
+        }.to raise_error(described_class::RunnerExecutionError) { |error|
+          expect(error.diagnostics).to include(error_category: "transient", http_status: 503, retryable: true)
+          expect(error.diagnostics.to_json).not_to include("secret", "endpoint", "body")
+        }
+        log = AgentRunLog.where(agent_run: agent_run, content: "agent_execution.preflight_diagnostics").last
+        expect(log.metadata).to include("http_status" => 503, "runner" => "opencode")
+      end
+
+      # @spec RUNNER-FALLBACK-018
+      it "persists the public MiniMax preflight diagnostic contract" do
+        transport = instance_double(AgentHarness::Api::ChatTransport)
+        allow(transport).to receive(:call).and_return(
+          status: :failed, error: { category: :authentication, code: :invalid_credential,
+            http_status: 401, retryable: false, message: "secret-token" })
+        provider = AgentHarness::Providers::Opencode.new(preflight_transport: transport)
+        runtime = AgentHarness::ProviderRuntime.new(api_provider: "minimax", model: "MiniMax-M3",
+          base_url: "https://example.test/anthropic")
+        allow(activity).to receive(:run_harness_preflight!).and_call_original
+
+        expect {
+          activity.send(:run_harness_preflight!, agent_run: agent_run,
+            harness_provider: provider, runner: "opencode",
+            execution_env: { "MINIMAX_API_KEY" => "secret-token" }, provider_runtime: runtime)
+        }.to raise_error(described_class::RunnerExecutionError) { |error|
+          expect(error.diagnostics).to include(error_category: "authentication", code: "invalid_credential",
+            http_status: 401, retryable: false, provider_stage: "provider_request")
+        }
+        log = AgentRunLog.where(agent_run: agent_run, content: "agent_execution.preflight_diagnostics").last
+        expect(log.metadata).to include("code" => "invalid_credential", "provider_stage" => "provider_request")
+        expect(log.metadata.to_json).not_to include("secret-token", "example.test")
+      end
+
+      # @spec RUNNER-FALLBACK-006
+      it "classifies the public Claude structured usage-limit envelope" do
+        envelope = { type: "result", subtype: "success", is_error: true,
+          api_error_status: 429, api_error: "usage_limit_reached",
+          result: "You've hit your 5-hour limit · resets 7:40am (UTC)" }.to_json
+
+        expect(activity.send(:claude_session_limit_error?, "claude", envelope, "")).to be(true)
+      end
+
+      # @spec RUNNER-FALLBACK-018
+      it "marks unsupported diagnostic fields unavailable without retaining strings" do
+        result = activity.send(:safe_preflight_diagnostics,
+          { error_category: "secret-token", diagnostics: { code: "secret-token", http_status: "secret-token", retryable: "yes" } })
+
+        expect(result).to eq(diagnostics_status: "unavailable")
+      end
+
       # @spec RUNNER-FALLBACK-013
       it "handles an unhealthy harness preflight result without an error category" do
         harness_provider = instance_double(AgentHarness::Providers::Codex)
@@ -4808,29 +5212,15 @@ expect(container_service).to receive(:execute).with(
           .and_raise(Containers::Provision::TimeoutError)
       end
 
-      it "raises AllProvidersExhausted after timeout" do
+      it "persists a wall-clock timeout, queues processing and raises exhaustion" do
         expect {
           activity.execute(agent_run_id: agent_run.id)
         }.to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
-      end
-
-      it "marks the agent run as timed out with wall_clock type" do
-        begin
-          activity.execute(agent_run_id: agent_run.id)
-        rescue Temporalio::Error::ApplicationError
-          # expected
-        end
+          .and have_enqueued_job(ProcessRunQueueJob)
 
         agent_run.reload
         expect(agent_run.status).to eq("timeout")
         expect(agent_run.error_message).to include("wall_clock_timeout")
-      end
-
-      it "enqueues ProcessRunQueueJob" do
-        expect {
-          activity.execute(agent_run_id: agent_run.id)
-        }.to raise_error(Temporalio::Error::ApplicationError)
-          .and have_enqueued_job(ProcessRunQueueJob)
       end
 
       it "does not enqueue ProcessRunQueueJob when another process finished the run first" do
@@ -4854,26 +5244,17 @@ expect(container_service).to receive(:execute).with(
           .and_raise(Containers::Provision::StartupTimeoutError)
       end
 
-      it "marks the agent run as timed out with startup type" do
-        begin
+      it "persists startup timeout diagnostics and raises exhaustion" do
+        expect {
           activity.execute(agent_run_id: agent_run.id)
-        rescue Temporalio::Error::ApplicationError
-          # expected
-        end
+        }.to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
 
         agent_run.reload
         expect(agent_run.status).to eq("timeout")
         expect(agent_run.error_message).to include("startup_timeout")
         expect(agent_run.runners_attempted.first["diagnostics"]).to include(
-          "timeout_type" => "startup",
-          "output_received" => false
+          "timeout_type" => "startup", "output_received" => false
         )
-      end
-
-      it "raises AllProvidersExhausted" do
-        expect {
-          activity.execute(agent_run_id: agent_run.id)
-        }.to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
       end
     end
 
@@ -4903,38 +5284,23 @@ expect(container_service).to receive(:execute).with(
           )
       end
 
-      it "reclassifies the run as an execution failure instead of a timeout" do
-        expect {
-          activity.execute(agent_run_id: agent_run.id)
-        }.to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
-
-        agent_run.reload
-        expect(agent_run.status).to eq("failed")
-        expect(agent_run.error_message).to eq("All runners exhausted: claude_code")
-        expect(agent_run.runners_attempted.first).to include(
-          "runner" => "claude_code",
-          "error_type" => "error"
-        )
-        expect(agent_run.runners_attempted.first["error_message"])
-          .to include("known Claude heartbeat/MCP startup bug")
-      end
-
-      it "does not enqueue timeout queue processing for the false-positive timeout" do
+      it "preserves failure classification, queue and circuit state for the heartbeat startup bug" do
         expect {
           expect {
             activity.execute(agent_run_id: agent_run.id)
           }.to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
         }.not_to have_enqueued_job(ProcessRunQueueJob)
-      end
 
-      it "does not increment the Claude runner circuit for the false-positive timeout" do
-        expect {
-          activity.execute(agent_run_id: agent_run.id)
-        }.to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
-
-        claude_runner_state = user.runner_states.find_by!(runner_name: "claude")
-        expect(claude_runner_state.failure_count).to eq(0)
-        expect(claude_runner_state.circuit_state).to eq("closed")
+        agent_run.reload
+        aggregate_failures do
+          expect(agent_run.status).to eq("failed")
+          expect(agent_run.error_message).to eq("All runners exhausted: claude_code")
+          expect(agent_run.runners_attempted.first).to include("runner" => "claude_code", "error_type" => "error")
+          expect(agent_run.runners_attempted.first["error_message"]).to include("known Claude heartbeat/MCP startup bug")
+          state = user.runner_states.find_by!(runner_name: "claude")
+          expect(state.failure_count).to eq(0)
+          expect(state.circuit_state).to eq("closed")
+        end
       end
     end
 
@@ -4945,12 +5311,10 @@ expect(container_service).to receive(:execute).with(
           .and_raise(Containers::Provision::IdleTimeoutError)
       end
 
-      it "marks the agent run as timed out with idle type" do
-        begin
+      it "persists an idle timeout and raises exhaustion" do
+        expect {
           activity.execute(agent_run_id: agent_run.id)
-        rescue Temporalio::Error::ApplicationError
-          # expected
-        end
+        }.to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
 
         agent_run.reload
         expect(agent_run.status).to eq("timeout")
@@ -4962,12 +5326,6 @@ expect(container_service).to receive(:execute).with(
           "idle_timeout_seconds" => described_class::CREATE_PR_RUNNER_IDLE_TIMEOUTS["claude_code"],
           "heartbeat_supported" => true
         )
-      end
-
-      it "raises AllProvidersExhausted" do
-        expect {
-          activity.execute(agent_run_id: agent_run.id)
-        }.to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
       end
     end
 
@@ -5046,6 +5404,27 @@ expect(container_service).to receive(:execute).with(
 
           container_service
         end
+      end
+
+      # @spec RUNNER-FALLBACK-014
+      it "reprovisions before fallback when a watchdog stop is pending but Docker reports running" do
+        calls = 0
+        allow(container_service).to receive(:execute) do
+          calls += 1
+          if calls == 1
+            raise Containers::Provision::TimeoutError.new("smoke timed out",
+              diagnostics: { container_stop_requested: true })
+          end
+          exec_success
+        end
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result).to include(success: true, final_runner: "cursor")
+        expect(agent_run.reload.container_id).to eq("reprovisioned-123")
+        expect(agent_run.runners_attempted.first).to include("error_type" => "preflight_timeout",
+          "diagnostics" => hash_including("container_stop_requested" => true))
+        expect(agent_run).to have_received(:provision_execution_environment).once
       end
 
       it "records the preflight timeout and recovers only for the fallback runner" do # @spec RUNNER-FALLBACK-014, CONTAINER-RUNTIME-050
@@ -5690,23 +6069,15 @@ expect(container_service).to receive(:execute).with(
         allow(git_ops).to receive_messages(head_sha: "sha123", commit_uncommitted_changes: false, has_changes_since?: false)
       end
 
-      it "uses the shorter issue goal timeout" do
+      it "uses issue goal timeouts and includes curl timeouts in its prompt" do
         expect(container_service).to receive(:execute).with(
           anything,
           hash_including(
             timeout: described_class::DEFAULT_ISSUE_GOAL_TIMEOUT,
             idle_timeout: described_class::DEFAULT_ISSUE_GOAL_IDLE_TIMEOUT
           )
-        ).and_return(exec_success)
-
-        activity.execute(agent_run_id: agent_run.id)
-      end
-
-      it "includes curl timeouts in the augmented prompt" do
-        expect(container_service).to receive(:execute) do |command, **_opts|
-          prompt = command.last
-          expect(prompt).to include("--connect-timeout 10")
-          expect(prompt).to include("--max-time 30")
+        ) do |command, **_options|
+          expect(command.last).to include("--connect-timeout 10", "--max-time 30")
           exec_success
         end
 
@@ -5965,29 +6336,33 @@ expect(container_service).to receive(:execute).with(
         )
       end
 
+      # @spec TEST-SUITE-051
+      before_all do
+        TenantContext.with_system_access do
+          fixture_user = User.find(user.id)
+          fixture_user.runners.find_or_create_by!(runner_key: "cursor")
+          fixture_user.runners.find_or_create_by!(runner_key: "copilot")
+          fixture_user.settings.update!(fallback_enabled: true, fallback_runners: %w[claude cursor copilot])
+        end
+      end
+
       before do
         allow(RunnerSupport).to receive(:container_executable_runner_keys).and_return(%w[claude cursor copilot])
-        user.runners.find_or_create_by!(runner_key: "cursor")
-        user.runners.find_or_create_by!(runner_key: "copilot")
-        user.settings.update!(fallback_enabled: true, fallback_runners: %w[claude cursor copilot])
         allow(git_ops).to receive_messages(head_sha: "sha123", commit_uncommitted_changes: false, has_changes_since?: false)
       end
 
-      it "falls back to next runner on rate limit" do
+      it "falls back on rate limit and records the runner switch" do
         call_count = 0
-        allow(container_service).to receive(:execute) do |_cmd, **_opts|
+        allow(container_service).to receive(:execute) do |_command, **_options|
           call_count += 1
-          if call_count == 1
-            rate_limit_failure
-          else
-            exec_success
-          end
+          call_count == 1 ? rate_limit_failure : exec_success
         end
 
         result = activity.execute(agent_run_id: agent_run.id)
 
         expect(result[:success]).to be true
         expect(result[:final_runner]).to eq("cursor")
+        expect(agent_run.reload.runner_switches).to eq(1)
       end
 
       # @spec MODEL-POLICY-024
@@ -6048,6 +6423,19 @@ expect(container_service).to receive(:execute).with(
             "error_message" => include("container OOM-killed; memory limit 4.0 GB")
           )
         )
+      end
+
+      # @spec CONTAINER-RUNTIME-077
+      it "retains container launch sizes in the failed runner attempt" do
+        failure = Containers::Provision::Result.failure(
+          error: "exit 255", stdout: "", stderr: "argument list too long", exit_code: 255,
+          diagnostics: { argv_count: 6, max_argument_bytes: 150_440, exec_env_bytes: 2_000 })
+        allow(container_service).to receive(:execute).and_return(failure, exec_success)
+
+        expect(activity.execute(agent_run_id: agent_run.id)[:success]).to be true
+        expect(agent_run.reload.runners_attempted).to include(
+          hash_including("success" => false, "diagnostics" => hash_including(
+            "max_argument_bytes" => 150_440, "exec_env_bytes" => 2_000)))
       end
 
       it "annotates bare SIGKILL without implying the container memory limit fired" do
@@ -6185,22 +6573,6 @@ expect(container_service).to receive(:execute).with(
         )
       end
 
-      it "records runner switch when falling back" do
-        call_count = 0
-        allow(container_service).to receive(:execute) do |_cmd, **_opts|
-          call_count += 1
-          if call_count == 1
-            rate_limit_failure
-          else
-            exec_success
-          end
-        end
-
-        activity.execute(agent_run_id: agent_run.id)
-
-        expect(agent_run.reload.runner_switches).to eq(1)
-      end
-
       # Regression test for the hook-staleness-on-fallback bug
       # (#1163 comment thread): the commit-msg hook is seeded at clone time
       # with the initial runner's trailer. If the agent's first runner
@@ -6285,10 +6657,10 @@ expect(container_service).to receive(:execute).with(
         expect(agent_run.runners_attempted.first["error_type"]).to eq("rate_limited")
       end
 
+      # @spec TEST-SUITE-053
       it "reclassifies timeout output as rate limited when quota message is within the log scan window" do
         allow(container_service).to receive(:execute) do |_cmd, **_opts|
-          agent_run.log!("stderr", "Free tier limit reached. Please upgrade for higher usage.")
-          100.times { |index| agent_run.log!("stdout", "runner still warming up: #{index}") }
+          insert_bounded_timeout_logs(agent_run, stdout_count: 100)
           raise Containers::Provision::IdleTimeoutError, "No output received for 300 seconds"
         end
 
@@ -6302,25 +6674,26 @@ expect(container_service).to receive(:execute).with(
         expect(agent_run.runners_attempted.first["error_type"]).to eq("rate_limited")
       end
 
-      def insert_bounded_timeout_logs(agent_run)
+      def insert_bounded_timeout_logs(agent_run, stdout_count: 201)
         now = Time.current
         rows = [ {
           agent_run_id: agent_run.id,
           log_type: "stderr",
           content: "Free tier limit reached. Please upgrade for higher usage.",
-          created_at: now - 5.minutes
+          created_at: now
         } ]
-        rows.concat(Array.new(201) do |index|
+        rows.concat(Array.new(stdout_count) do |index|
           {
             agent_run_id: agent_run.id,
             log_type: "stdout",
             content: "runner still warming up: #{index}",
-            created_at: now - index.seconds
+            created_at: now
           }
         end)
         AgentRunLog.insert_all!(rows)
       end
 
+      # @spec TEST-SUITE-053
       it "does not reclassify timeout when quota message falls outside the bounded log scan window" do
         allow(container_service).to receive(:execute) do |_cmd, **_opts|
           insert_bounded_timeout_logs(agent_run)
@@ -7252,6 +7625,26 @@ expect(container_service).to receive(:execute).with(
 
         # The cache must produce distinct plans — not reuse the first one
         expect(plan_with_mcp).not_to eq(plan_without_mcp)
+      end
+    end
+  end
+
+  describe "#evaluate_pre_commit_requirements without runnable checks" do
+    [ :none, :performance_only, :after_commit_only ].each do |configuration|
+      it "avoids container inspection for #{configuration}" do # @spec CONTAINER-RUNTIME-085
+        requirements = case configuration
+        when :none then []
+        when :performance_only then [ instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "performance_measurement") ]
+        else [ instance_double(PreCommitRequirement, run_before_commit?: false, check_type: "test") ]
+        end
+        expect(PreCommitRequirement).to receive(:resolve).once.and_return(requirements)
+        allow(PreCommitRequirements::Evaluate).to receive(:call).and_call_original
+        expect(activity).not_to receive(:reconnect_container)
+        expect(git_ops).not_to receive(:with_preserved_dependency_locks)
+
+        result = activity.send(:evaluate_pre_commit_requirements, agent_run)
+
+        expect(result).to eq(passed: true, results: [], blocking: false)
       end
     end
   end

@@ -331,18 +331,23 @@ RSpec.describe TenantSetting do
       expect(setting).to be_valid
     end
 
+    it "accepts numeric latency queue names" do # @spec RAILS-CONTROL-PLANE-046
+      setting = build(:tenant_setting, worker_settings: { "good_job_queues" => "within_5_seconds:1;within_30_seconds:2" })
+      expect(setting).to be_valid
+    end
+
     it "serves the platform-required queue for a stored allocation that predates it" do
       setting = build(:tenant_setting, worker_settings: { "good_job_queues" => "default:3;maintenance:2" })
 
       expect(setting.effective_worker_settings["good_job_queues"])
-        .to eq("default:3;maintenance:2;shadow_evaluation:1")
+        .to eq("within_30_seconds:2;within_5_minutes:2;within_5_seconds:1;within_1_hour:1;shadow_evaluation:1")
     end
 
     it "persists the platform-required queue when a stored allocation predates it" do
       setting = create(:tenant_setting, worker_settings: { "good_job_queues" => "default:3;maintenance:2" })
 
       expect(setting.reload.worker_settings["good_job_queues"])
-        .to eq("default:3;maintenance:2;shadow_evaluation:1")
+        .to eq("within_30_seconds:2;within_5_minutes:2;within_5_seconds:1;within_1_hour:1;shadow_evaluation:1")
     end
 
     it "normalizes integer values from string input" do
@@ -455,6 +460,33 @@ RSpec.describe TenantSetting do
   end
 
   describe ".resolve_worker_setting" do
+    # @spec RAILS-CONTROL-PLANE-051
+    it "reads shared startup settings under RLS and restores the unscoped caller" do
+      account = Account.order(:id).first || create(:account)
+      create(:tenant_setting, account: account, worker_settings: { "good_job_max_threads" => 7 })
+
+      TenantContext.with(nil) do
+        expect(described_class.resolve_worker_setting("good_job_max_threads",
+          env_key: "GOOD_JOB_MAX_THREADS", env: { "GOOD_JOB_MAX_THREADS" => "6" }, default: 7)).to eq(7)
+        expect(Current.account).to be_nil
+        expect(TenantContext.bypass_enabled?).to be(false)
+      end
+    end
+
+    # @spec RAILS-CONTROL-PLANE-051
+    it "keeps tenant-specific settings instead of selecting the bootstrap account" do
+      first = create(:account)
+      second = create(:account)
+      create(:tenant_setting, account: first, worker_settings: { "good_job_max_threads" => 7 })
+      create(:tenant_setting, account: second, worker_settings: { "good_job_max_threads" => 9 })
+
+      TenantContext.with(second) do
+        expect(described_class.resolve_worker_setting("good_job_max_threads",
+          env_key: "GOOD_JOB_MAX_THREADS", env: {}, default: 7)).to eq(9)
+        expect(Current.account).to eq(second)
+      end
+    end
+
     it "returns ENV value when no DB setting exists" do
       result = described_class.resolve_worker_setting(
         "temporal_workflow_slots",
@@ -497,7 +529,7 @@ RSpec.describe TenantSetting do
         env: { "GOOD_JOB_QUEUES" => "default:5;maintenance:3" },
         default: "default:3;maintenance:2"
       )
-      expect(result).to eq("default:5;maintenance:3;shadow_evaluation:1")
+      expect(result).to eq("within_30_seconds:4;within_5_minutes:3;within_5_seconds:1;within_1_hour:1;shadow_evaluation:1")
     end
 
     it "serves the platform-required queue when the stored allocation predates it" do
@@ -514,7 +546,7 @@ RSpec.describe TenantSetting do
         )
       end
 
-      expect(result).to eq("default:3;maintenance:2;shadow_evaluation:1")
+      expect(result).to eq("within_30_seconds:2;within_5_minutes:2;within_5_seconds:1;within_1_hour:1;shadow_evaluation:1")
     end
   end
 end

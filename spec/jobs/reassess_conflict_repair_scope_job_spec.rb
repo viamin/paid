@@ -8,6 +8,36 @@ RSpec.describe ReassessConflictRepairScopeJob do
   let(:requester) { create(:user, :member, account: project.account) }
   let(:run) { create(:agent_run, project:) }
 
+  context "when tenant setup stalls" do
+    around do |example|
+      original = described_class.perform_timeout
+      described_class.perform_timeout = 1
+      example.run
+    ensure
+      described_class.perform_timeout = original
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-015
+    it "bounds the complete perform and restores the caller's tenant context" do
+      job = described_class.new(run.id, requested_by_id: requester.id)
+      allow(job).to receive(:notify_terminal_failure)
+      allow(job).to receive(:tenant_account) do
+        Queue.new.pop
+      rescue StandardError
+        Queue.new.pop
+      end
+      original = [ Current.account, TenantContext.bypass_enabled? ]
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+      expect {
+        Timeout.timeout(4, Class.new(Exception)) { job.perform_now }
+      }.to raise_error(ApplicationJob::PerformTimeoutError)
+
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 3
+      expect([ Current.account, TenantContext.bypass_enabled? ]).to eq(original)
+    end
+  end
+
   it "reauthorizes the requester at execution time" do
     requester.membership_for(project.account).update!(role: :viewer)
 

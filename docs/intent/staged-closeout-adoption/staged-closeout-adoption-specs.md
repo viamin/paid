@@ -1,5 +1,13 @@
 # EARS Specs: Staged Closeout Adoption
 
+- [x] **STAGED-CLOSEOUT-ADOPTION-018** — An enabled recipe excluded from ordinary
+  pre-commit execution SHALL remain eligible for an authorized merged-revision
+  mapping. Approval and target revalidation SHALL reject a pre-merge mapping
+  whose recipe does not run before commits. Existing criterion, scope, review,
+  phase, freshness and execution-budget guards SHALL remain required.
+  *Test:* `spec/services/staged_closeout_adoption/mappings_spec.rb`,
+  `spec/jobs/closeout_verification_job_spec.rb`.
+
 - [x] **STAGED-CLOSEOUT-ADOPTION-017** — When assessing reviewed required-stage criteria, the analyzer SHALL require every bound criterion key exactly once without paraphrasing, and reject missing, renamed or duplicate identities through existing bounded response validation. A current all-satisfied historical report missing required keys MAY obtain a normal report-only repair when every required check is current, complete and successful; automatic repair SHALL retain prior reports/admissions and count them toward the existing per-source audit attempt cap. Valid unmet/unknown results SHALL NOT trigger this repair or authorize implementation or closure.
   *Test:* `spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb`, `spec/services/issues/auto_resolve_closeout_staged_retry_spec.rb`.
   *Issue:* #5194.
@@ -52,6 +60,9 @@
   *Test:* `spec/services/inbox/staged_closeout_progress_spec.rb`, `spec/requests/projects/staged_closeout_progress_spec.rb`, `spec/system/staged_closeout_progress_spec.rb`.
   *Issue:* #5078.
 
-- [x] **STAGED-CLOSEOUT-ADOPTION-015** — When the reviewed retry policy permits another attempt after a failed or expired verification, Paid SHALL admit a new uniquely identified generation after a bounded backoff, with at most three total attempts per admission identity, rechecking ordinary authority and target gates. It SHALL preserve old receipts and timestamps, converge concurrent observations, stop on cancellation or exhausted allowance, and recover missed retry observations with a bounded sweep. Empty retry policy SHALL permit one attempt. A current complete terminal staged observation MAY lift only the recent-PR-sync guard for report-only acceptance audits, never ordinary coding. An audit whose admission predates the current observation SHALL NOT close from its obsolete scope; unchanged intent and policy MAY obtain a new bounded normal audit without altering the original. Closed source issues SHALL admit no new verification or automatic audit. Progress SHALL expose the attempt allowance, retry wait or operator action without a create_pr loop.
-  *Test:* `spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb`, `spec/services/issues/auto_resolve_closeout_staged_retry_spec.rb`.
+- [x] **STAGED-CLOSEOUT-ADOPTION-015** — When the reviewed retry policy permits another attempt after a failed or expired verification, Paid SHALL admit a new uniquely identified generation after a bounded backoff, with at most three total attempts per admission identity, rechecking ordinary authority and target gates. It SHALL preserve old receipts and timestamps, converge concurrent observations, stop on cancellation or exhausted allowance, and recover missed retry observations with a bounded sweep. The sweep SHALL reconcile an observed mapping identity without repeatedly re-admitting sibling mappings, and a queued identity SHALL have at most one unfinished effective delivery while a finished or lost delivery remains recoverable without a new generation. Empty retry policy SHALL permit one attempt. A current complete terminal staged observation MAY lift only the recent-PR-sync guard for report-only acceptance audits, never ordinary coding. An audit whose admission predates the current observation SHALL NOT close from its obsolete scope; unchanged intent and policy MAY obtain a new bounded normal audit without altering the original. Closed source issues SHALL admit no new verification or automatic audit. Progress SHALL expose the attempt allowance, retry wait or operator action without a create_pr loop.
+  *Test:* `spec/services/closeout_verifications/admit_spec.rb`, `spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb`, `spec/services/issues/auto_resolve_closeout_staged_retry_spec.rb`.
   *Issue:* #5078.
+
+- [x] **STAGED-CLOSEOUT-ADOPTION-019** — Before a queued merged-revision verification starts native execution, Paid SHALL serialize its claim with ordinary queue admission, pass the shared hardware, infrastructure and spend gates for its compatible selected host, and reserve that host through the existing running AgentRun. Denial or a busy scheduler SHALL retain the queued attempt and an inspectable deferral reason without executing or consuming a new generation. Bounded periodic reconciliation SHALL reobserve queued attempts even with a one-attempt policy. Execution SHALL use the admitted host; live read-only measurements SHALL retain their existing execution path.
+  *Test:* `spec/services/closeout_verifications/execute_spec.rb`, `spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb`.

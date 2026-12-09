@@ -1,19 +1,45 @@
 # EARS Specs: Quality Feedback Loops
 
+- [x] **QUALITY-LOOPS-011** — After a review-goal agent returns, Paid SHALL
+  retain change detection and normal review completion without running coding
+  pre-commit requirements or automatically committing workspace changes.
+  Reviewer-directed validation and review publication SHALL retain their
+  existing behavior. Coding goals SHALL retain effective pre-commit checks,
+  failure policies and automatic commits.
+  *Code:* `app/temporal/activities/run_agent_activity.rb`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [x] **QUALITY-LOOPS-010** — Managed check recipes SHALL default to running
+  before commits. Authorized account, project and user settings SHALL preserve
+  an explicit `run_before_commit` choice, including specialized forms and
+  read-only summaries. Automatic mutation reporting and sweep discovery SHALL
+  exclude acceptance-only mutation recipes. When it is false, ordinary pre-commit
+  evaluation and automatic mutation hooks SHALL NOT execute that recipe, while
+  enabled recipes remain available through normal scoped prerequisite and
+  acceptance resolution. Disabled overrides, authorization, failure policies
+  and existing recipes SHALL retain their behavior.
+  *Test:* `spec/models/pre_commit_requirement_spec.rb`,
+  `spec/services/pre_commit_requirements/evaluate_spec.rb`,
+  `spec/services/containers/quality_hooks_spec.rb`,
+  `spec/services/quality_metrics/dashboard_stats_spec.rb`,
+  `spec/jobs/scheduled_mutation_sweep_job_spec.rb`,
+  `spec/requests/projects/pre_commit_requirements_spec.rb`.
+
 > Testable claims for the current shipped quality/backpressure mechanisms that
 > replaced the draft shapes from RDR-013. Status markers: `[x]` implemented ·
 > `[ ]` active gap · `[D]` deferred. Each ID is a grep target across specs,
 > tests, and code (`grep -r QUALITY-LOOPS-001`).
 
 - [x] **QUALITY-LOOPS-001** — The system SHALL resolve effective managed-project
-  pre-commit requirements by merging account-, user-, and project-scoped
+  check recipes by merging account-, user-, and project-scoped
   records by name with precedence `project > user > account`, and a disabled
   override SHALL suppress an inherited requirement with the same name.
   *Code:* `app/models/pre_commit_requirement.rb`.
   *Test:* `spec/models/pre_commit_requirement_spec.rb`.
 
 - [x] **QUALITY-LOOPS-002** — When pre-commit requirements are evaluated for an
-  agent run, the evaluator SHALL execute the effective requirements for the run
+  agent run, the evaluator SHALL execute the effective requirements enabled for
+  pre-commit execution for the run
   user/owner in the container, SHALL treat warn-mode failures as non-blocking,
   and SHALL treat block/auto-fix failures as blocking run feedback.
   *Code:* `app/services/pre_commit_requirements/evaluate.rb`.
@@ -103,3 +129,12 @@
   `app/services/dashboard/stats.rb`.
   *Test:* `spec/services/quality_metrics/collect_spec.rb`,
   `spec/services/dashboard/stats_spec.rb`.
+
+- [x] **QUALITY-LOOPS-012** — Quality collection SHALL aggregate statistics for
+  the versions exposed to a run in one query, preserving distinct run counts,
+  automated scored-metric and scoreable-run filters, tenant boundaries and
+  four-decimal averages. It SHALL reset empty exposed groups to zero/null and
+  leave unexposed versions unchanged.
+  *Code:* `QualityMetrics::Collect`.
+  *Test:* `spec/services/quality_metrics/collect_style_guide_version_stats_spec.rb`,
+  `spec/services/quality_metrics/collect_spec.rb`.

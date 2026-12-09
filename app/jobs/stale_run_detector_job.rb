@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
-# Detects agent runs stuck in "running", claimed-queued, or "paused" status
+require "temporalio/client"
+
+# Reconciles cleaned failed workflows and detects stuck agent runs
 # beyond the configured timeout thresholds.
 #
 # Running runs use adaptive goal-aware thresholds derived from recent healthy
@@ -20,7 +22,7 @@
 class StaleRunDetectorJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :maintenance
+queue_as :within_30_seconds
 
   good_job_control_concurrency_with(
     total_limit: 1,
@@ -52,6 +54,8 @@ class StaleRunDetectorJob < ApplicationJob
   # issue is persistent (e.g. misconfigured project, missing credentials).
   MAX_STALE_REQUEUES = AgentRun::MAX_STALE_REQUEUES
   MAX_STALE_SKIPS = AgentRun::MAX_STALE_SKIPS
+  FAILED_WORKFLOW_CHECK_LIMIT = 5
+  TERMINAL_CLEANUP_PHASES = %w[cleanup_execution_environment cleanup_services cleanup_worktree].freeze
 
   def perform
     job_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -63,6 +67,13 @@ class StaleRunDetectorJob < ApplicationJob
     reactivated = 0
     skipped = 0
     recovered_orphans = 0
+
+    cleaned_workflow_candidates.each do |agent_run|
+      resolved += 1 if reconcile_failed_workflow(agent_run)
+    rescue => e
+      Rails.logger.warn(message: "stale_run_detector.workflow_observation_failed",
+        agent_run_id: agent_run.id, error_class: e.class.name)
+    end
 
     stale_running_runs.find_each do |agent_run|
       resolved += 1 if resolve_stale_run(agent_run)
@@ -89,6 +100,18 @@ class StaleRunDetectorJob < ApplicationJob
         agent_run_id: agent_run.id,
         error: e.message
       )
+    end
+
+    stale_native_dispatches(claimed_threshold).find_each do |agent_run|
+      case TechnicalPrerequisites::ExecutionAdmission.recover_stale_dispatch(agent_run:, before: claimed_threshold)
+      when :requeued
+        unclaimed += 1
+      when :exhausted
+        resolved += 1
+      end
+    rescue => e
+      Rails.logger.error(message: "stale_run_detector.native_dispatch_recovery_failed",
+        agent_run_id: agent_run.id, error: e.message)
     end
 
     stale_paused_runs(paused_threshold).find_each do |agent_run|
@@ -141,6 +164,53 @@ class StaleRunDetectorJob < ApplicationJob
   end
 
   private
+
+  # @spec TEMPORAL-ORCHESTRATION-032
+  def cleaned_workflow_candidates
+    candidates = AgentRun.running
+      .where.not(temporal_workflow_id: [ nil, "", AgentRun::CLAIMED_SENTINEL ])
+      .where.not(id: AgentRun.awaiting_completion_verification.select(:id))
+      .where(container_id: nil, runner_handle: nil)
+      .where("COALESCE(service_container_ids, '[]'::jsonb) = '[]'::jsonb")
+      .where.not(id: Worktree.where.not(agent_run_id: nil).where.not(status: "cleaned").select(:agent_run_id))
+      .where(<<~SQL.squish)
+        COALESCE(worktree_path, '') = '' OR EXISTS (
+          SELECT 1 FROM worktrees WHERE worktrees.agent_run_id = agent_runs.id
+          AND worktrees.status = 'cleaned' AND worktrees.path = agent_runs.worktree_path)
+      SQL
+    TERMINAL_CLEANUP_PHASES.each do |key|
+      candidates = candidates.where(<<~SQL.squish, key)
+        (SELECT status FROM agent_run_phases
+         WHERE agent_run_id = agent_runs.id AND phase_key = ?
+         ORDER BY started_at DESC, id DESC LIMIT 1) = 'completed'
+      SQL
+    end
+    candidates.order(:id).limit(FAILED_WORKFLOW_CHECK_LIMIT)
+  end
+
+  def reconcile_failed_workflow(agent_run)
+    return false unless terminal_cleanup_complete?(agent_run)
+
+    identity = [ agent_run.temporal_workflow_id, agent_run.temporal_run_id ]
+    description = Paid.temporal_client.workflow_handle(identity.first, run_id: identity.last)
+      .describe(rpc_options: Temporalio::Client::RPCOptions.new(timeout: 5, override_retry: false))
+    return false unless description.status == Temporalio::Client::WorkflowExecutionStatus::FAILED
+
+    resolve_stale_run(agent_run, failed_workflow_identity: identity)
+  end
+
+  def terminal_cleanup_complete?(agent_run)
+    return false unless agent_run.status == "running"
+    return false if agent_run.external_metadata[AgentRun::COMPLETION_VERIFICATION_WITHHELD_METADATA_KEY]
+    return false if agent_run.container_id.present? || agent_run.runner_handle.present? || agent_run.service_container_ids.present?
+    worktrees = Worktree.where(agent_run_id: agent_run.id)
+    return false if worktrees.where.not(status: "cleaned").exists?
+    return false if agent_run.worktree_path.present? && !worktrees.where(path: agent_run.worktree_path, status: "cleaned").exists?
+
+    TERMINAL_CLEANUP_PHASES.all? do |key|
+      agent_run.agent_run_phases.where(phase_key: key).reorder(started_at: :desc, id: :desc).pick(:status) == "completed"
+    end
+  end
 
   # Finds issues stuck in paid_state=in_progress that have no active agent
   # run. This can happen when a Temporal workflow crashes before reaching a
@@ -249,6 +319,15 @@ class StaleRunDetectorJob < ApplicationJob
   # that never reached real agent execution.
   def stale_claimed_runs(threshold)
     AgentRun.stale_claimed.where("updated_at < ?", threshold)
+  end
+
+  # Native dispatches have no Temporal claim; the execution job consumes their token.
+  # @spec PARTIAL-CLOSEOUT-067
+  def stale_native_dispatches(threshold)
+    AgentRun.running.where(synthetic: true, started_at: nil, temporal_workflow_id: nil)
+      .where(goal: [ AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, AgentRun::CLOSEOUT_VERIFICATION_GOAL ])
+      .where("provisioning_started_at < ?", threshold)
+      .where("external_metadata -> 'native_queue_dispatch' ->> 'state' = ?", "queued")
   end
 
   # Runs stuck in "paused" whose pause timestamp is before the threshold.
@@ -533,24 +612,32 @@ class StaleRunDetectorJob < ApplicationJob
     )
   end
 
-  def resolve_stale_run(agent_run)
+  def resolve_stale_run(agent_run, failed_workflow_identity: nil)
     old_resources = {}
 
     agent_run.with_lock do
       agent_run.reload
       return false if agent_run.finished?
+      if failed_workflow_identity
+        return false unless [ agent_run.temporal_workflow_id, agent_run.temporal_run_id ] == failed_workflow_identity
+        return false unless terminal_cleanup_complete?(agent_run)
+      end
 
       old_resources = captured_resources(agent_run)
 
       agent_run.update!(
-        status: "timeout",
+        status: failed_workflow_identity ? "failed" : "timeout",
         completed_at: Time.current,
-        error_message: "#{AgentRun::STALE_DETECTOR_ERROR_PREFIX}: stuck in '#{agent_run.status}' beyond timeout threshold",
+        error_message: failed_workflow_identity ? "Temporal workflow failed after verified cleanup" :
+          "#{AgentRun::STALE_DETECTOR_ERROR_PREFIX}: stuck in '#{agent_run.status}' beyond timeout threshold",
         duration_seconds: agent_run.duration
       )
-      agent_run.log!("system", "Run marked as timed out by stale run detector")
+      agent_run.log!("system", failed_workflow_identity ? "Failed workflow reconciled after cleanup" :
+        "Run marked as timed out by stale run detector")
 
-      update_issue_state_after_terminal_recovery(agent_run)
+      unless failed_workflow_identity && agent_run.issue&.paid_state == "manual_review"
+        update_issue_state_after_terminal_recovery(agent_run)
+      end
 
       Rails.logger.warn(
         message: "stale_run_detector.resolved_stale_run",
@@ -562,7 +649,7 @@ class StaleRunDetectorJob < ApplicationJob
       )
     end
 
-    cleanup_docker_resources_by_id(agent_run, old_resources)
+    cleanup_docker_resources_by_id(agent_run, old_resources) unless failed_workflow_identity
 
     true
   end

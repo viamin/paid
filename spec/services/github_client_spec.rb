@@ -1010,7 +1010,7 @@ RSpec.describe GithubClient do
       let(:check_runs_payload) do
         [
           {
-            id: 1, name: "rspec", status: "completed", conclusion: "failure",
+            id: 1, head_sha: "abc123", app: { slug: "github-actions" }, name: "rspec", status: "completed", conclusion: "failure",
             html_url: "https://github.com/owner/repo/runs/1",
             details_url: "https://github.com/owner/repo/actions/runs/100/job/1",
             output: { title: "RSpec", summary: "1 failure", text: "role root does not exist" }
@@ -1046,13 +1046,35 @@ RSpec.describe GithubClient do
         expect(result.first).to include(
           id: 1,
           name: "rspec",
+          head_sha: "abc123",
+          app_slug: "github-actions",
           conclusion: "failure",
+          workflow_run_id: 100,
           job_id: "1"
         )
         expect(result.first[:output_text]).to include("1 failure")
         expect(result.second).to include(job_id: nil)
         expect(result.third).to include(output_text: "")
       end
+    end
+
+    # @spec STAGED-CI-010
+    it "does not infer an Actions run from foreign or malformed job URLs" do
+      urls = [
+        "https://github.com/other/repo/actions/runs/100/job/1",
+        "https://github.com.evil.example/owner/repo/actions/runs/100/job/1",
+        "http://github.com/owner/repo/actions/runs/100/job/1",
+        "https://github.com/owner/repo/actions/runs/100/job/1/extra",
+        "https://github.com/owner/repo/actions/runs/0/job/1", nil
+      ]
+      stub_request(:get, "#{api_base}/repos/#{repo}/commits/#{ref}/check-runs")
+        .with(query: hash_including("per_page" => "100", "page" => "1"))
+        .to_return(status: 200, body: {
+          total_count: urls.size,
+          check_runs: urls.map.with_index { |url, id| { id: id, details_url: url } }
+        }.to_json, headers: { "Content-Type" => "application/json" })
+
+      expect(client.check_runs_for_ref(repo, ref).map { |check| check[:workflow_run_id] }).to all(be_nil)
     end
 
     context "when ref does not exist" do
@@ -1129,9 +1151,9 @@ RSpec.describe GithubClient do
 
         expect(result).to eq([
           { id: 11, workflow_id: 1, name: "CI", status: "completed", conclusion: "success",
-            head_sha: sha, html_url: "https://github.com/owner/repo/actions/runs/11" },
+            head_sha: sha, html_url: "https://github.com/owner/repo/actions/runs/11", superseded_run_ids: [] },
           { id: 12, workflow_id: 2, name: "Lint", status: "completed", conclusion: "failure",
-            head_sha: sha, html_url: "https://github.com/owner/repo/actions/runs/12" }
+            head_sha: sha, html_url: "https://github.com/owner/repo/actions/runs/12", superseded_run_ids: [] }
         ])
       end
     end
@@ -1153,7 +1175,216 @@ RSpec.describe GithubClient do
         result = client.workflow_runs_for_sha(repo, sha)
 
         expect(result.size).to eq(1)
-        expect(result.first).to include(id: 22, conclusion: "success")
+        expect(result.first).to include(id: 22, conclusion: "success", superseded_run_ids: [ 11 ])
+      end
+    end
+
+    # @spec STAGED-CI-010
+    it "proves only same-workflow and exact-head supersession regardless of response order" do
+      stub_workflow_runs([
+        { id: 11, workflow_id: 1, head_sha: sha },
+        { id: 12, workflow_id: 1, head_sha: "other" },
+        { id: 13, workflow_id: 2, head_sha: sha },
+        { id: 22, workflow_id: 1, head_sha: sha }
+      ])
+
+      runs = client.workflow_runs_for_sha(repo, sha)
+
+      expect(runs.find { |run| run[:workflow_id] == 1 }).to include(id: 22, superseded_run_ids: [ 11 ])
+      expect(runs.find { |run| run[:workflow_id] == 2 }).to include(superseded_run_ids: [])
+    end
+
+    # @spec STAGED-CI-010
+    it "does not prove supersession from an incomplete response below the page limit" do
+      stub_workflow_runs([
+        { id: 11, workflow_id: 1, head_sha: sha },
+        { id: 22, workflow_id: 1, head_sha: sha }
+      ], total_count: 3)
+
+      runs = client.workflow_runs_for_sha(repo, sha)
+
+      expect(runs.first).to include(superseded_run_ids: [])
+      expect(runs.last).to include(name: "truncated_results_sentinel", conclusion: "failure")
+    end
+
+    # @spec AUTO-MERGE-016
+    context "with optional screenshot startup failures" do
+      let(:repo) { "viamin/paid" }
+      let(:workflow_path) { ".github/workflows/pr-screenshots-publish.yml" }
+      let(:screenshot_run) do
+        { id: 22, workflow_id: 2, name: "PR Screenshots Publish", path: workflow_path,
+          status: "completed", conclusion: "startup_failure", head_sha: sha }
+      end
+      let(:ci_run) { { id: 11, workflow_id: 1, name: "CI", status: "completed", conclusion: "success", head_sha: sha } }
+      let(:workflow_metadata) { { id: 2, path: workflow_path, state: "disabled_manually" } }
+
+      def stub_workflow_state(body:, status: 200)
+        stub_request(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+          .with(headers: { "Cache-Control" => "no-cache" })
+          .to_return(status: status, body: body.to_json, headers: { "Content-Type" => "application/json" })
+      end
+
+      before do
+        stub_workflow_runs([ ci_run, screenshot_run ])
+        stub_workflow_state(body: workflow_metadata)
+      end
+
+      %w[pr-screenshots.yml pr-screenshots-publish.yml].each do |filename|
+        context "with disabled #{filename}" do
+          let(:workflow_path) { ".github/workflows/#{filename}" }
+
+          it "excludes only the startup failure after an uncached identity-bound read" do
+            expect(client.workflow_runs_for_sha(repo, sha)).to contain_exactly(hash_including(id: 11))
+            expect(WebMock).to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2").once
+          end
+        end
+      end
+
+      it "normalizes the observed ref suffix without changing provider workflow identity" do
+        screenshot_run[:path] += "@refs/heads/main"
+        stub_workflow_runs([ ci_run, screenshot_run ])
+        expect(client.workflow_runs_for_sha(repo, sha)).to contain_exactly(hash_including(id: 11))
+        expect(WebMock).to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2").once
+      end
+
+      context "with another repository" do
+        let(:repo) { "owner/repo" }
+
+        it "retains the failure even when the workflow path matches" do
+          expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+          expect(WebMock).not_to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+        end
+      end
+
+      [ "active", "disabled_inactivity", "disabled_fork", nil ].each do |state|
+        context "with provider state #{state.inspect}" do
+          let(:workflow_metadata) { { id: 2, path: workflow_path, state: state } }
+
+          it "retains the blocking run" do
+            expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22, conclusion: "startup_failure"))
+          end
+        end
+      end
+
+      [ nil, [], "invalid" ].each do |value|
+        context "with malformed workflow metadata #{value.inspect}" do
+          let(:workflow_metadata) { value }
+
+          it "retains the blocking run" do
+            expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+          end
+        end
+      end
+
+      [ 999, "2", 2.0, nil ].each do |id|
+        context "with provider workflow identity #{id.inspect}" do
+          let(:workflow_metadata) { { id: id, path: workflow_path, state: "disabled_manually" } }
+
+          it "retains the failure" do
+            expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+          end
+        end
+      end
+
+      it "retains mismatched provider paths" do
+        workflow_metadata[:path] = ".github/workflows/security.yml"
+        stub_workflow_state(body: workflow_metadata)
+        expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+      end
+
+      [ 403, 404, 503 ].each do |status|
+        it "retains the complete inventory when optional metadata returns #{status}" do
+          stub_workflow_state(body: { message: "Unavailable" }, status: status)
+          expect(GithubHealthState).not_to receive(:current)
+          expect(client.workflow_runs_for_sha(repo, sha)).to contain_exactly(hash_including(id: 11), hash_including(id: 22))
+        end
+      end
+
+      it "preserves global authentication handling for expired credentials" do
+        stub_workflow_state(body: { message: "Bad credentials" }, status: 401)
+        expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::AuthenticationError)
+      end
+
+      it "preserves global rate-limit handling for HTTP 403" do
+        reset_at = 30.minutes.from_now
+        stub_workflow_state(body: { message: "API rate limit exceeded" }, status: 403)
+        allow(client.client).to receive(:rate_limit)
+          .and_return(instance_double(Octokit::RateLimit, resets_at: reset_at, remaining: 0, limit: 5000))
+        expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::RateLimitError)
+        expect(GithubHealthState.find_by(endpoint: health_endpoint)).to be_rate_limited
+      end
+
+      it "preserves global HTTP 429 errors with the installed Octokit classification" do
+        stub_workflow_state(body: { message: "API rate limit exceeded" }, status: 429)
+        expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::ApiError) { |error| expect(error.status).to eq(429) }
+      end
+
+      it "retains the inventory on optional transport failure without opening the shared circuit" do
+        stub_request(:get, "#{api_base}/repos/#{repo}/actions/workflows/2").to_raise(Faraday::ConnectionFailed.new("unavailable"))
+        expect(GithubHealthState).not_to receive(:current)
+        expect(client.workflow_runs_for_sha(repo, sha)).to contain_exactly(hash_including(id: 11), hash_including(id: 22))
+      end
+
+      %w[failure cancelled action_required success].each do |conclusion|
+        it "retains actual #{conclusion} observations" do
+          screenshot_run[:conclusion] = conclusion
+          stub_workflow_runs([ ci_run, screenshot_run ])
+          expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22, conclusion: conclusion))
+          expect(WebMock).not_to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+        end
+      end
+
+      %w[ci.yml system_tests.yml security.yml unknown.yml].each do |filename|
+        context "with #{filename}" do
+          let(:workflow_path) { ".github/workflows/#{filename}" }
+
+          it "retains the workflow regardless of disabled state" do
+            expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+            expect(WebMock).not_to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+          end
+        end
+      end
+
+      it "retains mismatched HEAD observations" do
+        screenshot_run[:head_sha] = "other"
+        stub_workflow_runs([ ci_run, screenshot_run ])
+        expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+        expect(WebMock).not_to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+      end
+
+      [ [ :id, 0 ], [ :workflow_id, "2" ], [ :status, "queued" ] ].each do |field, value|
+        it "retains malformed or incomplete run #{field}" do
+          screenshot_run[field] = value
+          stub_workflow_runs([ ci_run, screenshot_run ])
+          expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(conclusion: "startup_failure"))
+          expect(WebMock).not_to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+        end
+      end
+
+      [ 1, 3, "2", 2.0, nil ].each do |count|
+        it "retains all evidence with incomplete or invalid total #{count.inspect}" do
+          stub_request(:get, "#{api_base}/repos/#{repo}/actions/runs")
+            .with(query: hash_including("head_sha" => sha, "per_page" => "100"))
+            .to_return(status: 200, body: { total_count: count, workflow_runs: [ ci_run, screenshot_run ] }.to_json,
+              headers: { "Content-Type" => "application/json" })
+          expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22), hash_including(name: "truncated_results_sentinel"))
+          expect(WebMock).not_to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+        end
+      end
+
+      it "does not make failed CI green when an optional startup is excluded" do
+        ci_run[:conclusion] = "failure"
+        stub_workflow_runs([ ci_run, screenshot_run ])
+        runs = client.workflow_runs_for_sha(repo, sha)
+        expect(runs).to contain_exactly(hash_including(id: 11, conclusion: "failure"))
+        expect(Reviews::ChecksStatus.all_green?(runs)).to be(false)
+      end
+
+      it "restores ordinary handling immediately after re-enablement" do
+        expect(client.workflow_runs_for_sha(repo, sha)).to contain_exactly(hash_including(id: 11))
+        stub_workflow_state(body: workflow_metadata.merge(state: "active"))
+        expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+        expect(WebMock).to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2").twice
       end
     end
 
@@ -1745,14 +1976,14 @@ RSpec.describe GithubClient do
                           isResolved: false,
                           firstComment: {
                             nodes: [
-                              { id: "comment_1", body: "Fix this", path: "app/model.rb", line: 10,
+                              { id: "comment_1", body: "Fix this", path: "app/model.rb", line: 10, createdAt: "2026-12-07T12:00:00Z",
                                 author: { login: "reviewer" } }
                             ]
                           },
                           recentComments: {
                             totalCount: 1,
                             nodes: [
-                              { id: "comment_1", body: "Fix this", path: "app/model.rb", line: 10,
+                              { id: "comment_1", body: "Fix this", path: "app/model.rb", line: 10, createdAt: "2026-12-07T12:00:00Z",
                                 author: { login: "reviewer" } }
                             ]
                           }
@@ -1784,6 +2015,15 @@ RSpec.describe GithubClient do
           )
       end
 
+      it "preserves existing review-thread receipt digests" do # @spec FOCUSED-RUN-011
+        thread = client.review_threads(repo, 42).first
+        legacy_thread = thread.merge(comments: thread.fetch(:comments).map { |comment|
+          comment.merge(created_at: "2026-12-07T12:00:00Z")
+        })
+
+        expect(ReviewThreads::ContentDigest.call(thread)).to eq(ReviewThreads::ContentDigest.call(legacy_thread))
+      end
+
       it "returns threads with resolution status and comments" do
         result = client.review_threads(repo, 42)
 
@@ -1795,7 +2035,10 @@ RSpec.describe GithubClient do
         expect(result.first[:comments].first[:body]).to eq("Fix this")
         expect(result.first[:comments].first[:path]).to eq("app/model.rb")
         expect(result.first[:comments].first[:line]).to eq(10)
-        expect(result.first[:comments].first[:author]).to eq("reviewer")
+        expect(result.first[:comments].first).to include(
+          author: "reviewer",
+          created_at: "2026-12-07T12:00:00Z"
+        )
 
         expect(result.last[:is_resolved]).to be true
       end
