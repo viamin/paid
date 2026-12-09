@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe Activities::ResolveReviewThreadsActivity do
-  let(:project) { create(:project) }
+  let(:project) { create(:project, allowed_github_usernames: [ "viamin" ]) }
   let(:agent_run) do
     create(:agent_run, :running,
       project: project,
@@ -129,7 +129,8 @@ RSpec.describe Activities::ResolveReviewThreadsActivity do
       it "resolves a finding when its assessed head and thread version are unchanged" do
         agent_run.update!(status: "no_output", error_message: "no_changes")
         ReviewThreads::FollowupAssessment.record!(agent_run, status: "authorized", reason: "supported_resolution",
-          head_sha: "assessed-head", thread_versions: thread_versions)
+          head_sha: "assessed-head",
+          thread_versions: ReviewThreads::FollowupAssessment.versions_for([ assessed_thread ], project: project))
         expect(github_client).not_to receive(:pull_request)
         allow(github_client).to receive(:pull_request_ref_oids).with(project.full_name, 42)
           .and_return(base: "base-sha", head: "assessed-head")
