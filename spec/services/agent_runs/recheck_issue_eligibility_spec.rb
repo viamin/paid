@@ -116,6 +116,15 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(run.reload.status).to eq("queued")
     end
 
+    it "preserves an already queued review without cancelling its authority" do
+      run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
+        goal: "review", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+      original = run.attributes
+
+      expect(described_class.call(run)).to be false
+      expect(run.reload.attributes).to eq(original)
+    end
+
     it "preserves an already claimed workflow owner" do
       run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
         goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number,

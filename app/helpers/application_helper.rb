@@ -292,7 +292,7 @@ module ApplicationHelper
     label = Issue::PAUSED_LABEL
     if issue.is_pull_request?
       "Pause #{kind} ##{number}? Automatic PR scans and unclaimed repairs will wait; " \
-        "active work and manual requests continue. Adds a #{label} label on GitHub."
+        "admitted work and manual requests continue. Adds a #{label} label on GitHub."
     else
       "Pause #{kind} ##{number}? Automation will skip it and a #{label} label is added on GitHub."
     end
