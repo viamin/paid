@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
+--default-path .
+--pattern {spec/services/conflict_repairs/reassess_scope_spec.rb}
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/standalone-scope-red.json
+--seed 6241
