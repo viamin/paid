@@ -609,6 +609,21 @@ class Issue < ApplicationRecord
     update!(tdd_review_state: "changes_requested", tdd_review_head_sha: head_sha)
   end
 
+  # @spec PR-ESCALATION-033
+  def mark_pr_ready!(head_sha:, expected_phase:)
+    with_lock do
+      return false unless pr_review_phase == expected_phase
+
+      attrs = { pr_review_phase: "ready" }
+      if head_sha.blank?
+        attrs.merge!(pr_ready_cycle_started_at: nil, pr_ready_cycle_head_sha: nil)
+      elsif pr_ready_cycle_head_sha != head_sha || pr_ready_cycle_started_at.blank?
+        attrs.merge!(pr_ready_cycle_started_at: Time.current, pr_ready_cycle_head_sha: head_sha)
+      end
+      update!(attrs)
+    end
+  end
+
   # Releases the escalation hold and returns the PR to an automation-managed
   # phase. Owner-initiated clearings also restart the attempt counters: they
   # measure attempts since the owner last looked, and escalation is the moment
@@ -623,6 +638,8 @@ class Issue < ApplicationRecord
     attrs = {
       labels: labels - [ ESCALATED_LABEL, DISMISS_ESCALATION_LABEL ],
       pr_review_phase: draft ? "restarted" : "ready",
+      pr_ready_cycle_started_at: nil,
+      pr_ready_cycle_head_sha: nil,
       pr_escalation_reason: nil,
       awaiting_approval_since: nil,
       ci_retry_requested_at: nil

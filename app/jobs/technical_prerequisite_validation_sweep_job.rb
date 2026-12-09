@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class TechnicalPrerequisiteValidationSweepJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   BATCH_SIZE = 100
 

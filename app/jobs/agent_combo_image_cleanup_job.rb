@@ -14,7 +14,7 @@
 # are left alone — this job only reaps what ComboImageBuilder produced.
 # Scheduled via GoodJob cron.
 class AgentComboImageCleanupJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_1_hour
 
   RETENTION = 7.days
 

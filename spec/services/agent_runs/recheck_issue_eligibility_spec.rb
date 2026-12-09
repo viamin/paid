@@ -32,6 +32,151 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     expect(run.temporal_workflow_id).to be_nil
   end
 
+  # @spec AUTOMATION-ACTIVATION-004
+  context "when automatic work targets a paused pull request" do
+    let(:pr_issue) { create(:issue, :pull_request, project:, paused: true) }
+
+    before do
+      labels_url = %r{\Ahttps://api\.github\.com/repos/#{Regexp.escape(project.full_name)}/issues/\d+/labels}
+      stub_request(:post, labels_url).to_return(status: 200, body: "[]",
+        headers: { "Content-Type" => "application/json" })
+      stub_request(:delete, labels_url).to_return(status: 204)
+    end
+
+    it "defers an unclaimed repair without changing its identity or queue age" do
+      run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+      original = run.attributes
+
+      expect(described_class.call(run)).to be true
+      expect(run.reload.attributes).to eq(original)
+    end
+
+    it "rechecks the PR rather than its paused source issue" do
+      source = create(:issue, project:, paused: true)
+      pr_issue.update!(paused: false)
+      run = create(:agent_run, :queued, :automatic, project:, issue: source,
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+
+      expect(described_class.call(run)).to be false
+      expect(run.reload.status).to eq("queued")
+    end
+
+    it "defers a repair whose issue association is the source issue" do
+      source = create(:issue, project:)
+      run = create(:agent_run, :queued, :automatic, project:, issue: source,
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+
+      expect(described_class.call(run)).to be true
+      expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil)
+    end
+
+    it "preserves explicit manual authority" do
+      run = create(:agent_run, :queued, project:, issue: pr_issue, trigger_type: "manual",
+        initiating_user: project.created_by, goal: "create_pr", auto_pick: false,
+        source_pull_request_number: pr_issue.github_number)
+
+      expect(described_class.call(run)).to be false
+      expect(run.reload.status).to eq("queued")
+    end
+
+    it "defers an automatic repair that inherited manual queue priority" do
+      run = create(:agent_run, :queued, project:, issue: pr_issue, trigger_type: "manual",
+        initiating_user: nil, goal: "create_pr", auto_pick: false,
+        source_pull_request_number: pr_issue.github_number)
+      original = run.attributes
+
+      expect(described_class.call(run)).to be true
+      expect(run.reload.attributes).to eq(original)
+    end
+
+    it "defers an automatic follow-up even when it carries its initiating user" do
+      run = create(:agent_run, :queued, project:, issue: pr_issue, trigger_type: "manual",
+        initiating_user: project.created_by, goal: "create_pr", auto_pick: false,
+        source_pull_request_number: pr_issue.github_number,
+        external_metadata: { "automatic_authorization" => true })
+      original = run.attributes
+
+      expect(described_class.call(run)).to be true
+      expect(run.reload.attributes).to eq(original)
+    end
+
+    it "observes a newly synchronized pause despite a cached issue association" do
+      pr_issue.update_columns(paused: false, paused_at: nil)
+      run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+      expect(run.issue.paused?).to be false
+
+      fetcher = Activities::FetchIssuesActivity.new
+      expect(fetcher.send(:sync_paused_state, project,
+        [ { id: pr_issue.id, github_state: "open", labels: [ Issue::PAUSED_LABEL ] } ])).to be true
+
+      expect(run.issue.paused?).to be false
+      expect(described_class.call(run)).to be true
+      expect(run.reload.status).to eq("queued")
+    end
+
+    it "preserves an already queued review without cancelling its authority" do
+      run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
+        goal: "review", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+      original = run.attributes
+
+      expect(described_class.call(run)).to be false
+      expect(run.reload.attributes).to eq(original)
+    end
+
+    it "preserves an already claimed workflow owner" do
+      run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number,
+        temporal_workflow_id: "existing-pr-repair-workflow")
+      original = run.attributes
+
+      expect(described_class.call(run, after_claim: true)).to be false
+      expect(run.reload.attributes).to eq(original)
+    end
+
+    it "lets the same queued repair proceed after the PR resumes" do
+      run = create(:agent_run, :queued, :automatic, project:, issue: pr_issue,
+        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+      expect(described_class.call(run)).to be true
+
+      pr_issue.update!(paused: false)
+
+      expect(described_class.call(run)).to be false
+      expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil)
+    end
+
+    context "when a local and upstream PR share a number" do
+      let(:upstream_pr) do
+        create(:issue, :pull_request, project:, github_number: pr_issue.github_number,
+          source: Issue::UPSTREAM_PULL_REQUEST_SOURCE,
+          github_html_url: "https://github.com/upstream/repository/pull/#{pr_issue.github_number}")
+      end
+
+      before do
+        pr_issue.update!(paused: false)
+        upstream_pr.update_columns(paused: true)
+      end
+
+      it "does not defer a local repair because the upstream PR is paused" do
+        source = create(:issue, project:)
+        run = create(:agent_run, :queued, :automatic, project:, issue: source,
+          goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+
+        expect(described_class.call(run)).to be false
+        expect(run.reload.status).to eq("queued")
+      end
+
+      it "defers the repair associated with the paused upstream PR" do
+        run = create(:agent_run, :queued, :automatic, project:, issue: upstream_pr,
+          goal: "create_pr", auto_pick: false, source_pull_request_number: upstream_pr.github_number)
+
+        expect(described_class.call(run)).to be true
+        expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil)
+      end
+    end
+  end
+
   # @spec EAGER-QUEUE-018
   it "retires an unclaimed automatic non-auto-pick replacement while preserving a manual pushed result" do
     issue = create(:issue, project:, github_state: "open")

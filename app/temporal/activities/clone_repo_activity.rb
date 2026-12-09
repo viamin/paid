@@ -1,10 +1,7 @@
 # frozen_string_literal: true
 
 module Activities
-  # Clones a repository and creates a working branch inside an already-provisioned container.
-  #
-  # Replaces the host-side CreateWorktreeActivity. Git operations run inside
-  # the container, authenticated via the git credential helper proxy.
+  # Clones a repository and installs Paid's hooks inside the run's container.
   class CloneRepoActivity < BaseActivity
     activity_name "CloneRepo"
 
@@ -14,13 +11,18 @@ module Activities
       agent_run_id = input[:agent_run_id]
       agent_run = AgentRun.find(agent_run_id)
       track_phase(agent_run_id: agent_run_id, phase_key: "clone_repo", phase_group: "setup", agent_run: agent_run) do
+        recovered = with_periodic_heartbeat("clone_repo.recover_environment", agent_run_id: agent_run_id) do
+          ReviewDependencyImages::RecoverCheckout.call(run: agent_run)
+        end
         container_service = reconnect_container(agent_run)
         git_ops = Containers::GitOperations.new(
           container_service: container_service,
           agent_run: agent_run
         )
 
-        if agent_run.existing_pr?
+        if recovered
+          restore_review_checkout(agent_run, git_ops)
+        elsif agent_run.existing_pr?
           heartbeat("clone_repo.fetch_pr_branch", agent_run_id: agent_run_id)
           branch_name = fetch_pr_branch(agent_run)
           with_periodic_heartbeat("clone_repo.checkout_existing_pr", agent_run_id: agent_run_id, branch_name: branch_name) do
@@ -35,12 +37,7 @@ module Activities
           end
         end
 
-        begin
-          ReviewDependencyImages::Verify.call(run: agent_run, container_service: container_service)
-        rescue ArgumentError, ActiveRecord::RecordNotFound, KeyError => error
-          ReviewDependencyImages::AutomaticSelection.record_unavailable!(agent_run, reason: "checkout_verification_failed")
-          raise Temporalio::Error::ApplicationError.new(error.message, type: "PreparedReviewEnvironmentUnavailable", non_retryable: true)
-        end
+        container_service, git_ops = verify_review_checkout(agent_run, container_service, git_ops)
 
         heartbeat("clone_repo.install_hooks", agent_run_id: agent_run_id, branch_name: agent_run.branch_name)
         git_ops.install_artifact_excludes
@@ -65,9 +62,39 @@ module Activities
 
         { agent_run_id: agent_run_id, branch_name: agent_run.branch_name }
       end
+    rescue ReviewDependencyImages::Selection::UnavailableError => error
+      ReviewDependencyImages::AutomaticSelection.record_unavailable!(agent_run, reason: "checkout_verification_failed")
+      raise Temporalio::Error::ApplicationError.new(error.message, type: "PreparedReviewEnvironmentUnavailable", non_retryable: true)
     end
 
     private
+
+    def verify_review_checkout(agent_run, container_service, git_ops)
+      selected = agent_run.external_metadata[ReviewDependencyImages::Selection::KEY]&.deep_dup
+      selected_container_id = agent_run.container_id
+      ReviewDependencyImages::Verify.call(run: agent_run, container_service: container_service)
+      [ container_service, git_ops ]
+    rescue ArgumentError, ActiveRecord::RecordNotFound, KeyError => error
+      recovered = with_periodic_heartbeat("clone_repo.recover_environment", agent_run_id: agent_run.id) do
+        ReviewDependencyImages::RecoverCheckout.call(run: agent_run, rejected_selection: selected, rejected_container_id: selected_container_id)
+      end
+      raise ReviewDependencyImages::Selection::UnavailableError, error.message unless recovered
+
+      container_service = reconnect_container(agent_run)
+      git_ops = Containers::GitOperations.new(container_service: container_service, agent_run: agent_run)
+      restore_review_checkout(agent_run, git_ops)
+      [ container_service, git_ops ]
+    end
+
+    def restore_review_checkout(agent_run, git_ops)
+      with_periodic_heartbeat("clone_repo.restore_review_checkout", agent_run_id: agent_run.id) do
+        fetch_pr_branch(agent_run)
+        git_ops.clone_and_restore_branch(branch_name: agent_run.branch_name, base_commit_sha: agent_run.base_commit_sha,
+          pull_request_number: agent_run.source_pull_request_number)
+        # A moving remote branch cannot renew the head admitted by the first checkout.
+        git_ops.checkout_commit(agent_run.expected_remote_head_sha)
+      end
+    end
 
     def fetch_pr_branch(agent_run)
       project = agent_run.project

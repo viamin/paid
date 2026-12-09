@@ -119,6 +119,16 @@ RSpec.describe Automation::ReviewMethods::PaidAgent do
       expect(plugin.decision.type).to eq("queue_review_run")
     end
 
+    it "preserves the test-contract purpose on mixed-method retries" do # @spec TDD-PR-008
+      config = build_config(paid_agent: { "enabled" => true }, copilot: { "enabled" => true })
+      plugin = build_plugin(
+        config: config,
+        triggers: [ { type: "review_goal_retry", tdd_review_purpose: "test_contract" } ]
+      )
+
+      expect(plugin.decision.to_h).to include(tdd_review_purpose: "test_contract")
+    end
+
     it "returns nil when no paid_agent trigger is present" do
       plugin = build_plugin(config: build_config(paid_agent: { "enabled" => true }))
 

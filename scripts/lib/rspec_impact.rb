@@ -57,6 +57,13 @@ module Paid
       output
     end
 
+    # @spec TEST-SUITE-055 TEST-SUITE-056
+    def ancestor?(root, ancestor, descendant)
+      _output, _error, status = Open3.capture3("git", "-C", root, "merge-base", "--is-ancestor", revision(ancestor), revision(descendant))
+      check([ 0, 1 ].include?(status.exitstatus), "history_unavailable")
+      status.success?
+    end
+
     def inventory(root, sha)
       git(root, "ls-tree", "-r", "--name-only", "-z", revision(sha), "--", "spec/")
         .split("\0").select { |path| RspecShards.eligible?(path) }.sort
@@ -124,10 +131,10 @@ module Paid
       def age = data.fetch("max_age_seconds")
       def workflows = data.fetch("required_workflows")
 
-      # @spec TEST-SUITE-035
-      def conservative?(paths)
+      # @spec TEST-SUITE-035 TEST-SUITE-057
+      def conservative?(paths, known_inputs: [])
         paths.any? do |path|
-          !(RspecShards.eligible?(path) || (path.end_with?(".rb") && path.start_with?("app/", "lib/")))
+          !(RspecShards.eligible?(path) || (path.end_with?(".rb") && path.start_with?("app/", "lib/")) || known_inputs.include?(path))
         end
       end
 

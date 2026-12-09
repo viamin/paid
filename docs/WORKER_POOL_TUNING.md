@@ -1,81 +1,100 @@
 # Worker Pool Tuning Guide
 
-This document covers optimal configuration for the two worker systems in Paid:
-**GoodJob** (background jobs) and **Temporal** (workflow orchestration).
+Paid uses GoodJob for background jobs and Temporal for durable agent workflows.
+Their thread and activity limits are separate from Docker resource admission.
 
-## GoodJob Configuration
+## GoodJob latency pools
 
-GoodJob processes background jobs using a thread pool backed by PostgreSQL.
+Queue names state the intended wait until a due job starts, not its completion
+or provider-response time. Every job, including namespaced and inherited jobs,
+is reviewed in `spec/config/application_job_queue_priority_spec.rb`.
 
-### Environment Variables
+| Queue | Start target | Default threads | Work |
+| --- | --- | --- | --- |
+| `within_5_seconds` | 5 seconds | 1 | Chat turns, confirmations, chat resumption, live broadcasts |
+| `within_30_seconds` | 30 seconds | 2 | Agent dispatch/cancellation, credential validation, user-awaited intake questions, active-container metrics, time-sensitive recovery |
+| `within_5_minutes` | 5 minutes | 2 | Workspace provisioning, acceptance scheduling, ordinary automation |
+| `within_1_hour` | 1 hour | 1 | Profile recalculation, historical analytics, enrichment, retention |
+| `shadow_evaluation` | 1 hour | 1 | Isolated long-running external evaluations |
 
-| Variable | Default | Description |
-|---|---|---|
-| `GOOD_JOB_EXECUTION_MODE` | `async_server` | `async_server` (in-process) or `external` (dedicated worker) |
-| `GOOD_JOB_MAX_THREADS` | `12` | Worker thread pool size |
-| `GOOD_JOB_QUEUES` | `default:3;maintenance:2;metrics:2;knowledge:3;low_priority:1;shadow_evaluation:1` | Per-queue thread caps (semicolons create independent pools) |
-| `GOOD_JOB_POLL_INTERVAL` | `3` | Seconds between DB polls for new jobs |
-| `GOOD_JOB_SHUTDOWN_TIMEOUT` | `25` | Seconds to wait for in-flight jobs during shutdown |
-| `GOOD_JOB_ENABLE_CRON` | `true` | Enable cron-scheduled jobs |
+Targets measure waiting until execution starts, not time until completion.
+Background workspace preparation, intake-question generation and credential
+validation stay outside the single interactive thread.
 
-A tenant can persist its own `good_job_queues` allocation in the tenant
-configuration, and that stored allocation wins over the environment. The
-platform-required queues are always re-added to a stored allocation, and the
-per-queue threads are reconciled against `GOOD_JOB_MAX_THREADS` (threads are
-reclaimed from the lowest-priority queue first). Without that, a stored
-allocation that predates a new required queue would leave the matching jobs
-queued with no worker to run them.
+The seven threads run in isolated pools within one external GoodJob process.
+Queues do not reserve physical memory. Background container admission must
+separately preserve the interactive resources defined by the execution-admission
+intent; these worker slots do not establish that unfinished guarantee.
 
-### Queue Priority Design
+### Configuration
 
-Design-artifact reconciliation emits `feature_intents.reconciliation_started`
-and `feature_intents.reconciliation_finished` structured logs. Compare
-`rss_before_kb`, `rss_after_kb`, `allocated_objects`, `duration_ms`, and
-`artifacts_reconciled` across complete sweeps. `process_peak_rss_kb` is the
-Linux process lifetime high-water mark, not a job-specific peak. RSS fields
-are null when `/proc` is unavailable. Deltas include other jobs in the process.
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GOOD_JOB_EXECUTION_MODE` | `async_server` | The devcontainer overrides this with the dedicated `external` worker |
+| `GOOD_JOB_MAX_THREADS` | `7` | Total execution-thread ceiling |
+| `GOOD_JOB_QUEUES` | `within_5_seconds:1;within_30_seconds:2;within_5_minutes:2;within_1_hour:1;shadow_evaluation:1` | Isolated pools; semicolons separate them |
+| `GOOD_JOB_POLL_INTERVAL` | `3` | Fallback poll interval, in seconds |
+| `GOOD_JOB_SHUTDOWN_TIMEOUT` | `25` | Graceful drain window, in seconds |
+| `GOOD_JOB_ENABLE_CRON` | `true` | Enable periodic jobs |
 
-Jobs are assigned to six priority queues:
+Stored tenant worker settings override environment values. Historical pool names
+normalize before budget reconciliation: default/metrics become thirty-second,
+maintenance/knowledge become five-minute, and low_priority becomes hourly.
+This maps allocations, not individual jobs; the reviewed job class owns routing.
+Every latency pool and shadow evaluation keeps one slot. Surplus threads are
+trimmed from slower pools first. A ceiling below five, malformed allocation, or
+custom-pool allocation that cannot fit its protected minimum fails startup.
 
-| Queue | Priority | Jobs | Rationale |
-|---|---|---|---|
-| `default` | 1 (highest) | ProcessRunQueue, DiagnoseError, HumanFeedback, GitHubTokenValidation, etc. | Core business logic that directly affects user-facing latency |
-| `maintenance` | 2 | DockerOrphanCleanup, StaleRunDetector, WorktreeCleanup, PollWorkflowHealthCheck, etc. | Infrastructure health; important but tolerates brief delays |
-| `metrics` | 3 | ContainerMetrics, ServiceContainerMetrics, QualityMetrics, AbTestAnalysis | Telemetry and analytics; deferrable under load without user impact |
-| `knowledge` | 4 | EmbedChunks, StyleGuideExtraction, StyleGuideCompression, EnqueueKnowledgeCollection, RunCollectors | CPU-intensive embedding and LLM work; bursty, benefits from backpressure |
-| `low_priority` | 5 | DashboardBroadcast, LiveDashboardBroadcast, DelayedHumanFeedback | Non-urgent UI updates and batch processing |
-| `shadow_evaluation` | 6 (lowest) | ShadowEvaluationExecutionJob | Long-running, provider-bound reviewer evaluations; isolated so they cannot starve the other queues |
+Native consumer filters also serve the historical names within those same
+pools: thirty-second includes default/metrics, five-minute includes
+maintenance/knowledge, and hourly includes low_priority. These aliases add no
+threads and keep older producers working during adoption. The interactive pool
+has no legacy aliases. Legacy deliveries remain visible under their stored names
+until migrated; they can occupy the mapped background slots.
 
-### Adding or changing jobs
+For an external worker, size `DB_POOL` for execution threads plus GoodJob's
+utility connections and any job subthreads. `bin/jobs` verifies and grows its
+pool at startup. In-process jobs additionally share the web process's connection
+budget. Check the PostgreSQL server connection ceiling across all processes.
 
-Queue ownership is an explicit review decision. When adding, removing, or
-renaming a top-level `ApplicationJob`, update
-`spec/config/application_job_queue_priority_spec.rb` with the job's intended
-queue and run that exhaustive inventory. Do not rely on the ActiveJob default
-queue: the inventory intentionally fails for an unregistered job. `bin/ci` and
-CI run the inventory before more expensive verification, but job authors should
-run it with the job's focused spec before publication.
+### Adopting the queue change
 
-### Thread Pool Sizing
+1. Record current process identities, source, allocation and queued deliveries.
+2. Replace the GoodJob worker through its supported supervisor and ordinary
+   graceful shutdown contract. Verify the new filters and effective seven-thread
+   allocation; stored settings override the supervisor's inherited environment.
+   Legacy aliases keep existing agent producers compatible, so this queue change
+   does not require stopping their SDK workers.
+3. From qualified source, run
+   `bin/rails runner 'puts WorkerSettings::MigrateJobQueues.call.to_json'`.
+   Each invocation visits at most 500 unclaimed legacy deliveries. Repeat while
+   migration progresses; inspect any remaining unknown classes or claimed work.
+4. Inspect remaining active or unknown deliveries; legacy filters continue serving
+   work that migration deliberately preserves.
+5. Confirm the live scheduler pools, native starts, web health and memory evidence.
 
-The thread pool size (`GOOD_JOB_MAX_THREADS`) determines maximum job concurrency.
-Each thread holds one database connection, so this value must not exceed `DB_POOL`.
+Migration uses GoodJob's execution advisory lock and a row lock. It preserves
+identity, arguments, attempts, schedules and active ownership, updating only a
+legacy queue and its serialized queue field. Finished, performed, claimed,
+unknown-class and custom-queue deliveries are left intact. Do not retire an old
+filter while its remaining deliveries lack a supported disposition. Changing a
+class declaration alone does not migrate persisted deliveries.
 
-The default configuration uses per-queue thread caps (semicolons in the queue string)
-to create independent pools. That reserves capacity for critical queues so
-bulk low-priority work cannot starve them:
+### Measurements and tuning
 
-| Queue | Threads | Purpose |
-|---|---|---|
-| `default` | 3 | Core business logic |
-| `maintenance` | 2 | Cleanup and reconciliation |
-| `metrics` | 2 | Telemetry collection |
-| `knowledge` | 3 | Collection and embedding (CPU-bound) |
-| `low_priority` | 1 | Non-urgent batch work |
-| `shadow_evaluation` | 1 | Long-running reviewer evaluations |
+The Queue Health frame reports due queue depth and oldest wait against its
+latency target. Future scheduled and active deliveries are excluded. Target
+breaches degrade queue health even when only one job waits. Native starts log
+`jobs.queue_latency` with identity, queue, delay and target, without arguments.
+The periodic monitor is sampled; it does not prove continuous five-second
+compliance. Measure actual start-delay percentiles as well as overdue pending
+work, execution duration, provider cooldown and agent resource-admission waits.
 
-**Key constraint**: `DB_POOL >= RAILS_MAX_THREADS + GOOD_JOB_MAX_THREADS` when using
-`async_server` mode (jobs run in the web process).
+Keep long-running evaluations isolated. Increasing a thread count permits more
+simultaneous job allocations and database connections; queue metadata itself is
+not the material memory cost. Check memory/OOM signals before increasing
+concurrency. The existing scaling advisor recommends pool sizes but does not
+resize live infrastructure.
 
 ## Temporal Worker Configuration
 
@@ -159,7 +178,7 @@ RAILS_MAX_THREADS=3
 # GoodJob (in-process)
 GOOD_JOB_EXECUTION_MODE=async_server
 GOOD_JOB_MAX_THREADS=7
-GOOD_JOB_QUEUES=default:2;maintenance:1;metrics:1;knowledge:1;low_priority:1;shadow_evaluation:1
+GOOD_JOB_QUEUES=within_5_seconds:1;within_30_seconds:2;within_5_minutes:2;within_1_hour:1;shadow_evaluation:1
 GOOD_JOB_POLL_INTERVAL=5
 
 # Temporal worker
@@ -183,7 +202,7 @@ RAILS_MAX_THREADS=5
 # GoodJob (separate worker recommended)
 GOOD_JOB_EXECUTION_MODE=external
 GOOD_JOB_MAX_THREADS=11
-GOOD_JOB_QUEUES=default:3;maintenance:2;metrics:2;knowledge:2;low_priority:1;shadow_evaluation:1
+GOOD_JOB_QUEUES=within_5_seconds:2;within_30_seconds:3;within_5_minutes:3;within_1_hour:2;shadow_evaluation:1
 GOOD_JOB_POLL_INTERVAL=3
 
 # Temporal worker
@@ -208,7 +227,7 @@ RAILS_MAX_THREADS=5
 # GoodJob (dedicated worker process)
 GOOD_JOB_EXECUTION_MODE=external
 GOOD_JOB_MAX_THREADS=20
-GOOD_JOB_QUEUES=default:6;maintenance:4;metrics:4;knowledge:4;low_priority:1;shadow_evaluation:1
+GOOD_JOB_QUEUES=within_5_seconds:2;within_30_seconds:5;within_5_minutes:8;within_1_hour:4;shadow_evaluation:1
 GOOD_JOB_POLL_INTERVAL=1
 
 # Temporal worker (scale horizontally with multiple worker processes)
@@ -226,7 +245,7 @@ DB_POOL=50
 
 - **Dashboard**: Mount `GoodJob::Engine` at `/good_job` for a web UI showing queue depths, execution times, and error rates.
 - **Key metrics**: Queue latency (time from enqueue to execution start), job error rate, thread pool utilization.
-- **Alert on**: Queue latency exceeding 30s for `default` queue, error rate above 5%.
+- **Alert on**: Start latency exceeding each queue target; track error rate separately.
 
 ### Temporal
 

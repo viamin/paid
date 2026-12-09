@@ -189,6 +189,7 @@ module ReviewDependencyImages
       receipt.merge!(error_receipt("monitor_error", @monitor_error))
       receipt.merge!(error_receipt("monitor_cleanup_error", @monitor_cleanup_error))
       receipt.merge!(error_receipt("cleanup_error", @cleanup_error))
+      receipt["monitor_stop"] = @monitor_stop if @monitor_stop
       receipt["response_failed_at"] = @response_failed_at.utc.iso8601(6) if @response_failed_at
       if @deferred
         receipt["deferrals"] = (Array(receipt["deferrals"]) + [ { "at" => Time.current.utc.iso8601, "reason" => receipt["error_message"] } ]).last(10)
@@ -260,7 +261,7 @@ module ReviewDependencyImages
       rescue StandardError => error
         @monitor_error = error
         @storage_failure = "Preparation monitoring failed or execution was disabled"
-        cleanup_monitor_container
+        cleanup_monitor_container(reason: "monitor_error")
       end
       @monitor.report_on_exception = false
     end
@@ -279,7 +280,7 @@ module ReviewDependencyImages
         next if valid_storage_observation?(observation)
 
         @storage_failure = "Backing storage reserve unavailable"
-        cleanup_monitor_container
+        cleanup_monitor_container(reason: "backing_storage_unavailable", observation: observation)
         break
       end
     end
@@ -295,7 +296,10 @@ module ReviewDependencyImages
       observation[:available_bytes].is_a?(Numeric) && observation[:available_bytes] > 5.gigabytes && observation[:scope] && observation[:observed_at] && observation[:observed_at] >= 30.seconds.ago
     end
 
-    def cleanup_monitor_container
+    def cleanup_monitor_container(reason:, observation: {})
+      @monitor_stop = { "reason" => reason, "container_id" => @container.id,
+        "requested_at" => Time.current.utc.iso8601(6) }
+      @monitor_stop["storage"] = observation.slice(:scope, :available_bytes, :observed_at, :reason).stringify_keys if observation.present?
       @backend.delete_container(@container, force: true, deadline: 5)
     rescue Docker::Error::NotFoundError
       nil
