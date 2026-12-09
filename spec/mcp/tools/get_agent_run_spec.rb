@@ -9,7 +9,7 @@ RSpec.describe Tools::GetAgentRun do
   let(:tool) { described_class.new(user: user, session: session) }
 
   describe "#call" do
-    # @spec FOCUSED-RUN-016
+    # @spec FOCUSED-RUN-017
     it "exposes confirmed reconciliation without changing the recorded run status" do
       run = create(:agent_run, project: create(:project, account: account), status: "no_output",
         error_message: "no_changes", source_pull_request_number: 42,
