@@ -47,6 +47,18 @@
   *Code:* `Containers::Provision#host_config`, `Containers::ProvisionForChat#host_config`,
   `Containers::McpProvisioner#create_hardened_tool_sidecar_container`.
 
+- [x] **CONTAINER-RUNTIME-062** — When CodeGraph configures Claude Code in a
+  hardened agent container, it SHALL honor `CLAUDE_CONFIG_DIR` and write the
+  effective global MCP configuration in the existing writable private Claude
+  directory. The image smoke acceptance SHALL execute that setup under the
+  production automatic-target command, writable config mounts, read-only
+  rootfs, non-root user, dropped-capability, and no-new-privileges contract,
+  then inspect the CodeGraph MCP entry. A setup failure SHALL remain explicit
+  while normal agent execution continues without the optional integration.
+  *Tests:* `scripts/test-agent-image.sh`,
+  `spec/services/containers/token_optimization_spec.rb`.
+  *Code:* `docker/agent/Dockerfile`, `Containers::TokenOptimization`.
+
 - [x] **CONTAINER-RUNTIME-060** — Trusted ownership, credential-directory,
   sealing, and firewall setup SHALL execute with bounded temporary root
   privileges on the owning backend. Setup SHALL use absolute trusted executable
