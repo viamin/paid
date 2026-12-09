@@ -1347,3 +1347,37 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/reviews/environment_blocked_runs_spec.rb`,
   `spec/services/pull_requests/progress_state_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_retry_limit_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-085** — When fallback publication stages a changed
+  `Gemfile.lock` or `gems.locked`, Paid SHALL validate its checksum metadata with
+  Bundler in the existing owning container before committing. Option-like paths
+  SHALL remain literal validator arguments. Invalid metadata,
+  empty RubyGems checksums on any recorded platform, or unavailable validation
+  SHALL refuse the commit while preserving staged work. Failure SHALL identify
+  affected staged paths and a Bundler repair/retry route in bounded diagnostics,
+  without including file contents or raw command output. Paid-owned verification
+  SHALL NOT publish lockfile mutations it introduces, including otherwise valid
+  metadata changes; intended agent edits present before verification SHALL remain.
+  Lockfile failures SHALL use existing post-run failure retention and SHALL NOT
+  mark the responsible run successful. Inspection SHALL preserve bounded
+  reconnect retries and cancellation outcomes; a reconnect failure reported
+  through inspection SHALL retain the existing operational-failure
+  classification for PR escalation.
+  Validation SHALL support installed Bundler 2 and 4 APIs and resolve PATH
+  sources against the lockfile's adjacent Gemfile or gems.rb. Invalid metadata
+  and unavailable parser/environment context SHALL have distinct diagnostics.
+  Staged and inspected Git path boundaries SHALL survive normal execution
+  sanitation without merging filenames or losing embedded whitespace. Invalid
+  or unavailable path transport SHALL refuse publication, not truncate evidence.
+  Verification inspection SHALL run only when resolved before-commit checks
+  execute; empty, performance-only and after-commit-only configurations SHALL
+  retain their no-container evaluation path.
+  Valid intentional
+  upgrades, legacy checksum-free locks and non-RubyGems sources SHALL retain
+  their native semantics. Validation SHALL NOT rewrite pins, fetch dependencies,
+  create another container, renew authority or replace normal CI/review gates.
+  *Tests:* `spec/models/agent_run_spec.rb`,
+  `spec/services/containers/git_operations_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `Containers::GitOperations#validate_staged_files!`,
+  `Activities::RunAgentActivity#evaluate_pre_commit_requirements`.
