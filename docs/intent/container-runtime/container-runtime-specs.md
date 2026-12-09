@@ -47,6 +47,18 @@
   *Code:* `Containers::Provision#host_config`, `Containers::ProvisionForChat#host_config`,
   `Containers::McpProvisioner#create_hardened_tool_sidecar_container`.
 
+- [x] **CONTAINER-RUNTIME-062** — When CodeGraph configures Claude Code in a
+  hardened agent container, it SHALL honor `CLAUDE_CONFIG_DIR` and write the
+  effective global MCP configuration in the existing writable private Claude
+  directory. The image smoke acceptance SHALL execute that setup under the
+  production automatic-target command, writable config mounts, read-only
+  rootfs, non-root user, dropped-capability, and no-new-privileges contract,
+  then inspect the CodeGraph MCP entry. A setup failure SHALL remain explicit
+  while normal agent execution continues without the optional integration.
+  *Tests:* `scripts/test-agent-image.sh`,
+  `spec/services/containers/token_optimization_spec.rb`.
+  *Code:* `docker/agent/Dockerfile`, `Containers::TokenOptimization`.
+
 - [x] **CONTAINER-RUNTIME-060** — Trusted ownership, credential-directory,
   sealing, and firewall setup SHALL execute with bounded temporary root
   privileges on the owning backend. Setup SHALL use absolute trusted executable
@@ -1294,6 +1306,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   review credit or satisfy missing merge validation. Actual unposted execution
   failures SHALL retain bounded provider retries. A newly compatible unattempted
   image or changed head MAY permit normal recovery within existing budgets.
+  Attempt and retry identity SHALL use the recorded checkout head, then legacy
+  pre-run head, then admitted head when checkout provenance is absent. A merge-base
+  SHALL NOT establish the reviewed head or override later checkout provenance.
   *Code:* `ReviewDependencyImages::AutomaticSelection`,
   `Activities::ScanPaidPrsActivity`.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,

@@ -49,6 +49,9 @@ RSpec.describe ExceptionHandler::IssueFiler do
       expect(incident.reload.github_issue_url).to eq(issue_url)
       expect(incident.github_issue_number).to eq(12)
       expect(incident.action_taken).to eq("issue_filed")
+      expect(client).to have_received(:create_issue).with(project.full_name,
+        hash_including(body: a_string_including(ExceptionHandler::RepairTarget::HEADING,
+          ExceptionHandler::RepairTarget::PENDING)))
     end
 
     it "retries issue creation when a previous attempt claimed but did not complete" do

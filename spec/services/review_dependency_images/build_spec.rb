@@ -282,4 +282,51 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
     expect(scripts.none? { |script| script.include?("bundle install") }).to be(true)
     expect(backend).not_to have_received(:commit_container)
   end
+
+  context "when the storage monitor stops dependency installation" do
+    let(:stop_requested) { Queue.new }
+    let(:storage) { { scope: "verified", available_bytes: 4.gigabytes, observed_at: Time.current, private_detail: "omit this" } }
+
+    before do
+      started = false
+      allow(backend).to receive(:start_container) { started = true }
+      allow(backend).to receive(:backing_storage_observation) do
+        started ? storage : { scope: "verified", available_bytes: 20.gigabytes, observed_at: Time.current }
+      end
+      allow(backend).to receive(:delete_container).with(container, force: true, deadline: 5) do
+        stop_requested << true
+        raise Docker::Error::TimeoutError, "monitor cleanup timeout"
+      end
+      allow(backend).to receive(:exec_in_container) do |_container, argv, **_options, &output|
+        output.call(:stdout, "install output")
+        if argv.last.include?("bundle install")
+          Timeout.timeout(5) { stop_requested.pop }
+          [ "", "", 137 ]
+        else
+          [ "", "", 0 ]
+        end
+      end
+      described_class.call(build: record, backend: backend)
+    end
+
+    # @spec CONTAINER-RUNTIME-065
+    it "retains the monitor stop reason separately from exit 137" do
+      receipt = record.reload.receipt
+      expect(record.status).to eq("failed")
+      expect(receipt).to include("last_exit_code" => 137, "attempt_consumed" => true, "cleanup_verified" => true)
+      expect(receipt.fetch("monitor_stop")).to include("reason" => "backing_storage_unavailable", "container_id" => container.id)
+      expect(receipt.dig("monitor_stop", "requested_at")).to be_present
+      expect(receipt.dig("monitor_stop", "storage")).to eq(storage.except(:private_detail).stringify_keys.as_json)
+      expect(receipt.to_json).not_to include("omit this")
+    end
+
+    # @spec CONTAINER-RUNTIME-065
+    it "retains the cleanup timeout without accepting an image or retrying" do
+      expect(record.reload.receipt).to include("error_message" => "Dependency preparation exited 137",
+        "monitor_cleanup_error_class" => "Docker::Error::TimeoutError")
+      expect(backend).not_to have_received(:commit_container)
+      described_class.call(build: record, backend: backend)
+      expect(backend).to have_received(:create_container).once
+    end
+  end
 end

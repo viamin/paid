@@ -95,6 +95,15 @@ an unavailable or failed restricted remote firewall prevents execution even when
 the control plane runs in development. Explicit subscription and direct-outbound
 network intents retain their existing behavior.
 
+CodeGraph is an optional setup integration. Its automatic installer uses each
+detected agent's bounded writable config path. For Claude, the image pin must
+honor `CLAUDE_CONFIG_DIR` so global MCP configuration is written in the private
+Claude tmpfs rather than to a sibling file under the read-only home directory.
+The bounded image smoke test runs the production automatic install command under
+the runtime isolation contract and inspects the generated Claude MCP entry.
+Failure remains a warning from `Containers::TokenOptimization`; it does not
+block ordinary coding or other tool integrations.
+
 `Containers::Provision` owns the normal agent-run container lifecycle. It:
 
 - validates backend compatibility before provisioning,
@@ -1333,7 +1342,10 @@ Historical pre-execution environment failures no longer block normal review
 admission. A historical limited review can receive one ordinary fallback attempt
 per current PR head, within existing review budgets. The run records fallback
 selection before provider execution; its receipt and checked-out revision prevent
-repeated scans from requesting the same limited fallback again. Existing queue
+repeated scans from requesting the same limited fallback again. Head identity
+uses `expected_remote_head_sha`, then `pre_run_head_sha`, then the admission
+receipt head before checkout. `base_commit_sha` is a merge-base and cannot
+establish this identity; actual checkout supersedes an earlier admission head. Existing queue
 locking and active-run checks deduplicate wakeups. Unposted provider failures
 retain bounded retries. A changed head or newly compatible unattempted image can
 permit a later review; neither image selection nor static review supplies missing

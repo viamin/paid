@@ -10,8 +10,8 @@ GIT
 
 GIT
   remote: https://github.com/viamin/crystalball.git
-  revision: 4d8a6c04b65f9a8554044a3b6cc66a6220e4dbb8
-  ref: 4d8a6c04b65f9a8554044a3b6cc66a6220e4dbb8
+  revision: 7699367ffe5c5be3531e2c06cd49a01fcf7614a8
+  ref: 7699367ffe5c5be3531e2c06cd49a01fcf7614a8
   specs:
     crystalball (0.7.0)
       git (>= 1.13, < 4.0)
@@ -279,8 +279,7 @@ GEM
     exception_notification (5.0.1)
       actionmailer (>= 7.1, < 9)
       activesupport (>= 7.1, < 9)
-    excon (1.8.0)
-      logger
+    excon (1.13.0)
     expgen (0.1.1)
       parslet
     factory_bot (6.6.0)
@@ -1007,7 +1006,7 @@ CHECKSUMS
   erubi (1.13.1) sha256=a082103b0885dbc5ecf1172fede897f9ebdb745a4b97a5e8dc63953db1ee4ad9
   et-orbi (1.4.2) sha256=bb555dae668419cb24caa2a293a170e58be6d4df1e017c51f5030bdc133cd20c
   exception_notification (5.0.1) sha256=a9698c8d4670ec50f1714fd14a61a9f83da082d3b5535fd830baf3dc75ba28f9
-  excon (1.8.0) sha256=56d414519bff28bf95dd800ad4690a2fc0b8a49caf00367b70ecdbac71f91c93
+  excon (1.13.0) sha256=2f0d99765043659672290d677a1c6fa389599c9e702dd325f44cd8baef7e68b7
   expgen (0.1.1) sha256=4e6a0f65b210a201d6045debb3e62a24e33251a49f81a11b067d303a60d3a239
   factory_bot (6.6.0) sha256=1fc1b3b5620ec980a6a27aec1b6ec8c250ca82962e970e8a40f93e8d388d4b89
   factory_bot_rails (6.5.1) sha256=d3cc4851eae4dea8a665ec4a4516895045e710554d2b5ac9e68b94d351bc6d68
