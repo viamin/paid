@@ -160,7 +160,7 @@
   `spec/services/inbox/availability_spec.rb`, `spec/requests/inbox_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
-- [x] **OPERATOR-INBOX-002M** — When a terminal `create_pr` run leaves its
+- [ ] **OPERATOR-INBOX-002M** — When a terminal `create_pr` run leaves its
   source issue with a matching open draft pull request, failure finalization
   SHALL park the source issue in `manual_review` instead of the retryable
   `failed` state. The existing manual-review Inbox entry SHALL identify the
@@ -177,12 +177,20 @@
   recovery holds while retaining their failed-run history. A missing parent link
   SHALL NOT strand the hold when a matching failed/retried `create_pr` run
   identifies its source issue in the same project. Unrelated manual-review
-  reasons and independent pull-request holds SHALL remain unchanged.
+  reasons and independent pull-request holds SHALL remain unchanged. Failure
+  finalization SHALL reload the source under its row lock before deciding its
+  state. Cleanup SHALL serialize the current PR endpoint before locking source
+  rows and SHALL reject a PR that has returned to draft/restarted. A cleanup
+  reason SHALL exactly match the canonical sanitized, bounded reason from a
+  same-project terminal/retried producer; a shared prefix is insufficient.
   *Code:* `app/temporal/activities/mark_agent_run_failed_activity.rb`,
   `app/services/inbox/manual_review_recovery.rb`,
   `app/services/inbox/reconcile_manual_review_recovery.rb`,
   `app/services/inbox/queue.rb`.
-  *Test:* `spec/temporal/activities/mark_agent_run_failed_activity_spec.rb`,
+  *Test:* `spec/services/inbox/reconcile_manual_review_recovery_spec.rb`,
+  `spec/services/inbox/reconcile_manual_review_recovery_concurrency_spec.rb`,
+  `spec/temporal/activities/mark_agent_run_failed_activity_concurrency_spec.rb`,
+  `spec/temporal/activities/mark_agent_run_failed_activity_spec.rb`,
   `spec/services/inbox/queue_spec.rb`, `spec/services/inbox/count_spec.rb`,
   `spec/requests/api/v1/inbox_spec.rb`.
 

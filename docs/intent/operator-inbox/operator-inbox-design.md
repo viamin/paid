@@ -396,7 +396,12 @@ projections: the source owns execution recovery while only an explicit
 When the PR becomes ready or closes, resolve matching source holds through the parent link
 and same-project failed/retried `create_pr` runs. A missing parent link
 does not preserve a completed recovery hold. Clear only the matching recovery
-reason; retain unrelated holds, PR decisions, and failed-run history.
+reason; retain unrelated holds, PR decisions, and failed-run history. Read the
+current endpoint under the PR row lock, then lock source issues in primary-key
+order before clearing a hold. Failure finalization locks/reloads its source
+before deciding state, so a newer independent hold wins. Ownership requires an
+exact canonical reason from a same-project terminal/retried producer, including
+sanitization and truncation; matching prose prefixes do not authorize cleanup.
 
 ### `escalated_pr`
 
