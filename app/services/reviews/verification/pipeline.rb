@@ -119,7 +119,7 @@ module Reviews
         return false unless refs[:head] == @head_sha
 
         evidence = @github_client.detailed_compare_evidence(@project.full_name, refs[:base], refs[:head])
-        evidence[:merge_base_sha] == @merge_base_sha
+        evidence[:merge_base_sha] == @merge_base_sha && current_refs == refs
       end
 
       def current_refs
