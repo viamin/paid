@@ -51,6 +51,19 @@ RSpec.describe PartialCloseouts::AuditEvidence do
   end
 
   # @spec PARTIAL-CLOSEOUT-057
+  # @spec EXCEPTION-NOTIFY-005
+  it "keeps legacy incident provenance in the bounded audit packet" do
+    create(:exception_incident, account: project.account, project:, github_issue_number: issue.github_number,
+      exception_class: "Net::ReadTimeout", message: "collector timed out")
+
+    packet = JSON.parse(described_class.call(issue:, agent_run:))
+
+    expect(packet.dig("source_issue", "exception_incident")).to include(
+      "exception_class" => "Net::ReadTimeout", "message" => "collector timed out"
+    )
+  end
+
+  # @spec PARTIAL-CLOSEOUT-057
   it "includes matching terminal closeout_verification evidence in the bounded audit packet" do
     persist_assessment!
     mapping = approve_mapping

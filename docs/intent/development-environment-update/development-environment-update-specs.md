@@ -175,9 +175,18 @@
   cancelling owners or changing queues, task attempts, deadlines, concurrency
   or shutdown budgets. Process discovery SHALL emit only role PID/start-time
   identities, never raw process arguments, environment or credentials.
+  Explicit retirement of a historical acknowledged/stopped generation SHALL
+  preserve its original journal, require serialized ownership, prove every
+  original PID/start-time instance absent, verify a stable supervisor-identified
+  current cohort for both roles and require all recorded request paths absent.
+  Live or unknown originals, request ownership, cohort races, malformed metadata
+  and unknown visibility SHALL defer without changing workers or admission.
+  Retirement SHALL NOT acknowledge current quiescence or authorize stop/resume;
+  a new drain SHALL independently satisfy the existing acknowledgement contract.
   *Required tests:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/worker_admission_cohort_spec.rb`, the protocol's supplier and
   controller tests, and real unchanged-budget SDK/server adoption evidence.
+  *Retirement tests:* `spec/support/worker_admission_retirement_cases.py`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-018** — When the owner has accepted
   and deliberately activated the deferred-adoption policy after its bootstrap
@@ -276,7 +285,7 @@
   already own workers, compatible local snapshots SHALL reuse rolling handoff
   and rollback without changing the primary checkout or web service; GoodJob
   SHALL adopt the same committed source through
-  DEVELOPMENT-ENVIRONMENT-UPDATE-016.
+  DEVELOPMENT-ENVIRONMENT-UPDATE-021.
   Incompatible changes and uncaptured upstream updates SHALL defer explicitly;
   local snapshot operations SHALL NOT invoke setup or database pruning.
   *Tests:* `spec/support/dev_worker_generations_cases.py`,
@@ -320,7 +329,7 @@
   admission, retirement and rollback checks. Bootstrap, unpinned inputs and
   drained maintenance SHALL defer. The primary HEAD, index, pending edits and
   other services SHALL remain unchanged; GoodJob adoption SHALL follow
-  DEVELOPMENT-ENVIRONMENT-UPDATE-016. Checkout mutation or source races SHALL
+  DEVELOPMENT-ENVIRONMENT-UPDATE-021. Checkout mutation or source races SHALL
   defer before admission. Pending handoffs SHALL retain their existing pinned
   target. Receipts SHALL identify excluded primary changes and SHALL NOT
   authorize an adoption claim for the whole dirty primary source. Ordinary
