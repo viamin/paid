@@ -297,3 +297,23 @@ responses, credentials and unknown trace fields. A successful retry retains the
 prior failure evidence. Recovery uses the existing LLM policy and activity;
 it creates no coding run, changes no workflow commands and does not renew a
 historical run's budget. Exhaustion retains the existing technical stop.
+
+## Reconciliation outcome display
+
+Run lists and details retain the recorded execution status while showing the
+separate review reconciliation outcome. A successful assessment authorizes a
+resolution; only a receipt from the GitHub resolution activity confirms that
+this run resolved a thread. Receipts retain confirmed thread IDs, failed count,
+observed head and recording time without storing comments or rationales. Repeated
+resolution calls retain previously confirmed IDs for the same head.
+
+Pending, unavailable, inconclusive and authorized-but-unconfirmed outcomes remain
+distinct. These historical outcomes neither claim current PR readiness nor grant
+review, test or merge credit. The authorized agent inspection tool exposes the
+same summary without changing status, retry budgets or scanner admission.
+
+Resolution checks raw GitHub versions before mutation, then projects the captured
+threads through the existing trusted-comment filter for the local receipt. The
+receipt must still match the current authorized assessment at the same head. Raw
+and trusted digests are not interchangeable; untrusted replies never reach the
+assessment prompt or renew coding eligibility.

@@ -757,6 +757,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     let(:issue) do
       instance_double(
         ExecuteCacheIssueStub,
+        paused?: false,
         id: 123,
         github_number: 42,
         is_pull_request?: true,

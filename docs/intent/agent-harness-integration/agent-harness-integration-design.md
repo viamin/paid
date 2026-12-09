@@ -126,3 +126,10 @@ its OpenCode local plugin: OpenCode waits for config-directory dependency instal
 when local plugins exist, blocking cold container startup before provider execution.
 Re-enabling this optimization requires bounded cold-start acceptance with the pinned
 OpenCode version. CodeGraph setup and provider-owned planning remain independent.
+
+## Optional token optimizations
+
+RTK and CodeGraph setup must not stop the agent container. Their process deadlines
+expire before the container execution watchdog; a failed or timed-out setup logs a
+warning and leaves coding available. The container watchdog remains the outer
+bound for an unresponsive transport.
