@@ -58,6 +58,37 @@ technical acceptance/integration stops instead of `paid-hold-review`. Existing
 labels are never automatically reclassified from prose. Converting a verified
 technical hold requires enforcing its internal replacement before label removal.
 
+### Technical acceptance follow-up
+
+An otherwise idle ready PR with valid explicit technical blockers is eligible for
+an ordinary PR follow-up. The run targets that PR; its responsible same-project
+issue is a reference, not authorization to activate another work item. Derived
+main-CI diagnostics are not work requests. Missing or paused owners, malformed
+state, unavailable checks, and pending checks remain technical waits.
+
+The scanner passes the current head, exact blocker entries and stable check
+identities/status/conclusions through the existing focus-evidence payload. Queue
+admission stores that snapshot on the normal run. A started attempt with the
+same snapshot suppresses repeated polling. A changed head, blocker version, or
+check observation permits reconsideration under the existing follow-up limits.
+Unstarted cancellations do not permanently consume the work.
+
+Queue and dequeue revalidate the task before execution. Changed head or entries
+invalidate unstarted work; unavailable provider data defers it. Running work is
+not cancelled. The prompt asks the delegated agent to verify release conditions,
+record attributable evidence, and resolve only the matching version through the
+public tool. Evidence-only work does not require a fabricated source edit.
+Neither a queued task nor green CI resolves a blocker or grants merge approval.
+Existing scan trust, pauses, phase policy, pending-review gates, deduplication,
+budgets, capacity, human holds and final merge gates remain authoritative.
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Reuse PR follow-ups | Activate the responsible issue | Keeps same-work authority and avoids duplicate implementation PRs. |
+| Snapshot existing internal entries | Interpret diagnostic prose | Bounds work and preserves separate main-repair controls. |
+| Reuse run history and follow-up limits | Add a recovery ledger or scheduler | Existing retry and admission boundaries already own this work. |
+| Agent verifies release conditions | Clear on green CI | Semantic acceptance requires evidence beyond check status. |
+
 This segment captures the shipped behavior rather than the abandoned umbrella
 PR strategy discussed in RDR-022.
 

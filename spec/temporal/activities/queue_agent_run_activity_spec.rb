@@ -24,6 +24,54 @@ RSpec.describe Activities::QueueAgentRunActivity do
       ActiveJob::Base.queue_adapter = original_adapter
     end
 
+    context "with a technical acceptance snapshot" do # @spec AUTO-MERGE-012
+      let(:pr_issue) { create(:issue, :pull_request, project:) }
+      let(:acceptance_owner) { create(:issue, project:) }
+      let(:acceptance_head) { "a" * 40 }
+      let(:acceptance_entry) do
+        PullRequests::TechnicalMergeBlockers.record!(issue: pr_issue, actor: user,
+          key: "acceptance", head_sha: acceptance_head, reason: "Acceptance missing",
+          owner_issue_id: acceptance_owner.id, release_condition: "Verify current acceptance")
+      end
+      let(:snapshot) do
+        { "head_sha" => acceptance_head, "entries" => [ acceptance_entry ],
+          "checks" => [ { "id" => 11, "name" => "CI", "status" => "completed", "conclusion" => "success" } ] }
+      end
+      let(:queue_input) do
+        { project_id: project.id, issue_id: pr_issue.id, source_pull_request_number: pr_issue.github_number,
+          goal: "create_pr", focus_evidence: { "technical_merge_blocker_followup" => snapshot } }
+      end
+
+      before do
+        user.add_role(:owner, user.account)
+        snapshot
+        repository = instance_double(Automation::Providers::Github::RepositoryProvider)
+        allow(Automation::Providers::Resolver).to receive(:repository_for).with(project).and_return(repository)
+        allow(repository).to receive(:fetch_pull_request).and_return(Struct.new(:head_sha).new(acceptance_head))
+      end
+
+      it "retains exact acceptance work on the normal queued run" do
+        result = activity.execute(queue_input)
+        expect(result[:queued]).to be(true)
+        expect(AgentRun.find(result[:agent_run_id]).external_metadata)
+          .to include("technical_merge_blocker_followup" => snapshot)
+        expect(pr_issue.reload.technical_merge_blockers).to eq([ acceptance_entry ])
+      end
+
+      it "rejects a snapshot whose blocker was replaced before queue admission" do
+        pr_issue.update!(technical_merge_blockers: [])
+        expect(activity.execute(queue_input)).to include(queued: false, reason: "technical_blocker_changed")
+        expect(pr_issue.agent_runs).to be_empty
+      end
+
+      it "rejects a snapshot for an old remote head" do
+        repository = Automation::Providers::Resolver.repository_for(project)
+        allow(repository).to receive(:fetch_pull_request).and_return(Struct.new(:head_sha).new("b" * 40))
+        expect(activity.execute(queue_input)).to include(queued: false, reason: "technical_blocker_changed")
+        expect(pr_issue.agent_runs).to be_empty
+      end
+    end
+
     # @spec TEMPORAL-ORCHESTRATION-022
     it "creates an agent run with queued status and dispatches it immediately" do
       result = activity.execute(project_id: project.id, issue_id: issue.id)
