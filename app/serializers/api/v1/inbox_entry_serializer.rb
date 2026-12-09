@@ -297,7 +297,20 @@ module Api
       end
 
       def manual_review_payload
-        { questions: question_texts, comment_url: entry.manual_review_comment_url }
+        { questions: question_texts, comment_url: entry.manual_review_comment_url,
+          technical_recovery: technical_recovery_payload }
+      end
+
+      def technical_recovery_payload
+        recovery = entry.manual_review_recovery
+        return unless recovery&.create_pr?
+
+        { pull_request_number: recovery.pull_request.github_number,
+          head_sha: recovery.pull_request.last_scanned_head_sha,
+          stop_reason: recovery.stop_reason,
+          release_condition: recovery.release_condition,
+          agent_run_id: recovery.current_run.id,
+          agent_run_status: recovery.current_run.status }
       end
 
       def manual_review_list_payload

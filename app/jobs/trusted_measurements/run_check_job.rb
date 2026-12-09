@@ -7,7 +7,7 @@ module TrustedMeasurements
   # +project_id_first?+), so this job never calls TenantContext itself.
   # @spec TRUSTED-MEASUREMENTS-003
   class RunCheckJob < ApplicationJob
-    queue_as :low_priority
+queue_as :within_5_minutes
 
     self.notification_subsystem = "trusted_measurements"
 

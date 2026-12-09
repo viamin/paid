@@ -1932,7 +1932,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
     t.index ["occurred_at"], name: "idx_connector_events_occurred_at"
     t.index ["project_id", "connector_key", "event_type"], name: "idx_connector_events_project_connector_type"
     t.index ["project_id", "connector_key", "external_event_id"], name: "idx_connector_events_project_external_id", unique: true
-    t.index ["project_id"], name: "index_external_connector_events_on_project_id"
     t.index ["status", "created_at"], name: "idx_connector_events_status_created"
   end
 
@@ -2747,9 +2746,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
     t.datetime "pr_auto_continue_token_limit_overridden_at", comment: "When the owner last dismissed a PR token-cap escalation; timestamp-only legacy records grant no allowance."
     t.bigint "pr_auto_continue_token_limit_override_allowance", comment: "Additional automatic PR token allowance granted by the owner's latest token-cap dismissal."
     t.bigint "pr_auto_continue_token_limit_override_usage", comment: "Recorded automatic PR token usage when the owner granted the current bounded override."
+    t.string "pr_escalation_head_sha", limit: 40, comment: "PR HEAD SHA at escalation. A draft restart requires trusted transition evidence for this escalation revision."
     t.string "pr_escalation_reason", comment: "Machine-readable cause for the current PR escalation so only operational outages can auto-dismiss."
     t.datetime "pr_escalation_started_at", comment: "Timestamp when this PR entered the escalated phase. Bounds the paid-escalated label-event replay so an unlabeled event from a prior escalation cycle cannot read as a fresh owner dismissal."
     t.integer "pr_followup_count", default: 0, null: false
+    t.string "pr_ready_cycle_head_sha", limit: 40, comment: "PR head observed ready; ordinary scans do not renew owner authority"
+    t.datetime "pr_ready_cycle_started_at", comment: "First provider-ready observation for the current PR head"
     t.string "pr_review_phase", default: "draft", null: false
     t.bigint "project_id", null: false
     t.datetime "reconciled_at", comment: "When this issue was last verified via reconciliation; null = never reconciled"

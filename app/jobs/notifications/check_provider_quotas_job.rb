@@ -4,7 +4,7 @@ module Notifications
   class CheckProviderQuotasJob < ApplicationJob
     include GoodJob::ActiveJobExtensions::Concurrency
 
-    queue_as :maintenance
+queue_as :within_30_seconds
 
     good_job_control_concurrency_with(
       total_limit: 1,

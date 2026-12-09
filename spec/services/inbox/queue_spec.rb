@@ -446,21 +446,92 @@ RSpec.describe Inbox::Queue do
       expect(entries.map(&:issue)).not_to include(pr)
     end
 
-    it "surfaces a stale draft PR after its creating run terminates without finalization" do # @spec INBOX-FOUNDATION-008
+    it "routes a stalled draft PR away from merge approval while retaining an explicit human hold" do # @spec OPERATOR-INBOX-002K
       stalled_pr = create_stalled_draft_pr(github_number: 44)
-      expired_pr = create_stalled_draft_pr(github_number: 45, completed_at: 31.days.ago)
+      held_pr = create_stalled_draft_pr(github_number: 45)
+      held_pr.update!(labels: [ Automation::Strategies::AutoMerge::HOLD_FOR_REVIEW_LABEL ])
 
       entries = described_class.call(user: user, kind: described_class::MERGE_APPROVAL_KIND)
 
-      expect(entries.map(&:issue)).to include(stalled_pr)
-      expect(entries.map(&:issue)).not_to include(expired_pr)
-      entry = entries.find { |candidate| candidate.issue == stalled_pr }
-      expect(entry).to have_attributes(
-        summary_text: "Automation stopped before review readiness"
-      )
-      expect(entry.guidance).to include(stalled_execution: true)
-      expect(entry.guidance.fetch(:instruction)).to include("has not confirmed this pull request is merge-ready")
+      expect(entries.map(&:issue)).not_to include(stalled_pr)
+      expect(entries).to contain_exactly(have_attributes(issue: held_pr, summary_text: "Human review requested before merging"))
       expect(stalled_pr.reload.pr_review_phase).to eq("draft")
+    end
+
+    it "keeps a stalled draft's source recovery with no duplicate merge decision" do # @spec OPERATOR-INBOX-002M
+      source_issue = create_manual_review_issue(github_number: 46,
+        reason: "Draft PR #47 stopped before review readiness: Container stopped")
+      pull_request = create(:issue, :pull_request, project:, github_number: 47, parent_issue: source_issue,
+        pr_review_phase: "draft", last_scanned_head_sha: "a" * 40)
+      run = create(:agent_run, :timeout, project:, issue: source_issue, pull_request_number: pull_request.github_number,
+        goal: "create_pr", error_message: "Container stopped")
+
+      entries = described_class.call(user: user)
+
+      recovery_entry = entries.find { |entry| entry.kind == described_class::MANUAL_REVIEW_KIND && entry.issue == source_issue }
+      expect(recovery_entry.manual_review_recovery).to have_attributes(
+        kind: :create_pr, pull_request:, agent_run: run,
+        release_condition: "Complete a recovery run and verify the current draft head before marking the pull request ready."
+      )
+      expect(entries).not_to include(have_attributes(kind: described_class::MERGE_APPROVAL_KIND, issue: pull_request))
+    end
+
+    it "replaces source recovery with the merge decision when the draft becomes ready" do # @spec OPERATOR-INBOX-002M
+      project.update!(auto_merge_mode: "off", auto_pick_enabled: false)
+      source_issue = create_manual_review_issue(github_number: 48,
+        reason: "Draft PR #49 stopped before review readiness: Container stopped")
+      pull_request = create(:issue, :pull_request, project:, github_number: 49, parent_issue: source_issue,
+        pr_review_phase: "draft", awaiting_approval_since: 1.hour.ago, auto_merge_evaluated_at: Time.current,
+        auto_merge_blockers: snapshot_hash(
+          failed: [ blocker(signal: "owner_approved", reason_code: "owner_approval_missing") ],
+          not_evaluated: []
+        ))
+      failed_run = create(:agent_run, :timeout, project:, issue: source_issue,
+        pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
+
+      pull_request.update!(pr_review_phase: "ready")
+      entries = described_class.call(user: user)
+
+      expect(entries).to include(have_attributes(kind: described_class::MERGE_APPROVAL_KIND, issue: pull_request))
+      expect(entries).not_to include(have_attributes(kind: described_class::MANUAL_REVIEW_KIND, issue: source_issue))
+      expect(source_issue.reload).to have_attributes(paid_state: "completed", manual_review_reason: nil)
+      expect(failed_run.reload.status).to eq("timeout")
+    end
+
+    %w[ready closed].each_with_index do |endpoint, index|
+      # @spec OPERATOR-INBOX-002M
+      it "releases source recovery when an unlinked PR becomes #{endpoint}" do
+        source_issue = create_manual_review_issue(github_number: 9848 + index * 2,
+          reason: "Draft PR ##{9849 + index * 2} stopped before review readiness: Container stopped")
+        pull_request = create(:issue, :pull_request, project:, github_number: 9849 + index * 2,
+          parent_issue: nil, pr_review_phase: "draft", labels: [ "paid-hold-review" ])
+        failed_status = endpoint == "ready" ? :timeout : :retried
+        failed_run = create(:agent_run, failed_status, project:, issue: source_issue,
+          pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
+
+        attributes = endpoint == "ready" ? { pr_review_phase: "ready" } : { github_state: "closed" }
+        pull_request.update!(attributes)
+        entries = described_class.call(user: user)
+
+        expect(source_issue.reload).to have_attributes(paid_state: "completed", manual_review_reason: nil)
+        expect(entries).not_to include(have_attributes(kind: described_class::MANUAL_REVIEW_KIND, issue: source_issue))
+        expect(failed_run.reload.status).to eq(failed_status.to_s)
+        expect(pull_request.reload.labels).to include("paid-hold-review")
+      end
+    end
+
+    # @spec OPERATOR-INBOX-002M
+    it "preserves an unrelated source hold when an unlinked PR reaches ready" do
+      source_issue = create_manual_review_issue(github_number: 9854, reason: "Round limit reached.")
+      pull_request = create(:issue, :pull_request, project:, github_number: 9855,
+        parent_issue: nil, pr_review_phase: "draft")
+      failed_run = create(:agent_run, :timeout, project:, issue: source_issue,
+        pull_request_number: pull_request.github_number, goal: "create_pr")
+
+      pull_request.update!(pr_review_phase: "ready")
+
+      expect(source_issue.reload).to have_attributes(paid_state: "manual_review", manual_review_reason: "Round limit reached.")
+      expect(failed_run.reload.status).to eq("timeout")
     end
 
     # @spec OPERATOR-INBOX-002B @spec NOTIFICATION-SEVERITY-008
@@ -2168,6 +2239,38 @@ RSpec.describe Inbox::Queue do
 
       expect(entry.latest_verification_setup_observation)
         .to include("checkout_revision" => "target-sha", "agent_run_id" => newest.id)
+    end
+  end
+
+  describe "unlinked recovery scope" do
+    it "preserves recovery holds belonging to another project" do # @spec OPERATOR-INBOX-002M
+      pull_request = create(:issue, :pull_request, project:, github_number: 9861,
+        parent_issue: nil, pr_review_phase: "draft")
+      other_project = create(:project, account:, created_by: user)
+      reason = "Draft PR #9861 stopped before review readiness: Container stopped"
+      source_issue = create(:issue, project: other_project, paid_state: "manual_review", manual_review_reason: reason)
+      create(:agent_run, :timeout, project: other_project, issue: source_issue,
+        pull_request_number: pull_request.github_number, goal: "create_pr")
+
+      pull_request.update!(pr_review_phase: "ready")
+      Inbox::ReconcileManualReviewRecovery.call(pull_request:)
+
+      expect(source_issue.reload).to have_attributes(paid_state: "manual_review", manual_review_reason: reason)
+    end
+
+    it "releases each matching source recovery hold for the ready PR" do # @spec OPERATOR-INBOX-002M
+      pull_request = create(:issue, :pull_request, project:, github_number: 9862,
+        parent_issue: nil, pr_review_phase: "draft")
+      reason = "Draft PR #9862 stopped before review readiness: Container stopped"
+      sources = [ 9863, 9864 ].map { |number| create_manual_review_issue(github_number: number, reason:) }
+      runs = sources.zip([ :timeout, :retried ]).map do |source, status|
+        create(:agent_run, status, project:, issue: source, pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
+      end
+
+      pull_request.update!(pr_review_phase: "ready")
+
+      expect(sources.map(&:reload)).to all(have_attributes(paid_state: "completed", manual_review_reason: nil))
+      expect(runs.map { |run| run.reload.status }).to eq(%w[timeout retried])
     end
   end
 end

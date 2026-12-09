@@ -18,7 +18,7 @@ require "temporalio/error"
 # so the network teardown gets GoodJob retry semantics (parity with the
 # emergency path's AgentRunCancellationJob).
 class ExecutionControlParkCleanupJob < ApplicationJob
-  queue_as :default
+queue_as :within_30_seconds
 
   retry_on Temporalio::Error::RPCError, wait: :polynomially_longer, attempts: 5
   retry_on Docker::Error::DockerError, wait: :polynomially_longer, attempts: 3

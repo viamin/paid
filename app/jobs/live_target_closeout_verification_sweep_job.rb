@@ -3,7 +3,7 @@
 # Bounded recovery for missed environment signals. The current signal is read
 # once for the sweep and every execution rechecks it before collecting data.
 class LiveTargetCloseoutVerificationSweepJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   PROJECT_BATCH_SIZE = 20
   MAPPING_BATCH_SIZE = 100

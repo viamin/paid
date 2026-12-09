@@ -16,7 +16,7 @@ RSpec.describe DelayedHumanFeedbackCollectionJob do
 
       expect {
         described_class.new.perform
-      }.to have_enqueued_job(HumanFeedbackCollectionJob).with(recent_run.id).on_queue("low_priority")
+      }.to have_enqueued_job(HumanFeedbackCollectionJob).with(recent_run.id).on_queue("within_1_hour")
     end
 
     it "enqueues runs with nil completed_at but recent updated_at" do
