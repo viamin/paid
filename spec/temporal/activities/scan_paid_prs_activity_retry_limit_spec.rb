@@ -36,6 +36,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         id: 123,
         github_number: 42,
         github_creator_login: "paid-bot",
+        labels: [],
         has_label?: true,
         local_control_state?: false,
         draft_review_count: 0,
@@ -758,6 +759,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     let(:issue) do
       instance_double(
         ExecuteCacheIssueStub,
+        paused?: false,
         id: 123,
         github_number: 42,
         is_pull_request?: true,

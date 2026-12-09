@@ -175,10 +175,10 @@ module Inbox
         kind == DEPENDENCY_CYCLE_KIND
       end
 
-      # Lane chips default to the kind name, but an unverifiable finding is an
-      # access/coverage problem and must not wear the traceability-gap label.
+      # Unavailable coverage must not imply a missing work tree or the wrong recovery action.
       # @spec OPERATOR-INBOX-020
       def badge_label
+        return "Semantic Coverage Unavailable" if traceability_gap? && record.try(:semantic_assessment_unavailable?)
         return "Coverage Unavailable" if traceability_gap? && record.try(:unverifiable?)
 
         kind.tr("_", " ").titleize
@@ -1046,12 +1046,16 @@ module Inbox
     end
 
     def traceability_title(finding)
+      return "Semantic coverage unavailable: #{finding.artifact_path}" if finding.semantic_assessment_unavailable?
       return "Coverage unavailable: #{finding.artifact_path}" if finding.unverifiable?
 
       "Traceability gap: #{finding.artifact_path}"
     end
 
     def traceability_summary(finding)
+      if finding.semantic_assessment_unavailable?
+        return "Semantic coverage could not be assessed; retry assessment or link verified existing work. No implementation gap is claimed."
+      end
       return "GitHub coverage could not be read for this artifact; restore access or retry. No implementation gap is claimed." if finding.unverifiable?
 
       finding.state.humanize

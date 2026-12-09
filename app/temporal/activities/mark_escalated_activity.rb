@@ -88,7 +88,11 @@ module Activities
       when Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT
         !project.pr_escalation_limits_suspended?
       when Issue::PR_ESCALATION_REASON_FAILURE_STREAK
-        draft_originated?(issue, issue.pr_review_phase) || !project.pr_escalation_limits_suspended?
+        failure_streak_still_holds?(
+          project,
+          issue,
+          current_head_sha: input[:current_head_sha]
+        )
       when Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
         progress_state = PullRequests::ProgressState.call(project:, issue:)
         operational_failure_breaker_holds?(issue, progress_state)
@@ -138,6 +142,25 @@ module Activities
       progress_state.consecutive_operational_failures >= Activities::ScanPaidPrsActivity::MAX_CONSECUTIVE_OPERATIONAL_FAILURES &&
         !progress_state.all_provider_transient_outages? &&
         escalation_confirmed?(issue)
+    end
+
+    # A scanner decision can be delayed behind a system recovery dismissal.
+    # Re-read durable progress before restoring the hold so current-head review
+    # recovery cannot be overwritten by that stale decision.
+    # @spec PR-ESCALATION-032
+    def failure_streak_still_holds?(project, issue, current_head_sha:)
+      return true if draft_originated?(issue, issue.pr_review_phase)
+      return false if project.pr_escalation_limits_suspended?
+      return true if current_head_sha.blank?
+
+      progress_state = PullRequests::ProgressState.call(
+        project:,
+        issue:,
+        current_head_sha:,
+        require_current_head_review: true
+      )
+      progress_state.consecutive_unsuccessful_automatic_runs.positive? ||
+        progress_state.last_meaningful_progress_run_id.blank?
     end
 
     # Re-validates the scan-confirmation gate at escalation time. The count is

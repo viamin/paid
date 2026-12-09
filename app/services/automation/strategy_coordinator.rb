@@ -143,6 +143,11 @@ module Automation
         } ]
       } if escalate
 
+      # @spec TDD-PR-008
+      if scan.is_a?(Hash) && Array(scan[:triggers] || scan["triggers"]).any? { |entry| trigger_type(entry) == "tdd_review_technical_stop" }
+        return nil
+      end
+
       return scan if scan.is_a?(Hash)
 
       mark_ready = decisions.find { |decision| decision.type == "mark_ready" }

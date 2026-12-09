@@ -39,7 +39,7 @@ module Activities
         completed = agent_run.complete!
 
         if completed
-          agent_run.issue&.update!(review_goal_retry_count: 0) if agent_run.issue&.review_goal_retry_count&.positive?
+          reset_review_retry_count!(agent_run)
           agent_run.log!("system", "Completed: review goal finished for PR ##{agent_run.source_pull_request_number}")
 
           logger.info(
@@ -57,6 +57,15 @@ module Activities
     end
 
     private
+
+    # @spec TDD-PR-008
+    def reset_review_retry_count!(agent_run)
+      issue = agent_run.issue
+      return unless issue&.review_goal_retry_count&.positive?
+      return if agent_run.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE
+
+      issue.update!(review_goal_retry_count: 0)
+    end
 
     def result(agent_run)
       { agent_run_id: agent_run.id, success: agent_run.successful? }
