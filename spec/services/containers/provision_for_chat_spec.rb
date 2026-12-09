@@ -12,6 +12,7 @@ RSpec.describe Containers::ProvisionForChat do
       Docker::Container,
       id: "chat-container-abc123",
       info: { "Config" => { "Env" => [] } },
+      json: {},
       start: true,
       stop: true,
       delete: true,
