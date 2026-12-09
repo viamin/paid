@@ -77,7 +77,7 @@ module AgentRuns
 
     # @spec AUTOMATION-ACTIVATION-004
     def paused_pr_repair?
-      return false unless agent_run.automatic? && agent_run.create_pr_goal? &&
+      return false unless self.class.automatic_authorization?(agent_run) && agent_run.create_pr_goal? &&
         agent_run.queued? && agent_run.temporal_workflow_id.nil?
 
       prs = agent_run.project.issues.pull_requests_only
@@ -310,6 +310,5 @@ module AgentRuns
       agent_run.automatic? || agent_run.external_metadata["automatic_authorization"] ||
         (agent_run.manual? && agent_run.source_pull_request_number.present? && agent_run.initiating_user_id.nil?)
     end
-    private_class_method :automatic_authorization?
   end
 end
