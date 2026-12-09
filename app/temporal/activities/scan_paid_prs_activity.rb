@@ -161,7 +161,7 @@ module Activities
         page = pr_scan_page(project, input)
         paid_prs = page.fetch(:prs)
         pr_issue_ids = paid_prs.map(&:id)
-        scanned_prs = paid_prs.reject { |issue| merged_issue?(issue) }
+        scanned_prs = paid_prs.reject { |issue| issue.paused? || merged_issue?(issue) }
         scanned_prs.each_with_index do |issue, index|
           heartbeat("scan_paid_prs.pr", project_id: project_id, issue_id: issue.id, pr_number: issue.github_number, index: index, total: scanned_prs.size)
 
