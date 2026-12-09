@@ -1,5 +1,4 @@
 --require spec_helper
---require ./.ephemeral-tests/paused-column-metadata.rb
 --format progress
 --color
 --default-path .
