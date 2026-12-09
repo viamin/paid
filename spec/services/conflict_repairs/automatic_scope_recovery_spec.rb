@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "rails_helper"
-require "ostruct"
 
 # @spec AUTO-MERGE-015
 RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
@@ -412,7 +411,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
   context "when the admitted job executes" do
     let(:client) { instance_double(GithubClient) }
-    let(:pr) { OpenStruct.new(head: OpenStruct.new(sha: "result-sha"), base: OpenStruct.new(sha: "base-sha")) }
+    let(:refs) { { head: "result-sha", base: "base-sha" } }
     let(:decision) do
       ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair",
         base_imported_paths: [], repair_authored_paths: [])
@@ -420,7 +419,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
     before do
       allow(GithubClient).to receive(:new).and_return(client)
-      allow(client).to receive_messages(pull_request: pr, compare_summary: { files: [] })
+      allow(client).to receive_messages(pull_request_ref_oids: refs, compare_summary: { files: [] })
       allow(ConflictRepairs::AssessScope).to receive(:call).and_return(decision)
       schedule
     end
@@ -472,7 +471,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     end
 
     it "uses the reserved unavailable range for a replacement fenced to the current base" do
-      pr.base.sha = "new-base"
+      refs[:base] = "new-base"
       request = run.reload.external_metadata.fetch("automatic_scope_recovery")
       replacement = request.merge("base_sha" => "new-base", "delivery_recovery" => {
         "base_sha" => "base-sha", "head_sha" => "result-sha", "error_class" => "ActiveJob::UnknownJobClassError"
@@ -509,14 +508,14 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
     it "refuses disabled continuation before provider work" do
       project.update!(auto_scan_prs: false)
-      expect(client).not_to receive(:pull_request)
+      expect(client).not_to receive(:pull_request_ref_oids)
       execute
       expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
       expect(run.reload.external_metadata.fetch("automatic_scope_recovery")["status"]).to eq("refused")
     end
 
     it "refuses a moved integration base without semantic work" do
-      pr.base.sha = "moved-base"
+      refs[:base] = "moved-base"
       expect(ConflictRepairs::AssessScope).not_to receive(:call)
       execute
       expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
@@ -549,7 +548,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       [ GithubClient::IncompleteTreeError.new("Incomplete tree"), "deterministic_incomplete" ]
     ].each do |error, category|
       it "does not retry #{error.class} #{error.message}" do # @spec AUTO-MERGE-015
-        allow(client).to receive(:pull_request).and_raise(error)
+        allow(client).to receive(:pull_request_ref_oids).and_raise(error)
         expect(ConflictRepairs::AssessScope).not_to receive(:call)
 
         expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
@@ -567,7 +566,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       GithubClient::ApiError.new("Temporary server failure", status: 503)
     ].each do |error|
       it "retries classified temporary provider failure #{error.message}" do # @spec AUTO-MERGE-015
-        allow(client).to receive(:pull_request).and_raise(error)
+        allow(client).to receive(:pull_request_ref_oids).and_raise(error)
 
         expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
 
@@ -674,7 +673,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     end
 
     it "retries a wrapped typed transport failure" do # @spec AUTO-MERGE-015
-      allow(client).to receive(:pull_request).and_raise(wrapped_transport_error)
+      allow(client).to receive(:pull_request_ref_oids).and_raise(wrapped_transport_error)
 
       expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
 
@@ -780,7 +779,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     it "does not restart an expired legacy admission window" do
       original = legacy_request.merge("admitted_at" => 20.minutes.ago.iso8601)
       run.update!(external_metadata: run.external_metadata.merge("automatic_scope_recovery" => original))
-      expect(client).not_to receive(:pull_request)
+      expect(client).not_to receive(:pull_request_ref_oids)
 
       expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
 
@@ -801,7 +800,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     it "preserves consumed legacy attempt history when a deadline field is absent" do
       original = legacy_request.merge("attempts_consumed" => 1, "attempts" => [ { "number" => 1, "job_id" => "prior-delivery" } ])
       run.update!(external_metadata: run.external_metadata.merge("automatic_scope_recovery" => original))
-      expect(client).not_to receive(:pull_request)
+      expect(client).not_to receive(:pull_request_ref_oids)
 
       expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
 
@@ -836,7 +835,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
     it "does not execute a replayed terminal job" do
       execute
-      expect(client).not_to receive(:pull_request)
+      expect(client).not_to receive(:pull_request_ref_oids)
       execute
     end
 
@@ -864,12 +863,12 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     end
 
     it "retries an SSL provider failure and completes the same bounded assessment" do # @spec AUTO-MERGE-015
-      allow(client).to receive(:pull_request).and_raise(Faraday::SSLError.new("SSL_read interrupted"))
+      allow(client).to receive(:pull_request_ref_oids).and_raise(Faraday::SSLError.new("SSL_read interrupted"))
 
       expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
       request = run.reload.external_metadata.fetch("automatic_scope_recovery")
       expect(request).to include("status" => "queued", "failure_category" => "transient_transport", "attempts_consumed" => 1)
-      allow(client).to receive(:pull_request).and_return(pr)
+      allow(client).to receive(:pull_request_ref_oids).and_return(refs)
 
       travel_to(Time.iso8601(request.fetch("retry_at"))) do
         expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
@@ -882,7 +881,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     end
 
     it "bounds repeated SSL provider failures by the original attempt allowance" do # @spec AUTO-MERGE-015
-      allow(client).to receive(:pull_request).and_raise(Faraday::SSLError.new("SSL handshake interrupted"))
+      allow(client).to receive(:pull_request_ref_oids).and_raise(Faraday::SSLError.new("SSL handshake interrupted"))
       original = run.reload.external_metadata.fetch("automatic_scope_recovery")
 
       3.times { execute }
@@ -907,7 +906,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     end
 
     it "retries an SSL failure preserved as a provider API cause" do # @spec AUTO-MERGE-015
-      allow(client).to receive(:pull_request).and_raise(wrapped_transport_error(Faraday::SSLError.new("SSL_read interrupted")))
+      allow(client).to receive(:pull_request_ref_oids).and_raise(wrapped_transport_error(Faraday::SSLError.new("SSL_read interrupted")))
 
       expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
 
@@ -921,7 +920,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
         metadata = run.reload.external_metadata.except("automatic_scope_recovery")
         metadata["automatic_scope_recovery"] = value unless value == :missing
         run.update!(external_metadata: metadata)
-        expect(client).not_to receive(:pull_request)
+        expect(client).not_to receive(:pull_request_ref_oids)
 
         expect do
           ReassessAutomaticConflictScopeJob.new(run.id).perform_now
@@ -935,7 +934,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       metadata = run.reload.external_metadata.deep_dup
       job = ReassessAutomaticConflictScopeJob.new(run.id)
       job.job_id = "00000000-0000-4000-8000-000000000000"
-      expect(client).not_to receive(:pull_request)
+      expect(client).not_to receive(:pull_request_ref_oids)
 
       expect { job.perform_now }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
 
