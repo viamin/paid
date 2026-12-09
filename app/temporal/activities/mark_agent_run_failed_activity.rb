@@ -55,39 +55,43 @@ module Activities
       # that caused hundreds of wasted runs per issue.
       if agent_run.issue && agent_run.status.in?(AgentRun::FAILURE_STATUSES)
         issue = agent_run.issue
-        target_state =
-          if agent_run.recoverable_rate_limited?
-            "in_progress"
-          elsif agent_run.review_goal?
-            "completed"
-          elsif agent_run.enhance_issue_goal? && agent_run.issue.paid_state == "manual_review"
-            "manual_review"
-          elsif agent_run.issue.source == Issue::SYNTHETIC_CODE_SCANNING_SOURCE && agent_run.issue.github_state != "open"
-            # The alert was fixed/dismissed upstream between queuing and
-            # execution (caught by BuildIssuePrompt's pre-run refresh, which
-            # already closed the synthetic issue's github_state). Nothing to
-            # remediate, so this isn't a failure.
-            "completed"
-          elsif agent_run.issue.source == Issue::SYNTHETIC_CODE_SCANNING_SOURCE && agent_run.issue.paid_state == "manual_review"
-            # The evidence gate in BuildIssuePrompt's pre-run refresh parks the
-            # synthetic issue in manual_review with a diagnostic before the
-            # failure propagates. Flipping it to "failed" would clear
-            # manual_review_reason via the Issue callback and re-arm the
-            # auto-pick re-enqueue pump for a run that deterministic evidence
-            # validation just blocked.
-            # @spec GITHUB-SYNC-019
-            "manual_review"
-          elsif draft_create_pr_recovery?(agent_run)
-            "manual_review"
-          else
-            "failed"
+        issue.with_lock do
+          target_state =
+            if agent_run.recoverable_rate_limited?
+              "in_progress"
+            elsif agent_run.review_goal?
+              "completed"
+            elsif agent_run.create_pr_goal? && issue.paid_state == "manual_review"
+              "manual_review"
+            elsif agent_run.enhance_issue_goal? && agent_run.issue.paid_state == "manual_review"
+              "manual_review"
+            elsif agent_run.issue.source == Issue::SYNTHETIC_CODE_SCANNING_SOURCE && agent_run.issue.github_state != "open"
+              # The alert was fixed/dismissed upstream between queuing and
+              # execution (caught by BuildIssuePrompt's pre-run refresh, which
+              # already closed the synthetic issue's github_state). Nothing to
+              # remediate, so this isn't a failure.
+              "completed"
+            elsif agent_run.issue.source == Issue::SYNTHETIC_CODE_SCANNING_SOURCE && agent_run.issue.paid_state == "manual_review"
+              # The evidence gate in BuildIssuePrompt's pre-run refresh parks the
+              # synthetic issue in manual_review with a diagnostic before the
+              # failure propagates. Flipping it to "failed" would clear
+              # manual_review_reason via the Issue callback and re-arm the
+              # auto-pick re-enqueue pump for a run that deterministic evidence
+              # validation just blocked.
+              # @spec GITHUB-SYNC-019
+              "manual_review"
+            elsif draft_create_pr_recovery?(agent_run)
+              "manual_review"
+            else
+              "failed"
+            end
+          if record_issue_analysis_backoff?(agent_run)
+            issue.record_issue_analysis_backoff!(paid_state: target_state)
+          elsif issue.paid_state != target_state
+            attributes = { paid_state: target_state }
+            attributes[:manual_review_reason] = draft_create_pr_recovery_reason(agent_run) if draft_create_pr_recovery?(agent_run)
+            issue.update!(attributes)
           end
-        if record_issue_analysis_backoff?(agent_run)
-          issue.record_issue_analysis_backoff!(paid_state: target_state)
-        elsif issue.paid_state != target_state
-          attributes = { paid_state: target_state }
-          attributes[:manual_review_reason] = draft_create_pr_recovery_reason(agent_run) if draft_create_pr_recovery?(agent_run)
-          issue.update!(attributes)
         end
 
         # A GitHub App permission rejection is permanent — it fails identically
@@ -131,8 +135,7 @@ module Activities
 
     def draft_create_pr_recovery_reason(agent_run)
       pull_request = draft_pull_request_for(agent_run)
-      error = AgentRun::ErrorMessageSanitizer.call(text: agent_run.error_message).presence || "The run stopped without a recorded reason."
-      Inbox::ManualReviewRecovery.create_pr_reason(number: pull_request.github_number, error:)
+      Inbox::ManualReviewRecovery.create_pr_reason(number: pull_request.github_number, error: agent_run.error_message)
     end
 
     def draft_pull_request_for(agent_run)

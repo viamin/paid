@@ -43,11 +43,16 @@ module Inbox
     def self.call(...) = new(...).call
 
     def self.create_pr_reason(number:, error:)
-      "#{format(CREATE_PR_REASON_PREFIX, number:)} #{error}".truncate(500)
+      reason = AgentRun::ErrorMessageSanitizer.call(text: error).presence || "The run stopped without a recorded reason."
+      "#{format(CREATE_PR_REASON_PREFIX, number:)} #{reason}".truncate(500)
     end
 
     def self.create_pr_reason?(issue:, pull_request:)
-      issue.manual_review_reason.to_s.start_with?(format(CREATE_PR_REASON_PREFIX, number: pull_request.github_number))
+      issue.agent_runs.where(project_id: pull_request.project_id, goal: "create_pr",
+        pull_request_number: pull_request.github_number,
+        status: AgentRun::TERMINAL_FAILURE_STATUSES + [ "retried" ]).any? do |producer|
+        issue.manual_review_reason == create_pr_reason(number: pull_request.github_number, error: producer.error_message)
+      end
     end
 
     def initialize(issue:)
