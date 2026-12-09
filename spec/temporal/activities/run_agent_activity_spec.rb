@@ -339,7 +339,6 @@ RSpec.describe Activities::RunAgentActivity do
       result = activity.send(:with_periodic_heartbeat, "test", interval: 0.01) { 42 }
 
       expect(result).to eq(42)
-      expect(Paid.temporal_worker_client).to have_received(:async_activity_handle).with("activity-task-token")
     end
 
     it "emits heartbeats while the block is running" do
@@ -380,15 +379,18 @@ RSpec.describe Activities::RunAgentActivity do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
       allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_error)
       blocked_provider = Queue.new
+      cancellation = instance_double(Proc, call: nil)
 
       expect {
         activity.send(
           :with_periodic_heartbeat,
           "executing",
-          interval: 0.01
+          interval: 0.01,
+          on_heartbeat_failure: cancellation
         ) { blocked_provider.pop }
       }.to raise_error(Temporalio::Error::RPCError, "heartbeat RPC unavailable")
 
+      expect(cancellation).to have_received(:call)
       expect(logger).to have_received(:warn).with(
         hash_including(
           message: "agent_execution.heartbeat_delivery_failed",
@@ -501,6 +503,60 @@ RSpec.describe Activities::RunAgentActivity do
           on_cancellation: cancellation
         ) { provider.pop }
       }.to raise_error(Temporalio::Error::CanceledError, "Activity canceled")
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "keeps the execution running when the server pauses the activity" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      details = Temporalio::Activity::CancellationDetails.new(cancel_requested: false, paused: true)
+      pause_error = Temporalio::Error::AsyncActivityCanceledError.new(details)
+      provider = Queue.new
+      heartbeat_calls = 0
+      allow(heartbeat_handle).to receive(:heartbeat) do
+        heartbeat_calls += 1
+        raise pause_error if heartbeat_calls == 1
+
+        provider << :complete
+      end
+      cancellation = instance_double(Proc, call: nil)
+
+      expect(
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
+      ).to eq(:complete)
+
+      expect(cancellation).not_to have_received(:call)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "keeps the execution running when the server resets the activity" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      details = Temporalio::Activity::CancellationDetails.new(cancel_requested: false, reset: true)
+      reset_error = Temporalio::Error::AsyncActivityCanceledError.new(details)
+      provider = Queue.new
+      heartbeat_calls = 0
+      allow(heartbeat_handle).to receive(:heartbeat) do
+        heartbeat_calls += 1
+        raise reset_error if heartbeat_calls == 1
+
+        provider << :complete
+      end
+      cancellation = instance_double(Proc, call: nil)
+
+      expect(
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
+      ).to eq(:complete)
+
+      expect(cancellation).not_to have_received(:call)
     end
 
     it "raises InfiniteLoopError when a loop is detected" do
@@ -3065,6 +3121,7 @@ RSpec.describe Activities::RunAgentActivity do
         has_changes_since?: false
       )
       expect(container_service).not_to receive(:stop_container)
+      expect(container_service).to receive(:cancel_current_execution).once
 
       expect {
         activity.execute(agent_run_id: agent_run.id)

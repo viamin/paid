@@ -531,7 +531,6 @@
   Cancellation and a late attempt's terminal-state guard SHALL retain their
   existing cleanup and ownership behavior (#5969).
   *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`,
-  `spec/temporal/workflows/agent_execution_workflow_spec.rb`,
-  `spec/lib/paid/worker_admission_native_spec.rb`.
+  `spec/services/containers/provision_spec.rb`.
   *Code:* `Activities::RunAgentActivity#with_periodic_heartbeat`,
-  `Workflows::AgentExecutionWorkflow#execute`.
+  `Containers::Provision#cancel_current_execution`.

@@ -1914,7 +1914,8 @@ module Activities
         "executing",
         runner,
         agent_run: agent_run,
-        on_cancellation: -> { execution_environment.stop_container(force: true) }
+        on_cancellation: -> { execution_environment.stop_container(force: true) },
+        on_heartbeat_failure: -> { execution_environment.cancel_current_execution }
       ) do
         execution_environment.execute(
           command,
@@ -1925,7 +1926,8 @@ module Activities
           preparation: command_preparation,
           **command_stdin_options(command_context, prompt, agent_run: agent_run),
           heartbeat_path: heartbeat.available? ? heartbeat.heartbeat_path : nil,
-          abort_patterns: aggregated_abort_patterns
+          abort_patterns: aggregated_abort_patterns,
+          cancellable: true
         )
       end
       stdout = normalize_output_text(result[:stdout])
@@ -3248,7 +3250,13 @@ module Activities
     HEARTBEAT_INTERVAL = 30
     HEARTBEAT_RPC_TIMEOUT = 10
 
-    def with_periodic_heartbeat(*details, interval: HEARTBEAT_INTERVAL, agent_run: nil, on_cancellation: nil)
+    def with_periodic_heartbeat(
+      *details,
+      interval: HEARTBEAT_INTERVAL,
+      agent_run: nil,
+      on_cancellation: nil,
+      on_heartbeat_failure: nil
+    )
       context = Temporalio::Activity::Context.current_or_nil
       return yield unless context
 
@@ -3312,6 +3320,8 @@ module Activities
           begin
             deliver_heartbeat(context, details)
           rescue Temporalio::Error::AsyncActivityCanceledError => error
+            next unless error.details.cancel_requested?
+
             canceled = true
             cancel_worker(on_cancellation, agent_run, details)
             raise Temporalio::Error::CanceledError.new(error.message), cause: error
@@ -3322,6 +3332,7 @@ module Activities
           rescue StandardError => error
             record_heartbeat_delivery_failure(agent_run, details, error)
             interrupted = true
+            cancel_worker(on_heartbeat_failure, agent_run, details)
             raise
           end
           record_heartbeat_delivered(agent_run, details) unless heartbeat_delivered

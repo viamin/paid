@@ -395,8 +395,11 @@ and transport failure observable to the activity instead of relying on Core's
 fire-and-forget heartbeat enqueue. The ordinary activity-context heartbeat runs
 first so SDK cancellation stays responsive while the synchronous RPC uses a
 bounded deadline. Delivery failure interrupts only the active container exec;
-the shared container remains running so the finite activity retry can reconnect
-to it and start the next attempt.
+the provisioner signals that exec's process group through a separate container
+exec. The shared container remains running so the finite activity retry can
+reconnect to it and start the next attempt. Server pause and reset observations
+leave the active exec running; only a cancellation request uses the existing
+container-stop cleanup path.
 
 ## Local rolling worker handoff
 
