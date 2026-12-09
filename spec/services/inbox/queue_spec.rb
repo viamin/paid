@@ -487,7 +487,7 @@ RSpec.describe Inbox::Queue do
           not_evaluated: []
         ))
       failed_run = create(:agent_run, :timeout, project:, issue: source_issue,
-        pull_request_number: pull_request.github_number, goal: "create_pr")
+        pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
 
       pull_request.update!(pr_review_phase: "ready")
       entries = described_class.call(user: user)
@@ -507,7 +507,7 @@ RSpec.describe Inbox::Queue do
           parent_issue: nil, pr_review_phase: "draft", labels: [ "paid-hold-review" ])
         failed_status = endpoint == "ready" ? :timeout : :retried
         failed_run = create(:agent_run, failed_status, project:, issue: source_issue,
-          pull_request_number: pull_request.github_number, goal: "create_pr")
+          pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
 
         attributes = endpoint == "ready" ? { pr_review_phase: "ready" } : { github_state: "closed" }
         pull_request.update!(attributes)
@@ -2264,7 +2264,7 @@ RSpec.describe Inbox::Queue do
       reason = "Draft PR #9862 stopped before review readiness: Container stopped"
       sources = [ 9863, 9864 ].map { |number| create_manual_review_issue(github_number: number, reason:) }
       runs = sources.zip([ :timeout, :retried ]).map do |source, status|
-        create(:agent_run, status, project:, issue: source, pull_request_number: pull_request.github_number, goal: "create_pr")
+        create(:agent_run, status, project:, issue: source, pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
       end
 
       pull_request.update!(pr_review_phase: "ready")

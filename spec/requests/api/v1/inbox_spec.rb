@@ -95,7 +95,7 @@ RSpec.describe "Mobile inbox API" do
     pull_request = create(:issue, :pull_request, project:, parent_issue: source_issue,
       github_number: 74, pr_review_phase: "draft")
     create(:agent_run, :timeout, project:, issue: source_issue,
-      pull_request_number: pull_request.github_number, goal: "create_pr")
+      pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
 
     pull_request.update!(pr_review_phase: "ready")
     get "/api/v1/inbox/entries/manual_review:#{source_issue.id}", headers: headers
