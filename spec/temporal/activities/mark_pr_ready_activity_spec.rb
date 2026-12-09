@@ -60,6 +60,18 @@ RSpec.describe Activities::MarkPrReadyActivity do
       end
 
       # @spec PR-ESCALATION-033
+      it "preserves an escalation that predates the activity without changing GitHub" do
+        issue.update!(pr_review_phase: "escalated")
+
+        result = activity.execute(project_id: project.id, pr_number: 42, issue_id: issue.id)
+
+        expect(result[:marked_ready]).to be(false)
+        expect(issue.reload.pr_review_phase).to eq("escalated")
+        expect(github_client).not_to have_received(:mark_pull_request_ready)
+        expect(github_client).not_to have_received(:add_labels_to_issue)
+      end
+
+      # @spec PR-ESCALATION-033
       it "preserves an escalation recorded during the provider mutation" do
         allow(github_client).to receive(:mark_pull_request_ready) do
           Issue.find(issue.id).update!(pr_review_phase: "escalated")

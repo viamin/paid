@@ -9741,6 +9741,31 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "when a ready phase changes while retrieving the PR" do
+      let!(:pr_issue) do
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ],
+          pr_review_phase: "ready")
+      end
+
+      # @spec PR-ESCALATION-033
+      it "preserves the escalation and skips ready-phase work" do
+        stub_github_for_pr(draft: false)
+        allow(activity).to receive(:fetch_pr_data).and_wrap_original do |method, *args|
+          data = method.call(*args)
+          Issue.find(pr_issue.id).update!(pr_review_phase: "escalated")
+          data
+        end
+        allow(activity).to receive(:scan_ready_pr).and_call_original
+
+        activity.execute(project_id: project.id)
+
+        expect(pr_issue.reload.pr_review_phase).to eq("escalated")
+        expect(activity).not_to have_received(:scan_ready_pr)
+      end
+    end
+
     context "when a ready PR remains draft without an authorized conversion" do
       let!(:pr_issue) do
         create(:issue, :pull_request,

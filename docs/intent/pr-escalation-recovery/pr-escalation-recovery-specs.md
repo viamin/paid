@@ -65,7 +65,11 @@
   In ignored mode, escalated PRs SHALL retain the local `PullRequests::Unblock`
   contract instead of accepting provider conversion as escalation dismissal.
   Provider history and label calls SHALL occur outside the issue row lock; the
-  atomic state transition SHALL reject changed cycle identity.
+  atomic state transition SHALL reject changed cycle identity. Ready activities SHALL reject an already
+  escalated source phase before changing the provider PR; scanners SHALL stop
+  ready-phase dispatch when its conditional state transition is refused. Draft
+  recovery SHALL reject missing cycle evidence or changed HEAD before fetching
+  provider history.
   The system SHALL fail closed and preserve the escalation, counters, reset
   markers, token allowance, and holds when the PR was already draft, history is
   unavailable, the actor is untrusted, the event is old, or the HEAD changed.

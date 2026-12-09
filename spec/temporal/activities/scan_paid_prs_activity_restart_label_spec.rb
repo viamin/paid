@@ -67,6 +67,26 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       before { project.update!(allowed_github_usernames: [ "owner" ]) }
 
+      # @spec PR-ESCALATION-033
+      it "rejects a missing cycle head before retrieving provider history" do
+        issue.update!(pr_escalation_head_sha: nil)
+
+        expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(false)
+
+        expect(timeline_provider).not_to have_received(:fetch_issue_timeline)
+        expect(issue.reload.pr_review_phase).to eq("escalated")
+      end
+
+      # @spec PR-ESCALATION-033
+      it "rejects a changed head before retrieving provider history" do
+        issue.update!(pr_escalation_head_sha: "b" * 40)
+
+        expect(activity.send(:maybe_restart_draft, project, issue, pr_data)).to be(false)
+
+        expect(timeline_provider).not_to have_received(:fetch_issue_timeline)
+        expect(issue.reload.pr_review_phase).to eq("escalated")
+      end
+
       it "restarts the phase" do
         activity.send(:maybe_restart_draft, project, issue, pr_data)
 
