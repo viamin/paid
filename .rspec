@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
+--default-path .
+--pattern spec/services/containers/token_optimization_spec.rb
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/optional-deadline-red.json
+--seed 6209
