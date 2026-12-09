@@ -571,7 +571,11 @@ Completion requires fresh target PID/start-time identities, clean target source,
 matching executor assertions, expected service and capacity identities, a durable
 healthy supervisor, web health and loaded GoodJob identity. Web identity uses
 supervisor ancestry, source pins and ownership of the IPv4 health listener;
-Puma's mutable process title is not an identity boundary. Only then archive
+Puma's mutable process title is not an identity boundary. If Ruby erases the
+kernel environment while expanding that title, retain source provenance through
+the exact pinned `bin/dev-web` parent and stable user-owned Ruby child in the
+target directory. A nonempty unpinned environment or unrelated parent still
+defers; listener ownership remains mandatory. Only then archive
 the old managed ownership with its retirement evidence and identify the accepted
 checkout as the operating workspace. Retain an explicit retirement marker in the
 editing checkout's generation file so older bootstrap and update scripts also
@@ -585,6 +589,15 @@ limitations. Fixture verification covers target/source drift, busy deferral,
 controller loss, boot failure, exact target completion and preview preservation.
 Live acceptance must separately verify the actual all-role transition; fixtures
 alone do not establish operating adoption.
+
+After bootstrap, an intentional editing-checkout update may invalidate the
+preservation signature without changing the accepted operating target. Capture
+a fresh backup and signature, then explicitly pass `--preservation-signature`
+with `--mode finish`. The coordinator retains the prepared signature and records
+the acknowledged current signature only after verifying unchanged shared
+dependencies/configuration, exact old process absence, healthy target identities
+and no source race. Default completion still rejects editing drift; this option
+cannot prepare, stop, relaunch or select another target.
 
 ### Operator sequence
 
