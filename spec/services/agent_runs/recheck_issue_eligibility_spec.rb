@@ -41,6 +41,13 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(run.reload.status).to eq("cancelled")
     end
 
+    it "defers unavailable provider data without cancelling the queued owner" do
+      allow(repository).to receive(:fetch_pull_request)
+        .and_raise(Automation::Providers::RepositoryProvider::ProviderError, "Provider unavailable")
+      expect(described_class.call(run)).to be(true)
+      expect(run.reload.status).to eq("queued")
+    end
+
     it "never cancels a running owner" do
       run.update!(status: "running", started_at: Time.current, temporal_workflow_id: "actual-workflow")
       expect(described_class.call(run)).to be(false)

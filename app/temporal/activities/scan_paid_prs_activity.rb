@@ -1918,6 +1918,11 @@ module Activities
       # on a potentially incomplete "all clear".
       return nil if triggers.empty? && partial_failure
 
+      if triggers.empty?
+        evidence = PullRequests::TechnicalMergeBlockers.followup_evidence(issue:, head_sha: pr_data.head.sha, checks:)
+        triggers << { type: "technical_merge_blocker", evidence: { technical_merge_blocker_followup: evidence } } if evidence
+      end
+
       # Hard gate: a pending paid_agent review takes precedence over any
       # other actionable trigger for the PR — see scan_draft_pr for rationale.
       # merge_conflicts is the documented exception (#2324): code with
@@ -2260,6 +2265,7 @@ module Activities
 
     def skip_unchanged_pr?(project, issue)
       return false unless issue.last_pr_scan_at
+      return false if issue.technical_merge_blockers.present? && issue.updated_at > issue.last_pr_scan_at
       return false if issue.github_updated_at >= issue.last_pr_scan_at
       return false if recently_completed_run?(project, issue)
       return false if scan_age_exceeds_ceiling?(project, issue)

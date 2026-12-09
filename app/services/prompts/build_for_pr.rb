@@ -252,6 +252,7 @@ module Prompts
     def build_sections
       [
         task_section,
+        *technical_acceptance_sections,
         (tdd_test_revision_section if tdd_test_revision?),
         (issue_requirements_section if include_issue_requirements_section?),
         (merge_conflicts_section if include_merge_conflicts_section?),
@@ -309,6 +310,40 @@ module Prompts
         required: true,
         inclusion_reason: "core instructions and rules shell"
       )
+    end
+
+    # @spec AUTO-MERGE-012
+    def technical_acceptance_sections
+      metadata = agent_run&.external_metadata || {}
+      return [] unless metadata.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
+
+      evidence = metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
+      unless issue && PullRequests::TechnicalMergeBlockers.followup_current?(issue: issue.reload, evidence:, head_sha: pr_data.head.sha)
+        raise ArgumentError, "Technical acceptance task no longer matches the current PR"
+      end
+
+      instructions = <<~TEXT
+        # Technical Acceptance
+
+        Verify the recorded release conditions for this PR's current remote head.
+        Record attributable acceptance evidence, including missing capabilities.
+        Resolve only verified entries through update_technical_merge_blocker,
+        naming their exact key, version, current head and evidence. Green CI
+        alone does not resolve acceptance work or grant merge approval.
+        Do not manufacture source edits for evidence-only work. If source edits
+        are needed, leave the stop for acceptance after normal publication.
+        The responsible issue is a reference, not permission to start unrelated
+        work, change settings or restart workers. Preserve human decisions and
+        leave unverifiable conditions unresolved with a concrete diagnostic.
+      TEXT
+      [
+        PromptAssembly::Section.new(key: :technical_acceptance, source: :technical_merge_blocker,
+          content: instructions, trust_level: :trusted, required: true,
+          inclusion_reason: "version-bound technical acceptance follow-up"),
+        PromptAssembly::Section.new(key: :technical_acceptance_evidence, source: :technical_merge_blocker,
+          content: evidence.to_json, trust_level: :quarantined, required: true,
+          inclusion_reason: "recorded technical work and release conditions")
+      ]
     end
 
     # Mirrors {PromptAssembly::Sections::SafetyRules}'s body selection so a

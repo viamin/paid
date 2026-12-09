@@ -800,6 +800,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           expect(acceptance_owner.reload.agent_runs).to be_empty
         end
 
+        it "rescans a newly recorded internal stop without a GitHub timestamp change" do
+          pr_issue.update_columns(last_pr_scan_at: 1.minute.ago, github_updated_at: 1.hour.ago)
+          expect(decision_types(activity.execute(project_id: project.id))).to include("queue_create_pr_run")
+        end
+
         it "keeps the normal PR pause authoritative" do
           pr_issue.update!(paused: true)
           expect(decision_types(activity.execute(project_id: project.id))).not_to include("queue_create_pr_run")
