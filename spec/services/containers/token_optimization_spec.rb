@@ -3,6 +3,7 @@
 require "rails_helper"
 require "open3"
 require "shellwords"
+require "timeout"
 
 RSpec.describe Containers::TokenOptimization do
   let(:container_service) { instance_double(Containers::Provision) }
@@ -155,7 +156,7 @@ RSpec.describe Containers::TokenOptimization do
       Dir.mktmpdir("optional-tool-deadline") do |directory|
         %w[codegraph rtk].each do |tool|
           path = File.join(directory, tool)
-          program = ignore_term ? 'trap("TERM") {}; sleep 20' : "sleep 20"
+          program = ignore_term ? 'trap("TERM") {}; loop { sleep 20 }' : "sleep 20"
           File.write(path, "#!/bin/sh\nexec #{Shellwords.escape(RbConfig.ruby)} -e #{Shellwords.escape(program)}\n")
           File.chmod(0o755, path)
         end
@@ -171,10 +172,20 @@ RSpec.describe Containers::TokenOptimization do
           Open3.popen3(environment, *command, pgroup: true) do |stdin, stdout, stderr, waiter|
             child_pid = waiter.pid
             stdin.close
-            [ stdout.read, stderr.read, waiter.value.exitstatus || 137 ]
+            begin
+              Timeout.timeout(8) { [ stdout.read, stderr.read, waiter.value.exitstatus || 137 ] }
+            ensure
+              if waiter.alive?
+                begin
+                  Process.kill("KILL", -child_pid)
+                rescue Errno::ESRCH
+                  nil
+                end
+                raise "Optional setup fixture did not stop" unless waiter.join(2)
+              end
+              child_pid = nil
+            end
           end
-        ensure
-          child_pid = nil
         end
         allow(backend).to receive(:stop_container) do
           Process.kill("TERM", -child_pid) if child_pid
