@@ -67,6 +67,17 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(run.reload).to have_attributes(status: "running", temporal_workflow_id: "actual-owner")
     end
 
+    it "does not redispatch a workflow that acquired ownership during a successful head lookup" do
+      run.update!(temporal_workflow_id: AgentRun::CLAIMED_SENTINEL)
+      allow(repository).to receive(:fetch_pull_request) do
+        run.update!(status: "running", started_at: Time.current, temporal_workflow_id: "actual-owner")
+        Struct.new(:head_sha).new("b" * 40)
+      end
+
+      expect(described_class.call(run, after_claim: true)).to be(true)
+      expect(run.reload).to have_attributes(status: "running", temporal_workflow_id: "actual-owner")
+    end
+
     it "never cancels a running owner" do
       run.update!(status: "running", started_at: Time.current, temporal_workflow_id: "actual-workflow")
       expect(described_class.call(run)).to be(false)

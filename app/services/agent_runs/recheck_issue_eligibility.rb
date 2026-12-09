@@ -84,14 +84,18 @@ module AgentRuns
 
       evidence = metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
       unless issue&.is_pull_request? && issue.project_id == agent_run.project_id && issue.github_number == agent_run.source_pull_request_number
-        return cancel_run(reason: "Technical blocker follow-up target is unavailable.")
+        cancel_run(reason: "Technical blocker follow-up target is unavailable.")
+        return true
       end
 
       head = PullRequests::TechnicalMergeBlockers.followup_head(issue)
       return defer_technical_followup unless head
+      agent_run.reload
+      return true unless agent_run.started_at.nil? && cancellable_before_execution?
       return false if PullRequests::TechnicalMergeBlockers.followup_current?(issue: issue.reload, evidence:, head_sha: head)
 
       cancel_run(reason: "Technical blocker follow-up no longer matches the current PR head or blocker state.")
+      true
     rescue Automation::Providers::RepositoryProvider::ProviderError => e
       log_failure(e)
       defer_technical_followup
