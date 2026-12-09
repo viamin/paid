@@ -419,6 +419,12 @@ RSpec.describe PartialCloseouts::AutoAudit do
       expect(old.reload.status).to eq("cancelled")
     end
 
+    it "keeps a recoverable deferral out of the terminal retry state" do
+      cancelled_audit
+
+      expect(described_class.retry_state(issue)).to be_nil
+    end
+
     it "reports a disabled preparation phase rather than a nonexistent closure withdrawal" do
       cancelled_audit
       configure_audit_phases(preparation: false)
@@ -474,6 +480,7 @@ RSpec.describe PartialCloseouts::AutoAudit do
       3.times { cancelled_audit }
 
       expect(described_class.call(issue:).code).to eq(:retry_exhausted)
+      expect(described_class.retry_state(issue).code).to eq(:retry_exhausted)
       expect(issue.agent_runs.count).to eq(3)
       expect(issue.agent_runs.pluck(:status)).to all(eq("cancelled"))
     end

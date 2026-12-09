@@ -50,9 +50,7 @@ module AgentRuns
     # that owns its capability.
     # @spec AUTOMATION-PHASES-020 PARTIAL-CLOSEOUT-070
     def self.effective_policy_for(agent_run)
-      if acceptance_audit_run?(agent_run)
-        return unless agent_run.issue
-
+      if acceptance_audit_run?(agent_run) && agent_run.issue
         delegated_authority = PartialCloseouts::AuditAuthority.call(
           issue: agent_run.issue, request: agent_run.continuation_request
         )

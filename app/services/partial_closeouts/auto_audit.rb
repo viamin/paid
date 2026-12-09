@@ -45,8 +45,8 @@ module PartialCloseouts
 
     # Visible automatic-retry state for the issue's current evidence
     # generation: why automatic audits stopped, and how many attempts that
-    # generation spent. nil when no audit attempt exists yet.
-    # @spec PARTIAL-CLOSEOUT-056
+    # generation spent. nil when no terminal attempt exists yet.
+    # @spec PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-070
     def self.retry_state(issue)
       new(issue:).retry_state
     end
@@ -58,6 +58,11 @@ module PartialCloseouts
 
       newest = audit_runs(requests).first
       return nil if newest.blank?
+      if deferred_attempt?(newest)
+        return nil if attempts < MAX_ATTEMPTS
+
+        return RetryState.new(code: :retry_exhausted, attempts:, max_attempts: MAX_ATTEMPTS)
+      end
 
       failure = AcceptanceAuditFailure.classify(newest)
       code = failure == :transient_transport && attempts >= MAX_ATTEMPTS ? :retry_exhausted : failure

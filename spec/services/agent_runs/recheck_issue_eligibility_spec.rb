@@ -708,6 +708,19 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(run.error_message).to include("Authorization for analyze_issue was withdrawn")
     end
 
+    # @spec AUTOMATION-PHASES-020
+    it "keeps an issue-less acceptance audit under the issue preparation policy" do
+      issue = stalled_closeout_issue
+      delegate_issue_closure!
+      run = automatic_acceptance_audit(issue)
+      run.update!(issue: nil)
+
+      expect(run.continuation_request.evidence["closeout_policy_signature"]).to be_present
+      expect(described_class.call(run)).to be true
+      expect(run.reload.status).to eq("cancelled")
+      expect(run.error_message).to include("Authorization for analyze_issue was withdrawn")
+    end
+
     # @spec PROJECT-DELEGATION-009
     it "cancels an acceptance audit whose delegated closure authority was withdrawn" do
       issue = stalled_closeout_issue
