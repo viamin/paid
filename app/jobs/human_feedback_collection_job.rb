@@ -9,8 +9,8 @@
 #   - review: Emoji reactions on the code review comments
 #   - enhance_issue: Emoji reactions and author replies on the enhancement comment
 class HumanFeedbackCollectionJob < ApplicationJob
-  # @spec RAILS-CONTROL-PLANE-044
-  queue_as :low_priority
+# @spec RAILS-CONTROL-PLANE-044
+queue_as :within_1_hour
 
   # Maximum number of times the job will re-enqueue itself when the automated
   # metric is not yet available. Prevents infinite retry loops if the upstream

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class CycleAnalysisJob < ApplicationJob
-  queue_as :low_priority
+queue_as :within_5_minutes
 
   # @spec AUTO-PICK-QUEUE-016 AUTO-PICK-QUEUE-018 AUTO-PICK-QUEUE-019
   def perform(agent_run_id)
