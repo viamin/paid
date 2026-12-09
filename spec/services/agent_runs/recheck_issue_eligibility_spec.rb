@@ -73,10 +73,32 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
 
     it "preserves explicit manual authority" do
       run = create(:agent_run, :queued, project:, issue: pr_issue, trigger_type: "manual",
-        goal: "create_pr", auto_pick: false, source_pull_request_number: pr_issue.github_number)
+        initiating_user: project.created_by, goal: "create_pr", auto_pick: false,
+        source_pull_request_number: pr_issue.github_number)
 
       expect(described_class.call(run)).to be false
       expect(run.reload.status).to eq("queued")
+    end
+
+    it "defers an automatic repair that inherited manual queue priority" do
+      run = create(:agent_run, :queued, project:, issue: pr_issue, trigger_type: "manual",
+        initiating_user: nil, goal: "create_pr", auto_pick: false,
+        source_pull_request_number: pr_issue.github_number)
+      original = run.attributes
+
+      expect(described_class.call(run)).to be true
+      expect(run.reload.attributes).to eq(original)
+    end
+
+    it "defers an automatic follow-up even when it carries its initiating user" do
+      run = create(:agent_run, :queued, project:, issue: pr_issue, trigger_type: "manual",
+        initiating_user: project.created_by, goal: "create_pr", auto_pick: false,
+        source_pull_request_number: pr_issue.github_number,
+        external_metadata: { "automatic_authorization" => true })
+      original = run.attributes
+
+      expect(described_class.call(run)).to be true
+      expect(run.reload.attributes).to eq(original)
     end
 
     it "observes a newly synchronized pause despite a cached issue association" do
