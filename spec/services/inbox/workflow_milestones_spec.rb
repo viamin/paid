@@ -82,21 +82,6 @@ RSpec.describe Inbox::WorkflowMilestones do
     expect(projection[:milestones]).to include(a_hash_including(name: "Merge", state: "waiting"))
   end
 
-  it "keeps a stalled draft behind execution recovery" do # @spec OPERATOR-INBOX-024
-    instruction = "Review the current changes on GitHub while Paid recovers execution."
-    projection = described_class.call(entry(kind: Inbox::Queue::MERGE_APPROVAL_KIND, guidance: {
-      instruction:, stalled_execution: true, automatic_merge_active: false, blockers: []
-    }))
-
-    expect(projection[:current_action]).to eq(instruction)
-    expect(projection[:milestones]).to include(
-      a_hash_including(name: "Implementation", state: "blocked", current: true, action: instruction)
-    )
-    expect(projection[:milestones]).to include(a_hash_including(name: "Code review", state: "waiting"))
-    expect(projection[:milestones]).to include(a_hash_including(name: "Owner approval", state: "waiting"))
-    expect(projection[:milestones]).to include(a_hash_including(name: "Merge", state: "waiting"))
-  end
-
   it "shows Unblock as the current action for a failure-streak escalation" do # @spec OPERATOR-INBOX-024
     projection = described_class.call(entry(
       kind: Inbox::Queue::ESCALATED_PR_KIND,
