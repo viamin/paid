@@ -1446,3 +1446,35 @@ shared scheduling to every Paid-owned execution producer, with protected
 interactive capacity and fenced provisioning. These unchecked delivery claims
 are not a replacement for the current admission or cleanup contracts and do
 not authorize off-cycle resources or a runtime rollout.
+
+## Fallback commit lockfile validation
+
+Before committing leftover agent changes, Git operations validate staged Bundler
+lockfile checksum metadata with the installed Bundler parser in the existing
+agent container. Git path lists cross normal execution sanitation as encoded
+NUL-delimited data, then decode before validation. Logs retain their existing
+NUL sanitation; path boundaries must not depend on raw NUL output surviving it.
+Treat option-like lockfile paths as literal validator arguments.
+Use native APIs shared by installed Bundler 2 and 4, and resolve
+PATH sources against the lockfile's own Gemfile or gems.rb directory. A malformed
+lock is invalid metadata; missing parser/tooling or manifest context is unavailable
+validation, not evidence that the lock is invalid. Validation covers every recorded platform, including entries
+unused on the current host. Empty RubyGems checksums and malformed metadata
+refuse the fallback commit; unavailable validation preserves staged work and
+reports a bounded failure naming the affected staged paths and a Bundler repair
+and retry route, without exposing lockfile contents or raw transport output.
+Paid-owned verification must preserve the dependency lockfile state it received.
+Only resolved runnable before-commit checks need that inspection. Empty,
+performance-only and after-commit-only configurations retain the evaluator's
+no-container path; inspection does not add a reconnect or failure before a check.
+A check that changes a lockfile blocks publication and retains that work for
+repair, even if the resulting metadata parses. Agent dependency edits already
+present before verification remain eligible for the staged validation.
+Lockfile failures use the existing `PostRunBookkeepingFailed` outcome and bounded
+container retention; they do not turn the responsible run into a success.
+Inspection preserves bounded reconnect retries and forwards cancellation rather
+than treating it as unavailable verification. An inspection reconnect failure
+retains the existing operational-failure classification for PR escalation.
+Legacy lockfiles without checksums and non-RubyGems sources
+retain Bundler's rules. Validation does not resolve dependencies, change pins,
+restore a prior lockfile, grant another attempt, or substitute for CI and review.

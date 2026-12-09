@@ -1228,6 +1228,14 @@ RSpec.describe AgentRun do
         expect(agent_run.operational_failure?).to be true
       end
 
+      # @spec CONTAINER-RUNTIME-085
+      it "returns true for post-run lockfile inspection reconnect failures" do
+        agent_run = build(:agent_run, :failed,
+          error_message: "Post-run dependency_lockfile_inspection failed after 1 attempts: Containers::Provision::ProvisionError: not found")
+
+        expect(agent_run.operational_failure?).to be true
+      end
+
       it "returns false for failed status with agent exit code error" do
         agent_run = build(:agent_run, :failed,
           error_message: "Agent exited with code 1: compilation failed")

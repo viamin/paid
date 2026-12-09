@@ -3909,8 +3909,26 @@ module Activities
     # Evaluates pre-commit requirements for the agent run.
     # Returns a hash with :passed, :results, and :blocking keys.
     def evaluate_pre_commit_requirements(agent_run)
-      PreCommitRequirements::Evaluate.call(agent_run: agent_run)
+      return { passed: true, results: [], blocking: false } if PreCommitRequirements::Evaluate.requirements_for(agent_run).empty?
+
+      execution_environment = with_change_detection_retry(agent_run, operation: "dependency_lockfile_inspection") do
+        reconnect_container(agent_run)
+      end
+      git_ops = Containers::GitOperations.new(container_service: execution_environment, agent_run: agent_run)
+      git_ops.with_preserved_dependency_locks do
+        PreCommitRequirements::Evaluate.call(agent_run: agent_run)
+      end
+    rescue Temporalio::Error::CanceledError
+      raise
+    rescue Containers::GitOperations::Error => e
+      raise Temporalio::Error::ApplicationError.new(
+        "Post-run dependency lockfile validation failed: #{e.message}",
+        type: POST_RUN_BOOKKEEPING_ERROR_TYPE,
+        non_retryable: true
+      )
     rescue => e
+      raise if e.is_a?(Temporalio::Error::ApplicationError) && e.type == POST_RUN_BOOKKEEPING_ERROR_TYPE
+
       logger.warn(
         message: "agent_execution.pre_commit_evaluation_failed",
         agent_run_id: agent_run.id,
@@ -3950,6 +3968,8 @@ module Activities
       begin
         attempt += 1
         yield(attempt)
+      rescue Temporalio::Error::CanceledError
+        raise
       rescue StandardError => e
         transient = transient_container_error?(e)
 
