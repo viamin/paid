@@ -8,6 +8,9 @@ RSpec.describe Automation::Strategies::AutoReview do
   let(:pull_request) do
     create(:issue, :pull_request, project: project, github_number: 42, paid_state: "new")
   end
+  let(:recovery_evidence) do
+    { head_sha: "abc123", review_run_id: 99, review_completed_at: "2026-12-08T10:00:00Z" }
+  end
 
   def evaluate(scan: nil)
     context = Automation::Context.build(
@@ -27,6 +30,31 @@ RSpec.describe Automation::Strategies::AutoReview do
   end
 
   describe "trigger routing" do
+    # @spec PR-ESCALATION-032
+    it "carries failure-streak recovery provenance into the dismissal decision" do
+      result = evaluate(scan: {
+        issue_id: pull_request.id, pr_number: 42,
+        phase: "escalated",
+        triggers: [ {
+          type: "dismiss_escalation",
+          owner_initiated: false,
+          escalation_reason: "failure_streak",
+          recovery_evidence: recovery_evidence,
+          details: "Current-head review recovered"
+        } ]
+      })
+
+      expect(result.to_h).to eq(decisions: [ {
+        type: "dismiss_escalation",
+        issue_id: pull_request.id,
+        draft: false,
+        owner_initiated: false,
+        escalation_reason: "failure_streak",
+        recovery_evidence: recovery_evidence,
+        details: "Current-head review recovered"
+      } ])
+    end
+
     # @spec REVIEW-PR-009
     it "does not queue a follow-up for a terminal review environment limitation" do
       result = evaluate(scan: {

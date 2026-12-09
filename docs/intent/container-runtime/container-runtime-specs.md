@@ -1294,6 +1294,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   review credit or satisfy missing merge validation. Actual unposted execution
   failures SHALL retain bounded provider retries. A newly compatible unattempted
   image or changed head MAY permit normal recovery within existing budgets.
+  Attempt and retry identity SHALL use the recorded checkout head, then legacy
+  pre-run head, then admitted head when checkout provenance is absent. A merge-base
+  SHALL NOT establish the reviewed head or override later checkout provenance.
   *Code:* `ReviewDependencyImages::AutomaticSelection`,
   `Activities::ScanPaidPrsActivity`.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,

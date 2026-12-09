@@ -160,6 +160,38 @@ failure on the `AgentRun` in two forms:
 This keeps the consequential state change idempotent while satisfying the
 visibility requirement when GitHub is unavailable or rejects the comment.
 
+## Reconciliation of delivery and technical blocks
+
+The semantic disposition distinguishes a missing product decision from two
+non-question outcomes: delivered work and a technical block. The assessment
+records bounded evidence references and the source revision it assessed. A
+delivered result reconciles to the existing recommend-close/acceptance path;
+it never marks source acceptance complete from agent prose, a linked pull
+request, or a merge alone. A technical block identifies either the existing
+owner or the external prerequisite and its release condition. It is surfaced
+as a blocking Inbox remediation item, not a clarifying question, and never
+suggests a retry before that release condition changes.
+
+A replacement disposition reconciles the old question state and Paid-owned
+needs-input label, even when delivery remains paused. Issue-state decisions
+reload under the issue lock so a newly recorded human-review hold wins.
+Every no-output issue-state transition preserves an existing manual-review
+hold, its reason and questions. An unavailable assessment or provider/container
+failure may terminate the run without replacing that held issue state. An
+explicit no-code declaration cannot complete an unresolved human decision.
+Validated non-blocked assessments resolve the old no-output technical notice
+through `Notifications::Resolve`; other prerequisites and notification history
+remain intact. Persisted provenance distinguishes a validated question from an
+unavailable-assessment fallback, so retries cannot retire a concrete blocker
+on unknown evidence.
+
+Reconciliation does not replace an explicit pause, human hold, retry limit,
+or active ownership. A persisted assessment is bound to a digest of its
+semantic inputs: issue title and body plus bounded run output. Paid-owned label
+and comment synchronization does not invalidate that digest; changed intent or
+evidence receives a fresh assessment. Current continuation authority is still
+validated before a persisted `continue` disposition can be reused.
+
 ## Retry and deduplication
 
 The activity remains safe to retry:
