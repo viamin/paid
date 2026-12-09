@@ -32,9 +32,11 @@
   deepening a shallow review clone first, without truncating the evidence or
   treating unavailable evidence as clean.
   Immediately before posting, it SHALL require re-resolving the named base and
-  fetching the provider's pull-request head ref so both still equal the pinned
-  SHAs; if either ref moved, it SHALL permit exactly one restart against the new
-  pair, and repeated movement or a ref that cannot be resolved SHALL fail
+  fetching the provider's pull-request head ref so the head and resulting merge
+  base still equal the reviewed comparison. An unrelated named-base advance
+  with the same merge base SHALL remain valid; a changed head or merge base
+  SHALL permit exactly one restart against the new comparison, and repeated
+  movement or a ref that cannot be resolved SHALL fail
   closed as unavailable evidence instead of publishing findings from the
   earlier comparison.
   Each failed fetch or SHA test SHALL make the paired check unsuccessful, even

@@ -120,6 +120,11 @@ against the changed-line ranges parsed from that head's patches
 (`Reviews::Verification::ChangedLines`). Immediately before posting, the head
 and current comparison merge base are re-fetched through uncached reads:
 
+The final comparison request is bracketed by uncached ref reads. Both observed
+ref pairs must agree, so movement during that request discards its evidence.
+An unrelated named-base advance completed before those reads remains valid
+when the head and comparison merge base still match the reviewed comparison.
+
 - unchanged → post, with `commit_id` = pinned SHA so GitHub itself anchors the
   comments to that commit;
 - the head or merge base changed → restart the whole pipeline once against the

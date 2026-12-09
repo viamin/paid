@@ -295,6 +295,47 @@ RSpec.describe Reviews::Verification::Pipeline do
 
   describe "failure handling" do
     # @spec REVIEW-VERIFY-007
+    it "refuses publication when the head moves during each final comparison request" do
+      refs = { base: "base-sha", head: head_sha }
+      allow(client).to receive(:pull_request_ref_oids) { refs }
+      allow(client).to receive(:detailed_compare_evidence) do
+        refs = refs.merge(head: "#{refs[:head]}-moved")
+        comparison(files)
+      end
+      stub_retry_llm_sequence
+
+      expect { run_pipeline }.to raise_error(described_class::HeadMovedError)
+      expect(poster).not_to have_received(:call)
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "refuses publication when the named base moves during each final comparison request" do
+      refs = { base: "base-sha", head: head_sha }
+      allow(client).to receive(:pull_request_ref_oids) { refs }
+      allow(client).to receive(:detailed_compare_evidence) do
+        refs = refs.merge(base: "#{refs[:base]}-moved")
+        comparison(files)
+      end
+      stub_retry_llm_sequence
+
+      expect { run_pipeline }.to raise_error(described_class::HeadMovedError)
+      expect(poster).not_to have_received(:call)
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "refuses publication when the head disappears during the final comparison request" do
+      refs = { base: "base-sha", head: head_sha }
+      allow(client).to receive(:pull_request_ref_oids) { refs }
+      allow(client).to receive(:detailed_compare_evidence) do
+        refs = refs.merge(head: nil)
+        comparison(files)
+      end
+
+      expect { run_pipeline }.to raise_error(GithubClient::IncompleteComparisonError)
+      expect(poster).not_to have_received(:call)
+    end
+
+    # @spec REVIEW-VERIFY-007
     it "retries a base movement before comparison retrieval at the same head" do
       allow(client).to receive(:pull_request_ref_oids).and_return(
         { base: "base-one", head: head_sha }, { base: "base-two", head: head_sha }
