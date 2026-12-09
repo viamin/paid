@@ -87,7 +87,7 @@
 
 ## Comparison pinning
 
-- [ ] **REVIEW-VERIFY-007** — The pipeline SHALL pin the PR head SHA before
+- [x] **REVIEW-VERIFY-007** — The pipeline SHALL pin the PR head SHA before
   finding candidates, obtain a complete immutable comparison against the current
   named base branch, fetch verification code context at that SHA, and
   pin the merge base returned with that comparison, and re-check the head and
