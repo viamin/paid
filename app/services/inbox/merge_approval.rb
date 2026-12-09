@@ -3,8 +3,6 @@
 module Inbox
   class MergeApproval
     APPROVAL_SIGNALS = %w[owner_approved reviews_fresh].freeze
-    STALLED_EXECUTION_WINDOW = 30.days
-    STALLED_EXECUTION_STATUSES = AgentRun::TERMINAL_FAILURE_STATUSES.freeze
 
     def self.call(issue, phase_authorized: nil, technical_blocked: nil)
       new(issue, phase_authorized:, technical_blocked:).call
@@ -27,45 +25,29 @@ module Inbox
     # can't drift between the badge, the filters dialog, and the queue.
     # @spec AUTO-MERGE-009 INBOX-FOUNDATION-008 INBOX-FOUNDATION-011 OPERATOR-INBOX-002K LABEL-CONTROL-004
     def self.candidates(project_ids)
-      stalled_execution_condition = self.stalled_execution_condition
-
       Issue
         .joins(:project)
         .preload(:project)
-        .select(Issue.arel_table[Arel.star], Arel.sql("(#{stalled_execution_condition}) AS stalled_execution_candidate"))
         .where(
           project_id: project_ids,
           is_pull_request: true,
           github_state: "open",
           merge_permission_rejected_at: nil
         )
-        .where(candidate_conditions(stalled_execution_condition))
+        .where(candidate_conditions)
     end
 
-    def self.candidate_conditions(stalled_execution_condition)
+    def self.candidate_conditions
       Issue.sanitize_sql_array([
           "(projects.label_integration_mode <> 'ignored' AND issues.labels @> :hold_label::jsonb) OR " \
           "(projects.label_integration_mode = 'ignored' AND issues.hold_for_review = TRUE) OR (" \
           "issues.pr_review_phase = 'ready' AND issues.auto_merge_evaluated_at IS NOT NULL AND " \
           "issues.auto_merge_blockers IS NOT NULL AND (" \
-          "projects.auto_merge_mode = 'off' OR projects.owner_reviewer_login IS NOT NULL)) OR " \
-          "(issues.pr_review_phase = 'draft' AND #{stalled_execution_condition})",
+          "projects.auto_merge_mode = 'off' OR projects.owner_reviewer_login IS NOT NULL))",
         hold_label: [ Automation::Strategies::AutoMerge::HOLD_FOR_REVIEW_LABEL ].to_json
       ])
     end
     private_class_method :candidate_conditions
-
-    def self.stalled_execution_condition
-      Issue.sanitize_sql_array([
-        "EXISTS (SELECT 1 FROM agent_runs WHERE agent_runs.project_id = issues.project_id " \
-        "AND agent_runs.goal = 'create_pr' AND agent_runs.pull_request_number = issues.github_number " \
-        "AND agent_runs.status IN (:stalled_statuses) " \
-        "AND COALESCE(agent_runs.completed_at, agent_runs.updated_at) >= :cutoff)",
-        stalled_statuses: STALLED_EXECUTION_STATUSES,
-        cutoff: STALLED_EXECUTION_WINDOW.ago
-      ])
-    end
-    private_class_method :stalled_execution_condition
 
     def initialize(issue, phase_authorized: nil, technical_blocked: nil)
       @issue = issue
@@ -76,22 +58,20 @@ module Inbox
     def call
       return unless candidate?
 
-      Snapshot.new(issue:, blockers: failed_blockers, phase_authorized:, stalled_execution: stalled_execution?)
+      Snapshot.new(issue:, blockers: failed_blockers, phase_authorized:)
     end
 
     class Snapshot
-      attr_reader :blockers, :issue, :phase_authorized, :stalled_execution
+      attr_reader :blockers, :issue, :phase_authorized
 
-      def initialize(issue:, blockers:, phase_authorized: nil, stalled_execution: false)
+      def initialize(issue:, blockers:, phase_authorized: nil)
         @issue = issue
         @blockers = blockers
         @phase_authorized = phase_authorized
-        @stalled_execution = stalled_execution
       end
 
       def summary
         return "Human review requested before merging" if held_for_review?
-        return "Automation stopped before review readiness" if stalled_execution?
         return "Approval is stale for the current revision" if stale_approval?
         return "Human review required before manual merge" if manual_merge? && approval_required?
         return "Manual merge decision required" if manual_merge?
@@ -114,7 +94,6 @@ module Inbox
           instruction: guidance_instruction,
           automatic_merge_active: automatic_merge_active?,
           stale_approval: stale_approval?,
-          stalled_execution: stalled_execution?,
           approval_evidence: approval_evidence,
           blockers: display_blockers
         }
@@ -128,10 +107,6 @@ module Inbox
 
       def held_for_review?
         issue.held_for_review?
-      end
-
-      def stalled_execution?
-        stalled_execution
       end
 
       def manual_merge?
@@ -152,7 +127,6 @@ module Inbox
 
       def guidance_heading
         return "Human review is on hold" if held_for_review?
-        return "Automation stopped before review readiness" if stalled_execution?
         return "Approval is stale for the current revision" if stale_approval?
         return "Manual merge decision on GitHub" if manual_merge?
 
@@ -161,7 +135,6 @@ module Inbox
 
       def guidance_instruction
         return held_review_instruction if held_for_review?
-        return stalled_execution_instruction if stalled_execution?
         return stale_approval_instruction if stale_approval?
         return "Review the current changes and make the manual merge decision on GitHub. Approval alone does not clear this Inbox item; Paid will not merge this pull request automatically." if manual_merge?
 
@@ -172,10 +145,6 @@ module Inbox
         return "Review the current changes and make the manual merge decision on GitHub. Approval alone does not clear this Inbox item; Paid will not merge this pull request automatically." if manual_merge?
 
         "Review the current changes and remove the hold when automatic merging may resume."
-      end
-
-      def stalled_execution_instruction
-        "Review the current changes on GitHub. Paid has not confirmed this pull request is merge-ready and will reassess it after execution recovery completes."
       end
 
       def stale_approval_instruction
@@ -255,7 +224,6 @@ module Inbox
       return false unless reviewable_pr?
       return true if held_for_review?
       return false if technically_blocked?
-      return true if stalled_execution?
       return false unless normal_reviewable_pr?
       return false if manual_merge? && automatic_merge_active?
 
@@ -280,21 +248,6 @@ module Inbox
 
     def held_for_review?
       issue.held_for_review?
-    end
-
-    def stalled_execution?
-      return @stalled_execution if defined?(@stalled_execution)
-      return @stalled_execution = false unless issue.pr_review_phase == "draft"
-
-      if issue.has_attribute?(:stalled_execution_candidate)
-        return @stalled_execution = issue.stalled_execution_candidate
-      end
-
-      @stalled_execution = AgentRun
-        .where(project_id: issue.project_id, goal: "create_pr", pull_request_number: issue.github_number)
-        .where(status: STALLED_EXECUTION_STATUSES)
-        .where("COALESCE(completed_at, updated_at) >= ?", STALLED_EXECUTION_WINDOW.ago)
-        .exists?
     end
 
     def approval_only_blockers?

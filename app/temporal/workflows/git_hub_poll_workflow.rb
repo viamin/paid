@@ -415,7 +415,7 @@ module Workflows
       run_activity(Activities::QueueAgentRunActivity, queue_input, timeout: 30)
     end
 
-    def queue_review_run(project_id, decision)
+    def queue_review_run(project_id, decision) # @spec TDD-PR-008
       return unless quality_gate_allows_run?(project_id, decision, goal: "review")
 
       run_activity(Activities::QueueAgentRunActivity, {
@@ -423,8 +423,9 @@ module Workflows
         issue_id: decision[:issue_id],
         source_pull_request_number: decision[:source_pull_request_number],
         goal: "review",
-        focus: decision[:focus] || "general"
-      }, timeout: 30)
+        focus: decision[:focus] || "general",
+        tdd_review_purpose: decision[:tdd_review_purpose]
+      }.compact, timeout: 30)
     end
 
     # Starts the full feature orchestration workflow (plan → parallel execute → aggregate).
@@ -507,7 +508,12 @@ module Workflows
     end
 
     def handle_escalate_decision(project_id, decision)
-      activity_input = { issue_id: decision[:issue_id], reason: decision[:reason], reason_key: decision[:reason_key] }.compact
+      activity_input = decision.slice(
+        :issue_id,
+        :reason,
+        :reason_key,
+        :current_head_sha
+      ).compact
 
       run_activity(Activities::MarkEscalatedActivity, activity_input, timeout: 30)
 
@@ -523,10 +529,18 @@ module Workflows
         {
           issue_id: pr_data[:issue_id],
           draft: pr_data[:draft] == true,
-          owner_initiated: pr_data[:owner_initiated] != false
-        },
+          owner_initiated: pr_data[:owner_initiated] != false,
+          escalation_reason: pr_data[:escalation_reason],
+          recovery_evidence: pr_data[:recovery_evidence],
+          details: pr_data[:details]
+        }.compact,
         timeout: 30)
       return unless result[:dismissed]
+      if pr_data[:owner_initiated] == false &&
+          pr_data[:escalation_reason] == Issue::PR_ESCALATION_REASON_FAILURE_STREAK &&
+          Temporalio::Workflow.patched("github-poll-system-dismissal-no-followup-v1")
+        return
+      end
 
       resumed_pr_data = {
         issue_id: result[:issue_id],

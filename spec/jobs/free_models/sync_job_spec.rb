@@ -15,6 +15,6 @@ RSpec.describe FreeModels::SyncJob do
   end
 
   it "runs on the maintenance queue" do
-    expect(described_class.new.queue_name).to eq("maintenance")
+    expect(described_class.new.queue_name).to eq("within_1_hour")
   end
 end

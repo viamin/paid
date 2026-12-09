@@ -161,6 +161,48 @@ class SnapshotCases(unittest.TestCase):
         note.write_text('updated TIA session\n')
         self.assertNotEqual(SourceSnapshot(self.root).inputs()[0], signature)
 
+    def test_untracked_migration_is_captured_and_preserved_in_primary(self):
+        migration = self.root / 'db/migrate/20261208000000_add_example.rb'
+        migration.parent.mkdir(parents=True)
+        migration.write_text('class AddExample; end\n')
+        head = self.git('rev-parse', 'HEAD')
+        index = (self.root / '.git/index').read_bytes()
+
+        result = SourceSnapshot(self.root).capture(self.destination)
+
+        self.assertIn(str(migration.relative_to(self.root)), result['files'])
+        self.assertEqual((self.destination / migration.relative_to(self.root)).read_bytes(), migration.read_bytes())
+        self.assertEqual(self.git('rev-parse', 'HEAD'), head)
+        self.assertEqual((self.root / '.git/index').read_bytes(), index)
+        self.assertTrue(migration.exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_pinned_capture_preserves_and_fingerprints_untracked_migration(self):
+        revision = self.git('rev-parse', 'HEAD')
+        migration = self.root / 'db/migrate/20261208000000_add_example.rb'
+        migration.parent.mkdir(parents=True)
+        migration.write_text('class AddExample; end\n')
+        snapshot = SourceSnapshot(self.root)
+        signature, _ = snapshot.inputs()
+        index = (self.root / '.git/index').read_bytes()
+
+        result = snapshot.capture_commit(self.destination, revision)
+
+        self.assertEqual(result['excluded_primary_changes'], [str(migration.relative_to(self.root))])
+        self.assertFalse((self.destination / 'db').exists())
+        self.assertEqual(migration.read_text(), 'class AddExample; end\n')
+        self.assertEqual(self.git('rev-parse', 'HEAD'), revision)
+        self.assertEqual((self.root / '.git/index').read_bytes(), index)
+        migration.write_text('class ChangedExample; end\n')
+        self.assertNotEqual(snapshot.inputs()[0], signature)
+
+    def test_untracked_migration_symlink_remains_unsafe(self):
+        migration = self.root / 'db/migrate/20261208000000_add_example.rb'
+        migration.parent.mkdir(parents=True)
+        migration.symlink_to(self.root / 'app/code.rb')
+        with self.assertRaises(HandoffError):
+            SourceSnapshot(self.root).inputs()
+
     def test_edited_symlink_cannot_copy_external_data(self):
         (self.root / 'app/new.rb').symlink_to('/etc/passwd')
         with self.assertRaises(HandoffError):

@@ -4,7 +4,7 @@
 # terminal. A missing or changed authority simply keeps the Inbox item open.
 # @spec PROJECT-DELEGATION-009
 class AutoResolveCloseoutJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   def perform(agent_run_id)
     run = AgentRun.find_by(id: agent_run_id)

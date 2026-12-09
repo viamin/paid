@@ -3,7 +3,7 @@
 class RunCollectorsJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :knowledge
+queue_as :within_5_minutes
   self.notification_subsystem = "knowledge"
 
   # Backstop against a collector run hanging indefinitely on container/git/network

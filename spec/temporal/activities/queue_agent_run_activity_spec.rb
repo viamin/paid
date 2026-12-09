@@ -40,6 +40,14 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(agent_run.runner).to eq(user.runners.find_by!(runner_key: "claude"))
     end
 
+    it "persists the TDD test-review purpose on a review run" do # @spec TDD-PR-008
+      result = activity.execute(project_id: project.id, issue_id: issue.id,
+        source_pull_request_number: 42, goal: "review", tdd_review_purpose: "test_contract")
+
+      expect(AgentRun.find(result[:agent_run_id]).external_metadata)
+        .to include("tdd_review_purpose" => "test_contract")
+    end
+
     # @spec TEMPORAL-ORCHESTRATION-022
     it "dispatches a committed run when a UI broadcast delivery fails" do
       broadcast_error = IOError.new("Redis unavailable")

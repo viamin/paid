@@ -108,9 +108,10 @@ RSpec.describe ReconcileImageExecutionsJob do
   end
 
   # @spec EXECUTION-ADMISSION-007
-  it "registers bounded reconciliation on the maintenance queue" do
+  it "registers bounded reconciliation using its reviewed latency queue" do
     expect(Rails.application.config.good_job.cron.fetch(:reconcile_image_executions))
-      .to include(class: "ReconcileImageExecutionsJob", queue: "maintenance")
+      .to include(class: "ReconcileImageExecutionsJob")
+    expect(described_class.new.queue_name).to eq("within_5_minutes")
     expect(described_class.perform_timeout).to eq(60)
   end
 end
