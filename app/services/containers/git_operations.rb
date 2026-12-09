@@ -1295,7 +1295,7 @@ module Containers
         validator="$1"
         shift
         for path; do
-          if git cat-file blob ":0:$path" | ruby -e "$validator" "$path"; then
+          if git cat-file blob ":0:$path" | ruby -e "$validator" -- "$path"; then
             continue
           else
             statuses=("${PIPESTATUS[@]}")

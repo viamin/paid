@@ -3,7 +3,7 @@
 --color
 --default-path .
 -I spec
---pattern spec/services/containers/git_operations_spec.rb,spec/temporal/activities/run_agent_activity_spec.rb
+--pattern spec/models/agent_run_spec.rb,spec/services/agent_runs/verification_result_recorder_spec.rb,spec/services/containers/git_operations_spec.rb,spec/services/pre_commit_requirements/evaluate_spec.rb,spec/temporal/activities/complete_existing_pr_run_activity_spec.rb,spec/temporal/activities/create_pull_request_activity_spec.rb,spec/temporal/activities/retain_container_activity_spec.rb,spec/temporal/activities/run_agent_activity_spec.rb,spec/temporal/workflows/agent_execution_workflow_spec.rb
 --seed 6208
 --format json
 --out tmp/test_prof/rspec-portability-6208.json
