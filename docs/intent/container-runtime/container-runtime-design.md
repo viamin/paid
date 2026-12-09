@@ -1342,7 +1342,10 @@ Historical pre-execution environment failures no longer block normal review
 admission. A historical limited review can receive one ordinary fallback attempt
 per current PR head, within existing review budgets. The run records fallback
 selection before provider execution; its receipt and checked-out revision prevent
-repeated scans from requesting the same limited fallback again. Existing queue
+repeated scans from requesting the same limited fallback again. Head identity
+uses `expected_remote_head_sha`, then `pre_run_head_sha`, then the admission
+receipt head before checkout. `base_commit_sha` is a merge-base and cannot
+establish this identity; actual checkout supersedes an earlier admission head. Existing queue
 locking and active-run checks deduplicate wakeups. Unposted provider failures
 retain bounded retries. A changed head or newly compatible unattempted image can
 permit a later review; neither image selection nor static review supplies missing

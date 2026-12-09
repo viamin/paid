@@ -76,6 +76,17 @@
   *Test:* `spec/services/lid/planning_contract_spec.rb`,
   `spec/temporal/activities/create_pull_request_activity_spec.rb`.
 
+- [x] **LID-RUNS-014** — When producing a coherence report, the checker SHALL
+  discover annotations, intent definitions and drift candidates in the current
+  checkout, excluding nested checkouts with a `.git` file or directory while
+  preserving each discovery scope's generated-directory behavior. It SHALL
+  retain eligible tracked, untracked and ignored
+  local source and current missing-reference findings, preserve binary and
+  symlink exclusions, and support standalone reporting without requiring Git.
+  *Code:* `bin/coherence-check.mjs`.
+  *Tests:* `spec/services/lid/coherence_check_cli_spec.rb`,
+  `spec/support/coherence_check_cases.mjs`.
+
 ## Proposed planning approval policy
 
 The following unchecked claims are proposed under RDR-085 and tracked by

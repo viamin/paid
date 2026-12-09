@@ -77,6 +77,17 @@ RSpec.describe Activities::CompleteReviewGoalActivity do
         expect(issue.reload.review_goal_retry_count).to eq(0)
       end
 
+      it "preserves the retry count until a test-contract verdict is accepted" do # @spec TDD-PR-008
+        issue = create(:issue, project: project, review_goal_retry_count: 2)
+        agent_run = create(:agent_run, :running, :review_goal, project: project,
+          issue: issue, review_posted_at: 1.minute.ago,
+          external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(issue.reload.review_goal_retry_count).to eq(2)
+      end
+
       it "does not overwrite cancelled runs" do
         issue = create(:issue, project: project, review_goal_retry_count: 2)
         agent_run = create(:agent_run, :cancelled, :review_goal, project: project,
