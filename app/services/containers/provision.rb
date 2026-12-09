@@ -517,7 +517,9 @@ module Containers
       cancel_path = @execution_cancellation_mutex.synchronize { @execution_cancellation_path }
       return false unless cancel_path
 
-      backend.exec_in_container(container, [ "touch", cancel_path ], wait: 5)
+      _stdout, _stderr, status = backend.exec_in_container(container, [ "touch", cancel_path ], wait: 5)
+      raise ProvisionError, "Could not signal active execution cancellation" unless status == 0
+
       true
     end
 

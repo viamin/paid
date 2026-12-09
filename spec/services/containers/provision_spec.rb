@@ -3477,6 +3477,15 @@ RSpec.describe Containers::Provision do
         execution&.kill
       end
 
+      # @spec TEMPORAL-ORCHESTRATION-034
+      it "raises when the active exec cannot be signaled" do
+        service.send(:register_execution_cancellation)
+        allow(mock_container).to receive(:exec).and_return([ [], [ "touch failed" ], 1 ])
+
+        expect { service.cancel_current_execution }
+          .to raise_error(Containers::Provision::ProvisionError, "Could not signal active execution cancellation")
+      end
+
       it "logs command execution" do
         expect(agent_run).to receive(:log!).with("system", "container.execute.input_sizes",
           metadata: hash_including(argv_count: 3, argv_bytes: a_kind_of(Integer)))
