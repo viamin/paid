@@ -900,6 +900,17 @@ RSpec.describe AgentRun do
 
           expect(run.tdd_phase).to be_nil
         end
+
+        it "scopes a purpose-bound review to the red-phase test contract" do # @spec TDD-PR-008
+          run = create(:agent_run, :review_goal, project: project,
+            external_metadata: { "tdd_review_purpose" => "test_contract" })
+
+          expect(run.tdd_test_review?).to be(true)
+          expect(run.send(:prompt_for_review)).to include(
+            "Do not require production implementation",
+            "local test capability is unavailable"
+          )
+        end
       end
 
       describe "#tdd_test_writing_phase?" do

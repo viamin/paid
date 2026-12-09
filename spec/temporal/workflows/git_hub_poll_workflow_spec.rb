@@ -1085,7 +1085,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
         .and_return({ results: [ { decisions: [ { type: "noop" } ], action: "none", issue_id: 10, project_id: project_id } ] })
     end
 
-    it "queues a review run when paid_agent_review_pending is the only initial-sync PR signal" do
+    it "preserves the historical review activity payload when no TDD purpose is present" do
       execute_initial_sync(trigger_result: {
         automation_results: [
           {
@@ -1098,13 +1098,32 @@ RSpec.describe Workflows::GitHubPollWorkflow do
 
       expect(workflow).to have_received(:run_activity)
         .with(Activities::QueueAgentRunActivity,
-          hash_including(project_id: project_id, issue_id: 10,
-            source_pull_request_number: 42, goal: "review"),
+          { project_id: project_id, issue_id: 10, source_pull_request_number: 42,
+            goal: "review", focus: "general" },
           timeout: 30)
       expect(workflow).not_to have_received(:run_activity)
         .with(Activities::QueueAgentRunActivity,
           hash_including(project_id: project_id, issue_id: 10,
             source_pull_request_number: 42, goal: "create_pr"),
+          timeout: 30)
+    end
+
+    it "includes the TDD purpose in a test-contract review activity payload" do # @spec TDD-PR-008
+      execute_initial_sync(trigger_result: {
+        automation_results: [
+          {
+            decisions: [
+              { type: "queue_review_run", issue_id: 10, source_pull_request_number: 42,
+                focus: "general", tdd_review_purpose: "test_contract" }
+            ]
+          }
+        ]
+      })
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::QueueAgentRunActivity,
+          { project_id: project_id, issue_id: 10, source_pull_request_number: 42,
+            goal: "review", focus: "general", tdd_review_purpose: "test_contract" },
           timeout: 30)
     end
 

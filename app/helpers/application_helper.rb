@@ -285,16 +285,14 @@ module ApplicationHelper
     )
   end
 
-  # Confirmation copy for the pause toggle. Issue auto-pick is gated by
-  # `paused`, but PR review/escalation automation is not yet gated (see the
-  # AddPausedToIssues migration comment), so the PR copy must not promise that
-  # automation will stop.
-  def issue_pause_confirm_message(issue)
+  # Pause defers new automation without interrupting admitted work.
+  def issue_pause_confirm_message(issue) # @spec AUTOMATION-ACTIVATION-004
     kind = issue_kind_label(issue, style: :short_lower)
     number = issue.github_number
     label = Issue::PAUSED_LABEL
     if issue.is_pull_request?
-      "Pause #{kind} ##{number}? Adds a #{label} label on GitHub. PR review automation is not yet gated by pause."
+      "Pause #{kind} ##{number}? Automatic PR scans and unclaimed repairs will wait; " \
+        "admitted work and manual requests continue. Adds a #{label} label on GitHub."
     else
       "Pause #{kind} ##{number}? Automation will skip it and a #{label} label is added on GitHub."
     end
