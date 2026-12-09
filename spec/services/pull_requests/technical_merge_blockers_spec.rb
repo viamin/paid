@@ -135,7 +135,8 @@ RSpec.describe PullRequests::TechnicalMergeBlockers do
     end
 
     it "offers exact-version work on the current PR without activating its owner issue" do
-      expect(evidence).to include("head_sha" => head, "entries" => described_class.entries(issue))
+      expect(evidence).to include("issue_id" => issue.id, "pull_request_number" => issue.github_number,
+        "head_sha" => head, "entries" => described_class.entries(issue))
       expect(owner.reload.agent_runs).to be_empty
       expect(described_class.blocked?(issue.reload)).to be(true)
     end
@@ -213,6 +214,17 @@ RSpec.describe PullRequests::TechnicalMergeBlockers do
       expect(described_class.followup_current?(issue:, evidence: snapshot, head_sha: head)).to be(false)
       issue.update!(technical_merge_blockers: [])
       expect(described_class.followup_current?(issue:, evidence: snapshot, head_sha: head)).to be(false)
+    end
+
+    it "does not transfer task evidence to another PR" do
+      snapshot = evidence.merge("issue_id" => issue.id + 1)
+      expect(described_class.followup_current?(issue:, evidence: snapshot, head_sha: head)).to be(false)
+    end
+
+    it "keeps acceptance actionable after its responsible issue closes" do
+      owner.update!(github_state: "closed")
+      expect(evidence).to be_present
+      expect(described_class.blocked?(issue.reload)).to be(true)
     end
 
     it "normalizes check ordering rather than creating work for the same observation" do

@@ -62,6 +62,7 @@ module AgentRuns
       return cancel_phase_unauthorized_run if phase_revoked?
       return cancel_feature_admission_denied_run if feature_admission_denied?
       return true if paused_pr_repair?
+      return true if stale_technical_followup?
       return recheck_continuation if continuation_run?
       return recheck_automatic_enhancement_hold if automatic_enhancement_recheck?
       return cancel_produced_work_replacement if produced_work_replacement?
@@ -74,6 +75,24 @@ module AgentRuns
     private
 
     attr_reader :agent_run
+
+    # @spec AUTO-MERGE-012
+    def stale_technical_followup?
+      return false unless agent_run.create_pr_goal? && cancellable_before_execution?
+      return false unless agent_run.external_metadata.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
+
+      evidence = agent_run.external_metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
+      return cancel_run(reason: "Technical blocker follow-up target is unavailable.") unless issue&.is_pull_request?
+
+      head = PullRequests::TechnicalMergeBlockers.followup_head(issue)
+      return true unless head
+      return false if PullRequests::TechnicalMergeBlockers.followup_current?(issue: issue.reload, evidence:, head_sha: head)
+
+      cancel_run(reason: "Technical blocker follow-up no longer matches the current PR head or blocker state.")
+    rescue Automation::Providers::RepositoryProvider::ProviderError => e
+      log_failure(e)
+      true
+    end
 
     # @spec AUTOMATION-ACTIVATION-004
     def paused_pr_repair?
