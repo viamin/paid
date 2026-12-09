@@ -12,8 +12,12 @@ module Development
       DEFAULT_CAP = Policy::MAX_NEW_ISSUES_PER_RUN
       BODY_TEXT_LIMIT = 1_500
       PUBLICATION_LIMIT = 25
+      OBSERVED_AT_PATTERN = /^\*\*Observed at:\*\* .*$/
       SLOW_QUERY_CONFIRMATIONS = 2
-      SLOW_QUERY_CONFIRMATION_WINDOW = 1.hour
+      # Comfortably below the hourly scan cadence (config/initializers/good_job.rb):
+      # cron drift between consecutive hourly runs (07:27 -> 08:25) must still
+      # yield two confirmations instead of silently dropping the second (#5985).
+      SLOW_QUERY_CONFIRMATION_WINDOW = 45.minutes
 
       Result = Data.define(:created, :updated, :reopened, :closed, :deferred, :deferred_keys,
         :planning_error, :repair_plans, :assessed_keys, :pending_repairs) do
@@ -319,6 +323,8 @@ module Development
           end
         end
         repair.save! if repair.new_record? || repair.changed?
+        # @spec RAILS-CONTROL-PLANE-043
+        repair.record_pending_acceptance!(requirement: plan["acceptance_requirement"], source: "repair_plan/#{key}")
         member_rows.each { |row| row.update!(repair: repair, github_issue_number: row.github_issue_number || issue) }
         @plans << plan.merge("action" => issue || pr ? "reuse" : "create")
       end
@@ -363,6 +369,12 @@ module Development
             @counts[:closed] += 1
             @client.add_comment(@project.full_name, issue.number,
               "Recovery evidence confirmed for every covered finding; last observed #{members.map(&:last_seen_at).max.utc.iso8601}.") unless @dry_run
+          elsif issue.state == "open"
+            # An outstanding acceptance requirement keeps the owner open; the
+            # refreshed body shows the requirement instead of a stale status.
+            # Externally closed owners stay untouched until acceptance is recorded.
+            # @spec RAILS-CONTROL-PLANE-043
+            publish_body(repair, members, issue)
           end
         elsif issue.state != "open"
           return unless members.any? { |row| reopenable?(row) }
@@ -377,14 +389,19 @@ module Development
           covered = @snapshot.finding_keys(issue)
           return if imported && members.all? { |row| covered.include?("#{row.database}/#{row.finding_key}") }
 
-          body = refreshed_body(repair, members, issue)
-          observation_time = /^\*\*Observed at:\*\* .*$/
-          return if issue.body.to_s.gsub(observation_time, "") == body.gsub(observation_time, "")
-
-          write_issue(issue.number, body: body)
-          repair.update!(resolved_at: nil, issue_last_updated_at: @now.call)
-          @counts[:updated] += 1
+          publish_body(repair, members, issue)
         end
+      end
+
+      # Rewrites the generated body when it differs beyond observation
+      # timestamps, so repeated scans do not republish identical content.
+      def publish_body(repair, members, issue)
+        body = refreshed_body(repair, members, issue)
+        return if issue.body.to_s.gsub(OBSERVED_AT_PATTERN, "") == body.gsub(OBSERVED_AT_PATTERN, "")
+
+        write_issue(issue.number, body: body)
+        repair.update!(issue_last_updated_at: @now.call)
+        @counts[:updated] += 1
       end
 
       def reopenable?(row)
@@ -439,10 +456,17 @@ module Development
 
           ## Resolution evidence
           #{members.sort_by(&:finding_key).map { |row| resolution_evidence(row) }.join("\n")}
-          - Repair acceptance: #{repair.acceptance_evidence.fetch('status')}
+          - Repair acceptance: #{acceptance_summary(repair)}
 
           This issue closes only when every covered observation has required resolution and acceptance evidence.
         BODY
+      end
+
+      def acceptance_summary(repair)
+        evidence = repair.acceptance_evidence
+        return evidence.fetch("status") unless evidence["status"] == "pending"
+
+        "pending; outstanding requirement: #{evidence.fetch('requirement')}"
       end
 
       def member_status(row)

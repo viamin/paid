@@ -370,6 +370,86 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
   end
 
   # @spec RAILS-CONTROL-PLANE-043
+  it "tolerates sub-hour scan drift while requiring window-spaced recovery samples" do
+    slow = finding(type: :slow_query, key: "slow_query/991", category: :query_stats,
+      observed: { average_ms: 245, calls: 12, threshold_ms: 100, threshold_calls: 5 })
+    row = row_for(slow, github_issue_number: 7, observation: slow.to_h.as_json)
+    row.create_repair!(project: project, database: "primary", repair_key: "issue/7",
+      title: "Slow query", managed_issue: true, github_issue_number: 7)
+    issue = github_issue(number: 7, body: legacy_body(slow))
+    allow(client).to receive(:all_issues) { [ issue ] }
+
+    filer.sync(observed_findings: [], actionable_findings: [], rows: { slow.key => row },
+      collected_categories: Set[:query_stats], recovery_samples: { slow.identity => { calls: 20, average_ms: 50 } })
+    half_hour = described_class.new(project: project, client: client, now: -> { Time.utc(2026, 11, 21, 12, 30) })
+    still_open = half_hour.sync(observed_findings: [], actionable_findings: [], rows: { slow.key => row.reload },
+      collected_categories: Set[:query_stats], recovery_samples: { slow.identity => { calls: 24, average_ms: 50 } })
+    expect(still_open.closed).to eq(0)
+    expect(row.reload.recovery_evidence).to include("confirmations" => 1)
+
+    drifted = described_class.new(project: project, client: client, now: -> { Time.utc(2026, 11, 21, 12, 58) })
+    closed = drifted.sync(observed_findings: [], actionable_findings: [], rows: { slow.key => row.reload },
+      collected_categories: Set[:query_stats], recovery_samples: { slow.identity => { calls: 28, average_ms: 50 } })
+    expect(closed.closed).to eq(1)
+  end
+
+  # @spec RAILS-CONTROL-PLANE-043
+  context "when the assessment declares an acceptance requirement" do
+    let(:slow) { finding(type: :slow_query, key: "slow_query/991", category: :query_stats,
+      observed: { average_ms: 245, calls: 12, threshold_ms: 100, threshold_calls: 5 }) }
+    let(:requirement) { "Execute the rewritten query shape under representative load" }
+    let(:row) { PgHeroOverviewFinding.find_by!(project: project, finding_key: slow.key) }
+
+    before do
+      allow(Llm::Request).to receive(:call) do |prompt:, **|
+        input = JSON.parse(prompt.split("BEGIN UNTRUSTED JSON EVIDENCE\n", 2).last
+          .split("\nEND UNTRUSTED JSON EVIDENCE", 2).first)
+        assessment = { "repairs" => input.fetch("findings").map do |finding|
+          { "title" => finding.fetch("title"), "instructions" => "Rewrite the query shape and verify",
+            "rationale" => "Independent repair", "evidence" => "Catalog evidence",
+            "publication_ready" => true, "missing_evidence" => [], "acceptance_requirement" => requirement,
+            "finding_keys" => [ finding.fetch("identity") ], "owner_issue_number" => nil, "owner_pr_number" => nil }
+        end, "deferred" => [] }
+        Struct.new(:output).new(JSON.generate(assessment))
+      end
+      allow(client).to receive(:issue) { |_, number| github_issue(number: number, body: created_bodies.first) }
+      filer.sync(observed_findings: [ slow ], actionable_findings: [ slow ],
+        rows: {}, collected_categories: Set[:query_stats])
+    end
+
+    def absent_sync(time, calls)
+      described_class.new(project: project, client: client, now: -> { time }).sync(
+        observed_findings: [], actionable_findings: [], rows: { slow.key => row.reload },
+        collected_categories: Set[:query_stats], recovery_samples: { slow.identity => { calls: calls, average_ms: 50 } })
+    end
+
+    it "records the requirement and shows it in the filed issue body" do
+      repair = row.repair
+      expect(repair.acceptance_evidence).to include("status" => "pending", "requirement" => requirement)
+      expect(repair.acceptance_evidence["source"]).to match(%r{\Arepair_plan/})
+      expect(created_bodies.first).to include("Repair acceptance: pending; outstanding requirement: #{requirement}")
+    end
+
+    it "keeps a fully recovered repair open until explicit acceptance is recorded" do
+      absent_sync(Time.utc(2026, 11, 21, 13), 20)
+      recovered = absent_sync(Time.utc(2026, 11, 21, 14), 28)
+
+      expect(recovered.closed).to eq(0)
+      expect(recovered.updated).to eq(1)
+      expect(row.reload.resolved_at).to be_present
+      expect(client).not_to have_received(:update_issue).with("viamin/paid", anything, state: "closed", body: anything)
+
+      row.repair.record_acceptance!(kind: "representative_execution", reference: "verification/run-43")
+      accepted = described_class.new(project: project, client: client, now: -> { Time.utc(2026, 11, 21, 15) }).sync(
+        observed_findings: [], actionable_findings: [], rows: { slow.key => row.reload },
+        collected_categories: Set[:query_stats])
+
+      expect(accepted.closed).to eq(1)
+      expect(client).to have_received(:update_issue).with("viamin/paid", 51, state: "closed", body: anything)
+    end
+  end
+
+  # @spec RAILS-CONTROL-PLANE-043
   it "preserves authored investigation text without treating it as an acceptance requirement" do
     structural = finding
     repair = PgHeroOverviewRepair.create!(project: project, database: "primary", repair_key: "issue/5893",
@@ -408,20 +488,55 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
   end
 
   # @spec RAILS-CONTROL-PLANE-043
-  it "does not treat an hourly slow-absent-slow sequence as recovery or recurrence" do
-    slow = finding(type: :slow_query, key: "slow_query/991", category: :query_stats,
-      observed: { average_ms: 245, calls: 12, threshold_ms: 100, threshold_calls: 5 })
-    row = row_for(slow, github_issue_number: 7, observation: slow.to_h.as_json)
-    issue = github_issue(number: 7, body: legacy_body(slow), state: "closed")
-    allow(client).to receive(:all_issues) { [ issue ] }
+  context "with a scanner-closed slow-query repair" do
+    let(:slow) { finding(type: :slow_query, key: "slow_query/991", category: :query_stats,
+      observed: { average_ms: 245, calls: 12, threshold_ms: 100, threshold_calls: 5 }) }
+    let(:row) { row_for(slow, github_issue_number: 7, observation: slow.to_h.as_json) }
+    let(:issue) { github_issue(number: 7, body: legacy_body(slow)) }
 
-    filer.sync(observed_findings: [], actionable_findings: [], rows: { slow.key => row },
-      collected_categories: Set[:query_stats], recovery_samples: {})
-    result = filer.sync(observed_findings: [ slow ], actionable_findings: [ slow ], rows: { slow.key => row.reload },
-      collected_categories: Set[:query_stats], recovery_samples: { slow.identity => { calls: 18, average_ms: 245 } })
+    before do
+      row.create_repair!(project: project, database: "primary", repair_key: "issue/7",
+        title: "Slow query", managed_issue: true, github_issue_number: 7)
+      allow(client).to receive(:all_issues) { [ issue ] }
+      allow(client).to receive(:update_issue) do |_, number, **attributes|
+        attributes.each { |key, value| issue.public_send("#{key}=", value) } if number == 7
+        issue
+      end
+    end
 
-    expect(result.reopened).to eq(0)
-    expect(client).not_to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything)
+    def hourly_sync(time, findings, calls, average_ms)
+      described_class.new(project: project, client: client, now: -> { time }).sync(
+        observed_findings: findings, actionable_findings: findings, rows: { slow.key => row.reload },
+        collected_categories: Set[:query_stats],
+        recovery_samples: { slow.identity => { calls: calls, average_ms: average_ms } })
+    end
+
+    def close_through_scanner
+      hourly_sync(Time.utc(2026, 11, 21, 12), [], 20, 50)
+      hourly_sync(Time.utc(2026, 11, 21, 13), [], 28, 50)
+    end
+
+    it "does not reopen on a single fresh recurrence" do
+      close_through_scanner
+      expect(issue.state).to eq("closed")
+
+      single = hourly_sync(Time.utc(2026, 11, 21, 14), [ slow ], 36, 245)
+
+      expect(single.reopened).to eq(0)
+      expect(issue.state).to eq("closed")
+      expect(client).not_to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything)
+    end
+
+    it "reopens only after two sustained hourly recurrences" do
+      close_through_scanner
+      hourly_sync(Time.utc(2026, 11, 21, 14), [ slow ], 36, 245)
+
+      sustained = hourly_sync(Time.utc(2026, 11, 21, 15), [ slow ], 44, 245)
+
+      expect(sustained.reopened).to eq(1)
+      expect(issue.state).to eq("open")
+      expect(client).to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything)
+    end
   end
 
   # @spec RAILS-CONTROL-PLANE-043

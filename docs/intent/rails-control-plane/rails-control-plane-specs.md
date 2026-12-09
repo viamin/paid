@@ -336,18 +336,26 @@ failures when no tmux socket responds.
 - [x] **RAILS-CONTROL-PLANE-043** — When a collected PgHero slow-query warning
   becomes absent, the scanner SHALL keep its managed repair open until it records
   two fresh below-threshold samples for the same query hash, each meeting the
-  configured call minimum and separated by at least one hour. A retained reread,
+  configured call minimum and separated by at least the 45-minute slow-query
+  confirmation window, which sits below the hourly scan cadence so cron drift
+  between consecutive runs cannot drop a confirmation. A retained reread,
   low call count, no traffic, history expiry, missing query shape, telemetry or
   counter reset, unavailable category, or incomplete collection SHALL NOT count
-  as recovery evidence. The scanner SHALL require the same fresh duration and
-  call-count-advancing evidence before reopening a closed managed slow-query
-  repair, and SHALL retain externally managed work unchanged. A query-shape
-  replacement SHALL require explicit representative-execution or acceptance
-  evidence. The scanner SHALL close a shared repair only when all members meet
+  as recovery evidence. The scanner SHALL require the same confirmation-window
+  spacing and call-count-advancing evidence before reopening a closed managed
+  slow-query repair, and SHALL retain externally managed work unchanged. A
+  query-shape replacement SHALL require explicit representative-execution or
+  acceptance evidence: a repair plan SHALL record its declared acceptance
+  requirement, a pending requirement SHALL keep the managed owner open with the
+  outstanding requirement visible in its issue body, and acceptance SHALL be
+  recorded only through the explicit manual entry point, never inferred from
+  issue state. The scanner SHALL close a shared repair only when all members meet
   their resolution evidence and recorded explicit acceptance requirements; its
   closure write SHALL refresh generated member status and evidence while
   preserving authored text and ownership markers.
-  *Tests:* `spec/services/development/pg_hero_overview/issue_filer_spec.rb`.
+  *Tests:* `spec/services/development/pg_hero_overview/issue_filer_spec.rb`,
+  `spec/services/development/pg_hero_overview/plan_repairs_spec.rb`,
+  `spec/lib/tasks/development_pghero_rake_spec.rb`.
   *Design:* `rails-control-plane-design.md`, Repair assessment and ownership.
 
 - [x] **RAILS-CONTROL-PLANE-007** — When multiple hosts run the GoodJob cron
