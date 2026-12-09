@@ -48,7 +48,7 @@ module Automation
       FOLLOWUP_TRIGGER_TYPES = %w[
         ci_failure review_threads conversation_comments changes_requested
         actionable_labels merge_conflicts review_bot_comments review_bot_threads
-        tdd_tests_approved tdd_test_changes_requested
+        tdd_tests_approved tdd_test_changes_requested technical_merge_blocker
       ].freeze
       POSTED_BOT_FEEDBACK_TRIGGER_TYPES = %w[
         review_bot_comments review_bot_threads
@@ -353,6 +353,9 @@ module Automation
       # it. Returns nil for unrelated focuses so the decision payload stays
       # compact and the workflow doesn't forward a useless key.
       def focus_evidence_for(signals)
+        technical = signals.trigger("technical_merge_blocker")
+        return technical[:evidence] if technical
+
         return nil unless signals.focus == "performance_regression"
 
         trigger = signals.trigger("page_load_regression")

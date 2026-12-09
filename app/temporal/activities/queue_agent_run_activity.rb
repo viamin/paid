@@ -23,6 +23,9 @@ module Activities
       expected_draft_review_count = input[:expected_draft_review_count]
       action_evidence = normalized_action_evidence(input[:action_evidence])
       tdd_review_purpose = input[:tdd_review_purpose]
+      focus_evidence = input[:focus_evidence].is_a?(Hash) ? input[:focus_evidence].deep_stringify_keys : {}
+      technical_followup_requested = focus_evidence.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
+      technical_followup = focus_evidence[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
 
       project = Project.find(project_id)
       goal ||= project.account.tenant_setting&.default_goal || "create_pr"
@@ -85,6 +88,13 @@ module Activities
       end
 
       respect_requested = input.key?(:agent_type) || input.key?(:runner_id)
+      if technical_followup_requested
+        unless goal == "create_pr" && issue&.project_id == project.id && issue.github_number == source_pull_request_number
+          return { queued: false, skipped: true, reason: "technical_blocker_changed" }
+        end
+        technical_head = PullRequests::TechnicalMergeBlockers.followup_head(issue)
+        return { queued: false, skipped: true, reason: "technical_blocker_unavailable" } unless technical_head
+      end
       provider_id, agent_type = resolve_runner_selection(
         project: project,
         requested_agent_type: requested_agent_type,
@@ -104,6 +114,11 @@ module Activities
           AgentRun.transaction(requires_new: true) do
           project.lock! if automatic_authorization
           issue.lock! if issue
+          if technical_followup_requested &&
+              (!PullRequests::TechnicalMergeBlockers.followup_current?(issue:, evidence: technical_followup, head_sha: technical_head) ||
+                PullRequests::TechnicalMergeBlockers.followup_attempted?(issue, technical_followup))
+            return { queued: false, skipped: true, reason: "technical_blocker_changed" }
+          end
           if automatic_enhancement_held?(project, issue, goal, trigger_type)
             [ nil, false, false, true, nil ]
           elsif (existing = find_existing_run(project, issue, source_pull_request_number))
@@ -128,7 +143,8 @@ module Activities
               external_metadata: run_external_metadata(
                 automatic_authorization: automatic_authorization,
                 action_evidence: action_evidence,
-                tdd_review_purpose: tdd_review_purpose
+                tdd_review_purpose: tdd_review_purpose,
+                technical_followup: technical_followup
               ),
               auto_pick: auto_pick,
               count_toward_draft_review_round: count_toward_draft_review_round,
@@ -258,10 +274,11 @@ module Activities
       evidence.is_a?(Hash) ? evidence.stringify_keys : {}
     end
 
-    def run_external_metadata(automatic_authorization:, action_evidence:, tdd_review_purpose:)
+    def run_external_metadata(automatic_authorization:, action_evidence:, tdd_review_purpose:, technical_followup:)
       metadata = automatic_authorization ? { "automatic_authorization" => true } : {}
       metadata["action_evidence"] = action_evidence if action_evidence.present?
       metadata["tdd_review_purpose"] = tdd_review_purpose if tdd_review_purpose.present?
+      metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY] = technical_followup if technical_followup.present?
       metadata
     end
 

@@ -34,7 +34,8 @@ RSpec.describe Activities::QueueAgentRunActivity do
           owner_issue_id: acceptance_owner.id, release_condition: "Verify current acceptance")
       end
       let(:snapshot) do
-        { "head_sha" => acceptance_head, "entries" => [ acceptance_entry ],
+        { "issue_id" => pr_issue.id, "pull_request_number" => pr_issue.github_number,
+          "head_sha" => acceptance_head, "entries" => [ acceptance_entry ],
           "checks" => [ { "id" => 11, "name" => "CI", "status" => "completed", "conclusion" => "success" } ] }
       end
       let(:queue_input) do

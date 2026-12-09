@@ -121,7 +121,9 @@ RSpec.describe Prompts::BuildForPr do
       owner_issue_id: owner.id, release_condition: "Verify the current acceptance controls")
     run = create(:agent_run, project:, issue:, source_pull_request_number: 42,
       external_metadata: { "technical_merge_blocker_followup" => {
-        "head_sha" => pr_data.head.sha, "entries" => [ entry ], "checks" => [] } })
+        "issue_id" => issue.id, "pull_request_number" => 42,
+        "head_sha" => pr_data.head.sha, "entries" => [ entry ],
+        "checks" => [ { "id" => 11, "name" => "CI", "status" => "completed", "conclusion" => "success" } ] } })
     prompt = described_class.call(project:, pr_number: 42, github_client:, rebase_succeeded: true, issue:, agent_run: run)
 
     expect(prompt).to include("# Technical Acceptance", entry.fetch("version"), entry.fetch("release_condition"))
