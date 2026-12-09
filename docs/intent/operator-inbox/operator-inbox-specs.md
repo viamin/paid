@@ -160,7 +160,7 @@
   `spec/services/inbox/availability_spec.rb`, `spec/requests/inbox_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
-- [ ] **OPERATOR-INBOX-002M** — When a terminal `create_pr` run leaves its
+- [x] **OPERATOR-INBOX-002M** — When a terminal `create_pr` run leaves its
   source issue with a matching open draft pull request, failure finalization
   SHALL park the source issue in `manual_review` instead of the retryable
   `failed` state. The existing manual-review Inbox entry SHALL identify the
