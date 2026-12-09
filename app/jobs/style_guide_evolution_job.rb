@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class StyleGuideEvolutionJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_1_hour
 
   SAMPLE_DAYS = StyleGuideEvolution::SampleRuns::DEFAULT_DAYS
 

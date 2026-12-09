@@ -514,11 +514,11 @@ failures when no tmux socket responds.
   `Development::PgHeroOverview::PlanRepairs`.
   *Design:* `rails-control-plane-design.md`, Repair assessment and ownership.
 
-- [x] **RAILS-CONTROL-PLANE-044** — Queued agent dispatch SHALL retain the
-  default queue with native priority ahead of ordinary priority-0 jobs.
-  Deferred human-feedback collection SHALL use the existing low-priority pool,
-  including delayed sweep children. This SHALL NOT increase the thread budget
-  or bypass dispatcher admission, singleton, locking or bounded-loop controls.
+- [x] **RAILS-CONTROL-PLANE-044** — Queued agent dispatch SHALL retain native
+  priority ahead of ordinary priority-0 jobs in its latency pool.
+  Deferred human-feedback collection SHALL use the hourly pool,
+  including delayed sweep children. Routing SHALL NOT bypass dispatcher
+  admission, singleton, locking or bounded-loop controls.
   Persisted-job corrections SHALL be limited to unperformed, unlocked work and
   preserve identity, arguments, attempts and schedule; changing class defaults
   alone SHALL NOT be claimed as adoption of already queued work.
@@ -526,3 +526,49 @@ failures when no tmux socket responds.
   `spec/jobs/delayed_human_feedback_collection_job_spec.rb`,
   `spec/jobs/process_run_queue_job_priority_spec.rb`.
   *Code:* `ProcessRunQueueJob`, `HumanFeedbackCollectionJob`.
+
+- [x] **RAILS-CONTROL-PLANE-045** — Every concrete application job, including
+  namespaced and inherited jobs, SHALL have a reviewed assignment to the
+  five-second, thirty-second, five-minute, hourly or isolated shadow-evaluation
+  pool. Chat turns, confirmations, requested chat provisioning and live
+  broadcasts SHALL use the five-second pool; dispatch and cancellation SHALL
+  use the thirty-second pool; resource-profile calculation and historical
+  feedback SHALL use the hourly pool.
+  *Tests:* `spec/config/application_job_queue_priority_spec.rb`.
+  *Code:* `ApplicationJob`, application job queue declarations.
+
+- [x] **RAILS-CONTROL-PLANE-046** — GoodJob SHALL default to seven execution
+  threads across isolated latency pools allocated 1/2/2/1/1 in increasing target
+  order, with shadow evaluation last. Legacy allocation names SHALL normalize
+  before budget reconciliation. Every pool SHALL retain one protected slot;
+  slower pools SHALL relinquish surplus threads first. An allocation that
+  cannot fit its configured ceiling SHALL fail explicitly. Validated queue
+  names SHALL permit numeric latency targets.
+  *Tests:* `spec/services/worker_settings/good_job_queues_spec.rb`,
+  `spec/config/good_job_configuration_spec.rb`.
+  *Code:* `WorkerSettings::GoodJobQueues`, `Paid::GoodJobConfig`, `TenantSetting`.
+
+- [x] **RAILS-CONTROL-PLANE-047** — Legacy queued-delivery migration SHALL take
+  GoodJob's native execution advisory lock and a row lock, recheck that each
+  delivery is unperformed, unfinished and unclaimed, and update only its queue
+  name and serialized queue field according to the loaded application job class.
+  It SHALL preserve identity, arguments, attempts and schedule, leave unknown
+  classes and explicit custom queues intact, and be idempotent.
+  *Tests:* `spec/services/worker_settings/migrate_job_queues_spec.rb`.
+  *Code:* `WorkerSettings::MigrateJobQueues`.
+
+- [x] **RAILS-CONTROL-PLANE-048** — GoodJob queue health SHALL report each
+  latency target and the oldest due, unclaimed delivery's scheduled-to-start
+  wait, excluding future and active deliveries. A target breach SHALL degrade
+  queue health regardless of depth; serialization and notifications SHALL retain
+  the latency evidence. Temporal and agent-run depth reporting SHALL retain
+  their existing semantics.
+  *Tests:* `spec/services/scaling/queue_monitor_spec.rb`,
+  `spec/services/scaling/queue_alert_spec.rb`.
+  *Code:* `Scaling::QueueMonitor`, `Scaling::QueueAlert`.
+
+- [x] **RAILS-CONTROL-PLANE-049** — An application job starting in a known
+  latency pool SHALL log its queue, job identity, nonnegative scheduled-to-start
+  delay and target without job arguments or credentials.
+  *Tests:* `spec/jobs/application_job_latency_spec.rb`.
+  *Code:* `ApplicationJob`.

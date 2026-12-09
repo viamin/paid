@@ -6,7 +6,7 @@
 class PartialCloseoutAcceptanceAuditSweepJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   MAX_PER_PROJECT = 3
   ISSUE_BATCH_SIZE = 50

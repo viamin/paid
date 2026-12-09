@@ -10,7 +10,7 @@
 class AcceptanceAuditRetryJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :default
+queue_as :within_5_minutes
 
   RETRY_BASE_DELAY = 30.minutes
   RETRY_MAX_DELAY = 60.minutes

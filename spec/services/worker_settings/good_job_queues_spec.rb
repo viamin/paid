@@ -2,100 +2,88 @@
 
 require "rails_helper"
 
-RSpec.describe WorkerSettings::GoodJobQueues do # @spec INTENT-CONFORMANCE-ROLLOUT-011
+# @spec RAILS-CONTROL-PLANE-046
+RSpec.describe WorkerSettings::GoodJobQueues do
+  let(:minimum) do
+    "within_5_seconds:1;within_30_seconds:1;within_5_minutes:1;within_1_hour:1;shadow_evaluation:1"
+  end
+
   describe ".normalize" do
-    it "adds the platform-required queue to a persisted allocation that predates it" do
-      normalized = described_class.normalize("default:3;maintenance:2;metrics:2;knowledge:3;low_priority:1")
-
-      expect(normalized).to eq("default:3;maintenance:2;metrics:2;knowledge:3;low_priority:1;shadow_evaluation:1")
+    it "serves every latency class and the isolated evaluation queue" do
+      expect(described_class.normalize("within_30_seconds:2")).to eq(
+        "within_30_seconds:2;within_5_seconds:1;within_5_minutes:1;within_1_hour:1;shadow_evaluation:1"
+      )
     end
 
-    it "keeps an existing required queue allocation" do
-      normalized = described_class.normalize("default:3;shadow_evaluation:2")
-
-      expect(normalized).to eq("default:3;shadow_evaluation:2")
+    it "translates and combines historical pool allocations" do
+      expect(described_class.normalize("default:2;maintenance:1;metrics:1;knowledge:1;low_priority:1")).to eq(
+        "within_30_seconds:3;within_5_minutes:2;within_1_hour:1;within_5_seconds:1;shadow_evaluation:1"
+      )
     end
 
-    it "raises a below-minimum required queue allocation to the minimum" do
-      expect(described_class.normalize("default:3;shadow_evaluation:0"))
-        .to eq("default:3;shadow_evaluation:1")
+    it "is idempotent and raises zero allocations to their protected minimum" do
+      allocation = described_class.normalize("within_5_seconds:0;shadow_evaluation:0;custom:0")
+      expect(described_class.normalize(allocation)).to eq(allocation)
+      expect(described_class.parse(allocation).values).to all(be >= 1)
     end
 
-    it "leaves an unparseable value untouched so validation can report it" do
-      expect(described_class.normalize("invalid")).to eq("invalid")
-    end
-
-    it "leaves a blank value untouched" do
-      expect(described_class.normalize("")).to eq("")
+    it "leaves malformed settings for validation" do
+      [ "", "invalid", "default:many" ].each do |value|
+        expect(described_class.normalize(value)).to eq(value)
+      end
     end
   end
 
   describe ".reconcile" do
-    it "keeps the required queue served when the allocation fits the budget" do
-      reconciled = described_class.reconcile(
-        "default:3;maintenance:2;metrics:2;knowledge:3;low_priority:1",
-        max_threads: 12
+    it "fits the approved seven-thread allocation without sharing latency pools" do
+      expect(described_class.reconcile(described_class::DEFAULT_ALLOCATION, max_threads: 7))
+        .to eq(described_class::DEFAULT_ALLOCATION)
+    end
+
+    it "trims slower pools before control or interactive capacity" do
+      expect(described_class.reconcile(
+        "within_5_seconds:2;within_30_seconds:2;within_5_minutes:3;within_1_hour:2;shadow_evaluation:1",
+        max_threads: 7
+      )).to eq("within_5_seconds:2;within_30_seconds:2;within_5_minutes:1;within_1_hour:1;shadow_evaluation:1")
+    end
+
+    it "protects one slot per class while honoring a five-thread ceiling" do
+      expect(described_class.reconcile(described_class::DEFAULT_ALLOCATION, max_threads: 5)).to eq(minimum)
+    end
+
+    it "refuses a budget that cannot serve the protected pools" do
+      expect { described_class.reconcile(described_class::DEFAULT_ALLOCATION, max_threads: 4) }
+        .to raise_error(ArgumentError, /at least 5/)
+    end
+
+    it "normalizes historical settings within the actual budget" do
+      result = described_class.reconcile("default:2;maintenance:1;metrics:1;knowledge:1;low_priority:1", max_threads: 7)
+      expect(described_class.parse(result)).to eq(
+        "within_5_seconds" => 1, "within_30_seconds" => 3, "within_5_minutes" => 1,
+        "within_1_hour" => 1, "shadow_evaluation" => 1
       )
-
-      expect(reconciled).to eq("default:3;maintenance:2;metrics:2;knowledge:3;low_priority:1;shadow_evaluation:1")
     end
 
-    it "reclaims threads from the lowest-priority queue when the required queue exceeds the budget" do
-      reconciled = described_class.reconcile(
-        "default:3;maintenance:2;metrics:2;knowledge:3;low_priority:2",
-        max_threads: 12
-      )
-
-      expect(reconciled).to eq("default:3;maintenance:2;metrics:2;knowledge:3;low_priority:1;shadow_evaluation:1")
+    it "does not silently exceed the budget for an additional custom queue" do
+      expect { described_class.reconcile("custom:1", max_threads: 5) }
+        .to raise_error(ArgumentError, /at least 6/)
     end
 
-    it "never reclaims the required queue threads" do
-      reconciled = described_class.reconcile(
-        "default:3;maintenance:2;metrics:2;knowledge:3;low_priority:1",
-        max_threads: 11
-      )
-
-      expect(reconciled).to include("shadow_evaluation:1")
-      expect(thread_total(reconciled)).to eq(11)
-    end
-
-    it "keeps a single thread for every served queue when the budget is smaller than the queue count" do
-      reconciled = described_class.reconcile(
-        "default:3;maintenance:2;metrics:2;knowledge:3;low_priority:1",
-        max_threads: 3
-      )
-
-      expect(thread_total(reconciled)).to eq(6)
-    end
-
-    it "leaves an unparseable value untouched" do
-      expect(described_class.reconcile("invalid", max_threads: 12)).to eq("invalid")
-    end
-
-    it "reports an allocation that cannot fit the budget" do
-      allow(Rails.logger).to receive(:warn)
-
-      described_class.reconcile("default:3;maintenance:2;metrics:2;knowledge:3;low_priority:1", max_threads: 3)
-
-      expect(Rails.logger).to have_received(:warn).with(hash_including(message: "worker_settings.good_job_queues.budget_exceeded"))
+    it "refuses malformed runtime settings instead of omitting protected pools" do
+      expect { described_class.reconcile("invalid", max_threads: 7) }
+        .to raise_error(ArgumentError, /Invalid GoodJob queue allocation/)
     end
   end
 
   describe ".parse" do
-    it "returns the queue threads keyed by queue name" do
-      expect(described_class.parse("default:3;shadow_evaluation:1")).to eq("default" => 3, "shadow_evaluation" => 1)
+    it "accepts numeric latency names" do
+      expect(described_class.parse("within_5_seconds:1")).to eq("within_5_seconds" => 1)
     end
 
-    it "returns nil for a value without thread counts" do
-      expect(described_class.parse("default")).to be_nil
+    it "rejects malformed entries" do
+      [ "default", "default:many", "default:-1", ":2", "default:2:3", "default:1;", "default:1;default:2" ].each do |value|
+        expect(described_class.parse(value)).to be_nil
+      end
     end
-
-    it "returns nil for a non-numeric thread count" do
-      expect(described_class.parse("default:many")).to be_nil
-    end
-  end
-
-  def thread_total(queue_string)
-    queue_string.split(";").sum { |entry| entry.split(":").last.to_i }
   end
 end

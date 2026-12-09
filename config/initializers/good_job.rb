@@ -2,7 +2,7 @@
 
 module Paid
   module GoodJobConfig
-    DEFAULT_QUEUES = "default:3;maintenance:2;metrics:2;knowledge:3;low_priority:1;shadow_evaluation:1"
+    DEFAULT_QUEUES = "within_5_seconds:1;within_30_seconds:2;within_5_minutes:2;within_1_hour:1;shadow_evaluation:1"
 
     module_function
 
@@ -11,7 +11,7 @@ module Paid
     end
 
     def max_threads(env = ENV)
-      resolve_from_db("good_job_max_threads", env_key: "GOOD_JOB_MAX_THREADS", env: env, default: 12)
+      resolve_from_db("good_job_max_threads", env_key: "GOOD_JOB_MAX_THREADS", env: env, default: 7)
     end
 
     # A tenant may persist its own queue allocation, which wins over the
@@ -69,23 +69,11 @@ end
 # @spec TEMPORAL-ORCHESTRATION-003
 # Configure GoodJob worker pools, queue roles, and cron schedule.
 #
-# Queue priority order (highest to lowest):
-#   1. default     — core business logic (run queue processing, workflow health, etc.)
-#   2. maintenance — cleanup, reconciliation, recovery (can tolerate brief delays)
-#   3. metrics     — telemetry and analytics (deferrable under load)
-#   4. knowledge   — embedding and indexing (CPU-intensive, bursty)
-#   5. low_priority — dashboard broadcasts, delayed feedback, non-urgent batch work
-#   6. shadow_evaluation — long-running, provider-bound reviewer evaluations
-#
-# Thread allocation (default total: 12 threads):
-#   - default:3     — reserves 3 threads for critical work
-#   - maintenance:2  — 2 threads for cleanup/reconciliation
-#   - metrics:2      — 2 threads for telemetry collection
-#   - knowledge:3    — 3 threads for collection and embedding (CPU-bound, bursty)
-#   - low_priority:1 — 1 thread for non-urgent work
-#   - shadow_evaluation:1 — isolates long-running reviewer evaluations
-#
-# See docs/WORKER_POOL_TUNING.md for deployment sizing guidance.
+# Independent pools reserve execution slots by start-latency target.
+# Default allocation: five seconds=1, thirty seconds=2, five minutes=2,
+# one hour=1, isolated shadow evaluation=1. Total: seven threads.
+# Physical chat memory and provider capacity require separate admission.
+# See docs/WORKER_POOL_TUNING.md for sizing and operating adoption.
 Rails.application.configure do
   config.good_job.execution_mode = Paid::GoodJobConfig.execution_mode
 
@@ -116,13 +104,11 @@ Rails.application.configure do
     reconcile_image_executions: {
       cron: "1-59/5 * * * *",
       class: "ReconcileImageExecutionsJob",
-      queue: "maintenance",
       description: "Reconcile expired scheduler-owned review image resources"
     },
     review_dependency_prewarm: {
       cron: "7-59/15 * * * *",
       class: "ReviewDependencyImages::PrewarmJob",
-      queue: "maintenance",
       description: "Prepare the review dependency environment after a new base or dependency identity is adopted"
     },
     stale_run_detector: {
@@ -147,73 +133,61 @@ Rails.application.configure do
     free_models_sync: {
       cron: "15 0 * * *",
       class: "FreeModels::SyncJob",
-      queue: "maintenance",
       description: "Sync OpenRouter free models into the LlmModel catalog"
     },
     openrouter_zdr_sync: {
       cron: "30 0 * * *",
       class: "OpenrouterZdr::SyncJob",
-      queue: "maintenance",
       description: "Sync OpenRouter advertised ZDR endpoint eligibility"
     },
     model_health_check: {
       cron: "0 5 * * *",
       class: "ModelHealthCheckJob",
-      queue: "maintenance",
       description: "Detect provider model catalog drift and broken runner models; file a self-repo issue"
     },
     account_health_check_sweep: {
       cron: "30 5 * * *",
       class: "AccountHealthCheckSweepJob",
-      queue: "maintenance",
       description: "Daily sweep recomputing project configuration health checks and refreshing the cached results"
     },
     project_dashboard_metrics_sweep: {
       cron: "45 0 * * *",
       class: "ProjectDashboardMetricsSweepJob",
-      queue: "maintenance",
       description: "Daily refresh of project dashboard metric snapshots"
     },
     legacy_partial_closeout_reconciliation_sweep: {
       cron: "45 5 * * *",
       class: "LegacyPartialCloseoutReconciliationSweepJob",
-      queue: "maintenance",
       description: "Daily bounded reconciliation of legacy partial closeouts"
     },
     closeout_verification_reconciliation_sweep: {
       cron: "50 5 * * *",
       class: "CloseoutVerificationReconciliationSweepJob",
-      queue: "maintenance",
       description: "Daily bounded admission recovery for observed merged pull requests"
     },
     live_target_closeout_verification_sweep: {
       cron: "*/5 * * * *",
       class: "LiveTargetCloseoutVerificationSweepJob",
-      queue: "maintenance",
       description: "Bounded observation and admission recovery for confirmed live environment targets"
     },
     closeout_verification_retry_sweep: {
       cron: "*/5 * * * *",
       class: "CloseoutVerificationRetrySweepJob",
-      queue: "maintenance",
       description: "Bounded recovery of reviewed closeout verification retry generations"
     },
     technical_prerequisite_validation_sweep: {
       cron: "*/5 * * * *",
       class: "TechnicalPrerequisiteValidationSweepJob",
-      queue: "maintenance",
       description: "Reobserve queued prerequisite validations waiting for shared execution capacity"
     },
     partial_closeout_projection_reconciliation_sweep: {
       cron: "6-59/15 * * * *",
       class: "PartialCloseoutProjectionReconciliationSweepJob",
-      queue: "maintenance",
       description: "Recompute stale partial-closeout Inbox projections after missed event triggers"
     },
     design_artifact_reconciliation_sweep: {
       cron: "0 6 * * *",
       class: "FeatureIntents::DesignArtifactReconciliationSweepJob",
-      queue: "maintenance",
       description: "Daily bounded reconciliation of open design pull requests against issue trees"
     },
     ab_test_analysis: {
@@ -302,13 +276,11 @@ Rails.application.configure do
     },
     agent_combo_image_cleanup: {
       cron: "45 3 * * *",
-      queue: "maintenance",
       class: "AgentComboImageCleanupJob",
       description: "Prune unreferenced paid-agent combo images past the retention window (RDR-046)"
     },
     docker_disk_cleanup: {
       cron: "17 4 * * * UTC",
-      queue: "maintenance",
       class: "DockerDiskCleanupJob",
       description: "Opt-in local Docker image and build-cache cleanup with seven-day retention"
     },
@@ -495,7 +467,7 @@ if Rails.env.development?
     pghero_history_cleanup: { cron: "27 3 * * *", class: "PgHeroCleanHistoryJob" },
     # Hourly at a staggered minute, after the per-minute query capture has
     # refreshed interval samples. #5061
-    pghero_overview_scan: { cron: "23 * * * *", class: "PgHeroOverviewScanJob", queue: "maintenance",
+    pghero_overview_scan: { cron: "23 * * * *", class: "PgHeroOverviewScanJob",
       description: "Scan the development PgHero Overview and file/update self-repo issues for actionable findings" }
   )
 end

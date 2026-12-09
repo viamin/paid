@@ -9,7 +9,7 @@ module ChatSessions
   class ReenqueuePendingProvisionJob < ApplicationJob
     include GoodJob::ActiveJobExtensions::Concurrency
 
-    queue_as :low_priority
+queue_as :within_5_seconds
 
     retry_on GoodJob::ActiveJobExtensions::Concurrency::ConcurrencyExceededError,
       wait: 2.seconds,

@@ -3,7 +3,7 @@
 # Evaluates only on a meaningful state change; Inbox reads the persisted result.
 # @spec PROJECT-READINESS-006 PROJECT-READINESS-014
 class EvaluateProjectReadinessJob < ApplicationJob
-  queue_as :default
+queue_as :within_5_minutes
 
   discard_on ActiveRecord::RecordNotFound
   retry_on WorktreeService::Error, Errno::ENOENT, wait: :polynomially_longer, attempts: 5

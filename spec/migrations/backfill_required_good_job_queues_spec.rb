@@ -12,7 +12,7 @@ RSpec.describe BackfillRequiredGoodJobQueues do # @spec INTENT-CONFORMANCE-ROLLO
     migration.up
 
     expect(setting.reload.worker_settings["good_job_queues"])
-      .to eq("default:3;maintenance:2;shadow_evaluation:1")
+      .to eq("within_30_seconds:3;within_5_minutes:2;within_5_seconds:1;within_1_hour:1;shadow_evaluation:1")
   end
 
   it "keeps a stored allocation that already serves the required queue" do
@@ -22,7 +22,7 @@ RSpec.describe BackfillRequiredGoodJobQueues do # @spec INTENT-CONFORMANCE-ROLLO
     migration.up
 
     expect(setting.reload.worker_settings["good_job_queues"])
-      .to eq("default:3;shadow_evaluation:2")
+      .to eq("within_30_seconds:3;shadow_evaluation:2;within_5_seconds:1;within_5_minutes:1;within_1_hour:1")
   end
 
   it "reconciles the stored thread allocation with the stored thread budget" do
@@ -34,7 +34,7 @@ RSpec.describe BackfillRequiredGoodJobQueues do # @spec INTENT-CONFORMANCE-ROLLO
     migration.up
 
     expect(setting.reload.worker_settings["good_job_queues"])
-      .to eq("default:3;maintenance:2;metrics:2;knowledge:2;low_priority:1;shadow_evaluation:1")
+      .to eq("within_30_seconds:5;within_5_minutes:3;within_1_hour:1;within_5_seconds:1;shadow_evaluation:1")
   end
 
   it "keeps the other worker settings untouched" do

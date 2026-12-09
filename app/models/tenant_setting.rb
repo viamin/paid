@@ -167,8 +167,8 @@ class TenantSetting < ApplicationRecord
     "temporal_activity_slots" => 4,
     "temporal_poll_workflow_slots" => 20,
     "temporal_poll_activity_slots" => 10,
-    "good_job_max_threads" => 12,
-    "good_job_queues" => "default:3;maintenance:2;metrics:2;knowledge:3;low_priority:1;shadow_evaluation:1"
+    "good_job_max_threads" => 7,
+    "good_job_queues" => "within_5_seconds:1;within_30_seconds:2;within_5_minutes:2;within_1_hour:1;shadow_evaluation:1"
   }.freeze
   WORKER_SETTING_INTEGER_KEYS = %w[
     temporal_workflow_slots temporal_activity_slots
@@ -523,7 +523,7 @@ class TenantSetting < ApplicationRecord
           errors.add(:worker_settings, "#{key} must be an integer between 1 and 100")
         end
       elsif key.to_s == "good_job_queues"
-        next if value.is_a?(String) && value.match?(/\A([a-z_]+:\d+)(;[a-z_]+:\d+)*\z/)
+        next if value.is_a?(String) && WorkerSettings::GoodJobQueues.parse(value)
         errors.add(:worker_settings, "good_job_queues must match format 'name:count;name:count'")
       end
     end
