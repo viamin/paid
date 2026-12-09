@@ -53,6 +53,8 @@ RSpec.describe ApplicationJob, :no_db do
         AutoResolveCloseoutJob
         BuildReviewDependencyImageJob
         ChatInvestigations::RunJob
+        ChatSessions::ProvisionContainerJob
+        ChatSessions::ReenqueuePendingProvisionJob
         CloseoutVerificationJob
         CloseoutVerificationReconciliationSweepJob
         CloseoutVerificationRetrySweepJob
@@ -76,6 +78,7 @@ RSpec.describe ApplicationJob, :no_db do
         IntentConformance::ReviewJob
         Issues::AssessPartialCompletionJob
         Issues::SyncPriorityLabelsToPullRequestJob
+        Knowledge::ContextIntake::GenerateFollowUpQuestionsJob
         LegacyPartialCloseoutReconciliationSweepJob
         LinearTicketSyncJob
         LiveTargetCloseoutVerificationSweepJob
@@ -136,6 +139,7 @@ RSpec.describe ApplicationJob, :no_db do
         MainCiReconciliationJob
         Notifications::CheckProviderQuotasJob
         Notifications::CheckRunnerQuotasJob
+        Onboarding::ValidateChatApiKeyJob
         PgHeroCaptureQueryStatsJob
         PollWorkflowHealthCheckJob
         PreviewSessions::ExpireJob
@@ -156,14 +160,10 @@ RSpec.describe ApplicationJob, :no_db do
       ],
       within_5_seconds: %w[
         ChatSessions::ProcessMessageJob
-        ChatSessions::ProvisionContainerJob
-        ChatSessions::ReenqueuePendingProvisionJob
         ChatSessions::ResolveToolCallJob
         ChatSessions::ResumeRateLimitedJob
         DashboardBroadcastJob
-        Knowledge::ContextIntake::GenerateFollowUpQuestionsJob
         LiveDashboardBroadcastJob
-        Onboarding::ValidateChatApiKeyJob
       ],
       shadow_evaluation: %w[
         ShadowEvaluationExecutionJob
@@ -196,9 +196,19 @@ RSpec.describe ApplicationJob, :no_db do
   it "keeps interactive work isolated from dispatch and expensive calculations" do
     expect(ChatSessions::ProcessMessageJob.new.queue_name).to eq("within_5_seconds")
     expect(ChatSessions::ResolveToolCallJob.new.queue_name).to eq("within_5_seconds")
-    expect(ChatSessions::ProvisionContainerJob.new.queue_name).to eq("within_5_seconds")
     expect(ProcessRunQueueJob.new.queue_name).to eq("within_30_seconds")
     expect(AgentRunCancellationJob.new.queue_name).to eq("within_30_seconds")
     expect(AgentRunResourceProfileRefreshJob.new.queue_name).to eq("within_1_hour")
+  end
+
+  # @spec RAILS-CONTROL-PLANE-052
+  it "keeps background preparation out of the interactive worker" do
+    expect(ChatSessions::ProvisionContainerJob.new.queue_name).to eq("within_5_minutes")
+    expect(ChatSessions::ReenqueuePendingProvisionJob.new.queue_name).to eq("within_5_minutes")
+    expect(Knowledge::ContextIntake::GenerateFollowUpQuestionsJob.new.queue_name).to eq("within_5_minutes")
+    expect(Onboarding::ValidateChatApiKeyJob.new.queue_name).to eq("within_30_seconds")
+    expect(ChatSessions::ResumeRateLimitedJob.new.queue_name).to eq("within_5_seconds")
+    expect(DashboardBroadcastJob.new.queue_name).to eq("within_5_seconds")
+    expect(LiveDashboardBroadcastJob.new.queue_name).to eq("within_5_seconds")
   end
 end

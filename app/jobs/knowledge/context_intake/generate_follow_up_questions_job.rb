@@ -3,7 +3,7 @@
 module Knowledge
   module ContextIntake
     class GenerateFollowUpQuestionsJob < ApplicationJob
-      queue_as :within_5_seconds
+      queue_as :within_5_minutes
 
       def perform(session_id:, project_id:, current_round:, blocking:)
         session = ContextIntakeSession.find(session_id)

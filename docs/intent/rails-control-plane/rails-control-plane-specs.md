@@ -591,3 +591,17 @@ failures when no tmux socket responds.
   values during worker startup.
   *Tests:* `spec/models/tenant_setting_spec.rb`.
   *Code:* `TenantSetting.read_worker_setting_from_db`.
+
+- [x] **RAILS-CONTROL-PLANE-052** — Background chat workspace provisioning and
+  its retry enqueue, and context-intake follow-up-question generation SHALL use
+  the five-minute start pool. Onboarding credential validation SHALL use the
+  thirty-second start pool. These jobs SHALL NOT occupy the interactive pool;
+  chat turns, tool confirmations, chat resumption and live broadcasts SHALL
+  retain the five-second start target without changing execution timeouts or
+  the total worker-thread budget.
+  *Tests:* `spec/config/application_job_queue_priority_spec.rb`,
+  `spec/jobs/chat_sessions/provision_container_job_spec.rb`.
+  *Code:* `ChatSessions::ProvisionContainerJob`,
+  `ChatSessions::ReenqueuePendingProvisionJob`,
+  `Knowledge::ContextIntake::GenerateFollowUpQuestionsJob`,
+  `Onboarding::ValidateChatApiKeyJob`.
