@@ -4,5 +4,5 @@
 --pattern {spec/helpers/application_helper_agent_run_status_spec.rb,spec/mcp/tools/get_agent_run_spec.rb,spec/services/review_threads/followup_assessment_spec.rb,spec/temporal/activities/assess_followup_review_threads_activity_spec.rb,spec/temporal/activities/resolve_review_threads_activity_spec.rb,spec/views/agent_runs/index_table_partial_spec.rb,spec/views/agent_runs/review_reconciliation_display_spec.rb,spec/views/projects/agent_run_partial_spec.rb}
 --format progress
 --format json
---out tmp/test_prof/review-receipt-red.json
+--out tmp/test_prof/review-receipt-green.json
 --seed 6247
