@@ -16,7 +16,7 @@ from rolling_worker_handoff import HandoffError
 class SourceSnapshot:
     @staticmethod
     def operational_note(name):
-        return name == 'WORKLOG.md' or Path(name).match('docs/auto-pick-unblock-queue-*.md')
+        return name in ('WORKLOG.md', 'in_progress_sessions.md') or Path(name).match('docs/auto-pick-unblock-queue-*.md')
 
     def __init__(self, root):
         self.root = Path(root).resolve(strict=True)
@@ -34,9 +34,9 @@ class SourceSnapshot:
     def inputs(self):
         if self.git('diff', '--name-only', '--diff-filter=U'):
             raise HandoffError('resolve primary conflicts before taking a snapshot')
-        changed = self.git('diff', '--name-only', '-z', 'HEAD').split(b'\0')
-        untracked = self.git('ls-files', '--others', '--exclude-standard', '-z').split(b'\0')
-        names = sorted({os.fsdecode(name) for name in changed + untracked if name})
+        changed = set(self.git('diff', '--name-only', '-z', 'HEAD').split(b'\0'))
+        untracked = set(self.git('ls-files', '--others', '--exclude-standard', '-z').split(b'\0'))
+        names = sorted(os.fsdecode(name) for name in changed | untracked if name)
         if len(names) > 2048 or sum(len(os.fsencode(name)) + 1 for name in names) > 16384:
             raise HandoffError('local snapshot exceeds the file bound')
         files = {}
@@ -49,7 +49,7 @@ class SourceSnapshot:
             secret_file = path.suffix.lower() in ('.key', '.pem', '.p12', '.pfx')
             if unsafe_name or secret_directory or plaintext_credentials or secret_file:
                 raise HandoffError('unsafe local snapshot path')
-            if os.fsencode(name) in untracked and not self.operational_note(name) and path.parts[0] not in ('app', 'bin', 'lib', 'config', 'docs', 'spec', '.github', '.agents'):
+            if os.fsencode(name) in untracked and not self.operational_note(name) and path.parts[0] not in ('app', 'bin', 'lib', 'config', 'db', 'docs', 'spec', '.github', '.agents', '.devcontainer'):
                 raise HandoffError('untracked file is outside local source directories')
             source = self.root / path
             if any(part.is_symlink() for part in [source, *source.parents] if part != self.root and self.root in part.parents):

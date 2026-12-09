@@ -43,7 +43,7 @@ module Containers
 
       base = RTK_HOOKLESS_RUNNERS.include?(key) ? [] : %w[--auto-patch --hook-only]
       command = [ "rtk", "init", "-g", *base, *flags ]
-      container_service.execute(command, timeout: RTK_INIT_TIMEOUT)
+      execute_optional(container_service, command, timeout: RTK_INIT_TIMEOUT)
       Rails.logger.info(message: "container_manager.rtk_initialized", runner: key)
     rescue => e
       Rails.logger.warn(
@@ -56,6 +56,7 @@ module Containers
     # Builds the CodeGraph knowledge graph inside the workspace and configures
     # the MCP server for all detected agents. Should be called after the repo
     # is cloned so the full tree is available for indexing.
+    # @spec CONTAINER-RUNTIME-062
     def self.codegraph_setup(container_service:)
       codegraph_init(container_service: container_service)
       codegraph_install(container_service: container_service)
@@ -63,7 +64,7 @@ module Containers
 
     # Builds the graph in .codegraph/codegraph.db inside /workspace.
     def self.codegraph_init(container_service:)
-      container_service.execute([ "codegraph", "init" ], timeout: CODEGRAPH_INIT_TIMEOUT)
+      execute_optional(container_service, [ "codegraph", "init" ], timeout: CODEGRAPH_INIT_TIMEOUT)
       Rails.logger.info(message: "container_manager.codegraph_initialized")
     rescue => e
       Rails.logger.warn(
@@ -76,8 +77,9 @@ module Containers
     # Uses --location=global so project files (CLAUDE.md/AGENTS.md) are not
     # modified — the MCP config goes into each agent's global config on tmpfs.
     def self.codegraph_install(container_service:)
-      container_service.execute(
-        [ "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
+      execute_optional(
+        container_service, [ "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
+        env: { "CLAUDE_CONFIG_DIR" => "/home/agent/.claude" },
         timeout: CODEGRAPH_INSTALL_TIMEOUT
       )
       Rails.logger.info(message: "container_manager.codegraph_mcp_configured")
@@ -87,5 +89,17 @@ module Containers
         error: e.message
       )
     end
+
+    def self.execute_optional(container_service, command, timeout:, **options)
+      # Finish process termination before the outer watchdog stops the container.
+      result = container_service.execute(
+        [ "timeout", "--kill-after=1s", "#{timeout - 2}s", *command ],
+        timeout: timeout, **options
+      )
+      raise Provision::ExecutionError, result.error unless result.success?
+
+      result
+    end
+    private_class_method :execute_optional
   end
 end

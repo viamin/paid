@@ -65,8 +65,11 @@ module Automation
         scan = context.metadata_fetch(:scan)
         return noop_result if scan.nil?
 
-        config = Automation::Configuration::AutoReview.from_project(context.project)
         signals = AutoReview::Signals.from_scan(scan)
+        # @spec TDD-PR-008
+        return noop_result if signals.trigger_types.include?("tdd_review_technical_stop")
+
+        config = Automation::Configuration::AutoReview.from_project(context.project)
         plugins = build_plugins(config, signals)
         outcomes = plugins.map(&:evaluate)
 
@@ -118,7 +121,10 @@ module Automation
           decisions << Automation::Decision.dismiss_escalation(
             issue_id: signals.issue_id,
             draft: signals.draft,
-            owner_initiated: dismissal_owner_initiated?(signals)
+            owner_initiated: dismissal_owner_initiated?(signals),
+            escalation_reason: signals.trigger("dismiss_escalation")[:escalation_reason],
+            recovery_evidence: signals.trigger("dismiss_escalation")[:recovery_evidence],
+            details: signals.trigger("dismiss_escalation")[:details]
           )
           return decisions
         end

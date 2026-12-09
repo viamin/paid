@@ -8,7 +8,8 @@ module PartialCloseouts
   class AuditEvidence
     MAX_SOURCE_BODY = 16_000
     MAX_MERGED_PRS = 8
-    MAX_PR_BODY = 6_000
+    MAX_PR_BODY = 72_000
+    LEGACY_PR_BODY_LIMIT = 6_000
     MAX_RUN_SUMMARY = 3_000
     MAX_VERIFICATION_SUMMARY = 1_000
 
@@ -31,6 +32,16 @@ module PartialCloseouts
           url == pr.url || (url.blank? && (parent_id == issue.id || candidates.one?))
         end
         [ [ pr.number, pr.url ], row&.last ]
+      end
+    end
+
+    def self.legacy_truncated_pr_bodies_for(issue, closeout)
+      bodies = pr_bodies_for(issue, closeout)
+      closeout.merged_prs.last(MAX_MERGED_PRS).filter_map do |pr|
+        next unless bodies[[ pr.number, pr.url ]].to_s.length > LEGACY_PR_BODY_LIMIT
+
+        { "kind" => "merged_pr_body", "status" => "truncated", "pr_number" => pr.number,
+          "url" => pr.url, "recovery_owner" => "paid" }
       end
     end
 
@@ -57,6 +68,7 @@ module PartialCloseouts
       @coverage = coverage_for(source, delivery, current, omitted)
       verification_reasons = []
       verification_reasons << "closeout_verification_records_omitted" if closeout_verifications.any? { |record| record["omitted_record_count"].to_i.positive? }
+      verification_reasons << "closeout_verification_current_criteria_omitted" if closeout_verifications.any? { |record| record["omitted_current_record_count"].to_i.positive? }
       verification_reasons << "closeout_verification_evidence_truncated" if closeout_verifications.any? { |record| record["evidence_truncated"] }
       if verification_reasons.any?
         @coverage["complete"] = false
@@ -85,6 +97,7 @@ module PartialCloseouts
 
     private
 
+    # @spec PARTIAL-CLOSEOUT-069
     def coverage_for(source, delivery, current, omitted)
       reasons = []
       reasons << "source_issue_body_truncated" if source[:body_truncated]
@@ -96,7 +109,8 @@ module PartialCloseouts
       warnings << "merged_run_summary_truncated" if delivery.any? { |pr| pr[:run_summary_truncated] }
       warnings << "verification_summary_truncated" if delivery.any? { |pr| pr[:verification_summary_truncated] }
       warnings << "current_run_summary_truncated" if current && current[:truncated]
-      { "complete" => reasons.empty?, "reasons" => reasons, "warnings" => warnings }
+      { "complete" => reasons.empty?, "reasons" => reasons, "warnings" => warnings,
+        "components" => incomplete_components(delivery) }
     end
 
     def source_issue
@@ -107,7 +121,24 @@ module PartialCloseouts
         body: body.first(MAX_SOURCE_BODY),
         digest: Digest::SHA256.hexdigest([ @issue.title, body ].join("\0")),
         body_truncated: body.length > MAX_SOURCE_BODY,
-        intent_revision: Assessment.intent_revision_for(@issue)
+        intent_revision: Assessment.intent_revision_for(@issue),
+        exception_incident: exception_incident
+      }
+    end
+
+    # Incident data is provenance for semantic assessment, never delivery
+    # evidence. It lets legacy automatically-filed issues receive a bounded
+    # repair target without rewriting their original incident report.
+    def exception_incident
+      incident = ExceptionHandler::RepairTarget.incident_for(@issue)
+      return unless incident
+
+      {
+        exception_class: incident.exception_class,
+        message: AgentRun::ErrorMessageSanitizer.call(text: incident.message).to_s.truncate(2_000),
+        subsystem: incident.subsystem,
+        context_keys: incident.context.to_h.keys.map(&:to_s).first(20),
+        first_seen_at: incident.created_at&.iso8601
       }
     end
 
@@ -119,6 +150,7 @@ module PartialCloseouts
       digest == @source_digest ? [] : [ "source_issue_changed_during_audit" ]
     end
 
+    # @spec PARTIAL-CLOSEOUT-069
     def merged_pr(pr, run, body)
       summary = run&.agent_summary_with_stderr_fallback(limit: 200).to_s
       body = body.to_s
@@ -127,6 +159,7 @@ module PartialCloseouts
       {
         number: pr.number,
         url: pr.url,
+        body_digest: pr.body_digest,
         body: body.first(MAX_PR_BODY),
         body_missing: body.empty?,
         body_truncated: body.length > MAX_PR_BODY,
@@ -142,6 +175,15 @@ module PartialCloseouts
         verification_missing: verification.empty?,
         verification_summary_truncated: verification_summary.length > MAX_VERIFICATION_SUMMARY
       }
+    end
+
+    def incomplete_components(delivery)
+      delivery.filter_map do |pr|
+        next unless pr[:body_truncated]
+
+        { "kind" => "merged_pr_body", "status" => "truncated", "pr_number" => pr[:number],
+          "url" => pr[:url], "recovery_owner" => "paid" }
+      end
     end
 
     def current_run_summary

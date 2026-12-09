@@ -1,26 +1,11 @@
 # frozen_string_literal: true
 
 module AgentRuns
-  # RDR-032 hardening: recheck a queued run's issue eligibility at dequeue
-  # time. Eager queue seeding creates a queued run the moment an issue
-  # becomes eligible, but the issue can lose eligibility before the
-  # scheduler claims the run — a skip label added, a new blocking dependency,
-  # the issue closed, an untrusted creator, etc. Paid's internal workflow
-  # state is intentionally not a dequeue-time exclusion.
-  #
-  # Those stale queued runs would otherwise hold a unique-active-run slot
-  # and pollute the dashboard queue preview forever. Cancel them here so
-  # the re-enqueue hooks (sync, paid_state change, dependency close) can
-  # recreate the run when the issue becomes eligible again.
-  #
-  # Only eagerly-seeded auto-pick runs tied to an issue are rechecked:
-  # manual runs are an explicit operator request, create_issue / no-issue
-  # runs have nothing to recheck, and review goals are PR-scoped with
-  # their own retry/limit handling. Separately, a queued automatic
-  # source-issue create_pr replacement is cancelled when the issue still
-  # holds recoverable produced implementation work; a create_pr run
-  # scoped to an existing PR is an ordinary repair, never replacement
-  # coding (#5273).
+  # RDR-032: cancel stale eager auto-pick work so eligibility hooks can reseed it.
+  # Internal Paid workflow state is not an eligibility exclusion. Existing-PR
+  # repairs are distinct from source-issue replacement coding (#5273).
+  # A paused PR defers its unclaimed automatic repair without losing queue age.
+  # Manual requests and workflow owners retain their normal authorization.
   class RecheckIssueEligibility
     # RDR-077: goal -> automation capability, so the dequeue recheck asks the
     # same effective policy the entry points asked when the run was created.
@@ -71,11 +56,12 @@ module AgentRuns
       @after_claim = after_claim
     end
 
-    # Returns true when the run was cancelled because its issue is no
-    # longer eligible; false when the run should proceed normally.
+    # Returns true when the scheduler must skip a cancelled or deferred run;
+    # false when the run should proceed normally.
     def call # @spec EAGER-QUEUE-005 ISSUE-ENHANCEMENT-018
       return cancel_phase_unauthorized_run if phase_revoked?
       return cancel_feature_admission_denied_run if feature_admission_denied?
+      return true if paused_pr_repair?
       return recheck_continuation if continuation_run?
       return recheck_automatic_enhancement_hold if automatic_enhancement_recheck?
       return cancel_produced_work_replacement if produced_work_replacement?
@@ -88,6 +74,20 @@ module AgentRuns
     private
 
     attr_reader :agent_run
+
+    # @spec AUTOMATION-ACTIVATION-004
+    def paused_pr_repair?
+      return false unless self.class.automatic_authorization?(agent_run) && agent_run.create_pr_goal? &&
+        agent_run.queued? && agent_run.temporal_workflow_id.nil?
+
+      prs = agent_run.project.issues.pull_requests_only
+      target = if issue&.is_pull_request?
+        prs.where(id: issue.id)
+      else
+        prs.local_repository.where(github_number: agent_run.source_pull_request_number)
+      end
+      target.where(paused: true).exists?
+    end
 
     def after_claim?
       @after_claim
@@ -310,6 +310,5 @@ module AgentRuns
       agent_run.automatic? || agent_run.external_metadata["automatic_authorization"] ||
         (agent_run.manual? && agent_run.source_pull_request_number.present? && agent_run.initiating_user_id.nil?)
     end
-    private_class_method :automatic_authorization?
   end
 end

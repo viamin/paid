@@ -946,6 +946,24 @@ RSpec.describe "Inbox" do
     expect(response.body).not_to include("TDD mode is enabled")
   end
 
+  it "directs unknown repository-profile coverage to project settings instead of bootstrap" do # @spec PROJECT-READINESS-014
+    project.update!(tdd_mode: "strict", readiness_gaps: [
+      {
+        "kind" => "repository_profile_unavailable",
+        "description" => "Repository profile detection is unavailable.",
+        "evidence" => { "detection" => "unavailable", "action" => "refresh_repository_profile" }
+      }
+    ])
+
+    get inbox_entry_path(
+      entry_id(Inbox::Queue::PROJECT_SETUP_PENDING_KIND, project),
+      kind: Inbox::Queue::PROJECT_SETUP_PENDING_KIND
+    )
+
+    expect(response.body).to include("Verify repository access in project settings")
+    expect(response.body).not_to include("Start bootstrap run")
+  end
+
   # @spec PROJECT-READINESS-005 @spec PROJECT-READINESS-011
   it "describes a verification gap correctly when TDD is also enabled" do
     project.update!(tdd_mode: "strict", screenshot_settings: { "verification_enabled" => true }, readiness_gaps: [
@@ -2318,6 +2336,20 @@ RSpec.describe "Inbox" do
     expect(response.body).to include("Coverage unavailable: docs/rdrs/RDR-064.md")
     expect(response.body).to include("Coverage Unavailable")
     expect(response.body).not_to include("Traceability gap: docs/rdrs/RDR-064.md")
+  end
+
+  # @spec OPERATOR-INBOX-020 DESIGN-RECONCILIATION-001
+  it "keeps existing-work assignment available while semantic coverage is unavailable" do
+    finding = create(:design_artifact_finding, project: project, account: project.account, state: "unverifiable",
+      artifact_path: "docs/rdrs/RDR-064.md", evidence: [ DesignArtifactFinding::NO_EXPLICIT_LINKS_EVIDENCE, "Semantic assessment was unavailable" ])
+
+    get inbox_entry_path(entry_id(Inbox::Queue::TRACEABILITY_GAP_KIND, finding), kind: Inbox::Queue::TRACEABILITY_GAP_KIND)
+
+    document = Nokogiri::HTML(response.body)
+    expect(response.body).to include("Semantic coverage could not be assessed")
+    expect(response.body).to include("Semantic Coverage Unavailable")
+    expect(document.at_css(%(form[action="#{resolve_design_artifact_finding_path(finding)}"]))).to be_present
+    expect(document.at_css(%(form[action="#{file_issue_design_artifact_finding_path(finding)}"]))).to be_nil
   end
 
   # @spec OPERATOR-INBOX-018

@@ -376,13 +376,20 @@ module Api
       # @spec DESIGN-RECONCILIATION-001
       def traceability_gap_payload
         finding = entry.record
+        action = if finding.semantic_assessment_unavailable?
+          "Record an explicit owner or disposition while retrying semantic assessment."
+        elsif finding.unverifiable?
+          "Restore coverage access and recheck."
+        else
+          "Record an explicit owner or disposition."
+        end
         {
           artifact_path: finding.artifact_path,
           revision: finding.revision,
           state: finding.state,
           evidence: finding.evidence,
           covered_at: finding.covered_at.iso8601,
-          recommended_action: finding.unverifiable? ? "Restore coverage access and recheck." : "Record an explicit owner or disposition."
+          recommended_action: action
         }
       end
     end

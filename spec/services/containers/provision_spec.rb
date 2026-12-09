@@ -407,6 +407,7 @@ RSpec.describe Containers::Provision do
       delete: true,
       refresh!: true,
       info: { "Config" => { "Env" => [] }, "State" => { "Running" => true, "ExitCode" => 0 } },
+      json: {},
       exec: [ [], [], 0 ]
     )
   end

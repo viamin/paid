@@ -4,6 +4,19 @@
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
+- [x] **CONTAINER-RUNTIME-086** — Before an ordinary coding image is admitted
+  for a repository revision whose frozen dependencies require Temporal's native
+  source build, Paid SHALL provide the repository-pinned Rust, Cargo, protoc,
+  libclang, and unzip inputs in that nonroot isolated image and smoke-test the
+  frozen dependency installation and `require "temporalio"` against the exact
+  lockfile revision. The receipt SHALL retain the image digest when available;
+  a mutable tag remains unavailable provenance rather than an asserted image
+  identity. A failed readiness check SHALL prevent that image from being
+  represented as ready and name rebuilding/publishing a compatible image as
+  the bounded recovery; it SHALL not retry coding work or reset its allowance.
+  *Tests:* `spec/config/agent_image_build_script_spec.rb`,
+  `scripts/test-agent-image-inner.sh`.
+
 - [x] **CONTAINER-RUNTIME-058** — When a selected run host differs from a
   configured service's host, Paid SHALL provision a separate host-scoped runtime
   on the selected host without moving or stopping existing consumers. Runtime
@@ -33,6 +46,18 @@
   `spec/services/containers/mcp_provisioner_tool_install_arm_spec.rb`.
   *Code:* `Containers::Provision#host_config`, `Containers::ProvisionForChat#host_config`,
   `Containers::McpProvisioner#create_hardened_tool_sidecar_container`.
+
+- [x] **CONTAINER-RUNTIME-062** — When CodeGraph configures Claude Code in a
+  hardened agent container, it SHALL honor `CLAUDE_CONFIG_DIR` and write the
+  effective global MCP configuration in the existing writable private Claude
+  directory. The image smoke acceptance SHALL execute that setup under the
+  production automatic-target command, writable config mounts, read-only
+  rootfs, non-root user, dropped-capability, and no-new-privileges contract,
+  then inspect the CodeGraph MCP entry. A setup failure SHALL remain explicit
+  while normal agent execution continues without the optional integration.
+  *Tests:* `scripts/test-agent-image.sh`,
+  `spec/services/containers/token_optimization_spec.rb`.
+  *Code:* `docker/agent/Dockerfile`, `Containers::TokenOptimization`.
 
 - [x] **CONTAINER-RUNTIME-060** — Trusted ownership, credential-directory,
   sealing, and firewall setup SHALL execute with bounded temporary root
@@ -1109,7 +1134,10 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   without host mounts, provider credentials or a daemon socket, with a maximum
   of one CPU, 3 GiB RAM, 128 PIDs and 2,700 seconds. A changed approved envelope
   SHALL create a new recipe identity without renewing spent receipts or their
-  original deadlines. Before repository execution,
+  original deadlines. Before image commit, fresh nonroot native bridge and worker
+  lifecycle/boot checks SHALL pass inside the same admitted container and deadline;
+  a failure SHALL prevent commit without creating another container or attempt.
+  Before repository execution,
   Paid SHALL enforce public HTTP/HTTPS egress, block private/reserved IPv4
   destinations and disable IPv6; enforcement failure SHALL stop the build.
   Loopback and Docker DNS SHALL remain available. Timeout or failure SHALL
@@ -1211,6 +1239,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   It SHALL retain the original failed status, terminal receipt and completion time
   in the recovery record, record the actor, and never execute or renew the attempt.
   Missing, mismatched, incomplete or late evidence SHALL leave the failure intact.
+  Phase evidence SHALL include a SHA-256 digest and an integer output size within
+  its original output budget. Artifact layers SHALL extend the admitted base
+  layer chain, and its entrypoint SHALL match that base.
   Publication, registration and review selection SHALL retain their separate gates.
   *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
 
@@ -1246,12 +1277,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
 
 - [x] **CONTAINER-RUNTIME-080** — When a project opts into automatic prepared
-  review dependencies, a new automatic PR review SHALL select only an exact
+  review dependencies, a new automatic PR review MAY reuse only an exact
   compatible registered image using uncached head identity and bounded immutable
   dependency inputs. The match SHALL include project/account, admitted host,
   successful cleanup, active image, base image, recipe, Ruby runtime and platform.
   Selection SHALL be idempotent and retain fresh-checkout verification. Disabled
-  mode, manual/non-review runs, explicit selections and live environments SHALL
+  mode SHALL discard unused automatic selections and use ordinary review execution
+  with a fallback receipt and no image lookups. Manual/non-review runs, explicit
+  selections and live environments SHALL
   retain their existing behavior. Selection SHALL NOT build/register images,
   execute repository code on the host or alter pilot flags.
   *Code:* `ReviewDependencyImages::AutomaticSelection`,
@@ -1259,26 +1292,24 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
   `spec/services/review_dependency_images/selection_spec.rb`.
 
-- [x] **CONTAINER-RUNTIME-081** — When automatic prepared review admission or
-  image verification fails, Paid SHALL persist a sanitized typed unavailable
-  outcome and stop before provider execution. The PR scanner SHALL honor the
-  latest review run's recorded environment failure for its bound head without
-  requiring review prose or a marker, scheduling coding or granting clean-review
-  credit. A newer review or changed known head SHALL preserve normal admission;
-  an unknown-head failure SHALL remain unavailable until an explicit normal retry
-  or verified current-head prepared-image recovery. When automatic prepared reviews
-  are enabled, the scanner MAY request a review after verifying a compatible active
-  image, immutable local content, and uncached current head, only if that PR/head
-  has not already attempted the image. Recovery SHALL preserve existing review
-  budgets and active-run exclusion, SHALL NOT grant clean-review/merge credit,
-  and SHALL NOT repeat an unchanged unavailable capability. A failed automatic
-  review whose current head and selected image passed capability verification
-  without posting a review SHALL retain its existing bounded provider retry path;
-  an older limited-review marker SHALL NOT suppress that retry. A newer attempt
-  or unavailable outcome SHALL supersede that evidence. Unavailable or failed
-  probes SHALL retain the stop without writing runs or changing pilot/build flags.
+- [x] **CONTAINER-RUNTIME-081** — Automatic prepared-image selection SHALL be
+  an optional fast path. Missing, incompatible, unregistered or unavailable images
+  and bounded lookup failures SHALL record a sanitized fallback outcome and permit
+  ordinary isolated review execution with bounded in-container dependency setup.
+  Disabling the fast path SHALL avoid image/input lookups without blocking review
+  execution or changing the flag. Explicit image selections and selected-image
+  provisioning/checkout verification SHALL retain their trust checks.
+  Historical environment stops, including limited reviews, MAY receive one ordinary
+  fallback attempt per current PR head within existing review budgets. Active-run
+  exclusion and queue uniqueness SHALL prevent duplicate runs. A limited fallback
+  review at an unchanged head SHALL NOT cause an automatic retry loop, grant clean
+  review credit or satisfy missing merge validation. Actual unposted execution
+  failures SHALL retain bounded provider retries. A newly compatible unattempted
+  image or changed head MAY permit normal recovery within existing budgets.
+  Attempt and retry identity SHALL use the recorded checkout head, then legacy
+  pre-run head, then admitted head when checkout provenance is absent. A merge-base
+  SHALL NOT establish the reviewed head or override later checkout provenance.
   *Code:* `ReviewDependencyImages::AutomaticSelection`,
-  `Activities::ProvisionContainerActivity`, `Activities::CloneRepoActivity`,
   `Activities::ScanPaidPrsActivity`.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
@@ -1295,3 +1326,58 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/containers/backends/local_docker_spec.rb`,
   `spec/services/containers/backends/remote_docker_spec.rb`.
   *Code:* `Containers::Backends::LocalDocker`, `Containers::Backends::RemoteDocker`.
+
+- [x] **CONTAINER-RUNTIME-083** — Optional preparation SHALL reuse a verified
+  compatible registered image or join one scheduler-owned preparation per
+  project/host/fingerprint. Image building, admission deferral and registration
+  SHALL NOT be prerequisites for reviewer execution. Independent prewarming and
+  preparation SHALL retain authorization, capacity, expiry, finite attempts,
+  cleanup and separate registration controls. Shared requirements and selection
+  SHALL preserve fresh provisioning and checkout verification. A spent build
+  attempt SHALL NOT be silently renewed.
+  *Tests:* `spec/services/review_dependency_images/admission_spec.rb`,
+  `spec/services/review_dependency_images/automatic_selection_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-084** — When an automatic review records a versioned
+  unavailable `compatible_image_unavailable` receipt, failure streaks and review
+  round counts SHALL exclude it consistently in Ruby and database queries.
+  Other goals, manual runs and other receipt outcomes SHALL retain their
+  existing accounting. Exclusion SHALL NOT reset history or grant review credit.
+  *Tests:* `spec/services/reviews/environment_blocked_runs_spec.rb`,
+  `spec/services/pull_requests/progress_state_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_retry_limit_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-085** — When fallback publication stages a changed
+  `Gemfile.lock` or `gems.locked`, Paid SHALL validate its checksum metadata with
+  Bundler in the existing owning container before committing. Option-like paths
+  SHALL remain literal validator arguments. Invalid metadata,
+  empty RubyGems checksums on any recorded platform, or unavailable validation
+  SHALL refuse the commit while preserving staged work. Failure SHALL identify
+  affected staged paths and a Bundler repair/retry route in bounded diagnostics,
+  without including file contents or raw command output. Paid-owned verification
+  SHALL NOT publish lockfile mutations it introduces, including otherwise valid
+  metadata changes; intended agent edits present before verification SHALL remain.
+  Lockfile failures SHALL use existing post-run failure retention and SHALL NOT
+  mark the responsible run successful. Inspection SHALL preserve bounded
+  reconnect retries and cancellation outcomes; a reconnect failure reported
+  through inspection SHALL retain the existing operational-failure
+  classification for PR escalation.
+  Validation SHALL support installed Bundler 2 and 4 APIs and resolve PATH
+  sources against the lockfile's adjacent Gemfile or gems.rb. Invalid metadata
+  and unavailable parser/environment context SHALL have distinct diagnostics.
+  Staged and inspected Git path boundaries SHALL survive normal execution
+  sanitation without merging filenames or losing embedded whitespace. Invalid
+  or unavailable path transport SHALL refuse publication, not truncate evidence.
+  Verification inspection SHALL run only when resolved before-commit checks
+  execute; empty, performance-only and after-commit-only configurations SHALL
+  retain their no-container evaluation path.
+  Valid intentional
+  upgrades, legacy checksum-free locks and non-RubyGems sources SHALL retain
+  their native semantics. Validation SHALL NOT rewrite pins, fetch dependencies,
+  create another container, renew authority or replace normal CI/review gates.
+  *Tests:* `spec/models/agent_run_spec.rb`,
+  `spec/services/containers/git_operations_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `Containers::GitOperations#validate_staged_files!`,
+  `Activities::RunAgentActivity#evaluate_pre_commit_requirements`.

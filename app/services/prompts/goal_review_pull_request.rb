@@ -221,6 +221,8 @@ module Prompts
       # required inline comment, and make the review body state the bounded
       # dependency limitation, "No local tests were run", and that this is
       # not a clean review or merge authorization. Do not include the clean marker.
+      # Include <!-- paid-review-environment-unavailable --> while retaining
+      # every actionable inline finding; missing validation still gates merging.
       tmpfile=$(mktemp)
       cat > "$tmpfile" <<'REVIEW_JSON'
       {

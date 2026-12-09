@@ -180,8 +180,15 @@
   mismatched criterion/scope, and changed or unavailable underlying recipes
   SHALL make the result stale. Omitted or truncated verification input SHALL
   mark audit coverage incomplete, and omitted records SHALL still affect the
-  source revision. Complete native stdout and stderr up to 20,000 bytes each
-  SHALL pass through unchanged within the eight-record bound; the independent
+  source revision. The packet SHALL retain every current distinct criterion
+  receipt up to the bounded current-criterion page capacity, independently of
+  its bounded stale-history capacity; current criteria SHALL NOT be displaced
+  by historical retries. If current criteria exceed that capacity, the packet
+  SHALL name a bounded prefix of omitted current criteria and digest them, defer audit
+  admission with a resumable incomplete-evidence reason, and never infer
+  success from the omission. Complete native stdout and stderr up to 20,000
+  bytes each SHALL pass through unchanged within the bounded current and
+  history capacities; the independent
   trusted-measurement result bound SHALL remain 2,000 bytes. Capture SHALL
   explicitly record output clipping before a UTF-8-safe byte cut, and the
   packet SHALL preserve that incomplete status even when retained output is
@@ -461,7 +468,9 @@
   existing audit recorder. The event SHALL identify the actor and original
   AgentRun and retain the pinned branch, result/source commit identity,
   requested phase, boundary, and queued job provenance; it SHALL NOT represent
-  an execution or claim. An enqueue refusal, unconfirmed request, authorization
+  an execution or claim. Paid SHALL serialize the waiting-state check and request
+  acceptance against transitions of the original AgentRun.
+  An enqueue refusal, unconfirmed request, authorization
   denial, tenant denial, or non-waiting run SHALL create no accepted-request
   event. If queueing succeeds but audit persistence fails, Paid SHALL report
   the queued-but-unaudited partial outcome without retrying the job or
@@ -470,6 +479,7 @@
   `app/controllers/projects/agent_runs_controller.rb`,
   `app/mcp/tools/retry_source_closure.rb`, `app/models/account_activity_event.rb`.
   *Test:* `spec/services/partial_closeouts/request_source_closure_recovery_spec.rb`,
+  `spec/services/partial_closeouts/request_source_closure_recovery_call_spec.rb`,
   `spec/requests/projects/source_closure_recovery_spec.rb`.
   *Tool test:* `spec/mcp/tools/retry_source_closure_spec.rb`.
 
@@ -726,6 +736,24 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `app/services/partial_closeouts/source_closure_disposition.rb`.
   *Test:* `spec/services/llm/analyze_partial_closeout_spec.rb`.
 
+- [x] **PARTIAL-CLOSEOUT-069** — When a trusted merged PR description exceeds
+  the former 6,000-character prefix limit, Paid SHALL supply its complete current
+  text once within a finite 72,000-character limit while retaining the PR identity,
+  body digest, tenant/project scope, and current revision check. If the finite
+  description limit is exhausted, the assessment SHALL remain incomplete and
+  SHALL name the affected merged PR body and Paid-owned retrieval recovery;
+  it SHALL retain the assessor's substantive next action for resumption after
+  evidence recovery. Fresh legacy reason-only truncation records SHALL recover
+  affected PR identities from the same tenant-bound linked evidence using the
+  former limit, without changing the persisted assessment. Incomplete PR evidence
+  SHALL not support acceptance or
+  closure, reset audit allowances, rerun native checks, or rewrite a prior
+  verdict.
+  *Code:* `app/services/partial_closeouts/audit_evidence.rb`,
+  `app/services/partial_closeouts/assessment.rb`.
+  *Test:* `spec/services/partial_closeouts/audit_evidence_spec.rb`,
+  `spec/services/partial_closeouts/assessment_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-028** — When a trusted, open non-PR issue has merged
   closeout evidence and is held in `manual_review`, the bounded legacy
   reconciler SHALL perform at most one durable criterion assessment and reuse
@@ -790,7 +818,10 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   SHALL coalesce repeated invalidations so each project has at most one queued
   recomputation in addition to any recomputation already running; and SHALL keep
   `DefaultCandidateSource.eligible_scope` as the final admission authority at
-  continuation preflight, at the dequeue recheck, and at run start. The
+  continuation preflight, at the dequeue recheck, and at run start.
+  Each durable input scope SHALL compute its count and latest update in one
+  grouped query per batch without changing fingerprints, including empty groups
+  and deletion of a row older than the latest update. The
   projection SHALL be tenant-isolated and SHALL never grant a continuation or
   mutate `paid_state`.
   PostgreSQL SHALL isolate both checkpoint and entry reads and writes by the
@@ -803,7 +834,8 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `RecomputePartialCloseoutProjectionJob`,
   `PartialCloseoutProjectionReconciliationSweepJob`, `Inbox::Queue`,
   `Inbox::Count`, `Inbox::Availability`.
-  *Test:* `spec/services/issues/stalled_closeout_projection_spec.rb`,
+  *Test:* `spec/services/issues/partial_closeout_projection_input_watermark_spec.rb`,
+  `spec/services/issues/stalled_closeout_projection_spec.rb`,
   `spec/security/partial_closeout_projection_spec.rb`,
   `spec/services/issues/stalled_closeout_projection_invalidation_spec.rb`,
   `spec/jobs/partial_closeout_projection_reconciliation_sweep_job_spec.rb`,
@@ -1616,3 +1648,12 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/technical_prerequisites/evidence_spec.rb`,
   `spec/jobs/technical_prerequisite_validation_sweep_job_spec.rb`,
   `spec/services/technical_prerequisites/validate_execution_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-068** — When prefiltering stalled-closeout candidates,
+  Paid SHALL bound run-recorded merged-PR evidence to the source issue before
+  joining and filtering evidence, preventing repeated broad goal-index scans.
+  It SHALL preserve
+  parent-linked and no-code evidence, repository-qualified PR URL matching,
+  tenant isolation, and every existing admission exclusion.
+  *Code:* `app/models/issue.rb`, `app/services/issues/stalled_closeouts.rb`.
+  *Test:* `spec/services/issues/stalled_closeouts_spec.rb`.

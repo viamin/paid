@@ -67,14 +67,19 @@ module Containers
         Docker::Container.get(id, {}, connection_with_deadline(Docker.connection, deadline))
       end
 
-      def create_container(config = nil, deadline: nil, **keyword_config)
+      def create_container(config = nil, deadline: nil, execution_permit: nil, **keyword_config)
         config ||= keyword_config
+        deadline = ExecutionAdmission::ImagePermit.authorize_create!(backend: self, config: config,
+          permit: execution_permit, deadline: deadline)
         return Docker::Container.create(config) unless deadline
 
         Docker::Container.create(config, connection_with_deadline(Docker.connection, deadline))
       end
 
-      def start_container(container, deadline: nil)
+      def start_container(container, deadline: nil, execution_permit: nil)
+        info = with_deadline(container, deadline) { container.json }
+        deadline = ExecutionAdmission::ImagePermit.authorize_start!(backend: self, container: container,
+          info: info, permit: execution_permit, deadline: deadline)
         with_deadline(container, deadline) { container.start }
       end
 

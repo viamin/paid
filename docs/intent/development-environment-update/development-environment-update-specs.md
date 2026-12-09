@@ -10,30 +10,69 @@
   operating configuration. It SHALL preserve the editing checkout, index,
   untracked work and private snapshots. Missing evidence, unsafe paths,
   configuration conflicts and source drift SHALL defer before worker signals.
-  *Code:* `bin/lib/dev_executor_handoff.py`.
+  An orphaned primary tmux fallback SHALL require exact user-owned server and
+  service-pane identities, no live primary Overmind and no unknown panes; its
+  server and descendants SHALL remain bound through absence verification.
+  A live primary with a missing socket pathname MAY use its recorded generation
+  only after exact controller, primary Procfile, kernel socket ownership and
+  tmux-client label checks; its controller and selected service descendants
+  SHALL remain bound, while separate SDK or unrelated sessions stay untouched.
+  The recorded primary and the separate SDK supervisor SHALL each match their
+  complete launch arguments; a changed or additional option SHALL defer as an
+  unknown owner before signals.
+  An AgentExecutionWorkflow source transition SHALL require bounded successful
+  replay of every open execution against target code with a stable execution
+  inventory. Unknown changes, replay failures, incomplete histories, unavailable
+  observations and exhausted bounds SHALL defer before signals. Qualification
+  SHALL NOT schedule activities, reset histories or change workflow state.
+  Patch-registry changes outside the AgentExecutionWorkflow section SHALL defer;
+  both registry inputs SHALL remain bounded to 64 KiB and bound to the compared
+  old and target revisions.
+  *Code:* `bin/lib/dev_executor_handoff.py`, `lib/paid/dev_executor_workflow_replay.rb`.
   *Tests:* `spec/lib/paid/dev_executor_handoff_spec.rb`,
-  `spec/support/dev_executor_handoff_cases.py`.
+  `spec/support/dev_executor_handoff_cases.py`,
+  `spec/lib/paid/dev_executor_workflow_replay_spec.rb`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-016** — While an accepted-executor
   transition owns maintenance, ordinary generation updates SHALL defer. Paid
   SHALL reuse the unchanged 120-second exclusive SDK drain, record exact stop
   intent, revalidate the bound source after acknowledgement, retain target
   launch fences and refuse a launch plan while original services remain live.
+  The detached bootstrap SHALL use one Procfile flag form and an explicit target
+  working root so the private readiness directory cannot become the workspace.
   A rejected pre-stop callback SHALL retain maintenance phase and its exact
   worker snapshots without stop intent. Recovery SHALL retain the target and
   SHALL NOT repeat uncertain signals.
+  Idle preflight SHALL count live GoodJob advisory claims and row claims with
+  active or unknown owners. Unclaimed interrupted history and claims owned
+  only by natively inactive processes SHALL remain available for recovery
+  without counting as executing work. The check SHALL preserve history,
+  attempts and scheduling inputs without acquiring job claims.
   *Code:* `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
   *Tests:* `spec/support/dev_executor_handoff_cases.py`,
-  `spec/support/dev_worker_generations_cases.py`.
+  `spec/support/dev_worker_generations_cases.py`,
+  `spec/lib/paid/dev_executor_job_preflight_spec.rb`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-017** — Paid SHALL complete an executor
   transition only after verifying exact new worker boots, clean target source,
   matching executor assertions, unchanged services/profiles/shared capacity,
   loaded GoodJob identity, target-owned web health and a detached healthy
-  supervisor. It SHALL release only its target fences and retain old retirement
+  supervisor. Web identity SHALL use supervisor ancestry, source pins and
+  actual listener ownership rather than process-title text. When Ruby erases all
+  kernel environment entries while rewriting its title, web source provenance
+  SHALL require its exact source-pinned `bin/dev-web` parent, stable owned process
+  identities and target working directory. Incorrect or nonempty unpinned
+  environments, unrelated launchers and ambiguous health ownership SHALL defer.
+  It SHALL release only its target fences and retain old retirement
   evidence. Failed or changed boots SHALL remain incomplete. Recovery from a
   partial release SHALL accept only the recorded target instances. Ordinary
   updates from the retired editing workspace SHALL remain deferred.
+  An explicit finish-only preservation signature MAY acknowledge editing changes
+  after bootstrap, retaining the original prepared signature. It SHALL match
+  current source before and after verification, require unchanged shared
+  dependencies and operating configuration, and retain all target and retirement
+  guards. Malformed, stale or racing acknowledgements SHALL NOT release fences
+  or write a checkpoint. Ordinary finish SHALL continue refusing source drift.
   *Code:* `bin/dev`, `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
   *Tests:* `spec/support/dev_executor_handoff_cases.py`.
 
@@ -136,9 +175,47 @@
   cancelling owners or changing queues, task attempts, deadlines, concurrency
   or shutdown budgets. Process discovery SHALL emit only role PID/start-time
   identities, never raw process arguments, environment or credentials.
+  Explicit retirement of a historical acknowledged/stopped generation SHALL
+  preserve its original journal, require serialized ownership, prove every
+  original PID/start-time instance absent, verify a stable supervisor-identified
+  current cohort for both roles and require all recorded request paths absent.
+  Live or unknown originals, request ownership, cohort races, malformed metadata
+  and unknown visibility SHALL defer without changing workers or admission.
+  Retirement SHALL NOT acknowledge current quiescence or authorize stop/resume;
+  a new drain SHALL independently satisfy the existing acknowledgement contract.
   *Required tests:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/worker_admission_cohort_spec.rb`, the protocol's supplier and
   controller tests, and real unchanged-budget SDK/server adoption evidence.
+  *Retirement tests:* `spec/support/worker_admission_retirement_cases.py`.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-018** — When the owner has accepted
+  and deliberately activated the deferred-adoption policy after its bootstrap
+  prerequisite, a self-repository source merge whose independent source,
+  security, review, CI, migration, scope, and acceptance gates passed SHALL
+  durably record its merged revision, changed paths, pull-request lineage and
+  source-acceptance evidence, and SHALL NOT start checkout update, dependency
+  preparation, migration, image switch, worker stop, or worker adoption.
+  Repeated merge observations SHALL preserve prior source evidence and failures
+  while coalescing only the newest compatible target. Before that prerequisite
+  is verified, the policy SHALL remain disabled and SHALL NOT claim source
+  integration is operating adoption.
+  *Planned code:* deferred-adoption request recorder and merge trigger.
+  *Planned test:* persistent activity/service specification.
+
+- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-019** — When an operator resumes a
+  deferred adoption after the supported #5293/#5326 quiescence capability is
+  available, reconciliation SHALL recheck the exact target, source scope,
+  checkout/dependency/schema compatibility, worker identity and drain
+  readiness before any operating action. It SHALL expose source merged,
+  target prepared, draining, adoption deferred, restart failed and worker
+  adopted with expected and running revisions, bounded active counts, elapsed
+  time and a release condition. Unknown or mixed compatibility, active or
+  ambiguous ownership, timeout, crash, retry exhaustion, or restart failure
+  SHALL remain visible and deferred; repeated reconciliation SHALL be
+  idempotent and SHALL NOT force-restart owners, reopen a live drain, or alter
+  existing attempts, deadlines, queues, concurrency, or shutdown budgets.
+  *Planned code:* reconciliation service and operator projection.
+  *Planned test:* service and devcontainer acceptance evidence.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-009** — When Overmind status includes its
   Ruby wrapper's single absolute tmux-path preamble, supervisor validation and
@@ -188,6 +265,10 @@
   branch/worktree using normal hooks, preserving primary HEAD, index and edits.
   Unsafe paths, unresolved conflicts, excessive inputs, hook failures or source
   races SHALL defer before admission. Recovery SHALL retain the exact commit.
+  Untracked `.devcontainer` and `db/` source SHALL retain the same path, secret, byte and
+  symlink checks as other source directories. The primary-only
+  `in_progress_sessions.md` note SHALL remain outside the captured source while
+  its edits remain part of the preservation signature.
   *Tests:* `spec/support/dev_worker_snapshot_cases.py`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-011** — When converting a mutable primary
@@ -204,7 +285,7 @@
   already own workers, compatible local snapshots SHALL reuse rolling handoff
   and rollback without changing the primary checkout or web service; GoodJob
   SHALL adopt the same committed source through
-  DEVELOPMENT-ENVIRONMENT-UPDATE-016.
+  DEVELOPMENT-ENVIRONMENT-UPDATE-021.
   Incompatible changes and uncaptured upstream updates SHALL defer explicitly;
   local snapshot operations SHALL NOT invoke setup or database pruning.
   *Tests:* `spec/support/dev_worker_generations_cases.py`,
@@ -248,7 +329,7 @@
   admission, retirement and rollback checks. Bootstrap, unpinned inputs and
   drained maintenance SHALL defer. The primary HEAD, index, pending edits and
   other services SHALL remain unchanged; GoodJob adoption SHALL follow
-  DEVELOPMENT-ENVIRONMENT-UPDATE-016. Checkout mutation or source races SHALL
+  DEVELOPMENT-ENVIRONMENT-UPDATE-021. Checkout mutation or source races SHALL
   defer before admission. Pending handoffs SHALL retain their existing pinned
   target. Receipts SHALL identify excluded primary changes and SHALL NOT
   authorize an adoption claim for the whole dirty primary source. Ordinary
@@ -278,3 +359,11 @@
   `spec/support/dev_worker_generations_cases.py`.
 
 Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viamin/paid/issues/6101).
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-022** — When review dependency prewarming
+  runs, it SHALL resolve a verified current default-branch revision and use the
+  shared review preparation admission path. Unknown branch identity SHALL fail
+  visibly without requesting work for an old build revision. Prewarming SHALL
+  NOT block reviewer execution or development-update completion, imply verified
+  review readiness, or re-enable a disabled automatic prepared-image flag.
+  *Tests:* `spec/services/review_dependency_images/prewarm_spec.rb`.

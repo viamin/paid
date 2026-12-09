@@ -4,16 +4,25 @@ module ConflictRepairs
   # @spec AUTO-MERGE-015
   class ScopeRecoveryConsumers
     CAPABILITY_KEY = "paid_scope_recovery_consumer"
-    PROTOCOL = 1
-    CAPABILITY = { "protocol" => PROTOCOL, "timeout_artifacts" => true, "replacement_ranges" => true }.freeze
+    PROTOCOL = 3
+    CAPABILITY = {
+      "protocol" => PROTOCOL,
+      "timeout_artifacts" => true,
+      "replacement_ranges" => true,
+      "bounded_attempts" => true,
+      "typed_failures" => true,
+      "shared_deadline" => true
+    }.freeze
     MAX_AGE = 1.minute
 
     def self.capability
-      components = [ ReassessAutomaticConflictScopeJob, AutomaticScopeReassessment, ReassessScope ]
+      components = [ ReassessConflictRepairScopeJob, ReassessAutomaticConflictScopeJob,
+        AutomaticScopeReassessment, ReassessScope, AssessScope ]
       return unless components.all? do |component|
         component.const_defined?(:SCOPE_RECOVERY_PROTOCOL, false) &&
           component.const_get(:SCOPE_RECOVERY_PROTOCOL, false) == PROTOCOL
       end
+      return unless Llm::Request.const_defined?(:DEADLINE_PROTOCOL, false) && Llm::Request::DEADLINE_PROTOCOL == 1
 
       CAPABILITY
     rescue NameError

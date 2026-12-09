@@ -95,6 +95,15 @@ an unavailable or failed restricted remote firewall prevents execution even when
 the control plane runs in development. Explicit subscription and direct-outbound
 network intents retain their existing behavior.
 
+CodeGraph is an optional setup integration. Its automatic installer uses each
+detected agent's bounded writable config path. For Claude, the image pin must
+honor `CLAUDE_CONFIG_DIR` so global MCP configuration is written in the private
+Claude tmpfs rather than to a sibling file under the read-only home directory.
+The bounded image smoke test runs the production automatic install command under
+the runtime isolation contract and inspects the generated Claude MCP entry.
+Failure remains a warning from `Containers::TokenOptimization`; it does not
+block ordinary coding or other tool integrations.
+
 `Containers::Provision` owns the normal agent-run container lifecycle. It:
 
 - validates backend compatibility before provisioning,
@@ -977,6 +986,25 @@ The agent-image workflow allows 90 minutes for a cold rebuild. Contract-owned
 CLI upgrades invalidate the installation layers together, and the workflow
 must retain enough time to rebuild them and run both smoke suites.
 
+### Native dependency readiness for coding images
+
+An ordinary coding image is not ready merely because the base operating-system
+compiler packages are present. When the frozen application dependencies select
+the source-pinned Temporal SDK, the image installs the exact Rust, Cargo and
+protoc recipe from `bin/install-temporal-build-tools`, together with its
+libclang and unzip inputs. The recipe owns the compatibility pin; the agent
+image must not substitute a distribution Cargo or arbitrary latest release.
+
+The image's smoke suite runs as the nonroot `agent` user against the checked-in
+Gemfile and lockfile, uses a writable temporary Bundler/Cargo cache, and
+requires the installed `temporalio` gem. This binds the result to the source
+revision and dependency identity in the checkout. The image workflow then
+records the tested immutable image digest in its normal metadata envelope.
+Until an image has that receipt, it is not a readiness success. A mutable
+development tag supplies no exact image provenance and must remain reported as
+such; recovery is to build and publish/select a compatible digest, not to
+rerun unchanged coding work or renew its allowance.
+
 ### Warden security-scanning CLI
 
 The agent image ships [warden](https://github.com/getsentry/warden) (npm
@@ -1018,6 +1046,13 @@ successful build, cleanup, fresh native/boot checks and exact publication.
 One authorized current-head pilot review completes the rollout evidence before
 broader use. The operating project owns its real build record; private diagnostic
 records from another project/database are not imported as operating successes.
+
+Run the native bridge and worker lifecycle/boot checks from a fresh nonroot
+checkout inside the admitted build container before committing its image. Keep
+these commands in the dependency phase under its original execution permit,
+deadline, output bounds and cleanup. A failed check prevents commit. This
+supplies the native build evidence without an off-cycle acceptance container;
+the selected review still verifies its actual checkout, image and dependencies.
 
 ### Identity and lifecycle
 
@@ -1120,6 +1155,9 @@ explicitly reconcile that immutable artifact using its digest. This requires all
 native phases to have completed successfully, fresh proof that the owned container
 is absent, matching build/owner labels, base image and architecture, and an image
 created after the recorded response failure but within the original attempt budget.
+Phase receipts must retain a SHA-256 output digest and an integer byte count within
+the phase output budget. The committed layer chain must extend the admitted base,
+and its entrypoint must remain unchanged.
 Retain the original failed status, receipt and completion time in the recovery
 record and audit the confirming actor. Reconciliation creates no container and
 does not renew the consumed attempt. Only this verified completed artifact may
@@ -1290,27 +1328,48 @@ exact selected identity once; existing revocation, host, image-content and fresh
 nonroot checkout checks remain mandatory. A head race that changes dependencies
 fails the existing checkout verifier. Selection I/O has a finite 60-second bound.
 
-No compatible image or failed verification produces a typed unavailable outcome
-before provider execution, with a sanitized reason and known head identity on the
-run. No installation, new build, retry allowance or source acceptance is implied.
-The scanner honors the latest review run's recorded unavailable state for that
-head even without a posted review or marker. A newer review supersedes the state;
-a changed known head permits normal admission. Unknown-head failures remain held
-until an explicit normal review retry supplies new evidence or verified prepared
-capability is available for the now-known current head. With automatic prepared
-reviews enabled, recovery checks the uncached head and exact manifest, active
-registered image, and immutable local content within the existing 60-second
-selection bound. It requests a normal review only when that PR/head has not
-already attempted the image; the selected image/head metadata persists before
-provider execution and prevents repeating an unavailable capability. When the
-latest automatic run verified the same checked-out head and image before a
-provider failure and posted no review, retain the normal bounded provider retry
-path. An older limited-review marker cannot mask successful preparation. A newer
-attempt or recorded unavailable outcome supersedes that verification. Finished-
-attempt and failure budgets and active-run exclusion still apply. Neither the typed
-stop nor a limited-review marker grants clean-review credit. A failed probe
-retains the stop. Recovery does not build images, change pilot flags, reset
-history or classify arbitrary review prose.
+Prepared images are an optional optimization. A missing, incompatible,
+unregistered or unavailable image, or a bounded selection lookup failure, records
+`fallback` with a sanitized reason. The run then uses the ordinary isolated
+review container and its bounded dependency setup. Disabling
+`automatic_prepared_review_dependencies` skips image lookups; it does not disable
+reviews and is never reversed by recovery. Explicit selections and prepared-image
+verification remain strict trust boundaries.
+Unused automatic selections are discarded when the fast path is disabled, before
+any container is created. Explicit selections and live containers remain intact.
+
+Historical pre-execution environment failures no longer block normal review
+admission. A historical limited review can receive one ordinary fallback attempt
+per current PR head, within existing review budgets. The run records fallback
+selection before provider execution; its receipt and checked-out revision prevent
+repeated scans from requesting the same limited fallback again. Head identity
+uses `expected_remote_head_sha`, then `pre_run_head_sha`, then the admission
+receipt head before checkout. `base_commit_sha` is a merge-base and cannot
+establish this identity; actual checkout supersedes an earlier admission head. Existing queue
+locking and active-run checks deduplicate wakeups. Unposted provider failures
+retain bounded retries. A changed head or newly compatible unattempted image can
+permit a later review; neither image selection nor static review supplies missing
+validation or clean-review credit. Static findings retain their repair path.
+
+### Independent preparation
+
+Prewarming and explicit preparation retain the existing scheduler-owned admission
+path and deduplicate requests for a project, host and dependency fingerprint.
+Image building, capacity deferral and separate authorized registration never gate
+reviewer execution. Successful unregistered builds remain visible pending work.
+Consumed, cancelled or expired builds never silently gain another attempt.
+
+Preparation and read-only selection share manifest construction and compatible
+image lookup. Provisioning and checkout still revalidate selected identities to
+catch source drift, revocation and local image changes. A periodic prewarm uses a
+verified current default-branch revision; unknown identity fails visibly rather
+than falling back to an old build revision. Prewarming does not delay development
+updates or claim operating readiness.
+
+Historical automatic reviews with a versioned `compatible_image_unavailable`
+unavailable receipt do not count as executed reviews in in-memory or database
+budgets. Actual fallback reviews and their execution failures retain normal
+accounting, even when no prepared image was available. History remains intact.
 
 ## References
 
@@ -1378,3 +1437,44 @@ Watchdog threads queue stop and polling events in memory. The execution thread
 persists them after watchdog teardown, preserving tenant context and keeping
 database logging outside the stop path. A stop completion interrupted by teardown
 remains unobserved.
+
+## Central execution admission
+
+The [execution-admission design](../execution-admission/execution-admission-design.md)
+and Final [RDR-084](../../rdrs/RDR-084-central-execution-admission.md) govern extending
+shared scheduling to every Paid-owned execution producer, with protected
+interactive capacity and fenced provisioning. These unchecked delivery claims
+are not a replacement for the current admission or cleanup contracts and do
+not authorize off-cycle resources or a runtime rollout.
+
+## Fallback commit lockfile validation
+
+Before committing leftover agent changes, Git operations validate staged Bundler
+lockfile checksum metadata with the installed Bundler parser in the existing
+agent container. Git path lists cross normal execution sanitation as encoded
+NUL-delimited data, then decode before validation. Logs retain their existing
+NUL sanitation; path boundaries must not depend on raw NUL output surviving it.
+Treat option-like lockfile paths as literal validator arguments.
+Use native APIs shared by installed Bundler 2 and 4, and resolve
+PATH sources against the lockfile's own Gemfile or gems.rb directory. A malformed
+lock is invalid metadata; missing parser/tooling or manifest context is unavailable
+validation, not evidence that the lock is invalid. Validation covers every recorded platform, including entries
+unused on the current host. Empty RubyGems checksums and malformed metadata
+refuse the fallback commit; unavailable validation preserves staged work and
+reports a bounded failure naming the affected staged paths and a Bundler repair
+and retry route, without exposing lockfile contents or raw transport output.
+Paid-owned verification must preserve the dependency lockfile state it received.
+Only resolved runnable before-commit checks need that inspection. Empty,
+performance-only and after-commit-only configurations retain the evaluator's
+no-container path; inspection does not add a reconnect or failure before a check.
+A check that changes a lockfile blocks publication and retains that work for
+repair, even if the resulting metadata parses. Agent dependency edits already
+present before verification remain eligible for the staged validation.
+Lockfile failures use the existing `PostRunBookkeepingFailed` outcome and bounded
+container retention; they do not turn the responsible run into a success.
+Inspection preserves bounded reconnect retries and forwards cancellation rather
+than treating it as unavailable verification. An inspection reconnect failure
+retains the existing operational-failure classification for PR escalation.
+Legacy lockfiles without checksums and non-RubyGems sources
+retain Bundler's rules. Validation does not resolve dependencies, change pins,
+restore a prior lockfile, grant another attempt, or substitute for CI and review.

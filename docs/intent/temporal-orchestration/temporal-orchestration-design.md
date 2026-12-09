@@ -97,6 +97,21 @@ fails, new histories preserve the original workflow failure, log the unavailable
 bookkeeping operation and continue normal cleanup/janitor handling; they do not
 invent a terminal database write, assessment or renewed retry allowance.
 
+The stale-run detector may reconcile missing failure bookkeeping before the
+execution-age timeout only after fresh Temporal evidence reports FAILED for
+the same stored workflow identity, including its execution run ID when recorded.
+The latest owned container, service and worktree cleanup phases must have
+completed, with no container, runner or service-container identity remaining.
+Retained worktree records must be marked cleaned; an archived path must match
+its cleaned record. Preserve these records and service configuration history
+without repeating cleanup. Active or unverified worktree ownership defers recovery.
+Inspect at most five candidates per sweep with five-second, nonretrying status
+reads. Recheck identity, cleanup and running state under the row lock; preserve
+finished runs, withheld verification, human issue decisions and original scope
+evidence. Record failure, not an invented timeout, and resume normal queue
+processing without replaying work or renewing an allowance. Unknown or live
+workflows retain their existing recovery policy (TEMPORAL-ORCHESTRATION-032).
+
 Report-only acceptance audits do not provision a coding container, MCP server,
 service container, or worktree. New histories resolve cleanup ownership from
 the persisted run and execution-resource ledger behind the
@@ -165,6 +180,13 @@ workflow then publishes that exact failure type through the existing
 failure-marking and diagnostic-retention paths. No workflow-history structure
 changes, so in-flight runs replay unchanged, and no completion-path work
 moves to the bounded poll/control queue.
+
+Startup patch retirement must retain SDK deprecation markers for quality-gate,
+MCP provisioning and pre-clone proxy checks while open histories still contain
+their original markers. Preserve the current activity sequence for newer,
+unmarked histories. Runtime limits do not prove that Temporal executions closed.
+Qualify retirement against actual open histories and preserve sanitized replay
+fixtures for observed legacy command sequences.
 
 Worker boot eagerly loads the Rails application before workflow execution.
 Pre-Rails deployment identity capture loads the canonical trusted-measurement
