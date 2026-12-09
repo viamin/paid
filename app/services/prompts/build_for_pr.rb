@@ -318,14 +318,16 @@ module Prompts
       return [] unless metadata.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
 
       evidence = metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
-      unless issue && PullRequests::TechnicalMergeBlockers.followup_current?(issue: issue.reload, evidence:, head_sha: pr_data.head.sha)
+      unless issue&.project_id == project.id && issue.github_number == pr_number &&
+          PullRequests::TechnicalMergeBlockers.followup_current?(issue: issue.reload, evidence:, head_sha: pr_data.head.sha)
         raise ArgumentError, "Technical acceptance task no longer matches the current PR"
       end
 
       instructions = <<~TEXT
         # Technical Acceptance
 
-        Verify the recorded release conditions for this PR's current remote head.
+        Verify the recorded release conditions for this PR's current remote head
+        (project_id: #{project.id}, issue_id: #{issue.id}).
         Record attributable acceptance evidence, including missing capabilities.
         Resolve only verified entries through update_technical_merge_blocker,
         naming their exact key, version, current head and evidence. Green CI

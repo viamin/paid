@@ -126,7 +126,11 @@ RSpec.describe PullRequests::TechnicalMergeBlockers do
     let(:checks) { [ { id: 11, name: "CI", status: "completed", conclusion: "success" } ] }
     let(:evidence) { described_class.followup_evidence(issue:, head_sha: head, checks:) }
 
-    before { record }
+    before do
+      record
+      stub_request(:post, %r{\Ahttps://api\.github\.com/repos/#{Regexp.escape(project.full_name)}/issues/\d+/labels})
+        .to_return(status: 200, body: "[]", headers: { "Content-Type" => "application/json" })
+    end
 
     def previous_attempt(snapshot, **attributes)
       create(:agent_run, project:, issue:, goal: "create_pr", source_pull_request_number: issue.github_number,
