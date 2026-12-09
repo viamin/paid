@@ -557,7 +557,16 @@ class AgentRun < ApplicationRecord
 
   scope :excluding_list_payload, ->(extra: []) {
     excluded = LIST_PAYLOAD_EXCLUDED_COLUMNS + Array(extra)
+    review_assessment = <<~SQL.squish
+      CASE WHEN #{table_name}.status = 'no_output'
+        AND #{table_name}.error_message = 'no_changes'
+        AND #{table_name}.goal = 'create_pr'
+        AND #{table_name}.source_pull_request_number IS NOT NULL
+      THEN #{table_name}.external_metadata -> 'review_thread_assessment'
+      END AS review_thread_assessment
+    SQL
     select((column_names - excluded).map { |c| "#{table_name}.#{c}" })
+      .select(review_assessment)
   }
 
   def settings_user
