@@ -53,6 +53,7 @@ module Prompts
       git fetch --no-tags origin "refs/heads/$base_ref" &&
       base_sha=$(git rev-parse FETCH_HEAD) &&
       head_sha=$(git rev-parse HEAD) &&
+      merge_base_sha=$(git merge-base "$base_sha" "$head_sha") &&
       git diff --name-status "$base_sha...$head_sha" &&
       git diff "$base_sha...$head_sha"
       ```
@@ -63,14 +64,16 @@ module Prompts
 
       ```bash
       git fetch --no-tags origin "refs/heads/$base_ref" &&
-      test "$(git rev-parse FETCH_HEAD)" = "$base_sha" &&
+      current_base_sha=$(git rev-parse FETCH_HEAD) &&
       git fetch --no-tags origin "refs/pull/{{pr_number}}/head" &&
-      test "$(git rev-parse FETCH_HEAD)" = "$head_sha"
+      test "$(git rev-parse FETCH_HEAD)" = "$head_sha" &&
+      test "$(git merge-base "$current_base_sha" "$head_sha")" = "$merge_base_sha"
       ```
 
-      If either ref moved,
+      An unrelated base advance with the same merge base does not invalidate the review.
+      If the head or comparison merge base changed,
       restart the review once against the new pair: re-pin both SHAs, regenerate
-      the comparison, and review the new diff. If either moves again or a ref
+      the comparison, and review the new diff. If either changes again or a ref
       cannot be resolved, treat the comparison as unavailable evidence; never
       post findings from the earlier diff. Do not truncate an oversized diff or
       mistake unavailable evidence for a clean review.
@@ -318,7 +321,7 @@ module Prompts
       rm -f "$tmpfile"
       ```
 
-      If the base/head diff cannot be retrieved, or either pinned ref moved
+      If the base/head diff cannot be retrieved, or the head or comparison merge base changed
       again before posting, do not publish Case B or Case C. Record an
       actionable unavailable stop with the concise reason instead.
 

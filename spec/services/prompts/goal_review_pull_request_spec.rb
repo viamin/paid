@@ -70,12 +70,12 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
 
       expect(freshness).to include("Immediately before posting")
       expect(freshness).to include('git fetch --no-tags origin "refs/heads/$base_ref"')
-      expect(freshness).to include('test "$(git rev-parse FETCH_HEAD)" = "$base_sha"')
+      expect(freshness).to include('test "$(git merge-base "$current_base_sha" "$head_sha")" = "$merge_base_sha"')
       expect(freshness).to include('git fetch --no-tags origin "refs/pull/{{pr_number}}/head"')
       expect(freshness).to include('test "$(git rev-parse FETCH_HEAD)" = "$head_sha"')
       expect(freshness).to match(/restart\s+the review once/)
       expect(freshness).to match(/never\s+post findings from the earlier diff/)
-      expect(described_class::TEMPLATE).to match(/either pinned ref moved\s+again before posting/)
+      expect(described_class::TEMPLATE).to match(/head or comparison merge base changed\s+again before posting/)
     end
 
     it "accepts an unrelated named-base advance with an unchanged comparison merge base" do
@@ -101,6 +101,31 @@ RSpec.describe Prompts::GoalReviewPullRequest, :no_db do
       _stdout, stderr, status = Open3.capture3("bash", "-c", fixture + checks)
 
       expect(status.exitstatus).to eq(0), stderr
+    end
+
+    it "rejects a changed comparison merge base before posting" do
+      checks = described_class::TEMPLATE.match(/Immediately before posting.*?```bash\n(.*?)```/m)[1]
+      fixture = <<~'BASH'
+        base_ref=main
+        merge_base_sha=stable-merge-base
+        head_sha=current-head
+        fetched_ref=
+        git() {
+          if [ "$1" = fetch ]; then
+            fetched_ref="$4"
+          elif [ "$1" = merge-base ]; then
+            printf '%s' changed-merge-base
+          elif [ "$fetched_ref" = refs/heads/main ]; then
+            printf '%s' moved-base
+          else
+            printf '%s' current-head
+          fi
+        }
+      BASH
+
+      _stdout, stderr, status = Open3.capture3("bash", "-c", fixture + checks)
+
+      expect(status.exitstatus).to eq(1), stderr
     end
 
     it "returns failure when only the head moved before posting" do
