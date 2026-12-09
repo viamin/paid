@@ -55,7 +55,7 @@
   rootfs, non-root user, dropped-capability, and no-new-privileges contract,
   then inspect the CodeGraph MCP entry. A setup failure SHALL remain explicit
   while normal agent execution continues without the optional integration.
-  *Tests:* `scripts/test-agent-image.sh`, `scripts/test-agent-image-inner.sh`,
+  *Tests:* `scripts/test-agent-image.sh`,
   `spec/services/containers/token_optimization_spec.rb`.
   *Code:* `docker/agent/Dockerfile`, `Containers::TokenOptimization`.
 

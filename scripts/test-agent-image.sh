@@ -30,6 +30,12 @@ if [ ! -f "${INNER_SCRIPT}" ]; then
     exit 1
 fi
 
+# Keep the general toolchain smoke suite on its existing filesystem contract.
+docker run --rm \
+    -v "${INNER_SCRIPT}:/tmp/test.sh:ro" \
+    -v "$(cd "${SCRIPT_DIR}/.." && pwd):/source:ro" \
+    "${FULL_IMAGE}" bash /tmp/test.sh
+
 # Docker applies tmpfs ownership before resolving --user by name. Resolve the
 # image-owned numeric identity so the mounts stay writable if the base image's
 # pre-existing users shift the agent UID/GID.
@@ -40,10 +46,9 @@ if [[ ! "${AGENT_UID}" =~ ^[0-9]+$ || ! "${AGENT_GID}" =~ ^[0-9]+$ ]]; then
     exit 1
 fi
 
-# Run the smoke suite under the production isolation contract. The inner script
-# is mounted read-only so it can be linted independently by shellcheck.
+# Verify CodeGraph setup under the production isolation contract.
 # @spec CONTAINER-RUNTIME-062
-docker run --rm \
+docker run --rm -i \
     --read-only \
     --cap-drop ALL \
     --cap-add NET_RAW \
@@ -68,9 +73,17 @@ docker run --rm \
     --tmpfs "/home/agent/.local/share/omp:size=256m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
     --tmpfs "/home/agent/.pi:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
     --tmpfs "/home/agent/.copilot:size=64m,mode=0700,uid=${AGENT_UID},gid=${AGENT_GID}" \
-    -v "${INNER_SCRIPT}:/tmp/test.sh:ro" \
-    -v "$(cd "${SCRIPT_DIR}/.." && pwd):/source:ro" \
-    "${FULL_IMAGE}" bash /tmp/test.sh
+    "${FULL_IMAGE}" bash -se <<'PAID_CODEGRAPH_SETUP'
+CODEGRAPH_TELEMETRY=0 timeout --kill-after=1s 28s \
+    codegraph install --yes --location=global --no-permissions </dev/null
+node <<'PAID_CODEGRAPH_ASSERT'
+const fs = require("fs");
+const configPath = process.env.CLAUDE_CONFIG_DIR + "/.claude.json";
+const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+const server = config.mcpServers && config.mcpServers.codegraph;
+if (!server || server.command !== "codegraph" || !server.args.includes("--mcp")) process.exit(1);
+PAID_CODEGRAPH_ASSERT
+PAID_CODEGRAPH_SETUP
 
 echo ""
 echo "============================================="

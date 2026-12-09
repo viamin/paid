@@ -55,29 +55,7 @@ check_tool "   CodeGraph" codegraph --version
 check_tool "   warden" warden --version
 
 echo ""
-echo "2. CodeGraph Claude MCP setup:"
-# @spec CONTAINER-RUNTIME-062
-if ! CODEGRAPH_TELEMETRY=0 \
-    timeout --kill-after=1s 28s codegraph install --yes --location=global --no-permissions; then
-    echo "   ERROR: CodeGraph MCP setup did not complete within its process budget"
-    FAILURES=$((FAILURES + 1))
-fi
-
-if ! node -e '
-const fs = require("fs");
-const configPath = process.env.CLAUDE_CONFIG_DIR + "/.claude.json";
-const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
-const server = config.mcpServers && config.mcpServers.codegraph;
-if (!server || server.command !== "codegraph" || !server.args.includes("--mcp")) process.exit(1);
-'; then
-    echo "   ERROR: CodeGraph MCP config was not installed in CLAUDE_CONFIG_DIR"
-    FAILURES=$((FAILURES + 1))
-else
-    echo "   CodeGraph MCP config is installed in CLAUDE_CONFIG_DIR"
-fi
-
-echo ""
-echo "3. Agent CLIs (help should succeed without auth):"
+echo "2. Agent CLIs (help should succeed without auth):"
 check_tool "   Claude Code CLI" claude --help
 check_tool "   OpenAI Codex CLI" codex --help
 check_tool "   Gemini CLI" gemini --help
@@ -88,7 +66,7 @@ check_tool "   Bun" bun --version
 check_tool "   Cursor agent CLI" cursor-agent --version
 
 echo ""
-echo "4. Locked Temporal native dependency (must build and load):"
+echo "3. Locked Temporal native dependency (must build and load):"
 if cd /source && \
    BUNDLE_PATH=/tmp/paid-temporal-bundle \
    BUNDLE_APP_CONFIG=/tmp/paid-temporal-bundle-config \
@@ -107,7 +85,7 @@ else
 fi
 
 echo ""
-echo "5. User check (should be agent, not root):"
+echo "4. User check (should be agent, not root):"
 CURRENT_USER=$(whoami)
 CURRENT_UID=$(id -u)
 echo "   Current user: $CURRENT_USER (UID: $CURRENT_UID)"
@@ -127,7 +105,7 @@ if [ "$CURRENT_UID" -ne 0 ] && [ "$CURRENT_USER" = "agent" ]; then
 fi
 
 echo ""
-echo "6. Workspace directory:"
+echo "5. Workspace directory:"
 ls -la /workspace
 if [ -w /workspace ]; then
     echo "   /workspace is writable"
