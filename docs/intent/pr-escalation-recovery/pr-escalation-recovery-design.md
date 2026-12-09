@@ -117,7 +117,25 @@ stopped by a review-goal retry limit does not need a `create_pr`). Clearing the
 hold returns the PR to the scan, which picks the work on the next cycle.
 
 A fourth path clears the hold without an owner: an `operational_failures`
-escalation whose failure signals have recovered dismisses itself.
+escalation whose failure signals have recovered dismisses itself and resumes
+the existing follow-up path.
+
+A `failure_streak` escalation also clears itself when a fresh scanner pass has
+resolved the live pull-request head and exact-current-head review provenance
+shows that the failure streak is no longer present. A completed `create_pr`, a
+new head alone, review prose, cached checks, agent claims, or a failed GitHub
+read cannot establish recovery. This path only removes the obsolete escalation
+hold. It does not reset counters or reset
+markers, grant a token allowance, queue replacement work, approve, or merge.
+The dismissal decision durably records that it was system-initiated and binds
+the recovery to the exact head SHA and the establishing review run's ID and
+completion time. Optional evidence fields retain the existing progress-result
+constructor contract. The scanner must successfully evaluate live feedback;
+unresolved findings or unavailable reviews/threads retain the hold. Owner
+dismissal retains its existing follow-up path.
+The transition remains idempotent: a delayed escalation decision revalidates
+the governing streak before applying, so a recovery observed after collection
+cannot be overwritten by an in-flight stale decision.
 
 For an `awaiting_approval` escalation the recovery path is the gate itself:
 the owner approving the PR routes it to auto-merge on the next scan, which
@@ -184,10 +202,10 @@ allowance. They have no baseline or allowance snapshot, so the scanner and
 quality gate conservatively evaluate their already-recorded usage against the
 current project cap. This neither resets spend nor silently authorizes more.
 
-**Operational auto-dismissal releases the hold without zeroing the counters.**
-Its justification — the owner has looked — is exactly what did not happen. An
-infrastructure blip recovering is not a reason to hand the PR a fresh budget of
-draft rounds.
+**System auto-dismissal releases the hold without zeroing the counters.** Its
+justification — the owner has looked — is exactly what did not happen. An
+infrastructure blip or recovered failure streak is not a reason to hand the PR
+a fresh budget of draft rounds.
 
 The clearing operation governs escalation only. Converting a `ready` PR to draft
 is a restart, not a recovery, and keeps its own narrower reset. Escalated

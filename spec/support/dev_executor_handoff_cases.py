@@ -2,6 +2,7 @@
 import json
 import datetime
 import hashlib
+import io
 import os
 import re
 from pathlib import Path
@@ -9,9 +10,11 @@ import subprocess
 import socket
 import tempfile
 import unittest
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from dev_executor_handoff import ExecutorHandoff, PREFLIGHT, status_rows
+from dev_executor_handoff import ExecutorHandoff, PREFLIGHT, main, status_rows
 from dev_worker_generations import Generations
 from rolling_worker_handoff import HandoffError
 from worker_admission import write_json
@@ -664,6 +667,17 @@ class ExecutorCases(unittest.TestCase):
         self.assertEqual(plan['argv'][:2], ['bin/dev', '--detach'])
         self.assertIn('DEV_DETACHED', plan['unset'])
 
+    def test_launch_plan_uses_one_procfile_flag_form_and_an_explicit_workspace(self):
+        self.launch_fixture()
+        with patch.object(self.executor, 'validate_bound'), patch.object(self.executor, 'verify_originals_gone'):
+            plan = self.executor.launch_plan()
+        # bin/dev already supplies -f Procfile.dev; Overmind rejects mixed aliases.
+        self.assertNotIn('--procfile', plan['argv'])
+        selected = plan['argv'].index('-f')
+        self.assertEqual(plan['argv'][selected + 1], str(self.readiness / 'Procfile'))
+        root = plan['argv'].index('--root')
+        self.assertEqual(plan['argv'][root + 1], str(self.target))
+
     def test_launch_plan_clears_inherited_bundle_git_and_supervisor_overrides(self):
         self.launch_fixture()
         with patch.object(self.executor, 'validate_bound'), patch.object(self.executor, 'verify_originals_gone'), \
@@ -1058,6 +1072,163 @@ class ExecutorCases(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(HandoffError, 'web process ownership'):
                             self.executor.verify_target(state)
+
+    def test_target_web_recovers_erased_environment_only_from_its_pinned_launcher(self):
+        pin = b'PAID_EXECUTOR_REVISION=' + self.revision.encode()
+        cases = [
+            ({'environment': pin}, True),
+            ({'environment': b''}, True),
+            ({'environment': b'\0puma\0'}, True),
+            ({'environment': b'OTHER=value'}, False),
+            ({'environment': b'PAID_EXECUTOR_REVISION=foreign'}, False),
+            ({'launcher': b'bash\0foreign-script\0'}, False),
+            ({'launcher_pin': b'PAID_EXECUTOR_REVISION=foreign'}, False),
+            ({'parent': 999}, False),
+            ({'executable': '/usr/bin/python3'}, False),
+            ({'launcher_executable': '/usr/bin/python3'}, False),
+            ({'launcher_workspace': self.editing}, False),
+            ({'changed_parent': True}, False),
+            ({'workspace': self.editing}, False),
+            ({'changed': True}, False),
+            ({'uid': os.getuid() + 1}, False),
+        ]
+        original_stat = Path.stat
+        for options, accepted in cases:
+            with self.subTest(options=options):
+                state, snapshot, rows, workers, _, health = self.target_web_fixture(b'', {102})
+                snapshot[102]['parent'] = options.get('parent', 101)
+                def metadata(path, *args):
+                    if path.name == 'environ':
+                        if path.parent.name == '102':
+                            return options.get('environment', b'')
+                        return options.get('launcher_pin', pin) if path.parent.name == '101' else pin
+                    return options.get('launcher', b'bash\0bin/dev-web\0') if path.parent.name == '101' else b'sh\0'
+                def resolve(path, *args, **kwargs):
+                    if path.name == 'exe':
+                        if path.parent.name == '101':
+                            return Path(options.get('launcher_executable', '/usr/bin/bash'))
+                        return Path(options.get('executable', '/usr/local/bin/ruby'))
+                    if path.parent.name == '101':
+                        return options.get('launcher_workspace', self.target)
+                    return options.get('workspace', self.target) if path.parent.name == '102' else self.target
+                def record(root, pid):
+                    value = dict(snapshot[pid])
+                    if (options.get('changed') and pid == 102) or (options.get('changed_parent') and pid == 101):
+                        value['start_ticks'] += 1
+                    return value
+                def stat(path, *args, **kwargs):
+                    if str(path).startswith('/proc/'):
+                        return SimpleNamespace(st_uid=options.get('uid', os.getuid()))
+                    return original_stat(path, *args, **kwargs)
+                with ExitStack() as stack:
+                    handoff = stack.enter_context(patch.object(self.executor, 'handoff'))
+                    handoff.return_value.snapshot.return_value = workers
+                    for name in ('service_check', 'cohort_check', 'source_check'):
+                        stack.enter_context(patch('dev_executor_handoff.' + name))
+                    stack.enter_context(patch('dev_executor_handoff.process_snapshot', return_value=snapshot))
+                    stack.enter_context(patch('dev_executor_handoff.process_record', side_effect=record))
+                    stack.enter_context(patch('dev_executor_handoff.process_start_ticks', side_effect=lambda pid: pid * 10))
+                    stack.enter_context(patch('dev_executor_handoff.bounded_bytes', side_effect=metadata))
+                    stack.enter_context(patch.object(Path, 'resolve', resolve))
+                    stack.enter_context(patch.object(Path, 'stat', stat))
+                    stack.enter_context(patch.object(self.executor, 'primary_rows', return_value=rows))
+                    stack.enter_context(patch.object(self.executor, 'verify_web_health', side_effect=health))
+                    stack.enter_context(patch.object(self.executor, 'detached_supervisor', return_value={'pid': 400}))
+                    if accepted:
+                        self.assertEqual(self.executor.verify_target(state)['web']['pid'], 102)
+                    else:
+                        with self.assertRaisesRegex(HandoffError, 'web process ownership'):
+                            self.executor.verify_target(state)
+
+    def checkpoint_fixture(self):
+        state = self.prepared()
+        state.update(phase='launching', primary_signature='a' * 64, configuration={})
+        write_json(self.executor.path, state)
+        for root in (self.editing, self.target):
+            (root / 'package.json').write_text('{}')
+            (root / 'yarn.lock').write_text('locked')
+        return state
+
+    def test_finish_checkpoint_explicitly_preserves_the_current_editing_state(self):
+        for acknowledge in (False, True):
+            with self.subTest(acknowledge=acknowledge):
+                state = self.checkpoint_fixture()
+                actual = {'workers': {'agent': {'boot_id': 'new-agent'}, 'poll': {'boot_id': 'new-poll'}}}
+                with patch.object(self.executor, 'validate_target'), patch.object(self.executor, 'verify_evidence'), \
+                        patch.object(self.executor, 'preflight'), \
+                        patch.object(self.executor, 'primary_signature', return_value='c' * 64), \
+                        patch.object(self.executor, 'verify_originals_gone'), \
+                        patch.object(self.executor, 'verify_target', return_value=actual), \
+                        patch.object(self.executor, 'release') as release:
+                    if acknowledge:
+                        result = self.executor.finish(preservation_signature='c' * 64)
+                        self.assertEqual(result['phase'], 'complete')
+                        self.assertEqual(result['primary_signature'], state['primary_signature'])
+                        self.assertEqual(result['source_preservation']['signature'], 'c' * 64)
+                        self.assertEqual(result['target_observation'], actual)
+                        release.assert_called_once()
+                        self.assertEqual((self.editing / 'yarn.lock').read_text(), 'locked')
+                    else:
+                        with self.assertRaisesRegex(HandoffError, 'editing source changed'):
+                            self.executor.finish()
+                        release.assert_not_called()
+
+    def test_finish_checkpoint_refuses_unverified_or_changed_inputs_without_journal_writes(self):
+        for failure in ('malformed', 'wrong-signature', 'source-race', 'dependencies', 'configuration',
+                        'target-source', 'target-evidence', 'original-live', 'target-health', 'partial-target', 'checkpoint-change'):
+            with self.subTest(failure=failure):
+                state = self.checkpoint_fixture()
+                if failure == 'dependencies':
+                    (self.editing / 'yarn.lock').write_text('different')
+                if failure == 'configuration':
+                    (self.editing / '.env').write_text('TEST_ONLY=dummy')
+                    (self.target / '.env').symlink_to(self.editing / '.env')
+                    state['configuration']['.env'] = [0, 0, 0, 0]
+                if failure == 'partial-target':
+                    state.update(phase='verified', target_observation={'workers': 'old-boots'})
+                if failure == 'checkpoint-change':
+                    state.update(phase='verified', source_preservation={'signature': 'b' * 64})
+                write_json(self.executor.path, state)
+                with ExitStack() as stack:
+                    target = stack.enter_context(patch.object(self.executor, 'validate_target'))
+                    evidence = stack.enter_context(patch.object(self.executor, 'verify_evidence'))
+                    stack.enter_context(patch.object(self.executor, 'preflight'))
+                    signature = stack.enter_context(patch.object(self.executor, 'primary_signature', return_value='c' * 64))
+                    originals = stack.enter_context(patch.object(self.executor, 'verify_originals_gone'))
+                    health = stack.enter_context(patch.object(self.executor, 'verify_target', return_value={'workers': 'new-boots'}))
+                    release = stack.enter_context(patch.object(self.executor, 'release'))
+                    if failure == 'source-race':
+                        signature.side_effect = ['c' * 64, 'd' * 64]
+                    if failure == 'target-source':
+                        target.side_effect = HandoffError('target changed')
+                    if failure == 'target-evidence':
+                        evidence.side_effect = HandoffError('target evidence changed')
+                    if failure == 'original-live':
+                        originals.side_effect = HandoffError('original is live')
+                    if failure == 'target-health':
+                        health.side_effect = HandoffError('target is unhealthy')
+                    expected = 'not-a-signature' if failure == 'malformed' else ('d' if failure == 'wrong-signature' else 'c') * 64
+                    with self.assertRaises(HandoffError):
+                        self.executor.finish(preservation_signature=expected)
+                    release.assert_not_called()
+                    self.assertEqual(json.loads(self.executor.path.read_text()), state)
+                if (self.target / '.env').is_symlink():
+                    (self.target / '.env').unlink()
+                    (self.editing / '.env').unlink()
+
+    def test_preservation_signature_is_only_forwarded_by_the_finish_cli(self):
+        for mode in ('finish', 'drain'):
+            with self.subTest(mode=mode), patch('sys.argv', ['executor', '--workspace', str(self.editing),
+                    '--mode', mode, '--preservation-signature', 'c' * 64]), \
+                    patch.object(ExecutorHandoff, 'finish', return_value={'phase': 'complete'}) as finish, \
+                    patch.object(ExecutorHandoff, 'drain') as drain, \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(), 0 if mode == 'finish' else 1)
+                if mode == 'finish':
+                    finish.assert_called_once_with(preservation_signature='c' * 64)
+                else:
+                    finish.assert_not_called()
+                drain.assert_not_called()
 
     def test_completion_records_target_before_releasing_only_owned_fences(self):
         state = self.prepared()

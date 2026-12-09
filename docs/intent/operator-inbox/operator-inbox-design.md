@@ -51,6 +51,11 @@ entries into one responsive page.
    - planning approvals/rejections/revisions still post through
      `PlanReviewsController`, which signals the Temporal workflow
 
+Technical blocks are action-required entries, not clarifying questions. Their
+persisted remediation payload names the current owner or external prerequisite
+and the release condition; it does not ask an operator to remove a label or
+retrigger unchanged work.
+
 The shared two-pane shell, pane chrome, empty state, and active-row treatment
 (`LIST-DETAIL-001`–`LIST-DETAIL-006`) are not inbox-specific — Chat
 (`/chat`, `/chat/:id`) renders through the same shell. The Inbox keeps its

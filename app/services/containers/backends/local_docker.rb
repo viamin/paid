@@ -77,7 +77,7 @@ module Containers
       end
 
       def start_container(container, deadline: nil, execution_permit: nil)
-        info = with_deadline(container, deadline) { container.info }
+        info = with_deadline(container, deadline) { container.json }
         deadline = ExecutionAdmission::ImagePermit.authorize_start!(backend: self, container: container,
           info: info, permit: execution_permit, deadline: deadline)
         with_deadline(container, deadline) { container.start }

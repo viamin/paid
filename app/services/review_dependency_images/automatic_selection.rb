@@ -6,6 +6,10 @@ module ReviewDependencyImages
   # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
   class AutomaticSelection
     KEY = "automatic_review_dependencies"
+    REVIEWED_HEAD_SQL = "COALESCE(NULLIF(expected_remote_head_sha, ''), " \
+      "NULLIF(external_metadata ->> 'pre_run_head_sha', ''), " \
+      "NULLIF(external_metadata -> :key ->> 'head_sha', ''))"
+    private_constant :REVIEWED_HEAD_SQL
     INPUT_TIMEOUT_SECONDS = 60
     InputDeadlineExceeded = Class.new(StandardError)
 
@@ -15,6 +19,8 @@ module ReviewDependencyImages
 
       selected = run.external_metadata.to_h[Selection::KEY]
       return if selected.present? && !(selected.is_a?(Hash) && selected["selection_mode"] == "automatic")
+      state = run.external_metadata.to_h[KEY]
+      return if selected.blank? && state.is_a?(Hash) && state["version"] == 1 && state["status"] == "fallback"
 
       unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project)
         return record_fallback!(run, reason: "automatic_selection_disabled")
@@ -52,7 +58,7 @@ module ReviewDependencyImages
     def self.fallback_attempted?(project:, pr_number:, head_sha:)
       project.agent_runs.where(goal: "review", trigger_type: "automatic", source_pull_request_number: pr_number)
         .where("external_metadata @> ?::jsonb", { KEY => { "version" => 1, "status" => "fallback" } }.to_json)
-        .where("base_commit_sha = :head OR external_metadata -> :key ->> 'head_sha' = :head", head: head_sha, key: KEY)
+        .where("#{REVIEWED_HEAD_SQL} = :head", head: head_sha, key: KEY)
         .exists?
     end
 
@@ -64,17 +70,19 @@ module ReviewDependencyImages
         (state["head_sha"].blank? || state["head_sha"] == head_sha)
     end
 
-    def self.record_fallback!(run, reason:, state: {})
+    def self.record_fallback!(run, reason:, state: {}, rejected_selection: nil)
       run.with_lock do
         return if run.container_id.present?
 
         selected = run.external_metadata.to_h[Selection::KEY]
         if selected.present?
           return unless selected.is_a?(Hash) && selected["selection_mode"] == "automatic" &&
-            !FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project)
+            (!FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: run.project) || selected == rejected_selection)
         end
 
-        run.update!(external_metadata: run.external_metadata.except(Selection::KEY).merge(
+        metadata = run.external_metadata.except(Selection::KEY)
+        metadata.delete(AgentRun::RUNTIME_IMAGE_KEY) if selected.present?
+        run.update!(external_metadata: metadata.merge(
           KEY => state.merge("version" => 1, "status" => "fallback", "reason" => reason)
         ))
       end
@@ -94,8 +102,10 @@ module ReviewDependencyImages
       snapshot = compatible_snapshot
       @run.with_lock do
         return if @run.container_id.present? || @run.external_metadata.to_h[Selection::KEY].present?
+        state = @run.external_metadata.to_h[KEY]
+        return if state.is_a?(Hash) && state["version"] == 1 && state["status"] == "fallback"
 
-        @run.update!(external_metadata: @run.external_metadata.merge(
+        @run.update!(external_metadata: @run.external_metadata.except(AgentRun::RUNTIME_IMAGE_KEY).merge(
           KEY => @state.merge("status" => "selected", "agent_image_id" => snapshot.fetch("agent_image_id")),
           Selection::KEY => snapshot
         ))
@@ -108,9 +118,10 @@ module ReviewDependencyImages
       snapshot = compatible_snapshot(expected_head: head_sha)
 
       attempted = @project.agent_runs.where(goal: "review", source_pull_request_number: @run.source_pull_request_number)
-        .where("external_metadata @> :admission::jsonb OR (base_commit_sha = :head AND external_metadata @> :selection::jsonb)",
-          admission: { KEY => { "head_sha" => head_sha, "agent_image_id" => snapshot.fetch("agent_image_id") } }.to_json,
-          head: head_sha, selection: { Selection::KEY => { "agent_image_id" => snapshot.fetch("agent_image_id") } }.to_json).exists?
+        .where("#{REVIEWED_HEAD_SQL} = :head", head: head_sha, key: KEY)
+        .where("external_metadata @> :admission::jsonb OR external_metadata @> :selection::jsonb",
+          admission: { KEY => { "agent_image_id" => snapshot.fetch("agent_image_id") } }.to_json,
+          selection: { Selection::KEY => { "agent_image_id" => snapshot.fetch("agent_image_id") } }.to_json).exists?
       return false if attempted && !verified_review_retry?(head_sha, snapshot)
 
       true
@@ -121,14 +132,16 @@ module ReviewDependencyImages
     def verified_review_retry?(head_sha, snapshot)
       latest = @project.agent_runs.where(goal: "review", source_pull_request_number: @run.source_pull_request_number)
         .order(created_at: :desc, id: :desc).first
-      return false unless latest&.trigger_type == "automatic" && latest.base_commit_sha == head_sha && latest.review_posted_at.blank?
+      return false unless latest&.trigger_type == "automatic" && latest.review_posted_at.blank?
       return false unless Reviews::AutomaticRunHistory::RETRYABLE_FAILURE_STATUSES.include?(latest.status)
 
       metadata = latest.external_metadata.to_h
       state = metadata[KEY]
       selected = metadata[Selection::KEY]
       capability = metadata["review_dependency_capability"]
-      state.is_a?(Hash) && state["version"] == 1 && state["status"] == "selected" && state["head_sha"] == head_sha &&
+      reviewed_head = latest.expected_remote_head_sha.presence || metadata["pre_run_head_sha"].presence ||
+        (state["head_sha"].presence if state.is_a?(Hash))
+      reviewed_head == head_sha && state.is_a?(Hash) && state["version"] == 1 && state["status"] == "selected" &&
         state["agent_image_id"] == snapshot.fetch("agent_image_id") && selected.is_a?(Hash) &&
         selected["selection_mode"] == "automatic" && selected["agent_image_id"] == snapshot.fetch("agent_image_id") &&
         capability.is_a?(Hash) && capability["status"] == "available"
