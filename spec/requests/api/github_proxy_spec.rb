@@ -30,6 +30,65 @@ RSpec.describe "Api::GithubProxy" do
     [ { id: 1, number: 1, title: "Existing issue" } ].to_json
   end
 
+  describe "read-only CI evidence" do # @spec REVIEW-PR-011
+    let(:agent_run) { create(:agent_run, :running, :review_goal, project:) }
+    let(:head_sha) { "a" * 40 }
+
+    [ "commits/%{sha}/check-runs", "commits/%{sha}/status", "actions/runs", "actions/runs/123", "actions/runs/123/jobs" ].each do |endpoint|
+      it "forwards authenticated #{endpoint} reads and pagination within the project repository" do
+        path = format(endpoint, sha: head_sha)
+        payload = { head_sha:, status: "completed", conclusion: "success" }
+        remote = stub_request(:get, "https://api.github.com/repos/testowner/testrepo/#{path}?per_page=100&page=2")
+          .to_return(status: 200, body: payload.to_json, headers: { "Content-Type" => "application/json" })
+
+        get "/api/proxy/github/repos/testowner/testrepo/#{path}", params: { per_page: 100, page: 2 }, headers: valid_headers
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body).to eq(payload.stringify_keys)
+        expect(remote).to have_been_requested.once
+      end
+    end
+
+    it "rejects CI reads for another repository before contacting GitHub" do
+      remote = stub_request(:get, "https://api.github.com/repos/foreign/repository/commits/#{head_sha}/check-runs")
+
+      get "/api/proxy/github/repos/foreign/repository/commits/#{head_sha}/check-runs", headers: valid_headers
+
+      expect(response).to have_http_status(:forbidden)
+      expect(remote).not_to have_been_requested
+    end
+
+    it "requires container authentication for CI reads" do
+      get "/api/proxy/github/repos/testowner/testrepo/commits/#{head_sha}/check-runs"
+
+      expect(response).to have_http_status(:unauthorized)
+    end
+
+    it "preserves upstream unavailable evidence instead of returning a successful empty result" do
+      stub_request(:get, "https://api.github.com/repos/testowner/testrepo/commits/#{head_sha}/check-runs")
+        .to_return(status: 503, body: '{"message":"Unavailable"}', headers: { "Content-Type" => "application/json" })
+
+      get "/api/proxy/github/repos/testowner/testrepo/commits/#{head_sha}/check-runs", headers: valid_headers
+
+      expect(response).to have_http_status(:service_unavailable)
+      expect(response.parsed_body).to eq("message" => "Unavailable")
+    end
+
+    [ "commits/main/check-runs", "actions/runs/123/cancel", "actions/runs/123/rerun" ].each do |endpoint|
+      it "does not grant #{endpoint} CI control or mutable-ref access" do
+        get "/api/proxy/github/repos/testowner/testrepo/#{endpoint}", headers: valid_headers
+
+        expect(response).to have_http_status(:forbidden)
+      end
+    end
+
+    it "does not grant workflow rerun mutations" do
+      post "/api/proxy/github/repos/testowner/testrepo/actions/runs/123/rerun", headers: valid_headers
+
+      expect(response).to have_http_status(:forbidden)
+    end
+  end
+
   context "with a report-only maintenance run" do
     let(:agent_run) do
       create(:agent_run, :running, project:, issue: nil, goal: "maintenance",

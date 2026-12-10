@@ -8,7 +8,7 @@ class AutoPickEligibilitySweepJob < ApplicationJob
 
   SweepResult = Struct.new(:cursor, :issues, :enqueued, keyword_init: true)
 
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   PROJECT_PAGE_SIZE = 10
   ISSUE_PAGE_SIZE = 100

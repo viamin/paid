@@ -10,7 +10,7 @@ class ReassessConflictRepairScopeJob < ApplicationJob
   self.perform_timeout = 45
   around_perform :with_perform_timeout, prepend: true
 
-  queue_as :default
+queue_as :within_5_minutes
   good_job_control_concurrency_with perform_limit: 1, key: -> { "reassess_conflict_repair_scope_#{arguments.first}" }
 
   def perform(agent_run_id, requested_by_id: nil)

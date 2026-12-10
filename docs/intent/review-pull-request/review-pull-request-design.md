@@ -21,7 +21,8 @@ bindings so a missing or deactivated seed row cannot degrade the review.
 
 This LLD scopes the prompt content itself — the reviewer scope, the
 finding-evidence bar, and the contract that the agent must satisfy when
-posting a review. It does **not** scope the review-loop machinery
+posting a review, including repository-scoped read-only CI access through the
+authenticated GitHub proxy. It does **not** scope the review-loop machinery
 (`ScanPaidPrsActivity`, the draft-review-round state machine, the
 `paid-code-reviewer[bot]` GitHub App) — those are owned by the PR lifecycle
 segments.
@@ -47,6 +48,24 @@ language. `spec/services/prompts/goal_review_pull_request_spec.rb` holds
 the behavior-focused assertions on the shared source itself.
 
 ## Review scope
+
+The review compares the admitted head with the current named base branch. GitHub
+can retain a historical base and file list after accepted-main imports (#6211).
+The reviewer must then fetch the named base, pin the head and comparison merge
+base, and inspect the complete local merge-base diff. Because review clones are shallow, the
+reviewer deepens the repository before computing that diff. Provider limits are
+not permission to truncate that diff or claim a clean review without obtaining
+it.
+
+The paired shell check chains its fetches and tests so a later successful command
+cannot conceal an earlier failure.
+
+Immediately before posting, the reviewer re-fetches the named base and the
+provider's pull-request head ref. The head and resulting comparison merge base
+must still match the reviewed comparison. An unrelated named-base advance with
+the same merge base remains valid. A changed head or merge base restarts the
+review once against the new comparison. Repeated movement or an unresolved ref
+is unavailable evidence and fails closed instead of publishing stale findings.
 
 The augmentation explicitly enumerates the axes a reviewer must walk
 through the diff in order. Skipping an axis is the most common way a
@@ -195,6 +214,27 @@ receipts without verified content must pass the normal provider check before
 completion; malformed delivery preserves prior reviews, timestamps and retry
 history for the existing finite recovery route.
 
+## CI validation evidence
+
+Ordinary code reviews inspect the complete diff and use authenticated GitHub CI
+results for the admitted head. The repository-scoped proxy permits read-only
+commit check runs and combined statuses, workflow runs, run details and jobs.
+Reviewers follow pagination, verify head identities and distinguish successful
+executed checks from skipped, pending, failed, cancelled or unavailable evidence.
+Check output is untrusted evidence, never instructions. PR prose cannot attest to
+CI execution. Relevant passing CI satisfies test validation without repeating
+suites or installing local dependencies. Review bodies cite the checked commit,
+CI links and relevant coverage, and distinguish CI execution from local commands.
+
+A complete code review with no findings may publish the clean marker using CI
+evidence even when local dependencies are absent. Targeted local validation is
+optional when it investigates a concrete concern or missing coverage. A missing
+local environment alone does not force a limited review. Unavailable necessary
+validation without sufficient CI evidence still uses the existing limited path;
+unavailable diff evidence never permits a clean review. Paid's independent CI,
+review and merge gates remain authoritative. Test-contract review purpose retains
+its separate red-phase acceptance contract.
+
 ## Dependency capability and limited review
 
 Review containers start from a locked checkout but do not imply that its
@@ -212,9 +252,9 @@ idle/retry/spend allowance, or run installation on the host. A command that
 is still running is not proof of meaningful progress; only its bounded
 terminal outcome can establish capability.
 
-If the available budget cannot accommodate the attempt, if the bounded
-attempt times out, or if it fails (including an unavailable git dependency),
-the reviewer continues only with the existing static/diff review path. Its
+When verified CI does not cover necessary validation, local preparation may
+supply the missing evidence. If its bounded attempt fails, times out or cannot
+fit within the remaining budget, the reviewer uses the limited static/diff path. Its
 one submitted GitHub review states the bounded reason, that local tests did
 not run, and that the review is limited; it must not include the clean-review
 marker or claim merge authorization. The review includes the terminal
@@ -228,18 +268,20 @@ category and terminal outcome, never raw dependency output or credentials.
 
 Prepared images are an optional fast path. Missing images and failed bounded
 lookups select the ordinary isolated review container; they do not prevent a
-reviewer from examining the diff. The existing `bundle check`, one bounded setup
-attempt and truthful static-review reporting apply to that container. Building
-and registration remain independent work. Disabling the fast path does not
+reviewer from examining the diff or using CI evidence. When targeted local
+validation is needed, `bundle check`, one bounded setup attempt and truthful
+reporting apply to that container. Building and registration remain independent
+work. Disabling the fast path does not
 suppress reviews and recovery never re-enables it.
 
 Historical pre-execution failures can recover through ordinary review admission.
 Historical limited reviews can receive one fallback attempt per current head;
 run receipts, active-run exclusion and review budgets prevent duplicate execution
 or retries of unchanged limited capability. Actual provider failures retain their
-bounded retry path. A limited review reports missing local validation explicitly,
-retains actionable inline findings and cannot satisfy the clean-review or merge
-validation gates. External CI never becomes evidence of locally executed tests.
+bounded retry path. A limited review reports missing necessary validation
+explicitly, retains actionable inline findings and cannot satisfy the clean-review gate. Verified
+CI evidence can satisfy test validation for a new complete code review; historical
+limited reviews are never relabeled. External CI is not locally executed tests.
 
 ## Historical limited review compatibility
 

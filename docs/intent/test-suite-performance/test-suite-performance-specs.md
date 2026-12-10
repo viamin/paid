@@ -67,7 +67,7 @@ prefix: TEST-SUITE
 
 - [ ] **TEST-SUITE-047** — When selective PR execution is explicitly enabled, CI SHALL require reviewed default-branch go and failure-handling acceptance and completed source-input audit. A CI-only trial SHALL require `recovery_mode: manual` and a `docs/` Markdown evidence reference without traversal; absent, unsupported or malformed values SHALL retain full scope. CI SHALL distribute one current candidate/run/attempt-bound plan through the existing preflight to all normal and recovered shards, execute the complete selected file set through normal RSpec, and record valid empty partitions without invoking RSpec's implicit full scope. Missing, corrupt, stale, incompatible, unsupported or disabled evidence SHALL retain full scope before execution; changed PR/base/main identity before CI completion SHALL fail the stable final gate, and a changed base after CI completion SHALL deny merge authorization.
 
-- [ ] **TEST-SUITE-048** — When validating selected execution, the stable required test check SHALL require all five current shard receipts and complete reporter outcomes, reject missing, duplicate, skipped, failed, cancelled or mixed-scope evidence, and distinguish selected coverage from full coverage. Main RSpec and its 80% aggregate coverage gate, system/query contracts and baseline publication SHALL continue requiring complete full evidence. Selected CI success SHALL NOT authorize merge without available, enabled and healthy main recovery; the kill switch SHALL restore full PR execution.
+- [ ] **TEST-SUITE-048** — When validating selected execution, the stable required test check SHALL require all planned current shard receipts and complete reporter outcomes, reject missing, duplicate, skipped, failed, cancelled or mixed-scope evidence, and distinguish selected coverage from full coverage. Main RSpec and its 80% aggregate coverage gate, system/query contracts and baseline publication SHALL continue requiring complete full evidence. Selected CI success SHALL NOT authorize merge without available, enabled and healthy main recovery; the kill switch SHALL restore full PR execution.
 
 - [ ] **TEST-SUITE-049** — Before automatic shadow activation, an operator MAY name one exact main SHA with `PAID_TIA_BOOTSTRAP_SHA`. Only a full push verification of that SHA on main SHALL collect maps; PRs, manual rehearsals, other branches, malformed or different SHAs and either kill switch SHALL NOT use this bootstrap. Normal and recovered shards SHALL share the preflight collection decision. Baseline publication SHALL retain complete green producer, workflow, repository, verified-main ancestry and recipe checks; bootstrap SHALL NOT enable selective execution or automatic shadow collection for later revisions.
 
@@ -76,7 +76,25 @@ prefix: TEST-SUITE
 - [x] **TEST-SUITE-051** — When authentication or fallback execution specs share stable runner configuration, each scenario SHALL retain fresh issues and runs, receive fresh configuration objects with transactional rollback, and preserve its distinct execution, persistence and failure assertions.
 - [x] **TEST-SUITE-052** — When execution specs isolate whether an error contributes to the runner circuit, they SHALL expose that decision with a one-failure threshold while retaining separate three-failure, cooldown and recovery scenarios.
 - [x] **TEST-SUITE-053** — When execution specs exercise the bounded current-attempt log scan, their signal and filler records SHALL fall within the current attempt and distinguish signals inside and outside the row-count limit; separate examples SHALL retain ordinary logging and chunked-output behavior.
-- [x] **TEST-SUITE-054** — When CI narrows specialist-job selection, it SHALL retain five disjoint normal test shards, combined coverage, system tests, security checks, and the existing non-selective test-impact and CodeQL policies.
+- [x] **TEST-SUITE-054** — When CI narrows specialist-job selection, it SHALL retain five disjoint full-scope normal test shards, configurable selected-PR shards under TEST-SUITE-058, combined coverage, system tests, security checks, and the existing non-selective test-impact and CodeQL policies.
 - [x] **TEST-SUITE-055** — When discovering a baseline for a tested candidate, the planner SHALL choose the newest trusted, unexpired, recipe-compatible baseline that is an ancestor of that candidate, record skipped incompatible or divergent baselines, and retain full fallback when no verified candidate exists. Discovery SHALL use the repository's named artifact index, bound candidate/archive work and report a distinct full-fallback reason when its search budget is exhausted. Malformed artifacts, superseded producer attempts, missing history and failed verification SHALL NOT be treated as compatible evidence.
 - [x] **TEST-SUITE-056** — When main advances during full verification or baseline publication, the trusted evaluator MAY publish complete successful producer evidence for an ancestor of its reviewed revision when their collection recipes match. It SHALL revalidate producer ancestry against current main and the latest complete workflow attempts before publication; divergent history, recipe changes, failed or incomplete proof SHALL prevent publication. Publication SHALL NOT authorize merges or assert current-main health.
 - [x] **TEST-SUITE-057** — When changed inputs include audited Markdown under `docs/intent/`, prediction SHALL retain mapped document consumers and the reviewed structural contracts without requiring full scope solely for those documents. Empty regular UTF-8 Markdown SHALL use this same audited-input path. Non-Markdown data, unreviewed document roots, unsafe paths, executable or redirected documents and unknown runtime inputs SHALL retain full fallback.
+
+- [x] **TEST-SUITE-058** — When the preflight authorizes TIA-selected PR execution,
+  CI SHALL default to one shard and accept repository variable
+  `PAID_TIA_PR_SHARDS` values 1–5; missing/empty configuration SHALL use one and
+  invalid configuration SHALL use five. Main, disabled selection, shadow-only
+  plans and full preflight fallbacks SHALL retain five. The preflight SHALL
+  export the same count to its matrix, normal/recovered execution, dropped-job
+  classification, receipt verification and coverage. Missing, extra, stale or
+  mixed-count evidence SHALL fail verification; reduced-count evidence SHALL
+  NOT establish full-suite acceptance. Setting the variable to `5` SHALL restore
+  the previous selected-PR layout without changing tests or application flags.
+
+- [x] **TEST-SUITE-059** — When reporting the shard rollout, CI SHALL retain exact
+  candidate/run/attempt identity, selection size and shard count with
+  GitHub-observed setup/test/job times, aggregate runner time and shard wall time.
+  Recovery and failed outcomes SHALL remain explicit. Unavailable or malformed
+  timings SHALL remain unavailable and SHALL NOT affect test/merge authority or
+  be represented as zero cost or proven savings.

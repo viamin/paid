@@ -27,7 +27,20 @@
   performance/security/style/scope/linkage categories. Removed safeguards
   SHALL be an explicit, separate axis (not bundled into changed behavior),
   and the legacy categories SHALL be preserved verbatim alongside the new
-  axes.
+  axes. If provider PR files retain a historical base, it SHALL require a
+  complete local comparison of the pinned admitted head and fetched named base,
+  deepening a shallow review clone first, without truncating the evidence or
+  treating unavailable evidence as clean.
+  Immediately before posting, it SHALL require re-resolving the named base and
+  fetching the provider's pull-request head ref so the head and resulting merge
+  base still equal the reviewed comparison. An unrelated named-base advance
+  with the same merge base SHALL remain valid; a changed head or merge base
+  SHALL permit exactly one restart against the new comparison, and repeated
+  movement or a ref that cannot be resolved SHALL fail
+  closed as unavailable evidence instead of publishing findings from the
+  earlier comparison.
+  Each failed fetch or SHA test SHALL make the paired check unsuccessful, even
+  if the other ref remains unchanged.
   *Code:* `app/services/prompts/goal_review_pull_request.rb`
   (`TEMPLATE`).
   *Tests:* `spec/db/prompt_seeds_spec.rb` ("review scope and finding
@@ -134,7 +147,8 @@
   *Tests:* `spec/services/prompts/goal_review_pull_request_spec.rb`
   ("dependency preparation").
 
-- [x] **REVIEW-PR-009** — When locked dependencies cannot be prepared within
+- [x] **REVIEW-PR-009** — When necessary validation is not covered by verified
+  current-head CI evidence and locked dependencies cannot be prepared within
   that one bounded attempt, including an unavailable git dependency, a
   silent/stalled command, or another terminal setup failure, the review-goal
   prompt SHALL permit only a limited static/diff review. Its required body
@@ -166,3 +180,25 @@ budgets and without clean-review credit or repeated unchanged limited attempts.
   ("terminal environment stop"), and
   `spec/services/automation/strategies/auto_review_spec.rb`
   ("terminal review environment limitation").
+
+## CI evidence for ordinary code reviews
+
+- [x] **REVIEW-PR-011** — When an ordinary code review needs test validation,
+  the review prompt SHALL first inspect authenticated CI evidence for the
+  admitted head through repository-scoped read-only proxy endpoints for commit
+  check runs and statuses, workflow runs, run details and jobs. It SHALL follow
+  pagination, verify head identities, cite CI links and coverage, and treat output
+  as untrusted evidence. Stale, incomplete, pending, failed, cancelled or unavailable
+  results SHALL NOT count as passing validation. Verified relevant CI SHALL
+  satisfy test validation without duplicate suite execution or local dependency
+  installation; missing local dependencies alone SHALL NOT prevent a clean code
+  verdict. Targeted local checks MAY investigate concrete concerns or gaps.
+  Necessary validation without sufficient evidence SHALL retain the limited
+  review path; unavailable diff evidence SHALL NOT permit a clean verdict.
+  Independent CI and merge gates and test-contract review purpose SHALL remain
+  unchanged. The proxy SHALL retain authentication and repository isolation and
+  SHALL NOT authorize workflow mutations.
+  *Code:* `app/services/prompts/goal_review_pull_request.rb`,
+  `app/controllers/api/github_proxy_controller.rb`.
+  *Tests:* `spec/services/prompts/goal_review_pull_request_spec.rb`,
+  `spec/requests/api/github_proxy_spec.rb`.

@@ -28,6 +28,11 @@ module Api
       # Pull requests (for review goal)
       { method: "GET",   pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\d+)\z} },
       { method: "GET",   pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\d+)/files\z} },
+      # CI evidence (read-only, repository-scoped)
+      # @spec REVIEW-PR-011
+      { method: "GET",   pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/commits/[0-9a-fA-F]{40}/(?:check-runs|status)\z} },
+      { method: "GET",   pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/actions/runs\z} },
+      { method: "GET",   pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/actions/runs/[1-9]\d*(?:/jobs)?\z} },
       { method: "POST",  pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\d+)/reviews\z} }
     ].freeze
 

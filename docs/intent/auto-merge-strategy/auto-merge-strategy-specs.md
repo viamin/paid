@@ -173,9 +173,13 @@
   scan-time auto-merge eligibility and the last-mile merge activity, SHALL
   create an actionable `merge_approval` Inbox entry with a human-review
   summary, and SHALL require a human to remove it before automatic merging can
-  resume, including when `auto_merge_mode` is `all`. Existing labels SHALL NOT
-  be automatically removed when policy settings change. PR prose SHALL NOT be
-  parsed as a merge-control signal.
+  resume, including when `auto_merge_mode` is `all`. A terminal execution stop
+  on a draft pull request SHALL remain separately owned technical-recovery work
+  and SHALL NOT itself create a merge decision, while an explicit
+  `paid-hold-review` on that pull request SHALL remain an independent visible
+  human-only decision. Existing labels SHALL NOT be automatically removed when
+  policy settings change. PR prose SHALL NOT be parsed as a merge-control
+  signal.
   *Code:* `app/services/automation/strategies/auto_merge.rb`,
   `app/temporal/activities/merge_pull_request_activity.rb`,
   `app/services/inbox/merge_approval.rb`,
@@ -246,6 +250,12 @@
   outcomes are immutable, idempotent records, while a later successful bounded
   request may supersede unavailable evidence for the same artifact range.
 
+- [x] **AUTO-MERGE-017** — Standalone manual and automatic artifact reassessment
+  SHALL bind evidence reuse, comparisons and publication to uncached current base
+  and head refs. Missing refs, a head different from the immutable result, or a
+  range change during assessment SHALL retain unavailable scope evidence.
+  *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`.
+
 - [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
   SHALL use one finite 45-second monotonic deadline, including provider metadata,
   comparisons, isolated semantic preparation/execution/cleanup, and immutable
@@ -254,7 +264,9 @@
   SHALL never start a fallback or publish approval, and ordinary adapter rescues
   SHALL not swallow the enclosing deadline or cancellation. Bounded phase timing
   SHALL identify setup, comparison, semantic and publication costs without prompts,
-  credentials or raw provider output. Existing authority, tenant checks, immutable
+  credentials or raw provider output. Unavailable timeout evidence SHALL retain
+  the expired phase; if publication cannot complete, the terminal timeout error
+  SHALL retain that phase instead. Existing authority, tenant checks, immutable
   evidence, finite retry attempts and merge stops remain authoritative.
   *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`,
   `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
@@ -430,3 +442,14 @@
   rewritten, and Actions event policy SHALL NOT be broadened.
   *Code:* `app/services/github_client.rb`.
   *Tests:* `spec/services/github_client_spec.rb`.
+
+- [x] **AUTO-MERGE-018** — When PR scanning authorizes a transient GitHub
+  Actions CI retry, it SHALL request one complete workflow rerun per distinct
+  failed workflow run ID so sibling plans, reports and aggregation belong to
+  the new attempt. Existing transient classification, cooldowns, authorization,
+  budgets and required checks SHALL remain enforced. The retry SHALL NOT treat
+  a failed-jobs-only rerun as a complete attempt or weaken receipt identity
+  checks. When no provider rerun request succeeds, the existing CI-failure
+  trigger SHALL remain and no successful-request cooldown SHALL be recorded.
+  *Code:* `app/temporal/activities/scan_paid_prs_activity.rb`.
+  *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.

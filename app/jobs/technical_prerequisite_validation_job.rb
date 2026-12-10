@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class TechnicalPrerequisiteValidationJob < ApplicationJob
-  queue_as :low_priority
+queue_as :within_5_minutes
   self.perform_timeout = 20.minutes
   self.enqueue_after_transaction_commit = false
 

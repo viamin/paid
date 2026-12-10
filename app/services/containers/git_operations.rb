@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "base64"
 require "shellwords"
 
 module Containers
@@ -577,7 +578,7 @@ module Containers
     #
     # Uses --no-verify because this is a safety net that runs after the
     # agent has exited — the agent cannot fix hook failures at this point.
-    # The pre-commit hook already had its chance during agent execution.
+    # Staged artifact and lockfile guards still run before publication.
     #
     # @return [Boolean] true if a commit was created, false if working tree was clean
     def commit_uncommitted_changes
@@ -595,6 +596,19 @@ module Containers
       raise Error, "Failed to commit changes: #{error_with_stderr(commit_result)}" if commit_result.failure?
 
       true
+    end
+
+    # @spec CONTAINER-RUNTIME-085
+    def with_preserved_dependency_locks
+      before = dependency_lockfile_state
+      result = yield
+      after = dependency_lockfile_state
+      changed = (before.keys | after.keys).select { |path| before[path] != after[path] }
+      if changed.any?
+        raise Error, lockfile_validation_error(changed, reason: "verification-generated lockfile changes")
+      end
+
+      result
     end
 
     # Returns the current HEAD SHA from the container.
@@ -1225,19 +1239,22 @@ module Containers
     # Uses --diff-filter=d to exclude deletions — a commit that removes
     # previously tracked artifacts is a valid remediation and must not
     # be blocked by this guard.
+    # @spec CONTAINER-RUNTIME-085, CONTAINER-RUNTIME-087
     def validate_staged_files!
-      staged = execute_git("diff", "--cached", "--name-only", "--diff-filter=d")
-      raise Error, "Failed to list staged files for artifact validation: #{error_with_stderr(staged)}" if staged.failure?
-      return if staged[:stdout].blank?
-
-      files = staged[:stdout].lines.map(&:strip).reject(&:blank?)
+      files = git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z")
+      return if files.empty?
       file_limit = auto_commit_file_limit
+      counted_files = files
+      if files.size > file_limit && (parent = verified_merge_parent)
+        files = git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z")
+        counted_files = files & git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z", parent, "--")
+      end
 
-      if files.size > file_limit
-        sample = files.first(20).join("\n  ")
+      if counted_files.size > file_limit
+        sample = counted_files.first(20).join("\n  ")
         raise Error,
-          "Auto-commit rejected: #{files.size} files staged (limit: #{file_limit}). " \
-          "This almost certainly includes unintended build artifacts. " \
+          "Auto-commit rejected: #{counted_files.size} files staged (limit: #{file_limit}). " \
+          "Review staged paths before retrying. " \
           "First 20 files:\n  #{sample}"
       end
 
@@ -1248,6 +1265,149 @@ module Containers
           "Auto-commit rejected: #{forbidden_files.size} forbidden artifact files detected. " \
           "These are build artifacts that must not be committed:\n  #{sample}"
       end
+
+      validate_staged_lockfiles!(files.select { |path| File.basename(path).in?(%w[Gemfile.lock gems.locked]) })
+    end
+
+    def merge_parent
+      merge = container_service.execute(
+        [ "bash", "-o", "pipefail", "-c", 'cat -- "$(git rev-parse --git-path MERGE_HEAD)"' ],
+        timeout: nil, stream: false)
+      return if merge.failure?
+
+      parent = normalize_output(merge[:stdout]).strip
+      parent if parent.match?(/\A[0-9a-f]{40}\z/)
+    end
+
+    def verified_merge_parent
+      parent = merge_parent
+      return unless parent
+
+      project = agent_run.project
+      client = project.client
+      return unless client
+
+      tip = if agent_run.source_pull_request_number.present?
+        branch = client.pull_request(project.full_name, agent_run.source_pull_request_number)&.[](:base)&.[](:ref)
+        return unless branch.is_a?(String) && branch.present?
+
+        client.ref(project.full_name, "heads/#{branch}")&.[](:object)&.[](:sha)
+      else
+        client.default_branch_head(project.full_name)&.[](:sha)
+      end
+      return unless tip.is_a?(String) && tip.match?(/\A[0-9a-f]{40}\z/)
+
+      if parent != tip
+        ancestry = client.compare(project.full_name, parent, tip)
+        return unless ancestry && %w[ahead identical].include?(ancestry[:status]) &&
+          ancestry[:merge_base_commit]&.[](:sha) == parent
+      end
+
+      parent if merge_parent == parent
+    rescue GithubClient::Error, Faraday::Error => error
+      Rails.logger.warn(message: "container_git.merge_evidence_unavailable",
+        agent_run_id: agent_run.id, error_class: error.class.name)
+      nil
+    end
+
+    # @spec CONTAINER-RUNTIME-085
+    def validate_staged_lockfiles!(files)
+      return if files.empty?
+
+      validation = <<~'RUBY'
+        begin
+          directory = File.dirname(ARGV.fetch(0))
+          manifest = File.basename(ARGV[0]) == "gems.locked" && File.file?(File.join(directory, "gems.rb")) ? "gems.rb" : "Gemfile"
+          ENV["BUNDLE_GEMFILE"] = File.expand_path(File.join(directory, manifest))
+          require "bundler"
+        rescue LoadError, StandardError
+          exit 2
+        end
+        begin
+          lock = Bundler.ui.silence { Bundler::LockfileParser.new($stdin.read) }
+          invalid = lock.specs.any? do |spec|
+            next false unless spec.source.is_a?(Bundler::Source::Rubygems)
+
+            store = spec.source.checksum_store
+            !store.missing?(spec) && store.to_lock(spec) == spec.lock_name
+          end
+          exit 65 if invalid
+        rescue Bundler::LockfileError, Bundler::ChecksumMismatchError
+          exit 65
+        rescue StandardError
+          exit 2
+        end
+      RUBY
+      script = <<~'BASH'
+        validator="$1"
+        shift
+        for path; do
+          if git cat-file blob ":0:$path" | ruby -e "$validator" -- "$path"; then
+            continue
+          else
+            statuses=("${PIPESTATUS[@]}")
+            printf '%s' "$path"
+            [[ "${statuses[0]}" == 0 ]] || exit 2
+            exit "${statuses[1]}"
+          fi
+        done
+      BASH
+      begin
+        result = container_service.execute(
+          [ "bash", "-o", "pipefail", "-c", script, "paid-staged-lockfiles", validation, *files ], timeout: 30, stream: false)
+      rescue StandardError => e
+        raise if temporal_cancellation?(e)
+
+        raise Error, lockfile_validation_error(files, reason: "unavailable lockfile metadata")
+      end
+      return if result.success?
+
+      affected = files.include?(result[:stdout]) ? [ result[:stdout] ] : files
+      # EX_DATAERR distinguishes invalid content from Ruby startup failures.
+      invalid = result[:exit_code] == 65 && files.include?(result[:stdout])
+      raise Error, lockfile_validation_error(affected, reason: invalid ? "invalid lockfile metadata" : "unavailable lockfile metadata")
+    end
+
+    def lockfile_validation_error(files, reason:)
+      paths = files.first(3).map { |path| path.dump.truncate(200) }.join(", ")
+      "Auto-commit rejected #{reason} for #{paths} (#{files.size} lockfiles). " \
+        "Repair intended changes with Bundler and commit them before verification; restore unavailable validation, then retry."
+    end
+
+    def dependency_lockfile_state
+      files = git_paths("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+        ":(glob)**/Gemfile.lock", ":(glob)**/gems.locked", timeout: 30)
+      files = files.select { |path| File.basename(path).in?(%w[Gemfile.lock gems.locked]) }.uniq.sort
+      return {} if files.empty?
+
+      script = <<~'BASH'
+        for path; do
+          if [ -f "$path" ]; then
+            git hash-object --no-filters -- "$path" || exit
+          else
+            printf '%s\n' missing
+          fi
+        done
+      BASH
+      result = container_service.execute(
+        [ "bash", "-o", "pipefail", "-c", script, "paid-dependency-lock-state", *files ], timeout: 30, stream: false)
+      hashes = result[:stdout].to_s.lines.map(&:chomp)
+      unless result.success? && hashes.size == files.size &&
+          hashes.all? { |hash| hash == "missing" || hash.match?(/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/) }
+        raise Error, lockfile_validation_error(files, reason: "unavailable lockfile state")
+      end
+
+      files.zip(hashes).to_h
+    rescue Error
+      raise
+    rescue StandardError => e
+      raise if temporal_cancellation?(e)
+
+      raise Error, "Unable to inspect dependency lockfiles; restore Git validation and retry"
+    end
+
+    def temporal_cancellation?(error)
+      defined?(Temporalio::Error::CanceledError) && error.is_a?(Temporalio::Error::CanceledError)
     end
 
     def auto_commit_file_limit
@@ -1560,6 +1720,25 @@ module Containers
           fi
         fi
       SHELL
+    end
+
+    def git_paths(*args, timeout: nil)
+      # Execution output removes NUL bytes, so encode Git's path delimiters in transit.
+      result = container_service.execute(
+        [ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", *args ],
+        timeout: timeout, stream: false)
+      raise Error, "Unable to list Git paths; restore Git validation and retry" unless result.success? && result[:stdout].is_a?(String)
+
+      paths = Base64.strict_decode64(result[:stdout].delete("\r\n"))
+      return [] if paths.empty?
+
+      unless paths.end_with?("\0") && paths.split("\0", -1)[0...-1].none?(&:empty?)
+        raise Error, "Incomplete Git path list; restore Git validation and retry"
+      end
+
+      paths.split("\0")
+    rescue ArgumentError
+      raise Error, "Invalid Git path encoding; restore Git validation and retry"
     end
 
     def execute_git(*args, timeout: nil)

@@ -1029,11 +1029,14 @@ its premerge source-closure disposition as final acceptance. Operator-requested
 audits use the same durable request and count toward the attempt limit for that
 generation.
 
-The acceptance-audit sweep processes one project and at most 50 candidate
-issues per job. Continuations carry stable project and issue IDs, with a
-captured end ID for the cycle, while retaining the limit of three new audits
-per project. Candidates left after that limit are reconsidered on the next
-scheduled sweep.
+The acceptance-audit sweep processes one project and one candidate issue per
+job. The bound includes eligibility inputs, closeout diagnosis and acceptance
+admission; preparing other candidates cannot delay the yield. Refusals,
+non-stalled candidates and evaluation errors also yield through the existing
+continuation. The cursor advances past that candidate while preserving the
+captured project and issue end IDs and the count of admitted audits, with at
+most three new audits per project per cycle. Candidates left after that limit
+wait for the next scheduled sweep.
 
 It only operates while `Issues::AutoPickProjectGate` is open and delegates all
 remaining admission to `Issues::RequestContinuation` / `CloseoutStatus`; explicit
@@ -1265,6 +1268,31 @@ identity. The queue-priority segment owns the timestamp, actor audit and
 SQL/badge parity contract (QUEUE-TIER-007); automatic joins and already claimed
 work keep their ordering. Scheduling intent grants no new execution or closure
 authority, and the existing dequeue checks remain authoritative.
+
+### Pre-start authorization deferrals
+
+A system cancellation before an acceptance audit starts records a typed
+authorization-deferral marker with the cancellation. Phase cancellations of
+non-audit work need no closeout-recovery metadata. Dequeue requires the
+captured delegation signature to match before executing an old request.
+Recovery instead checks current authority for a fresh request: restored or
+newly selected delegation can authorize a new audit with its current signature
+while the old execution stays cancelled. Without current delegation, a
+previously delegated request remains withdrawn; a nondelegated request uses
+the current Issue preparation policy. A disabled phase is reported as that
+phase blocker, not as withdrawn closure authority.
+
+A fresh audit passes ordinary admission under the issue lock, retaining the
+old cancelled run and consumed request. Every attempt still counts against
+the existing source-generation budget, and the one-open-request and active-run
+constraints remain in force. For pre-marker history, only an automatic,
+never-started acceptance audit with the exact historical system-generated
+phase-disabled cancellation value qualifies for the same bounded recovery.
+Other unmarked cancellations and all cancellations after execution started
+remain terminal for that generation. Cancellation metadata is merged with the
+current persisted metadata under the run lock, preserving unrelated keys. Recovery never
+turns scheduling priority into authority, starts replacement coding, or
+accepts the issue.
 
 ### Stale prerequisite-audit recovery (#5057)
 

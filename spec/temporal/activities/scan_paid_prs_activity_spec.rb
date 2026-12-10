@@ -88,6 +88,26 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       ])
   end
 
+  def stub_owner_draft_conversion!(issue, head_sha: "abc123", actor_login: "viamin")
+    boundary = 1.minute.ago
+    cycle_attributes = if issue.escalated_phase?
+      { pr_escalation_started_at: boundary, pr_escalation_head_sha: head_sha }
+    else
+      { pr_ready_cycle_started_at: boundary, pr_ready_cycle_head_sha: head_sha }
+    end
+    issue.update!(cycle_attributes)
+    project.update!(allowed_github_usernames: (project.allowed_github_usernames + [ actor_login ]).uniq)
+    allow(github_client).to receive(:issue_events)
+      .with(project.full_name, issue.github_number)
+      .and_return([
+        OpenStruct.new(
+          event: "convert_to_draft",
+          actor: OpenStruct.new(login: actor_login),
+          created_at: Time.current
+        )
+      ])
+  end
+
   def create_stale_review_runs!(issue, statuses:, trigger_type: "automatic")
     Array(statuses).each_with_index do |status, index|
       timestamp = (4.hours + ((Array(statuses).size - index + 1) * 5).minutes).ago
@@ -950,7 +970,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(pr_issue.reload.last_scanned_head_sha).to eq("def456")
       end
 
-      # @spec INBOX-PROGRESS-002
+      # @spec INBOX-PROGRESS-002 PR-ESCALATION-033
       it "retains the assessed head when a later draft scan observes a new head" do
         project.update!(auto_merge_mode: "all", owner_reviewer_login: "viamin")
         pr_issue.update!(pr_review_phase: "ready")
@@ -961,13 +981,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         pr_issue.update_columns(github_updated_at: Time.current)
         stub_github_for_pr(draft: true, head_sha: "draft-head", reviews: [], review_threads: [], checks: [])
-        activity.execute(project_id: project.id)
+        result = activity.execute(project_id: project.id)
 
         expect(pr_issue.reload).to have_attributes(
           auto_merge_head_sha: "assessed-head",
           auto_merge_evaluated_at: assessed_at,
           last_scanned_head_sha: "draft-head"
         )
+        expect(automation_scan_results(result)).to be_empty
       end
 
       # @spec INTENT-CONFORMANCE-010
@@ -1333,7 +1354,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       before do
         pr_issue
         allow(github_client).to receive_messages(
-          pull_request: OpenStruct.new(draft: true, head: OpenStruct.new(sha: "abc123"), mergeable: true, user: OpenStruct.new(login: "viamin")),
+          pull_request: OpenStruct.new(draft: false, head: OpenStruct.new(sha: "abc123"), mergeable: true, user: OpenStruct.new(login: "viamin")),
           commit: OpenStruct.new(commit: OpenStruct.new(committer: OpenStruct.new(date: 2.hours.ago))),
           check_runs_for_ref: [ { name: "rspec", conclusion: "failure" } ],
           review_threads: [],
@@ -2165,7 +2186,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       before do
         pr_issue
-        allow(github_client).to receive_messages(check_run_log: "", rerun_workflow_run_failed_jobs: true)
+        allow(github_client).to receive_messages(check_run_log: "", rerun_workflow_run: true, rerun_workflow_run_failed_jobs: true)
       end
 
       it "retries transient CI failures instead of triggering agent run" do
@@ -2200,11 +2221,33 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to eq([])
-        expect(github_client).to have_received(:rerun_workflow_run_failed_jobs)
+        expect(github_client).to have_received(:rerun_workflow_run)
           .with(project.full_name, "12345")
       end
 
-      it "calls rerun_workflow_run_failed_jobs with the correct run_id" do
+      # @spec AUTO-MERGE-018
+      it "regenerates sibling receipts through one complete workflow retry" do
+        allow(github_client).to receive(:rerun_workflow_run).and_return(true)
+        stub_github_for_pr(
+          checks: [
+            { id: 1, name: "rspec shard 0", conclusion: "failure",
+              output_text: "connect ETIMEDOUT 104.16.23.35:443",
+              details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" },
+            { id: 2, name: "rspec shard 1", conclusion: "failure",
+              output_text: "connect ETIMEDOUT 104.16.23.35:443",
+              details_url: "https://github.com/owner/repo/actions/runs/12345/job/67891" }
+          ]
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        expect(github_client).to have_received(:rerun_workflow_run).with(project.full_name, "12345").once
+        expect(github_client).not_to have_received(:rerun_workflow_run_failed_jobs)
+        expect(automation_scan_results(result)).to eq([])
+        expect(pr_issue.reload.ci_retry_requested_at).to be_present
+      end
+
+      it "calls rerun_workflow_run with the correct run_id" do
         stub_github_for_pr(
           checks: [
             { id: 1, name: "rspec", conclusion: "failure",
@@ -2213,7 +2256,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           ]
         )
 
-        expect(github_client).to receive(:rerun_workflow_run_failed_jobs)
+        expect(github_client).to receive(:rerun_workflow_run)
           .with(project.full_name, "12345")
 
         activity.execute(project_id: project.id)
@@ -2277,7 +2320,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           ]
         )
 
-        allow(github_client).to receive(:rerun_workflow_run_failed_jobs)
+        allow(github_client).to receive(:rerun_workflow_run)
           .and_raise(GithubClient::Error.new("Forbidden"))
 
         result = activity.execute(project_id: project.id)
@@ -9650,6 +9693,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
               comments: [ { body: "Fix this", path: "app/model.rb", line: 10, author: "copilot" } ]
             }
           ])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "resets the phase to restarted" do
@@ -9694,6 +9738,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         enable_paid_agent_review!(project, max_review_rounds: 5)
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
         stub_github_for_pr(draft: true, reviews: [])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "resets the retry breaker and scans the restarted draft instead of re-escalating" do
@@ -9723,6 +9768,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       before do
         stub_github_for_pr(draft: true,
           checks: [ { name: "rspec", conclusion: "failure" } ])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "resets the phase to restarted and scans as draft" do
@@ -9737,6 +9783,57 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         trigger = automation_scan_results(result).first
         expect(trigger[:phase]).to eq("restarted")
         expect(trigger[:triggers].first[:type]).to eq("ci_failure")
+      end
+    end
+
+    context "when a ready phase changes while retrieving the PR" do
+      let!(:pr_issue) do
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ],
+          pr_review_phase: "ready")
+      end
+
+      # @spec PR-ESCALATION-033
+      it "preserves the escalation and skips ready-phase work" do
+        stub_github_for_pr(draft: false)
+        allow(activity).to receive(:fetch_pr_data).and_wrap_original do |method, *args|
+          data = method.call(*args)
+          Issue.find(pr_issue.id).update!(pr_review_phase: "escalated")
+          data
+        end
+        allow(activity).to receive(:scan_ready_pr).and_call_original
+
+        activity.execute(project_id: project.id)
+
+        expect(pr_issue.reload.pr_review_phase).to eq("escalated")
+        expect(activity).not_to have_received(:scan_ready_pr)
+      end
+    end
+
+    context "when a ready PR remains draft without an authorized conversion" do
+      let!(:pr_issue) do
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ],
+          pr_review_phase: "ready")
+      end
+
+      before do
+        enable_paid_agent_review!(project, max_review_rounds: 5)
+        create(:agent_run, :failed,
+          project: project, issue: pr_issue,
+          source_pull_request_number: 42,
+          goal: "review", completed_at: 1.minute.ago)
+        stub_github_for_pr(draft: true, reviews: [])
+      end
+
+      # @spec PR-ESCALATION-033
+      it "does not dispatch a review-goal retry" do
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+        expect(decision_types(result)).not_to include("record_review_goal_retry", "queue_review_run")
       end
     end
 
@@ -9763,6 +9860,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         stub_github_for_pr(draft: true,
           checks: [ { name: "rspec", conclusion: "failure" } ])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "restarts the draft cycle before enforcing the ready-phase streak gate" do
@@ -9795,6 +9893,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
         stub_github_for_pr(draft: true,
           checks: [ { name: "rspec", conclusion: "failure" } ])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "resets the retry breaker and processes the restarted draft" do
@@ -9835,6 +9934,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         enable_paid_agent_review!(project, max_review_rounds: 3)
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
         stub_github_for_pr(draft: true, reviews: [])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "re-emits paid_agent_review_pending for the restarted draft cycle" do
@@ -10207,6 +10307,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         enable_paid_agent_review!(project, max_review_rounds: 3)
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
         stub_github_for_pr(draft: true, reviews: [])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "re-emits paid_agent_review_pending for the restarted draft cycle" do
@@ -10313,6 +10414,20 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to eq([])
+      end
+
+      # @spec PR-ESCALATION-001 PR-ESCALATION-033
+      it "does not emit owner_approved while the PR remains draft without an authorized conversion" do
+        stub_github_for_pr(
+          draft: true,
+          reviews: default_clean_copilot_review + [
+            { id: 1, user_login: "viamin", state: "APPROVED", body: "", submitted_at: Time.current }
+          ]
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
       end
     end
 
@@ -11290,6 +11405,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
 
         stub_github_for_pr(draft: true, reviews: [])
+        stub_owner_draft_conversion!(pr_issue)
 
         activity.execute(project_id: project.id)
 
@@ -11379,6 +11495,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         pr_issue.update!(pr_review_phase: "ready", review_goal_retry_count: 3)
 
         stub_github_for_pr(draft: true, reviews: [])
+        stub_owner_draft_conversion!(pr_issue)
 
         activity.execute(project_id: project.id)
 

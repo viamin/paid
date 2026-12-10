@@ -2218,15 +2218,144 @@ RSpec.describe GithubClient do
     end
   end
 
+  describe "#detailed_pull_request_files" do
+    # @spec REVIEW-VERIFY-007
+    it "compares current immutable refs instead of the historical PR file list" do
+      allow(client).to receive(:pull_request_ref_oids).with("owner/repo", 42, named_base: true)
+        .and_return(base: "current-base", head: "current-head")
+      expect(client).to receive(:detailed_compare_evidence).with(
+        "owner/repo", "current-base", "current-head", max_files: 100
+      ).and_return(files: [ { filename: "only-feature.rb" } ], merge_base_sha: "merge-base")
+
+      expect(client.detailed_pull_request_files("owner/repo", 42, base_sha: "current-base", head_sha: "current-head"))
+        .to eq([ { filename: "only-feature.rb" } ])
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "refuses a moved head before using comparison evidence" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(base: "current-base", head: "new-head")
+      expect(client).not_to receive(:detailed_compare_files)
+
+      expect { client.detailed_pull_request_files("owner/repo", 42, head_sha: "admitted-head") }
+        .to raise_error(GithubClient::IncompleteComparisonError)
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "refuses a moved base before using comparison evidence" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(base: "new-base", head: "current-head")
+      expect(client).not_to receive(:detailed_compare_files)
+
+      expect do
+        client.detailed_pull_request_files("owner/repo", 42, base_sha: "admitted-base", head_sha: "current-head")
+      end.to raise_error(GithubClient::ComparisonMovedError)
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "refuses comparison evidence when the current base branch is unavailable" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(base: nil, head: "current-head")
+      expect(client).not_to receive(:detailed_compare_files)
+
+      expect { client.detailed_pull_request_files("owner/repo", 42, head_sha: "current-head") }
+        .to raise_error(GithubClient::IncompleteComparisonError)
+    end
+
+    context "with a fork head commit" do
+      let(:base_sha) { "a" * 40 }
+      let(:fork_head) { "b" * 40 }
+      let(:file_metadata) do
+        { filename: "only-feature.rb", sha: "c" * 40, status: "modified",
+          additions: 1, deletions: 1, changes: 2, patch: "@@ -1 +1\n-old\n+new" }
+      end
+
+      before do
+        stub_request(:post, "#{api_base}/graphql")
+          .with { |request| JSON.parse(request.body)["variables"] == { "owner" => "owner", "name" => "repo", "number" => 42 } }
+          .to_return(status: 200,
+            body: { data: { repository: { pullRequest: {
+              baseRefOid: "d" * 40, headRefOid: fork_head, baseRef: { target: { oid: base_sha } }
+            } } } }.to_json, headers: { "Content-Type" => "application/json" })
+      end
+
+      # @spec REVIEW-VERIFY-007
+      it "retrieves the complete feature comparison in the base repository using the fork commit" do
+        stub_request(:get, "#{api_base}/repos/owner/repo/compare/#{base_sha}...#{fork_head}")
+          .to_return(status: 200, body: {
+            merge_base_commit: { sha: "merge-base" }, files: [ file_metadata ]
+          }.to_json,
+            headers: { "Content-Type" => "application/json" })
+
+        files = client.detailed_pull_request_files("owner/repo", 42, head_sha: fork_head)
+
+        expect(files.size).to eq(1)
+        expect(files.first).to include(filename: "only-feature.rb", patch: file_metadata[:patch])
+      end
+
+      # @spec REVIEW-VERIFY-007
+      it "refuses a genuinely oversized feature comparison instead of truncating it" do
+        files = 101.times.map { |index| file_metadata.merge(filename: "feature-#{index}.rb") }
+        stub_request(:get, "#{api_base}/repos/owner/repo/compare/#{base_sha}...#{fork_head}")
+          .to_return(status: 200, body: { files: files }.to_json,
+            headers: { "Content-Type" => "application/json" })
+
+        expect { client.detailed_pull_request_files("owner/repo", 42, head_sha: fork_head) }
+          .to raise_error(GithubClient::IncompleteComparisonError)
+      end
+    end
+  end
+
   describe "#pull_request_ref_oids" do
     let(:repo) { "owner/repo" }
+
+    it "retains the recorded PR base identity for existing ref consumers" do # @spec FOCUSED-RUN-011
+      stub_request(:post, "#{api_base}/graphql").to_return(
+        status: 200,
+        body: { data: { repository: { pullRequest: {
+          baseRefOid: "recorded-base", headRefOid: "current-head",
+          baseRef: { target: { oid: "named-base" } }
+        } } } }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
+
+      expect(client.pull_request_ref_oids("owner/repo", 42)).to eq(base: "recorded-base", head: "current-head")
+    end
+
+
+    # @spec FOCUSED-RUN-011
+    it "uses the named base branch when GitHub retains a historical PR base" do
+      stub_request(:post, "#{api_base}/graphql").to_return(
+        status: 200,
+        body: { data: { repository: { pullRequest: {
+          baseRefOid: "historical-base", headRefOid: "current-head",
+          baseRef: { target: { oid: "current-base" } }
+        } } } }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
+
+      expect(client.pull_request_ref_oids("owner/repo", 42, named_base: true)).to eq(base: "current-base", head: "current-head")
+    end
+
+    # @spec FOCUSED-RUN-011
+    it "does not substitute a historical base when the named branch is unavailable" do
+      stub_request(:post, "#{api_base}/graphql").to_return(
+        status: 200,
+        body: { data: { repository: { pullRequest: {
+          baseRefOid: "historical-base", headRefOid: "current-head", baseRef: nil
+        } } } }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
+
+      expect(client.pull_request_ref_oids("owner/repo", 42, named_base: true)).to eq(base: nil, head: "current-head")
+    end
+
 
     it "reads current base and head refs over uncached GraphQL" do
       request = stub_request(:post, "#{api_base}/graphql")
         .to_return(
           status: 200,
           body: {
-            data: { repository: { pullRequest: { baseRefOid: "base-sha", headRefOid: "head-sha" } } }
+            data: { repository: { pullRequest: {
+              baseRefOid: "base-sha", headRefOid: "head-sha", baseRef: { target: { oid: "different-named-base" } }
+            } } }
           }.to_json,
           headers: { "Content-Type" => "application/json" }
         )
@@ -2532,6 +2661,7 @@ RSpec.describe GithubClient do
         .to_return(
           status: 200,
           body: {
+            merge_base_commit: { sha: "merge-base" },
             files: [
               { filename: "app/models/provider.rb", sha: "b" * 40, status: "modified",
                 additions: 3, deletions: 1, changes: 4, patch: "@@ -1 +1\n-old\n+new" }
@@ -2584,6 +2714,22 @@ RSpec.describe GithubClient do
         { filename: "app/models/provider.rb", previous_filename: "", sha: "b" * 40, status: "modified",
           additions: 3, deletions: 1, changes: 4, patch: "@@ -1 +1\n-old\n+new" }
       ])
+    end
+
+    it "returns the merge base with files from the same comparison read" do # @spec REVIEW-VERIFY-007
+      expect(client.detailed_compare_evidence(repo, "base123", "head456")).to include(
+        merge_base_sha: "merge-base",
+        files: [ hash_including(filename: "app/models/provider.rb") ]
+      )
+    end
+
+    it "refuses evidence without a merge base" do # @spec REVIEW-VERIFY-007
+      stub_request(:get, "#{api_base}/repos/#{repo}/compare/base123...head456")
+        .to_return(status: 200, body: { files: [] }.to_json,
+          headers: { "Content-Type" => "application/json" })
+
+      expect { client.detailed_compare_evidence(repo, "base123", "head456") }
+        .to raise_error(GithubClient::IncompleteComparisonError)
     end
 
     it "preserves blob identity and rename provenance for the immutable commit range" do

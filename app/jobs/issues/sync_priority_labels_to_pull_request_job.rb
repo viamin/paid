@@ -12,7 +12,7 @@ module Issues
   class SyncPriorityLabelsToPullRequestJob < ApplicationJob
     include GoodJob::ActiveJobExtensions::Concurrency
 
-    queue_as :maintenance
+queue_as :within_5_minutes
 
     # polynomially_longer across 8 attempts spans roughly 80 minutes of
     # transient GitHub unavailability. retry_on intercepts the error before

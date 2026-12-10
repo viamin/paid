@@ -280,6 +280,8 @@ jobs:
       pull-requests: read
     outputs:
       impact_scope: ${{ steps.impact_plan.outputs.impact_scope }}
+      shard_count: ${{ steps.impact_plan.outputs.shard_count }}
+      shards: ${{ steps.impact_plan.outputs.shards }}
       plan_sha256: ${{ steps.impact_plan.outputs.plan_sha256 }}
       collection_enabled: ${{ steps.impact_plan.outputs.collection_enabled }}
       impact_disabled: ${{ steps.impact_plan.outputs.impact_disabled }}
@@ -395,6 +397,7 @@ jobs:
       - name: Plan test impact
         id: impact_plan
         env:
+          PAID_TIA_PR_SHARDS: ${{ vars.PAID_TIA_PR_SHARDS }}
           RSPEC_IMPACT_FORCE_FULL: ${{ startsWith(github.event.pull_request.head.ref, 'paid/main-ci-recovery-') && 'true' || 'false' }}
           GH_TOKEN: ${{ github.token }}
           PAID_TIA_SHADOW_ENABLED: ${{ vars.PAID_TIA_SHADOW_ENABLED }}
@@ -435,7 +438,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.mcp-write-tool-inventory.outputs.shards) }}
     # Separate service containers and workspaces isolate each shard.
     # Hosted-runner contention and bounded dependency retries can push an
     # otherwise healthy shard beyond the normal runtime. Keep the allowance
@@ -466,7 +469,7 @@ jobs:
     env:
       BUNDLE_FROZEN: "true"
       RSPEC_SHARD_INDEX: ${{ matrix.shard }}
-      RSPEC_SHARD_COUNT: "5"
+      RSPEC_SHARD_COUNT: ${{ needs.mcp-write-tool-inventory.outputs.shard_count }}
       RSPEC_IMPACT_RECORD_EXECUTION: "true"
       RSPEC_IMPACT_PLAN: tmp/impact-plan/rspec-impact-plan.json
       RSPEC_IMPACT_PLAN_SHA256: ${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}
@@ -755,7 +758,7 @@ jobs:
         run: >-
           bin/rspec-shard
           --format progress --format json
-          --out tmp/rspec-shard-${{ matrix.shard }}.json
+          --out tmp/rspec-shard-${RSPEC_SHARD_INDEX}.json
 
       - name: Export main test impact map
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -763,7 +766,7 @@ jobs:
         env:
           DEPENDENCY_SETUP_MAX_ATTEMPTS: "1"
           DEPENDENCY_SETUP_TIMEOUT: "90s"
-        run: bin/retry-with-process-group bin/rspec-impact export tmp/rspec-impact-map-${{ matrix.shard }}.json
+        run: bin/retry-with-process-group bin/rspec-impact export tmp/rspec-impact-map-${RSPEC_SHARD_INDEX}.json
 
       # @spec TEST-SUITE-006
       - name: Run query performance benchmarks
@@ -793,7 +796,7 @@ jobs:
   # @spec TEST-SUITE-018 @spec TEST-SUITE-025
   shard-status:
     name: Classify test shard outcomes
-    needs: test-shards
+    needs: [ test-shards, mcp-write-tool-inventory ]
     if: >-
       always() && !cancelled() && needs.test-shards.result != 'success' && needs.test-shards.result != 'skipped'
     runs-on: ubuntu-latest
@@ -808,7 +811,7 @@ jobs:
         id: classify
         env:
           GH_TOKEN: ${{ github.token }}
-          SHARD_COUNT: "5"
+          SHARD_COUNT: ${{ needs.mcp-write-tool-inventory.outputs.shard_count }}
         run: |
           legs_json=""
           for attempt in 1 2 3 4 5; do
@@ -887,7 +890,7 @@ jobs:
     env:
       BUNDLE_FROZEN: "true"
       RECOVERABLE: ${{ needs.shard-status.outputs.recoverable }}
-      RSPEC_SHARD_COUNT: "5"
+      RSPEC_SHARD_COUNT: ${{ needs.mcp-write-tool-inventory.outputs.shard_count }}
       RSPEC_IMPACT_RECORD_EXECUTION: "true"
       RSPEC_IMPACT_PLAN: tmp/impact-plan/rspec-impact-plan.json
       RSPEC_IMPACT_PLAN_SHA256: ${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}
@@ -1262,12 +1265,13 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     needs: [ mcp-write-tool-inventory, test-shards, shard-status, shard-recovery ]
-    if: ${{ always() && !cancelled() && needs.mcp-write-tool-inventory.result != 'skipped' }}
+    if: ${{ always() && !cancelled() && needs.mcp-write-tool-inventory.result != 'skipped' && needs.mcp-write-tool-inventory.result != 'cancelled' }}
     runs-on: ubuntu-24.04
     env:
       BUNDLE_FROZEN: "true"
-      RSPEC_SHARD_COUNT: "5"
+      RSPEC_SHARD_COUNT: ${{ needs.mcp-write-tool-inventory.outputs.shard_count }}
       BUNDLE_WITHOUT: temporal
     steps:
       - name: Require every test shard to succeed
@@ -1360,7 +1364,16 @@ jobs:
 
       - name: Verified test scope ${{ steps.execution.outputs.execution_scope }} base ${{ steps.execution.outputs.base_sha }} integration ${{ steps.execution.outputs.integration_sha }}
         if: success()
-        run: echo 'Verified all five execution receipts and finalized reports.'
+        run: echo 'Verified every planned execution receipt and finalized report.'
+
+      - name: Record shard rollout timings
+        if: always() && !cancelled()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RSPEC_IMPACT_PLAN: tmp/impact-plan/rspec-impact-plan.json
+          RSPEC_IMPACT_PLAN_SHA256: ${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}
+        run: bin/rspec-impact metrics tmp/rspec-shard-metrics.json
 
       - name: Compare test impact shadow with full results
         if: always() && !cancelled() && needs.mcp-write-tool-inventory.outputs.impact_scope == 'full'
@@ -1377,6 +1390,7 @@ jobs:
           path: |
             tmp/rspec-impact-report.json
             tmp/rspec-impact-execution.json
+            tmp/rspec-shard-metrics.json
           if-no-files-found: warn
           retention-days: 7
 

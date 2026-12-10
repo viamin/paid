@@ -28,6 +28,29 @@ RSpec.describe "AgentRuns" do
         expect(response.body).to include("Agent Runs")
       end
 
+      # @spec FOCUSED-RUN-017 AGENT-RUNS-INDEX-003
+      it "shows review reconciliation for no-output runs without loading their full metadata" do
+        run = create(:agent_run, project: project, status: "no_output", error_message: "no_changes",
+          goal: "create_pr", source_pull_request_number: 42,
+          external_metadata: {
+            "unrelated_payload" => "large diagnostic data",
+            "review_thread_assessment" => {
+              "status" => "authorized", "head_sha" => "head", "resolution" => {
+                "head_sha" => "head", "resolved_thread_ids" => [ "thread_1" ], "failed_count" => 0
+              }
+            }
+          })
+
+        listed_run = AgentRun.excluding_list_payload.find(run.id)
+        expect(listed_run).not_to have_attribute(:external_metadata)
+
+        get agent_runs_path
+
+        expect(response).to have_http_status(:ok)
+        expect(response.body).to include("No Output", "1 review thread resolved")
+        expect(response.body).not_to include("large diagnostic data")
+      end
+
       # @spec AGENT-RUNS-INDEX-003
       it "does not load large execution payloads for listed runs" do
         create(:agent_run, project: project, streaming_turns_data: [ { "turn" => 1 } ])

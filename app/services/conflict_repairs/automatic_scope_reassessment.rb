@@ -21,9 +21,9 @@ module ConflictRepairs
       AutomaticScopeRecovery.unavailable?(agent_run, request["head_sha"], evidence_base)
     end
 
-    def assess(pr)
+    def assess(refs)
       request = agent_run.external_metadata.fetch(AutomaticScopeRecovery::METADATA_KEY)
-      return refused("admitted_range_changed") unless pr.head.sha == request["head_sha"] && pr.base.sha == request["base_sha"]
+      return refused("admitted_range_changed") unless refs[:head] == request["head_sha"] && refs[:base] == request["base_sha"]
 
       super
     end

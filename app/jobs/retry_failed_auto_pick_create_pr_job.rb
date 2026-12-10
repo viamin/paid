@@ -6,7 +6,7 @@
 class RetryFailedAutoPickCreatePrJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :default
+queue_as :within_30_seconds
 
   good_job_control_concurrency_with(
     enqueue_limit: 1,

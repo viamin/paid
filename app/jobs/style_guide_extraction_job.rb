@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class StyleGuideExtractionJob < ApplicationJob
-  queue_as :knowledge
+queue_as :within_1_hour
 
   discard_on ActiveRecord::RecordNotFound
 

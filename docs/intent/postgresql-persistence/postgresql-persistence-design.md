@@ -157,6 +157,12 @@ index. A concurrent migration removes only the redundant run and prompt-version
 prefixes; concurrent rollback restores both. Other indexes, score data, foreign
 keys and tenant policies remain intact.
 
+Remediation-decision index cleanup removes only the nonunique account prefix
+while retaining the valid full account/diagnosis-date budget lookup and all
+other indexes. Migration guards reject a changed uniqueness contract or missing,
+partial, invalid or differently keyed budget coverer before removing the prefix.
+Rollback restores the original account index.
+
 ## Deferred Work
 
 Scale-triggered follow-ups identified in the RDR remain deferred: partitioning
@@ -196,3 +202,16 @@ The review-dependency build identity index is a valid unique btree on
 the redundant nonunique project-id index is removed. The migration refuses to
 remove a changed or invalid index definition and uses concurrent operations in
 both directions.
+
+### Retained constraint validation
+
+Seven catalog repairs validate existing references on dispatch circuit breakers,
+projects, chat sessions and feature-intent decisions, plus the delegation-posture
+level check. They preserve rows, reference targets, predicates and delete actions,
+including the probe reference's `ON DELETE SET NULL`. Invalid existing rows make
+validation fail rather than being removed or rewritten. Rollback is a no-op that
+retains the validated constraints without reissuing catalog validation, because
+the validation calls are not reversible command-recorder operations. Each
+original Rails-generated migration and its two
+catalog regression examples remain separately traceable; canonical schema changes
+come from Rails dumping the migrated isolated database.

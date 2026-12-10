@@ -253,6 +253,9 @@ module Llm
       response
     ensure
       original_error = $!
+      if executor&.respond_to?(:diagnostics)
+        attempt.merge!(executor.diagnostics.to_h.slice(*Containers::StandaloneTextExecutor::DIAGNOSTIC_FIELDS))
+      end
       failed_phase = attempt[:phase] if original_error
       finish_request_phase(attempt, phase_started) if phase_started
       attempt[:phase] = "cleanup"
