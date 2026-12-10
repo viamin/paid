@@ -495,6 +495,8 @@ Rails.application.routes.draw do
       post "inbox/entries/:entry_id/restore", to: "inbox#restore_entry"
       post "feature_intents/:id/cancel", to: "feature_intents#cancel"
       post "feature_intents/:id/reopen", to: "feature_intents#reopen"
+      post "projects/:project_id/outcome_feedback", to: "outcome_feedback#create"
+      post "projects/:project_id/outcome_feedback/:id/withdraw", to: "outcome_feedback#withdraw"
       # RDR-080 surface parity: the shared delegation projection over the
       # mobile API.
       # @spec PROJECT-DELEGATION-005

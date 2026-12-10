@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -3439,6 +3439,62 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
     t.index ["strategy_type"], name: "index_orchestration_strategies_on_strategy_type"
   end
 
+  create_table "outcome_feedback_histories", comment: "Append-only history of outcome-feedback submissions, changes, and withdrawals.", force: :cascade do |t|
+    t.string "acceptance_revision"
+    t.bigint "account_id", null: false
+    t.bigint "actor_id", null: false
+    t.datetime "created_at", null: false
+    t.string "event", limit: 20, null: false
+    t.text "expected_behavior"
+    t.string "implementation_revision"
+    t.text "observed_behavior"
+    t.datetime "occurred_at", null: false
+    t.bigint "outcome_feedback_id", null: false
+    t.bigint "project_id", null: false
+    t.datetime "updated_at", null: false
+    t.string "vote"
+    t.index ["account_id"], name: "index_outcome_feedback_histories_on_account_id"
+    t.index ["actor_id"], name: "index_outcome_feedback_histories_on_actor_id"
+    t.index ["outcome_feedback_id", "occurred_at"], name: "idx_on_outcome_feedback_id_occurred_at_22471f19a2"
+    t.index ["outcome_feedback_id"], name: "index_outcome_feedback_histories_on_outcome_feedback_id"
+    t.index ["project_id"], name: "index_outcome_feedback_histories_on_project_id"
+    t.check_constraint "event::text = ANY (ARRAY['submitted'::character varying::text, 'withdrawn'::character varying::text])", name: "outcome_feedback_history_event"
+  end
+
+  create_table "outcome_feedbacks", comment: "Revision-bound human feedback. It is distinct from recorder-owned quality metrics.", force: :cascade do |t|
+    t.string "acceptance_revision"
+    t.bigint "account_id", null: false
+    t.bigint "author_id", null: false
+    t.datetime "created_at", null: false
+    t.string "criterion_key"
+    t.string "criterion_revision"
+    t.text "expected_behavior"
+    t.bigint "feature_intent_id"
+    t.integer "generation", default: 1, null: false
+    t.string "implementation_revision"
+    t.text "observed_behavior"
+    t.bigint "project_id", null: false
+    t.uuid "public_id", default: -> { "gen_random_uuid()" }, null: false
+    t.string "state", limit: 12, default: "active", null: false
+    t.datetime "submitted_at", null: false
+    t.string "target_key", null: false
+    t.string "target_kind", limit: 20, null: false
+    t.datetime "updated_at", null: false
+    t.string "vote", limit: 12, null: false
+    t.datetime "withdrawn_at"
+    t.index ["account_id"], name: "index_outcome_feedbacks_on_account_id"
+    t.index ["author_id"], name: "index_outcome_feedbacks_on_author_id"
+    t.index ["feature_intent_id"], name: "index_outcome_feedbacks_on_feature_intent_id"
+    t.index ["project_id", "author_id", "target_kind", "target_key"], name: "index_outcome_feedback_active_author_target", unique: true, where: "((state)::text = 'active'::text)"
+    t.index ["project_id", "submitted_at"], name: "index_outcome_feedbacks_on_project_id_and_submitted_at"
+    t.index ["project_id"], name: "index_outcome_feedbacks_on_project_id"
+    t.index ["public_id"], name: "index_outcome_feedbacks_on_public_id", unique: true
+    t.check_constraint "generation > 0", name: "outcome_feedback_generation"
+    t.check_constraint "state::text = ANY (ARRAY['active'::character varying::text, 'withdrawn'::character varying::text])", name: "outcome_feedback_state"
+    t.check_constraint "target_kind::text = ANY (ARRAY['project'::character varying::text, 'feature'::character varying::text, 'criterion'::character varying::text])", name: "outcome_feedback_target_kind"
+    t.check_constraint "vote::text = ANY (ARRAY['positive'::character varying::text, 'negative'::character varying::text])", name: "outcome_feedback_vote"
+  end
+
   create_table "page_load_measurements", comment: "Page load timings captured while screenshotting a pull request's changed routes. One row per route per capture; the durable source of truth behind the per-project page-load ledger export.", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.bigint "agent_run_id", comment: "The capture run that produced the measurement; nullified when the run is pruned."
@@ -5652,6 +5708,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
   add_foreign_key "orchestration_decisions", "projects", on_delete: :cascade
   add_foreign_key "orchestration_decisions", "strategy_versions", on_delete: :nullify
   add_foreign_key "orchestration_strategies", "accounts"
+  add_foreign_key "outcome_feedback_histories", "accounts", on_delete: :cascade
+  add_foreign_key "outcome_feedback_histories", "outcome_feedbacks", on_delete: :restrict
+  add_foreign_key "outcome_feedback_histories", "projects", on_delete: :cascade
+  add_foreign_key "outcome_feedback_histories", "users", column: "actor_id", on_delete: :restrict
+  add_foreign_key "outcome_feedbacks", "accounts", on_delete: :cascade
+  add_foreign_key "outcome_feedbacks", "feature_intents", on_delete: :nullify
+  add_foreign_key "outcome_feedbacks", "projects", on_delete: :cascade
+  add_foreign_key "outcome_feedbacks", "users", column: "author_id", on_delete: :restrict
   add_foreign_key "page_load_measurements", "accounts", on_delete: :cascade
   add_foreign_key "page_load_measurements", "agent_runs", on_delete: :nullify
   add_foreign_key "page_load_measurements", "projects", on_delete: :cascade
@@ -6988,6 +7052,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
       $function$
   SQL
 
+  create_function :prevent_outcome_feedback_history_mutation, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.prevent_outcome_feedback_history_mutation()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      BEGIN
+        RAISE EXCEPTION 'outcome feedback history is append-only';
+      END;
+      $function$
+  SQL
+
   create_trigger :protect_project_delegation_audit_event_update, sql_definition: <<-SQL
       CREATE TRIGGER protect_project_delegation_audit_event_update BEFORE UPDATE ON public.account_activity_events FOR EACH ROW EXECUTE FUNCTION protect_project_delegation_audit_event()
   SQL
@@ -7112,6 +7187,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
       CREATE TRIGGER logidze_on_orchestration_strategies BEFORE INSERT OR UPDATE ON public.orchestration_strategies FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
+  create_trigger :outcome_feedback_histories_immutable, sql_definition: <<-SQL
+      CREATE TRIGGER outcome_feedback_histories_immutable BEFORE DELETE OR UPDATE ON public.outcome_feedback_histories FOR EACH ROW EXECUTE FUNCTION prevent_outcome_feedback_history_mutation()
+  SQL
+
   create_trigger :enforce_partial_closeout_projection_issue_project, sql_definition: <<-SQL
       CREATE TRIGGER enforce_partial_closeout_projection_issue_project BEFORE INSERT OR UPDATE OF project_id, issue_id ON public.partial_closeout_projection_entries FOR EACH ROW EXECUTE FUNCTION enforce_partial_closeout_projection_issue_project()
   SQL
@@ -7128,12 +7207,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
       CREATE TRIGGER logidze_on_pre_commit_requirements BEFORE INSERT OR UPDATE ON public.pre_commit_requirements FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
-  SQL
-
   create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
       CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
+  SQL
+
+  create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
   SQL
 
   create_trigger :logidze_on_project_memberships, sql_definition: <<-SQL
@@ -7180,20 +7259,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
       CREATE TRIGGER logidze_on_style_guides BEFORE INSERT OR UPDATE ON public.style_guides FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :enforce_supervisor_audit_incident_tenant, sql_definition: <<-SQL
-      CREATE TRIGGER enforce_supervisor_audit_incident_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_audit_incident_tenant()
-  SQL
-
   create_trigger :prevent_supervisor_incident_audit_update, sql_definition: <<-SQL
       CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
   SQL
 
-  create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
-      CREATE TRIGGER enforce_supervisor_incident_status_audit BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_status_audit()
+  create_trigger :enforce_supervisor_audit_incident_tenant, sql_definition: <<-SQL
+      CREATE TRIGGER enforce_supervisor_audit_incident_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_audit_incident_tenant()
   SQL
 
   create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
       CREATE TRIGGER enforce_supervisor_incident_snapshot_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_snapshot_tenant()
+  SQL
+
+  create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
+      CREATE TRIGGER enforce_supervisor_incident_status_audit BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_status_audit()
   SQL
 
   create_trigger :logidze_on_tenant_settings, sql_definition: <<-SQL
@@ -7887,6 +7966,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
   execute <<~SQL
     ALTER TABLE "public"."orchestration_strategies" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."orchestration_strategies" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
+    ALTER TABLE "public"."outcome_feedback_histories" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."outcome_feedback_histories" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
+    ALTER TABLE "public"."outcome_feedbacks" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."outcome_feedbacks" FORCE ROW LEVEL SECURITY;
   SQL
 
   execute <<~SQL
@@ -10061,6 +10150,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
 
   execute <<~SQL
     CREATE POLICY "tenant_isolation" ON "public"."orchestration_strategies"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
+      WITH CHECK ((paid_tenant_bypass() OR (account_id = paid_current_account_id())));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."outcome_feedback_histories"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
+      WITH CHECK ((paid_tenant_bypass() OR (account_id = paid_current_account_id())));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."outcome_feedbacks"
       AS PERMISSIVE
       FOR ALL
       USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
