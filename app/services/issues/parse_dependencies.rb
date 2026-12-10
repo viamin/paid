@@ -302,7 +302,11 @@ module Issues
     # @spec DEPENDENCY-DECLARATIONS-005 DEPENDENCY-DECLARATIONS-013
     def dependency_heading_pattern
       @dependency_heading_pattern ||= begin
-        configured = @dependency_heading || (ProjectConventions::IssueDependencies.heading(project: issue.project) if issue)
+        configured = @dependency_heading
+        if configured.nil? && issue.respond_to?(:project)
+          project = issue.project
+          configured = ProjectConventions::IssueDependencies.heading(project:) if project
+        end
         title = markdown_heading_text(configured.to_s)
         title ? Regexp.union(DEPENDENCY_HEADING_PATTERN, /\A#{Regexp.escape(title)}\z/i) : DEPENDENCY_HEADING_PATTERN
       end
