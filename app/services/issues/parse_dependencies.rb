@@ -644,14 +644,19 @@ module Issues
         .where(github_number: referenced_numbers)
         .index_by(&:github_number)
 
-      missing_numbers = referenced_numbers.reject { |number| project_issues.key?(number) }
+      existing_by_reference = dependencies_by_reference(current_local_by_id.values)
+      source_key = [ issue.project.account_id, *issue_repository_key(issue.project) ]
+      missing_numbers = referenced_numbers.reject do |number|
+        project_issues.key?(number) || existing_by_reference.key?([ *source_key, number ])
+      end
       DependencyBackfillJob.perform_later(issue.project_id, missing_numbers) if missing_numbers.any?
 
       adj = adjacency || IssueDependency.account_adjacency(issue.project.account)
 
-      referenced_numbers.each do |number|
-        dep_issue = project_issues[number]
-        next unless dep_issue
+      referenced_numbers.flat_map do |number|
+        existing_by_reference[[ *source_key, number ]]&.map(&:depends_on_issue) || [ project_issues[number] ].compact
+      end.each do |dep_issue|
+        number = dep_issue.github_number
         next if dep_issue.id == issue.id
 
         requires_deployment = local_deps[number]
@@ -688,7 +693,8 @@ module Issues
       adj = adjacency || IssueDependency.account_adjacency(account)
 
       cross_refs = cross_deps.keys
-      project_lookup = build_project_lookup(account, cross_refs, current_local_by_id.values)
+      existing_by_reference = dependencies_by_reference(current_local_by_id.values)
+      project_lookup = build_project_lookup(account, cross_refs)
       issues_by_project = build_issue_lookup(project_lookup, cross_refs)
 
       cross_refs.each do |owner, repo, number|
@@ -700,8 +706,16 @@ module Issues
         # self-repo cross-ref (e.g. "Depends on owner/repo#N") cannot silently
         # downgrade a dep that a local "Awaits deployment of #N" already
         # promoted. Mirrors the stickiness contract enforced by merge_refs.
-        if project&.id == issue.project_id && local_deps[number]
+        if project_key == issue_repository_key(issue.project) && local_deps[number]
           requires_deployment = true
+        end
+
+        if (existing = existing_by_reference[[ account.id, *project_key, number ]])
+          existing.each do |dependency|
+            resolved_ids << dependency.depends_on_issue_id
+            update_dependency(dependency, requires_deployment, declaration)
+          end
+          next
         end
 
         if project
@@ -843,7 +857,7 @@ module Issues
     end
 
     # Batch-loads projects for all unique issue-repository pairs in cross_refs.
-    def build_project_lookup(account, cross_refs, current_dependencies)
+    def build_project_lookup(account, cross_refs)
       pairs = cross_refs
         .map { |owner, repo, _| [ owner.downcase, repo.downcase ] }
         .uniq
@@ -852,16 +866,12 @@ module Issues
       repository_lookup = projects.sort_by { |project| project.upstream_pr_target? ? 0 : 1 }.index_by do |project|
         issue_repository_key(project)
       end
-      preferred_lookup = current_dependencies.to_h do |dependency|
-        target = dependency.depends_on_issue
-        [ [ *issue_repository_key(target.project), target.github_number ], target.project ]
-      end
       source_key = issue_repository_key(issue.project)
 
       cross_refs.to_h do |owner, repo, number|
         key = [ owner.downcase, repo.downcase, number ]
         project = (issue.project if key.first(2) == source_key)
-        [ key, preferred_lookup[key] || project || repository_lookup[key.first(2)] ]
+        [ key, project || repository_lookup[key.first(2)] ]
       end
     end
 
@@ -873,6 +883,13 @@ module Issues
       end.join(" OR ")
       values = pairs.flat_map { |owner, repo| [ owner, repo, "#{owner}/#{repo}" ] }
       account.projects.where(conditions, *values)
+    end
+
+    def dependencies_by_reference(dependencies)
+      dependencies.group_by do |dependency|
+        target = dependency.depends_on_issue
+        [ target.project.account_id, *issue_repository_key(target.project), target.github_number ]
+      end
     end
 
     def issue_repository_key(project)

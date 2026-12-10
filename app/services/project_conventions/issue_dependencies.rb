@@ -25,9 +25,6 @@ module ProjectConventions
     # Appends only missing dependency lines and preserves any content after a
     # mid-body dependency heading.
     def append_dependency_lines(project:, github_numbers: [], dependency_references: [], body:, resolved: nil) # @spec DEPENDENCY-DECLARATIONS-013
-      body = remove_superseded_local_lines(
-        project:, github_numbers:, dependency_references:, body:, resolved:
-      )
       lines = new_dependency_lines(project:, github_numbers:, dependency_references:, body:, resolved:)
       return body if lines.empty?
 
@@ -62,17 +59,6 @@ module ProjectConventions
       body.match?(/\b#{pattern}\b/)
     end
 
-    def remove_superseded_local_lines(project:, github_numbers:, dependency_references:, body:, resolved:)
-      qualified_numbers = dependency_references.map(&:first).uniq - github_numbers
-      local_lines = qualified_numbers.flat_map do |github_number|
-        [ depends_on_line(project:, github_number:, resolved:),
-          deployment_line(project:, github_number:, resolved:) ]
-      end
-      local_lines.reduce(body) do |updated_body, line|
-        updated_body.gsub(/^[ \t]*- #{Regexp.escape(line)}[ \t]*(?:\r?\n|\z)/, "")
-      end
-    end
-
     def insert_under_heading(body:, heading:, lines:)
       heading_start = body.index(heading)
       remainder = body[(heading_start + heading.length)..].to_s
@@ -81,7 +67,7 @@ module ProjectConventions
       [ body[0...heading_start].rstrip, heading, updated_section, trailing.to_s.lstrip ]
         .reject(&:blank?).join("\n\n")
     end
-    private_class_method :new_dependency_lines, :dependency_line_present?, :remove_superseded_local_lines,
+    private_class_method :new_dependency_lines, :dependency_line_present?,
       :insert_under_heading
   end
 end

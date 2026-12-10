@@ -82,7 +82,7 @@ RSpec.describe ProjectConventions::IssueDependencies do
   end
 
   # @spec DEPENDENCY-DECLARATIONS-013
-  it "replaces a superseded generated local declaration with its qualified target" do
+  it "retains a local declaration when there is no provenance that it was superseded" do
     result = described_class.append_dependency_lines(
       project: first_project,
       dependency_references: [ [ 34, "viamin/crystalball" ] ],
@@ -90,7 +90,7 @@ RSpec.describe ProjectConventions::IssueDependencies do
       resolved:
     )
 
-    expect(result).to eq("## Blockers\n\n- Requires viamin/crystalball#34")
+    expect(result).to eq("## Blockers\n\n- Requires #34\n- Requires viamin/crystalball#34")
   end
 
   # @spec DEPENDENCY-DECLARATIONS-013

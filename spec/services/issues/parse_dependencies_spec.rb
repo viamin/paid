@@ -638,6 +638,43 @@ RSpec.describe Issues::ParseDependencies do
         end
       end
 
+      # @spec DEPENDENCY-DECLARATIONS-013
+      it "retains local deployment wording beside a qualified shared-repository alias" do
+        direct_project = create(:project, account:, owner: "viamin", repo: "paid")
+        upstream_project = create(:project, :upstream_pr_target, account:,
+          owner: "fork-owner", repo: "paid-fork", upstream_full_name: "viamin/paid")
+        create(:issue, project: direct_project, github_number: 4)
+        tracked = create(:issue, project: upstream_project, github_number: 4)
+        issue = create(:issue, project: direct_project,
+          body: "Blocked by deployment of #4; Depends on viamin/paid#4")
+        edge = create(:issue_dependency, issue:, depends_on_issue: tracked)
+
+        described_class.call(issue:)
+
+        expect(issue.dependencies.reload).to contain_exactly(tracked)
+        expect(edge.reload.requires_deployment?).to be(true)
+        expect(issue.issue_dependencies.pluck(:id)).to eq([ edge.id ])
+      end
+
+      # @spec DEPENDENCY-DECLARATIONS-013
+      [ "Depends on #4", "Depends on viamin/paid#4", "Blocked by deployment of #4; Depends on viamin/paid#4" ].each do |declaration|
+        it "retains all existing shared-repository bindings for #{declaration}" do
+          direct_project = create(:project, account:, owner: "viamin", repo: "paid")
+          upstream_project = create(:project, :upstream_pr_target, account:,
+            owner: "fork-owner", repo: "paid-fork", upstream_full_name: "viamin/paid")
+          direct = create(:issue, project: direct_project, github_number: 4)
+          upstream = create(:issue, project: upstream_project, github_number: 4)
+          issue = create(:issue, project: direct_project, body: declaration)
+          edges = [ direct, upstream ].map { |target| create(:issue_dependency, issue:, depends_on_issue: target) }
+
+          described_class.call(issue:)
+
+          expect(issue.dependencies.reload).to contain_exactly(direct, upstream)
+          expect(issue.issue_dependencies.pluck(:id)).to match_array(edges.map(&:id))
+          expect(edges.map { |edge| edge.reload.requires_deployment? }).to eq([ declaration.start_with?("Blocked") ] * 2)
+        end
+      end
+
       it "creates external dependency when project is not synced" do
         issue = create(:issue, project: project,
                        body: "Depends on unknown-org/unknown-repo#9042")
