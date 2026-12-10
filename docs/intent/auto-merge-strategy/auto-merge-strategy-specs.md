@@ -309,7 +309,7 @@
   *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`,
   `spec/temporal/activities/complete_existing_pr_run_activity_spec.rb`.
 
-- [ ] **AUTO-MERGE-013** — When a merge-conflict repair is scope-assessed with
+- [x] **AUTO-MERGE-013** — When a merge-conflict repair is scope-assessed with
   fewer than the file-count truncation guard's compare files, the assessment
   input SHALL carry the complete immutable result-path inventory: every path
   changed in the pre-run-to-result range SHALL be listed, and a path whose
