@@ -646,8 +646,12 @@ RSpec.describe Issues::ParseDependencies do
         create(:issue, project: direct_project, github_number: 4)
         tracked = create(:issue, project: upstream_project, github_number: 4)
         issue = create(:issue, project: direct_project,
-          body: "Blocked by deployment of #4; Depends on viamin/paid#4")
+          body: "Blocked by deployment of #4\nDepends on viamin/paid#4")
         edge = create(:issue_dependency, issue:, depends_on_issue: tracked)
+
+        local, qualified = described_class.extract(body: issue.body)
+        expect(local).to eq(4 => true)
+        expect(qualified).to eq([ "viamin", "paid", 4 ] => false)
 
         described_class.call(issue:)
 
@@ -657,7 +661,7 @@ RSpec.describe Issues::ParseDependencies do
       end
 
       # @spec DEPENDENCY-DECLARATIONS-013
-      [ "Depends on #4", "Depends on viamin/paid#4", "Blocked by deployment of #4; Depends on viamin/paid#4" ].each do |declaration|
+      [ "Depends on #4", "Depends on viamin/paid#4", "Blocked by deployment of #4\nDepends on viamin/paid#4" ].each do |declaration|
         it "retains all existing shared-repository bindings for #{declaration}" do
           direct_project = create(:project, account:, owner: "viamin", repo: "paid")
           upstream_project = create(:project, :upstream_pr_target, account:,
