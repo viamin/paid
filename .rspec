@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern {spec/config/application_job_queue_priority_spec.rb,spec/jobs/pull_request_implementation_link_backfill_job_spec.rb}
+--seed 6011
+--format json
+--out tmp/test_prof/rspec-6011-queue-red.json
