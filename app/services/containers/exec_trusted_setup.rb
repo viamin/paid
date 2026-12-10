@@ -3,6 +3,15 @@
 module Containers
   # Only control-plane setup uses this boundary; agent commands use ordinary exec.
   class ExecTrustedSetup
+    class ExecutionError < Docker::Error::DockerError
+      attr_reader :stderr
+
+      def initialize(message, stderr:)
+        super(message)
+        @stderr = stderr
+      end
+    end
+
     EXECUTABLES = { "sh" => "/bin/sh", "/bin/sh" => "/bin/sh",
       "chown" => "/usr/bin/chown", "/usr/bin/chown" => "/usr/bin/chown",
       "mkdir" => "/usr/bin/mkdir", "chmod" => "/usr/bin/chmod" }.freeze
@@ -38,7 +47,9 @@ module Containers
       unless result.is_a?(Array) && result[2].is_a?(Integer)
         raise Docker::Error::DockerError, "Trusted setup failed without an exit status"
       end
-      raise Docker::Error::DockerError, "Trusted setup exited with #{result[2]}" unless result[2].zero?
+      unless result[2].zero?
+        raise ExecutionError.new("Trusted setup exited with #{result[2]}", stderr: Array(result[1]).join)
+      end
 
       result
     end

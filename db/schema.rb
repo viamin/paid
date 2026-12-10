@@ -2076,7 +2076,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
     t.string "reviewed_head_sha", comment: "Head SHA the feature's current open decisions/evidence were generated against. When it differs from head_sha, the PR moved after discovery and approval is held until Paid re-evaluates the new head."
     t.datetime "updated_at", null: false
     t.index ["feature_intent_id", "pull_request_number"], name: "index_feature_intent_design_prs_unique_pr", unique: true
-    t.index ["feature_intent_id"], name: "index_feature_intent_design_prs_on_feature_intent_id"
     t.index ["pull_request_number"], name: "index_feature_intent_design_prs_on_pull_request_number"
   end
 
@@ -2711,6 +2710,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
     t.string "github_state", null: false
     t.datetime "github_updated_at", null: false
     t.boolean "hold_for_review", default: false, null: false, comment: "Local per-PR human-review hold used in ignored label mode."
+    t.string "inherited_priority_label"
     t.boolean "is_pull_request", default: false, null: false
     t.datetime "issue_analysis_backoff_set_at", comment: "When the current automatic analyze_issue provider-exhaustion backoff window was recorded."
     t.datetime "issue_analysis_next_attempt_at", comment: "When automatic analyze_issue retries become eligible again after provider exhaustion."
@@ -2853,8 +2853,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
     t.index ["content_tsvector"], name: "index_knowledge_chunks_on_content_tsvector", using: :gin
     t.index ["knowledge_artifact_id"], name: "index_knowledge_chunks_on_knowledge_artifact_id"
     t.index ["project_id", "status", "knowledge_artifact_id", "sequence"], name: "idx_knowledge_chunks_project_status_artifact_sequence"
-    t.index ["project_id", "status"], name: "index_knowledge_chunks_on_project_id_and_status"
-    t.index ["project_id"], name: "index_knowledge_chunks_on_project_id"
   end
 
   create_table "knowledge_links", force: :cascade do |t|
@@ -3902,7 +3900,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
     t.datetime "updated_at", null: false
     t.index ["mcp_server_definition_id"], name: "index_project_mcp_servers_on_mcp_server_definition_id"
     t.index ["project_id", "mcp_server_definition_id"], name: "idx_project_mcp_servers_unique", unique: true
-    t.index ["project_id"], name: "index_project_mcp_servers_on_project_id"
   end
 
   create_table "project_memberships", force: :cascade do |t|
@@ -4057,7 +4054,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
     t.index ["account_id", "github_id"], name: "index_projects_on_account_id_and_github_id", unique: true
     t.index ["account_id", "last_agent_run_at"], name: "index_projects_on_account_id_and_last_agent_run_at"
     t.index ["account_id", "last_github_activity_at"], name: "index_projects_on_account_id_and_last_github_activity_at"
-    t.index ["account_id"], name: "index_projects_on_account_id"
     t.index ["created_by_id"], name: "index_projects_on_created_by_id"
     t.index ["git_push_fallback_token_id"], name: "index_projects_on_git_push_fallback_token_id"
     t.index ["github_installation_id"], name: "index_projects_on_github_installation_id"
@@ -4179,6 +4175,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
     t.index ["project_id"], name: "index_provisioning_intents_on_project_id"
     t.index ["provider_resource_id"], name: "index_provisioning_intents_on_provider_resource_id", where: "(provider_resource_id IS NOT NULL)"
     t.index ["status", "created_at"], name: "index_provisioning_intents_on_status_and_created_at"
+  end
+
+  create_table "pull_request_implementation_links", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "evidence", null: false
+    t.bigint "issue_id", null: false
+    t.bigint "pull_request_id", null: false
+    t.datetime "updated_at", null: false
+    t.index ["issue_id"], name: "index_pull_request_implementation_links_on_issue_id"
+    t.index ["pull_request_id", "issue_id"], name: "index_pr_implementation_links_on_pr_and_issue", unique: true
+    t.index ["pull_request_id"], name: "index_pull_request_implementation_links_on_pull_request_id"
   end
 
   create_table "quality_gate_events", comment: "Records each threshold breach and recovery observed by the quality gate system.", force: :cascade do |t|
@@ -4571,7 +4578,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
     t.index ["container_id"], name: "index_service_container_metrics_on_container_id"
     t.index ["recorded_at"], name: "index_service_container_metrics_on_recorded_at"
     t.index ["service_container_id", "recorded_at"], name: "index_service_container_metrics_on_container_and_recorded"
-    t.index ["service_container_id"], name: "index_service_container_metrics_on_service_container_id"
   end
 
   create_table "service_containers", force: :cascade do |t|
@@ -5782,6 +5788,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
   add_foreign_key "provisioning_intents", "accounts"
   add_foreign_key "provisioning_intents", "agent_runs"
   add_foreign_key "provisioning_intents", "projects"
+  add_foreign_key "pull_request_implementation_links", "issues"
+  add_foreign_key "pull_request_implementation_links", "issues", column: "pull_request_id"
   add_foreign_key "quality_gate_events", "projects"
   add_foreign_key "quality_gate_events", "quality_metrics"
   add_foreign_key "quality_gate_events", "quality_thresholds"
@@ -7259,12 +7267,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
       CREATE TRIGGER logidze_on_style_guides BEFORE INSERT OR UPDATE ON public.style_guides FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_supervisor_incident_audit_update, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
-  SQL
-
   create_trigger :enforce_supervisor_audit_incident_tenant, sql_definition: <<-SQL
       CREATE TRIGGER enforce_supervisor_audit_incident_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_audit_incident_tenant()
+  SQL
+
+  create_trigger :prevent_supervisor_incident_audit_update, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
   SQL
 
   create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
@@ -8106,6 +8114,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
   execute <<~SQL
     ALTER TABLE "public"."provisioning_intents" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."provisioning_intents" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
+    ALTER TABLE "public"."pull_request_implementation_links" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."pull_request_implementation_links" FORCE ROW LEVEL SECURITY;
   SQL
 
   execute <<~SQL
@@ -10572,6 +10585,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
    FROM (agent_runs
      JOIN projects ON ((projects.id = agent_runs.project_id)))
   WHERE ((agent_runs.id = provisioning_intents.agent_run_id) AND (projects.account_id = paid_current_account_id()))))))));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."pull_request_implementation_links"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (EXISTS ( SELECT 1
+   FROM ((issues pull_requests
+     JOIN issues source_issues ON (((source_issues.id = pull_request_implementation_links.issue_id) AND (source_issues.project_id = pull_requests.project_id))))
+     JOIN projects ON ((projects.id = pull_requests.project_id)))
+  WHERE ((pull_requests.id = pull_request_implementation_links.pull_request_id) AND (projects.account_id = paid_current_account_id()))))))
+      WITH CHECK ((paid_tenant_bypass() OR (EXISTS ( SELECT 1
+   FROM ((issues pull_requests
+     JOIN issues source_issues ON (((source_issues.id = pull_request_implementation_links.issue_id) AND (source_issues.project_id = pull_requests.project_id))))
+     JOIN projects ON ((projects.id = pull_requests.project_id)))
+  WHERE ((pull_requests.id = pull_request_implementation_links.pull_request_id) AND (projects.account_id = paid_current_account_id()))))));
   SQL
 
   execute <<~SQL

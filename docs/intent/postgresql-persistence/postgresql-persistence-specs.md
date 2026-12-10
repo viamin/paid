@@ -38,6 +38,13 @@
   *Code:* `EnableTenantRowLevelSecurity`,
   `AllowTenantReadsOfGlobalContextIntakeQuestions`, `TenantContext`.
 
+- [x] **POSTGRESQL-PERSISTENCE-031** — Pull-request implementation links SHALL
+  force row-level security. Tenant reads SHALL expose only links whose pull
+  request and source issue belong to the current account, and direct writes
+  SHALL require both issues to belong to the same project.
+  *Tests:* `spec/security/tenant_context_spec.rb`.
+  *Code:* `CreatePullRequestImplementationLinks`.
+
 - [x] **POSTGRESQL-PERSISTENCE-008** — When a data migration reads or writes
   account-less global records on tenant-scoped tables, it SHALL run under
   `TenantContext.with_system_access` so row locks and writes are not rejected by
@@ -252,6 +259,18 @@
   *Tests:* `spec/migrations/validate_project_delegation_postures_level_constraint_spec.rb`.
   *Code:* `ValidateProjectDelegationPosturesLevelConstraint`.
 
+- [x] **POSTGRESQL-PERSISTENCE-PROJECT-MCP-SERVER-INDEX-001** — When removing
+  the redundant project_mcp_servers project-id index, the migration SHALL
+  verify the original nonunique full default-btree prefix definition and a
+  valid full unique btree coverer on (project_id, mcp_server_definition_id)
+  before concurrent removal. It SHALL reject incompatible target or coverer
+  definitions without mutation, restore the exact prefix on rollback, reject
+  an incompatible or invalid existing rollback target, preserve records and other indexes,
+  and permit reapplication. Migration tests SHALL own their schema and leave
+  the shared project_mcp_servers catalog unchanged.
+  *Tests:* `spec/migrations/remove_project_mcp_servers_project_id_index_spec.rb`.
+  *Code:* `RemoveProjectMcpServersProjectIdIndex`.
+
 - [x] **POSTGRESQL-PERSISTENCE-042** — When removing the redundant
   `remediation_decisions` account index, the migration SHALL preserve records
   and all other index definitions, require the original nonunique account key
@@ -261,3 +280,45 @@
   *Issue:* #5863.
   *Tests:* `spec/migrations/remove_redundant_remediation_account_index_spec.rb`.
   *Code:* `RemoveRedundantRemediationAccountIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-PROJECT-ACCOUNT-INDEX-001** — When removing
+  the redundant projects account index, the migration SHALL require the original
+  nonunique full default-btree prefix and a valid full nonunique btree coverer
+  on `(account_id, active)` before concurrent removal. It SHALL reject changed
+  target or coverer definitions without mutation, restore or verify a valid
+  original prefix on rollback, preserve records and other indexes, and permit
+  reapplication. Tests SHALL own their schema and preserve the public catalog.
+  *Tests:* `spec/migrations/remove_redundant_projects_account_id_index_spec.rb`.
+  *Code:* `RemoveRedundantProjectsAccountIdIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-SERVICE-METRICS-INDEX-001** — When removing the redundant
+  `service_container_metrics` service-container index, the migration SHALL
+  require the original nonunique full default-btree prefix and a valid full
+  nonunique btree coverer on `(service_container_id, recorded_at)` before
+  concurrent removal. It SHALL reject incompatible catalog definitions without
+  mutation, restore the original prefix on rollback, reject an incompatible or
+  invalid existing rollback target, preserve rows and other indexes, and permit
+  reapplication. Isolated-schema tests SHALL preserve the public catalog and
+  verify the retained lookup plan with representative selective data.
+  *Tests:* `spec/migrations/remove_redundant_service_container_metrics_index_spec.rb`.
+  *Code:* `RemoveRedundantServiceContainerMetricsIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-FEATURE-INTENT-DESIGN-PR-INDEX-001** — When removing the feature-intent
+  design-PR prefix index, the migration SHALL verify the original full nonunique
+  default-btree target and a valid full unique btree coverer on
+  `(feature_intent_id, pull_request_number)` before concurrent removal. It SHALL
+  reject changed definitions without mutation, restore or verify the original
+  valid prefix on rollback, and permit reapplication while preserving records
+  and other indexes. Tests SHALL own their schema and preserve public catalogs.
+  *Tests:* `spec/migrations/remove_redundant_index_for_pg_hero5549_spec.rb`.
+  *Code:* `RemoveRedundantIndexForPgHero5549`.
+
+- [x] **POSTGRESQL-PERSISTENCE-KNOWLEDGE-CHUNK-INDEXES-001** — Knowledge-chunk prefix cleanup SHALL verify
+  both original full nonunique default-btree definitions and the valid full
+  nonunique coverer on `(project_id, status, knowledge_artifact_id, sequence)`
+  before concurrent removal. It SHALL preserve rows and unrelated indexes,
+  recover partial removal, and verify every existing rollback target before
+  restoring either missing prefix. Invalid restored targets SHALL be rejected.
+  Tests SHALL own their schema and preserve the public catalog.
+  *Tests:* `spec/migrations/remove_redundant_index_for_pg_hero5590_spec.rb`.
+  *Code:* `RemoveRedundantIndexForPgHero5590`.

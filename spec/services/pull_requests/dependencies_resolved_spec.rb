@@ -40,6 +40,19 @@ RSpec.describe PullRequests::DependenciesResolved do
     end
   end
 
+  context "when the project uses a configured dependency heading" do
+    let(:body) { "## Blockers\n- Requires #41" }
+
+    # @spec DEPENDENCY-DECLARATIONS-005 DEPENDENCY-DECLARATIONS-013
+    it "keeps an unresolved custom-section prerequisite blocking merge" do
+      create(:project_convention_override, project:, key: "issue_dependency_format",
+        value: { "depends_on_prefix" => "Requires", "blocked_by_prefix" => "Awaits", "heading" => "## Blockers" })
+      expect(collector).to receive(:dependency_resolved?).with(number: 41).and_return(false)
+
+      expect(call).to be(false)
+    end
+  end
+
   context "when a dependency section contains an implementation inventory" do
     let(:body) do
       <<~BODY

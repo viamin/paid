@@ -33,6 +33,25 @@ check compares their checked-in schema files and rejects shared tables, so a
 dump from a contaminated database cannot silently commit cable tables into
 the primary schema.
 
+Duplicate-index findings raised by the development PgHero Overview scanner
+are resolved by dropping the covered index, never the covering one, through a
+reversible concurrent migration that verifies a valid, non-partial covering
+index exists in the catalog before removing anything; rollback re-creates the
+dropped index.
+`project_mcp_servers` relies on `idx_project_mcp_servers_unique` as its sole
+`project_id` access path, and tables gaining a composite index whose leading
+column matches an existing single-column index should not keep both.
+
+The project MCP migration accepts only the original nonunique, non-partial
+project-id btree prefix with default ordering and operator classes and no
+included columns or NULL-distinctness change. With a target present, an
+incompatible target definition or unsuitable coverer raises before mutation so
+migration history cannot record a silent no-op. An already-removed target is idempotent; rollback
+restores the prefix or verifies an existing valid exact definition. Removal may
+discard an invalid original prefix behind a valid coverer, permitting recovery
+from interrupted concurrent operations. Catalog regression
+tests use an isolated schema and preserve the shared table's complete catalog.
+
 Routine `bin/dev-update` setup and migration commands consume committed schema
 artifacts without automatically dumping local database state back into them.
 They set `PAID_SKIP_AUTO_SCHEMA_DUMP=1` only for those commands. Normal migration
@@ -73,6 +92,12 @@ schema-loaded or newer database retains enforcement without duplicate-trigger
 failures. Corrective rollback retains the current guards rather than
 restoring weaker legacy enforcement.
 
+Projects account-index cleanup retains the valid full nonunique
+`(account_id, active)` btree coverer and removes only the original nonunique,
+full default-btree account prefix. Changed target or coverer definitions fail
+before removal; rollback restores or verifies a valid exact original prefix.
+Tests own their schema and preserve shared rows, indexes and tenant policies.
+
 Tenant isolation is enforced in PostgreSQL with helper functions driven by
 `paid.current_account_id` and `paid.bypass_tenant_rls`. The application also
 guards against unsafe runtime roles that would bypass those policies. The
@@ -82,8 +107,10 @@ database-backed CI workflows start their PostgreSQL service with the bootstrap
 role, then create and use a dedicated non-superuser application role for Rails
 database tasks. The shipped policy set does not just hide rows on reads; it also rejects
 cross-tenant join rows and direct-account writes whose foreign keys point at a
-different tenant. A project credential transition accepts either a GitHub token
-or a GitHub App installation only when it belongs to the project's account.
+different tenant. Pull-request implementation links require both issue foreign
+keys to resolve to the current account and the same project. A project credential
+transition accepts either a GitHub token or a GitHub App installation only when
+it belongs to the project's account.
 Explicitly global catalog rows needed by a tenant workflow are exposed through
 read-only policies; tenant mutations remain project-scoped.
 CI grants its dedicated test runtime role `CREATEROLE` so
@@ -129,6 +156,12 @@ covered by a valid, non-partial B-tree index with the same leading columns.
 Removal and recreation run concurrently; rollback restores the original
 index definition while preserving the covering index and application rows.
 
+Feature-intent design-PR cleanup verifies the exact original nonunique full
+default-btree prefix and the valid full unique composite coverer on
+`(feature_intent_id, pull_request_number)`. Changed definitions fail before
+mutation; rollback restores or verifies the original prefix. Isolated-schema
+regressions preserve shared rows and catalogs.
+
 Project audit history excludes operational activity timestamps, cost/token totals,
 and `updated_at` itself. Logidze retains each substantive version's timestamp in
 its `ts` metadata, so ignoring `updated_at` prevents otherwise excluded writes
@@ -162,6 +195,17 @@ while retaining the valid full account/diagnosis-date budget lookup and all
 other indexes. Migration guards reject a changed uniqueness contract or missing,
 partial, invalid or differently keyed budget coverer before removing the prefix.
 Rollback restores the original account index.
+
+Prefix-redundant nonunique btree indexes are removed with reversible concurrent
+migrations when a valid retained index has the redundant index's columns as its
+leading key. The migration coverage verifies removal, rollback, reapplication,
+and the retained lookup path before the canonical schema dump is updated.
+
+Service-container metrics cleanup requires the original full nonunique
+service-container btree prefix and a valid full nonunique composite coverer.
+Changed prefix or coverer definitions fail before removal. Rollback restores
+or verifies a valid exact original prefix. Tests own their schema, preserve
+shared tables and retain a selective lookup-plan check over representative data.
 
 ## Deferred Work
 
@@ -215,3 +259,8 @@ the validation calls are not reversible command-recorder operations. Each
 original Rails-generated migration and its two
 catalog regression examples remain separately traceable; canonical schema changes
 come from Rails dumping the migrated isolated database.
+
+Knowledge-chunk cleanup validates both original prefix definitions before
+removing either behind the exact valid retained compound index. Rollback
+checks every existing target before recreating missing prefixes, so catalog
+drift cannot leave a partially restored repair. Tests use isolated schemas.
