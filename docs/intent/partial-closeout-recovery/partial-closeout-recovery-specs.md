@@ -4,7 +4,7 @@
 > recoverable (#4120). Status markers: `[x]` implemented · `[ ]` active gap ·
 > `[D]` deferred. Each ID is a grep target (`grep -r PARTIAL-CLOSEOUT-001`).
 
-- [x] **PARTIAL-CLOSEOUT-070** — When the system cancels an acceptance audit
+- [ ] **PARTIAL-CLOSEOUT-070** — When the system cancels an acceptance audit
   before execution because its governing authority was withdrawn, Paid SHALL
   record a typed deferral marker in the same run update as cancellation.
   Phase cancellations of non-audit work SHALL NOT carry this
@@ -15,8 +15,12 @@
   permit a fresh request with the current policy signature without restarting
   or rewriting the cancelled execution. Nondelegated audits SHALL report their
   actual phase blocker rather than a closure withdrawal that never occurred.
-  Intentional cancellations and cancellations after execution started SHALL
-  NOT be revived. Repeated sweeps SHALL retain one open request and one live
+  An automatic, never-started pre-marker acceptance audit with the exact
+  historical system-generated phase-disabled cancellation value MAY recover
+  through those same guards. Other unmarked and intentional cancellations,
+  and cancellations after execution started SHALL NOT be revived. Partial
+  cancellation metadata SHALL merge with current persisted metadata under the
+  run lock, preserving unrelated keys. Repeated sweeps SHALL retain one open request and one live
   audit; recovery SHALL NOT grant coding or closure authority.
   *Code:* `AgentRuns::RecheckIssueEligibility`, `AgentRun#cancel!`,
   `PartialCloseouts::AutoAudit`.

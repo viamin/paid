@@ -1814,6 +1814,35 @@ RSpec.describe AgentRun do
     end
 
     describe "#cancel!" do
+      # @spec PARTIAL-CLOSEOUT-070
+      it "merges partial cancellation metadata with the current locked record" do
+        run = create(:agent_run, external_metadata: { "existing" => true, "replace" => "old" })
+        described_class.find(run.id).update!(external_metadata: run.external_metadata.merge("concurrent" => true))
+
+        run.cancel!(external_metadata: { "replace" => "new", "authorization_withdrawn" => true })
+
+        expect(run.reload.external_metadata).to eq(
+          "existing" => true, "concurrent" => true, "replace" => "new", "authorization_withdrawn" => true
+        )
+      end
+
+      # @spec PARTIAL-CLOSEOUT-070
+      it "preserves metadata when cancellation supplies no additions" do
+        run = create(:agent_run, external_metadata: { "existing" => true })
+
+        run.cancel!
+
+        expect(run.reload.external_metadata).to eq("existing" => true)
+      end
+
+      # @spec PARTIAL-CLOSEOUT-070
+      it "does not merge metadata into an already terminal run" do
+        run = create(:agent_run, :completed, external_metadata: { "existing" => true })
+
+        expect(run.cancel!(external_metadata: { "new" => true })).to be false
+        expect(run.reload.external_metadata).to eq("existing" => true)
+      end
+
       it "sets status to cancelled with duration" do
         started_time = 5.minutes.ago
         agent_run = create(:agent_run, status: "running", started_at: started_time)

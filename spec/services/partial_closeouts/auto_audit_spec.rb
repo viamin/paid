@@ -392,6 +392,72 @@ RSpec.describe PartialCloseouts::AutoAudit do
       run
     end
 
+    # @spec PARTIAL-CLOSEOUT-070
+    def legacy_phase_deferral(started: false)
+      old = cancelled_audit(system_deferral: false, started:)
+      old.update!(error_message: "Authorization for analyze_issue was withdrawn before the run started " \
+        "(phase_disabled); it will be re-seeded when the phase permits it again")
+      old
+    end
+
+    it "recovers the pre-marker system cancellation under current delegated authority" do
+      delegate_closure
+      configure_audit_phases(preparation: false)
+      old = legacy_phase_deferral
+      historical = old.attributes
+      request = old.continuation_request
+      expect(described_class.retry_state(issue)).to be_nil
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run.id).not_to eq(old.id)
+      expect(result.agent_run.continuation_request.evidence.fetch("closeout_policy_signature"))
+        .to eq(Issues::AutoResolveCloseout.authority_signature(issue))
+      expect(old.reload.attributes).to eq(historical)
+      expect(request.reload.status).to eq("consumed")
+    end
+
+    it "does not recover a pre-marker cancellation after execution started" do
+      legacy_phase_deferral(started: true)
+
+      expect(described_class.call(issue:).code).to eq(:already_audited)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "does not recover a manual cancellation even with the historical system message" do
+      old = legacy_phase_deferral
+      old.update!(trigger_type: "manual")
+
+      expect(described_class.call(issue:).code).to eq(:already_audited)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "does not infer a system deferral from similar cancellation prose" do
+      old = legacy_phase_deferral
+      old.update!(error_message: old.error_message + " (operator cancelled)")
+
+      expect(described_class.call(issue:).code).to eq(:already_audited)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "keeps legacy deferrals inside the same source-generation attempt budget" do
+      3.times { legacy_phase_deferral }
+
+      expect(described_class.call(issue:).code).to eq(:retry_exhausted)
+      expect(described_class.retry_state(issue).code).to eq(:retry_exhausted)
+      expect(issue.agent_runs.count).to eq(3)
+    end
+
+    it "does not recover a legacy delegated cancellation after closure authority is revoked" do
+      delegate_closure
+      legacy_phase_deferral
+      project.delegation_posture.update!(level: "conservative", revision: 2, enabled_action_classes: [])
+
+      expect(described_class.call(issue:).code).to eq(:closure_authority_withdrawn)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
     it "recovers a delegated deferral without enabling issue preparation or reviving history" do
       delegate_closure
       configure_audit_phases(preparation: false)

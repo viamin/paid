@@ -1285,8 +1285,12 @@ phase blocker, not as withdrawn closure authority.
 A fresh audit passes ordinary admission under the issue lock, retaining the
 old cancelled run and consumed request. Every attempt still counts against
 the existing source-generation budget, and the one-open-request and active-run
-constraints remain in force. A cancellation without the system marker or
-after execution started remains terminal for that generation. Recovery never
+constraints remain in force. For pre-marker history, only an automatic,
+never-started acceptance audit with the exact historical system-generated
+phase-disabled cancellation value qualifies for the same bounded recovery.
+Other unmarked cancellations and all cancellations after execution started
+remain terminal for that generation. Cancellation metadata is merged with the
+current persisted metadata under the run lock, preserving unrelated keys. Recovery never
 turns scheduling priority into authority, starts replacement coding, or
 accepts the issue.
 
