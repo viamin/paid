@@ -293,3 +293,13 @@
   rollback, reapplication, and a lookup plan using the retained index.
   *Tests:* `spec/migrations/remove_redundant_service_container_metrics_index_spec.rb`.
   *Code:* `RemoveRedundantServiceContainerMetricsIndex`.
+
+- [ ] **POSTGRESQL-PERSISTENCE-FEATURE-INTENT-DESIGN-PR-INDEX-001** — When removing the feature-intent
+  design-PR prefix index, the migration SHALL verify the original full nonunique
+  default-btree target and a valid full unique btree coverer on
+  `(feature_intent_id, pull_request_number)` before concurrent removal. It SHALL
+  reject changed definitions without mutation, restore or verify the original
+  valid prefix on rollback, and permit reapplication while preserving records
+  and other indexes. Tests SHALL own their schema and preserve public catalogs.
+  *Tests:* `spec/migrations/remove_redundant_index_for_pg_hero5549_spec.rb`.
+  *Code:* `RemoveRedundantIndexForPgHero5549`.

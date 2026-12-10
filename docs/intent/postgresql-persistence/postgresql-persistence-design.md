@@ -150,6 +150,12 @@ covered by a valid, non-partial B-tree index with the same leading columns.
 Removal and recreation run concurrently; rollback restores the original
 index definition while preserving the covering index and application rows.
 
+Feature-intent design-PR cleanup verifies the exact original nonunique full
+default-btree prefix and the valid full unique composite coverer on
+`(feature_intent_id, pull_request_number)`. Changed definitions fail before
+mutation; rollback restores or verifies the original prefix. Isolated-schema
+regressions preserve shared rows and catalogs.
+
 Project audit history excludes operational activity timestamps, cost/token totals,
 and `updated_at` itself. Logidze retains each substantive version's timestamp in
 its `ts` metadata, so ignoring `updated_at` prevents otherwise excluded writes
