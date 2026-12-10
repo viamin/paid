@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern {spec/migrations/remove_redundant_index_for_pg_hero5590_spec.rb,spec/migrations/remove_redundant_projects_account_id_index_spec.rb,spec/migrations/remove_redundant_service_container_metrics_index_spec.rb}
+--seed 5746
+--format json
+--out tmp/test_prof/rspec-5746-review-red.json
