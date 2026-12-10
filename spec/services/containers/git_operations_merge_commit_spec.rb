@@ -175,11 +175,40 @@ RSpec.describe Containers::GitOperations do
   end
 
   it "still validates an imported lockfile before publishing" do # @spec CONTAINER-RUNTIME-087
-    lock = "GEM\n  remote: https://rubygems.org/\n  specs:\n    prism (2.1.0)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  prism\n\nCHECKSUMS\n  prism (2.1.0) sha256=invalid\n\nBUNDLED WITH\n   4.0.14\n"
-    build_merge(extra: { "Gemfile" => 'source "https://rubygems.org"', "Gemfile.lock" => lock })
+    build_merge(extra: { "Gemfile" => 'source "https://rubygems.org"', "Gemfile.lock" => invalid_lockfile })
 
     expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /lockfile metadata/)
     expect(git("rev-parse", "HEAD")).to eq(fixture[:feature_head])
+  end
+
+  it "checks artifacts staged while provider verification is running" do # @spec CONTAINER-RUNTIME-087
+    build_merge
+    allow(client).to receive(:ref).with(project.full_name, "heads/main") do
+      write("late.sqlite3", "artifact")
+      git("add", "--", "late.sqlite3")
+      Sawyer::Resource.new(Sawyer::Agent.new("https://api.github.test"), object: { sha: fixture[:verified_base] })
+    end
+
+    expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /forbidden artifact/)
+    expect(git("rev-parse", "HEAD")).to eq(fixture[:feature_head])
+    expect(File).to exist(File.join(fixture.fetch(:repository), "late.sqlite3"))
+  end
+
+  it "checks lockfiles staged while provider verification is running" do # @spec CONTAINER-RUNTIME-087
+    build_merge
+    allow(client).to receive(:ref).with(project.full_name, "heads/main") do
+      write("Gemfile", 'source "https://rubygems.org"')
+      write("Gemfile.lock", invalid_lockfile)
+      git("add", "--", "Gemfile", "Gemfile.lock")
+      Sawyer::Resource.new(Sawyer::Agent.new("https://api.github.test"), object: { sha: fixture[:verified_base] })
+    end
+
+    expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /lockfile metadata/)
+    expect(git("rev-parse", "HEAD")).to eq(fixture[:feature_head])
+  end
+
+  def invalid_lockfile
+    "GEM\n  remote: https://rubygems.org/\n  specs:\n    prism (2.1.0)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  prism\n\nCHECKSUMS\n  prism (2.1.0) sha256=invalid\n\nBUNDLED WITH\n   4.0.14\n"
   end
 
   def build_merge(extra: {})

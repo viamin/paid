@@ -1390,7 +1390,8 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   ancestry to that tip. Local tracking refs SHALL NOT supply that authority.
   Missing, ambiguous, malformed or unavailable evidence SHALL retain the ordinary
   count. Agent edits and conflict resolutions differing from the parent SHALL
-  count; all staged paths SHALL retain artifact and lockfile validation. Rejection
+  count; the staged path list SHALL refresh after provider I/O, and all staged
+  paths SHALL retain artifact and lockfile validation. Rejection
   SHALL preserve merge metadata and staged work without changing limits, attempts
   or publication authority.
   *Tests:* `spec/services/containers/git_operations_merge_commit_spec.rb`,
