@@ -252,7 +252,7 @@
   *Tests:* `spec/migrations/validate_project_delegation_postures_level_constraint_spec.rb`.
   *Code:* `ValidateProjectDelegationPosturesLevelConstraint`.
 
-- [ ] **POSTGRESQL-PERSISTENCE-PROJECT-MCP-SERVER-INDEX-001** — When removing
+- [x] **POSTGRESQL-PERSISTENCE-PROJECT-MCP-SERVER-INDEX-001** — When removing
   the redundant project_mcp_servers project-id index, the migration SHALL
   verify the original nonunique full default-btree prefix definition and a
   valid full unique btree coverer on (project_id, mcp_server_definition_id)
