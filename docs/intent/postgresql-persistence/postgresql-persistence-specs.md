@@ -254,7 +254,7 @@
 
 - [ ] **POSTGRESQL-PERSISTENCE-PROJECT-MCP-SERVER-INDEX-001** — When removing
   the redundant project_mcp_servers project-id index, the migration SHALL
-  verify the original nonunique full default-btree prefix definition and a
+  verify a valid original nonunique full default-btree prefix definition and a
   valid full unique btree coverer on (project_id, mcp_server_definition_id)
   before concurrent removal. It SHALL reject incompatible target or coverer
   definitions without mutation, restore the exact prefix on rollback, reject

@@ -42,7 +42,7 @@ dropped index.
 `project_id` access path, and tables gaining a composite index whose leading
 column matches an existing single-column index should not keep both.
 
-The project MCP migration accepts only the original nonunique, non-partial
+The project MCP migration accepts only a valid original nonunique, non-partial
 project-id btree prefix with default ordering and operator classes and no
 included columns or NULL-distinctness change. With a target present, an
 incompatible target definition or unsuitable coverer raises before mutation so
