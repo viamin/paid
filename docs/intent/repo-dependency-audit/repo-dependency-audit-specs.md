@@ -137,10 +137,11 @@
   *Tests:* `spec/scripts/audit_spec.rb`.
   *Code:* `bin/audit`.
 
-- [x] **REPO-DEPENDENCY-AUDIT-014** — When `bin/audit` reuses the result
+- [ ] **REPO-DEPENDENCY-AUDIT-014** — When `bin/audit` reuses the result
   of a phase that already completed, the reuse SHALL be bound to the same
   execution and to unchanged relevant inputs: the runner SHALL compare a
-  working-tree fingerprint before each retry and SHALL NOT reuse a result
+  working-tree fingerprint before and after each phase and before reporting
+  overall success, including passing phases, and SHALL NOT reuse a result
   when the inputs changed. The runner SHALL NOT carry a security result
   across runs, so a later invocation re-runs every phase.
   *Tests:* `spec/scripts/audit_spec.rb`.

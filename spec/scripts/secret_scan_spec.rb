@@ -133,6 +133,20 @@ RSpec.describe "bin/secret-scan" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  it "reports a failed scanner installer as a configuration error without running the scanner" do
+    # @spec REPO-SECRET-SCAN-004
+    Dir.mktmpdir("secret-scan-spec", exec_tmpdir) do |dir|
+      script_path = prepare_fixture(dir)
+      write_executable(File.join(dir, "bin", "install-gitleaks"), "#!/usr/bin/env bash\nexit 1\n")
+
+      _stdout, stderr, status = Open3.capture3(env(dir).merge("GITLEAKS_BIN" => nil), script_path, "--repo", chdir: dir)
+
+      expect(status.exitstatus).to eq(3)
+      expect(stderr).to include("Gitleaks")
+      expect(gitleaks_invocations(dir)).to be_empty
+    end
+  end
+
   def env(dir)
     { "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}" }
   end

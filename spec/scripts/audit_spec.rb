@@ -210,6 +210,29 @@ RSpec.describe "bin/audit" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  %w[secret-scan brakeman bundler-audit yarn-audit-check].each do |phase|
+    it "rejects changed inputs after a passing #{phase} phase" do
+      # @spec REPO-DEPENDENCY-AUDIT-014
+      Dir.mktmpdir("audit-spec", exec_tmpdir) do |dir|
+        script_path = prepare_fixture(dir, git: true, scripts: {
+          phase => <<~BASH
+            #!/usr/bin/env bash
+            printf '%s\\n' "#{phase} $*" >> "#{dir}/audit-invocations.log"
+            printf 'changed\\n' >> "#{dir}/tracked.txt"
+            exit 0
+          BASH
+        })
+
+        stdout, stderr, status = Open3.capture3(env(dir), script_path, chdir: dir)
+
+        expect(status.exitstatus).to eq(4)
+        expect(stdout).not_to include("All security checks passed.")
+        expect(stderr).to include("changed")
+        expect(invocations(dir).map { |line| line.split.first }).to eq(components.take(components.index(phase) + 1))
+      end
+    end
+  end
+
   def env(dir)
     {
       "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",

@@ -120,8 +120,9 @@ policy. The policy is deliberately narrow:
 - **Only an incomplete scan is retried.** The retry re-runs the failed phase
   alone. Phases that already completed are not repeated, and the reused
   result stays bound to the same execution and to the same relevant inputs:
-  the runner compares a working-tree fingerprint before every retry and
-  refuses to reuse a result when the inputs changed. Nothing is cached
+  the runner compares a working-tree fingerprint before and after each phase,
+  before every retry, and before reporting overall success. Passing phases
+  retain no authority after inputs change. Nothing is cached
   across runs — a second `bin/audit` invocation re-runs every phase.
 - **Retries are bounded.** A phase is attempted at most three times in total
   and the whole run is bounded by a wall-clock budget; both bounds are

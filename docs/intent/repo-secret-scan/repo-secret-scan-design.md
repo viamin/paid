@@ -1,3 +1,8 @@
+---
+parent: PAID
+prefix: REPO-SECRET-SCAN
+---
+
 # Low-Level Design: Repo Secret Scan
 
 > Companion to the high-level design (`docs/high-level-design.md`). This
