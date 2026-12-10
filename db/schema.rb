@@ -3836,9 +3836,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
     t.index ["account_id"], name: "index_project_delegation_postures_on_account_id"
     t.index ["project_id"], name: "index_project_delegation_postures_on_project_id", unique: true
     t.index ["selected_by_id"], name: "index_project_delegation_postures_on_selected_by_id"
+    t.check_constraint "level::text = ANY (ARRAY['conservative'::character varying::text, 'bounded_delivery'::character varying::text])", name: "chk_project_delegation_postures_level"
   end
-
-  add_check_constraint "project_delegation_postures", "level::text = ANY (ARRAY['conservative'::character varying::text, 'bounded_delivery'::character varying::text])", name: "chk_project_delegation_postures_level", validate: false
 
   create_table "project_mcp_servers", force: :cascade do |t|
     t.datetime "created_at", null: false
@@ -5380,8 +5379,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
   add_foreign_key "chat_session_projects", "chat_sessions"
   add_foreign_key "chat_session_projects", "projects"
   add_foreign_key "chat_sessions", "accounts"
-  add_foreign_key "chat_sessions", "feature_intents", validate: false
-  add_foreign_key "chat_sessions", "issues", column: "clarifying_question_issue_id", validate: false
+  add_foreign_key "chat_sessions", "feature_intents"
+  add_foreign_key "chat_sessions", "issues", column: "clarifying_question_issue_id"
   add_foreign_key "chat_sessions", "projects"
   add_foreign_key "chat_sessions", "runners", name: "fk_chat_sessions_runner_id"
   add_foreign_key "chat_sessions", "users", column: "created_by_id"
@@ -5459,7 +5458,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
   add_foreign_key "design_artifact_findings", "projects", on_delete: :cascade
   add_foreign_key "design_artifact_findings", "users", column: "resolution_actor_id"
   add_foreign_key "dispatch_circuit_breakers", "accounts"
-  add_foreign_key "dispatch_circuit_breakers", "agent_runs", column: "last_probe_run_id", on_delete: :nullify, validate: false
+  add_foreign_key "dispatch_circuit_breakers", "agent_runs", column: "last_probe_run_id", on_delete: :nullify
   add_foreign_key "docker_hosts", "accounts"
   add_foreign_key "egress_allowlist_entries", "accounts", on_delete: :cascade
   add_foreign_key "egress_allowlist_entries", "projects", on_delete: :cascade
@@ -5516,7 +5515,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
   add_foreign_key "feature_intent_approval_revisions", "users", column: "approved_by_id"
   add_foreign_key "feature_intent_completions", "feature_intents"
   add_foreign_key "feature_intent_completions", "issues", column: "completion_issue_id"
-  add_foreign_key "feature_intent_decisions", "agent_runs", column: "source_agent_run_id", validate: false
+  add_foreign_key "feature_intent_decisions", "agent_runs", column: "source_agent_run_id"
   add_foreign_key "feature_intent_decisions", "feature_intents"
   add_foreign_key "feature_intent_decisions", "users", column: "resolved_by_id"
   add_foreign_key "feature_intent_design_prs", "feature_intents"
@@ -5702,9 +5701,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
   add_foreign_key "project_service_containers", "service_containers", on_delete: :cascade
   add_foreign_key "project_versions", "projects"
   add_foreign_key "projects", "accounts"
-  add_foreign_key "projects", "github_installations", validate: false
+  add_foreign_key "projects", "github_installations"
   add_foreign_key "projects", "github_tokens"
-  add_foreign_key "projects", "github_tokens", column: "git_push_fallback_token_id", validate: false
+  add_foreign_key "projects", "github_tokens", column: "git_push_fallback_token_id"
   add_foreign_key "projects", "users", column: "created_by_id"
   add_foreign_key "prompt_versions", "prompt_versions", column: "parent_version_id", on_delete: :nullify
   add_foreign_key "prompt_versions", "prompts", on_delete: :cascade

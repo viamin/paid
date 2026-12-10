@@ -196,3 +196,16 @@ The review-dependency build identity index is a valid unique btree on
 the redundant nonunique project-id index is removed. The migration refuses to
 remove a changed or invalid index definition and uses concurrent operations in
 both directions.
+
+### Retained constraint validation
+
+Seven catalog repairs validate existing references on dispatch circuit breakers,
+projects, chat sessions and feature-intent decisions, plus the delegation-posture
+level check. They preserve rows, reference targets, predicates and delete actions,
+including the probe reference's `ON DELETE SET NULL`. Invalid existing rows make
+validation fail rather than being removed or rewritten. Rollback is a no-op that
+retains the validated constraints without reissuing catalog validation, because
+the validation calls are not reversible command-recorder operations. Each
+original Rails-generated migration and its two
+catalog regression examples remain separately traceable; canonical schema changes
+come from Rails dumping the migrated isolated database.
