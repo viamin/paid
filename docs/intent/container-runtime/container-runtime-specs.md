@@ -1388,7 +1388,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   SHALL match the source PR's current named base or, for a run without a source
   PR, the current default branch; a prior parent requires provider-confirmed
   ancestry to that tip. Local tracking refs SHALL NOT supply that authority.
-  Missing, ambiguous, malformed or unavailable evidence SHALL retain the ordinary
+  Missing, changed, ambiguous, malformed or unavailable evidence SHALL retain the ordinary
   count. Agent edits and conflict resolutions differing from the parent SHALL
   count; the staged path list SHALL refresh after provider I/O, and all staged
   paths SHALL retain artifact and lockfile validation. Rejection

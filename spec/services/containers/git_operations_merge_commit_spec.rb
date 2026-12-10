@@ -194,6 +194,19 @@ RSpec.describe Containers::GitOperations do
     expect(File).to exist(File.join(fixture.fetch(:repository), "late.sqlite3"))
   end
 
+  it "refuses a merge parent changed during provider verification" do # @spec CONTAINER-RUNTIME-087
+    build_merge
+    foreign = git("commit-tree", git("rev-parse", "#{fixture[:incoming]}^{tree}"), "-p", fixture[:feature_head], "-m", "foreign parent")
+    allow(client).to receive(:ref).with(project.full_name, "heads/main") do
+      write(".git/MERGE_HEAD", "#{foreign}\n")
+      Sawyer::Resource.new(Sawyer::Agent.new("https://api.github.test"), object: { sha: fixture[:verified_base] })
+    end
+
+    expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error)
+    expect(git("rev-parse", "HEAD")).to eq(fixture[:feature_head])
+    expect(File.read(File.join(fixture.fetch(:repository), ".git/MERGE_HEAD"))).to eq("#{foreign}\n")
+  end
+
   it "checks lockfiles staged while provider verification is running" do # @spec CONTAINER-RUNTIME-087
     build_merge
     allow(client).to receive(:ref).with(project.full_name, "heads/main") do
