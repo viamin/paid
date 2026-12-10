@@ -575,6 +575,69 @@ RSpec.describe Issues::ParseDependencies do
         expect(issue.dependencies).to contain_exactly(dep)
       end
 
+      # @spec DEPENDENCY-DECLARATIONS-013
+      it "preserves existing project bindings when projects share an issue repository" do
+        direct_project = create(:project, account: account, owner: "viamin", repo: "paid")
+        upstream_project = create(
+          :project,
+          :upstream_pr_target,
+          account: account,
+          owner: "fork-owner",
+          repo: "paid-fork",
+          upstream_full_name: "viamin/paid"
+        )
+        direct_dep = create(:issue, project: direct_project, github_number: 3)
+        upstream_dep = create(:issue, project: upstream_project, github_number: 4)
+        issue = create(:issue, project: project, body: "Depends on viamin/paid#3, viamin/paid#4")
+        create(:issue_dependency, issue: issue, depends_on_issue: direct_dep)
+        create(:issue_dependency, issue: issue, depends_on_issue: upstream_dep)
+
+        described_class.call(issue: issue)
+
+        expect(issue.dependencies.reload).to contain_exactly(direct_dep, upstream_dep)
+        expect(issue.issue_dependencies.where.not(depends_on_owner: nil)).to be_empty
+      end
+
+      # @spec DEPENDENCY-DECLARATIONS-013
+      it "preserves a shared-repository binding when the source project owns that repository" do
+        direct_project = create(:project, account: account, owner: "viamin", repo: "paid")
+        upstream_project = create(
+          :project,
+          :upstream_pr_target,
+          account: account,
+          owner: "fork-owner",
+          repo: "paid-fork",
+          upstream_full_name: "viamin/paid"
+        )
+        create(:issue, project: direct_project, github_number: 4)
+        upstream_dep = create(:issue, project: upstream_project, github_number: 4)
+        issue = create(:issue, project: direct_project, body: "Depends on viamin/paid#4")
+        create(:issue_dependency, issue: issue, depends_on_issue: upstream_dep)
+
+        described_class.call(issue: issue)
+
+        expect(issue.dependencies.reload).to contain_exactly(upstream_dep)
+      end
+
+      # @spec DEPENDENCY-DECLARATIONS-013
+      [ "Depends on #4", "Depends on #4, viamin/paid#4", "Blocked by deployment of #4" ].each do |declaration|
+        it "preserves the tracked shared-repository binding for #{declaration}" do
+          direct_project = create(:project, account:, owner: "viamin", repo: "paid")
+          upstream_project = create(:project, :upstream_pr_target, account:,
+            owner: "fork-owner", repo: "paid-fork", upstream_full_name: "viamin/paid")
+          create(:issue, project: direct_project, github_number: 4)
+          tracked = create(:issue, project: upstream_project, github_number: 4)
+          issue = create(:issue, project: direct_project, body: declaration)
+          edge = create(:issue_dependency, issue:, depends_on_issue: tracked)
+
+          described_class.call(issue:)
+
+          expect(issue.dependencies.reload).to contain_exactly(tracked)
+          expect(edge.reload.requires_deployment?).to eq(declaration.start_with?("Blocked"))
+          expect(issue.issue_dependencies.pluck(:id)).to eq([ edge.id ])
+        end
+      end
+
       it "creates external dependency when project is not synced" do
         issue = create(:issue, project: project,
                        body: "Depends on unknown-org/unknown-repo#9042")

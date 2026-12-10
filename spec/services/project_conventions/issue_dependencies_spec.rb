@@ -46,7 +46,79 @@ RSpec.describe ProjectConventions::IssueDependencies do
     expect(
       described_class.blocked_by_line(project: first_project, repo: "acme/repo", github_number: 34, resolved:)
     ).to eq("Awaits acme/repo#34")
+    expect(
+      described_class.deployment_line(project: first_project, github_number: 12, resolved:)
+    ).to eq("Awaits deployment of #12")
+    expect(
+      described_class.deployment_line(project: first_project, repo: "acme/repo", github_number: 34, resolved:)
+    ).to eq("Awaits deployment of acme/repo#34")
     expect(described_class.heading(project: first_project, resolved:)).to eq("## Blockers")
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013
+  it "does not append a qualified declaration with equivalent repository casing" do
+    body = "## Blockers\n\n- Requires viamin/crystalball#34"
+
+    result = described_class.append_dependency_lines(
+      project: first_project,
+      dependency_references: [ [ 34, "ViAmin/CrystalBall" ] ],
+      body:,
+      resolved:
+    )
+
+    expect(result).to eq(body)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013
+  it "normalizes qualified repository casing when appending a declaration" do
+    result = described_class.append_dependency_lines(
+      project: first_project,
+      dependency_references: [ [ 34, "ViAmin/CrystalBall" ] ],
+      body: "",
+      resolved:
+    )
+
+    expect(result).to eq("## Blockers\n\n- Requires viamin/crystalball#34")
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013
+  it "replaces a superseded generated local declaration with its qualified target" do
+    result = described_class.append_dependency_lines(
+      project: first_project,
+      dependency_references: [ [ 34, "viamin/crystalball" ] ],
+      body: "## Blockers\n\n- Requires #34",
+      resolved:
+    )
+
+    expect(result).to eq("## Blockers\n\n- Requires viamin/crystalball#34")
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013
+  it "keeps a generated local declaration when the persisted targets include it" do
+    result = described_class.append_dependency_lines(
+      project: first_project,
+      github_numbers: [ 34 ],
+      dependency_references: [ [ 34, "viamin/crystalball" ] ],
+      body: "## Blockers\n\n- Requires #34",
+      resolved:
+    )
+
+    expect(result).to include("- Requires #34", "- Requires viamin/crystalball#34")
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013
+  [ false, true ].each do |requires_deployment|
+    it "preserves an unproven local declaration with deployment=#{requires_deployment}" do
+      local_line = requires_deployment ? "- Awaits deployment of #34" : "- Requires #34"
+      body = "## Blockers\n\n#{local_line}"
+
+      result = described_class.append_dependency_lines(project: first_project,
+        dependency_references: [ [ 34, "other/repo" ] ], body:, resolved:)
+
+      expect(result).to include(local_line, "- Requires other/repo#34")
+      expect(described_class.append_dependency_lines(project: first_project,
+        dependency_references: [ [ 34, "other/repo" ] ], body: result, resolved:)).to eq(result)
+    end
   end
 
   it "falls back to defaults when convention lookup hits an Active Record error" do
