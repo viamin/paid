@@ -2528,8 +2528,7 @@ RSpec.describe AgentRun do
 
         run.clear_execution_environment_reference_if_unchanged!("stale-container")
 
-        expect { service.send(:record_codex_host_auth_digest!, "stale-owner") }
-          .to raise_error(RuntimeError, /Locking a record with unpersisted changes/)
+        service.send(:record_codex_host_auth_digest!, "stale-owner")
         persisted = described_class.find(run.id)
         expect(persisted).to have_attributes(container_id: "replacement", container_host: "remote")
         expect(persisted.external_metadata.fetch("codex_host_auth_snapshot")).to eq(replacement)
