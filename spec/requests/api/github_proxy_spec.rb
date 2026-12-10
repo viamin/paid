@@ -133,6 +133,16 @@ RSpec.describe "Api::GithubProxy" do
       expect(a_request(:get, "https://foreign.example/?secret=value")).not_to have_been_requested
     end
 
+    # @spec REVIEW-PR-013
+    it "maps upstream log rate limits to too many requests" do
+      stub_request(:get, api_url).to_return(status: 429)
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:too_many_requests)
+      expect(response.parsed_body).to eq("error" => "CI job log unavailable")
+    end
+
     it "preserves upstream missing-log errors" do
       stub_request(:get, api_url).to_return(status: 404)
 

@@ -155,7 +155,7 @@ module Api
       else :bad_gateway
       end
       Rails.logger.warn(message: "github_proxy.ci_job_log_unavailable", error_class: error.class.name)
-      render json: { error: "CI job log unavailable" }, status:
+      render json: { error: "CI job log unavailable" }, status: status
     end
 
     def enhancement_mutation?
