@@ -150,6 +150,14 @@ RSpec.describe PullRequests::TechnicalMergeBlockers do
       expect(described_class.followup_evidence(issue:, head_sha: head, checks:)).to be_nil
     end
 
+    it "suppresses a queued attempt for the same evidence" do
+      create(:agent_run, :queued, project:, issue:, goal: "create_pr",
+        source_pull_request_number: issue.github_number,
+        external_metadata: { "technical_merge_blocker_followup" => evidence })
+
+      expect(described_class.followup_evidence(issue:, head_sha: head, checks:)).to be_nil
+    end
+
     it "reconsiders a new head through ordinary follow-up limits" do
       previous_attempt(evidence)
       expect(described_class.followup_evidence(issue:, head_sha: "b" * 40, checks:)).to be_present

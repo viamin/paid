@@ -35,7 +35,7 @@ module PullRequests
 
     def followup_attempted?(issue, evidence)
       issue.project.agent_runs.where(goal: "create_pr", source_pull_request_number: issue.github_number)
-        .where.not(started_at: nil)
+        .where("started_at IS NOT NULL OR status IN (?)", AgentRun::DEDUP_BLOCKING_STATUSES)
         .where("external_metadata -> ? = ?::jsonb", FOLLOWUP_METADATA_KEY, evidence.to_json).exists?
     end
 

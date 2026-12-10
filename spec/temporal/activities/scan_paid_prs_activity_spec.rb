@@ -7523,6 +7523,24 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(automation_scan_results(result)).to be_empty
       end
 
+      # @spec AUTO-MERGE-012
+      it "triggers technical acceptance follow-up for an otherwise idle bot PR" do
+        evidence = { "head_sha" => "a" * 40, "entries" => [ { "key" => "acceptance" } ] }
+        allow(PullRequests::TechnicalMergeBlockers).to receive(:followup_evidence).and_return(evidence)
+        stub_github_for_pr(
+          author_login: "dependabot[bot]",
+          head_sha: "a" * 40,
+          checks: [ { name: "ci", conclusion: "success" } ],
+          review_threads: [],
+          reviews: []
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        trigger = automation_scan_results(result).sole.fetch(:triggers).sole
+        expect(trigger).to eq(type: "technical_merge_blocker", evidence: { technical_merge_blocker_followup: evidence })
+      end
+
       it "persists a blocked diagnostic snapshot for unsupported dependency-update bots" do
         project.update!(auto_merge_mode: "all")
         issue = Issue.find_by!(project: project, github_number: 42)

@@ -96,7 +96,8 @@ module AgentRuns
 
       cancel_run(reason: "Technical blocker follow-up no longer matches the current PR head or blocker state.")
       true
-    rescue Automation::Providers::RepositoryProvider::ProviderError => e
+    rescue Automation::Providers::RepositoryProvider::ProviderError,
+      GithubClient::AuthenticationError => e
       log_failure(e)
       defer_technical_followup
     end
