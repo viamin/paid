@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern {spec/models/agent_run_spec.rb,spec/services/partial_closeouts/auto_audit_spec.rb,spec/services/agent_runs/recheck_issue_eligibility_spec.rb,spec/jobs/partial_closeout_acceptance_audit_sweep_job_spec.rb,spec/services/automation/phases/rollback_protection_spec.rb}
+--seed 6082
+--format json
+--out tmp/test_prof/rspec-6082-green.json
