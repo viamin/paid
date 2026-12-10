@@ -30,7 +30,7 @@ class RemoveProjectMcpServersProjectIdIndex < ActiveRecord::Migration[8.1] # @sp
   def down
     existing = connection.indexes(:project_mcp_servers).find { |index| index.name == INDEX_NAME }
     if existing
-      return if project_prefix?(existing)
+      return if existing.valid? && project_prefix?(existing)
 
       raise ActiveRecord::MigrationError, "Project MCP project index already exists with an unexpected definition"
     end
