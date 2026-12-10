@@ -2225,6 +2225,28 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           .with(project.full_name, "12345")
       end
 
+      # @spec AUTO-MERGE-018
+      it "regenerates sibling receipts through one complete workflow retry" do
+        allow(github_client).to receive(:rerun_workflow_run).and_return(true)
+        stub_github_for_pr(
+          checks: [
+            { id: 1, name: "rspec shard 0", conclusion: "failure",
+              output_text: "connect ETIMEDOUT 104.16.23.35:443",
+              details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" },
+            { id: 2, name: "rspec shard 1", conclusion: "failure",
+              output_text: "connect ETIMEDOUT 104.16.23.35:443",
+              details_url: "https://github.com/owner/repo/actions/runs/12345/job/67891" }
+          ]
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        expect(github_client).to have_received(:rerun_workflow_run).with(project.full_name, "12345").once
+        expect(github_client).not_to have_received(:rerun_workflow_run_failed_jobs)
+        expect(automation_scan_results(result)).to eq([])
+        expect(pr_issue.reload.ci_retry_requested_at).to be_present
+      end
+
       it "calls rerun_workflow_run_failed_jobs with the correct run_id" do
         stub_github_for_pr(
           checks: [

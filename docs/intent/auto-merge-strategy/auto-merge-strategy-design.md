@@ -374,3 +374,16 @@ model resolution reduces the provider allocation, and late responses are not
 accepted. Scope consumer protocol 3 requires the inherited job wrapper and all
 assessor components, plus text deadline protocol 1. Missing or mixed loaded
 capabilities prevent new automatic admission without charging an allowance.
+
+## Transient CI retry attempts
+
+An authorized transient GitHub Actions retry reruns the complete workflow through
+GitHub's existing rerun endpoint. Passing sibling jobs can produce plans and
+reports bound to their workflow attempt; retrying only failed jobs leaves those
+receipts stale when the final aggregator verifies the new attempt. Regenerating
+the workflow keeps that provenance consistent without weakening validation.
+
+Run-ID deduplication, transient classification, cooldowns, authorization and
+existing budgets remain in force. A retry does not grant approval or make checks
+green. The evidence verifier continues to require matching run, head, base,
+candidate, plan and attempt identities.
