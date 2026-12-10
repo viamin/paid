@@ -140,7 +140,23 @@ RSpec.describe ConflictRepairs::ReassessScope do
 
       expect(result.evidence).to have_attributes(status: "unavailable")
       expect(swallowed_abort).to be(false)
+      expect(result.evidence.explanation).to include("phase: base_comparison")
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 4
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-015
+    it "retains the expired semantic phase in durable unavailable evidence" do
+      stub_const("ConflictRepairs::ReassessScope::TIMEOUT", 2)
+      allow(ConflictRepairs::AssessScope).to receive(:call) { Queue.new.pop }
+
+      result = Timeout.timeout(5, Class.new(Exception)) do
+        described_class.call(agent_run: run, requested_by: requester)
+      end
+
+      expect(result.evidence).to have_attributes(status: "unavailable")
+      expect(result.evidence.explanation).to include("phase: semantic")
+      expect(result.reason).to eq("transient_harness_timeout")
+      expect(run.reload.status).to eq("failed")
     end
 
     # @spec AUTO-MERGE-011 AUTO-MERGE-015
@@ -154,7 +170,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
 
       expect {
         Timeout.timeout(5, Class.new(Exception)) { described_class.call(agent_run: run, requested_by: requester) }
-      }.to raise_error(AgentHarness::TimeoutError)
+      }.to raise_error(AgentHarness::TimeoutError, /phase: publication/)
 
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 4
       expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
@@ -172,7 +188,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
 
       expect {
         Timeout.timeout(5, Class.new(Exception)) { described_class.call(agent_run: run, requested_by: requester) }
-      }.to raise_error(AgentHarness::TimeoutError)
+      }.to raise_error(AgentHarness::TimeoutError, /phase: semantic/)
 
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 4
       expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty

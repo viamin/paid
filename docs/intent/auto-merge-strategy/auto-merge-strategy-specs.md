@@ -260,7 +260,9 @@
   SHALL never start a fallback or publish approval, and ordinary adapter rescues
   SHALL not swallow the enclosing deadline or cancellation. Bounded phase timing
   SHALL identify setup, comparison, semantic and publication costs without prompts,
-  credentials or raw provider output. Existing authority, tenant checks, immutable
+  credentials or raw provider output. Unavailable timeout evidence SHALL retain
+  the expired phase; if publication cannot complete, the terminal timeout error
+  SHALL retain that phase instead. Existing authority, tenant checks, immutable
   evidence, finite retry attempts and merge stops remain authoritative.
   *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`,
   `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,

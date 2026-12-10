@@ -368,6 +368,9 @@ ordinary adapter error handlers cannot turn into a retry. Expiration yields
 unavailable evidence only while bounded publication remains possible; otherwise
 the existing finite job retry path retains the unresolved scope stop. Structured
 phase timing names the boundary and elapsed budget without provider content.
+Timeout evidence also retains the expired phase in its existing explanation.
+If publication cannot finish, the terminal error retains that phase; historical
+immutable evidence is not rewritten to add diagnostics.
 This does not renew the producer, allow coding, or change retry allowances.
 
 The standalone job's existing timeout wraps tenant/query-monitor setup as well
