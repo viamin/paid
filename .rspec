@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern {spec/migrations/remove_redundant_service_container_metrics_index_spec.rb,spec/migrations/remove_project_mcp_servers_project_id_index_spec.rb,spec/migrations/remove_redundant_remediation_account_index_spec.rb}
+--seed 5876
+--format json
+--out tmp/test_prof/rspec-5876-review-green.json
