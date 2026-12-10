@@ -13,10 +13,7 @@ class RemoveRedundantIndexForPgHero5590 < ActiveRecord::Migration[8.1]
 
   def up
     indexes = connection.indexes(:knowledge_chunks)
-    redundant_indexes = REDUNDANT_INDEXES.filter_map do |name, columns|
-      [ name, columns ] if indexes.any? { |index| index.name == name }
-    end
-    return if redundant_indexes.empty?
+    return unless indexes.any? { |index| REDUNDANT_INDEXES.key?(index.name) }
 
     unless covering_index_valid?(indexes)
       raise ActiveRecord::MigrationError,
