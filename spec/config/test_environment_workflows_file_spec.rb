@@ -3,6 +3,9 @@
 require "spec_helper"
 require "pathname"
 require "psych"
+require "tmpdir"
+require "fileutils"
+require "open3"
 
 class TestEnvironmentWorkflowsFile < Pathname
 end
@@ -265,7 +268,43 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
 
       expect(native_tool_steps).not_to be_empty, "expected #{path} to install the native tools"
       native_tool_steps.each do |step|
-        expect(step.fetch("run")).to eq("bin/retry-with-process-group bin/install-temporal-build-tools")
+        expected = if path == ".github/workflows/pr-screenshots-publish.yml"
+          <<~SHELL
+            if [ -x bin/install-temporal-build-tools ]; then
+              bin/retry-with-process-group bin/install-temporal-build-tools
+            fi
+          SHELL
+        else
+          "bin/retry-with-process-group bin/install-temporal-build-tools"
+        end
+        expect(step.fetch("run")).to eq(expected)
+      end
+    end
+  end
+
+  # @spec TEST-SUITE-023
+  { "absent" => nil, "successful" => 0, "failing" => 7 }.each do |state, tool_exit|
+    it "preserves bounded screenshot setup behavior with an #{state} trusted-base installer" do
+      steps = workflow_config(".github/workflows/pr-screenshots-publish.yml")
+        .fetch("jobs").fetch("publish").fetch("steps")
+      script = steps.find { |step| step["name"] == "Install Temporal native build tools" }.fetch("run")
+
+      Dir.mktmpdir("trusted-base-tools") do |directory|
+        FileUtils.mkdir_p(File.join(directory, "bin"))
+        wrapper = File.join(directory, "bin/retry-with-process-group")
+        File.write(wrapper, "#!/bin/bash\nexec \"$@\"\n")
+        File.chmod(0o755, wrapper)
+        unless tool_exit.nil?
+          installer = File.join(directory, "bin/install-temporal-build-tools")
+          File.write(installer, "#!/bin/bash\necho installer-ran\nexit #{tool_exit}\n")
+          File.chmod(0o755, installer)
+        end
+
+        output, error, status = Open3.capture3("bash", "--noprofile", "--norc", "-e", "-o", "pipefail",
+          "-c", script, chdir: directory)
+
+        expect(status.exitstatus).to eq(tool_exit || 0), error
+        expect(output).to eq(tool_exit.nil? ? "" : "installer-ran\n")
       end
     end
   end
