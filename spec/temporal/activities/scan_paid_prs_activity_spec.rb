@@ -581,13 +581,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       # @spec TEMPORAL-ORCHESTRATION-025
       it "returns the page when inbox cache invalidation fails after metadata commits" do
+        allow(Rails.logger).to receive(:warn)
         allow(Dashboard::CacheVersion).to receive(:bump).and_raise("cache unavailable")
 
         result = activity.execute(project_id: project.id, paginated: true)
 
         expect(result[:automation_results].size).to eq(2)
         expect(pull_requests.first(2).map { |issue| issue.reload.last_pr_scan_at }).to all(be_present)
-        expect(logger).to have_received(:warn).with(
+        expect(Rails.logger).to have_received(:warn).with(
           hash_including(message: "pr_scanner.inbox_cache_invalidation_failed", account_id: project.account_id)
         )
       end
