@@ -23,6 +23,179 @@ RSpec.describe ConflictRepairs::ReassessScope do
     allow(client).to receive(:compare_summary).and_return({ files: [] })
   end
 
+  context "with a capped base comparison and a complete narrow result" do
+    let(:client) { GithubClient.new(token: "test-token", health_endpoint: GithubHealthState::DEFAULT_ENDPOINT) }
+    let(:base_files) { 300.times.map { |index| { filename: "base_#{index}.rb", sha: "c" * 40 } } }
+    let(:result_files) do
+      [ { filename: "import.rb", sha: "d" * 40, status: "renamed", previous_filename: "old.rb" },
+        { filename: "repair.rb", sha: "e" * 40, status: "modified", patch: "+bounded repair" } ]
+    end
+    let(:before_entries) do
+      %w[import.rb repair.rb].map { |path| { path: path, mode: "100644", type: "blob", sha: "c" * 40 } }
+    end
+    let(:after_entries) do
+      [ { path: "import.rb", mode: "100644", type: "blob", sha: "d" * 40 },
+        { path: "repair.rb", mode: "100644", type: "blob", sha: "c" * 40 } ]
+    end
+    let(:response) do
+      instance_double(AgentHarness::Response, success?: true, output: {
+        approved: true, explanation: "bounded repair", base_imported_paths: [ "import.rb" ], repair_authored_paths: [ "repair.rb" ]
+      }.to_json)
+    end
+
+    before do
+      run.update!(result_commit_sha: "f" * 40,
+        external_metadata: run.external_metadata.merge("pre_run_head_sha" => "a" * 40))
+      allow(client).to receive(:pull_request_ref_oids).and_return({ head: "f" * 40, base: "b" * 40 })
+      allow(client).to receive(:compare_summary).with(project.full_name, "a" * 40, "b" * 40).and_return({ files: base_files })
+      allow(client).to receive(:compare_summary).with(project.full_name, "a" * 40, "f" * 40).and_return({ files: result_files })
+      allow(Llm::Request).to receive(:call).and_return(response)
+      stub_request(:get, "https://api.github.com/repos/#{project.full_name}/git/trees/#{'a' * 40}")
+        .with(query: { recursive: "true" })
+        .to_return(status: 200, body: { truncated: false, tree: before_entries }.to_json,
+          headers: { "Content-Type" => "application/json" })
+      stub_request(:get, "https://api.github.com/repos/#{project.full_name}/git/trees/#{'b' * 40}")
+        .with(query: { recursive: "true" })
+        .to_return(status: 200, body: { truncated: false, tree: after_entries }.to_json,
+          headers: { "Content-Type" => "application/json" })
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-013 AUTO-MERGE-017
+    it "assesses every result path with exact base blobs while preserving the producer" do
+      original = run.attributes.slice("status", "result_commit_sha", "external_metadata")
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence).to have_attributes(status: "approved", integration_base_sha: "b" * 40)
+      expect(run.reload.attributes.slice(*original.keys)).to eq(original)
+      expect(Llm::Request).to have_received(:call).with(hash_including(
+        prompt: a_string_including("import.rb [verified-base-import]", "repair.rb [authored-candidate]")))
+    end
+
+    # @spec AUTO-MERGE-013
+    it "preserves renamed result provenance when the matching base blob is unverified" do
+      after_entries.first[:sha] = "1" * 40
+      allow(Llm::Request).to receive(:call).and_return(instance_double(AgentHarness::Response, success?: true,
+        output: { approved: false, explanation: "needs correction", base_imported_paths: [ "import.rb" ],
+          repair_authored_paths: %w[import.rb repair.rb] }.to_json))
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence.status).to eq("rejected")
+      expect(Llm::Request).to have_received(:call).with(hash_including(prompt: a_string_including("old.rb", "import.rb")))
+    end
+
+    # @spec AUTO-MERGE-013
+    it "retains absent-before additions as base imports only when blobs match" do
+      before_entries.reject! { |entry| entry[:path] == "import.rb" }
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence.status).to eq("approved")
+    end
+
+    # @spec AUTO-MERGE-013
+    it "retains deleted base paths without confusing absence with provider failure" do
+      after_entries.reject! { |entry| entry[:path] == "import.rb" }
+      result_files.first.merge!(sha: "c" * 40, status: "removed", previous_filename: "")
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence.status).to eq("approved")
+    end
+
+    # @spec AUTO-MERGE-013
+    it "does not invent base provenance for unchanged or missing paths" do
+      after_entries.first[:sha] = "c" * 40
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence.status).to eq("unavailable")
+      expect(Llm::Request).to have_received(:call).with(hash_including(prompt: a_string_including("import.rb [authored-candidate]")))
+    end
+
+    # @spec AUTO-MERGE-013
+    it "detects a mode-only base change without dropping its result path" do
+      after_entries.first.merge!(sha: "c" * 40, mode: "100755")
+      result_files.first[:sha] = "c" * 40
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence.status).to eq("approved")
+    end
+
+    {
+      "truncated tree" => { truncated: true, tree: [] },
+      "missing completeness marker" => { tree: [] },
+      "missing inventory" => { truncated: false },
+      "duplicate path" => { truncated: false, tree: [ { path: "x", mode: "100644", type: "blob", sha: "c" * 40 } ] * 2 },
+      "invalid blob" => { truncated: false, tree: [ { path: "import.rb", mode: "100644", type: "blob", sha: "unknown" } ] },
+      "invalid mode" => { truncated: false, tree: [ { path: "import.rb", mode: "unknown", type: "blob", sha: "c" * 40 } ] },
+      "invalid entry" => { truncated: false, tree: [ nil ] }
+    }.each do |reason, payload|
+      # @spec AUTO-MERGE-011 AUTO-MERGE-013
+      it "keeps unavailable evidence for #{reason} before semantic work" do
+        stub_request(:get, "https://api.github.com/repos/#{project.full_name}/git/trees/#{'b' * 40}")
+          .with(query: { recursive: "true" })
+          .to_return(status: 200, body: payload.to_json, headers: { "Content-Type" => "application/json" })
+
+        result = described_class.call(agent_run: run, requested_by: requester)
+
+        expect(result.evidence.status).to eq("unavailable")
+        expect(Llm::Request).not_to have_received(:call)
+      end
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-013
+    it "does not project or infer a capped result inventory" do
+      result_files.concat(298.times.map { |index| { filename: "result_#{index}.rb", sha: "e" * 40 } })
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence.status).to eq("unavailable")
+      expect(WebMock).not_to have_requested(:get, /git\/trees/)
+      expect(Llm::Request).not_to have_received(:call)
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-013
+    it "does not treat a provider failure as an empty tree" do
+      stub_request(:get, "https://api.github.com/repos/#{project.full_name}/git/trees/#{'b' * 40}")
+        .with(query: { recursive: "true" }).to_return(status: 404)
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence.status).to eq("unavailable")
+      expect(Llm::Request).not_to have_received(:call)
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-013 AUTO-MERGE-017
+    it "keeps the scope stop when the range changes during projection" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(
+        { head: "f" * 40, base: "b" * 40 }, { head: "f" * 40, base: "2" * 40 })
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence).to have_attributes(status: "unavailable", integration_base_sha: "2" * 40)
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-013
+    it "charges tree projection to the existing deadline instead of renewing semantic time" do
+      elapsed = 0.0
+      allow(Process).to receive(:clock_gettime).and_call_original
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { elapsed }
+      allow(client).to receive(:tree).and_wrap_original do |original, *args, **kwargs|
+        elapsed += 20.5
+        original.call(*args, **kwargs)
+      end
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence.status).to eq("unavailable")
+      expect(result.reason).to eq("transient_harness_timeout")
+      expect(Llm::Request).not_to have_received(:call)
+    end
+  end
+
   context "with uncached range identities" do
     before do
       allow(client).to receive(:pull_request).and_return(
