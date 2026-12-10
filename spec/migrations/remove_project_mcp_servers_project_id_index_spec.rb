@@ -149,6 +149,15 @@ RSpec.describe RemoveProjectMcpServersProjectIdIndex do # @spec POSTGRESQL-PERSI
   end
 
   %i[up down].each do |direction|
+    it "rejects a different prefix column during #{direction} without catalog mutation" do
+      connection.remove_index :project_mcp_servers, name: prefix
+      connection.add_index :project_mcp_servers, :mcp_server_definition_id, name: prefix
+      original = catalog
+
+      expect { migration.migrate(direction) }.to raise_error(ActiveRecord::MigrationError)
+      expect(catalog).to eq(original)
+    end
+
     it "rejects reported prefix opclass drift during #{direction} without catalog mutation" do
       original = catalog
       allow(connection).to receive(:indexes).and_wrap_original do |method, *arguments|

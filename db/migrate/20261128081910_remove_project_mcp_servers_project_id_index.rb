@@ -10,25 +10,39 @@ class RemoveProjectMcpServersProjectIdIndex < ActiveRecord::Migration[8.1] # @sp
   COVERING_INDEX_NAME = "idx_project_mcp_servers_unique"
 
   def up
-    return unless covering_index_exists?
-    return unless index_exists?(:project_mcp_servers, :project_id, name: INDEX_NAME)
+    indexes = connection.indexes(:project_mcp_servers)
+    original = indexes.find { |index| index.name == INDEX_NAME }
+    return unless original
+
+    unless project_prefix?(original)
+      raise ActiveRecord::MigrationError, "Project MCP project index no longer matches the original prefix"
+    end
+
+    coverer = indexes.find { |index| index.name == COVERING_INDEX_NAME }
+    unless coverer && coverer.valid? && coverer.unique && coverer.where.nil? &&
+        coverer.using == :btree && coverer.columns == %w[project_id mcp_server_definition_id]
+      raise ActiveRecord::MigrationError, "Project MCP coverer must be a valid full unique btree index"
+    end
 
     remove_index :project_mcp_servers, name: INDEX_NAME, algorithm: :concurrently
   end
 
   def down
-    return if index_exists?(:project_mcp_servers, :project_id, name: INDEX_NAME)
+    existing = connection.indexes(:project_mcp_servers).find { |index| index.name == INDEX_NAME }
+    if existing
+      return if project_prefix?(existing)
+
+      raise ActiveRecord::MigrationError, "Project MCP project index already exists with an unexpected definition"
+    end
 
     add_index :project_mcp_servers, :project_id, name: INDEX_NAME, algorithm: :concurrently
   end
 
   private
 
-  def covering_index_exists?
-    connection.indexes(:project_mcp_servers).any? do |index|
-      index.name == COVERING_INDEX_NAME &&
-        index.columns == %w[project_id mcp_server_definition_id] &&
-        index.unique && index.valid? && index.where.nil?
-    end
+  def project_prefix?(index)
+    index.columns == [ "project_id" ] && !index.unique && index.where.nil? &&
+      index.using == :btree && index.orders.empty? && index.opclasses.empty? &&
+      index.include.nil? && !index.nulls_not_distinct
   end
 end

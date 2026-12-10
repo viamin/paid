@@ -44,9 +44,9 @@ column matches an existing single-column index should not keep both.
 
 The project MCP migration accepts only the original nonunique, non-partial
 project-id btree prefix with default ordering and operator classes and no
-included columns or NULL-distinctness change. With a target present, an invalid
-or incompatible target or coverer raises before mutation so migration history
-cannot record a silent no-op. An already-removed target is idempotent; rollback
+included columns or NULL-distinctness change. With a target present, an
+incompatible target definition or unsuitable coverer raises before mutation so
+migration history cannot record a silent no-op. An already-removed target is idempotent; rollback
 restores the prefix or verifies an existing exact definition. Catalog regression
 tests use an isolated schema and preserve the shared table's complete catalog.
 
