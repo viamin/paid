@@ -694,7 +694,7 @@ arrows:
     parent: PAID
     taxonomy: intelligence
     status: MAPPED
-    next: "Draft RDR-082: owner review and LID handoff before implementation; no runtime policy change."
+    next: "Final RDR-082 and its LLD/EARS define an unimplemented delivery contract; each implementation issue must cite the applicable OUTCOME-FEEDBACK claims and its concrete preceding issue dependencies before separately admitted, default-off delivery."
   delivery-telemetry:
     title: Human-led Delivery Telemetry
     path: docs/intent/delivery-telemetry/delivery-telemetry-design.md
