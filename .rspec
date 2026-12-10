@@ -1,9 +1,4 @@
 --require spec_helper
--I spec
 --format progress
 --color
---default-path .
---pattern {spec/migrations/remove_redundant_projects_account_id_index_spec.rb,spec/migrations/remove_project_mcp_servers_project_id_index_spec.rb,spec/migrations/remove_redundant_remediation_account_index_spec.rb,spec/config/pr_screenshots_publish_workflow_file_spec.rb}
---seed 5875
---format json
---out tmp/test_prof/rspec-5875-review-red.json
+--profile 5

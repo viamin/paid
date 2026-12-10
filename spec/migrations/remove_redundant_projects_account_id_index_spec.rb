@@ -52,7 +52,7 @@ RSpec.describe RemoveRedundantProjectsAccountIdIndex do # @spec POSTGRESQL-PERSI
     connection.remove_index :projects, name: coverer
     original = catalog
 
-    expect { migration.migrate(:up) }.to raise_error(RuntimeError)
+    expect { migration.migrate(:up) }.to raise_error(RuntimeError, /#{coverer}/)
     expect(catalog).to eq(original)
   end
 
@@ -62,7 +62,7 @@ RSpec.describe RemoveRedundantProjectsAccountIdIndex do # @spec POSTGRESQL-PERSI
       unique: true, where: "account_id IS NOT NULL"
     original = catalog
 
-    expect { migration.migrate(:up) }.to raise_error(RuntimeError)
+    expect { migration.migrate(:up) }.to raise_error(RuntimeError, /#{coverer}/)
     expect(catalog).to eq(original)
   end
 
@@ -225,7 +225,7 @@ RSpec.describe RemoveRedundantProjectsAccountIdIndex do # @spec POSTGRESQL-PERSI
     connection.add_index :widgets, :account_id, name: coverer
     original = catalog
 
-    expect { migration.migrate(:up) }.to raise_error(RuntimeError)
+    expect { migration.migrate(:up) }.to raise_error(RuntimeError, /#{coverer}/)
     expect(catalog).to eq(original)
   end
 
@@ -262,7 +262,7 @@ RSpec.describe RemoveRedundantProjectsAccountIdIndex do # @spec POSTGRESQL-PERSI
 
   def catalog(table = "projects")
     connection.select_all(<<~SQL).index_by { |row| row.fetch("name") }
-      SELECT c.relname AS name, pg_get_indexdef(c.oid) AS definition, i.indisvalid AS valid
+      SELECT c.relname AS name, pg_get_indexdef(c.oid) AS definition, i.indisvalid AS valid, i.indisready AS ready
       FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
       WHERE i.indrelid = #{connection.quote(table)}::regclass
       ORDER BY c.relname

@@ -281,7 +281,7 @@
   *Tests:* `spec/migrations/remove_redundant_remediation_account_index_spec.rb`.
   *Code:* `RemoveRedundantRemediationAccountIndex`.
 
-- [ ] **POSTGRESQL-PERSISTENCE-PROJECT-ACCOUNT-INDEX-001** — When removing
+- [x] **POSTGRESQL-PERSISTENCE-PROJECT-ACCOUNT-INDEX-001** — When removing
   the redundant projects account index, the migration SHALL require the original
   nonunique full default-btree prefix and a valid full nonunique btree coverer
   on `(account_id, active)` before concurrent removal. It SHALL reject changed

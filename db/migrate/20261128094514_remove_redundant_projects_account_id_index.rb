@@ -1,41 +1,45 @@
 # frozen_string_literal: true
 
-# @spec POSTGRESQL-PERSISTENCE-PROJECT-ACCOUNT-INDEX-001
-class RemoveRedundantProjectsAccountIdIndex < ActiveRecord::Migration[8.1]
+class RemoveRedundantProjectsAccountIdIndex < ActiveRecord::Migration[8.1] # @spec POSTGRESQL-PERSISTENCE-PROJECT-ACCOUNT-INDEX-001
   disable_ddl_transaction!
 
   UNNEEDED_INDEX_NAME = "index_projects_on_account_id"
   COVERING_INDEX_NAME = "index_projects_on_account_id_and_active"
-  COVERING_LEADING_COLUMN = "account_id"
 
   def up
-    return unless index_exists?(:projects, name: UNNEEDED_INDEX_NAME)
+    indexes = connection.indexes(:projects)
+    original = indexes.find { |index| index.name == UNNEEDED_INDEX_NAME }
+    return unless original
 
-    ensure_covering_index!
+    unless account_prefix?(original)
+      raise "Refusing to remove #{UNNEEDED_INDEX_NAME}: target definition changed"
+    end
+
+    coverer = indexes.find { |index| index.name == COVERING_INDEX_NAME }
+    unless coverer && coverer.valid? && !coverer.unique && coverer.where.nil? &&
+        coverer.using == :btree && coverer.columns == %w[account_id active]
+      raise "Refusing to remove #{UNNEEDED_INDEX_NAME}: coverer #{COVERING_INDEX_NAME} must be a valid full nonunique btree index"
+    end
+
     remove_index :projects, name: UNNEEDED_INDEX_NAME, algorithm: :concurrently
   end
 
   def down
-    return if index_exists?(:projects, name: UNNEEDED_INDEX_NAME)
+    existing = connection.indexes(:projects).find { |index| index.name == UNNEEDED_INDEX_NAME }
+    if existing
+      return if existing.valid? && account_prefix?(existing)
+
+      raise "Refusing to restore #{UNNEEDED_INDEX_NAME}: existing definition is incompatible or invalid"
+    end
 
     add_index :projects, :account_id, name: UNNEEDED_INDEX_NAME, algorithm: :concurrently
   end
 
   private
 
-  def ensure_covering_index!
-    covering = connection.select_one(<<~SQL.squish)
-      SELECT i.indisvalid AND i.indisready AND i.indpred IS NULL AS usable,
-        i.indrelid = to_regclass('projects') AS on_projects,
-        a.attname AS leading_column
-      FROM pg_index i
-      JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
-      WHERE i.indexrelid = to_regclass(#{connection.quote(COVERING_INDEX_NAME)})
-    SQL
-    return if covering && covering.fetch("usable") && covering.fetch("on_projects") &&
-      covering.fetch("leading_column") == COVERING_LEADING_COLUMN
-
-    raise "Refusing to remove #{UNNEEDED_INDEX_NAME}: covering index #{COVERING_INDEX_NAME} " \
-      "is missing, invalid, partial, not on projects, or does not lead with #{COVERING_LEADING_COLUMN}"
+  def account_prefix?(index)
+    index.columns == [ "account_id" ] && !index.unique && index.where.nil? &&
+      index.using == :btree && index.orders.empty? && index.opclasses.empty? &&
+      index.include.nil? && !index.nulls_not_distinct
   end
 end
