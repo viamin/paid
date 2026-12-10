@@ -5,7 +5,7 @@ require "timeout"
 module ConflictRepairs
   # Produces one new, immutable decision from an automatically-produced repair artifact.
   # It performs no coding and never rewrites the producer's history.
-  # @spec AUTO-MERGE-011
+  # @spec AUTO-MERGE-011 AUTO-MERGE-017
   class ReassessScope
     SCOPE_RECOVERY_PROTOCOL = 3
     TIMEOUT = 45
@@ -72,15 +72,16 @@ module ConflictRepairs
         return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
       end
 
-      pr = with_phase("provider_metadata") { project.client.pull_request(project.full_name, agent_run.source_pull_request_number) }
-      @provider_pr = pr
+      refs = with_phase("provider_metadata") { current_refs }
+      @provider_refs = refs
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
-      return unavailable("Provider head no longer matches the immutable artifact", pr.head.sha) unless pr.head.sha == agent_run.result_commit_sha
+      return unavailable("Current provider refs are unavailable", agent_run.result_commit_sha) unless refs
+      return unavailable("Provider head no longer matches the immutable artifact", refs[:head], refs[:base]) unless refs[:head] == agent_run.result_commit_sha
 
-      existing = ConflictRepairScopeEvidence.current_for(agent_run:, head_sha: pr.head.sha, integration_base_sha: pr.base.sha)
+      existing = ConflictRepairScopeEvidence.current_for(agent_run:, head_sha: refs[:head], integration_base_sha: refs[:base])
       return Result.new(:accepted, existing, nil) if existing && existing.status != "unavailable"
 
-      assess(pr)
+      assess(refs)
     rescue GithubClient::Error => error
       with_phase("publication") { unavailable_after_provider_failure(error) }
     end
@@ -93,13 +94,18 @@ module ConflictRepairs
     def paused? = project.paused? || project.scheduler_paused? || project.quality_paused? || project.account.scheduler_paused? || issue.paused?
     def pre_run_sha = agent_run.external_metadata["pre_run_head_sha"]
 
-    def assess(pr)
+    def current_refs
+      refs = project.client.pull_request_ref_oids(project.full_name, agent_run.source_pull_request_number)
+      refs if refs.is_a?(Hash) && refs.values_at(:base, :head).all? { |sha| sha.is_a?(String) && sha.present? }
+    end
+
+    def assess(refs)
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
-      base = with_phase("base_comparison") { project.client.compare_summary(project.full_name, pre_run_sha, pr.base.sha) }
+      base = with_phase("base_comparison") { project.client.compare_summary(project.full_name, pre_run_sha, refs[:base]) }
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
-      result = with_phase("result_comparison") { project.client.compare_summary(project.full_name, pre_run_sha, pr.head.sha) }
+      result = with_phase("result_comparison") { project.client.compare_summary(project.full_name, pre_run_sha, refs[:head]) }
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
       decision = with_phase("semantic") do
@@ -110,18 +116,19 @@ module ConflictRepairs
 
       # A second provider read closes both range races. Do not publish a
       # decision for a range that is no longer the provider's current base/HEAD.
-      current = with_phase("provider_recheck") { project.client.pull_request(project.full_name, agent_run.source_pull_request_number) }
+      current = with_phase("provider_recheck") { current_refs }
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
+      return unavailable("Current provider refs are unavailable", agent_run.result_commit_sha) unless current
 
-      unless current.head.sha == pr.head.sha && current.base.sha == pr.base.sha
-        return Result.new(:accepted, record("unavailable", "Provider base or head changed during scope reassessment", nil, nil, current.head.sha, current.base.sha), nil)
+      unless current[:head] == refs[:head] && current[:base] == refs[:base]
+        return Result.new(:accepted, record("unavailable", "Provider base or head changed during scope reassessment", nil, nil, current[:head], current[:base]), nil)
       end
 
-      Result.new(:accepted, record(decision.status, decision.explanation, decision.base_imported_paths, decision.repair_authored_paths, current.head.sha, pr.base.sha), decision.failure_category)
+      Result.new(:accepted, record(decision.status, decision.explanation, decision.base_imported_paths, decision.repair_authored_paths, current[:head], refs[:base]), decision.failure_category)
     end
 
-    def unavailable(message, provider_head)
-      Result.new(:accepted, record("unavailable", message, [], [], provider_head), nil)
+    def unavailable(message, provider_head, base_sha = nil)
+      Result.new(:accepted, record("unavailable", message, [], [], provider_head, base_sha), nil)
     end
 
     def unavailable_after_provider_failure(error)
@@ -194,13 +201,15 @@ module ConflictRepairs
     end
 
     def deadline_failure
-      raise AgentHarness::TimeoutError, "Scope reassessment deadline exhausted" if @expired_phase == "publication" || monotonic_now >= @deadline
+      phase = @expired_phase || "assessment"
+      message = "Scope reassessment deadline exhausted (phase: #{phase})"
+      raise AgentHarness::TimeoutError, message if @expired_phase == "publication" || monotonic_now >= @deadline
 
-      evidence = record("unavailable", "Scope reassessment deadline exhausted", [], [],
-        @provider_pr&.head&.sha || agent_run.result_commit_sha, @provider_pr&.base&.sha)
+      evidence = record("unavailable", message, [], [],
+        @provider_refs&.dig(:head) || agent_run.result_commit_sha, @provider_refs&.dig(:base))
       Result.new(:accepted, evidence, "transient_harness_timeout")
     rescue DeadlineExceeded
-      raise AgentHarness::TimeoutError, "Scope reassessment publication deadline exhausted"
+      raise AgentHarness::TimeoutError, "Scope reassessment publication deadline exhausted (phase: #{phase})"
     rescue RequestingActorUnauthorized
       refused("requesting_actor_not_authorized")
     end

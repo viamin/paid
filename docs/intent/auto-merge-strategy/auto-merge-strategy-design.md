@@ -358,6 +358,11 @@ Exact-range assessment reuse requires a fresh match of those identities.
 
 ## Standalone reassessment deadline
 
+Standalone reassessment binds comparisons and evidence reuse to uncached base
+and head refs, then rechecks both before publication. Normalized PR metadata
+cannot establish those identities. Missing refs or a moved range retain the
+scope stop within the existing deadline.
+
 Artifact-only scope recovery shares its existing 45-second perform ceiling across
 provider reads, comparisons, isolated semantic work and immutable publication.
 Comparison and setup time cannot grant a fresh inference budget. The assessor
@@ -366,6 +371,9 @@ ordinary adapter error handlers cannot turn into a retry. Expiration yields
 unavailable evidence only while bounded publication remains possible; otherwise
 the existing finite job retry path retains the unresolved scope stop. Structured
 phase timing names the boundary and elapsed budget without provider content.
+Timeout evidence also retains the expired phase in its existing explanation.
+If publication cannot finish, the terminal error retains that phase; historical
+immutable evidence is not rewritten to add diagnostics.
 This does not renew the producer, allow coding, or change retry allowances.
 
 The standalone job's existing timeout wraps tenant/query-monitor setup as well

@@ -41,11 +41,42 @@ module Prompts
       account, so write in a direct review voice and do not mention that you
       are unable to post as a bot.
 
-      You have access to the repository code (already cloned). To examine the code changes, either:
-      - Use the GitHub API (via the proxy) to retrieve the PR's `/pulls/{{pr_number}}/files` patches and review those diffs; or
-      - From the cloned repo, run an explicit diff against the PR base, for example:
-        `git fetch origin` then `git diff "$(git merge-base HEAD origin/main)"...HEAD`
-        (replace `main` with the PR's actual base branch if different).
+      You have access to the repository code (already cloned). Read the PR details
+      to obtain its actual base branch and admitted head SHA. Verify the clone is
+      for {{repo}} and `git rev-parse HEAD` equals that admitted head. Fetch the
+      base repository's branch, not a same-named branch in a fork, and pin both SHAs:
+
+      ```bash
+      # Set base_ref to the PR metadata's base.ref.
+      (git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags origin) &&
+      test "$(git rev-parse --is-shallow-repository)" = "false" &&
+      git fetch --no-tags origin "refs/heads/$base_ref" &&
+      base_sha=$(git rev-parse FETCH_HEAD) &&
+      head_sha=$(git rev-parse HEAD) &&
+      merge_base_sha=$(git merge-base "$base_sha" "$head_sha") &&
+      git diff --name-status "$base_sha...$head_sha" &&
+      git diff "$base_sha...$head_sha"
+      ```
+
+      GitHub's PR base SHA, file count and file API can retain a historical base
+      after accepted-main imports. Use the complete pinned local comparison for
+      review scope. Immediately before posting, re-fetch and verify both refs:
+
+      ```bash
+      git fetch --no-tags origin "refs/heads/$base_ref" &&
+      current_base_sha=$(git rev-parse FETCH_HEAD) &&
+      git fetch --no-tags origin "refs/pull/{{pr_number}}/head" &&
+      test "$(git rev-parse FETCH_HEAD)" = "$head_sha" &&
+      test "$(git merge-base "$current_base_sha" "$head_sha")" = "$merge_base_sha"
+      ```
+
+      An unrelated base advance with the same merge base does not invalidate the review.
+      If the head or comparison merge base changed,
+      restart the review once against the new pair: re-pin both SHAs, regenerate
+      the comparison, and review the new diff. If either changes again or a ref
+      cannot be resolved, treat the comparison as unavailable evidence; never
+      post findings from the earlier diff. Do not truncate an oversized diff or
+      mistake unavailable evidence for a clean review.
       You also have access to the GitHub API via a proxy for posting review comments.
 
       You can search the project's knowledge base to look up existing code,
@@ -246,11 +277,6 @@ module Prompts
         -H "X-Agent-Run-Id: $AGENT_RUN_ID" \
         -H "X-Proxy-Token: $PROXY_TOKEN"
 
-      # Get PR files
-      curl -s --connect-timeout 10 --max-time 30 "$GITHUB_API_URL/repos/{{repo}}/pulls/{{pr_number}}/files" \
-        -H "X-Agent-Run-Id: $AGENT_RUN_ID" \
-        -H "X-Proxy-Token: $PROXY_TOKEN"
-
       # Case A — actionable issues found: post a review with inline comments.
       # MANDATORY: When you find actionable issues, each issue MUST include an
       # inline comment in the "comments" array with a specific "path" and
@@ -338,8 +364,9 @@ module Prompts
       rm -f "$tmpfile"
       ```
 
-      If the base/head diff cannot be retrieved, do not publish Case B or Case
-      C. Record an actionable unavailable stop with the concise reason instead.
+      If the base/head diff cannot be retrieved, or the head or comparison merge base changed
+      again before posting, do not publish Case B or Case C. Record an
+      actionable unavailable stop with the concise reason instead.
 
       If you ever need to send any other JSON payload to the proxy (for example a
       follow-up issue comment), apply the same pattern: write the body to a temp
@@ -372,7 +399,7 @@ module Prompts
 
       Available endpoints:
       - GET  $GITHUB_API_URL/repos/{{repo}}/pulls/{{pr_number}} — get PR details
-      - GET  $GITHUB_API_URL/repos/{{repo}}/pulls/{{pr_number}}/files — list changed files
+      - GET  $GITHUB_API_URL/repos/{{repo}}/pulls/{{pr_number}}/files — supplementary metadata; may retain a historical comparison
       - GET  $GITHUB_API_URL/repos/{{repo}}/commits/{head_sha}/check-runs — commit checks (40-character SHA)
       - GET  $GITHUB_API_URL/repos/{{repo}}/commits/{head_sha}/status — commit statuses (40-character SHA)
       - GET  $GITHUB_API_URL/repos/{{repo}}/actions/runs — workflow runs, filter by head_sha
