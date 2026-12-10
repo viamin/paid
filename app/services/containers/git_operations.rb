@@ -1250,7 +1250,7 @@ module Containers
         sample = counted_files.first(20).join("\n  ")
         raise Error,
           "Auto-commit rejected: #{counted_files.size} files staged (limit: #{file_limit}). " \
-          "This almost certainly includes unintended build artifacts. " \
+          "Review staged paths before retrying. " \
           "First 20 files:\n  #{sample}"
       end
 
@@ -1295,7 +1295,9 @@ module Containers
       end
 
       files & git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z", parent, "--")
-    rescue GithubClient::Error
+    rescue GithubClient::Error => error
+      Rails.logger.warn(message: "container_git.merge_evidence_unavailable",
+        agent_run_id: agent_run.id, error_class: error.class.name)
       files
     end
 
