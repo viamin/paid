@@ -59,6 +59,17 @@ RSpec.describe Containers::GitOperations do
     expect(git("show", "-s", "--format=%P").split).to eq([ fixture[:feature_head], fixture[:incoming] ])
   end
 
+  it "uses a source PR's named base rather than assuming the default branch" do # @spec CONTAINER-RUNTIME-087
+    build_merge
+    allow(client).to receive(:pull_request).with(project.full_name, 17).and_return(
+      Sawyer::Resource.new(Sawyer::Agent.new("https://api.github.test"), base: { ref: "release/next" }))
+    allow(client).to receive(:ref).with(project.full_name, "heads/release/next").and_return(
+      Sawyer::Resource.new(Sawyer::Agent.new("https://api.github.test"), object: { sha: fixture[:verified_base] }))
+
+    expect(git_ops.commit_uncommitted_changes).to be(true)
+    expect(client).to have_received(:ref).with(project.full_name, "heads/release/next")
+  end
+
   it "also verifies the default branch for a run without a source PR" do # @spec CONTAINER-RUNTIME-087
     build_merge
     agent_run.source_pull_request_number = nil
@@ -98,7 +109,7 @@ RSpec.describe Containers::GitOperations do
 
   it "preserves the merge and staged work when provider verification is unavailable" do # @spec CONTAINER-RUNTIME-087
     build_merge
-    allow(client).to receive(:pull_request_ref_oids).and_raise(GithubClient::Error, "unavailable")
+    allow(client).to receive(:ref).and_raise(GithubClient::Error, "unavailable")
     before = git("diff", "--cached", "--raw")
 
     expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /Auto-commit rejected/)
@@ -155,8 +166,11 @@ RSpec.describe Containers::GitOperations do
 
     write("conflict.txt", "resolved\n")
     git("add", "--", "conflict.txt")
-    allow(client).to receive(:pull_request_ref_oids).with(project.full_name, 17, named_base: true) do
-      { head: fixture[:feature_head], base: fixture[:verified_base] }
+    allow(client).to receive(:pull_request).with(project.full_name, 17) do
+      Sawyer::Resource.new(Sawyer::Agent.new("https://api.github.test"), base: { ref: "main" })
+    end
+    allow(client).to receive(:ref).with(project.full_name, "heads/main") do
+      Sawyer::Resource.new(Sawyer::Agent.new("https://api.github.test"), object: { sha: fixture[:verified_base] })
     end
     allow(client).to receive(:default_branch_head).with(project.full_name) { { branch: "main", sha: fixture[:verified_base] } }
     allow(client).to receive(:compare) do |_repository, incoming, base|
