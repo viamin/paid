@@ -54,6 +54,18 @@ RSpec.describe "bin/bundler-audit" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  it "reports an advisory database download failure as an incomplete scan" do
+    Dir.mktmpdir("bundler-audit-spec", exec_tmpdir) do |dir|
+      script_path = prepare_fixture(dir, cli: :download_failed)
+      environment = env(dir).merge("RUBYOPT" => "-I#{File.join(dir, 'cli-stub')}")
+
+      _stdout, stderr, status = Open3.capture3(environment, script_path, chdir: dir)
+
+      expect(status.exitstatus).to eq(2)
+      expect(stderr).to include("did not complete")
+    end
+  end
+
   def env(dir)
     {
       "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
@@ -100,15 +112,12 @@ RSpec.describe "bin/bundler-audit" do # rubocop:disable RSpec/DescribeClass
       YAML
     end
 
-    write_silent_cli(dir) if cli == :silent_zero_exit
+    write_cli_stub(dir, cli) if cli
 
     File.join(dir, "bin", "bundler-audit")
   end
 
-  # A stubbed bundler-audit CLI that exits zero without writing a report,
-  # simulating a scanner regression that claims success without structural
-  # evidence of a completed scan.
-  def write_silent_cli(dir)
+  def write_cli_stub(dir, outcome)
     cli_dir = File.join(dir, "cli-stub", "bundler", "audit")
     FileUtils.mkdir_p(cli_dir)
     File.write(File.join(cli_dir, "cli.rb"), <<~RUBY)
@@ -116,13 +125,23 @@ RSpec.describe "bin/bundler-audit" do # rubocop:disable RSpec/DescribeClass
 
       module Bundler
         module Audit
+          class Database
+            class DownloadFailed < RuntimeError; end
+          end
+
           class CLI
             def self.start(*)
-              exit 0
+              #{cli_stub_outcome(outcome)}
             end
           end
         end
       end
     RUBY
+  end
+
+  def cli_stub_outcome(outcome)
+    return "exit 0" if outcome == :silent_zero_exit
+
+    'raise Database::DownloadFailed, "advisory database download failed"'
   end
 end

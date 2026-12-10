@@ -57,6 +57,9 @@ module Security
     rescue AuditConfigurationError => e
       warn "Bundler audit failed: #{e.message}"
       e.status
+    rescue Bundler::Audit::Database::DownloadFailed => e
+      warn "Bundler audit did not complete: #{e.message}"
+      INCOMPLETE
     rescue StandardError => e
       warn "Bundler audit failed: #{e.class}: #{e.message}"
       UNKNOWN
