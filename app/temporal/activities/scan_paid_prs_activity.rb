@@ -156,6 +156,7 @@ module Activities
       automation_results = []
       pending_review_states = []
       progress_states = []
+      scanned_issues = []
       rate_budget_exhausted = false
       with_periodic_heartbeat("scan_paid_prs", project_id: project_id) do
         page = pr_scan_page(project, input)
@@ -169,7 +170,7 @@ module Activities
             result = scan_merge_conflict_only(project, client, issue)
             if result && result != :skipped
               scanned_count += 1
-              persist_scan_metadata(issue, Time.current)
+              scanned_issues << issue
               collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle: nil)
             else
               unchanged_count += 1
@@ -182,7 +183,7 @@ module Activities
               result = scan_merge_conflict_only(project, client, issue)
               if result && result != :skipped
                 scanned_count += 1
-                persist_scan_metadata(issue, Time.current)
+                scanned_issues << issue
                 pending_review_states << pending_review_state(issue, result)
                 progress_states << serialized_pr_progress_state(project, issue)
                 collect_scan_result(issue, result, prs_to_trigger, automation_results,
@@ -199,7 +200,7 @@ module Activities
           lifecycle_signals = build_lifecycle_signals(project, issue)
           next if result == :skipped
           scanned_count += 1
-          persist_scan_metadata(issue, Time.current) unless review_environment_waiting?(result)
+          scanned_issues << issue unless review_environment_waiting?(result)
           pending_review_states << pending_review_state(issue, result)
           progress_states << serialized_pr_progress_state(project, issue)
           collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle: lifecycle_signals)
@@ -217,6 +218,11 @@ module Activities
           break
         end
       end
+
+      # A page that raises never returns its decisions to the workflow. Keep
+      # the unchanged-state acknowledgement behind that page boundary so a
+      # retry can rediscover work collected before the interruption.
+      scanned_issues.each { |issue| persist_scan_metadata(issue, Time.current) }
 
       logger.info(
         message: "pr_scanner.scan_complete",

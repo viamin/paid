@@ -524,7 +524,35 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(result[:pr_issue_ids]).to eq([ pull_requests.first.id ])
         expect(result[:rate_budget_exhausted]).to be true
         expect(result[:next_cursor]).to be_nil
+        expect(pull_requests.first.reload.last_pr_scan_at).to be_present
         expect(pull_requests.second.reload.last_pr_scan_at).to be_nil
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      [ RuntimeError, Timeout::Error ].each do |error_class|
+        it "retries actionable work after #{error_class.name} interrupts a page before its handoff" do
+          actionable_pr = pull_requests.first
+          failing_pr = pull_requests.second
+          actionable_pr.update!(github_updated_at: 1.hour.ago)
+
+          allow(github_client).to receive(:pull_request)
+            .with(project.full_name, failing_pr.github_number)
+            .and_raise(error_class, "simulated page interruption")
+
+          expect {
+            activity.execute(project_id: project.id, paginated: true)
+          }.to raise_error(error_class, "simulated page interruption")
+          expect(actionable_pr.reload.last_pr_scan_at).to be_nil
+
+          stub_github_for_pr(pr_number: failing_pr.github_number,
+            checks: [ { name: "ci", conclusion: "failure" } ])
+
+          retry_result = activity.execute(project_id: project.id, paginated: true)
+
+          expect(retry_result[:automation_results]).to include(
+            hash_including(pr_number: actionable_pr.github_number)
+          )
+        end
       end
 
       # @spec TEMPORAL-ORCHESTRATION-025
@@ -1088,6 +1116,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(result[:automation_results]).to eq([])
+        expect(pr_issue.reload.last_pr_scan_at).to be_present
       end
 
       it "re-requests review again once a new commit invalidates a previously re-requested approval" do

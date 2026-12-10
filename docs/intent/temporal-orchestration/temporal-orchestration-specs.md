@@ -401,7 +401,10 @@
   Rate-budget exhaustion, including GitHub rate-limit exceptions during signal
   collection, SHALL preserve collected decisions and end the pass.
   Notification coverage SHALL exclude PRs at and after the interruption.
-  Activity failure SHALL remain unavailable coverage, and cancellation and
+  A scan metadata acknowledgement SHALL occur only after a returnable page is
+  collected, so an uncaught error or timeout-equivalent interruption leaves
+  earlier actionable PRs eligible for retry without a GitHub update. Activity
+  failure SHALL remain unavailable coverage, and cancellation and
   authentication failures SHALL propagate. Recorded unpaged histories SHALL
   retain their existing command sequence.
   *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
