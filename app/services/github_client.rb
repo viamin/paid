@@ -1885,6 +1885,27 @@ class GithubClient
     end
   end
 
+  # Includes both closing-keyword and manually linked Development issues.
+  # Repository identity is retained because issue numbers are only unique
+  # within a repository.
+  def pull_request_closing_issue_references(repo, number)
+    owner, name = repo.split("/", 2)
+    query = <<~GRAPHQL
+      query($owner: String!, $name: String!, $number: Int!, $after: String) {
+        repository(owner: $owner, name: $name) {
+          pullRequest(number: $number) {
+            closingIssuesReferences(first: 100, after: $after) {
+              nodes { number repository { nameWithOwner } }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        }
+      }
+    GRAPHQL
+    nodes = paginated_closing_issue_references(query, owner:, name:, number:)
+    nodes.map { |node| { repository: node.dig("repository", "nameWithOwner"), number: node["number"] } }
+  end
+
   # Fetches reactions on an issue (same API as PR reactions).
   #
   # @param repo [String] Repository in "owner/name" format
@@ -1893,6 +1914,33 @@ class GithubClient
   def issue_reactions(repo, number)
     pull_request_reactions(repo, number)
   end
+
+  private
+
+  def paginated_closing_issue_references(query, owner:, name:, number:)
+    nodes = []
+    after = nil
+    cursors = {}
+    loop do
+      data = graphql_request(query, owner:, name:, number:, after:)
+      raise_graphql_errors(data, context: "fetching closing issue references for #{owner}/#{name}##{number}")
+      connection = data.dig("data", "repository", "pullRequest", "closingIssuesReferences")
+      raise ApiError, "Closing issue references were unavailable" unless connection
+
+      nodes.concat(connection["nodes"] || [])
+      page_info = connection["pageInfo"] || {}
+      break unless page_info["hasNextPage"]
+
+      after = page_info["endCursor"]
+      raise ApiError, "Closing issue reference pagination returned no cursor" if after.blank?
+      raise ApiError, "Closing issue reference pagination repeated cursor" if cursors.key?(after)
+
+      cursors[after] = true
+    end
+    nodes
+  end
+
+  public
 
   # Fetches reactions on a specific issue comment.
   #
