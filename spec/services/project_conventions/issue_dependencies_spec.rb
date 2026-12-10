@@ -121,6 +121,16 @@ RSpec.describe ProjectConventions::IssueDependencies do
     end
   end
 
+  # @spec DEPENDENCY-DECLARATIONS-013
+  it "inserts missing declarations without rewriting surrounding live bytes" do
+    body = "Préface\n\n## Blockers\n\n  - Requires #34\n\n## Notes\n\n  Human indentation"
+
+    result = described_class.append_dependency_lines(project: first_project,
+      dependency_references: [ [ 35, "other/repo" ] ], body:, resolved:)
+
+    expect(result.sub("\n- Requires other/repo#35", "")).to eq(body)
+  end
+
   it "falls back to defaults when convention lookup hits an Active Record error" do
     error = ActiveRecord::StatementInvalid.new("db unavailable")
 

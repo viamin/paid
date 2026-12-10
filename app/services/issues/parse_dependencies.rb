@@ -120,7 +120,6 @@ module Issues
 
     DEPENDENCY_HEADING_PATTERN = /\bdependenc(?:y|ies)\b/i
     CHILD_LISTING_HEADING_PATTERN = /\b(?:child\s+issues?|sub[- ]?issues?|sub[- ]?tasks?)\b/i
-    INLINE_EXCLUDED_HEADING_PATTERN = Regexp.union(DEPENDENCY_HEADING_PATTERN, CHILD_LISTING_HEADING_PATTERN)
     DIRECTIVE_KEYWORD_PATTERN = /\b(?:depends?\s+on|blocked?\s+by|awaits\s+deployment\s+of|remove\s+(?:deployment\s+)?dependenc(?:y|ies))\b/i
     # A comma can attribute the directive only when it immediately follows the
     # numbered subject (for example, "#4707, blocked by owner/repo#557").
@@ -144,8 +143,9 @@ module Issues
 
     attr_reader :issue, :adjacency, :comments, :body, :reconcile
 
-    def initialize(issue:, adjacency: nil, comments: [], body: nil, reconcile: true, current_issue_number: nil)
+    def initialize(issue:, adjacency: nil, comments: [], body: nil, reconcile: true, current_issue_number: nil, dependency_heading: nil)
       @issue = issue
+      @dependency_heading = dependency_heading
       @current_issue_number = current_issue_number || (issue.github_number if issue.respond_to?(:github_number))
       @adjacency = adjacency
       @comments = comments || []
@@ -157,8 +157,8 @@ module Issues
       new(...).call
     end
 
-    def self.extract(body:, comments: [], current_issue_number: nil)
-      new(issue: nil, body: body, comments: comments, current_issue_number: current_issue_number).extract
+    def self.extract(body:, comments: [], current_issue_number: nil, dependency_heading: nil)
+      new(issue: nil, body: body, comments: comments, current_issue_number: current_issue_number, dependency_heading:).extract
     end
 
     def extract
@@ -299,12 +299,25 @@ module Issues
     # INLINE_REMOVAL_PATTERN has a single capture group, so scan yields
     # one-element arrays. Parenthesized destructuring |(refs_str)| extracts
     # the captured String directly — without it, refs_str would be an Array.
+    # @spec DEPENDENCY-DECLARATIONS-005 DEPENDENCY-DECLARATIONS-013
+    def dependency_heading_pattern
+      @dependency_heading_pattern ||= begin
+        configured = @dependency_heading || (ProjectConventions::IssueDependencies.heading(project: issue.project) if issue)
+        title = markdown_heading_text(configured.to_s)
+        title ? Regexp.union(DEPENDENCY_HEADING_PATTERN, /\A#{Regexp.escape(title)}\z/i) : DEPENDENCY_HEADING_PATTERN
+      end
+    end
+
+    def inline_excluded_heading_pattern
+      Regexp.union(dependency_heading_pattern, CHILD_LISTING_HEADING_PATTERN)
+    end
+
     def extract_removal_refs(text, local_numbers, cross_refs)
-      markdown_sections(text, heading_pattern: DEPENDENCY_HEADING_PATTERN).each do |section_body|
+      markdown_sections(text, heading_pattern: dependency_heading_pattern).each do |section_body|
         extract_inline_removal_refs(section_body, local_numbers, cross_refs, contextual_exclusions: true)
       end
 
-      inline_text = strip_markdown_sections(text, heading_pattern: INLINE_EXCLUDED_HEADING_PATTERN)
+      inline_text = strip_markdown_sections(text, heading_pattern: inline_excluded_heading_pattern)
       extract_inline_removal_refs(inline_text, local_numbers, cross_refs, contextual_exclusions: true)
     end
 
@@ -329,12 +342,12 @@ module Issues
     # describing inter-sub-issue relationships are not attributed to the
     # current issue.
     def extract_body_refs(body, local_deps, cross_deps) # @spec DEPENDENCY-DECLARATIONS-004, DEPENDENCY-DECLARATIONS-009
-      markdown_sections(body, heading_pattern: DEPENDENCY_HEADING_PATTERN).each do |section_body|
+      markdown_sections(body, heading_pattern: dependency_heading_pattern).each do |section_body|
         extract_section_refs(section_body, local_deps, cross_deps)
         extract_inline_refs(section_body, local_deps, cross_deps, contextual_exclusions: true)
       end
 
-      inline_text = strip_markdown_sections(body, heading_pattern: INLINE_EXCLUDED_HEADING_PATTERN)
+      inline_text = strip_markdown_sections(body, heading_pattern: inline_excluded_heading_pattern)
       extract_inline_refs(inline_text, local_deps, cross_deps, contextual_exclusions: true)
     end
 

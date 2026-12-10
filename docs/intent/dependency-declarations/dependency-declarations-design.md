@@ -131,3 +131,9 @@ concurrent declarations cannot both use an empty-target result.
 
 - `app/services/issues/parse_dependencies.rb`
 - `app/services/pull_requests/dependencies_resolved.rb`
+
+Dependency synchronization and merge/cycle checks pass the configured Markdown
+dependency heading through the shared extractor. Standard headings remain
+supported. Configured headings retain the same list, code, attribution and
+negative-directive exclusions; the renderer does not rewrite surrounding bytes
+when inserting missing declarations.

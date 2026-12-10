@@ -679,6 +679,24 @@ RSpec.describe Issues::ParseDependencies do
         end
       end
 
+      # @spec DEPENDENCY-DECLARATIONS-005 DEPENDENCY-DECLARATIONS-013
+      [ "## Blockers", "### Release gates (v1)" ].each do |heading|
+        it "extracts configured #{heading} with the shared section contract" do
+          body = "#{heading}\n- Requires #34\n- Awaits deployment of other/repo#35\n\n## Notes\n- #36"
+
+          local, qualified = described_class.extract(body:, dependency_heading: heading)
+
+          expect(local).to eq(34 => false)
+          expect(qualified).to eq([ "other", "repo", 35 ] => true)
+        end
+
+        it "preserves code, negative and reverse exclusions under #{heading}" do
+          body = "#{heading}\n- Not blocked by #34\n- Blocks #35\n```text\n- #36\n```\n\n## Notes\n- #37"
+
+          expect(described_class.extract(body:, dependency_heading: heading)).to eq([ {}, {} ])
+        end
+      end
+
       it "creates external dependency when project is not synced" do
         issue = create(:issue, project: project,
                        body: "Depends on unknown-org/unknown-repo#9042")

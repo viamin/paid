@@ -60,12 +60,12 @@ module ProjectConventions
     end
 
     def insert_under_heading(body:, heading:, lines:)
-      heading_start = body.index(heading)
-      remainder = body[(heading_start + heading.length)..].to_s
-      section, trailing = remainder.split(/(?=\n\s*#)/, 2)
-      updated_section = [ section.rstrip, lines.join("\n") ].reject(&:blank?).join("\n")
-      [ body[0...heading_start].rstrip, heading, updated_section, trailing.to_s.lstrip ]
-        .reject(&:blank?).join("\n\n")
+      heading_end = body.index(heading) + heading.length
+      section_end = body.index(/\n\s*#/, heading_end) || body.length
+      section = body[heading_end...section_end]
+      insertion = heading_end + section.rstrip.length
+      separator = section.strip.empty? ? "\n\n" : "\n"
+      body.dup.insert(insertion, separator + lines.join("\n"))
     end
     private_class_method :new_dependency_lines, :dependency_line_present?,
       :insert_under_heading
