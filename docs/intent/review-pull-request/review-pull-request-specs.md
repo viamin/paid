@@ -27,7 +27,20 @@
   performance/security/style/scope/linkage categories. Removed safeguards
   SHALL be an explicit, separate axis (not bundled into changed behavior),
   and the legacy categories SHALL be preserved verbatim alongside the new
-  axes.
+  axes. If provider PR files retain a historical base, it SHALL require a
+  complete local comparison of the pinned admitted head and fetched named base,
+  deepening a shallow review clone first, without truncating the evidence or
+  treating unavailable evidence as clean.
+  Immediately before posting, it SHALL require re-resolving the named base and
+  fetching the provider's pull-request head ref so the head and resulting merge
+  base still equal the reviewed comparison. An unrelated named-base advance
+  with the same merge base SHALL remain valid; a changed head or merge base
+  SHALL permit exactly one restart against the new comparison, and repeated
+  movement or a ref that cannot be resolved SHALL fail
+  closed as unavailable evidence instead of publishing findings from the
+  earlier comparison.
+  Each failed fetch or SHA test SHALL make the paired check unsuccessful, even
+  if the other ref remains unchanged.
   *Code:* `app/services/prompts/goal_review_pull_request.rb`
   (`TEMPLATE`).
   *Tests:* `spec/db/prompt_seeds_spec.rb` ("review scope and finding

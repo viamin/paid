@@ -250,6 +250,12 @@
   outcomes are immutable, idempotent records, while a later successful bounded
   request may supersede unavailable evidence for the same artifact range.
 
+- [x] **AUTO-MERGE-017** — Standalone manual and automatic artifact reassessment
+  SHALL bind evidence reuse, comparisons and publication to uncached current base
+  and head refs. Missing refs, a head different from the immutable result, or a
+  range change during assessment SHALL retain unavailable scope evidence.
+  *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`.
+
 - [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
   SHALL use one finite 45-second monotonic deadline, including provider metadata,
   comparisons, isolated semantic preparation/execution/cleanup, and immutable
@@ -258,7 +264,9 @@
   SHALL never start a fallback or publish approval, and ordinary adapter rescues
   SHALL not swallow the enclosing deadline or cancellation. Bounded phase timing
   SHALL identify setup, comparison, semantic and publication costs without prompts,
-  credentials or raw provider output. Existing authority, tenant checks, immutable
+  credentials or raw provider output. Unavailable timeout evidence SHALL retain
+  the expired phase; if publication cannot complete, the terminal timeout error
+  SHALL retain that phase instead. Existing authority, tenant checks, immutable
   evidence, finite retry attempts and merge stops remain authoritative.
   *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`,
   `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
