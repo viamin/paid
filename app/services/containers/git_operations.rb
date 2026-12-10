@@ -1239,15 +1239,17 @@ module Containers
     # Uses --diff-filter=d to exclude deletions — a commit that removes
     # previously tracked artifacts is a valid remediation and must not
     # be blocked by this guard.
+    # @spec CONTAINER-RUNTIME-085, CONTAINER-RUNTIME-087
     def validate_staged_files!
       files = git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z")
       return if files.empty?
       file_limit = auto_commit_file_limit
+      counted_files = files.size > file_limit ? staged_agent_changes(files) : files
 
-      if files.size > file_limit
-        sample = files.first(20).join("\n  ")
+      if counted_files.size > file_limit
+        sample = counted_files.first(20).join("\n  ")
         raise Error,
-          "Auto-commit rejected: #{files.size} files staged (limit: #{file_limit}). " \
+          "Auto-commit rejected: #{counted_files.size} files staged (limit: #{file_limit}). " \
           "This almost certainly includes unintended build artifacts. " \
           "First 20 files:\n  #{sample}"
       end
@@ -1261,6 +1263,40 @@ module Containers
       end
 
       validate_staged_lockfiles!(files.select { |path| File.basename(path).in?(%w[Gemfile.lock gems.locked]) })
+    end
+
+    def staged_agent_changes(files)
+      merge = container_service.execute(
+        [ "bash", "-o", "pipefail", "-c", 'cat -- "$(git rev-parse --git-path MERGE_HEAD)"' ],
+        timeout: nil, stream: false)
+      return files if merge.failure?
+
+      parent = normalize_output(merge[:stdout]).strip
+      return files unless parent.match?(/\A[0-9a-f]{40}\z/)
+
+      project = agent_run.project
+      client = project.client
+      return files unless client
+
+      tip = if agent_run.source_pull_request_number.present?
+        branch = client.pull_request(project.full_name, agent_run.source_pull_request_number)&.[](:base)&.[](:ref)
+        return files unless branch.is_a?(String) && branch.present?
+
+        client.ref(project.full_name, "heads/#{branch}")&.[](:object)&.[](:sha)
+      else
+        client.default_branch_head(project.full_name)&.[](:sha)
+      end
+      return files unless tip.is_a?(String) && tip.match?(/\A[0-9a-f]{40}\z/)
+
+      if parent != tip
+        ancestry = client.compare(project.full_name, parent, tip)
+        return files unless ancestry && %w[ahead identical].include?(ancestry[:status]) &&
+          ancestry[:merge_base_commit]&.[](:sha) == parent
+      end
+
+      files & git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z", parent, "--")
+    rescue GithubClient::Error
+      files
     end
 
     # @spec CONTAINER-RUNTIME-085
