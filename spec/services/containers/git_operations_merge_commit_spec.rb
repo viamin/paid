@@ -84,7 +84,7 @@ RSpec.describe Containers::GitOperations do
     501.times { |index| File.chmod(0o755, File.join(fixture.fetch(:repository), "lib/upstream_#{index}.rb")) }
     git("add", "-A")
 
-    expect(git("diff", "--cached", "--summary")).to include("mode change")
+    expect(git("diff", "--cached", "--summary", fixture[:incoming], "--")).to include("mode change")
     expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /Auto-commit rejected/)
     expect(git("rev-parse", "HEAD")).to eq(fixture[:feature_head])
   end
