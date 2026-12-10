@@ -556,6 +556,43 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       # @spec TEMPORAL-ORCHESTRATION-025
+      it "retries the whole page when metadata persistence fails after the first PR" do
+        pull_requests.first(2).each { |issue| issue.update!(github_updated_at: 1.hour.ago) }
+        persisted = 0
+        allow(Inbox::MergeAssessmentHistoryRecorder).to receive(:call).and_wrap_original do |method, **arguments|
+          persisted += 1
+          raise ActiveRecord::StatementInvalid, "simulated metadata failure" if persisted == 2
+
+          method.call(**arguments)
+        end
+
+        expect {
+          activity.execute(project_id: project.id, paginated: true)
+        }.to raise_error(ActiveRecord::StatementInvalid, "simulated metadata failure")
+        expect(pull_requests.first(2).map { |issue| issue.reload.last_pr_scan_at }).to all(be_nil)
+
+        allow(Inbox::MergeAssessmentHistoryRecorder).to receive(:call).and_call_original
+
+        retry_result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(retry_result[:automation_results].pluck(:pr_number))
+          .to match_array(pull_requests.first(2).map(&:github_number))
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "returns the page when inbox cache invalidation fails after metadata commits" do
+        allow(Dashboard::CacheVersion).to receive(:bump).and_raise("cache unavailable")
+
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:automation_results].size).to eq(2)
+        expect(pull_requests.first(2).map { |issue| issue.reload.last_pr_scan_at }).to all(be_present)
+        expect(logger).to have_received(:warn).with(
+          hash_including(message: "pr_scanner.inbox_cache_invalidation_failed", account_id: project.account_id)
+        )
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
       it "preserves collected decisions when the GitHub rate probe itself is limited" do
         probes = 0
         allow(github_client).to receive(:rate_limit_remaining!) do

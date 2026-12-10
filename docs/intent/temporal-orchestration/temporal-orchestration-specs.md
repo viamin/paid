@@ -401,9 +401,11 @@
   Rate-budget exhaustion, including GitHub rate-limit exceptions during signal
   collection, SHALL preserve collected decisions and end the pass.
   Notification coverage SHALL exclude PRs at and after the interruption.
-  A scan metadata acknowledgement SHALL occur only after a returnable page is
-  collected, so an uncaught error or timeout-equivalent interruption leaves
-  earlier actionable PRs eligible for retry without a GitHub update. Activity
+  A returnable page's scan metadata acknowledgements SHALL commit atomically
+  after the page is collected, so an uncaught error, timeout-equivalent
+  interruption, or metadata write failure leaves every actionable PR in that
+  page eligible for retry without a GitHub update. Cache invalidation failure
+  after that commit SHALL NOT fail the handoff. Activity
   failure SHALL remain unavailable coverage, and cancellation and
   authentication failures SHALL propagate. Recorded unpaged histories SHALL
   retain their existing command sequence.

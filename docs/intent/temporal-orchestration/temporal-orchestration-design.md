@@ -378,10 +378,12 @@ Rate-budget exhaustion, including a GitHub rate-limit exception during signal
 collection, ends the pass after handing off already collected work;
 PRs at and after the interruption are omitted from notification coverage.
 a failed page remains an unavailable observation, never an empty healthy scan.
-The scanner records unchanged-state metadata only after it has collected a
-returnable page. An uncaught error or timeout-equivalent interruption therefore
-leaves earlier page candidates eligible for retry rather than acknowledging
-decisions the workflow never received.
+The scanner records a returnable page's unchanged-state metadata in one database
+transaction. An uncaught error, timeout-equivalent interruption, or metadata
+write failure therefore leaves every page candidate eligible for retry rather
+than acknowledging decisions the workflow never received. Inbox cache
+invalidation follows the commit and cannot turn a completed page into a failed
+handoff.
 The `github-poll-pr-scan-pages-v1` patch preserves the unpaged command sequence
 for recorded histories.
 The `github-poll-pr-handoff-progress-v1` patch preserves recorded handoff

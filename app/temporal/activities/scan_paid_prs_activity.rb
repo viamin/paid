@@ -132,6 +132,7 @@ module Activities
       # current pass never reached `stage_auto_merge_snapshot` for it.
       @auto_merge_snapshots = {}
       @auto_merge_head_shas = {}
+      @auto_merge_approval_evidences = {}
 
       project_id = input[:project_id]
       project = Project.find_by(id: project_id)
@@ -222,7 +223,7 @@ module Activities
       # A page that raises never returns its decisions to the workflow. Keep
       # the unchanged-state acknowledgement behind that page boundary so a
       # retry can rediscover work collected before the interruption.
-      scanned_issues.each { |issue| persist_scan_metadata(issue, Time.current) }
+      persist_page_scan_metadata(scanned_issues, Time.current)
 
       logger.info(
         message: "pr_scanner.scan_complete",
@@ -4563,7 +4564,24 @@ module Activities
       )
     end
 
-    # @spec INBOX-PROGRESS-002
+    # @spec TEMPORAL-ORCHESTRATION-025 INBOX-PROGRESS-002
+    def persist_page_scan_metadata(issues, scanned_at)
+      accounts = Issue.transaction do
+        issues.filter_map { |issue| persist_scan_metadata(issue, scanned_at) }.uniq
+      end
+      accounts.each { |account| invalidate_inbox_cache(account) }
+    end
+
+    def invalidate_inbox_cache(account)
+      Dashboard::CacheVersion.bump(account, scope: Dashboard::CacheVersion::INBOX_SCOPE)
+    rescue StandardError => error
+      logger.warn(
+        message: "pr_scanner.inbox_cache_invalidation_failed",
+        account_id: account.id,
+        error: error.message
+      )
+    end
+
     def persist_scan_metadata(issue, scanned_at)
       # `scan_merge_conflict_only` calls this for a PR that was eligible for a
       # rescan but never reached `stage_auto_merge_snapshot`. Without this
@@ -4589,15 +4607,13 @@ module Activities
       # Draft scans do not stage an auto-merge assessment, but their observed
       # head is still the authoritative revision for a local TDD verdict.
       attributes[:last_scanned_head_sha] = current_head_sha if current_head_sha.present?
-      Issue.transaction do
-        issue.update_columns(attributes)
-        if staged_this_pass
-          Inbox::MergeAssessmentHistoryRecorder.call(
-            issue:, previous_snapshot:, snapshot:, scanned_at:, head_sha: assessment_head_sha, approval_evidence:
-          )
-        end
+      issue.update_columns(attributes)
+      if staged_this_pass
+        Inbox::MergeAssessmentHistoryRecorder.call(
+          issue:, previous_snapshot:, snapshot:, scanned_at:, head_sha: assessment_head_sha, approval_evidence:
+        )
       end
-      Dashboard::CacheVersion.bump(issue.project.account, scope: Dashboard::CacheVersion::INBOX_SCOPE) if staged_this_pass
+      issue.project.account if staged_this_pass
     end
 
     def auto_merge_snapshots
