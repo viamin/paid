@@ -201,13 +201,15 @@ module ConflictRepairs
     end
 
     def deadline_failure
-      raise AgentHarness::TimeoutError, "Scope reassessment deadline exhausted" if @expired_phase == "publication" || monotonic_now >= @deadline
+      phase = @expired_phase || "assessment"
+      message = "Scope reassessment deadline exhausted (phase: #{phase})"
+      raise AgentHarness::TimeoutError, message if @expired_phase == "publication" || monotonic_now >= @deadline
 
-      evidence = record("unavailable", "Scope reassessment deadline exhausted", [], [],
+      evidence = record("unavailable", message, [], [],
         @provider_refs&.dig(:head) || agent_run.result_commit_sha, @provider_refs&.dig(:base))
       Result.new(:accepted, evidence, "transient_harness_timeout")
     rescue DeadlineExceeded
-      raise AgentHarness::TimeoutError, "Scope reassessment publication deadline exhausted"
+      raise AgentHarness::TimeoutError, "Scope reassessment publication deadline exhausted (phase: #{phase})"
     rescue RequestingActorUnauthorized
       refused("requesting_actor_not_authorized")
     end
