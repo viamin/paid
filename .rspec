@@ -1,9 +1,4 @@
 --require spec_helper
--I spec
 --format progress
 --color
---default-path .
---pattern {spec/services/partial_closeouts/reconcile_spec.rb,spec/services/project_conventions/issue_dependencies_spec.rb,spec/services/issues/parse_dependencies_spec.rb,spec/services/partial_closeouts/external_prerequisites_spec.rb,spec/services/pull_requests/dependencies_resolved_spec.rb,spec/services/cycle_analyses/repair_spec.rb,spec/services/cycle_analyses/automatic_repair_spec.rb,spec/services/issues/parse_dependencies_extract_spec.rb}
---seed 6030
---format json
---out tmp/test_prof/rspec-6030-review-api-contract.json
+--profile 5
