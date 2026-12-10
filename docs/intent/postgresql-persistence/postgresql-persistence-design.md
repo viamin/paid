@@ -101,8 +101,10 @@ database-backed CI workflows start their PostgreSQL service with the bootstrap
 role, then create and use a dedicated non-superuser application role for Rails
 database tasks. The shipped policy set does not just hide rows on reads; it also rejects
 cross-tenant join rows and direct-account writes whose foreign keys point at a
-different tenant. A project credential transition accepts either a GitHub token
-or a GitHub App installation only when it belongs to the project's account.
+different tenant. Pull-request implementation links require both issue foreign
+keys to resolve to the current account and the same project. A project credential
+transition accepts either a GitHub token or a GitHub App installation only when
+it belongs to the project's account.
 Explicitly global catalog rows needed by a tenant workflow are exposed through
 read-only policies; tenant mutations remain project-scoped.
 CI grants its dedicated test runtime role `CREATEROLE` so

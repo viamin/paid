@@ -38,6 +38,13 @@
   *Code:* `EnableTenantRowLevelSecurity`,
   `AllowTenantReadsOfGlobalContextIntakeQuestions`, `TenantContext`.
 
+- [x] **POSTGRESQL-PERSISTENCE-031** — Pull-request implementation links SHALL
+  force row-level security. Tenant reads SHALL expose only links whose pull
+  request and source issue belong to the current account, and direct writes
+  SHALL require both issues to belong to the same project.
+  *Tests:* `spec/security/tenant_context_spec.rb`.
+  *Code:* `CreatePullRequestImplementationLinks`.
+
 - [x] **POSTGRESQL-PERSISTENCE-008** — When a data migration reads or writes
   account-less global records on tenant-scoped tables, it SHALL run under
   `TenantContext.with_system_access` so row locks and writes are not rejected by

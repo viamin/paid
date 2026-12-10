@@ -93,6 +93,7 @@ RSpec.describe ApplicationJob, :no_db do
         PreviewSessions::ProvisionJob
         ProjectConventions::OpenHookGuardrailPullRequestJob
         ProjectHealthCheckJob
+        PullRequestImplementationLinkBackfillJob
         QdrantCollectionCleanupJob
         ReassessAutomaticConflictScopeJob
         ReassessConflictRepairScopeJob
