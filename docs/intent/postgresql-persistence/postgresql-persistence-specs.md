@@ -309,7 +309,7 @@
   *Tests:* `spec/migrations/remove_redundant_service_container_metrics_index_spec.rb`.
   *Code:* `RemoveRedundantServiceContainerMetricsIndex`.
 
-- [ ] **POSTGRESQL-PERSISTENCE-KNOWLEDGE-CHUNK-INDEXES-001** — Knowledge-chunk prefix cleanup SHALL verify
+- [x] **POSTGRESQL-PERSISTENCE-KNOWLEDGE-CHUNK-INDEXES-001** — Knowledge-chunk prefix cleanup SHALL verify
   both original full nonunique default-btree definitions and the valid full
   nonunique coverer on `(project_id, status, knowledge_artifact_id, sequence)`
   before concurrent removal. It SHALL preserve rows and unrelated indexes,
