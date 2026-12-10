@@ -136,6 +136,12 @@
   *Code:* `RestoreNonrecursiveStrategyTenantPolicies`, strategy reference `fx`
   functions and triggers.
 
+- [x] **POSTGRESQL-PERSISTENCE-022** — When a migration removes a PgHero-reported
+  redundant non-unique index, it SHALL preserve the verified covering index
+  and application rows, use concurrent index operations, and recreate the
+  original index definition on rollback.
+  *Tests:* Duplicate-index repair migration specs carrying this ID.
+
 - [x] **POSTGRESQL-PERSISTENCE-044** — Project audit history SHALL ignore
   timestamp-only touches and the existing excluded operational fields, including
   when those writes change `updated_at`. Business attributes and agent run counts
@@ -302,3 +308,13 @@
   verify the retained lookup plan with representative selective data.
   *Tests:* `spec/migrations/remove_redundant_service_container_metrics_index_spec.rb`.
   *Code:* `RemoveRedundantServiceContainerMetricsIndex`.
+
+- [ ] **POSTGRESQL-PERSISTENCE-KNOWLEDGE-CHUNK-INDEXES-001** — Knowledge-chunk prefix cleanup SHALL verify
+  both original full nonunique default-btree definitions and the valid full
+  nonunique coverer on `(project_id, status, knowledge_artifact_id, sequence)`
+  before concurrent removal. It SHALL preserve rows and unrelated indexes,
+  recover partial removal, and verify every existing rollback target before
+  restoring either missing prefix. Invalid restored targets SHALL be rejected.
+  Tests SHALL own their schema and preserve the public catalog.
+  *Tests:* `spec/migrations/remove_redundant_index_for_pg_hero5590_spec.rb`.
+  *Code:* `RemoveRedundantIndexForPgHero5590`.

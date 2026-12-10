@@ -253,3 +253,8 @@ the validation calls are not reversible command-recorder operations. Each
 original Rails-generated migration and its two
 catalog regression examples remain separately traceable; canonical schema changes
 come from Rails dumping the migrated isolated database.
+
+Knowledge-chunk cleanup validates both original prefix definitions before
+removing either behind the exact valid retained compound index. Rollback
+checks every existing target before recreating missing prefixes, so catalog
+drift cannot leave a partially restored repair. Tests use isolated schemas.
