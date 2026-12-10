@@ -4,7 +4,7 @@
 > recoverable (#4120). Status markers: `[x]` implemented · `[ ]` active gap ·
 > `[D]` deferred. Each ID is a grep target (`grep -r PARTIAL-CLOSEOUT-001`).
 
-- [ ] **PARTIAL-CLOSEOUT-070** — When the system cancels an acceptance audit
+- [x] **PARTIAL-CLOSEOUT-070** — When the system cancels an acceptance audit
   before execution because its governing authority was withdrawn, Paid SHALL
   record a typed deferral marker in the same run update as cancellation.
   Phase cancellations of non-audit work SHALL NOT carry this
