@@ -522,7 +522,7 @@ execution, or fail the final gate if already selected.
 The shard runner intersects the authorized file selection with its normal
 partition without truncation. A valid empty partition records an explicit
 zero-work receipt instead of invoking RSpec with no file arguments. The stable
-`test` check requires all five current receipts and reporter results; skipped,
+`test` check requires every planned current receipt and reporter result; skipped,
 missing, duplicate, cancelled or stale legs cannot satisfy it. Selected PR
 coverage is reported as selected scope and cannot satisfy the full-main 80%
 coverage gate. System and query contracts remain mandatory.
@@ -805,3 +805,38 @@ inputs, preserving any recorded document-to-spec dependencies. This declaration
 does not remove a document from the committed delta or omit a mapped consumer.
 Other document roots, data formats, executables, symlinks and unknown inputs
 remain conservative. Source-reader changes require renewing this audit.
+
+### Configurable selected-PR shards
+
+Authorized TIA-selected pull requests default to one RSpec shard. The repository
+variable `PAID_TIA_PR_SHARDS` accepts integers 1–5; `5` restores the previous
+five-shard layout without code changes. Missing or empty configuration uses one;
+invalid values conservatively use five and remain visible in the plan summary.
+Main pushes, shadow-only plans, disabled selection, recovery branches and full
+preflight fallbacks retain five shards and the existing complete-suite contract.
+
+The existing preflight validates selection before exporting one shard count and
+matrix. Normal execution, dropped-job classification and recovery, reporter
+verification and coverage use that same count. Verification rejects missing,
+extra, mixed-count or stale receipts; reduced-count evidence cannot establish
+full-suite/main acceptance. A distributed plan that becomes unavailable still
+fails the selected-scope final gate rather than becoming a passing partial run.
+Baseline collection and publication remain five-shard operations.
+
+Each run retains candidate/run/attempt identity, selected and total file counts,
+configured shard count and GitHub-observed shard/setup/test times in a summary
+and artifact. Total runner time and shard wall time are distinct; failed jobs
+and recovery remain visible. Missing or malformed timing data is unavailable,
+not zero cost, and never changes the test verdict. Compare subsequent PRs by
+selection size; an uncontrolled rollout does not establish causal savings.
+
+Tune the repository variable in GitHub **Settings → Secrets and variables →
+Actions → Variables**, or use `gh variable set PAID_TIA_PR_SHARDS --body 5`
+to restore five shards. Use `--body 2` for two shards or `--body 1` to restore
+the selected-PR default. This changes future preflight plans; it does not resize
+an in-flight run. Removing the variable restores the one-shard default.
+
+The CI summary and `rspec-shard-metrics.json` in the existing
+`rspec-impact-shadow-report` artifact retain the rollout measurements. A workflow
+or collection-recipe change can temporarily select full fallback until a compatible
+healthy main baseline is published; those runs belong to the full-scope group.

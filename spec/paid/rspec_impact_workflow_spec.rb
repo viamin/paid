@@ -22,6 +22,28 @@ RSpec.describe Paid::RspecImpact, :no_db do
     expect(duplicate_mapping_keys(tree)).to be_empty
   end
 
+  # @spec TEST-SUITE-058
+  it "uses the preflight count for the matrix, recovery, verification and coverage" do
+    count = "${{ needs.mcp-write-tool-inventory.outputs.shard_count }}"
+    expect(jobs.fetch("test-shards").dig("strategy", "matrix", "shard"))
+      .to eq("${{ fromJSON(needs.mcp-write-tool-inventory.outputs.shards) }}")
+    %w[test-shards shard-recovery test].each do |name|
+      expect(jobs.fetch(name).dig("env", "RSPEC_SHARD_COUNT")).to eq(count)
+    end
+    expect(jobs.fetch("shard-status").fetch("steps").first.dig("env", "SHARD_COUNT")).to eq(count)
+  end
+
+  # @spec TEST-SUITE-058 TEST-SUITE-059
+  it "exposes the tuning variable and retains timing artifacts without making telemetry a test gate" do
+    preflight = jobs.fetch("mcp-write-tool-inventory")
+    plan = preflight.fetch("steps").find { |step| step["id"] == "impact_plan" }
+    expect(plan.dig("env", "PAID_TIA_PR_SHARDS")).to eq("${{ vars.PAID_TIA_PR_SHARDS }}")
+    expect(preflight.fetch("outputs").keys).to include("shard_count", "shards")
+    metrics = jobs.fetch("test").fetch("steps").find { |step| step["name"] == "Record shard rollout timings" }
+    expect(metrics).to include("continue-on-error" => true)
+    expect(metrics.fetch("run")).to include("bin/rspec-impact metrics")
+  end
+
   # @spec TEST-SUITE-047 TEST-SUITE-048
   it "computes one preflight plan for normal and recovered shards" do
     preflight = jobs.fetch("mcp-write-tool-inventory")
