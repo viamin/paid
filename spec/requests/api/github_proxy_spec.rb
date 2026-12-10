@@ -34,7 +34,7 @@ RSpec.describe "Api::GithubProxy" do
     let(:agent_run) { create(:agent_run, :running, :review_goal, project:) }
     let(:head_sha) { "a" * 40 }
 
-    [ "commits/%{sha}/check-runs", "commits/%{sha}/status", "actions/runs", "actions/runs/123", "actions/runs/123/jobs" ].each do |endpoint|
+    [ "commits/%{sha}/check-runs", "commits/%{sha}/status", "actions/runs", "actions/runs/123", "actions/runs/123/jobs", "check-runs/456/annotations" ].each do |endpoint|
       it "forwards authenticated #{endpoint} reads and pagination within the project repository" do
         path = format(endpoint, sha: head_sha)
         payload = { head_sha:, status: "completed", conclusion: "success" }
@@ -86,6 +86,100 @@ RSpec.describe "Api::GithubProxy" do
       post "/api/proxy/github/repos/testowner/testrepo/actions/runs/123/rerun", headers: valid_headers
 
       expect(response).to have_http_status(:forbidden)
+    end
+  end
+
+  describe "CI failure diagnostics" do # @spec REVIEW-PR-013
+    let(:agent_run) { create(:agent_run, :running, :review_goal, project:) }
+    let(:log_path) { "/api/proxy/github/repos/testowner/testrepo/actions/jobs/789/logs" }
+    let(:api_url) { "https://api.github.com/repos/testowner/testrepo/actions/jobs/789/logs" }
+    let(:signed_url) { "https://results.blob.core.windows.net/logs/789?sig=private-signature" }
+
+    before do
+      stub_request(:get, api_url).to_return(status: 302, headers: { "Location" => signed_url })
+    end
+
+    it "returns bounded log text without exposing the signed redirect or forwarding credentials" do
+      download = stub_request(:get, signed_url)
+        .with { |request| request.headers["Authorization"].nil? }
+        .to_return(status: 200, body: "::error file=ci.yml,line=761::template-injection")
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:ok)
+      expect(response.media_type).to eq("text/plain")
+      expect(response.body).to eq("::error file=ci.yml,line=761::template-injection")
+      expect(response.headers["Location"]).to be_nil
+      expect(download).to have_been_requested.once
+    end
+
+    it "rejects oversized logs instead of returning truncated passing evidence" do
+      stub_request(:get, signed_url)
+        .to_return(status: 200, headers: { "Content-Length" => (GithubClient::MAX_ACTIONS_LOG_BYTES + 1).to_s })
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:bad_gateway)
+      expect(response.parsed_body).to eq("error" => "CI job log unavailable")
+    end
+
+    it "does not follow unapproved redirects or expose their query" do
+      stub_request(:get, api_url).to_return(status: 302, headers: { "Location" => "https://foreign.example/?secret=value" })
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:bad_gateway)
+      expect(response.body).not_to include("secret=value")
+      expect(a_request(:get, "https://foreign.example/?secret=value")).not_to have_been_requested
+    end
+
+    # @spec REVIEW-PR-013
+    it "maps upstream log rate limits to too many requests" do
+      stub_request(:get, api_url).to_return(status: 429)
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:too_many_requests)
+      expect(response.parsed_body).to eq("error" => "CI job log unavailable")
+    end
+
+    it "preserves upstream missing-log errors" do
+      stub_request(:get, api_url).to_return(status: 404)
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it "requires authentication before downloading a log" do
+      get log_path
+
+      expect(response).to have_http_status(:unauthorized)
+      expect(a_request(:get, api_url)).not_to have_been_requested
+    end
+
+    it "rejects another repository before downloading a log" do
+      get "/api/proxy/github/repos/foreign/repository/actions/jobs/789/logs", headers: valid_headers
+
+      expect(response).to have_http_status(:forbidden)
+      expect(a_request(:get, api_url)).not_to have_been_requested
+    end
+
+    it "retains enhancement-run read restrictions for diagnostic endpoints" do
+      agent_run.update!(goal: "enhance_issue")
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:forbidden)
+      expect(a_request(:get, api_url)).not_to have_been_requested
+    end
+
+    [ "actions/jobs/0/logs", "actions/jobs/789/rerun", "check-runs/0/annotations" ].each do |endpoint|
+      it "rejects invalid or mutating #{endpoint} endpoints" do
+        get "/api/proxy/github/repos/testowner/testrepo/#{endpoint}", headers: valid_headers
+
+        expect(response).to have_http_status(:forbidden)
+      end
     end
   end
 
