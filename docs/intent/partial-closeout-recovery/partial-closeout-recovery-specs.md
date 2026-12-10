@@ -1448,10 +1448,14 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   *Test:* `spec/temporal/activities/run_acceptance_audit_activity_spec.rb`,
   `spec/services/llm/request_spec.rb`.
 
-- [x] **PARTIAL-CLOSEOUT-041** — When the automatic acceptance-audit sweep has
-  more than one project or more than 50 candidate issues in a project, each
-  perform SHALL examine at most one project and 50 issues, carry a stable
-  continuation cursor, and preserve the per-project new-audit limit.
+- [ ] **PARTIAL-CLOSEOUT-041** — When the automatic acceptance-audit sweep has
+  candidate work, each perform SHALL enumerate at most one project and 50
+  issues and evaluate at most one acceptance audit before yielding through
+  the existing continuation. A refused or errored evaluation SHALL also yield,
+  advancing only past that evaluated issue. A page without a stalled pair
+  MAY advance past the page. Continuations SHALL preserve the captured cycle
+  end IDs, stable cursors and the per-project limit of three new audits; a
+  delivery whose carried limit is spent SHALL not evaluate another audit.
   *Code:* `app/jobs/partial_closeout_acceptance_audit_sweep_job.rb`.
   *Test:* `spec/jobs/partial_closeout_acceptance_audit_sweep_job_spec.rb`.
 
