@@ -3,7 +3,7 @@
 require "rails_helper"
 require Rails.root.join("db/migrate/20261128110204_remove_redundant_service_container_metrics_index")
 
-RSpec.describe RemoveRedundantServiceContainerMetricsIndex do # @spec POSTGRESQL-PERSISTENCE-031
+RSpec.describe RemoveRedundantServiceContainerMetricsIndex do # @spec POSTGRESQL-PERSISTENCE-SERVICE-METRICS-INDEX-001
   self.use_transactional_tests = false
 
   let(:connection) { ActiveRecord::Base.connection }
