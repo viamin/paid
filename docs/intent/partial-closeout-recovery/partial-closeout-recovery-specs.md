@@ -1448,7 +1448,7 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   *Test:* `spec/temporal/activities/run_acceptance_audit_activity_spec.rb`,
   `spec/services/llm/request_spec.rb`.
 
-- [ ] **PARTIAL-CLOSEOUT-041** — When the automatic acceptance-audit sweep has
+- [x] **PARTIAL-CLOSEOUT-041** — When the automatic acceptance-audit sweep has
   candidate work, each perform SHALL enumerate at most one project and 50
   issues and evaluate at most one acceptance audit before yielding through
   the existing continuation. A refused or errored evaluation SHALL also yield,
