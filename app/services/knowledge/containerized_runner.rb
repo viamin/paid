@@ -320,7 +320,10 @@ module Knowledge
     def exec_setup!(command, failing_action)
       Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
     rescue Docker::Error::DockerError => e
-      raise ContainerError, "Failed to #{failing_action}: #{e.message}"
+      stderr = e.stderr.to_s.strip.first(200) if e.is_a?(Containers::ExecTrustedSetup::ExecutionError)
+      message = "Failed to #{failing_action}: #{e.message}"
+      message << " stderr: #{stderr}" if stderr.present?
+      raise ContainerError, message
     end
 
     def write_database_yml_stub!(workspace)

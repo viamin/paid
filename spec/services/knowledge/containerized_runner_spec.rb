@@ -352,7 +352,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
         Knowledge::ContainerizedRunner::ContainerError,
-        "Failed to write database.yml stub: Trusted setup exited with 1"
+        "Failed to write database.yml stub: Trusted setup exited with 1 stderr: write error"
       )
     end
 
