@@ -279,9 +279,14 @@
   resolutions. Pending, unavailable, inconclusive, partial and unconfirmed
   authorization SHALL remain distinguishable. Agent inspection SHALL expose the
   same outcome. Display SHALL NOT change run status, retry or merge authority.
-  *Code:* `ReviewThreads::FollowupAssessment`, `ResolveReviewThreadsActivity`,
+  List queries SHALL retain that outcome without loading unrelated external
+  metadata or execution payloads, and SHALL omit the assessment for runs that
+  cannot display a reconciliation outcome.
+  *Code:* `AgentRun`, `ReviewThreads::FollowupAssessment`, `ResolveReviewThreadsActivity`,
   `ApplicationHelper`, `Tools::GetAgentRun`.
   *Tests:* `spec/helpers/application_helper_agent_run_status_spec.rb`,
+  `spec/requests/agent_runs_spec.rb`,
+  `spec/models/agent_run_list_payload_spec.rb`,
   `spec/temporal/activities/resolve_review_threads_activity_spec.rb`,
   `spec/services/review_threads/followup_assessment_spec.rb`,
   `spec/mcp/tools/get_agent_run_spec.rb`.

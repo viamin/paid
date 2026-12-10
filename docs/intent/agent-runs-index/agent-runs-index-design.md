@@ -29,3 +29,5 @@ Ransack/default ordering so it never silently drops matching rows.
 The account-wide run list selects only columns needed by its table. Large
 structured execution payloads are omitted from each paginated page; the
 custom prompt remains available for runs without an issue or PR context.
+Review reconciliation badges use a projection of the review assessment rather
+than loading the complete external metadata.

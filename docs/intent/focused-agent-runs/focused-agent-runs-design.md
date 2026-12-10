@@ -301,7 +301,11 @@ historical run's budget. Exhaustion retains the existing technical stop.
 ## Reconciliation outcome display
 
 Run lists and details retain the recorded execution status while showing the
-separate review reconciliation outcome. A successful assessment authorizes a
+separate review reconciliation outcome. List queries project the review assessment
+separately while excluding the full external metadata and execution payloads.
+Only no-change existing-PR coding runs extract that JSON; active, queued and
+other terminal runs leave it unloaded.
+A successful assessment authorizes a
 resolution; only a receipt from the GitHub resolution activity confirms that
 this run resolved a thread. Receipts retain confirmed thread IDs, failed count,
 observed head and recording time without storing comments or rationales. Repeated

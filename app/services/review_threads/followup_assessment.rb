@@ -49,7 +49,11 @@ module ReviewThreads
       return unless run.status == "no_output" && run.error_message == "no_changes" &&
         run.goal == "create_pr" && run.source_pull_request_number.present?
 
-      state = run.external_metadata[KEY]
+      state = if run.has_attribute?(KEY)
+        run[KEY]
+      else
+        run.external_metadata[KEY]
+      end
       return unless state.is_a?(Hash) && BLOCKING_STATUSES.include?(state["status"])
 
       result = { status: state["status"], resolved_count: 0, failed_count: 0 }
