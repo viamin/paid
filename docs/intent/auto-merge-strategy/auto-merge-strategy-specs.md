@@ -309,7 +309,7 @@
   *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`,
   `spec/temporal/activities/complete_existing_pr_run_activity_spec.rb`.
 
-- [ ] **AUTO-MERGE-013** — When a merge-conflict repair is scope-assessed with
+- [x] **AUTO-MERGE-013** — When a merge-conflict repair is scope-assessed with
   fewer than the file-count truncation guard's compare files, the assessment
   input SHALL carry the complete immutable result-path inventory: every path
   changed in the pre-run-to-result range SHALL be listed, and a path whose
@@ -327,8 +327,9 @@
   classify. Mechanically verified imports SHALL remain in the input inventory
   without requiring the model to repeat them in its response; Paid SHALL
   assemble those paths into the final result while requiring semantic approval
-  or rejection and model classification of every unverified path. Malformed
-  response arrays SHALL NOT be repaired by filling in verified imports.
+  or rejection and model classification of every unverified path. Response path
+  arrays SHALL contain only nonempty strings; malformed fields or members SHALL
+  NOT be repaired by filling in verified imports or coercing values to paths.
   Output validation SHALL remain strict: every actual result path
   must be accounted for, a path outside the base-import range SHALL NOT be
   accepted as a base import, a mechanically verified base import SHALL NOT be
