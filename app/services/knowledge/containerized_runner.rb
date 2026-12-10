@@ -316,10 +316,11 @@ module Knowledge
     # Runs a workspace setup command as root and raises ContainerError on
     # non-zero exit. Centralizes the exec+check pattern so the order and
     # error shape of seed_workspace! is easy to read at a glance.
+    # @spec KNOWLEDGE-018
     def exec_setup!(command, failing_action)
       Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
-    rescue Docker::Error::DockerError
-      raise ContainerError, "Failed to #{failing_action}"
+    rescue Docker::Error::DockerError => e
+      raise ContainerError, "Failed to #{failing_action}: #{e.message}"
     end
 
     def write_database_yml_stub!(workspace)

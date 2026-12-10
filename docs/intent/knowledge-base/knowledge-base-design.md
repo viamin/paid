@@ -149,6 +149,11 @@ budget: long enough for a large repository or a transiently slow GitHub transfer
 without consuming the full collection ceiling, while still failing as a
 `CloneError` and removing its temporary checkout when the budget is exceeded.
 
+After a collector container is provisioned, workspace setup failures retain the
+setup action and the underlying Docker error in the raised collection error.
+This makes a failed setup diagnosable without logging repository contents or
+environment values.
+
 ### Derived vector indexing
 
 Embeddings are generated for active chunks that still need vectors, then synced

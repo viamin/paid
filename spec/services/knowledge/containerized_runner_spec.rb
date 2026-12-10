@@ -342,7 +342,8 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
-    it "raises ContainerError when database.yml stub write fails" do
+    # @spec KNOWLEDGE-018
+    it "reports the Docker failure when database.yml stub writing fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/bin/sh", "-c", a_string_including("database.yml") ], hash_including(user: "root", Privileged: true))
         .and_return([ [], [ "write error" ], 1 ])
@@ -351,7 +352,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
         Knowledge::ContainerizedRunner::ContainerError,
-        /Failed to write database.yml stub/
+        "Failed to write database.yml stub: Trusted setup exited with 1"
       )
     end
 
