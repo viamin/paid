@@ -252,15 +252,15 @@
   *Tests:* `spec/migrations/validate_project_delegation_postures_level_constraint_spec.rb`.
   *Code:* `ValidateProjectDelegationPosturesLevelConstraint`.
 
-- [x] **POSTGRESQL-PERSISTENCE-PROJECT-MCP-SERVER-INDEX-001** — When a schema index is fully covered by
-  another index with the same leading column (for example
-  `project_mcp_servers.index_project_mcp_servers_on_project_id` beneath the
-  unique `idx_project_mcp_servers_unique` on `(project_id,
-  mcp_server_definition_id)`), the covered index SHALL be removed through a
-  reversible migration using concurrent index operations. The removal SHALL be
-  conditional on a valid, non-partial covering index existing in the catalog so
-  the access path is never dropped, and rollback SHALL re-create the removed
-  index.
+- [ ] **POSTGRESQL-PERSISTENCE-PROJECT-MCP-SERVER-INDEX-001** — When removing
+  the redundant project_mcp_servers project-id index, the migration SHALL
+  verify the original nonunique full default-btree prefix definition and a
+  valid full unique btree coverer on (project_id, mcp_server_definition_id)
+  before concurrent removal. It SHALL reject incompatible target or coverer
+  definitions without mutation, restore the exact prefix on rollback, reject
+  an incompatible existing rollback target, preserve records and other indexes,
+  and permit reapplication. Migration tests SHALL own their schema and leave
+  the shared project_mcp_servers catalog unchanged.
   *Tests:* `spec/migrations/remove_project_mcp_servers_project_id_index_spec.rb`.
   *Code:* `RemoveProjectMcpServersProjectIdIndex`.
 
