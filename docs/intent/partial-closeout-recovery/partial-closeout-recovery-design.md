@@ -1269,8 +1269,8 @@ authority, and the existing dequeue checks remain authoritative.
 ### Pre-start authorization deferrals
 
 A system cancellation before an acceptance audit starts records a typed
-authorization-deferral marker with the cancellation. Ordinary phase
-cancellations need no closeout-recovery metadata. Dequeue requires the
+authorization-deferral marker with the cancellation. Phase cancellations of
+non-audit work need no closeout-recovery metadata. Dequeue requires the
 captured delegation signature to match before executing an old request.
 Recovery instead checks current authority for a fresh request: restored or
 newly selected delegation can authorize a new audit with its current signature

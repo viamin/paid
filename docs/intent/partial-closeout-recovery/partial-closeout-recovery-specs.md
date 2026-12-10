@@ -7,7 +7,8 @@
 - [x] **PARTIAL-CLOSEOUT-070** — When the system cancels an acceptance audit
   before execution because its governing authority was withdrawn, Paid SHALL
   record a typed deferral marker in the same run update as cancellation.
-  Ordinary phase cancellations SHALL NOT carry this closeout-recovery marker.
+  Phase cancellations of non-audit work SHALL NOT carry this
+  closeout-recovery marker.
   A sweep MAY admit a fresh report-only audit only through current authority
   and ordinary admission, preserving the cancelled run, consumed request and
   source-generation attempt budget. Restored delegated closure authority SHALL
