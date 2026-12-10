@@ -10,6 +10,8 @@ module ConflictRepairs
     SCOPE_RECOVERY_PROTOCOL = 3
     TIMEOUT = 45
     PUBLICATION_RESERVE_SECONDS = 5
+    TREE_ENTRY_MODES = { "100644" => "blob", "100755" => "blob", "120000" => "blob",
+      "040000" => "tree", "160000" => "commit" }.freeze
     # Adapter rescues of StandardError must not renew the enclosing deadline.
     class DeadlineExceeded < Exception; end
     RequestingActorUnauthorized = Class.new(StandardError)
@@ -108,6 +110,8 @@ module ConflictRepairs
       result = with_phase("result_comparison") { project.client.compare_summary(project.full_name, pre_run_sha, refs[:head]) }
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
+      base = project_base_comparison(base, result, refs[:base])
+
       decision = with_phase("semantic") do
         AssessScope.call(agent_run:, base_comparison: base, result_comparison: result,
           timeout: work_seconds_remaining, deadline: @deadline - @publication_reserve)
@@ -125,6 +129,74 @@ module ConflictRepairs
       end
 
       Result.new(:accepted, record(decision.status, decision.explanation, decision.base_imported_paths, decision.repair_authored_paths, current[:head], refs[:base]), decision.failure_category)
+    end
+
+    # @spec AUTO-MERGE-013
+    def project_base_comparison(base, result, integration_base)
+      base_files = Array(base[:files] || base["files"])
+      result_files = Array(result[:files] || result["files"])
+      limit = AssessScope::MAX_COMPARE_FILES
+      return base unless base_files.size >= limit && result_files.size < limit
+
+      paths = result_files.map { |file| file[:filename] || file["filename"] }
+      unless paths.uniq.size == paths.size && paths.all? { |path| scope_path?(path) }
+        raise GithubClient::IncompleteTreeError, "Scope result paths are malformed"
+      end
+      return base.merge(files: []) if paths.empty?
+
+      before = with_phase("base_projection") { scope_tree(pre_run_sha) }
+      raise RequestingActorUnauthorized unless requesting_actor_authorized?
+
+      after = with_phase("base_projection") { scope_tree(integration_base) }
+      raise RequestingActorUnauthorized unless requesting_actor_authorized?
+
+      patches = base_files.index_by { |file| file[:filename] || file["filename"] }
+      files = paths.filter_map do |path|
+        previous = before[path]
+        current = after[path]
+        next if previous == current
+
+        status = if previous.nil?
+          "added"
+        elsif current.nil?
+          "removed"
+        else
+          "modified"
+        end
+        (patches[path] || {}).symbolize_keys.merge(filename: path, sha: (current || previous).fetch(:sha), status: status)
+      end
+      base.merge(files: files)
+    end
+
+    def scope_tree(ref)
+      raise GithubClient::IncompleteTreeError, "Scope tree ref is not immutable" unless ref.to_s.match?(/\A[0-9a-f]{40}\z/i)
+      raise RequestingActorUnauthorized unless requesting_actor_authorized?
+
+      response = project.client.tree(project.full_name, ref, recursive: true)
+      unless response.respond_to?(:to_h) && !response.is_a?(Array)
+        raise GithubClient::IncompleteTreeError, "Scope tree response is malformed"
+      end
+      response = response.to_h.symbolize_keys
+      rows = response[:tree]
+      unless response[:truncated] == false && rows.is_a?(Array) && rows.size <= 100_000
+        raise GithubClient::IncompleteTreeError, "Scope tree inventory is incomplete"
+      end
+
+      rows.each_with_object({}) do |row, entries|
+        entry = row.to_h.symbolize_keys if row.respond_to?(:to_h) && !row.is_a?(Array)
+        path = entry&.[](:path)
+        unless entry && scope_path?(path) && !entries.key?(path) &&
+            entry[:sha].is_a?(String) && entry[:sha].match?(/\A[0-9a-f]{40}\z/i) &&
+            TREE_ENTRY_MODES[entry[:mode]] == entry[:type] && entry[:type].present?
+          raise GithubClient::IncompleteTreeError, "Scope tree entry is malformed"
+        end
+        entries[path] = entry.slice(:sha, :mode, :type)
+      end
+    end
+
+    def scope_path?(path)
+      path.is_a?(String) && path.present? && !path.match?(ScopeEvidence::UNTRUSTWORTHY_PATH_PATTERN) &&
+        path.split("/", -1).none? { |part| part.empty? || part == "." || part == ".." }
     end
 
     def unavailable(message, provider_head, base_sha = nil)

@@ -343,11 +343,24 @@
   reserve, preserve result rename provenance and explicit omitted-patch notes,
   and retain the current-base/head publication recheck. A capped result
   inventory SHALL remain unavailable without a tree fallback (#6278).
+
+  When an unavailable original assessment records the same pre-run and result
+  SHAs, Paid MAY verify its recorded import base as an ancestor of both the
+  current integration base and immutable result, then use that exact tree for
+  import provenance. Missing, divergent or unavailable ancestry SHALL retain
+  the stop. Incomplete original range identities and substantive prior decisions
+  SHALL NOT gain this recovery. The prompt SHALL identify the proven import ref
+  separately from the current integration ref; evidence publication and reuse
+  SHALL remain bound to the current base and head. Patch text from another
+  import ref SHALL NOT be attributed to the proven historical ref.
+
   *Code:* `app/services/conflict_repairs/assess_scope.rb`,
   `app/services/conflict_repairs/scope_evidence.rb`,
+  `app/services/conflict_repairs/reassess_scope.rb`,
   `app/services/github_client.rb` (`#compare_files_payload`).
   *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`,
   `spec/services/conflict_repairs/scope_evidence_spec.rb`,
+  `spec/services/conflict_repairs/reassess_scope_spec.rb`,
   `spec/services/github_client_spec.rb`.
 - [x] **AUTO-MERGE-012** — Technical acceptance, integration, and verification
   stops SHALL be bounded internal PR state, independent of GitHub labels.

@@ -370,6 +370,15 @@ metadata and truthful omitted-patch notes, and still makes the semantic decision
 through `agent_harness`. This fallback cannot recover a capped result inventory
 or extend the enclosing deadline, publication reserve, authority or retry budget.
 
+Later main changes do not make an unchanged historical import author-side work.
+For an original unavailable assessment bound to the same pre-run and result,
+Paid verifies that its recorded import base is an ancestor of both today's base
+and the result. Only that proof permits using the historical tree for import
+identity. Failed or divergent proof remains unavailable. The prompt distinguishes
+that import ref from the current integration ref; immutable publication and
+reuse still bind the latter. Current-base patches cannot be relabelled as
+historical patches, and substantive prior decisions receive no new allowance.
+
 Standalone reassessment binds comparisons and evidence reuse to uncached base
 and head refs, then rechecks both before publication. Normalized PR metadata
 cannot establish those identities. Missing refs or a moved range retain the
