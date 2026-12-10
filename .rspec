@@ -2,3 +2,6 @@
 --format progress
 --color
 --profile 5
+
+spec/services/containers/git_operations_spec.rb
+spec/services/containers/git_operations_merge_commit_spec.rb
