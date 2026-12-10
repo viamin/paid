@@ -71,7 +71,7 @@ RSpec.describe ConflictRepairs::AssessScope do
       expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment returned an invalid response")
     end
 
-    [ nil, "docs/base.md" ].each do |malformed|
+    [ nil, "docs/base.md", [ nil ], [ "" ], [ false ], [ 123 ], [ {} ] ].each do |malformed|
       # @spec AUTO-MERGE-013
       it "refuses a malformed import array #{malformed.inspect} despite verified imports" do
         allow_assessment(approved: true, base_imported_paths: malformed, repair_authored_paths: [ "app/models/provider.rb" ])
@@ -80,6 +80,27 @@ RSpec.describe ConflictRepairs::AssessScope do
 
         expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment returned an invalid response")
       end
+    end
+
+    [ [ nil ], [ "" ] ].each do |malformed|
+      # @spec AUTO-MERGE-013
+      it "refuses malformed authored paths #{malformed.inspect} when every input is a verified import" do
+        allow_assessment(approved: true, base_imported_paths: [], repair_authored_paths: malformed)
+
+        result = described_class.call(agent_run:, base_comparison:, result_comparison: base_comparison)
+
+        expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment returned an invalid response")
+      end
+    end
+
+    # @spec AUTO-MERGE-013
+    it "does not coerce a numeric model value into an existing authored filename" do
+      allow_assessment(approved: true, base_imported_paths: [], repair_authored_paths: [ 123 ])
+      result_comparison = comparison(file("123", sha: "authored-blob", patch: "+authored change"))
+
+      result = described_class.call(agent_run:, base_comparison: comparison, result_comparison:)
+
+      expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment returned an invalid response")
     end
 
     # @spec AUTO-MERGE-013
