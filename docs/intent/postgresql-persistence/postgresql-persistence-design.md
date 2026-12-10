@@ -92,6 +92,12 @@ schema-loaded or newer database retains enforcement without duplicate-trigger
 failures. Corrective rollback retains the current guards rather than
 restoring weaker legacy enforcement.
 
+Projects account-index cleanup retains the valid full nonunique
+`(account_id, active)` btree coverer and removes only the original nonunique,
+full default-btree account prefix. Changed target or coverer definitions fail
+before removal; rollback restores or verifies a valid exact original prefix.
+Tests own their schema and preserve shared rows, indexes and tenant policies.
+
 Tenant isolation is enforced in PostgreSQL with helper functions driven by
 `paid.current_account_id` and `paid.bypass_tenant_rls`. The application also
 guards against unsafe runtime roles that would bypass those policies. The

@@ -376,7 +376,10 @@ jobs:
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
-        run: bin/retry-with-process-group bin/install-temporal-build-tools
+        run: |
+          if [ -x bin/install-temporal-build-tools ]; then
+            bin/retry-with-process-group bin/install-temporal-build-tools
+          fi
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
