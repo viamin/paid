@@ -259,6 +259,7 @@ RSpec.describe Issues::RequestAcceptanceAudit do
     expect(result.agent_run).to be_nil
     expect(issue.reload).not_to be_closeout_resolved
   end
+
   # @spec PARTIAL-CLOSEOUT-071
   describe "a recovered bounded audit input" do
     it "admits one bounded assessment for the recovered input" do
