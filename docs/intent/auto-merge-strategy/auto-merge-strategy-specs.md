@@ -435,7 +435,7 @@
   *Code:* `app/services/github_client.rb`.
   *Tests:* `spec/services/github_client_spec.rb`.
 
-- [ ] **AUTO-MERGE-018** — When PR scanning authorizes a transient GitHub
+- [x] **AUTO-MERGE-018** — When PR scanning authorizes a transient GitHub
   Actions CI retry, it SHALL request one complete workflow rerun per distinct
   failed workflow run ID so sibling plans, reports and aggregation belong to
   the new attempt. Existing transient classification, cooldowns, authorization,

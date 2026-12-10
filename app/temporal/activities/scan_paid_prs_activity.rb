@@ -2884,6 +2884,7 @@ module Activities
       )
     end
 
+    # @spec AUTO-MERGE-018
     def attempt_ci_rerun(failed_checks, client, project, issue)
       run_ids = failed_checks.filter_map { |c| Ci::FailureContext.actions_run_id_from_url(c[:details_url]) }.uniq
       return false if run_ids.empty?
