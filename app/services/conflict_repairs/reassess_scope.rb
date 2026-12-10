@@ -5,7 +5,7 @@ require "timeout"
 module ConflictRepairs
   # Produces one new, immutable decision from an automatically-produced repair artifact.
   # It performs no coding and never rewrites the producer's history.
-  # @spec AUTO-MERGE-011
+  # @spec AUTO-MERGE-011 AUTO-MERGE-017
   class ReassessScope
     SCOPE_RECOVERY_PROTOCOL = 3
     TIMEOUT = 45
