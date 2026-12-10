@@ -231,6 +231,9 @@ class AgentRun < ApplicationRecord
   # chain is carried on each successor run (#4992).
   ACCEPTANCE_AUDIT_RETRY_ATTEMPT_METADATA_KEY = "acceptance_audit_retry_attempt".freeze
   ACCEPTANCE_AUDIT_RETRY_PARENT_METADATA_KEY = "acceptance_audit_retry_of_agent_run_id".freeze
+  # A system-cancelled acceptance audit may recover through current admission;
+  # an operator cancellation carries no such marker. @spec PARTIAL-CLOSEOUT-070
+  AUTHORIZATION_WITHDRAWN_METADATA_KEY = "authorization_withdrawn".freeze
   CREATE_ISSUE_OPERATION_KEY_METADATA_KEY = "create_issue_operation_key".freeze
   CLAIMED_SENTINEL = "claimed"
   SMOKE_TEST_CUSTOM_PROMPT = "smoke_test"
@@ -2693,7 +2696,7 @@ class AgentRun < ApplicationRecord
     end
   end
 
-  def cancel!(error: nil)
+  def cancel!(error: nil, external_metadata: nil)
     with_lock do
       reload
       if finished?
@@ -2705,6 +2708,7 @@ class AgentRun < ApplicationRecord
           duration_seconds: duration
         }
         attributes[:error_message] = error if error
+        attributes[:external_metadata] = self.external_metadata.merge(external_metadata) if external_metadata
         update!(attributes)
       end
     end

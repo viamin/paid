@@ -9,6 +9,8 @@ module PartialCloseouts
   # @spec PARTIAL-CLOSEOUT-037 PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-051 PARTIAL-CLOSEOUT-056 TRUSTED-MEASUREMENTS-006
   class AutoAudit
     MAX_ATTEMPTS = 3
+    LEGACY_PHASE_DEFERRAL_ERROR = "Authorization for analyze_issue was withdrawn before the run started " \
+      "(phase_disabled); it will be re-seeded when the phase permits it again"
     RETRYABLE_STATUSES = %w[failed timeout retried].freeze
     Result = Data.define(:agent_run, :code) do
       def scheduled? = agent_run.present?
@@ -45,8 +47,8 @@ module PartialCloseouts
 
     # Visible automatic-retry state for the issue's current evidence
     # generation: why automatic audits stopped, and how many attempts that
-    # generation spent. nil when no audit attempt exists yet.
-    # @spec PARTIAL-CLOSEOUT-056
+    # generation spent. nil when no terminal attempt exists yet.
+    # @spec PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-070
     def self.retry_state(issue)
       new(issue:).retry_state
     end
@@ -58,6 +60,11 @@ module PartialCloseouts
 
       newest = audit_runs(requests).first
       return nil if newest.blank?
+      if deferred_attempt?(newest)
+        return nil if attempts < MAX_ATTEMPTS
+
+        return RetryState.new(code: :retry_exhausted, attempts:, max_attempts: MAX_ATTEMPTS)
+      end
 
       failure = AcceptanceAuditFailure.classify(newest)
       code = failure == :transient_transport && attempts >= MAX_ATTEMPTS ? :retry_exhausted : failure
@@ -83,13 +90,13 @@ module PartialCloseouts
     # another attempt: a blocking Symbol, the transient-failed run to claim
     # through the shared mechanism, or nil for a fresh request under the
     # current approved intent.
-    # @spec PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-056
+    # @spec PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-070
     def retry_decision(source_revision)
       requests = acceptance_audit_requests(source_revision)
       intent_runs = audit_runs(requests, intent_revision: Assessment.intent_revision_for(issue))
       repair_snapshot = Assessment.call(issue).assessment if AuditRefreshNeeded.binding_repair?(issue:)
       return :already_audited unless intent_runs.all? do |run|
-        retryable_failure?(run) || repairable_completion?(run, repair_snapshot)
+        retryable_failure?(run) || repairable_completion?(run, repair_snapshot) || deferred_attempt?(run)
       end
       # The retry budget belongs to the source revision — the evidence
       # generation — not to the approved-intent revision. Any issue-body edit
@@ -101,12 +108,36 @@ module PartialCloseouts
       return if intent_runs.empty? || repairable_completion?(intent_runs.first, repair_snapshot)
 
       newest = intent_runs.first
+      return recover_deferral(newest) if deferred_attempt?(newest)
+
       if newest.completed_at.blank? || newest.completed_at > AcceptanceAuditRetryJob.retry_delay(attempt_count + 1).ago
         arm_delayed_retry(newest, attempt_count + 1)
         return :retry_backoff
       end
 
       newest
+    end
+
+    # A queued audit the system cancelled before it started because its
+    # execution authority was withdrawn. Pre-marker history uses the exact
+    # old system value, never a prose match or a manual cancellation.
+    # @spec PARTIAL-CLOSEOUT-070
+    def deferred_attempt?(run)
+      return false unless run.analyze_issue_goal? && run.status == "cancelled" && run.started_at.nil?
+
+      run.external_metadata[AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY].present? ||
+        (run.automatic? && run.error_message == LEGACY_PHASE_DEFERRAL_ERROR)
+    end
+
+    # A fresh request captures current authority without reviving the old
+    # execution. An old delegated request cannot fall back after withdrawal.
+    # @spec PARTIAL-CLOSEOUT-070
+    def recover_deferral(run)
+      return if AuditAuthority.authority_in_place?(issue:)
+      return :closure_authority_withdrawn if run.continuation_request.evidence["closeout_policy_signature"].present?
+
+      policy = AgentRuns::RecheckIssueEligibility.effective_policy_for(run)
+      policy.reason if policy && !policy.permitted?
     end
 
     # A current but misbound completion spends an attempt like every other

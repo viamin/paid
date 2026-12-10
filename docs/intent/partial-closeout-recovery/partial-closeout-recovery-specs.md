@@ -4,6 +4,30 @@
 > recoverable (#4120). Status markers: `[x]` implemented · `[ ]` active gap ·
 > `[D]` deferred. Each ID is a grep target (`grep -r PARTIAL-CLOSEOUT-001`).
 
+- [x] **PARTIAL-CLOSEOUT-070** — When the system cancels an acceptance audit
+  before execution because its governing authority was withdrawn, Paid SHALL
+  record a typed deferral marker in the same run update as cancellation.
+  Phase cancellations of non-audit work SHALL NOT carry this
+  closeout-recovery marker.
+  A sweep MAY admit a fresh report-only audit only through current authority
+  and ordinary admission, preserving the cancelled run, consumed request and
+  source-generation attempt budget. Restored delegated closure authority SHALL
+  permit a fresh request with the current policy signature without restarting
+  or rewriting the cancelled execution. Nondelegated audits SHALL report their
+  actual phase blocker rather than a closure withdrawal that never occurred.
+  An automatic, never-started pre-marker acceptance audit with the exact
+  historical system-generated phase-disabled cancellation value MAY recover
+  through those same guards. Other unmarked and intentional cancellations,
+  and cancellations after execution started SHALL NOT be revived. Partial
+  cancellation metadata SHALL merge with current persisted metadata under the
+  run lock, preserving unrelated keys. Repeated sweeps SHALL retain one open request and one live
+  audit; recovery SHALL NOT grant coding or closure authority.
+  *Code:* `AgentRuns::RecheckIssueEligibility`, `AgentRun#cancel!`,
+  `PartialCloseouts::AutoAudit`.
+  *Test:* `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_concurrency_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-066** — When Paid accepts a refreshed source-closure
   assessment, it SHALL bind the result to the complete criterion inventory from
   the current approved-intent revision, retaining stable criterion identities
@@ -1429,9 +1453,13 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/llm/request_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-041** — When the automatic acceptance-audit sweep has
-  more than one project or more than 50 candidate issues in a project, each
-  perform SHALL examine at most one project and 50 issues, carry a stable
-  continuation cursor, and preserve the per-project new-audit limit.
+  candidate work, each perform SHALL enumerate at most one project and 50
+  issues and evaluate at most one acceptance audit before yielding through
+  the existing continuation. A refused or errored evaluation SHALL also yield,
+  advancing only past that evaluated issue. A page without a stalled pair
+  MAY advance past the page. Continuations SHALL preserve the captured cycle
+  end IDs, stable cursors and the per-project limit of three new audits; a
+  delivery whose carried limit is spent SHALL not evaluate another audit.
   *Code:* `app/jobs/partial_closeout_acceptance_audit_sweep_job.rb`.
   *Test:* `spec/jobs/partial_closeout_acceptance_audit_sweep_job_spec.rb`.
 

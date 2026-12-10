@@ -6,7 +6,7 @@
 class PartialCloseoutAcceptanceAuditSweepJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-queue_as :within_5_minutes
+  queue_as :within_5_minutes
 
   MAX_PER_PROJECT = 3
   ISSUE_BATCH_SIZE = 50
@@ -30,7 +30,7 @@ queue_as :within_5_minutes
     end
     return unless project
 
-    if Issues::AutoPickProjectGate.call(project)
+    if Issues::AutoPickProjectGate.call(project) && enqueued_for_project < MAX_PER_PROJECT
       through_issue_id ||= Issues::StalledCloseouts.candidates_for(project).maximum(:id)
       if through_issue_id
         count, cursor, more = sweep_project_page(project, after_issue_id:, through_issue_id:,
@@ -76,17 +76,19 @@ queue_as :within_5_minutes
       .where("issues.id > ? AND issues.id <= ?", after_issue_id.to_i, through_issue_id)
       .order(:id).limit(ISSUE_BATCH_SIZE).to_a
     enqueued = 0
-    Issues::StalledCloseouts.pairs_for(project, candidates:).each do |pair|
+    cursor = candidates.last&.id
+    pairs = Issues::StalledCloseouts.pairs_for(project, candidates:).first(1)
+    pairs.each do |pair|
+      cursor = pair.issue.id
       outcome = PartialCloseouts::AutoAudit.call(issue: pair.issue)
       enqueued += 1 if outcome.scheduled?
-      break if enqueued_for_project + enqueued >= MAX_PER_PROJECT
     rescue StandardError => error
       Rails.logger.error(message: "partial_closeout.audit_sweep_project_failed",
         project_id: project.id, error_class: error.class.name, error: error.message)
     end
     Rails.logger.info(message: "partial_closeout.audit_sweep_completed",
-      project_id: project.id, candidates_scanned: candidates.size, enqueued_runs: enqueued)
-    [ enqueued, candidates.last&.id, candidates.size == ISSUE_BATCH_SIZE &&
+      project_id: project.id, candidates_scanned: candidates.size, audit_evaluations: pairs.size, enqueued_runs: enqueued)
+    [ enqueued, cursor, (candidates.size == ISSUE_BATCH_SIZE || cursor != candidates.last&.id) &&
       enqueued_for_project + enqueued < MAX_PER_PROJECT ]
   end
 end
