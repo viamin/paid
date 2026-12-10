@@ -1,4 +1,9 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern {spec/services/conflict_repairs/reassess_scope_spec.rb,spec/services/conflict_repairs/automatic_scope_recovery_spec.rb}
+--seed 6228
+--format json
+--out tmp/test_prof/scope-timeout-phase.json
