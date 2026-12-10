@@ -251,3 +251,13 @@
   reissuing catalog validation.
   *Tests:* `spec/migrations/validate_project_delegation_postures_level_constraint_spec.rb`.
   *Code:* `ValidateProjectDelegationPosturesLevelConstraint`.
+
+- [x] **POSTGRESQL-PERSISTENCE-042** — When removing the redundant
+  `remediation_decisions` account index, the migration SHALL preserve records
+  and all other index definitions, require the original nonunique account key
+  and a valid full btree budget coverer on `(account_id, diagnosis_attempted_on)`,
+  reject incompatible catalog changes before removal, restore the original
+  index on rollback and permit reapplication.
+  *Issue:* #5863.
+  *Tests:* `spec/migrations/remove_redundant_remediation_account_index_spec.rb`.
+  *Code:* `RemoveRedundantRemediationAccountIndex`.

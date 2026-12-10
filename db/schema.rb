@@ -4246,7 +4246,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
     t.index ["account_id", "diagnosis_attempted_on"], name: "idx_remediation_decisions_budget_lookup"
     t.index ["account_id", "fingerprint", "created_at"], name: "idx_remediation_decisions_dedup_lookup"
     t.index ["account_id", "status", "created_at"], name: "idx_remediation_decisions_account_status_created"
-    t.index ["account_id"], name: "index_remediation_decisions_on_account_id"
     t.index ["applied_by_id"], name: "index_remediation_decisions_on_applied_by_id"
     t.index ["proposed_action"], name: "index_remediation_decisions_on_proposed_action"
   end
