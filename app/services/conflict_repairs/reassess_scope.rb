@@ -12,6 +12,7 @@ module ConflictRepairs
     PUBLICATION_RESERVE_SECONDS = 5
     TREE_ENTRY_MODES = { "100644" => "blob", "100755" => "blob", "120000" => "blob",
       "040000" => "tree", "160000" => "commit" }.freeze
+    private_constant :TREE_ENTRY_MODES
     # Adapter rescues of StandardError must not renew the enclosing deadline.
     class DeadlineExceeded < Exception; end
     RequestingActorUnauthorized = Class.new(StandardError)
@@ -137,6 +138,8 @@ module ConflictRepairs
       result_files = Array(result[:files] || result["files"])
       limit = AssessScope::MAX_COMPARE_FILES
       return base unless base_files.size >= limit && result_files.size < limit
+      original = agent_run.external_metadata["conflict_repair_scope_assessment"]
+      return base if original.is_a?(Hash) && %w[approved rejected].include?(original["status"])
 
       paths = result_files.map { |file| file[:filename] || file["filename"] }
       unless paths.uniq.size == paths.size && paths.all? { |path| scope_path?(path) }
@@ -144,13 +147,14 @@ module ConflictRepairs
       end
       return base.merge(files: []) if paths.empty?
 
+      import_base = original_import_base(integration_base)
       before = with_phase("base_projection") { scope_tree(pre_run_sha) }
       raise RequestingActorUnauthorized unless requesting_actor_authorized?
 
-      after = with_phase("base_projection") { scope_tree(integration_base) }
+      after = with_phase("base_projection") { scope_tree(import_base) }
       raise RequestingActorUnauthorized unless requesting_actor_authorized?
 
-      patches = base_files.index_by { |file| file[:filename] || file["filename"] }
+      patches = import_base == integration_base ? base_files.index_by { |file| file[:filename] || file["filename"] } : {}
       files = paths.filter_map do |path|
         previous = before[path]
         current = after[path]
@@ -165,7 +169,39 @@ module ConflictRepairs
         end
         (patches[path] || {}).symbolize_keys.merge(filename: path, sha: (current || previous).fetch(:sha), status: status)
       end
-      base.merge(files: files)
+      return base.merge(files: files) if import_base == integration_base
+
+      { files: files, base_import_ref: import_base, integration_base_ref: integration_base }
+    end
+
+    def original_import_base(integration_base)
+      original = agent_run.external_metadata["conflict_repair_scope_assessment"]
+      return integration_base unless original.is_a?(Hash) && original["integration_base_sha"].present?
+
+      origin = original["integration_base_sha"]
+      unless original["status"] == "unavailable" && original["base_sha"] == pre_run_sha &&
+          original["head_sha"] == agent_run.result_commit_sha &&
+          [ origin, integration_base, pre_run_sha, agent_run.result_commit_sha ].all? { |ref| ref.to_s.match?(/\A[0-9a-f]{40}\z/i) }
+        raise GithubClient::IncompleteTreeError, "Original scope range does not match the artifact"
+      end
+      return integration_base if origin == integration_base
+
+      [ integration_base, agent_run.result_commit_sha ].each do |target|
+        proof = with_phase("base_provenance") do
+          raise RequestingActorUnauthorized unless requesting_actor_authorized?
+
+          project.client.compare(project.full_name, origin, target)
+        end
+        raise RequestingActorUnauthorized unless requesting_actor_authorized?
+
+        metadata = proof.respond_to?(:to_h) && !proof.is_a?(Array) ? proof.to_h.symbolize_keys : nil
+        ancestor = metadata&.[](:merge_base_commit)
+        ancestor = ancestor.to_h.symbolize_keys if ancestor.respond_to?(:to_h) && !ancestor.is_a?(Array)
+        unless metadata && %w[ahead identical].include?(metadata[:status]) && ancestor.is_a?(Hash) && ancestor[:sha] == origin
+          raise GithubClient::IncompleteTreeError, "Original import base ancestry is unverified"
+        end
+      end
+      origin
     end
 
     def scope_tree(ref)
@@ -183,7 +219,7 @@ module ConflictRepairs
       end
 
       rows.each_with_object({}) do |row, entries|
-        entry = row.to_h.symbolize_keys if row.respond_to?(:to_h) && !row.is_a?(Array)
+        entry = row.respond_to?(:to_h) && !row.is_a?(Array) ? row.to_h.symbolize_keys : nil
         path = entry&.[](:path)
         unless entry && scope_path?(path) && !entries.key?(path) &&
             entry[:sha].is_a?(String) && entry[:sha].match?(/\A[0-9a-f]{40}\z/i) &&

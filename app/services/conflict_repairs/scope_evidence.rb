@@ -67,6 +67,9 @@ module ConflictRepairs
 
     def result_inventory_section
       lines = result_paths.map { |path| "- #{path} [#{marker_for(path)}]" }
+      if base_comparison[:base_import_ref]
+        lines.unshift("Base-import ref: #{base_comparison[:base_import_ref]}; current integration ref: #{base_comparison[:integration_base_ref]}")
+      end
       if base_only_paths.any?
         lines << "(#{base_only_paths.size} additional base-import #{'path'.pluralize(base_only_paths.size)} changed only in the base-import range and need no classification)"
       end

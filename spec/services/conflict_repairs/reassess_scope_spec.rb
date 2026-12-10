@@ -252,6 +252,17 @@ RSpec.describe ConflictRepairs::ReassessScope do
       end
 
       # @spec AUTO-MERGE-011 AUTO-MERGE-013
+      it "does not reuse the first ancestry response when the second is malformed" do
+        stub_request(:get, "https://api.github.com/repos/#{project.full_name}/compare/#{'3' * 40}...#{'f' * 40}")
+          .to_return(status: 200, body: [].to_json, headers: { "Content-Type" => "application/json" })
+
+        result = described_class.call(agent_run: run, requested_by: requester)
+
+        expect(result.evidence.status).to eq("unavailable")
+        expect(Llm::Request).not_to have_received(:call)
+      end
+
+      # @spec AUTO-MERGE-011 AUTO-MERGE-013
       it "refuses a truncated historical tree without falling back toward approval" do
         stub_request(:get, "https://api.github.com/repos/#{project.full_name}/git/trees/#{'3' * 40}")
           .with(query: { recursive: "true" })
