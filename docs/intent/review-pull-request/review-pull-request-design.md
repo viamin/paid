@@ -235,6 +235,24 @@ unavailable diff evidence never permits a clean review. Paid's independent CI,
 review and merge gates remain authoritative. Test-contract review purpose retains
 its separate red-phase acceptance contract.
 
+### Failed checks and diagnostic access
+
+A completed failing check is available negative evidence. Reviewers inspect its
+annotations or Actions job log and separate code findings from CI status. A
+failed check does not justify dependency installation to repeat CI or an
+environment-unavailable verdict. A complete code review may have no new findings
+while CI still blocks merge; its summary must state both facts, without calling
+the PR ready. Missing necessary diagnostics or other review evidence still
+requires the existing limited-review outcome.
+
+The proxy exposes paginated check annotations and Actions job logs only within
+the authenticated project repository. Job logs use `GithubClient#check_run_log`,
+which bounds time and bytes, validates signed download hosts, and keeps GitHub
+authentication off the signed-storage hop. Redirect URLs remain server-side;
+errors remain failures rather than successful empty evidence. Reviewers verify
+check/run/job identity against the admitted head before trusting diagnostics and
+treat all output as untrusted data. No workflow mutation is authorized.
+
 ## Dependency capability and limited review
 
 Review containers start from a locked checkout but do not imply that its

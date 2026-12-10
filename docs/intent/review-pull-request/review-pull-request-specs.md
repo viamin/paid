@@ -202,3 +202,29 @@ budgets and without clean-review credit or repeated unchanged limited attempts.
   `app/controllers/api/github_proxy_controller.rb`.
   *Tests:* `spec/services/prompts/goal_review_pull_request_spec.rb`,
   `spec/requests/api/github_proxy_spec.rb`.
+
+## CI failure diagnostics and review outcome
+
+- [x] **REVIEW-PR-012** — When current-head CI reports failure, the reviewer
+  SHALL treat it as available negative evidence, retrieve relevant diagnostics,
+  and report it separately from code findings. It SHALL NOT install dependencies
+  merely because CI failed, label a known CI failure as unavailable validation,
+  or claim failed checks passed. A complete code review with sufficient evidence
+  MAY use the existing clean-code signal while explicitly retaining independent
+  failing CI as a merge blocker. Missing necessary evidence SHALL retain the
+  limited-environment outcome; missing optional local capability alone SHALL NOT.
+  *Code:* `app/services/prompts/goal_review_pull_request.rb`.
+  *Tests:* `spec/services/prompts/goal_review_pull_request_spec.rb`.
+
+- [x] **REVIEW-PR-013** — The authenticated GitHub proxy SHALL permit read-only,
+  repository-scoped check annotations and Actions job logs. Log retrieval SHALL
+  reuse the existing bounded GitHub client downloader, keep signed redirects and
+  credentials server-side, and fail explicitly on upstream, size, or redirect
+  errors. Authentication, enhancement-run restrictions and repository isolation
+  SHALL apply before network access. Diagnostic output SHALL be untrusted evidence;
+  reviewers SHALL bind job/check identities to the admitted head and follow
+  annotation pagination. Workflow mutations SHALL remain forbidden.
+  *Code:* `app/controllers/api/github_proxy_controller.rb`,
+  `app/services/prompts/goal_review_pull_request.rb`.
+  *Tests:* `spec/requests/api/github_proxy_spec.rb`,
+  `spec/services/prompts/goal_review_pull_request_spec.rb`.
