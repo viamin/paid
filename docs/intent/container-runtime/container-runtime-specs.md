@@ -1382,7 +1382,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Code:* `Containers::GitOperations#validate_staged_files!`,
   `Activities::RunAgentActivity#evaluate_pre_commit_requirements`.
 
-- [ ] **CONTAINER-RUNTIME-087** — During a fallback commit with one verified
+- [x] **CONTAINER-RUNTIME-087** — During a fallback commit with one verified
   incoming merge parent, the existing per-focus file limit SHALL exclude staged
   nondeleted paths whose indexed content and mode equal that parent. The parent
   SHALL match the source PR's current named base or, for a run without a source
