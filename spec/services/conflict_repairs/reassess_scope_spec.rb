@@ -52,12 +52,12 @@ RSpec.describe ConflictRepairs::ReassessScope do
       allow(Llm::Request).to receive(:call).and_return(response)
       stub_request(:get, "https://api.github.com/repos/#{project.full_name}/git/trees/#{'a' * 40}")
         .with(query: { recursive: "true" })
-        .to_return(status: 200, body: { truncated: false, tree: before_entries }.to_json,
-          headers: { "Content-Type" => "application/json" })
+        .to_return { { status: 200, body: { truncated: false, tree: before_entries }.to_json,
+          headers: { "Content-Type" => "application/json" } } }
       stub_request(:get, "https://api.github.com/repos/#{project.full_name}/git/trees/#{'b' * 40}")
         .with(query: { recursive: "true" })
-        .to_return(status: 200, body: { truncated: false, tree: after_entries }.to_json,
-          headers: { "Content-Type" => "application/json" })
+        .to_return { { status: 200, body: { truncated: false, tree: after_entries }.to_json,
+          headers: { "Content-Type" => "application/json" } } }
     end
 
     # @spec AUTO-MERGE-011 AUTO-MERGE-013 AUTO-MERGE-017
@@ -193,6 +193,116 @@ RSpec.describe ConflictRepairs::ReassessScope do
       expect(result.evidence.status).to eq("unavailable")
       expect(result.reason).to eq("transient_harness_timeout")
       expect(Llm::Request).not_to have_received(:call)
+    end
+
+    context "with a recorded unavailable import base" do
+      before do
+        run.update!(external_metadata: run.external_metadata.merge("conflict_repair_scope_assessment" => {
+          "status" => "unavailable", "base_sha" => "a" * 40, "head_sha" => "f" * 40, "integration_base_sha" => "3" * 40
+        }))
+        after_entries.first[:sha] = "1" * 40
+        %w[b f].each do |ref|
+          stub_request(:get, "https://api.github.com/repos/#{project.full_name}/compare/#{'3' * 40}...#{ref * 40}")
+            .to_return(status: 200, body: { status: "ahead", merge_base_commit: { sha: "3" * 40 }, files: [] }.to_json,
+              headers: { "Content-Type" => "application/json" })
+        end
+        stub_request(:get, "https://api.github.com/repos/#{project.full_name}/git/trees/#{'3' * 40}")
+          .with(query: { recursive: "true" })
+          .to_return(status: 200, body: { truncated: false, tree: [
+            { path: "import.rb", mode: "100644", type: "blob", sha: "d" * 40 },
+            { path: "repair.rb", mode: "100644", type: "blob", sha: "c" * 40 }
+          ] }.to_json, headers: { "Content-Type" => "application/json" })
+      end
+
+      # @spec AUTO-MERGE-011 AUTO-MERGE-013 AUTO-MERGE-017
+      it "proves historical imports without substituting a stale integration-base identity" do
+        original = run.attributes.slice("status", "result_commit_sha", "external_metadata")
+
+        result = described_class.call(agent_run: run, requested_by: requester)
+
+        expect(result.evidence).to have_attributes(status: "approved", integration_base_sha: "b" * 40)
+        expect(run.reload.attributes.slice(*original.keys)).to eq(original)
+        expect(Llm::Request).to have_received(:call).with(hash_including(prompt: a_string_including(
+          "import.rb [verified-base-import]", "3" * 40, "b" * 40)))
+      end
+
+      %w[b f].each do |ref|
+        # @spec AUTO-MERGE-011 AUTO-MERGE-013 AUTO-MERGE-017
+        it "refuses an import base that is not an ancestor of #{ref}" do
+          stub_request(:get, "https://api.github.com/repos/#{project.full_name}/compare/#{'3' * 40}...#{ref * 40}")
+            .to_return(status: 200, body: { status: "diverged", merge_base_commit: { sha: "4" * 40 }, files: [] }.to_json,
+              headers: { "Content-Type" => "application/json" })
+
+          result = described_class.call(agent_run: run, requested_by: requester)
+
+          expect(result.evidence.status).to eq("unavailable")
+          expect(Llm::Request).not_to have_received(:call)
+        end
+      end
+
+      # @spec AUTO-MERGE-011 AUTO-MERGE-013
+      it "retains the stop when historical ancestry cannot be verified" do
+        stub_request(:get, "https://api.github.com/repos/#{project.full_name}/compare/#{'3' * 40}...#{'b' * 40}")
+          .to_return(status: 404)
+
+        result = described_class.call(agent_run: run, requested_by: requester)
+
+        expect(result.evidence.status).to eq("unavailable")
+        expect(Llm::Request).not_to have_received(:call)
+      end
+
+      # @spec AUTO-MERGE-011 AUTO-MERGE-013
+      it "refuses a truncated historical tree without falling back toward approval" do
+        stub_request(:get, "https://api.github.com/repos/#{project.full_name}/git/trees/#{'3' * 40}")
+          .with(query: { recursive: "true" })
+          .to_return(status: 200, body: { truncated: true, tree: [] }.to_json,
+            headers: { "Content-Type" => "application/json" })
+
+        result = described_class.call(agent_run: run, requested_by: requester)
+
+        expect(result.evidence.status).to eq("unavailable")
+        expect(Llm::Request).not_to have_received(:call)
+      end
+
+      # @spec AUTO-MERGE-011 AUTO-MERGE-013
+      it "does not reuse historical provenance with a mismatched original result" do
+        assessment = run.external_metadata.fetch("conflict_repair_scope_assessment").merge("head_sha" => "4" * 40)
+        run.update!(external_metadata: run.external_metadata.merge("conflict_repair_scope_assessment" => assessment))
+
+        result = described_class.call(agent_run: run, requested_by: requester)
+
+        expect(result.evidence.status).to eq("unavailable")
+        expect(WebMock).not_to have_requested(:get, %r{/compare/#{'3' * 40}})
+      end
+
+      # @spec AUTO-MERGE-011 AUTO-MERGE-013
+      it "does not use historical imports to retry a substantive rejection toward approval" do
+        assessment = run.external_metadata.fetch("conflict_repair_scope_assessment").merge("status" => "rejected")
+        run.update!(external_metadata: run.external_metadata.merge("conflict_repair_scope_assessment" => assessment))
+
+        result = described_class.call(agent_run: run, requested_by: requester)
+
+        expect(result.evidence.status).to eq("unavailable")
+        expect(WebMock).not_to have_requested(:get, %r{/compare/#{'3' * 40}})
+      end
+
+      # @spec AUTO-MERGE-011 AUTO-MERGE-013
+      it "charges ancestry reads to the original deadline before tree or semantic work" do
+        elapsed = 0.0
+        allow(Process).to receive(:clock_gettime).and_call_original
+        allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { elapsed }
+        allow(client).to receive(:compare).and_wrap_original do |original, *args|
+          elapsed += 20.5
+          original.call(*args)
+        end
+
+        result = described_class.call(agent_run: run, requested_by: requester)
+
+        expect(result.evidence.status).to eq("unavailable")
+        expect(result.reason).to eq("transient_harness_timeout")
+        expect(Llm::Request).not_to have_received(:call)
+        expect(WebMock).not_to have_requested(:get, /git\/trees/)
+      end
     end
   end
 
