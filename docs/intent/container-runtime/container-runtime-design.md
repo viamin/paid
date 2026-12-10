@@ -1498,3 +1498,5 @@ the merge and staged work; it does not increase limits, renew attempts or grant
 publication authority.
 After provider verification, refresh the staged path list before counting and
 validation so changes staged during that I/O receive the same guards.
+Recheck the incoming parent after provider I/O; a changed or unavailable parent
+retains the ordinary count.
