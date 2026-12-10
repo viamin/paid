@@ -93,9 +93,9 @@ module Reviews
         pr = pull_request
         @base_sha, @head_sha = current_refs.values_at(:base, :head)
 
-      comparison = fetch_comparison
-      files = comparison[:files]
-      @merge_base_sha = comparison[:merge_base_sha]
+        comparison = fetch_comparison
+        files = comparison[:files]
+        @merge_base_sha = comparison[:merge_base_sha]
         changed_lines = ChangedLines.from_files(files)
         candidates = run_find(files, pr)
         verdicts = run_verify(candidates, files)
