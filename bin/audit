@@ -211,7 +211,7 @@ module Security
 
     def phases
       yarn = PHASES.last
-      [*PHASES[0..-2], yarn.merge(command: yarn[:command] + @arguments)]
+      [ *PHASES[0..-2], yarn.merge(command: yarn[:command] + @arguments) ]
     end
 
     def run_phase(phase, fingerprint)
@@ -290,7 +290,7 @@ module Security
       head = git_output("rev-parse", "HEAD")
       return nil unless head
 
-      Digest::SHA256.hexdigest([head, git_output("ls-files", "-s"), git_output("diff")].join("\n"))
+      Digest::SHA256.hexdigest([ head, git_output("ls-files", "-s"), git_output("diff") ].join("\n"))
     end
 
     def git_output(*arguments)

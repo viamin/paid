@@ -1,9 +1,4 @@
 --require spec_helper
--I spec
 --format progress
 --color
---default-path .
---pattern {spec/config/security_workflow_file_spec.rb,spec/scripts/audit_spec.rb,spec/scripts/brakeman_spec.rb,spec/scripts/bundler_audit_spec.rb,spec/scripts/secret_scan_spec.rb,spec/scripts/yarn_audit_check_spec.rb}
---seed 6174
---format json
---out tmp/test_prof/rspec-6174-green.json
+--profile 5
