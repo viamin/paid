@@ -184,6 +184,11 @@ other indexes. Migration guards reject a changed uniqueness contract or missing,
 partial, invalid or differently keyed budget coverer before removing the prefix.
 Rollback restores the original account index.
 
+Prefix-redundant nonunique btree indexes are removed with reversible concurrent
+migrations when a valid retained index has the redundant index's columns as its
+leading key. The migration coverage verifies removal, rollback, reapplication,
+and the retained lookup path before the canonical schema dump is updated.
+
 ## Deferred Work
 
 Scale-triggered follow-ups identified in the RDR remain deferred: partitioning
@@ -236,3 +241,9 @@ the validation calls are not reversible command-recorder operations. Each
 original Rails-generated migration and its two
 catalog regression examples remain separately traceable; canonical schema changes
 come from Rails dumping the migrated isolated database.
+
+Service-container metrics cleanup requires the original full nonunique
+service-container btree prefix and a valid full nonunique composite coverer.
+Changed prefix or coverer definitions fail before removal. Rollback restores
+or verifies a valid exact original prefix. Tests own their schema, preserve
+shared tables and retain a selective lookup-plan check over representative data.
