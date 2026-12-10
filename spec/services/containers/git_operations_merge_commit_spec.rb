@@ -73,9 +73,51 @@ RSpec.describe Containers::GitOperations do
   it "also verifies the default branch for a run without a source PR" do # @spec CONTAINER-RUNTIME-087
     build_merge
     agent_run.source_pull_request_number = nil
+    agent_run.focus = nil
 
     expect(git_ops.commit_uncommitted_changes).to be(true)
     expect(client).to have_received(:default_branch_head).with(project.full_name)
+  end
+
+  it "counts mode-only agent changes to imported files" do # @spec CONTAINER-RUNTIME-087
+    build_merge
+    501.times { |index| File.chmod(0o755, File.join(fixture.fetch(:repository), "lib/upstream_#{index}.rb")) }
+    git("add", "-A")
+
+    expect(git("diff", "--cached", "--summary")).to include("mode change")
+    expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /Auto-commit rejected/)
+    expect(git("rev-parse", "HEAD")).to eq(fixture[:feature_head])
+  end
+
+  it "retains the ordinary count when the provider returns no base commit" do # @spec CONTAINER-RUNTIME-087
+    build_merge
+    allow(client).to receive(:ref) do
+      Sawyer::Resource.new(Sawyer::Agent.new("https://api.github.test"), object: { sha: nil })
+    end
+
+    expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /Auto-commit rejected/)
+    expect(git("rev-parse", "HEAD")).to eq(fixture[:feature_head])
+  end
+
+  it "refuses an older parent when provider ancestry is unavailable" do # @spec CONTAINER-RUNTIME-087
+    build_merge
+    fixture[:verified_base] = git("commit-tree", git("rev-parse", "#{fixture[:incoming]}^{tree}"), "-p", fixture[:incoming], "-m", "main advances")
+    allow(client).to receive(:compare).and_raise(GithubClient::Error, "unavailable")
+
+    expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /Auto-commit rejected/)
+    expect(git("rev-parse", "HEAD")).to eq(fixture[:feature_head])
+  end
+
+  it "refuses publication when the verified-parent index comparison fails" do # @spec CONTAINER-RUNTIME-087
+    build_merge
+    unavailable = Containers::Provision::Result.failure(error: "comparison unavailable", stdout: "", stderr: "", exit_code: 1)
+    allow(container_service).to receive(:execute)
+      .with(array_including("paid-git-paths", fixture[:incoming]), timeout: nil, stream: false).and_return(unavailable)
+    before = git("diff", "--cached", "--raw")
+
+    expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error)
+    expect(git("diff", "--cached", "--raw")).to eq(before)
+    expect(git("rev-parse", "HEAD")).to eq(fixture[:feature_head])
   end
 
   it "still rejects too many agent edits to imported files" do # @spec CONTAINER-RUNTIME-087
