@@ -312,3 +312,13 @@
   and other indexes. Tests SHALL own their schema and preserve public catalogs.
   *Tests:* `spec/migrations/remove_redundant_index_for_pg_hero5549_spec.rb`.
   *Code:* `RemoveRedundantIndexForPgHero5549`.
+
+- [x] **POSTGRESQL-PERSISTENCE-KNOWLEDGE-CHUNK-INDEXES-001** — Knowledge-chunk prefix cleanup SHALL verify
+  both original full nonunique default-btree definitions and the valid full
+  nonunique coverer on `(project_id, status, knowledge_artifact_id, sequence)`
+  before concurrent removal. It SHALL preserve rows and unrelated indexes,
+  recover partial removal, and verify every existing rollback target before
+  restoring either missing prefix. Invalid restored targets SHALL be rejected.
+  Tests SHALL own their schema and preserve the public catalog.
+  *Tests:* `spec/migrations/remove_redundant_index_for_pg_hero5590_spec.rb`.
+  *Code:* `RemoveRedundantIndexForPgHero5590`.
