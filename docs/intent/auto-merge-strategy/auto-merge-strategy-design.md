@@ -264,7 +264,12 @@ inventory or the per-path evidence cannot be held within the established
 bounds, or when path metadata contains control characters that could forge
 inventory lines, the assessment fails closed before the harness call with an
 explicit input-coverage reason rather than sending hidden or truncated
-evidence. Output validation stays strict and mechanical: every actual result
+evidence. Mechanically verified imports remain in the complete input inventory
+but need not be repeated in the model's output. Paid assembles those proven
+paths into the final result; the model must still return approval or rejection
+and classify every unverified path. Empty model arrays cannot approve a request
+without a successful semantic response or account for an unverified path.
+Output validation stays strict and mechanical: every actual result
 path must be accounted for, a path outside the base-import range cannot be
 claimed as a base import, a blob-verified import cannot be classified as
 repair-authored, and malformed or path-incomplete results classify as
@@ -357,27 +362,6 @@ produce an unavailable assessment without an LLM request or additional budget.
 Exact-range assessment reuse requires a fresh match of those identities.
 
 ## Standalone reassessment deadline
-
-When the immutable result inventory is below the compare-file cap but the
-integration-base comparison reaches it, artifact reassessment obtains complete
-recursive Git trees at the pre-run and current-base SHAs. The GitHub client
-projects tree differences onto the result paths; it never treats a capped
-comparison as complete. Identity includes mode, type and blob SHA. Missing or
-deleted entries remain explicit, while unchanged paths do not acquire base-import
-provenance. Truncated, duplicate or malformed trees remain unavailable. The
-existing scope assessor receives every result path, with its original rename
-metadata and truthful omitted-patch notes, and still makes the semantic decision
-through `agent_harness`. This fallback cannot recover a capped result inventory
-or extend the enclosing deadline, publication reserve, authority or retry budget.
-
-Later main changes do not make an unchanged historical import author-side work.
-For an original unavailable assessment bound to the same pre-run and result,
-Paid verifies that its recorded import base is an ancestor of both today's base
-and the result. Only that proof permits using the historical tree for import
-identity. Failed or divergent proof remains unavailable. The prompt distinguishes
-that import ref from the current integration ref; immutable publication and
-reuse still bind the latter. Current-base patches cannot be relabelled as
-historical patches, and substantive prior decisions receive no new allowance.
 
 Standalone reassessment binds comparisons and evidence reuse to uncached base
 and head refs, then rechecks both before publication. Normalized PR metadata
