@@ -159,6 +159,16 @@ RSpec.describe Containers::GitOperations do
     expect(File.read(File.join(fixture.fetch(:repository), ".git/MERGE_HEAD"))).to eq("#{fixture[:incoming]}\n")
   end
 
+  it "preserves the merge and staged work when provider transport verification is unavailable" do # @spec CONTAINER-RUNTIME-087
+    build_merge
+    allow(client).to receive(:ref).and_raise(Faraday::ConnectionFailed, "unavailable")
+    before = git("diff", "--cached", "--raw")
+
+    expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /Auto-commit rejected/)
+    expect(git("diff", "--cached", "--raw")).to eq(before)
+    expect(File.read(File.join(fixture.fetch(:repository), ".git/MERGE_HEAD"))).to eq("#{fixture[:incoming]}\n")
+  end
+
   it "refuses ambiguous merge-parent metadata" do # @spec CONTAINER-RUNTIME-087
     build_merge
     write(".git/MERGE_HEAD", "#{fixture[:incoming]}\n#{fixture[:feature_head]}\n")

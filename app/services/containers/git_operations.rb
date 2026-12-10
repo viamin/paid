@@ -1304,7 +1304,7 @@ module Containers
       end
 
       parent if merge_parent == parent
-    rescue GithubClient::Error => error
+    rescue GithubClient::Error, Faraday::Error => error
       Rails.logger.warn(message: "container_git.merge_evidence_unavailable",
         agent_run_id: agent_run.id, error_class: error.class.name)
       nil
