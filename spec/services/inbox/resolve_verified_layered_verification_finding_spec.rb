@@ -146,6 +146,22 @@ RSpec.describe Inbox::ResolveVerifiedLayeredVerificationFinding do
     expect(finding.reload.status).to eq("open")
   end
 
+  # @spec LAYERED-VERIFY-033
+  it "rejects successful evidence for a different correspondence claim under the same obligation" do
+    finding, _result, user = finding_with_current_evidence
+    unrelated_claim = create(:layered_verification_correspondence_claim, obligation: finding.obligation,
+      claim_type: finding.correspondence_claim_type)
+    unrelated_result = current_result(finding, execution_state: "completed", obligation_coverage: "supported",
+      correspondence_claim: unrelated_claim)
+
+    expect {
+      resolve_verified_repair(finding:, user:, result_id: unrelated_result.id,
+        reason: "A different correspondence check passes.")
+    }.to raise_error(described_class::InvalidEvidenceError, /latest discrepancy/)
+
+    expect(finding.reload.status).to eq("open")
+  end
+
   private
 
   def finding_with_current_evidence(execution_state: "completed", obligation_coverage: "supported",
@@ -163,17 +179,21 @@ RSpec.describe Inbox::ResolveVerifiedLayeredVerificationFinding do
     allow(github_client).to receive(:file_content).with(project.full_name, path: "docs/intent/payments-specs.md", ref: "b" * 40).and_return(source)
     audit = create(:agent_run, project:, goal: "layered_verification_audit")
     finding = create(:layered_verification_finding, project:, obligation:, agent_run: audit)
+    correspondence_claim = create(:layered_verification_correspondence_claim, obligation:,
+      claim_type: finding.correspondence_claim_type)
     result = current_result(finding, execution_state:, obligation_coverage:) if result_before_observation
-    discrepancy = current_result(finding, execution_state: "failed_assertion", obligation_coverage: "contradicted")
+    discrepancy = current_result(finding, execution_state: "failed_assertion", obligation_coverage: "contradicted",
+      correspondence_claim:)
     finding.add_observation!(obligation:, agent_run: audit, check_result_ids: [ discrepancy.id ],
       evidence: { observed_behavior: { "check_results" => [ discrepancy.id ] } })
     result ||= current_result(finding, execution_state:, obligation_coverage:)
     [ finding, result, user, github_client ]
   end
 
-  def current_result(finding, execution_state:, obligation_coverage:)
+  def current_result(finding, execution_state:, obligation_coverage:, correspondence_claim: nil)
+    correspondence_claim ||= finding.obligation.correspondence_claims.first
     create(:layered_verification_check_result, obligation: finding.obligation, agent_run: finding.agent_run,
-      execution_state:, obligation_coverage:,
+      correspondence_claim:, execution_state:, obligation_coverage:,
       cause_signature: ("verification-conflict" if obligation_coverage == "contradicted"),
       input_revision: { "code" => "b" * 40, "external_revision" => finding.obligation.external_revision })
   end

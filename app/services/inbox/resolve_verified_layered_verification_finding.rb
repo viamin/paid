@@ -67,9 +67,28 @@ module Inbox
     end
 
     def validate_results!(results)
+      validate_discrepancy_targets!(results)
       return if results.all? { |result| successful_current_result?(result) }
 
       raise InvalidEvidenceError, "Targeted acceptance evidence must be completed, supported, and bound to the current code and source revisions."
+    end
+
+    def validate_discrepancy_targets!(results)
+      selected_targets = results.map { |result| result_target(result) }.uniq
+      return if selected_targets.size == discrepancy_targets.size && (selected_targets - discrepancy_targets).empty?
+
+      raise InvalidEvidenceError, "Targeted acceptance evidence must match every check that recorded the latest discrepancy."
+    end
+
+    def discrepancy_targets
+      result_ids = latest_observation&.fetch("check_result_ids", []) || []
+      @discrepancy_targets ||= LayeredVerificationCheckResult
+        .where(id: result_ids, obligation: obligation)
+        .map { |result| result_target(result) }.uniq
+    end
+
+    def result_target(result)
+      [ result.correspondence_claim_id, result.producer, result.agent_reported["selected_check"].to_s ]
     end
 
     def successful_current_result?(result)
@@ -90,8 +109,13 @@ module Inbox
     end
 
     def latest_observation_at
-      finding.observations.filter_map { |observation| Time.zone.parse(observation["recorded_at"].to_s) }
-        .max
+      Time.zone.parse(latest_observation&.fetch("recorded_at", "").to_s)
+    end
+
+    def latest_observation
+      @latest_observation ||= finding.observations.max_by do |observation|
+        Time.zone.parse(observation["recorded_at"].to_s)
+      end
     end
 
     def canonical_source_unchanged?

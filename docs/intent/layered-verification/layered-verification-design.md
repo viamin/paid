@@ -498,8 +498,10 @@ canonical intent and it never starts a repair run.
 Immediately before resolution, the command fetches the current default-branch
 revision, confirms the canonical source content still matches the obligation's
 recorded source revision, and requires every targeted result to belong to the
-finding's obligation, bind both the current code revision and source revision,
-and report `completed` plus `supported`. `failed_assertion`, `execution_error`,
+finding's obligation and match the correspondence claim, producer, and selected
+check recorded by the latest discrepancy. The results must cover every such
+discrepancy target, bind both the current code revision and source revision, and
+report `completed` plus `supported`. `failed_assertion`, `execution_error`,
 `incomplete`, `not_run`, `non_applicable`, stale, or mismatched evidence keeps
 the finding open with its uncertainty visible. A later distinct contradictory
 observation reopens that same finding through the existing identity and

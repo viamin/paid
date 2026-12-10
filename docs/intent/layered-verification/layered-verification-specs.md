@@ -376,9 +376,11 @@
   the obligation source revision, and targeted new acceptance-result IDs. The
   command SHALL immediately revalidate the current default-branch revision and
   canonical source content; every targeted result SHALL belong to the finding's
-  obligation, bind both revisions, and be `completed` with `supported`
-  coverage. It SHALL append each receipt (actor, rationale, revisions, and
-  evidence IDs) to the finding's append-only resolution history while
+  obligation and SHALL match the correspondence claim and verification check
+  that recorded the latest discrepancy. The targeted results SHALL cover every
+  such discrepancy target, bind both revisions, and be `completed` with
+  `supported` coverage. It SHALL append each receipt (actor, rationale,
+  revisions, and evidence IDs) to the finding's append-only resolution history while
   preserving the original finding, observations, check limitations, and
   detecting results. Failed, incomplete, unavailable, stale, or mismatched
   checks SHALL keep the finding open. This implementation-repair resolution
