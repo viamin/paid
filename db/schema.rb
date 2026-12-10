@@ -4525,7 +4525,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
     t.index ["container_id"], name: "index_service_container_metrics_on_container_id"
     t.index ["recorded_at"], name: "index_service_container_metrics_on_recorded_at"
     t.index ["service_container_id", "recorded_at"], name: "index_service_container_metrics_on_container_and_recorded"
-    t.index ["service_container_id"], name: "index_service_container_metrics_on_service_container_id"
   end
 
   create_table "service_containers", force: :cascade do |t|

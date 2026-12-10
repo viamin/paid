@@ -290,3 +290,15 @@
   reapplication. Tests SHALL own their schema and preserve the public catalog.
   *Tests:* `spec/migrations/remove_redundant_projects_account_id_index_spec.rb`.
   *Code:* `RemoveRedundantProjectsAccountIdIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-SERVICE-METRICS-INDEX-001** — When removing the redundant
+  `service_container_metrics` service-container index, the migration SHALL
+  require the original nonunique full default-btree prefix and a valid full
+  nonunique btree coverer on `(service_container_id, recorded_at)` before
+  concurrent removal. It SHALL reject incompatible catalog definitions without
+  mutation, restore the original prefix on rollback, reject an incompatible or
+  invalid existing rollback target, preserve rows and other indexes, and permit
+  reapplication. Isolated-schema tests SHALL preserve the public catalog and
+  verify the retained lookup plan with representative selective data.
+  *Tests:* `spec/migrations/remove_redundant_service_container_metrics_index_spec.rb`.
+  *Code:* `RemoveRedundantServiceContainerMetricsIndex`.
