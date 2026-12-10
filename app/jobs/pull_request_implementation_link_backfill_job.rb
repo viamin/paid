@@ -7,7 +7,7 @@ class PullRequestImplementationLinkBackfillJob < ApplicationJob
 
   BATCH_SIZE = 100
 
-  queue_as :maintenance
+  queue_as :within_5_minutes
   retry_on GithubClient::Error, wait: :polynomially_longer, attempts: 8
 
   good_job_control_concurrency_with(

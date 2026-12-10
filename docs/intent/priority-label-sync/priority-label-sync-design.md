@@ -131,7 +131,7 @@ Test: `spec/services/issues/sync_priority_labels_to_pull_request_spec.rb`,
 | Decision | Chosen | Alternatives Considered | Rationale |
 |----------|--------|------------------------|-----------|
 | Human-applied PR priority label override | Persist the last Paid-inherited priority and preserve a different synchronized PR priority | Always let linked issues win | Durable provenance distinguishes an inherited label from an explicit PR choice without relying on actor identity. |
-| Where to hook the reconciliation | `Issues::UpsertFromGithub.call`, gated on an actual priority-label diff | A separate follow-up job polling all open PRs on a cron, like `RecoverMissingPullRequestLabelsJob` | The issue's priority labels change at the point of a GitHub sync; hooking there reacts immediately and avoids an unbounded polling window. A diff guard before the PR lookup keeps bulk syncs from adding an unconditional per-issue query. |
+| Where to hook reconciliation | Issue priority changes and implementation-link changes in the existing upsert paths | A separate polling job over all open PRs | Both changes trigger inheritance without polling; unchanged issue labels still avoid unnecessary PR lookups. |
 | Explicit PR sources | Persist an implementation-link row per PR/issue evidence | Reuse the singular `parent_issue_id` | A join preserves multiple implementation issues while retaining legacy parent and producing-run provenance. |
 | Development-link availability | Preserve stored Development evidence when GitHub cannot return the relation | Treat failure as an empty relation | Unknown evidence must not silently erase a previously observed implementation link. |
 
