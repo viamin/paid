@@ -6,4 +6,4 @@
 --pattern spec/services/containers/{git_operations_spec.rb,git_operations_merge_commit_spec.rb}
 --seed 6255
 --format json
---out tmp/test_prof/rspec-6255-race-red.json
+--out tmp/test_prof/rspec-6255-race-green.json
