@@ -1314,7 +1314,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
-- [x] **CONTAINER-RUNTIME-082** — When a local or remote Docker operation
+- [ ] **CONTAINER-RUNTIME-082** — When a local or remote Docker operation
   receives a remaining transport budget, Paid SHALL apply that budget to the
   total HTTP request and its connect, read and write limits, with transport
   retries disabled. An inherited phase limit SHALL NOT prematurely terminate
@@ -1323,6 +1323,10 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   supplied budget SHALL preserve their existing transport options. Temporary
   container connections SHALL be restored after success or failure. No caller
   deadline, execution allowance or spent attempt SHALL be renewed (#6150).
+  Explicit stop grace, including zero, SHALL reach the daemon's stop query
+  rather than being dropped or serialized only in the request body. The
+  daemon grace and remaining HTTP budget SHALL remain independent, and an
+  omitted grace SHALL preserve the daemon default.
   *Tests:* `spec/services/containers/backends/local_docker_spec.rb`,
   `spec/services/containers/backends/remote_docker_spec.rb`.
   *Code:* `Containers::Backends::LocalDocker`, `Containers::Backends::RemoteDocker`.
