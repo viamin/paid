@@ -133,9 +133,9 @@ module ConflictRepairs
     end
 
     def normalized_paths(paths)
-      return unless paths.is_a?(Array)
+      return unless paths.is_a?(Array) && paths.all? { |path| path.is_a?(String) && path.present? }
 
-      paths.filter_map { |path| path.to_s.presence }.uniq.sort
+      paths.uniq.sort
     end
 
     def paths_complete?(base_paths, repair_paths)
