@@ -2708,7 +2708,7 @@ class AgentRun < ApplicationRecord
           duration_seconds: duration
         }
         attributes[:error_message] = error if error
-        attributes[:external_metadata] = external_metadata if external_metadata
+        attributes[:external_metadata] = self.external_metadata.merge(external_metadata) if external_metadata
         update!(attributes)
       end
     end

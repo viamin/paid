@@ -9,6 +9,8 @@ module PartialCloseouts
   # @spec PARTIAL-CLOSEOUT-037 PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-051 PARTIAL-CLOSEOUT-056 TRUSTED-MEASUREMENTS-006
   class AutoAudit
     MAX_ATTEMPTS = 3
+    LEGACY_PHASE_DEFERRAL_ERROR = "Authorization for analyze_issue was withdrawn before the run started " \
+      "(phase_disabled); it will be re-seeded when the phase permits it again"
     RETRYABLE_STATUSES = %w[failed timeout retried].freeze
     Result = Data.define(:agent_run, :code) do
       def scheduled? = agent_run.present?
@@ -117,13 +119,14 @@ module PartialCloseouts
     end
 
     # A queued audit the system cancelled before it started because its
-    # execution authority was withdrawn: a deferral the sweep may re-seed
-    # through ordinary admission. An operator's cancellation carries no such
-    # marker and stays a final answer for that generation.
+    # execution authority was withdrawn. Pre-marker history uses the exact
+    # old system value, never a prose match or a manual cancellation.
     # @spec PARTIAL-CLOSEOUT-070
     def deferred_attempt?(run)
-      run.analyze_issue_goal? && run.status == "cancelled" && run.started_at.nil? &&
-        run.external_metadata[AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY].present?
+      return false unless run.analyze_issue_goal? && run.status == "cancelled" && run.started_at.nil?
+
+      run.external_metadata[AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY].present? ||
+        (run.automatic? && run.error_message == LEGACY_PHASE_DEFERRAL_ERROR)
     end
 
     # A fresh request captures current authority without reviving the old

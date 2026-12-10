@@ -308,7 +308,7 @@ module AgentRuns
         next false unless cancellable_before_execution?
 
         metadata = if deferral && self.class.acceptance_audit_run?(agent_run)
-          agent_run.external_metadata.merge(AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY => true)
+          { AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY => true }
         end
         agent_run.cancel!(error: reason, external_metadata: metadata)
       end
