@@ -358,6 +358,11 @@ Exact-range assessment reuse requires a fresh match of those identities.
 
 ## Standalone reassessment deadline
 
+Standalone reassessment binds comparisons and evidence reuse to uncached base
+and head refs, then rechecks both before publication. Normalized PR metadata
+cannot establish those identities. Missing refs or a moved range retain the
+scope stop within the existing deadline.
+
 Artifact-only scope recovery shares its existing 45-second perform ceiling across
 provider reads, comparisons, isolated semantic work and immutable publication.
 Comparison and setup time cannot grant a fresh inference budget. The assessor
@@ -366,6 +371,9 @@ ordinary adapter error handlers cannot turn into a retry. Expiration yields
 unavailable evidence only while bounded publication remains possible; otherwise
 the existing finite job retry path retains the unresolved scope stop. Structured
 phase timing names the boundary and elapsed budget without provider content.
+Timeout evidence also retains the expired phase in its existing explanation.
+If publication cannot finish, the terminal error retains that phase; historical
+immutable evidence is not rewritten to add diagnostics.
 This does not renew the producer, allow coding, or change retry allowances.
 
 The standalone job's existing timeout wraps tenant/query-monitor setup as well
@@ -374,3 +382,16 @@ model resolution reduces the provider allocation, and late responses are not
 accepted. Scope consumer protocol 3 requires the inherited job wrapper and all
 assessor components, plus text deadline protocol 1. Missing or mixed loaded
 capabilities prevent new automatic admission without charging an allowance.
+
+## Transient CI retry attempts
+
+An authorized transient GitHub Actions retry reruns the complete workflow through
+GitHub's existing rerun endpoint. Passing sibling jobs can produce plans and
+reports bound to their workflow attempt; retrying only failed jobs leaves those
+receipts stale when the final aggregator verifies the new attempt. Regenerating
+the workflow keeps that provenance consistent without weakening validation.
+
+Run-ID deduplication, transient classification, cooldowns, authorization and
+existing budgets remain in force. A retry does not grant approval or make checks
+green. The evidence verifier continues to require matching run, head, base,
+candidate, plan and attempt identities.

@@ -1263,7 +1263,7 @@ jobs:
       contents: read
       pull-requests: read
     needs: [ mcp-write-tool-inventory, test-shards, shard-status, shard-recovery ]
-    if: ${{ always() && !cancelled() && needs.mcp-write-tool-inventory.result != 'skipped' }}
+    if: ${{ always() && !cancelled() && needs.mcp-write-tool-inventory.result != 'skipped' && needs.mcp-write-tool-inventory.result != 'cancelled' }}
     runs-on: ubuntu-24.04
     env:
       BUNDLE_FROZEN: "true"
