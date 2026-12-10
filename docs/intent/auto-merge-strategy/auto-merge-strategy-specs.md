@@ -434,3 +434,14 @@
   rewritten, and Actions event policy SHALL NOT be broadened.
   *Code:* `app/services/github_client.rb`.
   *Tests:* `spec/services/github_client_spec.rb`.
+
+- [x] **AUTO-MERGE-018** — When PR scanning authorizes a transient GitHub
+  Actions CI retry, it SHALL request one complete workflow rerun per distinct
+  failed workflow run ID so sibling plans, reports and aggregation belong to
+  the new attempt. Existing transient classification, cooldowns, authorization,
+  budgets and required checks SHALL remain enforced. The retry SHALL NOT treat
+  a failed-jobs-only rerun as a complete attempt or weaken receipt identity
+  checks. When no provider rerun request succeeds, the existing CI-failure
+  trigger SHALL remain and no successful-request cooldown SHALL be recorded.
+  *Code:* `app/temporal/activities/scan_paid_prs_activity.rb`.
+  *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
