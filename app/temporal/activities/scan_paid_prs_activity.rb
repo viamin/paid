@@ -2890,7 +2890,7 @@ module Activities
 
       rerun_succeeded = false
       run_ids.each do |run_id|
-        client.rerun_workflow_run_failed_jobs(project.full_name, run_id)
+        client.rerun_workflow_run(project.full_name, run_id)
         rerun_succeeded = true
       rescue GithubClient::Error => e
         logger.warn(
