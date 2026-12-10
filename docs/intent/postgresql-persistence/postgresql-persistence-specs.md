@@ -294,7 +294,7 @@
   *Tests:* `spec/migrations/remove_redundant_service_container_metrics_index_spec.rb`.
   *Code:* `RemoveRedundantServiceContainerMetricsIndex`.
 
-- [ ] **POSTGRESQL-PERSISTENCE-FEATURE-INTENT-DESIGN-PR-INDEX-001** — When removing the feature-intent
+- [x] **POSTGRESQL-PERSISTENCE-FEATURE-INTENT-DESIGN-PR-INDEX-001** — When removing the feature-intent
   design-PR prefix index, the migration SHALL verify the original full nonunique
   default-btree target and a valid full unique btree coverer on
   `(feature_intent_id, pull_request_number)` before concurrent removal. It SHALL
