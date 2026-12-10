@@ -62,12 +62,11 @@ module ConflictRepairs
       Return exactly one JSON object with:
       - approved: true only when every repair-authored change is in scope
       - explanation: concise evidence-based reason
-      - base_imported_paths: every applicable base-import path, including every
-        [verified-base-import] path
+      - base_imported_paths: unverified paths classified as base imports
       - repair_authored_paths: every author-side repair or conflict-edit path
-      Every inventory path must appear in at least one of the two path arrays,
-      and a [verified-base-import] path must never be classified as
-      repair-authored.
+      Every unverified inventory path must appear in at least one of the two
+      path arrays. Paid assembles mechanically verified imports into the final
+      assessment. Do not repeat mechanically verified imports in either output array.
     PROMPT
 
     def self.call(...) = new(...).call
@@ -120,6 +119,7 @@ module ConflictRepairs
 
       base_paths = normalized_paths(payload["base_imported_paths"])
       repair_paths = normalized_paths(payload["repair_authored_paths"])
+      base_paths = (base_paths | evidence.verified_base_import_paths).sort if base_paths
       return unless paths_complete?(base_paths, repair_paths)
 
       Result.new(
