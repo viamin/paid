@@ -197,6 +197,12 @@ module Security
         return outcome.status unless outcome.status == PASS
       end
 
+      if inputs_changed?(fingerprint)
+        outcome = changed_inputs_outcome
+        report_failure({ label: "Audit" }, outcome)
+        return outcome.status
+      end
+
       puts "All security checks passed."
       PASS
     end
@@ -213,7 +219,8 @@ module Security
 
       loop do
         announce(phase, attempt)
-        outcome = @command.run(phase[:command])
+        outcome = inputs_changed?(fingerprint) ? changed_inputs_outcome : @command.run(phase[:command])
+        outcome = changed_inputs_outcome if outcome.status == PASS && inputs_changed?(fingerprint)
         return outcome if outcome.status == PASS
 
         reason = outcome.status == INCOMPLETE ? stop_reason(attempt, fingerprint) : :stop
@@ -235,7 +242,7 @@ module Security
     def stop_reason(attempt, fingerprint)
       return :time_budget_exhausted if time_remaining <= backoff(attempt)
       return :attempts_exhausted if attempt >= max_attempts
-      return :inputs_changed if fingerprint && working_tree_fingerprint != fingerprint
+      return :inputs_changed if inputs_changed?(fingerprint)
 
       nil
     end
@@ -243,10 +250,7 @@ module Security
     def stop_outcome(outcome, attempt, reason)
       case reason
       when :inputs_changed
-        AuditOutcome.new(
-          status: UNKNOWN,
-          reason: "the working tree changed during the audit, so the completed phases no longer apply"
-        )
+        changed_inputs_outcome
       when :time_budget_exhausted
         AuditOutcome.new(status: INCOMPLETE, reason: "did not complete within the audit time budget")
       when :attempts_exhausted
@@ -257,6 +261,17 @@ module Security
       else
         outcome
       end
+    end
+
+    def inputs_changed?(fingerprint)
+      fingerprint && working_tree_fingerprint != fingerprint
+    end
+
+    def changed_inputs_outcome
+      AuditOutcome.new(
+        status: UNKNOWN,
+        reason: "the working tree changed during the audit, so the completed phases no longer apply"
+      )
     end
 
     def report_failure(phase, outcome)
