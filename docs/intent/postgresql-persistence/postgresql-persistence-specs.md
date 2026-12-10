@@ -38,10 +38,15 @@
   *Code:* `EnableTenantRowLevelSecurity`,
   `AllowTenantReadsOfGlobalContextIntakeQuestions`, `TenantContext`.
 
-- [x] **POSTGRESQL-PERSISTENCE-031** — Pull-request implementation links SHALL
-  force row-level security. Tenant reads SHALL expose only links whose pull
-  request and source issue belong to the current account, and direct writes
-  SHALL require both issues to belong to the same project.
+- [x] **POSTGRESQL-PERSISTENCE-031** — When removing the redundant
+  `service_container_metrics` service-container index, the migration SHALL
+  require the original nonunique full default-btree prefix and a valid full
+  nonunique btree coverer on `(service_container_id, recorded_at)` before
+  concurrent removal. It SHALL reject incompatible catalog definitions without
+  mutation, restore the original prefix on rollback, reject an incompatible or
+  invalid existing rollback target, preserve rows and other indexes, and permit
+  reapplication. Isolated-schema tests SHALL preserve the public catalog and
+  verify the retained lookup plan with representative selective data.
   *Tests:* `spec/security/tenant_context_spec.rb`.
   *Code:* `CreatePullRequestImplementationLinks`.
 
@@ -280,3 +285,11 @@
   *Issue:* #5863.
   *Tests:* `spec/migrations/remove_redundant_remediation_account_index_spec.rb`.
   *Code:* `RemoveRedundantRemediationAccountIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-031** — When a valid nonunique PostgreSQL
+  btree index has a redundant single-column prefix index, the persistence layer
+  SHALL remove the redundant index with a reversible concurrent migration while
+  retaining the covering index. Migration coverage SHALL verify removal,
+  rollback, reapplication, and a lookup plan using the retained index.
+  *Tests:* `spec/migrations/remove_redundant_service_container_metrics_index_spec.rb`.
+  *Code:* `RemoveRedundantServiceContainerMetricsIndex`.
