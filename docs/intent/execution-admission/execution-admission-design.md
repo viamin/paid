@@ -279,6 +279,13 @@ cleanup consumers and command-line entry points are ready. Rollback stops new
 admissions while preserving active permits, resource cleanup and compatible
 late-delivery handling; it must not re-enable off-cycle creation silently.
 
+The conformance preflight is a read-only inventory of the current producer
+families. It distinguishes registered source-tested adapters from unknown or
+unavailable families, checks its tracked source paths for drift, and requires
+an operating receipt for every family before reporting strict activation as
+available. The preflight does not mutate feature flags, workers, capacity,
+credentials, reservations or resource ownership.
+
 The only operating environment is the development container. Source tests,
 recorder-owned operating acceptance and deployment/adoption are separate
 claims. This document does not authorize a worker restart, operating flag

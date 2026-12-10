@@ -10,9 +10,10 @@
 
 ## Spec Coverage
 
-Status: **MAPPED**, sampled 2026-12-06. EXECUTION-ADMISSION-001 through
-EXECUTION-ADMISSION-011 remain unchecked. This page registers the accepted
-architecture handoff; it does not certify tests, implementation or activation.
+Status: **MAPPED**, reconciled at `35e5ff67bc793f8a7da8414164b3a161fc777cbe`
+on 2026-12-10. EXECUTION-ADMISSION-001 through EXECUTION-ADMISSION-011 remain
+unchecked. The source preflight verifies inventory drift and keeps strict
+activation unavailable; it does not certify operating acceptance.
 
 | Claims | Delivery evidence still required |
 | --- | --- |
@@ -25,9 +26,11 @@ architecture handoff; it does not certify tests, implementation or activation.
 ## Key Findings
 
 The owner accepted RDR-084's exact revision; architecture acceptance does not
-check delivery claims. [#6152](https://github.com/viamin/paid/issues/6152) owns
-the first image adapter. Its source tests cannot establish universal control.
-[#5520](https://github.com/viamin/paid/issues/5520) retains broader producer,
-interactive, control-plane and operating acceptance. The producer inventory
-must expose uncovered paths before strict activation; rollback preserves
-running ownership and cleanup.
+check delivery claims. Closed [#6152](https://github.com/viamin/paid/issues/6152)
+owns the delivered first image adapter; open
+[#6155](https://github.com/viamin/paid/issues/6155) retains review-image waiting;
+open [#5520](https://github.com/viamin/paid/issues/5520) retains pending
+acceptance and maintenance. [#6274](https://github.com/viamin/paid/issues/6274)
+owns the remaining full-inventory migration and conformance. The producer
+inventory exposes unavailable families before strict activation; rollback
+preserves running ownership and cleanup.
