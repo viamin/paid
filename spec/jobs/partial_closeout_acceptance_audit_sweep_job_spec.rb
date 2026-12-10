@@ -56,6 +56,29 @@ RSpec.describe PartialCloseoutAcceptanceAuditSweepJob do
     end
 
     # @spec PARTIAL-CLOSEOUT-041
+    it "yields before preparing another candidate's eligibility and diagnosis" do
+      prepared = []
+      diagnosed = []
+      source = Automation::Strategies::AutoPick::DefaultCandidateSource
+      allow(source).to receive(:partial_closeout_eligibility).and_wrap_original do |method, candidate_project, **arguments|
+        prepared << arguments.fetch(:issue_ids)
+        method.call(candidate_project, **arguments)
+      end
+      allow(Issues::CloseoutStatus).to receive(:call).and_wrap_original do |method, issue, **arguments|
+        diagnosed << issue.id
+        method.call(issue, **arguments)
+      end
+
+      described_class.perform_now
+
+      expect(prepared).to eq([ [ issues.first.id ] ])
+      expect(diagnosed).to eq([ issues.first.id ])
+      expect(attempts).to eq([ issues.first.id ])
+      expect(continuations.first).to include(after_issue_id: issues.first.id,
+        through_issue_id: issues.last.id, enqueued_for_project: 0)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-041
     it "yields between slow refusals so unrelated due work precedes the next candidate" do
       travel_to Time.current do
         started = Time.current
@@ -151,11 +174,23 @@ RSpec.describe PartialCloseoutAcceptanceAuditSweepJob do
     end
 
     # @spec PARTIAL-CLOSEOUT-041
-    it "finishes a partial page without audits when its shared prefilter finds no stalled pair" do
-      allow(Issues::StalledCloseouts).to receive(:pairs_for).and_return([])
+    it "yields after non-stalled candidates and finishes at the captured end" do
+      scanned = []
+      allow(Issues::StalledCloseouts).to receive(:pairs_for) do |_candidate_project, candidates:|
+        scanned.concat(candidates.map(&:id))
+        []
+      end
+      arguments = {}
+      (issues.size + 1).times do
+        before = scanned.size
+        described_class.perform_now(**arguments)
+        expect(scanned.size - before).to be <= 1
+        break if continuations.empty?
 
-      described_class.perform_now
+        arguments = continuations.shift
+      end
 
+      expect(scanned).to eq(issues.map(&:id))
       expect(attempts).to be_empty
       expect(continuations).to be_empty
     end
