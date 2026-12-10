@@ -38,7 +38,7 @@
   *Code:* `EnableTenantRowLevelSecurity`,
   `AllowTenantReadsOfGlobalContextIntakeQuestions`, `TenantContext`.
 
-- [ ] **POSTGRESQL-PERSISTENCE-031** — When removing the redundant
+- [x] **POSTGRESQL-PERSISTENCE-031** — When removing the redundant
   `service_container_metrics` service-container index, the migration SHALL
   require the original nonunique full default-btree prefix and a valid full
   nonunique btree coverer on `(service_container_id, recorded_at)` before
