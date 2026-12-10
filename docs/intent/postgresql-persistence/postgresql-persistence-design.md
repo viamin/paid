@@ -157,6 +157,12 @@ index. A concurrent migration removes only the redundant run and prompt-version
 prefixes; concurrent rollback restores both. Other indexes, score data, foreign
 keys and tenant policies remain intact.
 
+Remediation-decision index cleanup removes only the nonunique account prefix
+while retaining the valid full account/diagnosis-date budget lookup and all
+other indexes. Migration guards reject a changed uniqueness contract or missing,
+partial, invalid or differently keyed budget coverer before removing the prefix.
+Rollback restores the original account index.
+
 ## Deferred Work
 
 Scale-triggered follow-ups identified in the RDR remain deferred: partitioning

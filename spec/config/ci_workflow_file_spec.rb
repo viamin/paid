@@ -209,6 +209,13 @@ RSpec.describe CiWorkflowFile, :no_db do
     expect(artifact_steps).to all(include("if" => a_string_including("always()")))
   end
 
+  # @spec TEST-SUITE-025 TEST-SUITE-026
+  it "does not start the stable test aggregate after its preflight is cancelled" do
+    condition = workflow.fetch("jobs").fetch("test").fetch("if")
+
+    expect(condition).to include("needs.mcp-write-tool-inventory.result != 'cancelled'")
+  end
+
   # @spec TEST-SUITE-018 @spec POSTGRESQL-PERSISTENCE-002
   it "recovers dropped legs under the restricted runtime role without a fixed shard index" do
     env = workflow.fetch("jobs").fetch("shard-recovery").fetch("env")
