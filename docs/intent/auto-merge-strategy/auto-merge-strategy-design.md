@@ -269,6 +269,8 @@ but need not be repeated in the model's output. Paid assembles those proven
 paths into the final result; the model must still return approval or rejection
 and classify every unverified path. Empty model arrays cannot approve a request
 without a successful semantic response or account for an unverified path.
+Response path arrays contain only nonempty strings; invalid fields or members
+are refused before filling in imports, without coercion or silent removal.
 Output validation stays strict and mechanical: every actual result
 path must be accounted for, a path outside the base-import range cannot be
 claimed as a base import, a blob-verified import cannot be classified as
