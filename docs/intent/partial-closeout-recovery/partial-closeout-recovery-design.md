@@ -1029,14 +1029,14 @@ its premerge source-closure disposition as final acceptance. Operator-requested
 audits use the same durable request and count toward the attempt limit for that
 generation.
 
-The acceptance-audit sweep enumerates one project and at most 50 candidate
-issues per job using shared eligibility inputs, then evaluates at most one
-acceptance audit before yielding. Refusals and evaluation errors also yield.
-The existing continuation resumes after that evaluated issue, including when
-the page has fewer than 50 candidates; a page without a stalled pair advances
-past the page. Continuations preserve the captured project and issue end IDs
-and the count of admitted audits, with at most three new audits per project
-per cycle. Candidates left after that limit wait for the next scheduled sweep.
+The acceptance-audit sweep processes one project and one candidate issue per
+job. The bound includes eligibility inputs, closeout diagnosis and acceptance
+admission; preparing other candidates cannot delay the yield. Refusals,
+non-stalled candidates and evaluation errors also yield through the existing
+continuation. The cursor advances past that candidate while preserving the
+captured project and issue end IDs and the count of admitted audits, with at
+most three new audits per project per cycle. Candidates left after that limit
+wait for the next scheduled sweep.
 
 It only operates while `Issues::AutoPickProjectGate` is open and delegates all
 remaining admission to `Issues::RequestContinuation` / `CloseoutStatus`; explicit

@@ -56,6 +56,29 @@ RSpec.describe PartialCloseoutAcceptanceAuditSweepJob do
     end
 
     # @spec PARTIAL-CLOSEOUT-041
+    it "yields before preparing another candidate's eligibility and diagnosis" do
+      prepared = []
+      diagnosed = []
+      source = Automation::Strategies::AutoPick::DefaultCandidateSource
+      allow(source).to receive(:partial_closeout_eligibility).and_wrap_original do |method, candidate_project, **arguments|
+        prepared << arguments.fetch(:issue_ids)
+        method.call(candidate_project, **arguments)
+      end
+      allow(Issues::CloseoutStatus).to receive(:call).and_wrap_original do |method, issue, **arguments|
+        diagnosed << issue.id
+        method.call(issue, **arguments)
+      end
+
+      described_class.perform_now
+
+      expect(prepared).to eq([ [ issues.first.id ] ])
+      expect(diagnosed).to eq([ issues.first.id ])
+      expect(attempts).to eq([ issues.first.id ])
+      expect(continuations.first).to include(after_issue_id: issues.first.id,
+        through_issue_id: issues.last.id, enqueued_for_project: 0)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-041
     it "yields between slow refusals so unrelated due work precedes the next candidate" do
       travel_to Time.current do
         started = Time.current
