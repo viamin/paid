@@ -358,6 +358,18 @@ Exact-range assessment reuse requires a fresh match of those identities.
 
 ## Standalone reassessment deadline
 
+When the immutable result inventory is below the compare-file cap but the
+integration-base comparison reaches it, artifact reassessment obtains complete
+recursive Git trees at the pre-run and current-base SHAs. The GitHub client
+projects tree differences onto the result paths; it never treats a capped
+comparison as complete. Identity includes mode, type and blob SHA. Missing or
+deleted entries remain explicit, while unchanged paths do not acquire base-import
+provenance. Truncated, duplicate or malformed trees remain unavailable. The
+existing scope assessor receives every result path, with its original rename
+metadata and truthful omitted-patch notes, and still makes the semantic decision
+through `agent_harness`. This fallback cannot recover a capped result inventory
+or extend the enclosing deadline, publication reserve, authority or retry budget.
+
 Standalone reassessment binds comparisons and evidence reuse to uncached base
 and head refs, then rechecks both before publication. Normalized PR metadata
 cannot establish those identities. Missing refs or a moved range retain the

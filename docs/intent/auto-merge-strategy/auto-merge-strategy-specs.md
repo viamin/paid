@@ -309,7 +309,7 @@
   *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`,
   `spec/temporal/activities/complete_existing_pr_run_activity_spec.rb`.
 
-- [x] **AUTO-MERGE-013** — When a merge-conflict repair is scope-assessed with
+- [ ] **AUTO-MERGE-013** — When a merge-conflict repair is scope-assessed with
   fewer than the file-count truncation guard's compare files, the assessment
   input SHALL carry the complete immutable result-path inventory: every path
   changed in the pre-run-to-result range SHALL be listed, and a path whose
@@ -331,6 +331,18 @@
   classify as unavailable. The existing >= 300-file truncation guard SHALL be
   preserved, and no approved result SHALL be manufactured or a substantive
   rejection retried toward approval.
+
+  For artifact-only reassessment, a capped base comparison MAY be replaced
+  with complete base provenance projected onto every path in a below-cap
+  result inventory. Paid SHALL read complete recursive trees at the immutable
+  pre-run and current integration-base SHAs, compare path identity including
+  mode, type and blob SHA, and retain missing/deleted paths explicitly. Missing,
+  malformed, duplicate or truncated tree evidence SHALL fail closed before
+  semantic work. Unchanged paths SHALL NOT become verified base imports.
+  Projection SHALL consume the existing assessment deadline and publication
+  reserve, preserve result rename provenance and explicit omitted-patch notes,
+  and retain the current-base/head publication recheck. A capped result
+  inventory SHALL remain unavailable without a tree fallback (#6278).
   *Code:* `app/services/conflict_repairs/assess_scope.rb`,
   `app/services/conflict_repairs/scope_evidence.rb`,
   `app/services/github_client.rb` (`#compare_files_payload`).
