@@ -174,11 +174,23 @@ RSpec.describe PartialCloseoutAcceptanceAuditSweepJob do
     end
 
     # @spec PARTIAL-CLOSEOUT-041
-    it "finishes a partial page without audits when its shared prefilter finds no stalled pair" do
-      allow(Issues::StalledCloseouts).to receive(:pairs_for).and_return([])
+    it "yields after non-stalled candidates and finishes at the captured end" do
+      scanned = []
+      allow(Issues::StalledCloseouts).to receive(:pairs_for) do |_candidate_project, candidates:|
+        scanned.concat(candidates.map(&:id))
+        []
+      end
+      arguments = {}
+      (issues.size + 1).times do
+        before = scanned.size
+        described_class.perform_now(**arguments)
+        expect(scanned.size - before).to be <= 1
+        break if continuations.empty?
 
-      described_class.perform_now
+        arguments = continuations.shift
+      end
 
+      expect(scanned).to eq(issues.map(&:id))
       expect(attempts).to be_empty
       expect(continuations).to be_empty
     end

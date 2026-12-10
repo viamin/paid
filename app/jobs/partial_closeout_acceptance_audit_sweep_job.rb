@@ -9,7 +9,7 @@ class PartialCloseoutAcceptanceAuditSweepJob < ApplicationJob
   queue_as :within_5_minutes
 
   MAX_PER_PROJECT = 3
-  ISSUE_BATCH_SIZE = 50
+  ISSUE_BATCH_SIZE = 1
 
   good_job_control_concurrency_with(
     enqueue_limit: 2,

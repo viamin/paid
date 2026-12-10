@@ -1,9 +1,4 @@
 --require spec_helper
--I spec
 --format progress
 --color
---default-path .
---pattern {spec/jobs/partial_closeout_acceptance_audit_sweep_job_spec.rb,spec/services/partial_closeouts/auto_audit_spec.rb,spec/services/issues/stalled_closeouts_spec.rb,spec/services/issues/request_acceptance_audit_spec.rb}
---seed 6252
---format json
---out tmp/test_prof/rspec-6252-red.json
+--profile 5
