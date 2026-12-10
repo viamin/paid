@@ -33,6 +33,16 @@ RSpec.describe Paid::RspecImpact, :no_db do
     expect(jobs.fetch("shard-status").fetch("steps").first.dig("env", "SHARD_COUNT")).to eq(count)
   end
 
+  # @spec TEST-SUITE-058
+  it "passes the trusted shard index through the environment instead of expanding it in shell commands" do
+    shard_job = jobs.fetch("test-shards")
+    runs = shard_job.fetch("steps").filter_map { |step| step["run"] }
+
+    expect(shard_job.fetch("env").fetch("RSPEC_SHARD_INDEX")).to eq("${{ matrix.shard }}")
+    expect(runs).not_to include(a_string_including("${{ matrix.shard }}"))
+    expect(runs).to include(a_string_including("${RSPEC_SHARD_INDEX}"))
+  end
+
   # @spec TEST-SUITE-058 TEST-SUITE-059
   it "exposes the tuning variable and retains timing artifacts without making telemetry a test gate" do
     preflight = jobs.fetch("mcp-write-tool-inventory")

@@ -758,7 +758,7 @@ jobs:
         run: >-
           bin/rspec-shard
           --format progress --format json
-          --out tmp/rspec-shard-${{ matrix.shard }}.json
+          --out tmp/rspec-shard-${RSPEC_SHARD_INDEX}.json
 
       - name: Export main test impact map
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -766,7 +766,7 @@ jobs:
         env:
           DEPENDENCY_SETUP_MAX_ATTEMPTS: "1"
           DEPENDENCY_SETUP_TIMEOUT: "90s"
-        run: bin/retry-with-process-group bin/rspec-impact export tmp/rspec-impact-map-${{ matrix.shard }}.json
+        run: bin/retry-with-process-group bin/rspec-impact export tmp/rspec-impact-map-${RSPEC_SHARD_INDEX}.json
 
       # @spec TEST-SUITE-006
       - name: Run query performance benchmarks
