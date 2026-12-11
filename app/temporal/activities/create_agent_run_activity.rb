@@ -339,11 +339,31 @@ module Activities
     # setup steps are all idempotent when re-run against the same run.
     def find_or_create_agent_run(attrs)
       workflow_id = attrs[:temporal_workflow_id]
-      return AgentRun.create!(**attrs) if workflow_id.blank? || workflow_id == AgentRun::CLAIMED_SENTINEL
+      if workflow_id.blank? || workflow_id == AgentRun::CLAIMED_SENTINEL
+        validate_planned_host!(attrs)
+        return AgentRun.create!(**attrs)
+      end
 
       AgentRun.find_or_create_by!(temporal_workflow_id: workflow_id) do |run|
+        validate_planned_host!(attrs)
         run.assign_attributes(attrs)
       end
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    def validate_planned_host!(attrs)
+      container_host = attrs[:external_metadata]["planned_container_host"]
+      return if container_host.blank? || NON_CONTAINER_GOALS.include?(attrs[:goal])
+
+      project = attrs.fetch(:project)
+      runner = AgentRuns::RunnerResolver.selected_runner(project: project, runner_id: attrs[:runner_id])
+      unless runner
+        raise Containers::ResolveHostForRun::InvalidDockerHostSelectionError,
+          "A resolved runner is required to validate the planned Docker host."
+      end
+
+      Containers::ResolveHostForRun.call(project: project, account: project.account, runner: runner,
+        requested_container_host: container_host)
     end
 
     def resolve_runner_selection(project:, requested_agent_type:, requested_runner_id:, goal:, respect_requested: true,

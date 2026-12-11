@@ -80,12 +80,11 @@ RSpec.describe Activities::DetectLabelsActivity do
       end
     end
 
-    context "when capacity-aware feature execution uses subscription credentials" do
+    context "when capacity-aware API planning has a host-forwarded CLI runner" do
       let(:issue) { create(:issue, project: project, labels: [ "paid-plan" ], paid_state: "new") }
-      let(:runner) { project.created_by.runners.find_by!(runner_key: "claude") }
 
       before do
-        FeatureFlags.enable!(:feature_orchestration, project: project)
+        project.created_by.runners.find_by!(runner_key: "claude").update!(auth_type: "subscription")
         project.account.tenant_setting!.update!(docker_host_fallback_behavior: "capacity_aware")
         create(:docker_host, account: project.account, identifier: "remote")
         create(:docker_host, :local, account: project.account, identifier: "local")
@@ -101,41 +100,11 @@ RSpec.describe Activities::DetectLabelsActivity do
       end
 
       # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
-      it "excludes remote fallback hosts that cannot mount the resolved runner credential" do
-        runner.update!(auth_type: "subscription")
-
-        result = activity.execute(project_id: project.id, issue_id: issue.id)
-
-        expect(result[:decisions]).to eq([
-          { type: "start_planning", issue_id: issue.id, container_hosts: [ "local" ] }
-        ])
-      end
-
-      # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
-      it "retains compatible remote hosts for an API-authenticated runner" do
-        runner.update!(auth_type: "api_key", provider_api_key: create(:provider_api_key, user: project.created_by))
-
+      it "keeps API-only planning independent of unused CLI credential mounts" do
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         expect(result[:decisions]).to eq([
           { type: "start_planning", issue_id: issue.id, container_hosts: %w[remote local] }
-        ])
-      end
-
-      # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
-      it "leaves work unclaimed when no compatible host exists and reevaluates it after recovery" do
-        runner.update!(auth_type: "subscription")
-        local = project.account.docker_hosts.find_by!(identifier: "local")
-        local.update!(enabled: false)
-
-        result = activity.execute(project_id: project.id, issue_id: issue.id)
-
-        expect(result[:action]).to eq("none")
-        expect(issue.reload.paid_state).to eq("new")
-        local.update!(enabled: true)
-        retried = activity.execute(project_id: project.id, issue_id: issue.id)
-        expect(retried[:decisions]).to eq([
-          { type: "start_planning", issue_id: issue.id, container_hosts: [ "local" ] }
         ])
       end
     end
