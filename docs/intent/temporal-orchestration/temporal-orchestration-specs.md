@@ -401,7 +401,14 @@
   Rate-budget exhaustion, including GitHub rate-limit exceptions during signal
   collection, SHALL preserve collected decisions and end the pass.
   Notification coverage SHALL exclude PRs at and after the interruption.
-  Activity failure SHALL remain unavailable coverage, and cancellation and
+  A returnable page's diagnostics SHALL commit atomically without acknowledging
+  actionable decisions. An uncaught error, metadata write failure, or lost
+  activity completion SHALL leave actionable work eligible for retry without a
+  GitHub update. Only a no-action observation SHALL advance the unchanged-state
+  scan timestamp; ordinary admission deduplication and finite budgets SHALL
+  remain authoritative. Cache invalidation failure after the diagnostics commit
+  SHALL NOT fail the handoff. Activity
+  failure SHALL remain unavailable coverage, and cancellation and
   authentication failures SHALL propagate. Recorded unpaged histories SHALL
   retain their existing command sequence.
   *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
