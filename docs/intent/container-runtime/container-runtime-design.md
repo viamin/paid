@@ -50,7 +50,8 @@ counts. Fairness ordering continues using cross-host workload counts.
 Resolve a target host before evaluating hardware admission. Queue dispatch uses
 its selected candidate; existing advisory and Temporal checks use explicit or
 preferred selection when supplied and the configured default otherwise. Absence
-of placement never disables hardware checks. Remote physical observations must
+of placement never disables hardware checks: resolve the host before looking up
+its configured concurrency ceiling. Remote physical observations must
 come from the selected backend; local capacity is not evidence of remote space.
 
 Host-local user/project/memory denials exclude only work constrained to that

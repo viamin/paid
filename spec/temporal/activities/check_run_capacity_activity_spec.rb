@@ -7,6 +7,20 @@ RSpec.describe Activities::CheckRunCapacityActivity do
   let(:project) { create(:project) }
 
   describe "#execute" do
+    # @spec CONTAINER-RUNTIME-073
+    it "retains the configured default host ceiling when placement is omitted" do
+      project.created_by.settings.update!(run_concurrency_mode: "manual",
+        max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
+      create(:agent_run, :running, project: project, container_host: "local")
+      allow(Containers.host_registry).to receive(:default_host).and_return("local")
+      allow(Containers.host_registry).to receive(:host_limit_for).and_call_original
+      allow(Containers.host_registry).to receive(:host_limit_for).with("local").and_return(1)
+
+      result = activity.execute(project_id: project.id)
+
+      expect(result).to include(has_capacity: false, selected_host: "local", reason: "host_hard_ceiling")
+    end
+
     it "returns has_capacity: false without a project context (fail closed)" do
       result = activity.execute({})
 
