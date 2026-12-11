@@ -33,6 +33,7 @@ module Tools
       "Tools::ListLayeredVerificationReviewPackages",
       "Tools::GetLayeredVerificationReviewPackage",
       "Tools::ApproveLayeredVerificationReviewPackage",
+      "Tools::ResolveVerifiedLayeredVerificationFinding",
       "Tools::StartCycleAnalysis",
       "Tools::RepairCycleAnalysis",
       "Tools::ResolveIssueCloseout",

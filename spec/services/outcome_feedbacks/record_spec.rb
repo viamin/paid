@@ -37,7 +37,23 @@ RSpec.describe OutcomeFeedbacks::Record do
 
     expect(original.reload).to have_attributes(state: "withdrawn", withdrawn_at: be_present)
     expect(original.histories.pluck(:event)).to contain_exactly("submitted", "withdrawn")
+    expect(original.histories.find_by!(event: "withdrawn")).to have_attributes(
+      vote: "negative", observed_behavior: "Broken", implementation_revision: "head-a"
+    )
     expect(replacement).to have_attributes(state: "active", generation: 2, implementation_revision: "head-b")
+  end
+
+  # @spec OUTCOME-FEEDBACK-001 OUTCOME-FEEDBACK-002
+  it "continues the retained generation after explicit withdrawal and deduplicates its retry" do
+    original = record(vote: "negative", feature_intent:, implementation_revision: "head-a")
+    OutcomeFeedbacks::Withdraw.call(feedback: original, actor: author)
+
+    replacement = record(vote: "negative", feature_intent:, implementation_revision: "head-a")
+
+    expect(replacement).to have_attributes(generation: 2, state: "active")
+    expect(record(vote: "negative", feature_intent:, implementation_revision: "head-a")).to eq(replacement)
+    expect(original.reload).to have_attributes(generation: 1, state: "withdrawn")
+    expect(replacement.histories.pluck(:event)).to eq([ "submitted" ])
   end
 
   # @spec OUTCOME-FEEDBACK-001 OUTCOME-FEEDBACK-005

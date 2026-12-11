@@ -15,6 +15,9 @@ code/test links must be supplied during delivery, with failing-first tests.
 - [ ] **OUTCOME-FEEDBACK-002** — When recording feedback, Paid SHALL preserve
   author, target scope, timestamp, and known implementation/acceptance
   revisions, distinguish unknown context, and retain change/withdrawal history.
+  Resubmission after withdrawal SHALL use a later retained generation;
+  concurrent submissions SHALL serialize generation allocation without
+  duplicating identical votes or replacing the withdrawn evidence snapshot.
 - [ ] **OUTCOME-FEEDBACK-003** — Paid SHALL offer a browsable list of
   user-visible acceptance criteria with quick feedback controls, and SHALL
   NOT extend feature approval to every criterion or carry approval to a later

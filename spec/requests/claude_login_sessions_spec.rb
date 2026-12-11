@@ -256,7 +256,7 @@ RSpec.describe "ClaudeLoginSessions" do
       runner = owner_user.runners.find_or_create_by!(runner_key: "claude")
       credential = create(:runner_credential, account: account, created_by: owner_user,
         runner_key: "claude", name: "Renewed Claude Browser Login", token: "renewed-runner-oauth-secret",
-        expires_at: 2.days.from_now)
+        expires_at: 2.days.from_now, metadata: { "source" => "browser_completed_login" })
       session_record.update!(status: "completed", runner_credential: credential)
       get claude_login_session_path(session_record.external_id)
 
@@ -273,7 +273,8 @@ RSpec.describe "ClaudeLoginSessions" do
     # @spec SUBSCRIPTION-RUNNER-AUTH-017
     it "returns a completed Oh My Pi login to its safe originating page" do
       credential = create(:runner_credential, account: account, created_by: owner_user,
-        runner_key: "omp", name: "Returned Oh My Pi Browser Login", expires_at: 2.days.from_now)
+        runner_key: "omp", name: "Returned Oh My Pi Browser Login", expires_at: 2.days.from_now,
+        metadata: { "source" => "browser_completed_login" })
       return_to = integration_credentials_path(category: "llm_provider", service_key: "omp")
       session_record.update!(status: "completed", runner_credential: credential,
         metadata: { "target_runner_key" => "omp", "return_to" => return_to })

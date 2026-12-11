@@ -172,7 +172,7 @@ RSpec.describe Activities::RunAgentActivity do
     reset_at
   end
 
-  # @spec TEMPORAL-ORCHESTRATION-019
+  # @spec TEMPORAL-ORCHESTRATION-019 TEMPORAL-ORCHESTRATION-034
   it "rejects a terminal run before starting agent execution" do
     agent_run.update!(status: "failed", error_message: "newer terminal failure")
 
@@ -320,9 +320,20 @@ RSpec.describe Activities::RunAgentActivity do
 
   describe "#with_periodic_heartbeat" do
     let(:mock_context) { instance_double(Temporalio::Activity::Context) }
+    let(:heartbeat_handle) { instance_double(Temporalio::Client::AsyncActivityHandle, heartbeat: nil) }
+    let(:logger) { instance_double(ActiveSupport::Logger, info: nil, warn: nil) }
+
+    def heartbeat_error
+      Temporalio::Error::RPCError.new("heartbeat RPC unavailable", code: 14, raw_grpc_status: nil)
+    end
 
     before do
+      activity_info = instance_double(Temporalio::Activity::Info, task_token: "activity-task-token")
+      temporal_client = instance_double(Temporalio::Client, async_activity_handle: heartbeat_handle)
+      allow(mock_context).to receive(:info).and_return(activity_info)
       allow(mock_context).to receive(:heartbeat)
+      allow(Paid).to receive(:temporal_worker_client).and_return(temporal_client)
+      allow(activity).to receive(:logger).and_return(logger)
     end
 
     it "yields the block and returns its result" do
@@ -342,6 +353,104 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       expect(mock_context).to have_received(:heartbeat).with("test").at_least(:once)
+    end
+
+    %w[preflight post_run_bookkeeping].each do |stage|
+      # @spec TEMPORAL-ORCHESTRATION-034 RUNNER-FALLBACK-019
+      it "retains #{stage} heartbeat evidence without scanning main output" do
+        allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+        provider = Queue.new
+        allow(heartbeat_handle).to receive(:heartbeat) { provider << :complete }
+        expect(activity).not_to receive(:check_infinite_loop!)
+
+        expect(
+          activity.send(:with_periodic_heartbeat, stage, interval: 0.01, agent_run: agent_run) { provider.pop }
+        ).to eq(:complete)
+        expect(heartbeat_handle).to have_received(:heartbeat).with(stage,
+          rpc_options: have_attributes(timeout: described_class::HEARTBEAT_RPC_TIMEOUT))
+      end
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "records one secret-free stage observation after server-acknowledged heartbeat delivery" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      provider = Queue.new
+      allow(heartbeat_handle).to receive(:heartbeat) { provider << :complete }
+
+      expect(
+        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01, agent_run: agent_run) { provider.pop }
+      ).to eq(:complete)
+
+      expect(logger).to have_received(:info).once.with(
+        message: "agent_execution.heartbeat_submission_started",
+        agent_run_id: agent_run.id,
+        stage: "executing"
+      )
+      expect(logger).to have_received(:info).once.with(
+        message: "agent_execution.heartbeat_delivered",
+        agent_run_id: agent_run.id,
+        stage: "executing"
+      )
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "stops the running execution and surfaces a heartbeat delivery failure" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_error)
+      blocked_provider = Queue.new
+      cancellation = instance_double(Proc, call: nil)
+
+      expect {
+        activity.send(
+          :with_periodic_heartbeat,
+          "executing",
+          interval: 0.01,
+          on_heartbeat_failure: cancellation
+        ) { blocked_provider.pop }
+      }.to raise_error(Temporalio::Error::RPCError, "heartbeat RPC unavailable")
+
+      expect(cancellation).to have_received(:call)
+      expect(logger).to have_received(:warn).with(
+        hash_including(
+          message: "agent_execution.heartbeat_delivery_failed",
+          stage: "executing",
+          error_class: "Temporalio::Error::RPCError"
+        )
+      )
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "emits the activity heartbeat before a deadline-bounded server heartbeat" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      provider = Queue.new
+      heartbeat_order = []
+      allow(mock_context).to receive(:heartbeat) { heartbeat_order << :context }
+      allow(heartbeat_handle).to receive(:heartbeat) do |*, rpc_options:|
+        heartbeat_order << :server
+        expect(rpc_options.timeout).to eq(described_class::HEARTBEAT_RPC_TIMEOUT)
+        provider << :complete
+      end
+
+      activity.send(:with_periodic_heartbeat, "executing", interval: 0.01) { provider.pop }
+
+      expect(heartbeat_order).to eq(%i[context server])
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "ignores an infinite-loop check error after a successful heartbeat" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      provider = Queue.new
+      allow(heartbeat_handle).to receive(:heartbeat) { provider << :complete }
+      allow(activity).to receive(:check_infinite_loop!).and_raise(ActiveRecord::ConnectionNotEstablished)
+      heartbeat_run = instance_double(AgentRun, id: 42)
+
+      expect(
+        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01, agent_run: heartbeat_run) { provider.pop }
+      ).to eq(:complete)
+
+      expect(logger).not_to have_received(:warn).with(
+        hash_including(message: "agent_execution.heartbeat_delivery_failed")
+      )
     end
 
     it "propagates exceptions from the block with original backtrace" do
@@ -381,13 +490,92 @@ RSpec.describe Activities::RunAgentActivity do
     it "re-raises CanceledError from heartbeat" do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
       allow(mock_context).to receive(:heartbeat).and_raise(Temporalio::Error::CanceledError, "canceled")
+      provider = Queue.new
+      cancellation = -> { provider << :stopped }
+      expect(cancellation).to receive(:call).and_call_original
 
       expect {
-        activity.send(:with_periodic_heartbeat, "test", interval: 0.01) do
-          sleep 0.05
-          :done
-        end
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
       }.to raise_error(Temporalio::Error::CanceledError)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "translates server cancellation from the synchronous heartbeat" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      cancellation_details = Temporalio::Activity::CancellationDetails.new(cancel_requested: true)
+      heartbeat_error = Temporalio::Error::AsyncActivityCanceledError.new(cancellation_details)
+      provider = Queue.new
+      allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_error)
+      cancellation = -> { provider << :stopped }
+      expect(cancellation).to receive(:call).and_call_original
+
+      expect {
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
+      }.to raise_error(Temporalio::Error::CanceledError, "Activity canceled")
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "keeps the execution running when the server pauses the activity" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      details = Temporalio::Activity::CancellationDetails.new(cancel_requested: false, paused: true)
+      pause_error = Temporalio::Error::AsyncActivityCanceledError.new(details)
+      provider = Queue.new
+      heartbeat_calls = 0
+      allow(heartbeat_handle).to receive(:heartbeat) do
+        heartbeat_calls += 1
+        raise pause_error if heartbeat_calls == 1
+
+        provider << :complete
+      end
+      cancellation = instance_double(Proc, call: nil)
+
+      expect(
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
+      ).to eq(:complete)
+
+      expect(cancellation).not_to have_received(:call)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "keeps the execution running when the server resets the activity" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      details = Temporalio::Activity::CancellationDetails.new(cancel_requested: false, reset: true)
+      reset_error = Temporalio::Error::AsyncActivityCanceledError.new(details)
+      provider = Queue.new
+      heartbeat_calls = 0
+      allow(heartbeat_handle).to receive(:heartbeat) do
+        heartbeat_calls += 1
+        raise reset_error if heartbeat_calls == 1
+
+        provider << :complete
+      end
+      cancellation = instance_double(Proc, call: nil)
+
+      expect(
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
+      ).to eq(:complete)
+
+      expect(cancellation).not_to have_received(:call)
     end
 
     it "raises InfiniteLoopError when a loop is detected" do
@@ -2919,7 +3107,58 @@ RSpec.describe Activities::RunAgentActivity do
     end
   end
 
+  def stub_failed_heartbeat_then_successful_execution
+    context = instance_double(Temporalio::Activity::Context)
+    activity_info = instance_double(Temporalio::Activity::Info, task_token: "activity-task-token")
+    heartbeat_handle = instance_double(Temporalio::Client::AsyncActivityHandle)
+    temporal_client = instance_double(Temporalio::Client, async_activity_handle: heartbeat_handle)
+    provider = Queue.new
+    attempts = 0
+    failed_heartbeat = false
+    activity_thread = Thread.current
+
+    allow(context).to receive_messages(info: activity_info, heartbeat: nil)
+    allow(Temporalio::Activity::Context).to receive(:current_or_nil) do
+      Thread.current == activity_thread ? context : nil
+    end
+    allow(Paid).to receive(:temporal_worker_client).and_return(temporal_client)
+    allow(heartbeat_handle).to receive(:heartbeat) do
+      next unless attempts.positive? && !failed_heartbeat
+
+      failed_heartbeat = true
+      raise heartbeat_rpc_error
+    end
+    allow(container_service).to receive(:execute) do
+      attempts += 1
+      attempts == 1 ? provider.pop : exec_success
+    end
+  end
+
+  def heartbeat_rpc_error
+    Temporalio::Error::RPCError.new("heartbeat RPC unavailable", code: 14, raw_grpc_status: nil)
+  end
+
   describe "#execute", :container_execution do
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "retries against the running container after heartbeat delivery fails" do
+      stub_const("Activities::RunAgentActivity::HEARTBEAT_INTERVAL", 0.01)
+      stub_failed_heartbeat_then_successful_execution
+      allow(git_ops).to receive_messages(
+        head_sha: "pre_agent_sha_abc123",
+        commit_uncommitted_changes: false,
+        has_changes_since?: false
+      )
+      expect(container_service).not_to receive(:stop_container)
+      expect(container_service).to receive(:cancel_current_execution).once
+
+      expect {
+        activity.execute(agent_run_id: agent_run.id)
+      }.to raise_error(Temporalio::Error::RPCError, "heartbeat RPC unavailable")
+
+      expect(container_service).to be_container_running
+      expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true)
+    end
+
     # @spec CONTAINER-RUNTIME-077
     it "records launch sizes when Docker rejects runner startup" do
       diagnostics = { argv_count: 3, argv_bytes: 150_440, max_argument_bytes: 150_000,
@@ -3129,8 +3368,13 @@ RSpec.describe Activities::RunAgentActivity do
         let(:preflight_context) { instance_double(Temporalio::Activity::Context) }
 
         before do
+          preflight_info = instance_double(Temporalio::Activity::Info, task_token: "preflight-task-token")
+          preflight_heartbeat_handle = instance_double(Temporalio::Client::AsyncActivityHandle, heartbeat: nil)
+          preflight_client = instance_double(Temporalio::Client, async_activity_handle: preflight_heartbeat_handle)
           allow(git_ops).to receive(:has_changes_since?).and_return(false)
           allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(preflight_context)
+          allow(preflight_context).to receive(:info).and_return(preflight_info)
+          allow(Paid).to receive(:temporal_worker_client).and_return(preflight_client)
           allow(preflight_context).to receive(:heartbeat)
           allow(activity).to receive(:with_periodic_heartbeat).and_wrap_original do |original, *details, **options, &block|
             if details.first == "preflight"
@@ -3802,6 +4046,7 @@ RSpec.describe Activities::RunAgentActivity do
         expect_change_detection_retry_logs(logger, operation: "commit_uncommitted_changes")
       end
 
+      # @spec TEMPORAL-ORCHESTRATION-005
       it "heartbeats during post-run bookkeeping after runner execution" do
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
 
@@ -3810,9 +4055,8 @@ RSpec.describe Activities::RunAgentActivity do
         activity.execute(agent_run_id: agent_run.id)
 
         expect(activity).to have_received(:with_periodic_heartbeat)
-          .with("post_run_bookkeeping", "claude_code")
-        expect(activity).not_to have_received(:with_periodic_heartbeat)
-          .with("post_run_bookkeeping", "claude_code", agent_run: agent_run)
+          .with("post_run_bookkeeping", "claude_code",
+            hash_including(agent_run: agent_run, on_cancellation: an_instance_of(Proc)))
       end
 
       it "persists the agent-recorded verification result before auto-commit" do

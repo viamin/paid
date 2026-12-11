@@ -1269,6 +1269,46 @@ SQL/badge parity contract (QUEUE-TIER-007); automatic joins and already claimed
 work keep their ordering. Scheduling intent grants no new execution or closure
 authority, and the existing dequeue checks remain authoritative.
 
+### Recovered bounded audit input (#6275)
+
+A bounded audit input can be incomplete when it was assessed and complete
+now, with no change to the evidence. The packet recipe decides how much of a
+merged PR description reaches the assessor, while the source revision binds
+the full description. A source whose merged PR description was truncated by
+the former limit therefore keeps an incomplete assessment whose source and
+approved-intent revisions still match the current evidence, so neither the
+operator request path nor the automatic sweep could reach another audit for
+it: the recorded assessment was neither stale nor complete.
+
+Paid recognizes that recovery from the current packet's own coverage. The
+recorded assessment must name an incomplete input, describe the same source
+and approved-intent revisions that exist now, and the packet built now must
+deliver every component completely for those same evidence identities. Legacy
+reason-only records recover the affected merged PR identities from the same
+tenant-bound evidence under the former description limit. Recovery is an
+input fact: it earns one report-only assessment through the ordinary request
+and sweep paths, and never satisfies a criterion, closes the issue, resolves
+a human prerequisite, renews a spent native allowance, or authorizes
+implementation.
+
+One recovered packet earns one assessment. The admission records the
+recovered input — its source and intent revisions, the incomplete reasons it
+replaced, and the recovered merged PR identities — on the continuation
+request, so a second request for the same packet is refused with a named
+reason, and a bounded retry continues that same chain instead of opening a
+second one. The source generation's existing attempt budget still bounds the
+spend: a recovered input spends the attempts already consumed by its
+evidence generation rather than opening a new one, and an exhausted budget
+keeps a concrete honest stop. Open-request deduplication and the issue lock
+continue to collapse an operator request and a concurrent sweep onto one
+request and one run.
+
+Unchanged incomplete input, a drifted source or intent, an incomplete
+residual component, and an already-complete assessment are not recoveries:
+they keep the ordinary stale-or-current answer. A drifted source is a
+different assessment and takes the ordinary fresh-audit path; it is never
+reported as a recovery.
+
 ### Pre-start authorization deferrals
 
 A system cancellation before an acceptance audit starts records a typed

@@ -21,6 +21,101 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     )
   end
 
+  context "with queued technical acceptance work" do # @spec AUTO-MERGE-012
+    let(:pr_issue) { create(:issue, :pull_request, project:) }
+    let(:run) do
+      create(:agent_run, :queued, :automatic, project:, issue: pr_issue, goal: "create_pr",
+        source_pull_request_number: pr_issue.github_number,
+        external_metadata: { "technical_merge_blocker_followup" => {
+          "head_sha" => "a" * 40, "entries" => [], "checks" => [] } })
+    end
+    let(:repository) { instance_double(Automation::Providers::Github::RepositoryProvider) }
+
+    before do
+      allow(Automation::Providers::Resolver).to receive(:repository_for).with(project).and_return(repository)
+      allow(repository).to receive(:fetch_pull_request).and_return(Struct.new(:head_sha).new("b" * 40))
+      allow(Rails.logger).to receive(:warn)
+      allow(Rails.logger).to receive(:error)
+    end
+
+    it "cancels stale unstarted work without clearing a merge blocker" do
+      expect(described_class.call(run)).to be(true)
+      expect(run.reload.status).to eq("cancelled")
+    end
+
+    it "defers unavailable provider data without cancelling the queued owner" do
+      allow(repository).to receive(:fetch_pull_request)
+        .and_raise(Automation::Providers::RepositoryProvider::ProviderError, "Provider unavailable")
+      expect(described_class.call(run)).to be(true)
+      expect(run.reload.status).to eq("queued")
+      expect(Rails.logger).to have_received(:warn).with(hash_including(
+        message: "process_run_queue.technical_followup_deferred", agent_run_id: run.id))
+      expect(Rails.logger).not_to have_received(:error)
+    end
+
+    it "defers authentication failures without cancelling the queued owner" do
+      allow(repository).to receive(:fetch_pull_request)
+        .and_raise(GithubClient::AuthenticationError, "Token expired")
+
+      expect(described_class.call(run)).to be(true)
+      expect(run.reload.status).to eq("queued")
+      expect(Rails.logger).to have_received(:error).with(hash_including(
+        message: "process_run_queue.recheck_eligibility_failed", agent_run_id: run.id))
+      expect(Rails.logger).not_to have_received(:warn)
+    end
+
+    it "releases its unstarted claim when provider data becomes unavailable after claim" do
+      run.update!(temporal_workflow_id: AgentRun::CLAIMED_SENTINEL)
+      allow(repository).to receive(:fetch_pull_request)
+        .and_raise(Automation::Providers::RepositoryProvider::ProviderError, "Provider unavailable")
+
+      expect(described_class.call(run, after_claim: true)).to be(true)
+      expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil, started_at: nil)
+      expect(Rails.logger).to have_received(:warn).with(hash_including(
+        message: "process_run_queue.technical_followup_deferred", agent_run_id: run.id))
+      expect(Rails.logger).not_to have_received(:error)
+    end
+
+    it "releases its unstarted claim when authentication fails after claim" do
+      run.update!(temporal_workflow_id: AgentRun::CLAIMED_SENTINEL)
+      allow(repository).to receive(:fetch_pull_request)
+        .and_raise(GithubClient::AuthenticationError, "Token expired")
+
+      expect(described_class.call(run, after_claim: true)).to be(true)
+      expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil, started_at: nil)
+      expect(Rails.logger).to have_received(:error).with(hash_including(
+        message: "process_run_queue.recheck_eligibility_failed", agent_run_id: run.id))
+      expect(Rails.logger).not_to have_received(:warn)
+    end
+
+    it "preserves a real workflow that acquired ownership during provider lookup" do
+      run.update!(temporal_workflow_id: AgentRun::CLAIMED_SENTINEL)
+      allow(repository).to receive(:fetch_pull_request) do
+        run.update!(status: "running", started_at: Time.current, temporal_workflow_id: "actual-owner")
+        raise Automation::Providers::RepositoryProvider::ProviderError, "Provider unavailable"
+      end
+      expect(described_class.call(run, after_claim: true)).to be(true)
+      expect(run.reload).to have_attributes(status: "running", temporal_workflow_id: "actual-owner")
+    end
+
+    it "does not redispatch a workflow that acquired ownership during a successful head lookup" do
+      run.update!(temporal_workflow_id: AgentRun::CLAIMED_SENTINEL)
+      allow(repository).to receive(:fetch_pull_request) do
+        run.update!(status: "running", started_at: Time.current, temporal_workflow_id: "actual-owner")
+        Struct.new(:head_sha).new("b" * 40)
+      end
+
+      expect(described_class.call(run, after_claim: true)).to be(true)
+      expect(run.reload).to have_attributes(status: "running", temporal_workflow_id: "actual-owner")
+    end
+
+    it "never cancels a running owner" do
+      run.update!(status: "running", started_at: Time.current, temporal_workflow_id: "actual-workflow")
+      expect(described_class.call(run)).to be(false)
+      expect(run.reload.status).to eq("running")
+    end
+  end
+
   it "does not cancel an eligible issue's run and returns false" do
     issue = create(:issue, project: project, github_state: "open")
     run = queued_auto_pick_run(issue: issue)

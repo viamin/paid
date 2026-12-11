@@ -48,7 +48,7 @@ module Automation
       FOLLOWUP_TRIGGER_TYPES = %w[
         ci_failure review_threads conversation_comments changes_requested
         actionable_labels merge_conflicts review_bot_comments review_bot_threads
-        tdd_tests_approved tdd_test_changes_requested
+        tdd_tests_approved tdd_test_changes_requested technical_merge_blocker
       ].freeze
       POSTED_BOT_FEEDBACK_TRIGGER_TYPES = %w[
         review_bot_comments review_bot_threads
@@ -346,13 +346,12 @@ module Automation
         end
       end
 
-      # Carries the selected trigger's evidence so the queue activity can tie the
-      # follow-up run to the exact finding (or finding candidate) the trigger
-      # pointed at, rather than re-selecting by updated_at. Only the
-      # performance_regression focus reads evidence today; other focuses ignore
-      # it. Returns nil for unrelated focuses so the decision payload stays
-      # compact and the workflow doesn't forward a useless key.
+      # Omit evidence for unrelated work so historical workflow inputs stay unchanged.
+      # @spec AUTO-MERGE-012
       def focus_evidence_for(signals)
+        technical = signals.trigger("technical_merge_blocker")
+        return technical[:evidence] if technical
+
         return nil unless signals.focus == "performance_regression"
 
         trigger = signals.trigger("page_load_regression")

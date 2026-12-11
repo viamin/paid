@@ -181,6 +181,55 @@ paths:
                     type: string
         default:
           $ref: '#/components/responses/Error'
+  /inbox/entries/{entry_id}/resolve_verified_layered_verification_finding:
+    parameters:
+      - $ref: '#/components/parameters/EntryId'
+    post:
+      operationId: resolveVerifiedLayeredVerificationFinding
+      description: >-
+        Records an authorized implementation-repair resolution only when the
+        supplied acceptance evidence is current and successful. It does not
+        change canonical intent.
+      security:
+        - bearerAuth: []
+      x-required-pat-scopes: [inbox]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code_revision, source_revision, check_result_ids, reason]
+              properties:
+                code_revision:
+                  type: string
+                  minLength: 1
+                source_revision:
+                  type: string
+                  minLength: 1
+                check_result_ids:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: integer
+                reason:
+                  type: string
+                  minLength: 1
+      responses:
+        '200':
+          description: The verified repair resolution was recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [finding_id, status]
+                properties:
+                  finding_id:
+                    type: integer
+                  status:
+                    type: string
+        default:
+          $ref: '#/components/responses/Error'
   /inbox/entries/{entry_id}/remove:
     parameters:
       - $ref: '#/components/parameters/EntryId'
@@ -1166,7 +1215,7 @@ components:
           properties:
             code:
               type: string
-              enum: [invalid_request, unauthorized, forbidden, not_found, conflict, validation_failed, maintenance_run_unavailable, layered_verification_unavailable, stale_review_package, confirmation_required, stale_element, rate_limited, internal_error, provider_error, provider_unavailable]
+              enum: [invalid_request, invalid_resolution, unauthorized, forbidden, not_found, conflict, validation_failed, maintenance_run_unavailable, layered_verification_unavailable, stale_review_package, confirmation_required, stale_element, rate_limited, internal_error, provider_error, provider_unavailable]
             message: {type: string}
             details: {type: object, additionalProperties: true}
     ChatSessionListResponse:

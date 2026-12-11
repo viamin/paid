@@ -36,6 +36,7 @@ RSpec.describe Tools::Registry do
       manage_shared_delivery_evidence
       record_operator_acceptance_report
       approve_layered_verification_review_package
+      resolve_verified_layered_verification_finding
       start_cycle_analysis
       repair_cycle_analysis
       resolve_issue_closeout

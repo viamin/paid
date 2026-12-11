@@ -93,7 +93,20 @@ secret-free status, and expiry, with reconnect and available management
 navigation, including revoked and expired records. They never copy native OAuth
 payloads into `IntegrationCredential` or expose their contents. This keeps a
 safe return to the provider settings page from implying that a completed runner
-login did not persist.
+login did not persist. Runner Settings shows the most recent managed OAuth
+connection separately from setup tokens. It uses the shared runtime selector,
+which prefers a fresh credential over a newer refreshable credential, and shows
+the selected Runner Login when available rather than misclassifying an older
+login as a setup token. A selected expired connection explains its required
+refresh without performing an exchange during rendering. The page links reconnect recovery to Runner
+Logins. It also explains that host-forwarded credentials are a separate fallback
+source used only when no eligible managed credential exists: neither a host
+refresh nor a managed login updates the other.
+
+Legacy refreshed or rotation-harvested OAuth records may lack the stable login
+origin. A completed login session belonging to the credential's account supplies
+that provenance; incomplete sessions and non-OAuth credentials do not. Credential
+writes preserve the origin so later session retention does not change its meaning.
 
 The runner login UI is now registry-driven. A single Connect Runner surface
 enumerates only the registered flows, then delegates to the existing Claude
@@ -124,10 +137,19 @@ credential; the banner warns about it rather than hard-rejecting, so
 rotation-by-relogin under the same name keeps working without a revoke step.
 
 Managed materialization now includes `opencode` and `omp`. OpenCode reuses the
-managed OpenAI `auth.json` payload at its native credentials path and keeps
-that rotating credential on a per-credential execution lease with pre-run
-refresh and post-run harvest/writeback into the canonical `RunnerCredential`.
-OMP materializes a broker-import JSON derived from the canonical Claude
+managed OpenAI `auth.json` payload at its native credentials path and, like
+Codex, keeps that rotating credential on a per-credential lease with post-run
+harvest/writeback into the canonical `RunnerCredential`. Pre-run refresh for
+OpenCode is coded but not yet reachable: the pinned `agent-harness` release
+registers `opencode` as its own `auth_type: :api_key` provider, not a `codex`
+alias, so `exchange_refresh_token_supported?(:opencode)` is `false` and every
+attempt is a caught, logged no-op (`runners.managed_credential_lifecycle.refresh_failed`)
+until the token fully expires, at which point readiness correctly reports
+`:unsupported_refresh` and the credential requires reconnection (audited in
+[`oauth-renewal-coverage-audit-2026-12-01.md`](oauth-renewal-coverage-audit-2026-12-01.md),
+tracked by #5945). Only in-container CLI self-refresh followed by harvest
+keeps an OpenCode credential alive across expiry today. OMP materializes a
+broker-import JSON derived from the canonical Claude
 credential, refreshes that canonical Claude credential before materialization
 when it is near expiry, installs it through `omp auth-broker import`, and
 harvests the broker's rotated OAuth state back into the canonical
@@ -203,6 +225,14 @@ gates from this adapter (#5280, #5262 and #5208).
 
 - **Codex remote placement is still gated off.** The managed materializer is
   shipped, but remote-safe scheduling remains intentionally disabled.
-- **Gemini and Copilot refresh/harvest remain deferred.** Their shipped scope
-  is managed materialization plus fallback preservation, not full provider-owned
-  lifecycle management.
+- **Gemini and Copilot refresh/harvest remain deferred, verified against the
+  pinned agent-harness release rather than assumed.** Gemini's credential shape
+  carries a real Google OAuth2 refresh token, but the harness exposes no
+  exchange for it yet (#5946). Copilot's refreshability is unverified, not
+  confirmed absent (#5947). Their shipped scope is managed materialization plus
+  fallback preservation, not full provider-owned lifecycle management.
+- **OpenCode's pre-run refresh is coded but not yet reachable at the pinned
+  agent-harness release** (#5945); harvest-after-run is unaffected.
+- **The full cross-flow renewal-coverage matrix, including non-subscription
+  credential flows, lives in**
+  [`oauth-renewal-coverage-audit-2026-12-01.md`](oauth-renewal-coverage-audit-2026-12-01.md).

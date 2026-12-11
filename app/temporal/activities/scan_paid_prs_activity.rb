@@ -132,6 +132,7 @@ module Activities
       # current pass never reached `stage_auto_merge_snapshot` for it.
       @auto_merge_snapshots = {}
       @auto_merge_head_shas = {}
+      @auto_merge_approval_evidences = {}
 
       project_id = input[:project_id]
       project = Project.find_by(id: project_id)
@@ -156,6 +157,7 @@ module Activities
       automation_results = []
       pending_review_states = []
       progress_states = []
+      scanned_issues = []
       rate_budget_exhausted = false
       with_periodic_heartbeat("scan_paid_prs", project_id: project_id) do
         page = pr_scan_page(project, input)
@@ -169,7 +171,7 @@ module Activities
             result = scan_merge_conflict_only(project, client, issue)
             if result && result != :skipped
               scanned_count += 1
-              persist_scan_metadata(issue, Time.current)
+              scanned_issues << issue
               collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle: nil)
             else
               unchanged_count += 1
@@ -182,7 +184,7 @@ module Activities
               result = scan_merge_conflict_only(project, client, issue)
               if result && result != :skipped
                 scanned_count += 1
-                persist_scan_metadata(issue, Time.current)
+                scanned_issues << issue
                 pending_review_states << pending_review_state(issue, result)
                 progress_states << serialized_pr_progress_state(project, issue)
                 collect_scan_result(issue, result, prs_to_trigger, automation_results,
@@ -199,7 +201,7 @@ module Activities
           lifecycle_signals = build_lifecycle_signals(project, issue)
           next if result == :skipped
           scanned_count += 1
-          persist_scan_metadata(issue, Time.current) unless review_environment_waiting?(result)
+          scanned_issues << issue unless review_environment_waiting?(result)
           pending_review_states << pending_review_state(issue, result)
           progress_states << serialized_pr_progress_state(project, issue)
           collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle: lifecycle_signals)
@@ -217,6 +219,13 @@ module Activities
           break
         end
       end
+
+      # Persist diagnostics without acknowledging delivery of actionable work:
+      # the activity completion can be lost after this transaction commits.
+      # A retry must rediscover it until normal lifecycle state observes the
+      # durable effect and the strategy returns no work.
+      persist_page_scan_metadata(scanned_issues, Time.current,
+        actionable_issue_ids: automation_results.pluck(:issue_id))
 
       logger.info(
         message: "pr_scanner.scan_complete",
@@ -1565,6 +1574,10 @@ module Activities
       auto_merge_eligible_bot?(project, client, issue, checks:, mergeable:,
         head_sha: pr_head_sha(pr_data), integration_base_sha: pr_base_sha(pr_data))
       triggers = cheap_ready_triggers(project, issue, pr_data: pr_data, checks: checks)
+      if triggers.empty?
+        trigger = technical_followup_trigger(issue, pr_data:, checks:)
+        triggers << trigger if trigger
+      end
 
       return nil if triggers.empty?
 
@@ -1918,6 +1931,11 @@ module Activities
       # on a potentially incomplete "all clear".
       return nil if triggers.empty? && partial_failure
 
+      if triggers.empty?
+        trigger = technical_followup_trigger(issue, pr_data:, checks:)
+        triggers << trigger if trigger
+      end
+
       # Hard gate: a pending paid_agent review takes precedence over any
       # other actionable trigger for the PR — see scan_draft_pr for rationale.
       # merge_conflicts is the documented exception (#2324): code with
@@ -1931,6 +1949,12 @@ module Activities
       end
 
       triggers
+    end
+
+    # @spec AUTO-MERGE-012
+    def technical_followup_trigger(issue, pr_data:, checks:)
+      evidence = PullRequests::TechnicalMergeBlockers.followup_evidence(issue:, head_sha: pr_data.head.sha, checks:)
+      { type: "technical_merge_blocker", evidence: { technical_merge_blocker_followup: evidence } } if evidence
     end
 
     # A confirmed page load regression on a page this pull request touched
@@ -2260,6 +2284,7 @@ module Activities
 
     def skip_unchanged_pr?(project, issue)
       return false unless issue.last_pr_scan_at
+      return false if issue.technical_merge_blockers.present? && issue.updated_at > issue.last_pr_scan_at
       return false if issue.github_updated_at >= issue.last_pr_scan_at
       return false if recently_completed_run?(project, issue)
       return false if scan_age_exceeds_ceiling?(project, issue)
@@ -4557,8 +4582,27 @@ module Activities
       )
     end
 
-    # @spec INBOX-PROGRESS-002
-    def persist_scan_metadata(issue, scanned_at)
+    # @spec TEMPORAL-ORCHESTRATION-025 INBOX-PROGRESS-002
+    def persist_page_scan_metadata(issues, scanned_at, actionable_issue_ids:)
+      accounts = Issue.transaction do
+        issues.filter_map do |issue|
+          persist_scan_metadata(issue, scanned_at, acknowledge: !actionable_issue_ids.include?(issue.id))
+        end.uniq
+      end
+      accounts.each { |account| invalidate_inbox_cache(account) }
+    end
+
+    def invalidate_inbox_cache(account)
+      Dashboard::CacheVersion.bump(account, scope: Dashboard::CacheVersion::INBOX_SCOPE)
+    rescue StandardError => error
+      logger.warn(
+        message: "pr_scanner.inbox_cache_invalidation_failed",
+        account_id: account.id,
+        error: error.message
+      )
+    end
+
+    def persist_scan_metadata(issue, scanned_at, acknowledge:)
       # `scan_merge_conflict_only` calls this for a PR that was eligible for a
       # rescan but never reached `stage_auto_merge_snapshot`. Without this
       # guard the persisted snapshot from the previous full scan would be wiped
@@ -4571,7 +4615,7 @@ module Activities
       current_head_sha = live_pr_states.dig(issue.id, :head_sha)
       approval_evidence = auto_merge_approval_evidences.delete(issue.id) || {}
 
-      attributes = { last_pr_scan_at: scanned_at }
+      attributes = acknowledge ? { last_pr_scan_at: scanned_at } : {}
       if staged_this_pass
         previous_snapshot = issue.auto_merge_blockers
         assessment_head_sha = snapshot_head_sha || current_head_sha
@@ -4583,15 +4627,13 @@ module Activities
       # Draft scans do not stage an auto-merge assessment, but their observed
       # head is still the authoritative revision for a local TDD verdict.
       attributes[:last_scanned_head_sha] = current_head_sha if current_head_sha.present?
-      Issue.transaction do
-        issue.update_columns(attributes)
-        if staged_this_pass
-          Inbox::MergeAssessmentHistoryRecorder.call(
-            issue:, previous_snapshot:, snapshot:, scanned_at:, head_sha: assessment_head_sha, approval_evidence:
-          )
-        end
+      issue.update_columns(attributes) if attributes.any?
+      if staged_this_pass
+        Inbox::MergeAssessmentHistoryRecorder.call(
+          issue:, previous_snapshot:, snapshot:, scanned_at:, head_sha: assessment_head_sha, approval_evidence:
+        )
       end
-      Dashboard::CacheVersion.bump(issue.project.account, scope: Dashboard::CacheVersion::INBOX_SCOPE) if staged_this_pass
+      issue.project.account if staged_this_pass
     end
 
     def auto_merge_snapshots

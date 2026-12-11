@@ -8,9 +8,10 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   let(:user) { create(:user, account: account) }
   let(:valid_codex_auth) { file_fixture("codex_auth_valid.json").read }
 
-  def create_credential(runner_key:, token:, expires_at: nil, revoked_at: nil)
+  def create_credential(runner_key:, token:, expires_at: nil, revoked_at: nil, metadata: {})
     create(:runner_credential, account: account, created_by: user, runner_key: runner_key,
-      auth_kind: "oauth_token", token: token, expires_at: expires_at, revoked_at: revoked_at)
+      auth_kind: "oauth_token", token: token, expires_at: expires_at, revoked_at: revoked_at,
+      metadata: metadata)
   end
 
   def rotated_codex_auth
@@ -52,9 +53,28 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   end
 
   describe ".persist_rotation!" do
+    %w[server_refresh container_rotation_harvest].each do |source|
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "persists legacy login provenance after a previous #{source}" do
+        credential = create_credential(runner_key: "codex", token: valid_codex_auth,
+          metadata: { "source" => source })
+        session = create(:login_session, account: account, created_by: user, provider: "codex",
+          runner_credential: credential, status: "completed")
+
+        result = described_class.persist_rotation!(credential, runner_key: "codex",
+          raw: Base64.strict_encode64(rotated_codex_auth))
+
+        expect(result).to be_performed
+        expect(credential.reload.metadata["origin"]).to eq("runner_login")
+        session.destroy!
+        expect(RunnerCredential.from_runner_login).to include(credential)
+      end
+    end
+
     # @spec SUBSCRIPTION-RUNNER-AUTH-009 LLM-ROUTING-005
     it "does not let an unchanged session invalidate a concurrent rotation" do
-      credential = create_credential(runner_key: "codex", token: valid_codex_auth)
+      credential = create_credential(runner_key: "codex", token: valid_codex_auth,
+        metadata: { "source" => "device_code_login" })
       generation = credential.updated_at
 
       unchanged = described_class.persist_rotation!(credential, runner_key: "codex",
@@ -65,6 +85,8 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(unchanged.reason).to eq("no_rotated_credential")
       expect(rotated).to be_performed
       expect(credential.reload.token).to eq(rotated_codex_auth)
+      expect(credential.metadata["origin"]).to eq("runner_login")
+      expect(RunnerCredential.from_runner_login).to include(credential)
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-009 LLM-ROUTING-005
@@ -125,7 +147,8 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   describe ".refresh_if_near_expiry!" do
     it "refreshes a near-expiry Codex credential through agent-harness" do
       credential = create_credential(runner_key: "codex", token: valid_codex_auth,
-        expires_at: 1.minute.from_now)
+        expires_at: 1.minute.from_now,
+        metadata: { "source" => "device_code_login" })
       refreshed = JSON.parse(valid_codex_auth)
       refreshed["tokens"]["access_token"] = fresh_codex_access_token(account_id: refreshed.fetch("tokens").fetch("account_id"))
       stub_codex_harness_exchange(refreshed)
@@ -134,6 +157,8 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
 
       expect(outcome).to eq(:refreshed)
       expect(JSON.parse(credential.reload.token)["tokens"]["access_token"]).to eq(refreshed.fetch("tokens").fetch("access_token"))
+      expect(credential.metadata["origin"]).to eq("runner_login")
+      expect(RunnerCredential.from_runner_login).to include(credential)
     end
 
     it "skips when the credential is not near expiry" do
@@ -219,6 +244,46 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       credential = create_credential(runner_key: "codex", token: valid_codex_auth, expires_at: 5.minutes.from_now)
 
       expect(described_class.readiness(credential, runner_key: "codex")).to eq(:refreshable)
+    end
+  end
+
+  # Verified against the pinned agent-harness release (#5930 oauth renewal
+  # coverage audit). These pin the real, unstubbed capability facts the audit
+  # found rather than Paid's assumptions about ROTATING_RUNNER_KEYS, so a
+  # silent agent-harness version bump that changes a provider's capability is
+  # noticed here instead of only in production telemetry.
+  # @spec SUBSCRIPTION-RUNNER-AUTH-018
+  describe "pinned agent-harness refresh-exchange capability" do
+    it "does not yet support OpenCode refresh-token exchange (tracked by #5945)" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:opencode)).to be(false)
+    end
+
+    it "does not yet support Gemini refresh-token exchange (tracked by #5946)" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:gemini)).to be(false)
+    end
+
+    it "does not yet support Copilot refresh-token exchange (tracked by #5947)" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:copilot)).to be(false)
+    end
+
+    it "supports Codex and the Claude exchange used by OMP and host-forwarded credentials" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:codex)).to be(true)
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:claude)).to be(true)
+    end
+
+    it "marks OpenCode not rotating-refreshable once its access token is fully expired" do
+      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.ago)
+
+      expect(described_class.readiness(credential, runner_key: "opencode")).to eq(:unsupported_refresh)
+    end
+
+    it "attempts and non-fatally fails a near-expiry OpenCode pre-run refresh (#5945)" do
+      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.from_now)
+
+      outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "opencode", provision: true)
+
+      expect(outcome).to eq(:refresh_failed)
+      expect(credential.reload.token).to eq(valid_codex_auth)
     end
   end
 

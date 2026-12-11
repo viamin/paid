@@ -71,6 +71,10 @@ and connection settings; temporary container connections are restored even when
 the request fails. Calls without a budget retain their original options. The
 caller still owns its monotonic operation deadline; transport configuration
 does not renew an execution allowance or a spent preparation attempt.
+Explicit stop grace, including zero, reaches Docker's daemon-side `t` query
+through the pinned SDK's string-keyed timeout option. Stop grace remains
+separate from the remaining HTTP budget; an omitted grace preserves the
+daemon default.
 
 ### Isolation and workspace provisioning
 

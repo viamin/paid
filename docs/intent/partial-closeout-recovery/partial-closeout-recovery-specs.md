@@ -4,6 +4,27 @@
 > recoverable (#4120). Status markers: `[x]` implemented · `[ ]` active gap ·
 > `[D]` deferred. Each ID is a grep target (`grep -r PARTIAL-CLOSEOUT-001`).
 
+- [x] **PARTIAL-CLOSEOUT-071** — When a bounded audit input was incomplete when
+  it was assessed and the packet built now delivers it complete for the same
+  source and approved-intent revisions, Paid SHALL admit one report-only
+  assessment for that recovered input through the ordinary operator request
+  and automatic sweep paths. The admission SHALL bind to the recorded
+  incomplete coverage and the recovered merged PR identities, SHALL spend the
+  source generation's existing attempt budget, and SHALL admit at most one
+  assessment per recovered packet. Unchanged incomplete input, a drifted
+  source or intent, an incomplete residual component, an already-complete
+  current assessment, and an exhausted attempt budget SHALL NOT admit a
+  recovery. A recovered input SHALL NOT satisfy a criterion, close the issue,
+  resolve a human prerequisite, renew a spent native allowance, or authorize
+  implementation.
+  *Code:* `app/services/partial_closeouts/recovered_audit_input.rb`,
+  `app/services/partial_closeouts/audit_refresh_needed.rb`,
+  `app/services/partial_closeouts/auto_audit.rb`,
+  `app/services/issues/request_continuation.rb`.
+  *Test:* `spec/services/partial_closeouts/recovered_audit_input_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/services/issues/request_acceptance_audit_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-070** — When the system cancels an acceptance audit
   before execution because its governing authority was withdrawn, Paid SHALL
   record a typed deferral marker in the same run update as cancellation.
