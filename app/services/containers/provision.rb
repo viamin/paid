@@ -300,6 +300,8 @@ module Containers
       @container = nil
       @heartbeat_age_cache = {}
       @heartbeat_age_cache_mutex = Mutex.new
+      @execution_cancellation_mutex = Mutex.new
+      @execution_cancellation_path = nil
       @heartbeat_dir_host = nil
     end
 
@@ -481,10 +483,44 @@ module Containers
       sys.exit(result.returncode if result.returncode >= 0 else 128 - result.returncode)
     PYTHON
 
-    def execute(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, &block)
+    CANCELLABLE_COMMAND = <<~'PYTHON'.freeze
+      import os, signal, subprocess, sys, time
+      cancel_path = sys.argv[1]
+      process = subprocess.Popen(sys.argv[2:], start_new_session=True)
+      while process.poll() is None:
+          if os.path.exists(cancel_path):
+              os.killpg(process.pid, signal.SIGTERM)
+              try:
+                  process.wait(timeout=5)
+              except subprocess.TimeoutExpired:
+                  os.killpg(process.pid, signal.SIGKILL)
+              break
+          time.sleep(0.1)
+      try:
+          os.unlink(cancel_path)
+      except FileNotFoundError:
+          pass
+      returncode = process.wait()
+      sys.exit(returncode if returncode >= 0 else 128 - returncode)
+    PYTHON
+
+    def execute(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, cancellable: false, &block)
       raise ProvisionError, "Container not provisioned" unless container
 
-      with_codex_auth_lock(command) { execute_unlocked(command, timeout:, startup_timeout:, idle_timeout:, stream:, env:, preparation:, stdin_data:, heartbeat_path:, abort_patterns:, &block) }
+      with_codex_auth_lock(command) { execute_unlocked(command, timeout:, startup_timeout:, idle_timeout:, stream:, env:, preparation:, stdin_data:, heartbeat_path:, abort_patterns:, cancellable:, &block) }
+    end
+
+    # Requests termination of the provider process for the active cancellable
+    # exec without stopping its shared container.
+    # @spec TEMPORAL-ORCHESTRATION-034
+    def cancel_current_execution
+      cancel_path = @execution_cancellation_mutex.synchronize { @execution_cancellation_path }
+      return false unless cancel_path
+
+      _stdout, _stderr, status = backend.exec_in_container(container, [ "touch", cancel_path ], wait: 5)
+      raise ProvisionError, "Could not signal active execution cancellation" unless status == 0
+
+      true
     end
 
     # Seals a prepared checkout before a report-only runner starts. The agent
@@ -647,7 +683,7 @@ module Containers
       ].find(&:present?)
     end
 
-    private def execute_unlocked(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, &block)
+    private def execute_unlocked(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, cancellable: false, &block)
       timeout ||= options[:timeout_seconds]
       cmd_array = stdin_data.nil? ? close_stdin_for_codex_exec(command) : command
       cmd_array = cmd_array.is_a?(Array) ? cmd_array : [ "sh", "-c", cmd_array ]
@@ -658,6 +694,8 @@ module Containers
         exec_options[:stdin] = StringIO.new(stdin_data.b)
         exec_method = :exec_in_container_with_stdin
       end
+      cancellation_path = cancellable ? register_execution_cancellation : nil
+      cmd_array = cancellable_command(cmd_array, cancellation_path) if cancellation_path
       input_sizes = execution_input_sizes(cmd_array, env)
       input_sizes[:stdin_bytes] = stdin_data.bytesize unless stdin_data.nil?
       log_system("container.execute.input_sizes", **input_sizes)
@@ -1023,6 +1061,7 @@ module Containers
             cleanup_execution_preparation(cleanup_steps, env: env)
           end
         end
+        clear_execution_cancellation(cancellation_path)
       end
     # @spec RUNNER-FALLBACK-014
     rescue TimeoutError => error
@@ -1032,6 +1071,24 @@ module Containers
         error.diagnostics[:container_stop_requested] = error.diagnostics[:container_stop_requested] == true || stop_requested
       end
       raise
+    end
+
+    def register_execution_cancellation
+      path = "/tmp/paid-execution-#{SecureRandom.hex(16)}.cancel"
+      @execution_cancellation_mutex.synchronize { @execution_cancellation_path = path }
+      path
+    end
+
+    def cancellable_command(command, cancellation_path)
+      [ "python3", "-c", CANCELLABLE_COMMAND, cancellation_path, *command ]
+    end
+
+    def clear_execution_cancellation(path)
+      return unless path
+
+      @execution_cancellation_mutex.synchronize do
+        @execution_cancellation_path = nil if @execution_cancellation_path == path
+      end
     end
 
     # @spec CONTAINER-RUNTIME-077

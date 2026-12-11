@@ -173,9 +173,13 @@
   scan-time auto-merge eligibility and the last-mile merge activity, SHALL
   create an actionable `merge_approval` Inbox entry with a human-review
   summary, and SHALL require a human to remove it before automatic merging can
-  resume, including when `auto_merge_mode` is `all`. Existing labels SHALL NOT
-  be automatically removed when policy settings change. PR prose SHALL NOT be
-  parsed as a merge-control signal.
+  resume, including when `auto_merge_mode` is `all`. A terminal execution stop
+  on a draft pull request SHALL remain separately owned technical-recovery work
+  and SHALL NOT itself create a merge decision, while an explicit
+  `paid-hold-review` on that pull request SHALL remain an independent visible
+  human-only decision. Existing labels SHALL NOT be automatically removed when
+  policy settings change. PR prose SHALL NOT be parsed as a merge-control
+  signal.
   *Code:* `app/services/automation/strategies/auto_merge.rb`,
   `app/temporal/activities/merge_pull_request_activity.rb`,
   `app/services/inbox/merge_approval.rb`,
@@ -225,8 +229,10 @@
   rejected result, unavailable provider evidence, cancellation, pause, trust,
   tenant authorization, cost admission, or concurrent duplicate request SHALL
   fail closed. The normal conflict-repair scope gate SHALL consume only a
-  complete current-head decision record and preserve original evidence when no
-  reassessment exists. A terminal timeout SHALL qualify only when the latest
+  complete current-head decision record whose account, project, issue and
+  optional requester remain bound to its producer, and preserve original
+  evidence when no reassessment exists. Legacy malformed scope rows SHALL NOT
+  become merge proof. A terminal timeout SHALL qualify only when the latest
   coding and push phases completed in order and a subsequent failed completion
   retains scope evidence bound to the same pre-run, base and result SHAs. Missing,
   superseded, failed or reordered phases and mismatched evidence SHALL refuse
@@ -246,6 +252,12 @@
   outcomes are immutable, idempotent records, while a later successful bounded
   request may supersede unavailable evidence for the same artifact range.
 
+- [x] **AUTO-MERGE-017** — Standalone manual and automatic artifact reassessment
+  SHALL bind evidence reuse, comparisons and publication to uncached current base
+  and head refs. Missing refs, a head different from the immutable result, or a
+  range change during assessment SHALL retain unavailable scope evidence.
+  *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`.
+
 - [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
   SHALL use one finite 45-second monotonic deadline, including provider metadata,
   comparisons, isolated semantic preparation/execution/cleanup, and immutable
@@ -254,7 +266,9 @@
   SHALL never start a fallback or publish approval, and ordinary adapter rescues
   SHALL not swallow the enclosing deadline or cancellation. Bounded phase timing
   SHALL identify setup, comparison, semantic and publication costs without prompts,
-  credentials or raw provider output. Existing authority, tenant checks, immutable
+  credentials or raw provider output. Unavailable timeout evidence SHALL retain
+  the expired phase; if publication cannot complete, the terminal timeout error
+  SHALL retain that phase instead. Existing authority, tenant checks, immutable
   evidence, finite retry attempts and merge stops remain authoritative.
   *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`,
   `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
@@ -312,7 +326,13 @@
   cannot be held within the established bounds, or path metadata contains
   control characters, Paid SHALL fail closed before the harness call with an
   explicit input-coverage reason rather than omit paths the response must
-  classify. Output validation SHALL remain strict: every actual result path
+  classify. Mechanically verified imports SHALL remain in the input inventory
+  without requiring the model to repeat them in its response; Paid SHALL
+  assemble those paths into the final result while requiring semantic approval
+  or rejection and model classification of every unverified path. Response path
+  arrays SHALL contain only nonempty strings; malformed fields or members SHALL
+  NOT be repaired by filling in verified imports or coercing values to paths.
+  Output validation SHALL remain strict: every actual result path
   must be accounted for, a path outside the base-import range SHALL NOT be
   accepted as a base import, a mechanically verified base import SHALL NOT be
   accepted as repair-authored, and malformed or path-incomplete results SHALL
@@ -336,9 +356,31 @@
   and its release condition separately from human approval. Technical state
   SHALL NOT create a human-approval Inbox item, grant approval, or change labels.
   Existing human holds SHALL remain enforced until explicitly released.
-  *Code:* `app/services/pull_requests/technical_merge_blockers.rb`.
+  An otherwise idle authorized ready PR SHALL offer ordinary same-PR follow-up
+  work for valid explicit blockers, carrying current head, exact versions and
+  release conditions. Missing/paused owners and unavailable/pending checks SHALL
+  defer work. Identical started attempts SHALL NOT repeat on each poll; material
+  head, entry or check changes MAY be reconsidered within existing limits.
+  Queue/dequeue SHALL reject stale unstarted work and defer provider outages.
+  A failed provider read SHALL defer only its follow-up, without failing the
+  poll's remaining decisions. Handled provider outages SHALL log at warn
+  severity; authentication failures SHALL retain error severity.
+  The prompt SHALL require attributable evidence and exact-version public-tool
+  resolution without manufacturing source edits. Existing policy, trust, pauses,
+  review gates, budgets, deduplication and merge checks SHALL remain enforced.
+  *Code:* `app/services/pull_requests/technical_merge_blockers.rb`,
+  `app/temporal/activities/scan_paid_prs_activity.rb`,
+  `app/temporal/activities/queue_agent_run_activity.rb`,
+  `app/services/automation/strategies/auto_review.rb`,
+  `app/services/agent_runs/recheck_issue_eligibility.rb`,
+  `app/services/prompts/build_for_pr.rb`.
   *Test:* `spec/services/pull_requests/technical_merge_blockers_spec.rb`,
-  `spec/mcp/tools/update_technical_merge_blocker_spec.rb`.
+  `spec/mcp/tools/update_technical_merge_blocker_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
+  `spec/services/automation/strategies/auto_review_spec.rb`,
+  `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
+  `spec/services/prompts/build_for_pr_spec.rb`.
 
 - [x] **AUTO-MERGE-014** — When Paid evaluates an automatic merge path, it
   SHALL inventory workflow runs for the exact pull-request HEAD
@@ -430,3 +472,14 @@
   rewritten, and Actions event policy SHALL NOT be broadened.
   *Code:* `app/services/github_client.rb`.
   *Tests:* `spec/services/github_client_spec.rb`.
+
+- [x] **AUTO-MERGE-018** — When PR scanning authorizes a transient GitHub
+  Actions CI retry, it SHALL request one complete workflow rerun per distinct
+  failed workflow run ID so sibling plans, reports and aggregation belong to
+  the new attempt. Existing transient classification, cooldowns, authorization,
+  budgets and required checks SHALL remain enforced. The retry SHALL NOT treat
+  a failed-jobs-only rerun as a complete attempt or weaken receipt identity
+  checks. When no provider rerun request succeeds, the existing CI-failure
+  trigger SHALL remain and no successful-request cooldown SHALL be recorded.
+  *Code:* `app/temporal/activities/scan_paid_prs_activity.rb`.
+  *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.

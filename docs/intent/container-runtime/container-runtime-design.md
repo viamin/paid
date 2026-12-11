@@ -71,6 +71,10 @@ and connection settings; temporary container connections are restored even when
 the request fails. Calls without a budget retain their original options. The
 caller still owns its monotonic operation deadline; transport configuration
 does not renew an execution allowance or a spent preparation attempt.
+Explicit stop grace, including zero, reaches Docker's daemon-side `t` query
+through the pinned SDK's string-keyed timeout option. Stop grace remains
+separate from the remaining HTTP budget; an omitted grace preserves the
+daemon default.
 
 ### Isolation and workspace provisioning
 
@@ -1478,3 +1482,25 @@ retains the existing operational-failure classification for PR escalation.
 Legacy lockfiles without checksums and non-RubyGems sources
 retain Bundler's rules. Validation does not resolve dependencies, change pins,
 restore a prior lockfile, grant another attempt, or substitute for CI and review.
+
+## Fallback commit merge imports
+
+The fallback commit's existing per-focus file limit counts agent changes rather
+than unchanged content imported from a verified base branch. For an actual merge
+with one incoming parent, Git operations may exclude staged nondeleted paths
+whose indexed content and mode match that parent. The parent must be the current
+named base of the run's source PR, or the current default branch for a run
+without a source PR, verified through the project's GitHub client. An older
+parent requires provider evidence that it is an ancestor of that verified tip;
+a container's local remote-tracking ref is insufficient.
+
+Missing, malformed, ambiguous or unavailable merge evidence retains the ordinary
+file count. Agent edits and conflict resolutions that differ from the verified
+parent still count. Every staged path remains subject to the artifact and
+lockfile guards, including paths excluded only from counting. Rejection retains
+the merge and staged work; it does not increase limits, renew attempts or grant
+publication authority.
+After provider verification, refresh the staged path list before counting and
+validation so changes staged during that I/O receive the same guards.
+Recheck the incoming parent after provider I/O; a changed or unavailable parent
+retains the ordinary count.

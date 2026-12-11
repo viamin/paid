@@ -4,6 +4,51 @@
 > recoverable (#4120). Status markers: `[x]` implemented · `[ ]` active gap ·
 > `[D]` deferred. Each ID is a grep target (`grep -r PARTIAL-CLOSEOUT-001`).
 
+- [x] **PARTIAL-CLOSEOUT-071** — When a bounded audit input was incomplete when
+  it was assessed and the packet built now delivers it complete for the same
+  source and approved-intent revisions, Paid SHALL admit one report-only
+  assessment for that recovered input through the ordinary operator request
+  and automatic sweep paths. The admission SHALL bind to the recorded
+  incomplete coverage and the recovered merged PR identities, SHALL spend the
+  source generation's existing attempt budget, and SHALL admit at most one
+  assessment per recovered packet. Unchanged incomplete input, a drifted
+  source or intent, an incomplete residual component, an already-complete
+  current assessment, and an exhausted attempt budget SHALL NOT admit a
+  recovery. A recovered input SHALL NOT satisfy a criterion, close the issue,
+  resolve a human prerequisite, renew a spent native allowance, or authorize
+  implementation.
+  *Code:* `app/services/partial_closeouts/recovered_audit_input.rb`,
+  `app/services/partial_closeouts/audit_refresh_needed.rb`,
+  `app/services/partial_closeouts/auto_audit.rb`,
+  `app/services/issues/request_continuation.rb`.
+  *Test:* `spec/services/partial_closeouts/recovered_audit_input_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/services/issues/request_acceptance_audit_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-070** — When the system cancels an acceptance audit
+  before execution because its governing authority was withdrawn, Paid SHALL
+  record a typed deferral marker in the same run update as cancellation.
+  Phase cancellations of non-audit work SHALL NOT carry this
+  closeout-recovery marker.
+  A sweep MAY admit a fresh report-only audit only through current authority
+  and ordinary admission, preserving the cancelled run, consumed request and
+  source-generation attempt budget. Restored delegated closure authority SHALL
+  permit a fresh request with the current policy signature without restarting
+  or rewriting the cancelled execution. Nondelegated audits SHALL report their
+  actual phase blocker rather than a closure withdrawal that never occurred.
+  An automatic, never-started pre-marker acceptance audit with the exact
+  historical system-generated phase-disabled cancellation value MAY recover
+  through those same guards. Other unmarked and intentional cancellations,
+  and cancellations after execution started SHALL NOT be revived. Partial
+  cancellation metadata SHALL merge with current persisted metadata under the
+  run lock, preserving unrelated keys. Repeated sweeps SHALL retain one open request and one live
+  audit; recovery SHALL NOT grant coding or closure authority.
+  *Code:* `AgentRuns::RecheckIssueEligibility`, `AgentRun#cancel!`,
+  `PartialCloseouts::AutoAudit`.
+  *Test:* `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_concurrency_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-066** — When Paid accepts a refreshed source-closure
   assessment, it SHALL bind the result to the complete criterion inventory from
   the current approved-intent revision, retaining stable criterion identities
@@ -1429,9 +1474,13 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/llm/request_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-041** — When the automatic acceptance-audit sweep has
-  more than one project or more than 50 candidate issues in a project, each
-  perform SHALL examine at most one project and 50 issues, carry a stable
-  continuation cursor, and preserve the per-project new-audit limit.
+  candidate work, each perform SHALL process at most one project and one
+  candidate issue, including eligibility preparation, closeout diagnosis and
+  acceptance-audit evaluation, before yielding through the existing continuation.
+  Refused, non-stalled and errored candidates SHALL also yield, advancing only
+  past that candidate. Continuations SHALL preserve the captured cycle end IDs,
+  stable cursors and the per-project limit of three new audits; a delivery whose
+  carried limit is spent SHALL not prepare or evaluate another candidate.
   *Code:* `app/jobs/partial_closeout_acceptance_audit_sweep_job.rb`.
   *Test:* `spec/jobs/partial_closeout_acceptance_audit_sweep_job_spec.rb`.
 
@@ -1491,6 +1540,11 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   digest as `pending_sync` and SHALL not report the repair as reconciled until
   the authoritative GitHub issue sync returns a matching body. An incremental
   response that omits the source issue SHALL leave its confirmation pending.
+  The repair SHALL retain each persisted target's repository identity: a
+  target in the source Paid project is local, while a target in another Paid
+  project or an unresolved external target is qualified. It SHALL retain deployment-required edge
+  semantics for either reference form; an already equivalent live body SHALL
+  not be rewritten.
   *Code:* `app/services/partial_closeouts/reconcile.rb`,
   `app/services/partial_closeouts/confirm_sync.rb`,
   `app/temporal/activities/fetch_issues_activity.rb`.

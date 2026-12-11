@@ -1323,6 +1323,10 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   supplied budget SHALL preserve their existing transport options. Temporary
   container connections SHALL be restored after success or failure. No caller
   deadline, execution allowance or spent attempt SHALL be renewed (#6150).
+  Explicit stop grace, including zero, SHALL reach the daemon's stop query
+  rather than being dropped or serialized only in the request body. The
+  daemon grace and remaining HTTP budget SHALL remain independent, and an
+  omitted grace SHALL preserve the daemon default.
   *Tests:* `spec/services/containers/backends/local_docker_spec.rb`,
   `spec/services/containers/backends/remote_docker_spec.rb`.
   *Code:* `Containers::Backends::LocalDocker`, `Containers::Backends::RemoteDocker`.
@@ -1381,3 +1385,19 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/temporal/activities/run_agent_activity_spec.rb`.
   *Code:* `Containers::GitOperations#validate_staged_files!`,
   `Activities::RunAgentActivity#evaluate_pre_commit_requirements`.
+
+- [x] **CONTAINER-RUNTIME-087** — During a fallback commit with one verified
+  incoming merge parent, the existing per-focus file limit SHALL exclude staged
+  nondeleted paths whose indexed content and mode equal that parent. The parent
+  SHALL match the source PR's current named base or, for a run without a source
+  PR, the current default branch; a prior parent requires provider-confirmed
+  ancestry to that tip. Local tracking refs SHALL NOT supply that authority.
+  Missing, changed, ambiguous, malformed or unavailable evidence SHALL retain the ordinary
+  count. Agent edits and conflict resolutions differing from the parent SHALL
+  count; the staged path list SHALL refresh after provider I/O, and all staged
+  paths SHALL retain artifact and lockfile validation. Rejection
+  SHALL preserve merge metadata and staged work without changing limits, attempts
+  or publication authority.
+  *Tests:* `spec/services/containers/git_operations_merge_commit_spec.rb`,
+  `spec/services/containers/git_operations_spec.rb`.
+  *Code:* `Containers::GitOperations#validate_staged_files!`.

@@ -8,7 +8,7 @@ RSpec.describe ProcessRunQueueJob do
 
   it "keeps feedback collection outside the dispatcher pool" do
     expect { HumanFeedbackCollectionJob.perform_later(123) }
-      .to have_enqueued_job(HumanFeedbackCollectionJob).on_queue("low_priority")
+      .to have_enqueued_job(HumanFeedbackCollectionJob).on_queue("within_1_hour")
   end
 
   context "with the native GoodJob adapter" do
@@ -27,7 +27,7 @@ RSpec.describe ProcessRunQueueJob do
         .priority_ordered.schedule_ordered
 
       expect(rows.pluck(:active_job_id)).to eq([ dispatcher.job_id, feedback.job_id ])
-      expect(rows.first.queue_name).to eq("default")
+      expect(rows.first.queue_name).to eq("within_30_seconds")
     end
   end
 end

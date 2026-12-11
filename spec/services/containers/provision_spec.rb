@@ -50,6 +50,23 @@ RSpec.describe Containers::Provision do
     build_multi_preparation(preparation_write(outside_path), preparation_write(inside_path))
   end
 
+  def stub_cancellable_execution(container)
+    started = Queue.new
+    allow(container).to receive(:exec) do |command, **_options, &stream|
+      if command.first == "touch"
+        FileUtils.touch(command.fetch(1))
+        [ [], [], 0 ]
+      else
+        started << true
+        stdout, stderr, status = Open3.capture3(*command)
+        stream&.call(:stdout, stdout) if stdout.present?
+        stream&.call(:stderr, stderr) if stderr.present?
+        [ [ stdout ], [ stderr ], status.exitstatus ]
+      end
+    end
+    started
+  end
+
   def initialize_preparation_repository(repository, remote)
     git!(repository, "init", "-q")
     git!(repository, "config", "user.email", "agent@example.test")
@@ -3437,6 +3454,39 @@ RSpec.describe Containers::Provision do
         expect(result[:exit_code]).to eq(0)
       end
 
+      # @spec TEMPORAL-ORCHESTRATION-034
+      it "cancels only the active exec and leaves the container running" do
+        exec_started = stub_cancellable_execution(mock_container)
+
+        execution = Thread.new do
+          service.execute(
+            [ "ruby", "-e", "reader, writer = IO.pipe; reader.read" ],
+            timeout: 35,
+            cancellable: true
+          )
+        end
+        exec_started.pop
+
+        expect(service.cancel_current_execution).to be(true)
+        result = Timeout.timeout(10) { execution.value }
+
+        expect(result).not_to be_success
+        expect(result[:exit_code]).to eq(143)
+        expect(service).to be_container_running
+        expect(mock_container).not_to have_received(:stop)
+      ensure
+        execution&.kill
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-034
+      it "raises when the active exec cannot be signaled" do
+        service.send(:register_execution_cancellation)
+        allow(mock_container).to receive(:exec).and_return([ [], [ "touch failed" ], 1 ])
+
+        expect { service.cancel_current_execution }
+          .to raise_error(Containers::Provision::ProvisionError, "Could not signal active execution cancellation")
+      end
+
       it "logs command execution" do
         expect(agent_run).to receive(:log!).with("system", "container.execute.input_sizes",
           metadata: hash_including(argv_count: 3, argv_bytes: a_kind_of(Integer)))
@@ -3759,7 +3809,7 @@ RSpec.describe Containers::Provision do
       it "stops the container immediately" do
         service.execute("kilo run --auto", abort_patterns: abort_patterns) rescue nil
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "logs the abort pattern match with stream type" do
@@ -3885,7 +3935,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "logs stdout as the stream type when structured JSONL triggers abort" do
@@ -3924,7 +3974,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "falls back to raw stdout matching for malformed brace-prefixed fatal output" do
@@ -3940,7 +3990,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "checks a buffered brace-prefixed fatal fragment when the stream ends" do
@@ -3956,7 +4006,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
     end
 
@@ -3997,7 +4047,7 @@ RSpec.describe Containers::Provision do
 
         service.execute("codex exec --json") rescue nil
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "handles JSONL events split across chunks" do
@@ -4378,7 +4428,7 @@ RSpec.describe Containers::Provision do
       end
 
       it "stops and deletes the container" do
-        expect(mock_container).to receive(:stop).with(timeout: 10)
+        expect(mock_container).to receive(:stop).with(eq("timeout" => 10))
         expect(mock_container).to receive(:delete).with(force: false, v: true)
 
         service.cleanup
@@ -4404,7 +4454,7 @@ RSpec.describe Containers::Provision do
       end
 
       it "force stops and deletes the container" do
-        expect(mock_container).to receive(:stop).with(timeout: 0)
+        expect(mock_container).to receive(:stop).with(eq("timeout" => 0))
         expect(mock_container).to receive(:delete).with(force: true, v: true)
 
         service.cleanup(force: true)

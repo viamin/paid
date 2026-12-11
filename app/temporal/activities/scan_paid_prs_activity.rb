@@ -132,6 +132,7 @@ module Activities
       # current pass never reached `stage_auto_merge_snapshot` for it.
       @auto_merge_snapshots = {}
       @auto_merge_head_shas = {}
+      @auto_merge_approval_evidences = {}
 
       project_id = input[:project_id]
       project = Project.find_by(id: project_id)
@@ -156,6 +157,7 @@ module Activities
       automation_results = []
       pending_review_states = []
       progress_states = []
+      scanned_issues = []
       rate_budget_exhausted = false
       with_periodic_heartbeat("scan_paid_prs", project_id: project_id) do
         page = pr_scan_page(project, input)
@@ -169,7 +171,7 @@ module Activities
             result = scan_merge_conflict_only(project, client, issue)
             if result && result != :skipped
               scanned_count += 1
-              persist_scan_metadata(issue, Time.current)
+              scanned_issues << issue
               collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle: nil)
             else
               unchanged_count += 1
@@ -182,7 +184,7 @@ module Activities
               result = scan_merge_conflict_only(project, client, issue)
               if result && result != :skipped
                 scanned_count += 1
-                persist_scan_metadata(issue, Time.current)
+                scanned_issues << issue
                 pending_review_states << pending_review_state(issue, result)
                 progress_states << serialized_pr_progress_state(project, issue)
                 collect_scan_result(issue, result, prs_to_trigger, automation_results,
@@ -199,7 +201,7 @@ module Activities
           lifecycle_signals = build_lifecycle_signals(project, issue)
           next if result == :skipped
           scanned_count += 1
-          persist_scan_metadata(issue, Time.current) unless review_environment_waiting?(result)
+          scanned_issues << issue unless review_environment_waiting?(result)
           pending_review_states << pending_review_state(issue, result)
           progress_states << serialized_pr_progress_state(project, issue)
           collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle: lifecycle_signals)
@@ -217,6 +219,13 @@ module Activities
           break
         end
       end
+
+      # Persist diagnostics without acknowledging delivery of actionable work:
+      # the activity completion can be lost after this transaction commits.
+      # A retry must rediscover it until normal lifecycle state observes the
+      # durable effect and the strategy returns no work.
+      persist_page_scan_metadata(scanned_issues, Time.current,
+        actionable_issue_ids: automation_results.pluck(:issue_id))
 
       logger.info(
         message: "pr_scanner.scan_complete",
@@ -698,8 +707,10 @@ module Activities
       when "ready"
         if maybe_restart_draft(project, issue, pr_data)
           scan_draft_pr(project, client, issue, pr_data: pr_data)
-        else
+        elsif !pr_data.draft && issue.mark_pr_ready!(head_sha: head_sha, expected_phase: "ready")
           scan_ready_pr(project, client, issue, pr_data: pr_data)
+        else
+          retry_trigger = nil
         end
       when "escalated"
         if escalation_dismissed?(issue)
@@ -1563,6 +1574,10 @@ module Activities
       auto_merge_eligible_bot?(project, client, issue, checks:, mergeable:,
         head_sha: pr_head_sha(pr_data), integration_base_sha: pr_base_sha(pr_data))
       triggers = cheap_ready_triggers(project, issue, pr_data: pr_data, checks: checks)
+      if triggers.empty?
+        trigger = technical_followup_trigger(issue, pr_data:, checks:)
+        triggers << trigger if trigger
+      end
 
       return nil if triggers.empty?
 
@@ -1707,12 +1722,13 @@ module Activities
     # Dismissal and draft-restart detection run ahead of this method in
     # scan_pr. Owner approval is checked here because it is an owner action
     # clearing the way to merge, not automation continuing on its own.
-    # @spec PR-ESCALATION-001
+    # @spec PR-ESCALATION-001 @spec PR-ESCALATION-033
     def scan_escalated_pr(project, client, issue, pr_data: nil)
       return nil unless project.auto_merge_enabled?
 
       pr_data ||= fetch_pr_data(client, project, issue)
       return nil if pr_data.blank?
+      return nil if pr_data.draft == true
 
       return owner_approved_trigger(issue) if owner_approval_clears_merge?(project, client, issue, pr_data)
 
@@ -1915,6 +1931,11 @@ module Activities
       # on a potentially incomplete "all clear".
       return nil if triggers.empty? && partial_failure
 
+      if triggers.empty?
+        trigger = technical_followup_trigger(issue, pr_data:, checks:)
+        triggers << trigger if trigger
+      end
+
       # Hard gate: a pending paid_agent review takes precedence over any
       # other actionable trigger for the PR — see scan_draft_pr for rationale.
       # merge_conflicts is the documented exception (#2324): code with
@@ -1928,6 +1949,12 @@ module Activities
       end
 
       triggers
+    end
+
+    # @spec AUTO-MERGE-012
+    def technical_followup_trigger(issue, pr_data:, checks:)
+      evidence = PullRequests::TechnicalMergeBlockers.followup_evidence(issue:, head_sha: pr_data.head.sha, checks:)
+      { type: "technical_merge_blocker", evidence: { technical_merge_blocker_followup: evidence } } if evidence
     end
 
     # A confirmed page load regression on a page this pull request touched
@@ -1983,47 +2010,93 @@ module Activities
       resolve_focus(triggers)
     end
 
-    # Detect when a user converts a ready/escalated PR back to draft on GitHub.
-    # Reset counts and transition to "restarted" phase so the scanner treats it
-    # like a fresh draft PR. Returns true if the phase was restarted.
-    # @spec PR-ESCALATION-005
+    # Detect an authorized conversion to draft. An escalated PR needs evidence
+    # of a trusted conversion event in this cycle and at this cycle's revision;
+    # its current draft boolean is not itself an authority grant.
+    # @spec PR-ESCALATION-005 @spec PR-ESCALATION-033
     def maybe_restart_draft(project, issue, pr_data)
       return false unless pr_data&.draft
+      return false unless issue.pr_review_phase.in?(%w[ready escalated])
 
-      had_escalated_label = issue.has_label?(PAID_ESCALATED_LABEL)
+      expected_identity = draft_restart_identity(issue)
+      boundary, cycle_head = draft_restart_boundary(issue)
+      return false if boundary.blank? || cycle_head.blank? || pr_head_sha(pr_data) != cycle_head
 
-      if issue.escalated_phase?
-        # Converting an escalated PR to draft is one of the owner-initiated
-        # clearing paths, so it goes through the single clearing operation
-        # rather than a parallel reset that could drift from it.
-        issue.clear_escalation!(draft: true)
-      else
-        reset_at = Time.current
-        issue.update!(
-          pr_review_phase: "restarted",
-          pr_escalation_reason: nil,
-          awaiting_approval_since: nil,
-          draft_review_count: 0,
-          pr_followup_count: 0,
-          review_goal_retry_count: 0,
-          review_goal_retry_reset_at: reset_at,
-          operational_failure_reset_at: reset_at,
-          ci_retry_requested_at: nil,
-          labels: issue.labels - [ PAID_ESCALATED_LABEL ]
-        )
+      events = draft_transition_events(project, issue)
+      return false unless authorized_draft_restart?(project, issue, pr_data, events)
+
+      had_escalated_label = false
+      issue.with_lock do
+        return false unless draft_restart_identity(issue) == expected_identity
+        return false unless authorized_draft_restart?(project, issue, pr_data, events)
+
+        had_escalated_label = issue.has_label?(PAID_ESCALATED_LABEL)
+        if issue.escalated_phase?
+          issue.clear_escalation!(draft: true)
+        else
+          restart_non_escalated_draft(issue)
+        end
       end
-
       remove_escalated_label_from_github(project, issue) if had_escalated_label
+
       invalidate_pr_progress_state(issue)
-
-      logger.info(
-        message: "pr_scanner.phase_restarted",
-        project_id: project.id,
-        pr_number: issue.github_number,
-        previous_phase: issue.pr_review_phase_before_last_save
-      )
-
+      logger.info(message: "pr_scanner.phase_restarted", project_id: project.id,
+        pr_number: issue.github_number, previous_phase: issue.pr_review_phase_before_last_save)
       true
+    end
+
+    def draft_restart_identity(issue)
+      [ issue.pr_review_phase, *draft_restart_boundary(issue) ]
+    end
+
+    def restart_non_escalated_draft(issue)
+      reset_at = Time.current
+      issue.update!(
+        pr_review_phase: "restarted",
+        pr_ready_cycle_started_at: nil,
+        pr_ready_cycle_head_sha: nil,
+        pr_escalation_reason: nil,
+        awaiting_approval_since: nil,
+        draft_review_count: 0,
+        pr_followup_count: 0,
+        review_goal_retry_count: 0,
+        review_goal_retry_reset_at: reset_at,
+        operational_failure_reset_at: reset_at,
+        ci_retry_requested_at: nil,
+        labels: issue.labels - [ PAID_ESCALATED_LABEL ]
+      )
+    end
+
+    def authorized_draft_restart?(project, issue, pr_data, events)
+      return false if issue.escalated_phase? && issue.local_control_state?
+
+      boundary, head_sha = draft_restart_boundary(issue)
+      return false if boundary.blank? || head_sha.blank?
+      return false unless pr_head_sha(pr_data) == head_sha
+
+      events.any? do |event|
+        event.event == :converted_to_draft &&
+          event.created_at && event.created_at >= boundary &&
+          project.trusted_github_user?(event.actor_login)
+      end
+    end
+
+    def draft_restart_boundary(issue)
+      if issue.escalated_phase?
+        [ issue.pr_escalation_started_at, issue.pr_escalation_head_sha ]
+      else
+        [ issue.pr_ready_cycle_started_at, issue.pr_ready_cycle_head_sha ]
+      end
+    end
+
+    def draft_transition_events(project, issue)
+      Automation::Signals::ProviderContext.for(project).work_item_provider.fetch_issue_timeline(
+        repo: project.full_name, number: issue.github_number
+      )
+    rescue Automation::Providers::WorkItemProvider::ProviderError => e
+      logger.warn(message: "pr_scanner.draft_transition_history_unavailable", project_id: project.id,
+        pr_number: issue.github_number, error_class: e.class.name, error: e.message)
+      []
     end
 
     # @spec PR-ESCALATION-008 @spec PR-ESCALATION-032
@@ -2192,7 +2265,11 @@ module Activities
       return false unless issue.draft_phase?
 
       previous_phase = issue.pr_review_phase
-      issue.update!(pr_review_phase: "ready")
+      issue.with_lock do
+        return false unless issue.draft_phase?
+
+        issue.mark_pr_ready!(head_sha: pr_head_sha(pr_data), expected_phase: issue.pr_review_phase)
+      end
       invalidate_pr_progress_state(issue)
 
       logger.info(
@@ -2207,6 +2284,7 @@ module Activities
 
     def skip_unchanged_pr?(project, issue)
       return false unless issue.last_pr_scan_at
+      return false if issue.technical_merge_blockers.present? && issue.updated_at > issue.last_pr_scan_at
       return false if issue.github_updated_at >= issue.last_pr_scan_at
       return false if recently_completed_run?(project, issue)
       return false if scan_age_exceeds_ceiling?(project, issue)
@@ -2831,13 +2909,14 @@ module Activities
       )
     end
 
+    # @spec AUTO-MERGE-018
     def attempt_ci_rerun(failed_checks, client, project, issue)
       run_ids = failed_checks.filter_map { |c| Ci::FailureContext.actions_run_id_from_url(c[:details_url]) }.uniq
       return false if run_ids.empty?
 
       rerun_succeeded = false
       run_ids.each do |run_id|
-        client.rerun_workflow_run_failed_jobs(project.full_name, run_id)
+        client.rerun_workflow_run(project.full_name, run_id)
         rerun_succeeded = true
       rescue GithubClient::Error => e
         logger.warn(
@@ -4503,8 +4582,27 @@ module Activities
       )
     end
 
-    # @spec INBOX-PROGRESS-002
-    def persist_scan_metadata(issue, scanned_at)
+    # @spec TEMPORAL-ORCHESTRATION-025 INBOX-PROGRESS-002
+    def persist_page_scan_metadata(issues, scanned_at, actionable_issue_ids:)
+      accounts = Issue.transaction do
+        issues.filter_map do |issue|
+          persist_scan_metadata(issue, scanned_at, acknowledge: !actionable_issue_ids.include?(issue.id))
+        end.uniq
+      end
+      accounts.each { |account| invalidate_inbox_cache(account) }
+    end
+
+    def invalidate_inbox_cache(account)
+      Dashboard::CacheVersion.bump(account, scope: Dashboard::CacheVersion::INBOX_SCOPE)
+    rescue StandardError => error
+      logger.warn(
+        message: "pr_scanner.inbox_cache_invalidation_failed",
+        account_id: account.id,
+        error: error.message
+      )
+    end
+
+    def persist_scan_metadata(issue, scanned_at, acknowledge:)
       # `scan_merge_conflict_only` calls this for a PR that was eligible for a
       # rescan but never reached `stage_auto_merge_snapshot`. Without this
       # guard the persisted snapshot from the previous full scan would be wiped
@@ -4517,7 +4615,7 @@ module Activities
       current_head_sha = live_pr_states.dig(issue.id, :head_sha)
       approval_evidence = auto_merge_approval_evidences.delete(issue.id) || {}
 
-      attributes = { last_pr_scan_at: scanned_at }
+      attributes = acknowledge ? { last_pr_scan_at: scanned_at } : {}
       if staged_this_pass
         previous_snapshot = issue.auto_merge_blockers
         assessment_head_sha = snapshot_head_sha || current_head_sha
@@ -4529,15 +4627,13 @@ module Activities
       # Draft scans do not stage an auto-merge assessment, but their observed
       # head is still the authoritative revision for a local TDD verdict.
       attributes[:last_scanned_head_sha] = current_head_sha if current_head_sha.present?
-      Issue.transaction do
-        issue.update_columns(attributes)
-        if staged_this_pass
-          Inbox::MergeAssessmentHistoryRecorder.call(
-            issue:, previous_snapshot:, snapshot:, scanned_at:, head_sha: assessment_head_sha, approval_evidence:
-          )
-        end
+      issue.update_columns(attributes) if attributes.any?
+      if staged_this_pass
+        Inbox::MergeAssessmentHistoryRecorder.call(
+          issue:, previous_snapshot:, snapshot:, scanned_at:, head_sha: assessment_head_sha, approval_evidence:
+        )
       end
-      Dashboard::CacheVersion.bump(issue.project.account, scope: Dashboard::CacheVersion::INBOX_SCOPE) if staged_this_pass
+      issue.project.account if staged_this_pass
     end
 
     def auto_merge_snapshots

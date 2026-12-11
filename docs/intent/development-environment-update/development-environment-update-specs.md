@@ -240,7 +240,7 @@
   *Code:* `bin/dev-update`.
   *Test:* `spec/lib/dev_update_spec.rb`.
 
-- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-008** — When an update has compatible
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-008** — When an update has compatible
   cumulative source changes and supported workers, `bin/dev-update` SHALL
   prepare and verify a separately supervised immutable standby generation,
   reuse the shared-budget rolling admission protocol, admit new tasks before
@@ -251,13 +251,35 @@
   Temporal generation supervisor. Automatic updates SHALL use this same path.
   Startup failure, malformed state, incompatible changes and unknown process
   identities SHALL NOT authorize a whole-supervisor fallback after managed
-  generation ownership exists. Explicit drained maintenance SHALL verify SDK
+  generation ownership exists. When the devcontainer starts with a managed
+  generation or executor transition marker, its post-start hook SHALL
+  provision Docker dependencies and skip ordinary application setup. An active
+  generation with verified prior-container readiness, absent owners and stale
+  supervisor sockets SHALL restart its pinned source and verify fresh Temporal
+  and GoodJob readiness. Before reporting startup success, cold recovery and
+  same-boot re-runs SHALL require a bounded supervisor-owned web health check:
+  the primary checkout's web descendant that owns the IPv4 loopback listener
+  SHALL answer `/up` and serve non-empty compiled CSS and JavaScript responses
+  with 200. Before cold launch, startup SHALL complete both JavaScript and CSS
+  builds through the primary checkout's Yarn resolution path. The worker
+  supervisor SHALL run from the recorded immutable source while the primary
+  supervisor SHALL run from the primary checkout advanced by later updates.
+  Live owners SHALL be preserved; partial or unknown
+  state SHALL fail visibly without starting duplicate services. Cold startup
+  SHALL retain previous readiness through launch failure and require replacement
+  boot identities with the same operating service identity before success.
+  Supervisor status SHALL be parsed with the shared bounded admission parser;
+  dead retired Temporal rows in the primary supervisor SHALL NOT conceal dead
+  active services. Updater discovery SHALL recognize the recorded operating
+  source under its existing user and socket identity checks.
+  Explicit drained maintenance SHALL verify SDK
   quiescence and original-process exit before ordinary setup, and SHALL
   preserve migration ordering, recovery and instance-bound stop intent.
   Rollback SHALL retain the existing handoff's admission and retirement checks.
   *Code:* `bin/dev-update`, `bin/lib/dev_worker_generations.py`, `bin/dev`,
-  `app/temporal/activities/trigger_dev_environment_update_activity.rb`.
-  *Test:* `spec/lib/dev_update_spec.rb`,
+  `app/temporal/activities/trigger_dev_environment_update_activity.rb`,
+  `.devcontainer/start-application.sh`.
+  *Test:* `spec/config/devcontainer_file_spec.rb`, `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/dev_worker_generations_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-010** — When a local worker snapshot is

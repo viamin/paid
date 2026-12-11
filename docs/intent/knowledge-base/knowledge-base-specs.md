@@ -46,6 +46,13 @@
   `spec/jobs/run_collectors_job_spec.rb`,
   `spec/jobs/run_collector_batch_job_spec.rb`.
 
+- [x] **KNOWLEDGE-018** — When isolated collector workspace setup fails, the
+  runner SHALL report both the failed setup action and the underlying Docker
+  error message, so operators can distinguish container infrastructure failures
+  from repository filesystem failures.
+  *Code:* `app/services/knowledge/containerized_runner.rb`.
+  *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
+
 - [x] **KNOWLEDGE-015** — When import-time knowledge collection or collector
   execution encounters a transient PostgreSQL connection failure, it SHALL
   retry through its bounded job retry policy, retain the project's

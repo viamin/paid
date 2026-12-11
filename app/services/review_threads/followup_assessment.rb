@@ -6,7 +6,8 @@ module ReviewThreads
   module FollowupAssessment
     KEY = "review_thread_assessment"
     MAX_REQUESTS = 2
-    TRACE_FIELDS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason].freeze
+    TRACE_FIELDS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason
+      process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes diagnostic_status].freeze
     REQUEST_CATEGORIES = %w[success provider_unsuccessful verification_timeout verification_error authentication_unavailable configuration_error rate_limited billing_unavailable quota_exhausted].freeze
     BLOCKING_STATUSES = %w[pending inconclusive unavailable authorized].freeze
     RELEASE_CONDITION = "Reassess the captured feedback through an explicit normal retry; a new head or changed thread evidence permits normal coding admission."
@@ -48,7 +49,11 @@ module ReviewThreads
       return unless run.status == "no_output" && run.error_message == "no_changes" &&
         run.goal == "create_pr" && run.source_pull_request_number.present?
 
-      state = run.external_metadata[KEY]
+      state = if run.has_attribute?(KEY)
+        run[KEY]
+      else
+        run.external_metadata[KEY]
+      end
       return unless state.is_a?(Hash) && BLOCKING_STATUSES.include?(state["status"])
 
       result = { status: state["status"], resolved_count: 0, failed_count: 0 }
@@ -93,6 +98,7 @@ module ReviewThreads
           case value
           when String, Symbol then value.to_s.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).first(120)
           when Integer then value if value.abs <= 1_000_000_000_000
+          when true, false then value
           end
         end.compact
       end }

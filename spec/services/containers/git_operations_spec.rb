@@ -1250,6 +1250,9 @@ RSpec.describe Containers::GitOperations do
     let(:bot_identity) { Github::BotIdentity.new(app_slug: "paid-agents", name: "Paid Agent", email: "paid-agents@paid-agents.com") }
 
     before do
+      allow(container_service).to receive(:execute)
+        .with([ "bash", "-o", "pipefail", "-c", 'cat -- "$(git rev-parse --git-path MERGE_HEAD)"' ], timeout: nil, stream: false)
+        .and_return(failure_result)
       allow(Github::BotIdentity).to receive(:for_git).and_return(bot_identity)
       allow(container_service).to receive(:execute)
         .with([ "git", "config", "user.name", "Paid Agent" ], timeout: nil, stream: false)

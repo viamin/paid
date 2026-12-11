@@ -28,6 +28,10 @@ module Automation
 
         CLOSED_STATES = %i[closed].freeze
 
+        TIMELINE_EVENT_MAP = {
+          convert_to_draft: :converted_to_draft
+        }.freeze
+
         def fetch_issue(repo:, number:)
           issue = with_errors { client.issue(repo, number) }
           build_issue(issue)
@@ -161,6 +165,7 @@ module Automation
 
         def map_timeline_event(name)
           symbolic = name.to_s.to_sym
+          return TIMELINE_EVENT_MAP.fetch(symbolic) if TIMELINE_EVENT_MAP.key?(symbolic)
           return symbolic if Data::TimelineEvent::EVENTS.include?(symbolic)
 
           :other

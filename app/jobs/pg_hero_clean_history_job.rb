@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class PgHeroCleanHistoryJob < ApplicationJob
-  queue_as :metrics
+queue_as :within_1_hour
   self.perform_timeout = 30
 
   # @spec RAILS-CONTROL-PLANE-021

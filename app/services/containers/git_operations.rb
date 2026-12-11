@@ -1239,16 +1239,22 @@ module Containers
     # Uses --diff-filter=d to exclude deletions — a commit that removes
     # previously tracked artifacts is a valid remediation and must not
     # be blocked by this guard.
+    # @spec CONTAINER-RUNTIME-085, CONTAINER-RUNTIME-087
     def validate_staged_files!
       files = git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z")
       return if files.empty?
       file_limit = auto_commit_file_limit
+      counted_files = files
+      if files.size > file_limit && (parent = verified_merge_parent)
+        files = git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z")
+        counted_files = files & git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z", parent, "--")
+      end
 
-      if files.size > file_limit
-        sample = files.first(20).join("\n  ")
+      if counted_files.size > file_limit
+        sample = counted_files.first(20).join("\n  ")
         raise Error,
-          "Auto-commit rejected: #{files.size} files staged (limit: #{file_limit}). " \
-          "This almost certainly includes unintended build artifacts. " \
+          "Auto-commit rejected: #{counted_files.size} files staged (limit: #{file_limit}). " \
+          "Review staged paths before retrying. " \
           "First 20 files:\n  #{sample}"
       end
 
@@ -1261,6 +1267,47 @@ module Containers
       end
 
       validate_staged_lockfiles!(files.select { |path| File.basename(path).in?(%w[Gemfile.lock gems.locked]) })
+    end
+
+    def merge_parent
+      merge = container_service.execute(
+        [ "bash", "-o", "pipefail", "-c", 'cat -- "$(git rev-parse --git-path MERGE_HEAD)"' ],
+        timeout: nil, stream: false)
+      return if merge.failure?
+
+      parent = normalize_output(merge[:stdout]).strip
+      parent if parent.match?(/\A[0-9a-f]{40}\z/)
+    end
+
+    def verified_merge_parent
+      parent = merge_parent
+      return unless parent
+
+      project = agent_run.project
+      client = project.client
+      return unless client
+
+      tip = if agent_run.source_pull_request_number.present?
+        branch = client.pull_request(project.full_name, agent_run.source_pull_request_number)&.[](:base)&.[](:ref)
+        return unless branch.is_a?(String) && branch.present?
+
+        client.ref(project.full_name, "heads/#{branch}")&.[](:object)&.[](:sha)
+      else
+        client.default_branch_head(project.full_name)&.[](:sha)
+      end
+      return unless tip.is_a?(String) && tip.match?(/\A[0-9a-f]{40}\z/)
+
+      if parent != tip
+        ancestry = client.compare(project.full_name, parent, tip)
+        return unless ancestry && %w[ahead identical].include?(ancestry[:status]) &&
+          ancestry[:merge_base_commit]&.[](:sha) == parent
+      end
+
+      parent if merge_parent == parent
+    rescue GithubClient::Error, Faraday::Error => error
+      Rails.logger.warn(message: "container_git.merge_evidence_unavailable",
+        agent_run_id: agent_run.id, error_class: error.class.name)
+      nil
     end
 
     # @spec CONTAINER-RUNTIME-085

@@ -73,6 +73,64 @@ RSpec.describe "Mobile inbox API" do
     end
   end
 
+  it "routes a stalled draft to source recovery instead of merge approval" do # @spec OPERATOR-INBOX-002M
+    stub_github_comments
+    source_issue = create(:issue, project:, paid_state: "manual_review",
+      manual_review_reason: "Draft PR #72 stopped before review readiness: Container stopped")
+    pull_request = create(:issue, :pull_request, project:, parent_issue: source_issue,
+      github_number: 72, pr_review_phase: "draft", last_scanned_head_sha: "a" * 40)
+    run = create(:agent_run, :timeout, project:, issue: source_issue,
+      pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
+
+    get "/api/v1/inbox", params: { kind: Inbox::Queue::MERGE_APPROVAL_KIND }, headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch("entries")).to be_empty
+
+    get "/api/v1/inbox/entries/manual_review:#{source_issue.id}", headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch("entry").fetch("technical_recovery")).to include(
+      "pull_request_number" => 72, "head_sha" => "a" * 40,
+      "stop_reason" => "Container stopped", "agent_run_id" => run.id
+    )
+  end
+
+  it "removes source recovery from the API when its draft becomes ready" do # @spec OPERATOR-INBOX-002M
+    stub_github_comments
+    source_issue = create(:issue, project:, paid_state: "manual_review",
+      manual_review_reason: "Draft PR #74 stopped before review readiness: Container stopped")
+    pull_request = create(:issue, :pull_request, project:, parent_issue: source_issue,
+      github_number: 74, pr_review_phase: "draft")
+    create(:agent_run, :timeout, project:, issue: source_issue,
+      pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
+
+    pull_request.update!(pr_review_phase: "ready")
+    get "/api/v1/inbox/entries/manual_review:#{source_issue.id}", headers: headers
+
+    expect(response).to have_http_status(:not_found)
+    expect(source_issue.reload.paid_state).to eq("completed")
+  end
+
+  it "keeps technical recovery visible while its replacement run is queued" do # @spec OPERATOR-INBOX-002M
+    stub_github_comments
+    source_issue = create(:issue, project:, paid_state: "manual_review")
+    pull_request = create(:issue, :pull_request, project:, parent_issue: source_issue,
+      github_number: 73, pr_review_phase: "draft")
+    failed_run = create(:agent_run, :timeout, project:, issue: source_issue,
+      pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
+    replacement_run = create(:agent_run, :queued, project:, issue: source_issue, goal: "create_pr")
+    failed_run.update!(status: "retried")
+
+    get "/api/v1/inbox/entries/manual_review:#{source_issue.id}", headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch("entry").fetch("technical_recovery")).to include(
+      "pull_request_number" => 73, "stop_reason" => "Container stopped",
+      "agent_run_id" => replacement_run.id, "agent_run_status" => "queued"
+    )
+  end
+
   # @spec INBOX-FOUNDATION-012 MOBILE-API-006
   it "ignores a scalar search parameter" do
     issue

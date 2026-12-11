@@ -329,6 +329,45 @@ existing drained bootstrap path.
 After a managed generation exists, validation failures cannot fall through to
 an unrelated whole-supervisor restart.
 
+Devcontainer startup provisions the Docker networks and Qdrant before
+application setup. An executor transition leaves startup to its recorded
+operating workspace. An active managed generation uses the controller's
+`startup` mode: live supervisors retain ownership; after a container restart,
+readiness predating PID 1, absent recorded PIDs, no live operating services,
+and refused supervisor sockets authorize relaunch of the recorded immutable
+source and operating databases. Startup checks Ruby dependencies and signing identity,
+and builds JavaScript and CSS before launching services. Asset preparation uses
+the primary checkout's Yarn build commands and dependency tree; a failed build
+defers, so a watcher waiting for an interactive package install cannot count as
+prepared assets. Startup
+recreates the shared slot pool through the workers, and verifies fresh Temporal
+and GoodJob readiness. It does not pull, install dependencies, run migrations,
+or replace an incomplete handoff. Unknown or partial state fails visibly.
+
+Normal launch and cold startup share worker readiness verification. Cold startup
+retains the old readiness records until workers replace them, then requires new
+boot identities and unchanged operating databases/queues before accepting them.
+It reuses the recorded standby Procfile and releases admission through the existing
+handoff controller only after those checks and supervisor verification succeed.
+A failed launch preserves those records for diagnosis or a safe retry. Supervisor
+status uses the admission controller's bounded parser; retired Temporal rows in
+the primary supervisor may remain dead while the dedicated worker supervisor
+must be healthy. Later updater discovery recognizes the recorded operating
+source as well as the primary checkout, with the same user and socket checks.
+The worker supervisor runs from the immutable generation source. The primary
+supervisor continues to run from the primary checkout so later fast-forwards
+and web restarts adopt the checkout that `update_primary` advances.
+
+Both cold recovery and same-boot re-runs verify the primary web service before
+reporting startup success, mirroring the executor transition's web boundary:
+within the startup observation budget, exactly one live descendant of the
+primary supervisor's web row must run from the primary checkout, own every IPv4
+loopback port-3000 listener, and answer `/up`, the compiled stylesheet, and the
+compiled JavaScript bundle with non-empty 200 responses. A Puma process that is
+merely running cannot satisfy startup while the application is unavailable;
+the bounded probe retries until the web binds, and the last concrete failure
+surfaces when the budget expires.
+
 A replacement boots in standby with the operating database names and shared
 slot pool, isolated readiness, inherited operating configuration and available
 bootstrap memory and database connection headroom. Dependencies are checked, never installed or migrated by the

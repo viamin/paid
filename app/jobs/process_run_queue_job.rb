@@ -7,7 +7,7 @@ require "temporalio/priority"
 class ProcessRunQueueJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :default
+queue_as :within_30_seconds
   # @spec RAILS-CONTROL-PLANE-044
   queue_with_priority(-10)
 

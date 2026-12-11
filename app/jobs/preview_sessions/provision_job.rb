@@ -7,7 +7,7 @@ module PreviewSessions
   class ProvisionJob < ApplicationJob
     include GoodJob::ActiveJobExtensions::Concurrency
 
-    queue_as :low_priority
+queue_as :within_5_minutes
     self.perform_timeout = 10.minutes
 
     good_job_control_concurrency_with(
