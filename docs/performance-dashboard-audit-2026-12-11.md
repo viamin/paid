@@ -43,10 +43,10 @@ EXPLAIN under account 3 with tenant RLS enabled shows nested joins, a distinct
 aggregate sort and repeated tenant-policy subplans. This identifies the query
 shape; estimated costs do not prove which operator consumed the time.
 
-Next, collect bounded EXPLAIN ANALYZE evidence for that summary and compare
-equivalent aggregations while preserving distinct linked-run counts and RLS.
-Do not replace tenant checks with system access to make the dashboard faster.
-Eligibility breakdown and Inbox count also need their own trace analysis.
+The [bounded execution-plan investigation](performance/decision-metrics-investigation-2026-12-11.md)
+now records actual plans, query-shape comparisons and same-snapshot result
+checks. A narrower materialized decision input is a measured candidate for the
+summary; it has not been wired into application code. Eligibility breakdown and Inbox count also need their own trace analysis.
 
 These changes do not establish that the 90-second decision panel or every
 dashboard timeout is fixed. No before/after operating-request latency or
