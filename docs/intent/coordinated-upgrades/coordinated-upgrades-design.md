@@ -106,11 +106,17 @@ Unchanged dependency inputs reuse their preparation; changed application source
 can still require a new application artifact. A prepared-cache miss uses a
 qualified ordinary build path rather than becoming an independent acceptance gate.
 
-Qualify a pinned Renovate producer for documented repository operations inside
-an isolated container. Retain native package tools and Paid's existing pin
-registry for custom consistency groups. Do not scrape human logs or depend on
-Renovate internals. A producer's inability to supply supported evidence is a
-coverage gap; it is not a reason to execute package scripts on Paid's host.
+Qualify the updater choice on identical disposable fixtures: Paid agents with
+existing package tools, Dependabot Core and self-hosted Renovate. Record coverage,
+repeatability, machine-readable evidence, isolation, execution cost, license
+obligations and maintenance effort. Compare Updatecli for custom runtime/image
+pins. Require no paid service or commercial license; no candidate is selected yet.
+Use supported interfaces, retain Paid's pin registry for custom consistency groups,
+and avoid human-log scraping or internal APIs. Select the smallest proven tool
+set; this comparison does not require a generic pluggable updater framework.
+Qualify vulnerability inputs separately from update generation. A producer's
+inability to supply supported evidence is a visible coverage gap, not permission
+to execute package scripts on Paid's host.
 
 Select one producer per overlapping manifest scope: an existing Dependabot
 installation, Renovate or a qualified Paid adapter. Onboarding must disclose

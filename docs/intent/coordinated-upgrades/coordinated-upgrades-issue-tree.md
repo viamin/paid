@@ -17,7 +17,7 @@ written finalization record before implementation becomes eligible.
 | --- | --- | --- | --- |
 | [#6283](https://github.com/viamin/paid/issues/6283) | Accept the exact RDR-087 recommendation and qualification scope | Exact owner decision | UPGRADE-002–007 |
 | [#6284](https://github.com/viamin/paid/issues/6284) | Qualify assumptions and finalize RDR-087 LID handoff | #6283, #6285, #6286, #6287, #6288 | UPGRADE-001–039 |
-| [#6285](https://github.com/viamin/paid/issues/6285) | Qualify the pinned Renovate integration contract | #6283 | UPGRADE-010–015,034–035 |
+| [#6285](https://github.com/viamin/paid/issues/6285) | Compare and qualify repository updater approaches | #6283 | UPGRADE-010–015,034–035 |
 | [#6286](https://github.com/viamin/paid/issues/6286) | Qualify upgrade authority and shared-consumer fencing | #6283 | UPGRADE-002–007,023–025,039 |
 | [#6287](https://github.com/viamin/paid/issues/6287) | Qualify durable-service migration and recovery recipes | #6283 | UPGRADE-026–027,038 |
 | [#6288](https://github.com/viamin/paid/issues/6288) | Qualify an independent Paid self-adoption executor and journal | #6283 | UPGRADE-024,028 |

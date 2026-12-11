@@ -28,9 +28,11 @@ automation rather than stopping permanently at PR creation or manual deployment.
 ## Recommendation and serious alternatives
 
 Introduce one tenant-scoped upgrade lifecycle with independent routine/security
-policies and separate source-integration and runtime-adoption evidence. Delegate
-supported repository extraction and update work to an existing engine, preferably
-Renovate, instead of building another general package-manager implementation.
+policies and separate source-integration and runtime-adoption evidence. Keep the repository updater choice open until a bounded comparison of Paid
+agents with existing package tools, Dependabot Core and self-hosted Renovate.
+Use Renovate as a product reference, not a selected dependency. Require no paid
+service or commercial license; execution still consumes infrastructure and agent
+budgets. Avoid building another general package-manager implementation.
 Paid owns shared-service consent, compatibility groups, validation, scoped merge
 delegation, rollout and recovery. Existing package tools and Paid's pin registry
 remain reusable capabilities rather than a second autonomous updater.
@@ -38,7 +40,10 @@ remain reusable capabilities rather than a second autonomous updater.
 | Alternative | Decision and rationale |
 | --- | --- |
 | Dependabot alone | Retain where chosen, but it does not own Paid's service records or operating adoption. |
-| Renovate alone | Reuse its repository capabilities; PR automation cannot establish consumer consent or migrate a running database. |
+| Renovate alone | Candidate for repository work only; it cannot establish consumer consent or migrate a running database. |
+| Paid agents with existing package tools | Candidate: fits existing execution, but must prove repeatable discovery and edits within bounded cost. |
+| Dependabot Core | Candidate: reusable dependency-update machinery; qualify coverage and integration effort. |
+| Updatecli | Compare for custom runtime/image pins; do not assume it should own every ecosystem. |
 | A complete native Renovate replacement | Reject: unnecessary ecosystem/parser maintenance and duplicated supply-chain work. |
 | Unattended image refresh | Reject: a new tag or image does not establish compatibility, data safety or successful adoption. |
 | Independent feature for Paid's own upgrades | Reject: use the same records and policy, with a separately qualified self-adoption executor. |
@@ -54,7 +59,7 @@ evidence remains a visible technical stop, not permission to weaken checks.
 
 | Assumption | Status | Verification method and evidence | If wrong |
 | --- | --- | --- | --- |
-| Existing repository tools cover the core manifest/runtime/image sources without log scraping | Pending | Qualify a pinned Renovate CLI using documented invocation/configuration on Ruby, Node, Docker Compose, Actions and runtime fixtures; prove report-only operation, exact diff output and isolation | Narrow supported managers and keep gaps visible; do not invent an internal Renovate API dependency |
+| Existing repository tools cover the core manifest/runtime/image sources without log scraping | Pending | Compare the three updater paths on identical Ruby, Node, Docker Compose, Actions and runtime fixtures; record coverage, repeatability, supported interfaces, isolation, cost, licensing and maintenance burden | Narrow supported managers and keep gaps visible; reject unsupported internal APIs and paid-service requirements |
 | Shared-service scope can be identified and fenced against new consumers | Partly established | `ServiceContainer`, `ProjectServiceContainer`, host-runtime identities and in-flight run references exist; prove join/provision/adoption races in the devcontainer | No shared mutation until the missing consumers or admission fence are resolved |
 | Scoped upgrade delegation can preserve existing merge and platform authority | Pending | Prove merge-off/phase stops, forged security labels, revocation and tenant-owner versus platform-operator separation | Do not enable automatic merge/adoption; revise the policy integration before Final |
 | Data-preserving automatic service transitions can be qualified | Pending | Restore/migrate disposable fixtures, validate writes through failure injection, and prove a same-major PostgreSQL security rollout with zero accepted write loss | Report unsupported transitions; never advertise generic automatic migration |
@@ -96,8 +101,9 @@ capabilities, with full automation unavailable until its entire path passes.
 
 ## Minimum viable validation
 
-Before Final, authorize small disposable qualification spikes: round-trip core
-fixtures through the pinned update tool's public interface without publication;
+Before Final, authorize small disposable qualification spikes: compare updater
+paths on identical core fixtures without publication and record the selected path
+and its evidence;
 exercise shared-consumer admission fencing and scoped merge/operator authority;
 and rehearse a PostgreSQL recovery recipe plus an independently journalled
 control-plane handoff on isolated resources. Retain exact tool versions,
@@ -138,6 +144,10 @@ post-mortem before re-enabling the affected automation path.
 Renovate supplies [ecosystem managers](https://docs.renovatebot.com/modules/manager/),
 [package rules and security-update configuration](https://docs.renovatebot.com/configuration-options/#vulnerabilityalerts),
 and [conditional automerge](https://docs.renovatebot.com/key-concepts/automerge/).
-This proposal adopts those product patterns while adding Paid-owned service
-configuration and verified operating adoption. It does not claim that Renovate
-performs those operating steps.
+These are product references, not a decision to integrate Renovate. Compare
+[Dependabot Core](https://github.com/dependabot/dependabot-core) and Paid agents
+with existing package tools for repository work, and
+[Updatecli](https://github.com/updatecli/updatecli) for custom pins. Evaluate
+security inputs separately, including [OSV-Scanner](https://github.com/google/osv-scanner)
+and [Syft](https://github.com/anchore/syft)/[Grype](https://github.com/anchore/grype);
+choosing an updater does not establish vulnerability coverage or safe adoption.
