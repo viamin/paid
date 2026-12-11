@@ -364,8 +364,11 @@ class RunnersController < ApplicationController
     login_scope = ordered_scope.from_runner_login
 
     @setup_tokens = ordered_scope.setup_tokens.active.to_a
-    @selected_runner_credential = ordered_scope.active.where(auth_kind: "oauth_token").first
-    @managed_runner_oauth_connection = login_scope.active.first || login_scope.where(revoked_at: nil).first || login_scope.first
+    runtime_credential = Runners::ManagedCredentialLifecycle.credential_for(account: current_account,
+      runner_key: @runner.runner_key) if ordered_scope.exists?
+    @selected_runner_credential = ordered_scope.find_by(id: runtime_credential&.id)
+    @managed_runner_oauth_connection = login_scope.find_by(id: @selected_runner_credential&.id) ||
+      login_scope.active.first || login_scope.where(revoked_at: nil).first || login_scope.first
   end
 
   def validate_runner_key_enabled!
