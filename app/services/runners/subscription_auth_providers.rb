@@ -323,7 +323,7 @@ module Runners
           expires_at: expires_at,
           refreshable: parsed.refresh_token.present?,
           materialization_mode: SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
-          rotation_risk: SubscriptionAuthMaterializers::ROTATION_SERVER_REFRESH_ONLY,
+          rotation_risk: SubscriptionAuthMaterializers::ROTATION_CONTAINER_MAY_ROTATE,
           remote_safe: true,
           redacted_metadata: parsed.redacted_metadata,
           error: expired ? "expired" : nil
