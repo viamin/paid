@@ -15,7 +15,7 @@
   `spec/scripts/secret_scan_spec.rb`.
   *Code:* `.githooks/pre-commit`, `bin/secret-scan`.
 
-- [ ] **REPO-SECRET-SCAN-005** — When the host hook stages more paths than its
+- [x] **REPO-SECRET-SCAN-005** — When the host hook stages more paths than its
   existing limit during a merge, it SHALL exclude only nondeleted paths whose
   indexed content and mode equal one incoming parent verified against the
   provider's canonical default branch or provider-confirmed ancestry. Local

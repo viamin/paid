@@ -65,9 +65,10 @@ RSpec.describe "pre-commit verified merge guard" do # rubocop:disable RSpec/Desc
 
   it "retains the ordinary count when the provider is unavailable" do
     in_merge_fixture do |dir, parent|
-      _, _, status = run_hook(dir, parent: parent, mode: "unavailable")
+      stdout, _, status = run_hook(dir, parent: parent, mode: "unavailable")
 
       expect(status.success?).to be(false)
+      expect(stdout).to include("5 files (limit: 2)")
       expect(hook_order(dir)).to be_empty
     end
   end
@@ -86,9 +87,10 @@ RSpec.describe "pre-commit verified merge guard" do # rubocop:disable RSpec/Desc
     in_merge_fixture do |dir, parent|
       %w[authored-one authored-two].each { |name| File.write(File.join(dir, name), "authored\n") }
       git(dir, "add", "--", "authored-one", "authored-two")
-      _, _, status = run_hook(dir, parent: parent)
+      stdout, _, status = run_hook(dir, parent: parent)
 
       expect(status.success?).to be(false)
+      expect(stdout).to include("4 files (limit: 2)")
       expect(hook_order(dir)).to be_empty
     end
   end
@@ -97,18 +99,20 @@ RSpec.describe "pre-commit verified merge guard" do # rubocop:disable RSpec/Desc
     in_merge_fixture do |dir, parent|
       File.chmod(0o755, File.join(dir, "upstream-one"))
       git(dir, "add", "--", "upstream-one")
-      _, _, status = run_hook(dir, parent: parent)
+      stdout, _, status = run_hook(dir, parent: parent)
 
       expect(status.success?).to be(false)
+      expect(stdout).to include("3 files (limit: 2)")
       expect(hook_order(dir)).to be_empty
     end
   end
 
   it "refreshes staged paths after provider I/O" do
     in_merge_fixture do |dir, parent|
-      _, _, status = run_hook(dir, parent: parent, mode: "late_paths")
+      stdout, _, status = run_hook(dir, parent: parent, mode: "late_paths")
 
       expect(status.success?).to be(false)
+      expect(stdout).to include("4 files (limit: 2)")
       expect(staged_paths(dir)).to include("late-one", "late-two")
       expect(hook_order(dir)).to be_empty
     end
@@ -126,18 +130,39 @@ RSpec.describe "pre-commit verified merge guard" do # rubocop:disable RSpec/Desc
 
   it "does not exempt staged deletions from the existing limit" do
     in_merge_fixture do |dir, parent|
-      _, _, status = run_hook(dir, parent: parent, limit: 1)
+      stdout, _, status = run_hook(dir, parent: parent, limit: 1)
 
       expect(status.success?).to be(false)
+      expect(stdout).to include("2 files (limit: 1)")
       expect(staged_paths(dir)).to include("obsolete")
     end
   end
 
   it "retains the ordinary count for malformed provider evidence" do
     in_merge_fixture do |dir, parent|
-      _, _, status = run_hook(dir, parent: parent, mode: "malformed")
+      stdout, _, status = run_hook(dir, parent: parent, mode: "malformed")
 
       expect(status.success?).to be(false)
+      expect(stdout).to include("5 files (limit: 2)")
+      expect(hook_order(dir)).to be_empty
+    end
+  end
+
+  it "does not accept canonical metadata for another repository URL" do
+    in_merge_fixture do |dir, parent|
+      _, _, status = run_hook(dir, parent: parent, mode: "wrong_url")
+
+      expect(status.success?).to be(false)
+      expect(hook_order(dir)).to be_empty
+    end
+  end
+
+  it "retains the ordinary count for malformed nested provider metadata" do
+    in_merge_fixture do |dir, parent|
+      stdout, _, status = run_hook(dir, parent: parent, mode: "nested")
+
+      expect(status.success?).to be(false)
+      expect(stdout).to include("5 files (limit: 2)")
       expect(hook_order(dir)).to be_empty
     end
   end
@@ -240,7 +265,9 @@ RSpec.describe "pre-commit verified merge guard" do # rubocop:disable RSpec/Desc
       if mode == "malformed"
         puts "not-json"
       elsif ARGV.first == "repo"
-        puts JSON.generate(nameWithOwner: "owner/repo", defaultBranchRef: { name: "main" })
+        url = mode == "wrong_url" ? "https://github.com/another/repo" : "https://github.com/owner/repo"
+        ref = mode == "nested" ? nil : { name: "main" }
+        puts JSON.generate(nameWithOwner: "owner/repo", defaultBranchRef: ref, url: url)
       elsif ARGV.fetch(1).include?("/git/ref/")
         if mode == "late_paths"
           %w[late-one late-two].each { |name| File.write(name, "late\n") }
