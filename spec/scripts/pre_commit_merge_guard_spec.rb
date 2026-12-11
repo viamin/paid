@@ -128,6 +128,17 @@ RSpec.describe "pre-commit verified merge guard" do # rubocop:disable RSpec/Desc
     end
   end
 
+  it "refreshes the ordinary count even when the provider rejects ancestry" do
+    in_merge_fixture do |dir, parent|
+      stdout, _, status = run_hook(dir, parent: parent, mode: "unrelated_late_paths")
+
+      expect(status.success?).to be(false)
+      expect(stdout).to include("7 files (limit: 2)")
+      expect(staged_paths(dir)).to include("late-one", "late-two")
+      expect(hook_order(dir)).to be_empty
+    end
+  end
+
   it "does not exempt staged deletions from the existing limit" do
     in_merge_fixture do |dir, parent|
       stdout, _, status = run_hook(dir, parent: parent, limit: 1)
@@ -153,6 +164,17 @@ RSpec.describe "pre-commit verified merge guard" do # rubocop:disable RSpec/Desc
       _, _, status = run_hook(dir, parent: parent, mode: "wrong_url")
 
       expect(status.success?).to be(false)
+      expect(hook_order(dir)).to be_empty
+    end
+  end
+
+  it "does not redirect provider verification to a host supplied in response metadata" do
+    in_merge_fixture do |dir, parent|
+      stdout, _, status = run_hook(dir, parent: parent, mode: "wrong_host")
+
+      expect(status.success?).to be(false)
+      expect(stdout).to include("5 files (limit: 2)")
+      expect(File.read(File.join(dir, "provider.log"))).not_to include("/git/ref/")
       expect(hook_order(dir)).to be_empty
     end
   end
@@ -266,16 +288,17 @@ RSpec.describe "pre-commit verified merge guard" do # rubocop:disable RSpec/Desc
         puts "not-json"
       elsif ARGV.first == "repo"
         url = mode == "wrong_url" ? "https://github.com/another/repo" : "https://github.com/owner/repo"
+        url = "https://untrusted.invalid/owner/repo" if mode == "wrong_host"
         ref = mode == "nested" ? nil : { name: "main" }
         puts JSON.generate(nameWithOwner: "owner/repo", defaultBranchRef: ref, url: url)
       elsif ARGV.fetch(1).include?("/git/ref/")
-        if mode == "late_paths"
+        if %w[late_paths unrelated_late_paths].include?(mode)
           %w[late-one late-two].each { |name| File.write(name, "late\n") }
           abort "fixture staging failed" unless system("git", "add", "--", "late-one", "late-two")
         elsif mode == "changed_parent"
           File.write(".git/MERGE_HEAD", "#{'f' * 40}\n")
         end
-        tip = %w[ancestor unrelated].include?(mode) ? "e" * 40 : ENV.fetch("GH_TEST_PARENT")
+        tip = %w[ancestor unrelated unrelated_late_paths].include?(mode) ? "e" * 40 : ENV.fetch("GH_TEST_PARENT")
         puts JSON.generate(object: { sha: tip })
       else
         puts JSON.generate(status: mode == "ancestor" ? "ahead" : "diverged",

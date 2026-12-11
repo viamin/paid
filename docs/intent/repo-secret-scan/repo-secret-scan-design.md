@@ -33,8 +33,9 @@ The wrapper exposes two mechanical scan modes:
 
 The host's staged-file limit distinguishes authored changes from unchanged
 accepted-main imports without weakening the content scan. For an oversized
-index with one incoming parent, bounded read-only GitHub CLI queries verify the
-canonical default branch or its ancestry. Local tracking refs are insufficient.
+index with one incoming parent, bounded read-only GitHub CLI queries verify this
+GitHub.com repository's canonical default branch or its ancestry. Response fields
+cannot redirect verification to another host. Local tracking refs are insufficient.
 Indexed content and mode are compared with that verified parent; deletions,
 authored resolutions and new paths retain their normal count. Provider failure
 or changed merge evidence falls back to the ordinary count. Staged paths are

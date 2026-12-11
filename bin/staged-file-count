@@ -14,7 +14,8 @@ module HostStagedFileCount
     return paths.size if paths.size <= limit
 
     parent = merge_parent
-    return paths.size unless parent && verified_parent?(parent)
+    return paths.size unless parent
+    return staged_paths.size unless verified_parent?(parent)
 
     paths = staged_paths
     return paths.size unless merge_parent == parent
@@ -24,7 +25,7 @@ module HostStagedFileCount
     return staged_paths.size unless merge_parent == parent
 
     (paths - (nondeleted - changed)).size
-  rescue IOError, SystemCallError, KeyError, TypeError, JSON::ParserError, URI::InvalidURIError
+  rescue IOError, SystemCallError, KeyError, TypeError, JSON::ParserError
     staged_paths.size
   end
 
@@ -43,22 +44,21 @@ module HostStagedFileCount
   def verified_parent?(parent)
     repo = provider_json("repo", "view", "--json", "nameWithOwner,defaultBranchRef,url")
     name = repo.fetch("nameWithOwner")
-    url = URI.parse(repo.fetch("url"))
     default_branch = repo.fetch("defaultBranchRef")
     return false unless default_branch.is_a?(Hash)
 
     branch = default_branch["name"]
     return false unless name.is_a?(String) && name.match?(/\A[\w.-]+\/[\w.-]+\z/)
-    return false unless url.scheme == "https" && url.host && url.userinfo.nil? && url.path == "/#{name}"
+    return false unless repo["url"] == "https://github.com/#{name}"
     return false unless branch.is_a?(String) && !branch.empty?
 
     endpoint = "repos/#{name}"
     ref = "#{endpoint}/git/ref/heads/#{URI.encode_www_form_component(branch)}"
-    tip = provider_json("api", ref, "--hostname", url.host).dig("object", "sha")
+    tip = provider_json("api", ref, "--hostname", "github.com").dig("object", "sha")
     return false unless tip.is_a?(String) && tip.match?(/\A[0-9a-f]{40}\z/)
     return true if tip == parent
 
-    comparison = provider_json("api", "#{endpoint}/compare/#{parent}...#{tip}", "--hostname", url.host)
+    comparison = provider_json("api", "#{endpoint}/compare/#{parent}...#{tip}", "--hostname", "github.com")
     %w[ahead identical].include?(comparison["status"]) && comparison.dig("merge_base_commit", "sha") == parent
   end
 

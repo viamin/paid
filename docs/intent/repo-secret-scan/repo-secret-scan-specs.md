@@ -18,7 +18,7 @@
 - [x] **REPO-SECRET-SCAN-005** — When the host hook stages more paths than its
   existing limit during a merge, it SHALL exclude only nondeleted paths whose
   indexed content and mode equal one incoming parent verified against the
-  provider's canonical default branch or provider-confirmed ancestry. Local
+  GitHub.com's canonical default branch or provider-confirmed ancestry. Local
   tracking refs SHALL NOT supply that authority. Missing, ambiguous, changed,
   malformed, stalled or unavailable evidence SHALL retain the ordinary count.
   The hook SHALL refresh staged paths after provider I/O, count authored conflict
