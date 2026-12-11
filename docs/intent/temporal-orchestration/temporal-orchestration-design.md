@@ -55,22 +55,23 @@ keyword options and does not enable object additions, matching the JSON 3 API
 and preserving safe, deterministic serialization for clients, workers, and
 checked-in workflow replay histories.
 
-Evolution workflows are especially sensitive to this boundary because their
-first durable command is an activity schedule. A worker or replayer using the
-SDK default converter can decode the same `json/plain` history differently
-from the Paid path and emit a different first command, which Temporal rejects
-as non-deterministic. `Paid.temporal_worker_client` is therefore the only
-worker client path, and replay verification supplies the same converter. The
-codec contract is tested with both `PromptEvolutionWorkflow` and
-`CoordinationPolicyEvolutionWorkflow`: their representative histories replay
-with the Paid converter and fail with the SDK default converter. That test
-establishes the compatibility condition, not the root cause of any opaque
-historical failure. A recovery operator must inspect the pinned execution's
-decoded history and loaded worker identity separately; `RUNNING` status and an
-empty activity list are task-state observations, not liveness or a mandate to
+Evolution histories retain their original initial activity commands. Workers
+connect through `Paid.temporal_worker_client`, and replay verification explicitly
+uses the same Paid converter. Representative prompt-evolution and
+coordination-policy-evolution histories must replay successfully; a changed
+initial activity type must be rejected as nondeterminism. The supported SDK/JSON
+combination may also replay these histories with its default converter, so default
+success or failure alone does not prove the configured Paid boundary or establish
+the cause of an opaque historical failure. Recovery operators inspect the exact
+execution's decoded history and loaded worker identity separately. `RUNNING`
+status and an empty activity list are observations, not liveness or authority to
 discard work. Source delivery does not authorize cancellation, termination,
-reset, replacement work, retry changes, budget changes, or completion of an
-existing execution.
+reset, replacement work, retry changes, budget changes or completion.
+
+Cold-process tests use temporary, valid encrypted credentials and the isolated
+test database in read-only mode. They keep job execution and cron disabled while
+booting the real development application, so boot temperature can be tested
+without production credentials or background work.
 
 A second replay boundary is worker boot temperature. A worker that has not
 eager-loaded the application resolves autoload-managed constants lazily, and
