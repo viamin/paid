@@ -3264,10 +3264,13 @@ RSpec.describe AgentRun do
         it "routes an admitted fallback through the real runner to its selected Docker daemon" do
           run = create(:agent_run, worktree_path: nil, external_metadata: { "trace" => "retained" })
           FeatureFlags.enable!(:execution_runner_enabled, project: run.project)
+          expect(FeatureFlags.enabled?(:execution_runner_enabled, project: run.project)).to be(true)
+          expect(Containers.backend_for("remote")).to equal(remote_backend)
 
           result = run.provision_container(container_host: "remote", image: "example/agent:latest")
 
           expect(result).to be_success
+          expect(run.runner_handle).to be_present
           expect(result[:container_host]).to eq("remote")
           expect(Docker::Container).to have_received(:create).with(
             anything, an_object_having_attributes(url: remote_backend.connection.url)
@@ -3281,10 +3284,13 @@ RSpec.describe AgentRun do
           run = create(:agent_run, worktree_path: nil,
             external_metadata: { "planned_container_host" => "remote", "trace" => "retained" })
           FeatureFlags.enable!(:execution_runner_enabled, project: run.project)
+          expect(FeatureFlags.enabled?(:execution_runner_enabled, project: run.project)).to be(true)
+          expect(Containers.backend_for("remote")).to equal(remote_backend)
 
           result = run.provision_container(image: "example/agent:latest")
 
           expect(result).to be_success
+          expect(run.runner_handle).to be_present
           expect(result[:container_host]).to eq("remote")
           expect(Docker::Container).to have_received(:create).with(
             anything, an_object_having_attributes(url: remote_backend.connection.url)
