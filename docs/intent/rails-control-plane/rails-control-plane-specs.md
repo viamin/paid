@@ -342,8 +342,9 @@ failures when no tmux socket responds.
   low call count, no traffic, history expiry, missing query shape, telemetry or
   counter reset, unavailable category, or incomplete collection SHALL NOT count
   as recovery evidence. The scanner SHALL require the same confirmation-window
-  spacing and call-count-advancing evidence before reopening a closed managed
-  slow-query repair, and SHALL retain externally managed work unchanged. A
+  spacing and call-count-advancing evidence before reopening a scanner-recorded
+  managed slow-query repair, and SHALL retain manually or externally closed work
+  unchanged. A
   query-shape replacement SHALL require explicit representative-execution or
   acceptance evidence: a repair plan SHALL record its declared acceptance
   requirement, a pending requirement SHALL keep the managed owner open with the

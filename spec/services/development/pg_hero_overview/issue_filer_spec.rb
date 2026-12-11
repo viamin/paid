@@ -529,6 +529,7 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
 
     it "reopens only after two sustained hourly recurrences" do
       close_through_scanner
+      expect(row.repair.reload.scanner_closed_at).to be_present
       hourly_sync(Time.utc(2026, 11, 21, 14), [ slow ], 36, 245)
 
       sustained = hourly_sync(Time.utc(2026, 11, 21, 15), [ slow ], 44, 245)
@@ -536,6 +537,21 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
       expect(sustained.reopened).to eq(1)
       expect(issue.state).to eq("open")
       expect(client).to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything)
+    end
+
+    it "does not reopen an owner closed outside the scanner" do
+      repair = row.repair
+      repair.update!(resolved_at: Time.utc(2026, 11, 21, 13))
+      row.update!(resolved_at: Time.utc(2026, 11, 21, 13))
+      issue.state = "closed"
+
+      hourly_sync(Time.utc(2026, 11, 21, 14), [ slow ], 36, 245)
+      recurrence = hourly_sync(Time.utc(2026, 11, 21, 15), [ slow ], 44, 245)
+
+      expect(recurrence.reopened).to eq(0)
+      expect(issue.state).to eq("closed")
+      expect(repair.reload.scanner_closed_at).to be_nil
+      expect(client).not_to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything)
     end
   end
 
