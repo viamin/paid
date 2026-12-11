@@ -81,7 +81,8 @@ RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-A
 
   # @spec SUBSCRIPTION-RUNNER-AUTH-017 SUBSCRIPTION-RUNNER-AUTH-019
   it "preserves Runner Login origin when renewal changes the credential source" do
-    credential.update!(metadata: { "source" => "runner_login" })
+    credential.update!(metadata: { "source" => "browser_completed_login" })
+    expect(RunnerCredential.from_runner_login.where(account_id: account.id)).to include(credential)
     stub_exchange
 
     service.call
