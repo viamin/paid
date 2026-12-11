@@ -15,8 +15,9 @@ module Projects
 
     def new
       authorize FacetConfidenceEvaluation.new(project: @project)
-      @issue = @project.issues.find(params[:issue_id])
+      @issue = originating_issue
       @packet = FacetConfidence::CloseoutEvaluationPacket.call(issue: @issue, status: Issues::CloseoutStatus.call(@issue))
+      @reference_collection_target = FacetConfidence::CloseoutEvaluation::ReferenceCollection.collection_target_for(project: @project, issue: @issue)&.issue
       # The existing banner shows the generation Start would resume: the same
       # corpus digest AND the closeout's currently recorded source revision.
       # A moved revision leaves no current-generation row, so the start form
@@ -29,8 +30,9 @@ module Projects
     def create
       authorize FacetConfidenceEvaluation.new(project: @project)
 
-      issue = @project.issues.find(params[:issue_id])
-      result = FacetConfidence::CloseoutEvaluation::Start.call(project: @project, issue: issue, actor: current_user)
+      issue = originating_issue
+      result = FacetConfidence::CloseoutEvaluation::ReferenceCollection.call(project: @project, issue: issue, actor: current_user)
+      result = FacetConfidence::CloseoutEvaluation::Start.call(project: @project, issue: issue, actor: current_user) if result.no_target?
       if result.success?
         redirect_to evaluation_path(result.evaluation),
           notice: result.resumed ? "Resumed the existing evaluation for this closeout." : "Evaluation started. Record the blinded reference judgments, then freeze the reference set."
@@ -91,6 +93,12 @@ module Projects
     end
 
     private
+
+    def originating_issue
+      requested = @project.issues.find(params[:issue_id])
+      FacetConfidence::CloseoutEvaluation::ReferenceCollection.source_for(project: @project, issue: requested) ||
+        raise(ActiveRecord::RecordNotFound, "The typed collection source is unavailable")
+    end
 
     def set_project
       @project = policy_scope(Project).find(params[:project_id])

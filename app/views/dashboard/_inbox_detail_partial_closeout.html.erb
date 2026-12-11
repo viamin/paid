@@ -133,7 +133,17 @@
               class: "inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500" %>
       <% end %>
     <% else %>
-      <p class="text-sm font-medium text-indigo-900">Evaluation is not ready; resolve its recorded prerequisite first.</p>
+      <% source_issue = FacetConfidence::CloseoutEvaluation::ReferenceCollection.source_for(project: entry.project, issue:) %>
+      <% reference_collection_target = FacetConfidence::CloseoutEvaluation::ReferenceCollection.collection_target_for(project: entry.project, issue: source_issue)&.issue %>
+      <% if reference_collection_target %>
+        <p class="text-sm font-medium text-indigo-900">Reference collection is owned by #<%= reference_collection_target.github_number %>; its own admission checks still apply.</p>
+        <%= link_to "Start reference collection",
+              new_project_facet_confidence_evaluation_path(entry.project, issue_id: issue.id, **inbox_context),
+              data: { inbox_action: "", turbo_frame: "_top" },
+              class: "inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500" %>
+      <% else %>
+        <p class="text-sm font-medium text-indigo-900">Evaluation is not ready; resolve its recorded prerequisite first.</p>
+      <% end %>
       <ul class="space-y-1 text-sm text-indigo-900">
         <% facet_evaluation.blockers.each do |blocker| %>
           <li><code><%= blocker[:code] %></code>: <%= blocker[:message] %> <span class="text-indigo-700">Route: <%= blocker[:recovery] %></span></li>

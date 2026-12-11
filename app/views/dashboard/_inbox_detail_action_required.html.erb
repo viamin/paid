@@ -2,6 +2,7 @@
 <div class="space-y-6">
   <% notification = entry.record %>
   <% facet_escalation = FacetConfidence::CloseoutEvaluation::InboxEscalation.for(notification) %>
+  <% facet_escalation = nil unless facet_escalation&.source_issue %>
   <% inbox_context = {
        inbox_kind: params[:kind].presence_in(Inbox::Queue::KINDS),
        inbox_sort: params[:sort].presence_in(Inbox::Queue::SORTS.keys),
