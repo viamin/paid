@@ -389,6 +389,22 @@ staleness window prevents a restart even when a scan has not returned. Stale or
 absent heartbeats retain existing restart behavior. Heartbeats do not extend
 activity deadlines, retry budgets, or agent admission authority.
 
+RunAgent periodic heartbeats use the activity task token through the worker
+client's synchronous async-activity heartbeat RPC. This makes server rejection
+and transport failure observable to the activity instead of relying on Core's
+fire-and-forget heartbeat enqueue. The ordinary activity-context heartbeat runs
+first so SDK cancellation stays responsive while the synchronous RPC uses a
+bounded deadline. Delivery failure interrupts only the active container exec;
+the provisioner signals that exec's process group through a separate container
+exec. The shared container remains running so the finite activity retry can
+reconnect to it and start the next attempt. Server pause and reset observations
+leave the active exec running; only a cancellation request uses the existing
+container-stop cleanup path.
+
+Run-scoped heartbeat observations during preflight and post-run bookkeeping do
+not enable main-output loop detection in those stages. Their heartbeat and
+cancellation behavior remain active without re-scanning provider output.
+
 ## Local rolling worker handoff
 
 The [operator walkthrough](../../guides/local-rolling-workers.md) covers
