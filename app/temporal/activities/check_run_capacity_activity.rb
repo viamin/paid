@@ -65,7 +65,7 @@ module Activities
       return no_eligible_host_admission if input.key?(:container_hosts) && input[:container_hosts].blank?
 
       last_admission = nil
-      candidate_hosts(input).each do |selected_host|
+      candidate_hosts(input, project).each do |selected_host|
         last_admission = Capacity::RunAdmission.call(
           user: user,
           project: project,
@@ -81,8 +81,11 @@ module Activities
       last_admission
     end
 
-    def candidate_hosts(input)
-      Array(input[:container_hosts]).presence || [ input[:container_host] ]
+    def candidate_hosts(input, project)
+      hosts = Array(input[:container_hosts]).presence || [ input[:container_host] ]
+      hosts.map do |host|
+        host.presence || project.effective_preferred_docker_host_identifier.presence || Containers.host_registry.default_host
+      end.uniq
     end
 
     def no_eligible_host_admission
