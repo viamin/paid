@@ -329,7 +329,7 @@
   *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`,
   `spec/services/conflict_repairs/scope_evidence_spec.rb`,
   `spec/services/github_client_spec.rb`.
-- [ ] **AUTO-MERGE-012** — Technical acceptance, integration, and verification
+- [x] **AUTO-MERGE-012** — Technical acceptance, integration, and verification
   stops SHALL be bounded internal PR state, independent of GitHub labels.
   Each entry SHALL identify its key, observed head, reason, responsible project
   issue, release condition and recorder. Confirmed project-authorized writes
