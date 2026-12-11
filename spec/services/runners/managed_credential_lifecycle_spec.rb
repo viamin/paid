@@ -53,6 +53,24 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   end
 
   describe ".persist_rotation!" do
+    %w[server_refresh container_rotation_harvest].each do |source|
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "persists legacy login provenance after a previous #{source}" do
+        credential = create_credential(runner_key: "codex", token: valid_codex_auth,
+          metadata: { "source" => source })
+        session = create(:login_session, account: account, created_by: user, provider: "codex",
+          runner_credential: credential, status: "completed")
+
+        result = described_class.persist_rotation!(credential, runner_key: "codex",
+          raw: Base64.strict_encode64(rotated_codex_auth))
+
+        expect(result).to be_performed
+        expect(credential.reload.metadata["origin"]).to eq("runner_login")
+        session.destroy!
+        expect(RunnerCredential.from_runner_login).to include(credential)
+      end
+    end
+
     # @spec SUBSCRIPTION-RUNNER-AUTH-009 LLM-ROUTING-005
     it "does not let an unchanged session invalidate a concurrent rotation" do
       credential = create_credential(runner_key: "codex", token: valid_codex_auth,

@@ -251,6 +251,11 @@
   explain that it does not mean a runner OAuth connection is absent. Revoked,
   expired, and another account's credentials SHALL remain accurately scoped;
   no token, refresh material, or native JSON SHALL be rendered or duplicated.
+  An existing OAuth credential linked to a completed login session in the same
+  account SHALL retain Runner Login classification after legacy refresh or
+  rotation, even when its metadata predates the stable origin field. Later
+  credential writes SHALL retain that origin independently of session retention.
+  Failed or unfinished sessions and non-OAuth keys SHALL NOT supply that origin.
   A completed runner login SHALL redirect to this truthful default,
   while a validated return path remains unchanged. Runner Settings SHALL also
   use the shared runtime credential selector, including fresh-before-refreshable
