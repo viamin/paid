@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
+--seed 42831
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/rspec.json
+--default-path .
+--pattern {spec/scripts/pre_commit_hook_spec.rb,spec/scripts/pre_commit_merge_guard_spec.rb}
