@@ -3095,11 +3095,20 @@ RSpec.describe Activities::RunAgentActivity do
     temporal_client = instance_double(Temporalio::Client, async_activity_handle: heartbeat_handle)
     provider = Queue.new
     attempts = 0
+    failed_heartbeat = false
+    activity_thread = Thread.current
 
     allow(context).to receive_messages(info: activity_info, heartbeat: nil)
-    allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(context, context, nil)
+    allow(Temporalio::Activity::Context).to receive(:current_or_nil) do
+      Thread.current == activity_thread ? context : nil
+    end
     allow(Paid).to receive(:temporal_worker_client).and_return(temporal_client)
-    allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_rpc_error)
+    allow(heartbeat_handle).to receive(:heartbeat) do
+      next unless attempts.positive? && !failed_heartbeat
+
+      failed_heartbeat = true
+      raise heartbeat_rpc_error
+    end
     allow(container_service).to receive(:execute) do
       attempts += 1
       attempts == 1 ? provider.pop : exec_success
