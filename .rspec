@@ -1,4 +1,12 @@
 --require spec_helper
+-I spec
 --format progress
 --color
---profile 5
+--default-path .
+--pattern {spec/services/containers/provision_spec.rb,spec/temporal/activities/run_agent_activity_spec.rb}
+--seed 5975
+--format json
+--out tmp/test_prof/rspec-5975-current-whole.json
+--require ./.ephemeral-tests/heartbeat_example_trace.rb
+--format HeartbeatExampleTrace
+--out tmp/test_prof/heartbeat-example-trace.log
