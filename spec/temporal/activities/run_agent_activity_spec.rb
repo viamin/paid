@@ -352,6 +352,22 @@ RSpec.describe Activities::RunAgentActivity do
       expect(mock_context).to have_received(:heartbeat).with("test").at_least(:once)
     end
 
+    %w[preflight post_run_bookkeeping].each do |stage|
+      # @spec TEMPORAL-ORCHESTRATION-034 RUNNER-FALLBACK-019
+      it "retains #{stage} heartbeat evidence without scanning main output" do
+        allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+        provider = Queue.new
+        allow(heartbeat_handle).to receive(:heartbeat) { provider << :complete }
+        expect(activity).not_to receive(:check_infinite_loop!)
+
+        expect(
+          activity.send(:with_periodic_heartbeat, stage, interval: 0.01, agent_run: agent_run) { provider.pop }
+        ).to eq(:complete)
+        expect(heartbeat_handle).to have_received(:heartbeat).with(stage,
+          rpc_options: have_attributes(timeout: described_class::HEARTBEAT_RPC_TIMEOUT))
+      end
+    end
+
     # @spec TEMPORAL-ORCHESTRATION-034
     it "records one secret-free stage observation after server-acknowledged heartbeat delivery" do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
