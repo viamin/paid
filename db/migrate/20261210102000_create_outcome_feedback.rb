@@ -62,6 +62,7 @@ class CreateOutcomeFeedback < ActiveRecord::Migration[8.1]
   def down
     drop_table :outcome_feedback_histories
     drop_table :outcome_feedbacks
+    drop_function :prevent_outcome_feedback_history_mutation
   end
 
   private
