@@ -38,6 +38,21 @@
   *Code:* `EnableTenantRowLevelSecurity`,
   `AllowTenantReadsOfGlobalContextIntakeQuestions`, `TenantContext`.
 
+- [ ] **POSTGRESQL-PERSISTENCE-055** — Durable evidence and provenance tables
+  SHALL enforce their account, project, producer, requester and revision
+  references on raw SQL writes by an actual `NOSUPERUSER NOBYPASSRLS` role.
+  Where a consumer accepts persisted evidence, it SHALL independently reject
+  legacy malformed references rather than treating an insertion guard as proof
+  of historic row validity. Associations explicitly authorized across projects
+  retain their owning contract.
+  *Tests:* `spec/security/tenant_context_spec.rb`,
+  `spec/services/pull_requests/conflict_repair_scope_gate_spec.rb`,
+  `spec/models/shared_delivery_evidence_association_spec.rb`.
+  *Code:* `SecureConflictRepairScopeEvidences`,
+  `EnforceConflictRepairScopeEvidenceRevision`, `ConflictRepairScopeEvidence`,
+  `EnableTenantRlsOnSharedDeliveryEvidenceAssociations`,
+  `SharedDeliveryEvidenceAssociation`.
+
 - [x] **POSTGRESQL-PERSISTENCE-031** — Pull-request implementation links SHALL
   force row-level security. Tenant reads SHALL expose only links whose pull
   request and source issue belong to the current account, and direct writes
