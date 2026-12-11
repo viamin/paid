@@ -587,6 +587,24 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
       expect(client).to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything)
     end
 
+    # @spec RAILS-CONTROL-PLANE-043
+    it "recovers a failed close checkpoint through two immediate fresh recurrences" do
+      fail_next_resolution_checkpoint_for(row.repair, resolved: true)
+      expect { close_through_scanner }.to raise_error(ActiveRecord::StatementInvalid, "checkpoint failure")
+      expect(issue.state).to eq("closed")
+      expect(row.repair.reload.resolved_at).to be_nil
+
+      single = hourly_sync(Time.utc(2026, 11, 21, 14), [ slow ], 36, 245)
+      single_evidence = row.reload.recovery_evidence
+      sustained = hourly_sync(Time.utc(2026, 11, 21, 15), [ slow ], 44, 245)
+
+      expect(single.reopened).to eq(0)
+      expect(single_evidence).to include("state" => "recurring", "confirmations" => 1)
+      expect(sustained.reopened).to eq(1)
+      expect(issue.state).to eq("open")
+      expect(client).to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything).once
+    end
+
     it "does not reopen an owner closed outside the scanner" do
       repair = row.repair
       repair.update!(resolved_at: Time.utc(2026, 11, 21, 13))
