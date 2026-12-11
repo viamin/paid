@@ -108,7 +108,7 @@ module OutcomeFeedbacks
       case target_kind
       when "project" then "project"
       when "feature" then "feature:#{feature_intent.id}"
-      when "criterion" then "criterion:#{feature_intent.id}:#{criterion_key}:#{criterion_revision}"
+      when "criterion" then JSON.generate([ feature_intent.id, criterion_key, criterion_revision ])
       end
     end
 
