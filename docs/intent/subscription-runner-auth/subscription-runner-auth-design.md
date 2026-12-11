@@ -93,7 +93,20 @@ secret-free status, and expiry, with reconnect and available management
 navigation, including revoked and expired records. They never copy native OAuth
 payloads into `IntegrationCredential` or expose their contents. This keeps a
 safe return to the provider settings page from implying that a completed runner
-login did not persist.
+login did not persist. Runner Settings shows the most recent managed OAuth
+connection separately from setup tokens. It uses the shared runtime selector,
+which prefers a fresh credential over a newer refreshable credential, and shows
+the selected Runner Login when available rather than misclassifying an older
+login as a setup token. A selected expired connection explains its required
+refresh without performing an exchange during rendering. The page links reconnect recovery to Runner
+Logins. It also explains that host-forwarded credentials are a separate fallback
+source used only when no eligible managed credential exists: neither a host
+refresh nor a managed login updates the other.
+
+Legacy refreshed or rotation-harvested OAuth records may lack the stable login
+origin. A completed login session belonging to the credential's account supplies
+that provenance; incomplete sessions and non-OAuth credentials do not. Credential
+writes preserve the origin so later session retention does not change its meaning.
 
 The runner login UI is now registry-driven. A single Connect Runner surface
 enumerates only the registered flows, then delegates to the existing Claude

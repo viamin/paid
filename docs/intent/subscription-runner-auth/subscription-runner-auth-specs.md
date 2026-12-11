@@ -251,14 +251,29 @@
   explain that it does not mean a runner OAuth connection is absent. Revoked,
   expired, and another account's credentials SHALL remain accurately scoped;
   no token, refresh material, or native JSON SHALL be rendered or duplicated.
+  An existing OAuth credential linked to a completed login session in the same
+  account SHALL retain Runner Login classification after legacy refresh or
+  rotation, even when its metadata predates the stable origin field. Later
+  credential writes SHALL retain that origin independently of session retention.
+  Failed or unfinished sessions and non-OAuth keys SHALL NOT supply that origin.
   A completed runner login SHALL redirect to this truthful default,
-  while a validated return path remains unchanged.
+  while a validated return path remains unchanged. Runner Settings SHALL also
+  use the shared runtime credential selector, including fresh-before-refreshable
+  precedence. They SHALL show the selected Runner Login connection when present,
+  otherwise the most recent managed OAuth connection and its state, and identify
+  whether that connection or a setup token is selected for runs. A selected
+  expired but recoverable connection SHALL explain that refresh is required
+  before use; rendering SHALL NOT perform a provider refresh. They SHALL direct
+  expired or revoked connections to Runner Logins, and explain that
+  host-forwarded credentials are a separate fallback used only when no eligible
+  managed credential exists and neither reads nor updates the managed record.
   *Tests:* `spec/requests/claude_login_sessions_spec.rb`,
   `spec/requests/codex_login_sessions_spec.rb`,
   `spec/requests/integration_credentials_spec.rb`,
-  `spec/system/runner_oauth_connections_spec.rb`.
+  `spec/requests/runners_spec.rb`, `spec/system/runner_oauth_connections_spec.rb`.
   *Code:* `ClaudeLoginSessionsController`, `CodexLoginSessionsController`,
-  `IntegrationCredentialsController`, `integration_credentials/index`.
+  `IntegrationCredentialsController`, `RunnersController`, `RunnerCredential`,
+  `integration_credentials/index`, `runners/edit`.
 
 - [x] **SUBSCRIPTION-RUNNER-AUTH-018** — The pinned `agent-harness` release's
   `AgentHarness::Authentication.exchange_refresh_token_supported?` SHALL be the
