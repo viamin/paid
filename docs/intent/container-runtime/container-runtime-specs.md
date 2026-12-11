@@ -1215,7 +1215,12 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   actual backend through it, and retain unrelated run metadata. Resource ownership
   SHALL be recorded only after successful creation or pool claim. Fresh workflow
   child records SHALL retain the planned host before provisioning, and creation
-  retries SHALL preserve existing resource ownership.
+  retries SHALL preserve existing resource ownership. A fresh child SHALL
+  validate its inherited planned host against its actual resolved runner's native
+  subscription-auth eligibility before inserting the run. Incompatible placement
+  SHALL fail closed rather than route credentials to a different host or silently
+  change the admitted host. API-only planning SHALL not require credential mounts
+  for a CLI runner it does not execute.
   *Tests:* `spec/services/capacity/run_admission_spec.rb`,
   `spec/models/agent_run_spec.rb`,
   `spec/temporal/activities/create_agent_run_activity_spec.rb`,
@@ -1225,7 +1230,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`,
   `spec/temporal/workflows/feature_orchestration_workflow_spec.rb`,
   `spec/temporal/workflows/parallel_agent_execution_workflow_spec.rb`.
-  *Code:* `Capacity::RunAdmission`, `AgentRun`,
+  *Code:* `Capacity::RunAdmission`, `Containers::ResolveHostForRun`, `AgentRun`,
   `Activities::CreateAgentRunActivity`, `Workflows::AgentExecutionWorkflow`,
   `Automation::LabelPolicy`, `Activities::CheckRunCapacityActivity`,
   `Workflows::GitHubPollWorkflow`, `Workflows::FeatureOrchestrationWorkflow`,

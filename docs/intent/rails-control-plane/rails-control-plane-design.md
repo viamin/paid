@@ -74,7 +74,12 @@ These targets measure wait until start, not execution duration.
 
 The exhaustive inventory includes namespaced and inherited jobs. Agent dispatch
 retains priority -10 and its existing admission, singleton and bounded-loop
-controls. Historical analysis and feedback collection stay outside the chat and
+controls. Enqueue-time coalescing retains at most one pending dispatcher wakeup.
+The existing PostgreSQL advisory mutex owns perform-time singleton admission;
+a colliding delivery completes without business work rather than entering
+GoodJob's polynomial concurrency retry backoff. Removing a redundant perform
+limiter does not relax the mutex, admission checks or bounded dispatch loop.
+Historical analysis and feedback collection stay outside the chat and
 dispatch pools. Shadow evaluation retains its own pool because its external
 calls can occupy a thread for long periods.
 

@@ -80,6 +80,35 @@ RSpec.describe Activities::DetectLabelsActivity do
       end
     end
 
+    context "when capacity-aware API planning has a host-forwarded CLI runner" do
+      let(:issue) { create(:issue, project: project, labels: [ "paid-plan" ], paid_state: "new") }
+
+      before do
+        project.created_by.runners.find_by!(runner_key: "claude").update!(auth_type: "subscription")
+        project.account.tenant_setting!.update!(docker_host_fallback_behavior: "capacity_aware")
+        create(:docker_host, account: project.account, identifier: "remote")
+        create(:docker_host, :local, account: project.account, identifier: "local")
+        project.update!(preferred_docker_host_identifier: "remote")
+        registry = Containers::HostRegistry::Registry.new(
+          default_host: "remote", fallback_policy: "capacity_aware",
+          hosts: %w[remote local].map do |identifier|
+            Containers::HostRegistry::HostDefinition.new(identifier: identifier, backend: nil,
+              max_concurrent_runs: 1, fallback_enabled: true)
+          end
+        )
+        allow(Containers).to receive(:host_registry).and_return(registry)
+      end
+
+      # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+      it "keeps API-only planning independent of unused CLI credential mounts" do
+        result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+        expect(result[:decisions]).to eq([
+          { type: "start_planning", issue_id: issue.id, container_hosts: %w[remote local] }
+        ])
+      end
+    end
+
     context "when issue has build label but is already in_progress" do
       let(:issue) { create(:issue, project: project, labels: [ "paid-build" ], paid_state: "in_progress") }
 
