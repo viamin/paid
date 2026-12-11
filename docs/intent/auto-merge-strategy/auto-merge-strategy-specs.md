@@ -354,9 +354,31 @@
   and its release condition separately from human approval. Technical state
   SHALL NOT create a human-approval Inbox item, grant approval, or change labels.
   Existing human holds SHALL remain enforced until explicitly released.
-  *Code:* `app/services/pull_requests/technical_merge_blockers.rb`.
+  An otherwise idle authorized ready PR SHALL offer ordinary same-PR follow-up
+  work for valid explicit blockers, carrying current head, exact versions and
+  release conditions. Missing/paused owners and unavailable/pending checks SHALL
+  defer work. Identical started attempts SHALL NOT repeat on each poll; material
+  head, entry or check changes MAY be reconsidered within existing limits.
+  Queue/dequeue SHALL reject stale unstarted work and defer provider outages.
+  A failed provider read SHALL defer only its follow-up, without failing the
+  poll's remaining decisions. Handled provider outages SHALL log at warn
+  severity; authentication failures SHALL retain error severity.
+  The prompt SHALL require attributable evidence and exact-version public-tool
+  resolution without manufacturing source edits. Existing policy, trust, pauses,
+  review gates, budgets, deduplication and merge checks SHALL remain enforced.
+  *Code:* `app/services/pull_requests/technical_merge_blockers.rb`,
+  `app/temporal/activities/scan_paid_prs_activity.rb`,
+  `app/temporal/activities/queue_agent_run_activity.rb`,
+  `app/services/automation/strategies/auto_review.rb`,
+  `app/services/agent_runs/recheck_issue_eligibility.rb`,
+  `app/services/prompts/build_for_pr.rb`.
   *Test:* `spec/services/pull_requests/technical_merge_blockers_spec.rb`,
-  `spec/mcp/tools/update_technical_merge_blocker_spec.rb`.
+  `spec/mcp/tools/update_technical_merge_blocker_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
+  `spec/services/automation/strategies/auto_review_spec.rb`,
+  `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
+  `spec/services/prompts/build_for_pr_spec.rb`.
 
 - [x] **AUTO-MERGE-014** — When Paid evaluates an automatic merge path, it
   SHALL inventory workflow runs for the exact pull-request HEAD

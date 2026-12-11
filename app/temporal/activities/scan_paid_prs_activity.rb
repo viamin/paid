@@ -1565,6 +1565,10 @@ module Activities
       auto_merge_eligible_bot?(project, client, issue, checks:, mergeable:,
         head_sha: pr_head_sha(pr_data), integration_base_sha: pr_base_sha(pr_data))
       triggers = cheap_ready_triggers(project, issue, pr_data: pr_data, checks: checks)
+      if triggers.empty?
+        trigger = technical_followup_trigger(issue, pr_data:, checks:)
+        triggers << trigger if trigger
+      end
 
       return nil if triggers.empty?
 
@@ -1918,6 +1922,11 @@ module Activities
       # on a potentially incomplete "all clear".
       return nil if triggers.empty? && partial_failure
 
+      if triggers.empty?
+        trigger = technical_followup_trigger(issue, pr_data:, checks:)
+        triggers << trigger if trigger
+      end
+
       # Hard gate: a pending paid_agent review takes precedence over any
       # other actionable trigger for the PR — see scan_draft_pr for rationale.
       # merge_conflicts is the documented exception (#2324): code with
@@ -1931,6 +1940,12 @@ module Activities
       end
 
       triggers
+    end
+
+    # @spec AUTO-MERGE-012
+    def technical_followup_trigger(issue, pr_data:, checks:)
+      evidence = PullRequests::TechnicalMergeBlockers.followup_evidence(issue:, head_sha: pr_data.head.sha, checks:)
+      { type: "technical_merge_blocker", evidence: { technical_merge_blocker_followup: evidence } } if evidence
     end
 
     # A confirmed page load regression on a page this pull request touched
@@ -2260,6 +2275,7 @@ module Activities
 
     def skip_unchanged_pr?(project, issue)
       return false unless issue.last_pr_scan_at
+      return false if issue.technical_merge_blockers.present? && issue.updated_at > issue.last_pr_scan_at
       return false if issue.github_updated_at >= issue.last_pr_scan_at
       return false if recently_completed_run?(project, issue)
       return false if scan_age_exceeds_ceiling?(project, issue)

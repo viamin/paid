@@ -86,6 +86,7 @@ module AgentRuns
       return cancel_phase_unauthorized_run if phase_revoked?
       return cancel_feature_admission_denied_run if feature_admission_denied?
       return true if paused_pr_repair?
+      return true if stale_technical_followup?
       return recheck_continuation if continuation_run?
       return recheck_automatic_enhancement_hold if automatic_enhancement_recheck?
       return cancel_produced_work_replacement if produced_work_replacement?
@@ -98,6 +99,46 @@ module AgentRuns
     private
 
     attr_reader :agent_run
+
+    # @spec AUTO-MERGE-012
+    def stale_technical_followup?
+      return false unless agent_run.create_pr_goal? && agent_run.started_at.nil? && cancellable_before_execution?
+      metadata = agent_run.external_metadata
+      return false unless metadata.is_a?(Hash) && metadata.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
+
+      evidence = metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
+      unless issue&.is_pull_request? && issue.project_id == agent_run.project_id && issue.github_number == agent_run.source_pull_request_number
+        cancel_run(reason: "Technical blocker follow-up target is unavailable.")
+        return true
+      end
+
+      head = PullRequests::TechnicalMergeBlockers.followup_head(issue)
+      return defer_technical_followup unless head
+      agent_run.reload
+      return true unless agent_run.started_at.nil? && cancellable_before_execution?
+      return false if PullRequests::TechnicalMergeBlockers.followup_current?(issue: issue.reload, evidence:, head_sha: head)
+
+      cancel_run(reason: "Technical blocker follow-up no longer matches the current PR head or blocker state.")
+      true
+    rescue Automation::Providers::RepositoryProvider::ProviderError => e
+      Rails.logger.warn(message: "process_run_queue.technical_followup_deferred",
+        agent_run_id: agent_run.id, issue_id: agent_run.issue_id, error_class: e.class.name)
+      defer_technical_followup
+    rescue GithubClient::AuthenticationError => e
+      log_failure(e)
+      defer_technical_followup
+    end
+
+    def defer_technical_followup
+      if after_claim?
+        agent_run.with_lock do
+          if agent_run.queued? && agent_run.started_at.nil? && agent_run.temporal_workflow_id == AgentRun::CLAIMED_SENTINEL
+            agent_run.update!(temporal_workflow_id: nil)
+          end
+        end
+      end
+      true
+    end
 
     # @spec AUTOMATION-ACTIVATION-004
     def paused_pr_repair?

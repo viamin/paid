@@ -780,6 +780,44 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         pr_issue
       end
 
+      context "with otherwise idle technical acceptance work" do # @spec AUTO-MERGE-012
+        let(:acceptance_head) { "a" * 40 }
+        let(:acceptance_owner) { create(:issue, project:) }
+
+        before do
+          project.created_by.add_role(:owner, project.account)
+          PullRequests::TechnicalMergeBlockers.record!(issue: pr_issue, actor: project.created_by,
+            key: "acceptance", head_sha: acceptance_head, reason: "Current acceptance is missing",
+            owner_issue_id: acceptance_owner.id, release_condition: "Verify current acceptance with evidence")
+          stub_github_for_pr(head_sha: acceptance_head,
+            checks: [ { id: 11, name: "CI", status: "completed", conclusion: "success" } ])
+        end
+
+        it "schedules ordinary same-PR work instead of leaving an idle permanent merge stop" do
+          result = activity.execute(project_id: project.id)
+          expect(decision_types(result)).to include("queue_create_pr_run", "record_pr_followup")
+          expect(decision_types(result)).not_to include("merge")
+          expect(acceptance_owner.reload.agent_runs).to be_empty
+        end
+
+        it "rescans a newly recorded internal stop without a GitHub timestamp change" do
+          pr_issue.update_columns(last_pr_scan_at: 1.minute.ago, github_updated_at: 1.hour.ago)
+          expect(decision_types(activity.execute(project_id: project.id))).to include("queue_create_pr_run")
+        end
+
+        it "keeps the normal PR pause authoritative" do
+          pr_issue.update!(paused: true)
+          expect(decision_types(activity.execute(project_id: project.id))).not_to include("queue_create_pr_run")
+        end
+
+        it "keeps the normal follow-up ceiling authoritative" do
+          create_list(:agent_run, 3, project:, issue: pr_issue, status: "completed", goal: "create_pr",
+            source_pull_request_number: pr_issue.github_number, started_at: 1.hour.ago)
+          pr_issue.update!(pr_followup_count: 3)
+          expect(decision_types(activity.execute(project_id: project.id))).not_to include("queue_create_pr_run")
+        end
+      end
+
       # @spec AUTOMATION-ACTIVATION-004
       it "does not scan a paused PR even when failing CI would trigger a repair" do
         pr_issue.update!(paused: true)
@@ -7505,6 +7543,24 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to be_empty
+      end
+
+      # @spec AUTO-MERGE-012
+      it "triggers technical acceptance follow-up for an otherwise idle bot PR" do
+        evidence = { "head_sha" => "a" * 40, "entries" => [ { "key" => "acceptance" } ] }
+        allow(PullRequests::TechnicalMergeBlockers).to receive(:followup_evidence).and_return(evidence)
+        stub_github_for_pr(
+          author_login: "dependabot[bot]",
+          head_sha: "a" * 40,
+          checks: [ { name: "ci", conclusion: "success" } ],
+          review_threads: [],
+          reviews: []
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        trigger = automation_scan_results(result).sole.fetch(:triggers).sole
+        expect(trigger).to eq(type: "technical_merge_blocker", evidence: { technical_merge_blocker_followup: evidence })
       end
 
       it "persists a blocked diagnostic snapshot for unsupported dependency-update bots" do
