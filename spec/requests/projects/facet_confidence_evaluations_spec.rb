@@ -227,7 +227,8 @@ RSpec.describe "Projects::FacetConfidenceEvaluations" do
           post project_facet_confidence_evaluations_path(project), params: { issue_id: collection.id }
         }.not_to change(FacetConfidenceEvaluation, :count)
         expect(collection.facet_confidence_evaluations).to be_empty
-        expect(response).to redirect_to(project_facet_confidence_evaluation_path(project, evaluation))
+        expect(response).to redirect_to(new_project_facet_confidence_evaluation_path(project, issue_id: parent.id))
+        expect(flash[:alert]).to include("blocked until its recorded prerequisites resolve")
       end
     end
 
