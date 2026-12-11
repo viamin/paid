@@ -1,4 +1,6 @@
 --require spec_helper
+-I spec
+--seed 42831
 --format progress
 --format json
 --out tmp/test_prof/rspec.json
