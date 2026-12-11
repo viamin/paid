@@ -443,6 +443,9 @@ owners without it. Recovery precedes the current activity branch, including
 immediate recurrence before an absent retry. Fresh samples from that scan still
 pass through the unchanged two-confirmation recurrence gate; publication-only
 continuations cannot supply missing samples.
+A remote reopen removes the closure marker. If its local checkpoint fails,
+stale local ownership cannot authorize reopening a later closed owner without
+that matching remote marker.
 A `pghero-repair-covers` marker declares coverage without transferring lifecycle
 ownership; scanner-origin finding or repair markers establish managed work.
 Explicitly superseded legacy issue links remain historical aliases and are not
