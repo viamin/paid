@@ -29,7 +29,7 @@ module OutcomeFeedbacks
       validate_access!
       raise FeatureDisabledError, "Outcome feedback is not enabled for this project" unless FeatureFlags.enabled?(:outcome_feedback, project:)
 
-      OutcomeFeedback.transaction { record! }
+      author.with_lock { record! }
     rescue ActiveRecord::RecordNotUnique
       retry_duplicate_submission
     end
@@ -44,7 +44,7 @@ module OutcomeFeedbacks
       return current if current && same_submission?(current)
 
       withdraw!(current) if current
-      create_feedback!(next_generation(current))
+      create_feedback!(next_generation)
     end
 
     def retry_duplicate_submission
@@ -55,7 +55,11 @@ module OutcomeFeedbacks
     end
 
     def active_feedback
-      OutcomeFeedback.where(account:, project:, author:, target_kind:, target_key:).where(state: "active")
+      feedback_scope.where(state: "active")
+    end
+
+    def feedback_scope
+      OutcomeFeedback.where(account:, project:, author:, target_kind:, target_key:)
     end
 
     def create_feedback!(generation)
@@ -70,7 +74,7 @@ module OutcomeFeedbacks
     end
 
     def record_history!(feedback, event)
-      feedback.histories.create!(history_attributes(event))
+      feedback.histories.create!(history_attributes(feedback, event))
     end
 
     def attributes(generation)
@@ -81,15 +85,17 @@ module OutcomeFeedbacks
       }
     end
 
-    def history_attributes(event)
+    def history_attributes(feedback, event)
       {
-        account:, project:, actor: author, event:, vote:, expected_behavior:, observed_behavior:,
-        implementation_revision:, acceptance_revision:, occurred_at: Time.current
+        account:, project:, actor: author, event:, vote: feedback.vote,
+        expected_behavior: feedback.expected_behavior, observed_behavior: feedback.observed_behavior,
+        implementation_revision: feedback.implementation_revision, acceptance_revision: feedback.acceptance_revision,
+        occurred_at: Time.current
       }.compact
     end
 
-    def next_generation(current)
-      current ? current.generation + 1 : 1
+    def next_generation
+      feedback_scope.maximum(:generation).to_i + 1
     end
 
     def same_submission?(feedback)

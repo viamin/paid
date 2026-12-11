@@ -70,6 +70,18 @@ RSpec.describe OutcomeFeedbacks::Record do
     expect(history.reload.vote).to eq("positive")
   end
 
+  # @spec OUTCOME-FEEDBACK-002 OUTCOME-FEEDBACK-009
+  it "keeps distinct criterion identities separate when their fields contain delimiters" do
+    first = record(vote: "negative", target_kind: "criterion", feature_intent:,
+      criterion_key: "ready:review", criterion_revision: "revision")
+    second = record(vote: "negative", target_kind: "criterion", feature_intent:,
+      criterion_key: "ready", criterion_revision: "review:revision")
+
+    expect(second).not_to eq(first)
+    expect(first.reload).to have_attributes(state: "active", criterion_key: "ready:review", criterion_revision: "revision")
+    expect(second.reload).to have_attributes(state: "active", criterion_key: "ready", criterion_revision: "review:revision")
+  end
+
   # @spec OUTCOME-FEEDBACK-001 OUTCOME-FEEDBACK-005
   it "treats a retry as the original submission and does not create a quality metric" do
     quality_metric_count = QualityMetric.count
