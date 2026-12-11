@@ -35,7 +35,7 @@ concurrency:
 jobs:
   profile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -241,6 +241,9 @@ jobs:
       - name: Set up database
         if: inputs.profiler != 'impact_pair'
         run: bin/rails db:create db:schema:load
+
+      - name: Generate schema through actual collection migrations
+        run: bin/rails runner .ephemeral-tests/generate_schema_6068.rb
 
       - name: Bootstrap test defaults
         if: inputs.profiler != 'impact_pair'
