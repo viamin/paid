@@ -29,6 +29,18 @@ The wrapper exposes two mechanical scan modes:
 - repository contents for the security audit path, so every PR and `main`
   push re-runs the scan in CI
 
+## Verified Upstream Imports in the Host Hook
+
+The host's staged-file limit distinguishes authored changes from unchanged
+accepted-main imports without weakening the content scan. For an oversized
+index with one incoming parent, bounded read-only GitHub CLI queries verify the
+canonical default branch or its ancestry. Local tracking refs are insufficient.
+Indexed content and mode are compared with that verified parent; deletions,
+authored resolutions and new paths retain their normal count. Provider failure
+or changed merge evidence falls back to the ordinary count. Staged paths are
+refreshed after provider I/O, and the entire index still reaches secret scanning
+before lint. No hook, limit, publication authority or staged work is changed.
+
 ## Failure Classification
 
 The wrapper reports its outcome through the audit failure contract shared by
