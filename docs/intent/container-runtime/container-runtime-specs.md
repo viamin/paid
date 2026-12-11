@@ -1211,10 +1211,18 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   backend's agent and dependency-build reservations only, including its declared
   host aliases, planned-host reservations, and conservative legacy-local rows.
   Unresolved placement SHALL use a known default or fail closed.
-  *Tests:* `spec/services/capacity/run_admission_spec.rb`.
-  *Code:* `Capacity::RunAdmission`, `AgentRun`.
+  *Tests:* `spec/services/capacity/run_admission_spec.rb`,
+  `spec/temporal/activities/check_run_capacity_activity_spec.rb`,
+  `spec/temporal/activities/check_project_run_capacity_activity_spec.rb`,
+  `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`,
+  `spec/temporal/workflows/feature_orchestration_workflow_spec.rb`,
+  `spec/temporal/workflows/parallel_agent_execution_workflow_spec.rb`.
+  *Code:* `Capacity::RunAdmission`, `AgentRun`,
+  `Automation::LabelPolicy`, `Activities::CheckRunCapacityActivity`,
+  `Workflows::GitHubPollWorkflow`, `Workflows::FeatureOrchestrationWorkflow`,
+  `Workflows::ParallelAgentExecutionWorkflow`.
 
-- [ ] **CONTAINER-RUNTIME-074** — When host hardware limits allow work, Paid
+- [x] **CONTAINER-RUNTIME-074** — When host hardware limits allow work, Paid
   SHALL still enforce tenant owner quotas, account create-PR quotas, deployment
   ceilings, resource budgets, spend limits, and rate limits in their existing
   cross-host scopes, with separate host and policy evidence in admission results.
@@ -1227,8 +1235,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   scope-wide policy exclusions, and atomic host reservations. Settings and
   queue explanations SHALL identify the scope of the binding limit.
   *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
-  `spec/requests/user_settings_spec.rb`.
-  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`, `UserSettingsController`.
+  `spec/requests/user_settings_spec.rb`,
+  `spec/temporal/activities/check_run_capacity_activity_spec.rb`,
+  `spec/temporal/activities/detect_labels_activity_spec.rb`,
+  `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`,
+  `UserSettingsController`, `Automation::LabelPolicy`,
+  `Activities::CheckRunCapacityActivity`,
+  `Workflows::GitHubPollWorkflow`.
 
 - [x] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
   image digest after a commit-response timeout, reconciliation MAY recognize the
