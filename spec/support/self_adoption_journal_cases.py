@@ -6,6 +6,17 @@ executor, drain and journal machinery proves for a Paid self-adoption, and
 where that machinery stops short of recovering the control plane it is
 replacing.
 
+Unresolved prerequisites recorded by this qualification:
+- TEMPORAL-ORCHESTRATION-021 owns drain validity: a supported Temporal SDK and
+  server matrix must prove the public slot-supplier contracts close poll and
+  eager admission. These fixtures simulate admission markers only.
+- TEMPORAL-ORCHESTRATION-021 owns legacy-worker rollout: each legacy worker
+  needs its one-time admission upgrade before it can drain. Until then, the
+  drain defers without cancelling its owner.
+- DEVELOPMENT-ENVIRONMENT-UPDATE-016 owns recovery preflight: recovery needs
+  the operating database to replay its database-backed preflight. The journal
+  retains the transition; it does not replace that control-plane dependency.
+
 @spec DEVELOPMENT-ENVIRONMENT-UPDATE-016 DEVELOPMENT-ENVIRONMENT-UPDATE-017 TEMPORAL-ORCHESTRATION-021
 """
 
