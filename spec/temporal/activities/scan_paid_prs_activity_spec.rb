@@ -1300,12 +1300,13 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           last_scanned_head_sha: "priorsha"
         )
         stub_github_for_pr(mergeable: false)
+        prior_scan_at = pr_issue.reload.last_pr_scan_at
 
         freeze_time do
           activity.execute(project_id: project.id)
 
           pr_issue.reload
-          expect(pr_issue.last_pr_scan_at).to eq(Time.current)
+          expect(pr_issue.last_pr_scan_at).to eq(prior_scan_at)
           expect(pr_issue.auto_merge_blockers).to eq(stale_approval_snapshot)
           expect(pr_issue.auto_merge_evaluated_at).to be_within(1.second).of(prior_evaluated_at)
           expect(pr_issue.last_scanned_head_sha).to eq("priorsha")
@@ -7226,7 +7227,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
         expect(automation_scan_results(result).size).to eq(1)
         expect(automation_scan_results(result).first[:triggers].first[:type]).to eq("ready_for_owner")
-        expect(draft_issue.reload.last_pr_scan_at).to be_present
+        expect(draft_issue.reload.last_pr_scan_at).to be_nil
       end
 
       it "returns :skipped when check fetch fails (checks nil)" do
@@ -11276,13 +11277,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         }.to change { unchanged_pr.reload.last_pr_scan_at }.from(nil)
       end
 
-      it "updates last_pr_scan_at even when triggers are emitted" do
+      it "retains last_pr_scan_at while emitted work awaits handoff" do
         unchanged_pr.update_columns(last_pr_scan_at: nil, github_updated_at: Time.current)
         stub_github_for_pr(checks: [ { name: "ci", conclusion: "failure" } ])
 
-        expect {
-          activity.execute(project_id: project.id)
-        }.to change { unchanged_pr.reload.last_pr_scan_at }.from(nil)
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).not_to be_empty
+        expect(unchanged_pr.reload.last_pr_scan_at).to be_nil
       end
 
       it "does not update last_pr_scan_at when an active run exists" do
