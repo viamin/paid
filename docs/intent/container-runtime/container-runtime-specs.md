@@ -1213,15 +1213,20 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   Unresolved placement SHALL use a known default or fail closed. Fresh execution-runner
   provisioning SHALL retain the admitted host as planned placement, route the
   actual backend through it, and retain unrelated run metadata. Resource ownership
-  SHALL be recorded only after successful creation or pool claim.
+  SHALL be recorded only after successful creation or pool claim. Fresh workflow
+  child records SHALL retain the planned host before provisioning, and creation
+  retries SHALL preserve existing resource ownership.
   *Tests:* `spec/services/capacity/run_admission_spec.rb`,
   `spec/models/agent_run_spec.rb`,
+  `spec/temporal/activities/create_agent_run_activity_spec.rb`,
+  `spec/temporal/workflows/agent_execution_workflow_spec.rb`,
   `spec/temporal/activities/check_run_capacity_activity_spec.rb`,
   `spec/temporal/activities/check_project_run_capacity_activity_spec.rb`,
   `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`,
   `spec/temporal/workflows/feature_orchestration_workflow_spec.rb`,
   `spec/temporal/workflows/parallel_agent_execution_workflow_spec.rb`.
   *Code:* `Capacity::RunAdmission`, `AgentRun`,
+  `Activities::CreateAgentRunActivity`, `Workflows::AgentExecutionWorkflow`,
   `Automation::LabelPolicy`, `Activities::CheckRunCapacityActivity`,
   `Workflows::GitHubPollWorkflow`, `Workflows::FeatureOrchestrationWorkflow`,
   `Workflows::ParallelAgentExecutionWorkflow`.
