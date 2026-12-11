@@ -42,13 +42,7 @@ module FacetConfidence
         # evaluation after release.
         escalations = Notification.where(account: project.account,
           source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, subject: issue)
-          .includes(:subject).filter_map do |notification|
-            escalation = InboxEscalation.new(notification)
-            typed = PartialCloseouts::PrerequisiteOccurrences.for(notification).any? do |occurrence|
-              occurrence.is_a?(Hash) && occurrence["workflow"] == InboxEscalation::WORKFLOW
-            end
-            escalation if escalation.applicable? || typed
-          end
+          .includes(:subject).filter_map { |notification| InboxEscalation.for(notification) }
         return issue if escalations.empty?
 
         sources = escalations.map(&:source_issue)
@@ -81,7 +75,7 @@ module FacetConfidence
       def self.typed_collection_occurrences(notification, issue:)
         PartialCloseouts::PrerequisiteOccurrences.for(notification).select do |occurrence|
           occurrence["kind"] != "external" && occurrence["workflow"] == InboxEscalation::WORKFLOW &&
-            Integer(occurrence["source_issue_number"].to_s, exception: false) == issue.github_number && occurrence["identity"].present?
+            occurrence["source_issue_number"].to_i == issue.github_number && occurrence["identity"].present?
         end
       end
       private_class_method :typed_collection_occurrences
