@@ -358,7 +358,10 @@ failures when no tmux socket responds.
   preserving authored text and ownership markers. If that remote close succeeds
   but its local checkpoint fails, a retry SHALL recover scanner-closure ownership
   from the repair-bound marker written with the close, without claiming external
-  closures that lack that marker.
+  closures that lack that marker. It SHALL recover before branching on current
+  activity, including immediate recurrence, and SHALL retain the first fresh
+  recurrence sample through the existing two-confirmation gate without letting
+  publication-only retries manufacture confirmations.
   *Tests:* `spec/services/development/pg_hero_overview/issue_filer_spec.rb`,
   `spec/services/development/pg_hero_overview/plan_repairs_spec.rb`,
   `spec/lib/tasks/development_pghero_rake_spec.rb`.
