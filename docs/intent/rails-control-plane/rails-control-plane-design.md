@@ -414,9 +414,43 @@ is part of assessing the repair, not a reason to delete it to clear a warning.
 
 The publisher renders all members of a managed repair together. A finding loses
 observation continuity when absent, but can be resolved only when its category
-was collected. The repair closes only after every member is resolved. A missing
-category retains its last evidence and keeps the owner open. Reused human issues
+was collected. Slow-query observation status is not repair completion: an absent
+slow warning starts recovery evidence but does not resolve it. Automatic slow-query
+recovery requires two fresh, below-threshold samples for the same query hash, each
+with at least PgHero's configured minimum call count, separated by at least the
+slow-query confirmation window: 45 minutes, deliberately below the hourly scan
+cadence so cron execution drift between consecutive runs cannot silently drop a
+confirmation. A sample is fresh only when its call count increases from the preceding
+qualifying sample; a retained reread, low traffic, missing shape, history expiry, or
+counter reset cannot confirm recovery. A changed query shape requires recorded
+representative execution or acceptance evidence for the repair; the scanner does
+not substitute a new shape for the old identity. Sustained recurrence requires two
+fresh qualifying slow observations under the same thresholds and confirmation-window
+spacing before reopening a managed owner. The repair closes only after every member is
+resolved and any explicit repair acceptance requirement is recorded as satisfied.
+A repair assessment declares that requirement when observing the covered warnings
+cannot verify the completed repair — a query-shape change is the canonical case —
+and plan assignment records it on the repair. A pending requirement keeps the
+managed owner open with the outstanding requirement shown in its issue body;
+satisfaction is recorded explicitly through the manual acceptance entry point
+(`bin/rails development:pg_hero_repair_acceptance`), never inferred from issue
+state. A missing category retains its last evidence and keeps the owner open. Reused human issues
 and PRs remain externally managed; the scanner never rewrites or closes them.
+Manual or externally managed closure never supplies repair acceptance evidence;
+the scanner leaves it unchanged, including on recurrence, so the owner can make
+the explicit lifecycle decision. The scanner records its own managed closure and
+only that recorded closure may reopen after the sustained-recurrence evidence
+described above.
+The remote close writes a repair-bound scanner-closure marker in the same issue
+update as its closed state. If the local checkpoint fails, a retry recovers
+scanner ownership only from that matching marker, preserving externally closed
+owners without it. Recovery precedes the current activity branch, including
+immediate recurrence before an absent retry. Fresh samples from that scan still
+pass through the unchanged two-confirmation recurrence gate; publication-only
+continuations cannot supply missing samples.
+A remote reopen removes the closure marker. If its local checkpoint fails,
+stale local ownership cannot authorize reopening a later closed owner without
+that matching remote marker.
 A `pghero-repair-covers` marker declares coverage without transferring lifecycle
 ownership; scanner-origin finding or repair markers establish managed work.
 Explicitly superseded legacy issue links remain historical aliases and are not
@@ -489,6 +523,8 @@ Publication completion is logged separately and does not claim a fresh clean sca
 | One work owner per assessed repair | A repair may resolve several observations; separate persisted membership preserves each observation and prevents premature closure. | Publishing per observation creates overlapping work and repeated CI; grouping by table alone does not establish shared repair coverage. |
 | Persist scan state in the primary database | Persistence gating and recurrence need observation history that survives process restarts; the table is system infrastructure like the PgHero history tables. | Rails.cache avoids a migration but loses state on cache clears, breaking persistence gating. |
 | Trust PgHero's windowed query stats for slow-query gating | The 3-hour aggregated window with the calls threshold already absorbs counter resets and cumulative totals. | Custom delta tracking duplicates PgHero's combining logic. |
+| Require fresh evidence to close or reopen slow-query work | Window membership can change with traffic and retained history without a repair. Two call-count-advancing samples spaced by the 45-minute confirmation window distinguish a measured recovery or recurrence from an hourly boundary crossing while tolerating cron drift between hourly runs. | Treating one absent or present warning as a lifecycle transition causes flapping and cannot prove the repair's acceptance. |
+| Plan-declared repair acceptance requirements | A repair that changes query shape cannot be verified by the old warning's absence; the assessor declares the outstanding requirement and the manual entry point records evidence. | Authored issue text or issue closure never establishes acceptance; requiring it from ordinary investigation text blocked closures without adding evidence. |
 | Cap new issues per run and defer the rest | Bounds GitHub write volume per scan while the next scan retries deferred findings from persisted state. | Filing everything in one run can burst the API and the Inbox. |
 
 ## Deferred Work
