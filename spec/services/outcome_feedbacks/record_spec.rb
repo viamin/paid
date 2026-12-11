@@ -56,6 +56,20 @@ RSpec.describe OutcomeFeedbacks::Record do
     expect(replacement.histories.pluck(:event)).to eq([ "submitted" ])
   end
 
+  # @spec OUTCOME-FEEDBACK-002
+  it "protects retained history from direct database mutation" do
+    feedback = record(vote: "positive", target_kind: "project")
+    history = feedback.histories.sole
+
+    expect {
+      OutcomeFeedbackHistory.transaction(requires_new: true) do
+        OutcomeFeedbackHistory.where(id: history.id).update_all(vote: "negative")
+      end
+    }.to raise_error(ActiveRecord::StatementInvalid, /outcome feedback history is append-only/)
+
+    expect(history.reload.vote).to eq("positive")
+  end
+
   # @spec OUTCOME-FEEDBACK-001 OUTCOME-FEEDBACK-005
   it "treats a retry as the original submission and does not create a quality metric" do
     quality_metric_count = QualityMetric.count

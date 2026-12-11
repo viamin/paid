@@ -18,9 +18,16 @@ RSpec.describe OutcomeFeedbacks::Record do
 
   after do
     TenantContext.with_system_access do
-      OutcomeFeedbackHistory.where(account:).delete_all
-      OutcomeFeedback.where(account:).delete_all
-      account.destroy!
+      FeatureFlags.disable!(:outcome_feedback, project:)
+      connection = ActiveRecord::Base.connection
+      connection.transaction do
+        # Cleanup is confined to this test account; PostgreSQL rolls back DDL on failure.
+        connection.execute("ALTER TABLE outcome_feedback_histories DISABLE TRIGGER outcome_feedback_histories_immutable")
+        OutcomeFeedbackHistory.where(account:).delete_all
+        OutcomeFeedback.where(account:).delete_all
+        account.destroy!
+        connection.execute("ALTER TABLE outcome_feedback_histories ENABLE TRIGGER outcome_feedback_histories_immutable")
+      end
     end
   end
 
