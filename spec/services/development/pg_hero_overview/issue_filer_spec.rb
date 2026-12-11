@@ -295,6 +295,17 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
   it "reopens a tracked issue that GitHub reports closed when the finding persists" do
     f = finding
     row = row_for(f, github_issue_number: 7)
+    issue = github_issue(number: 7, body: legacy_body(f))
+    allow(client).to receive(:all_issues) { [ issue ] }
+    allow(client).to receive(:update_issue) do |_, _, **attributes|
+      attributes.each { |key, value| issue.public_send("#{key}=", value) }
+      issue
+    end
+
+    closure = filer.sync(observed_findings: [], actionable_findings: [], rows: { f.key => row },
+      collected_categories: Set.new(%i[indexes]))
+    expect(closure.closed).to eq(1)
+    expect(row.reload.repair.scanner_closed_at).to be_present
 
     changed = finding(observed: { table: "public.issues", index: "idx_broken", valid: "f", detail: "new evidence" })
 
@@ -303,8 +314,22 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
 
     expect(client).to have_received(:update_issue).with("viamin/paid", 7,
       state: "open", body: include("detail: new evidence"))
-    expect(client).to have_received(:add_comment).with("viamin/paid", 7, kind_of(String))
+    expect(client).to have_received(:add_comment).with("viamin/paid", 7, "Covered finding observed again; reopening.")
     expect(result.reopened).to eq(1)
+  end
+
+  # @spec RAILS-CONTROL-PLANE-027 RAILS-CONTROL-PLANE-043
+  it "retains a manually closed structural owner and its canonical finding link" do
+    f = finding
+    row = row_for(f, github_issue_number: 7)
+
+    result = filer.sync(observed_findings: [ f ], actionable_findings: [ f ], rows: { f.key => row },
+      collected_categories: Set.new(%i[indexes]))
+
+    expect(result.reopened).to eq(0)
+    expect(row.reload.repair.github_issue_number).to eq(7)
+    expect(row.repair.scanner_closed_at).to be_nil
+    expect(client).not_to have_received(:update_issue).with("viamin/paid", 7, hash_including(state: "open"))
   end
 
   # @spec RAILS-CONTROL-PLANE-027 RAILS-CONTROL-PLANE-029
@@ -529,6 +554,7 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
 
     it "reopens only after two sustained hourly recurrences" do
       close_through_scanner
+      expect(row.repair.reload.scanner_closed_at).to be_present
       hourly_sync(Time.utc(2026, 11, 21, 14), [ slow ], 36, 245)
 
       sustained = hourly_sync(Time.utc(2026, 11, 21, 15), [ slow ], 44, 245)
@@ -536,6 +562,21 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
       expect(sustained.reopened).to eq(1)
       expect(issue.state).to eq("open")
       expect(client).to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything)
+    end
+
+    it "does not reopen an owner closed outside the scanner" do
+      repair = row.repair
+      repair.update!(resolved_at: Time.utc(2026, 11, 21, 13))
+      row.update!(resolved_at: Time.utc(2026, 11, 21, 13))
+      issue.state = "closed"
+
+      hourly_sync(Time.utc(2026, 11, 21, 14), [ slow ], 36, 245)
+      recurrence = hourly_sync(Time.utc(2026, 11, 21, 15), [ slow ], 44, 245)
+
+      expect(recurrence.reopened).to eq(0)
+      expect(issue.state).to eq("closed")
+      expect(repair.reload.scanner_closed_at).to be_nil
+      expect(client).not_to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything)
     end
   end
 

@@ -433,8 +433,9 @@ state. A missing category retains its last evidence and keeps the owner open. Re
 and PRs remain externally managed; the scanner never rewrites or closes them.
 Manual or externally managed closure never supplies repair acceptance evidence;
 the scanner leaves it unchanged, including on recurrence, so the owner can make
-the explicit lifecycle decision. Scanner-managed closures may reopen only after
-the sustained-recurrence evidence described above.
+the explicit lifecycle decision. The scanner records its own managed closure and
+only that recorded closure may reopen after the sustained-recurrence evidence
+described above.
 A `pghero-repair-covers` marker declares coverage without transferring lifecycle
 ownership; scanner-origin finding or repair markers establish managed work.
 Explicitly superseded legacy issue links remain historical aliases and are not

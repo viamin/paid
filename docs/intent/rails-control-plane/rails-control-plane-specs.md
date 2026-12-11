@@ -300,6 +300,8 @@ failures when no tmux socket responds.
   per assessed repair with explicit member identities and evidence. Recovery
   SHALL adopt marked open or closed work even when observation rows already
   exist, preserve established ownership, and never duplicate an ambiguous write.
+  Adopting closed work SHALL NOT itself reopen it: recurrence may reopen only
+  a persisted scanner-owned closure, preserving manual or external closure.
   Embedded query text SHALL be literal-filtered and contain no credentials.
   *Tests:* `spec/services/development/pg_hero_overview/issue_filer_spec.rb`.
   *Design:* `rails-control-plane-design.md`, Repair assessment and ownership.
@@ -342,8 +344,9 @@ failures when no tmux socket responds.
   low call count, no traffic, history expiry, missing query shape, telemetry or
   counter reset, unavailable category, or incomplete collection SHALL NOT count
   as recovery evidence. The scanner SHALL require the same confirmation-window
-  spacing and call-count-advancing evidence before reopening a closed managed
-  slow-query repair, and SHALL retain externally managed work unchanged. A
+  spacing and call-count-advancing evidence before reopening a scanner-recorded
+  managed slow-query repair, and SHALL retain manually or externally closed work
+  unchanged. A
   query-shape replacement SHALL require explicit representative-execution or
   acceptance evidence: a repair plan SHALL record its declared acceptance
   requirement, a pending requirement SHALL keep the managed owner open with the

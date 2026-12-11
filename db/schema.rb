@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_11_120253) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -3590,6 +3590,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_003710) do
     t.text "rationale", default: "", null: false
     t.text "repair_key", null: false
     t.datetime "resolved_at"
+    t.datetime "scanner_closed_at", comment: "When this scanner last closed the managed GitHub issue."
     t.text "title", null: false
     t.datetime "updated_at", null: false
     t.index ["project_id", "database", "repair_key"], name: "index_pghero_repairs_on_project_database_key", unique: true

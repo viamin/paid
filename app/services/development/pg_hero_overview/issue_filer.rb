@@ -365,7 +365,7 @@ module Development
             repair.update!(resolved_at: repair.resolved_at || @now.call)
           elsif repair.acceptance_satisfied?
             write_issue(issue.number, state: "closed", body: refreshed_body(repair, members, issue))
-            repair.update!(resolved_at: repair.resolved_at || @now.call)
+            repair.update!(resolved_at: repair.resolved_at || @now.call, scanner_closed_at: @now.call)
             @counts[:closed] += 1
             @client.add_comment(@project.full_name, issue.number,
               "Recovery evidence confirmed for every covered finding; last observed #{members.map(&:last_seen_at).max.utc.iso8601}.") unless @dry_run
@@ -377,13 +377,13 @@ module Development
             publish_body(repair, members, issue)
           end
         elsif issue.state != "open"
-          return unless members.any? { |row| reopenable?(row) }
+          return unless repair.scanner_closed_at? && members.any? { |row| reopenable?(row) }
           write_issue(issue.number, state: "open", body: refreshed_body(repair, members, issue))
-          repair.update!(resolved_at: nil, issue_last_updated_at: @now.call)
+          repair.update!(resolved_at: nil, scanner_closed_at: nil, issue_last_updated_at: @now.call)
           @client.add_comment(@project.full_name, issue.number, "Covered finding observed again; reopening.") unless @dry_run
           @counts[:reopened] += 1
         else
-          repair.update!(resolved_at: nil) if repair.resolved_at?
+          repair.update!(resolved_at: nil, scanner_closed_at: nil) if repair.resolved_at? || repair.scanner_closed_at?
           marker = "<!-- pghero-overview-repair:"
           imported = !issue.body.to_s.include?(marker)
           covered = @snapshot.finding_keys(issue)

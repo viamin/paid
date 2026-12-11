@@ -88,8 +88,12 @@ RSpec.describe Development::PgHeroOverview::Scan do
   it "resumes publication without collecting or recording another observation" do
     scanner(findings: [ structural_finding ]).call
     row = PgHeroOverviewFinding.find_by!(project: project, finding_key: structural_finding.key)
+    accept_repair
+    expect(scanner(findings: []).call.closed).to eq(1)
+    expect(row.reload.repair.scanner_closed_at).to be_present
+    # A scan persisted recurrence but publication has not yet resumed.
+    row.update!(resolved_at: nil)
     original = row.attributes.slice("consecutive_observations", "last_seen_at")
-    remote.first.state = "closed"
     expect(Llm::Request).not_to receive(:call)
 
     result = scanner(collector: -> { raise "unexpected collection" }).call(publication_only: true)
