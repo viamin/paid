@@ -31,7 +31,7 @@ module FeatureIntents
     COALESCING_WINDOW = 30.seconds
     ARTIFACT_BATCH_SIZE = 10
 
-    queue_as :maintenance
+queue_as :within_1_hour
 
     good_job_control_concurrency_with(
       enqueue_limit: 1,

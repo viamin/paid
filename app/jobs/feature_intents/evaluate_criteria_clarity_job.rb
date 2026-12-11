@@ -7,7 +7,7 @@ module FeatureIntents
   # rather than on Inbox render.
   # @spec FEATURE-APPROVAL-011
   class EvaluateCriteriaClarityJob < ApplicationJob
-    queue_as :low_priority
+queue_as :within_5_minutes
 
     discard_on ActiveRecord::RecordNotFound
 

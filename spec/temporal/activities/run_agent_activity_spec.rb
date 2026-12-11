@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "open3"
+require "tmpdir"
 
 # @spec PROMPT-EVOLUTION-003, RUNNER-FALLBACK-001, RUNNER-FALLBACK-002, RUNNER-FALLBACK-011, RUNNER-FALLBACK-012
 RSpec.describe Activities::RunAgentActivity do
@@ -42,6 +44,7 @@ RSpec.describe Activities::RunAgentActivity do
       install_git_hooks: nil,
       install_co_author_hook: nil
     )
+    allow(git_ops).to receive(:with_preserved_dependency_locks).and_yield
 
     # Fallback reprovisioning reaches AgentRun#provision_container, which
     # derives and persists execution authority grants (RDR-058) before
@@ -3513,6 +3516,9 @@ RSpec.describe Activities::RunAgentActivity do
 
       # @spec QUALITY-LOOPS-011
       it "retains coding pre-commit checks before automatic commits" do
+        allow(PreCommitRequirement).to receive(:resolve).and_return([
+          instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "test")
+        ])
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
         expect(PreCommitRequirements::Evaluate).to receive(:call).with(agent_run: agent_run)
           .ordered.and_return({ passed: true, results: [], blocking: false })
@@ -3521,6 +3527,131 @@ RSpec.describe Activities::RunAgentActivity do
         result = activity.execute(agent_run_id: agent_run.id)
 
         expect(result).to include(success: true, has_changes: false)
+      end
+
+      context "with a native dependency lockfile" do
+        let(:git_ops) { Containers::GitOperations.new(container_service: container_service, agent_run: agent_run) }
+        let(:directory) { Dir.mktmpdir("paid-verification-lock") }
+        let(:lockfile) { File.join(directory, "Gemfile.lock") }
+        let(:original) { "GEM\n  remote: https://rubygems.org/\n  specs:\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n\nBUNDLED WITH\n   4.0.14\n" }
+
+        before do
+          allow(PreCommitRequirement).to receive(:resolve).and_return([
+            instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "test")
+          ])
+          File.write(lockfile, original)
+          allow(git_ops).to receive(:with_preserved_dependency_locks).and_call_original
+          system("git", "init", "--quiet", directory, exception: true)
+          system("git", "-C", directory, "add", "--", "Gemfile.lock", exception: true)
+          allow(git_ops).to receive(:has_changes_since?).and_return(true)
+          allow(container_service).to receive(:execute) do |command, **|
+            if command.is_a?(Array) && command.first.in?(%w[git bash])
+              stdout, stderr, status = Open3.capture3(*command, chdir: directory)
+              stdout = Containers::Provision.allocate.send(:normalize_output_chunk, stdout)
+              Containers::Provision::Result.new(success: status.success?,
+                data: { stdout: stdout, stderr: stderr, exit_code: status.exitstatus },
+                error: status.success? ? nil : "native command failed")
+            else
+              exec_success
+            end
+          end
+        end
+
+        after { FileUtils.remove_entry(directory) }
+
+        # @spec CONTAINER-RUNTIME-085
+        it "refuses incidental lockfile changes without publishing or discarding the work" do
+          changed = original.sub("4.0.14", "4.0.15")
+          allow(PreCommitRequirements::Evaluate).to receive(:call) do
+            File.write(lockfile, changed)
+            { passed: true, results: [], blocking: false }
+          end
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError) do |error|
+            expect(error.type).to eq("PostRunBookkeepingFailed")
+            expect(error.message).to include("Gemfile.lock", "Bundler", "retry")
+          end
+          expect(File.read(lockfile)).to eq(changed)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "retains intentional dependency edits already present before verification" do
+          changed = original.sub("4.0.14", "4.0.15")
+          File.write(lockfile, changed)
+          allow(PreCommitRequirements::Evaluate).to receive(:call)
+            .and_return({ passed: true, results: [], blocking: false })
+          expect(git_ops).to receive(:commit_uncommitted_changes).and_return(true)
+
+          result = activity.execute(agent_run_id: agent_run.id)
+
+          expect(result).to include(success: true, has_changes: true)
+          expect(File.read(lockfile)).to eq(changed)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "retains an intentional lockfile deletion already present before verification" do
+          File.unlink(lockfile)
+          allow(PreCommitRequirements::Evaluate).to receive(:call)
+            .and_return({ passed: true, results: [], blocking: false })
+          expect(git_ops).to receive(:commit_uncommitted_changes).and_return(true)
+
+          expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true, has_changes: true)
+          expect(File).not_to exist(lockfile)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "refuses unavailable lockfile inspection before running verification or committing" do
+          allow(container_service).to receive(:execute)
+            .with(array_including("paid-git-paths", "ls-files"), anything)
+            .and_return(Containers::Provision::Result.failure(error: "inspection unavailable"))
+          expect(PreCommitRequirements::Evaluate).not_to receive(:call)
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError) do |error|
+            expect(error.type).to eq("PostRunBookkeepingFailed")
+            expect(error.message).to include("restore Git validation and retry")
+          end
+          expect(File.read(lockfile)).to eq(original)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "retains ordinary fail-closed handling when the verification service itself fails" do
+          allow(PreCommitRequirements::Evaluate).to receive(:call).and_raise("verification service unavailable")
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect(activity.execute(agent_run_id: agent_run.id)).to include(success: false, error: "pre_commit_requirements_failed")
+          expect(File.read(lockfile)).to eq(original)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "propagates cancellation during lockfile inspection without committing" do
+          cancellation = Temporalio::Error::CanceledError.new("cancelled lock inspection")
+          allow(container_service).to receive(:execute).with(array_including("paid-git-paths", "ls-files"), anything).and_raise(cancellation)
+          expect(PreCommitRequirements::Evaluate).not_to receive(:call)
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError) { |error| expect(error).to equal(cancellation) }
+          expect(File.read(lockfile)).to eq(original)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "propagates post-run reconnect cancellation without retrying or committing" do
+          cancellation = Temporalio::Error::CanceledError.new("cancelled reconnect")
+          attempts = 0
+          allow(Containers::Provision).to receive(:reconnect) do
+            attempts += 1
+            raise cancellation if attempts == 2
+
+            container_service
+          end
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError) { |error| expect(error).to equal(cancellation) }
+          expect(attempts).to eq(2)
+        end
       end
 
       context "when the run is a layered-verification audit" do
@@ -3850,6 +3981,9 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       it "does not retry permanent container-not-found reconnect failures" do
+        allow(PreCommitRequirement).to receive(:resolve).and_return([
+          instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "test")
+        ])
         allow(activity).to receive(:sleep)
         stub_reconnect_not_found_on_second_attempt
 
@@ -3859,7 +3993,7 @@ RSpec.describe Activities::RunAgentActivity do
           aggregate_failures do
             expect(error.type).to eq("PostRunBookkeepingFailed")
             expect(error.non_retryable).to be(true)
-            expect(error.message).to include("Post-run commit_uncommitted_changes failed after 1 attempts")
+            expect(error.message).to include("Post-run dependency_lockfile_inspection failed after 1 attempts")
             expect(error.message).to include("Containers::Provision::ProvisionError")
             expect(error.message).to include("not found")
           end
@@ -7735,6 +7869,26 @@ RSpec.describe Activities::RunAgentActivity do
 
         # The cache must produce distinct plans — not reuse the first one
         expect(plan_with_mcp).not_to eq(plan_without_mcp)
+      end
+    end
+  end
+
+  describe "#evaluate_pre_commit_requirements without runnable checks" do
+    [ :none, :performance_only, :after_commit_only ].each do |configuration|
+      it "avoids container inspection for #{configuration}" do # @spec CONTAINER-RUNTIME-085
+        requirements = case configuration
+        when :none then []
+        when :performance_only then [ instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "performance_measurement") ]
+        else [ instance_double(PreCommitRequirement, run_before_commit?: false, check_type: "test") ]
+        end
+        expect(PreCommitRequirement).to receive(:resolve).once.and_return(requirements)
+        allow(PreCommitRequirements::Evaluate).to receive(:call).and_call_original
+        expect(activity).not_to receive(:reconnect_container)
+        expect(git_ops).not_to receive(:with_preserved_dependency_locks)
+
+        result = activity.send(:evaluate_pre_commit_requirements, agent_run)
+
+        expect(result).to eq(passed: true, results: [], blocking: false)
       end
     end
   end

@@ -112,25 +112,6 @@ RSpec.describe Containers::ServiceProvisioner do
     [ agent_network, infra_network ]
   end
 
-  def stub_legacy_conflict_recreate(service_host:, running_container:, new_container:, legacy_json:)
-    call_count = 0
-
-    allow(Docker::Image).to receive(:create)
-    allow(Docker::Container).to receive(:create) do
-      call_count += 1
-      raise Docker::Error::ConflictError, "Conflict. The container name is already in use" if call_count == 1
-
-      new_container
-    end
-    allow(Docker::Container).to receive(:get).with(service_host).and_return(running_container)
-    allow(running_container).to receive_messages(json: legacy_json, stop: nil, delete: nil)
-    allow(new_container).to receive(:start)
-    allow(provisioner).to receive(:docker_healthcheck_status).and_return(nil)
-    allow(Containers::TcpHealthProbe).to receive(:open?).and_return(true)
-    allow(Docker::Container).to receive(:get).with(new_container.id).and_return(new_container)
-    allow(new_container).to receive(:exec).and_return([ [ "(0 rows)" ], [], 0 ])
-  end
-
   def stub_legacy_conflict_adopt(service_host:, running_container:, legacy_json:)
     allow(Docker::Image).to receive(:create)
     allow(Docker::Container).to receive(:create)
@@ -144,7 +125,7 @@ RSpec.describe Containers::ServiceProvisioner do
   end
 
   def stub_postgres_container_start(container_id)
-    docker_container = instance_double(Docker::Container, id: container_id, info: {})
+    docker_container = instance_double(Docker::Container, id: container_id, info: {}, json: {})
     allow(Docker::Image).to receive(:create)
     allow(Docker::Container).to receive(:create).and_return(docker_container)
     allow(docker_container).to receive(:start)
@@ -470,7 +451,7 @@ RSpec.describe Containers::ServiceProvisioner do
         allow(Docker::Container).to receive(:get).with("dead123")
           .and_raise(Docker::Error::NotFoundError)
 
-        new_container = instance_double(Docker::Container, id: "new456", info: {})
+        new_container = instance_double(Docker::Container, id: "new456", info: {}, json: {})
         allow(Docker::Image).to receive(:create)
         allow(Docker::Container).to receive(:create).and_return(new_container)
         allow(new_container).to receive(:start)
@@ -502,7 +483,7 @@ RSpec.describe Containers::ServiceProvisioner do
       end
 
       it "cleans up the Docker container on failure" do
-        docker_container = instance_double(Docker::Container, id: "leak123", info: {})
+        docker_container = instance_double(Docker::Container, id: "leak123", info: {}, json: {})
         allow(Docker::Image).to receive(:create)
         allow(Docker::Container).to receive(:create).and_return(docker_container)
         allow(docker_container).to receive(:start)
@@ -519,14 +500,14 @@ RSpec.describe Containers::ServiceProvisioner do
         expect { provisioner.provision(agent_run) }
           .to raise_error(Containers::ServiceProvisioner::Error, /Failed to start/)
 
-        expect(docker_container).to have_received(:stop).with(timeout: 10)
+        expect(docker_container).to have_received(:stop).with("timeout" => 10)
         expect(docker_container).to have_received(:delete).with(force: true, v: true)
         expect(service_container.reload.status).to eq("error")
         expect(service_container.docker_container_id).to be_nil
       end
 
       it "still deletes the container when stop raises ClientError during cleanup" do
-        docker_container = instance_double(Docker::Container, id: "leak456", info: {})
+        docker_container = instance_double(Docker::Container, id: "leak456", info: {}, json: {})
         allow(Docker::Image).to receive(:create)
         allow(Docker::Container).to receive(:create).and_return(docker_container)
         allow(docker_container).to receive(:start)
@@ -645,7 +626,7 @@ RSpec.describe Containers::ServiceProvisioner do
       end
 
       it "removes stale stopped container and retries" do
-        new_container = instance_double(Docker::Container, id: "new789", info: {})
+        new_container = instance_double(Docker::Container, id: "new789", info: {}, json: {})
         stale = stub_stale_container_retry(service_host, stale_json, new_container, provisioner)
 
         result = provisioner.provision(agent_run)
@@ -770,7 +751,7 @@ RSpec.describe Containers::ServiceProvisioner do
 
     context "with environment variable generation" do
       let(:docker_container) do
-        instance_double(Docker::Container, id: "test123", info: {}).tap do |c|
+        instance_double(Docker::Container, id: "test123", info: {}, json: {}).tap do |c|
           allow(c).to receive(:start)
           allow(c).to receive(:exec).and_return([ [ "(0 rows)" ], [], 0 ])
         end
@@ -1333,7 +1314,7 @@ RSpec.describe Containers::ServiceProvisioner do
       create(:project_service_container, project: project, service_container: service_container)
       allow(Containers::Provision).to receive(:ensure_network!)
       allow(Docker::Image).to receive(:create)
-      docker_container = instance_double(Docker::Container, id: "m123", info: {})
+      docker_container = instance_double(Docker::Container, id: "m123", info: {}, json: {})
       allow(docker_container).to receive(:start)
       allow(docker_container).to receive(:exec).and_return([ [ "(0 rows)" ], [], 0 ])
       allow(Docker::Container).to receive(:create).and_return(docker_container)
@@ -1524,7 +1505,7 @@ RSpec.describe Containers::ServiceProvisioner do
 
       provisioner.cleanup(agent_run)
 
-      expect(docker_container).to have_received(:stop).with(timeout: 10)
+      expect(docker_container).to have_received(:stop).with("timeout" => 10)
       expect(docker_container).to have_received(:delete).with(force: true, v: true)
       expect(service_container.reload.status).to eq("stopped")
     end

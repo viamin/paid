@@ -211,7 +211,18 @@ for known unchanged, mixed or stopped cohorts, starts without repeating complete
 setup when that phase was recorded, and verifies a completed target without a
 new stop or pull. Unsupported journal coverage or unknown identities defer;
 recovery retains normal Git-failure-lock handling and never renews actor
-allowances. Migration-sensitive updates
+allowances. A historical acknowledged generation recorded as stopped may be
+explicitly retired through `worker_admission.py --mode retire` without
+controlling today's workers. Retirement requires
+serialized controller ownership, exact original-process absence, a stable
+supervisor-identified current cohort covering both roles, and no request on any
+recorded launch gate. Unknown identity, visibility, ownership or a changing
+cohort defers retirement. Preserve the original journal in an owned archive and
+record the observed current cohort separately. Retirement neither acknowledges
+current quiescence nor authorizes stop, resume or adoption; a subsequent drain
+must obtain its own complete acknowledgement.
+
+Migration-sensitive updates
 fetch and pin the exact target before draining; the later fast-forward pull
 cannot silently select a newer main. The Bash client retains its original
 CLOEXEC coprocess descriptors, reads durable completion before closing them,
@@ -317,6 +328,45 @@ Legacy workers and supervisors that cannot isolate retirement retain the
 existing drained bootstrap path.
 After a managed generation exists, validation failures cannot fall through to
 an unrelated whole-supervisor restart.
+
+Devcontainer startup provisions the Docker networks and Qdrant before
+application setup. An executor transition leaves startup to its recorded
+operating workspace. An active managed generation uses the controller's
+`startup` mode: live supervisors retain ownership; after a container restart,
+readiness predating PID 1, absent recorded PIDs, no live operating services,
+and refused supervisor sockets authorize relaunch of the recorded immutable
+source and operating databases. Startup checks Ruby dependencies and signing identity,
+and builds JavaScript and CSS before launching services. Asset preparation uses
+the primary checkout's Yarn build commands and dependency tree; a failed build
+defers, so a watcher waiting for an interactive package install cannot count as
+prepared assets. Startup
+recreates the shared slot pool through the workers, and verifies fresh Temporal
+and GoodJob readiness. It does not pull, install dependencies, run migrations,
+or replace an incomplete handoff. Unknown or partial state fails visibly.
+
+Normal launch and cold startup share worker readiness verification. Cold startup
+retains the old readiness records until workers replace them, then requires new
+boot identities and unchanged operating databases/queues before accepting them.
+It reuses the recorded standby Procfile and releases admission through the existing
+handoff controller only after those checks and supervisor verification succeed.
+A failed launch preserves those records for diagnosis or a safe retry. Supervisor
+status uses the admission controller's bounded parser; retired Temporal rows in
+the primary supervisor may remain dead while the dedicated worker supervisor
+must be healthy. Later updater discovery recognizes the recorded operating
+source as well as the primary checkout, with the same user and socket checks.
+The worker supervisor runs from the immutable generation source. The primary
+supervisor continues to run from the primary checkout so later fast-forwards
+and web restarts adopt the checkout that `update_primary` advances.
+
+Both cold recovery and same-boot re-runs verify the primary web service before
+reporting startup success, mirroring the executor transition's web boundary:
+within the startup observation budget, exactly one live descendant of the
+primary supervisor's web row must run from the primary checkout, own every IPv4
+loopback port-3000 listener, and answer `/up`, the compiled stylesheet, and the
+compiled JavaScript bundle with non-empty 200 responses. A Puma process that is
+merely running cannot satisfy startup while the application is unavailable;
+the bounded probe retries until the web binds, and the last concrete failure
+surfaces when the budget expires.
 
 A replacement boots in standby with the operating database names and shared
 slot pool, isolated readiness, inherited operating configuration and available

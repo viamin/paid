@@ -54,53 +54,50 @@ RSpec.describe "Worker pool load behavior" do
 
   describe "GoodJob queue prioritization" do
     {
-      ProcessRunQueueJob => "default",
-      DiagnoseErrorJob => "default",
-      HumanFeedbackCollectionJob => "low_priority",
-      GithubTokenValidationJob => "default",
-      AutoPickEligibilitySweepJob => "maintenance",
-      AutoPickQueueBackfillJob => "maintenance",
-      DockerOrphanCleanupJob => "maintenance",
-      StaleRunDetectorJob => "maintenance",
-      PollWorkflowHealthCheckJob => "maintenance",
-      TemporalPatchGuardSweepJob => "maintenance",
-      WorktreeOrphanCleanupJob => "maintenance",
-      AgentRunResourceJanitorJob => "maintenance",
-      ServiceContainerReconciliationJob => "maintenance",
-      RecoverMissingPullRequestLabelsJob => "maintenance",
-      PartialCloseoutAcceptanceAuditSweepJob => "maintenance",
-      FeatureIntents::ReconcileDesignArtifactsPageJob => "maintenance",
-      KnowledgeAuditRetentionJob => "maintenance",
-      ContainerMetricsCollectionJob => "metrics",
-      ServiceContainerMetricsCollectionJob => "metrics",
-      QualityMetricsCollectionJob => "metrics",
-      AbTestAnalysisCheckJob => "metrics",
-      AbTestAnalysisJob => "metrics",
-      EmbedChunksJob => "knowledge",
-      EnqueueKnowledgeCollectionJob => "knowledge",
-      RunCollectorsJob => "knowledge",
-      RunCollectorBatchJob => "knowledge",
-      RunCollectorContinuationJob => "knowledge",
-      StyleGuideExtractionJob => "knowledge",
-      StyleGuideCompressionJob => "knowledge",
-      DashboardBroadcastJob => "low_priority",
-      LiveDashboardBroadcastJob => "low_priority",
-      DelayedHumanFeedbackCollectionJob => "low_priority"
+      ProcessRunQueueJob => "within_30_seconds",
+      DiagnoseErrorJob => "within_5_minutes",
+      HumanFeedbackCollectionJob => "within_1_hour",
+      GithubTokenValidationJob => "within_30_seconds",
+      AutoPickEligibilitySweepJob => "within_5_minutes",
+      AutoPickQueueBackfillJob => "within_5_minutes",
+      DockerOrphanCleanupJob => "within_5_minutes",
+      StaleRunDetectorJob => "within_30_seconds",
+      PollWorkflowHealthCheckJob => "within_30_seconds",
+      TemporalPatchGuardSweepJob => "within_5_minutes",
+      WorktreeOrphanCleanupJob => "within_5_minutes",
+      AgentRunResourceJanitorJob => "within_30_seconds",
+      ServiceContainerReconciliationJob => "within_30_seconds",
+      RecoverMissingPullRequestLabelsJob => "within_5_minutes",
+      PartialCloseoutAcceptanceAuditSweepJob => "within_5_minutes",
+      FeatureIntents::ReconcileDesignArtifactsPageJob => "within_1_hour",
+      KnowledgeAuditRetentionJob => "within_1_hour",
+      ContainerMetricsCollectionJob => "within_30_seconds",
+      ServiceContainerMetricsCollectionJob => "within_30_seconds",
+      QualityMetricsCollectionJob => "within_1_hour",
+      AbTestAnalysisCheckJob => "within_1_hour",
+      AbTestAnalysisJob => "within_1_hour",
+      EmbedChunksJob => "within_5_minutes",
+      EnqueueKnowledgeCollectionJob => "within_5_minutes",
+      RunCollectorsJob => "within_5_minutes",
+      RunCollectorBatchJob => "within_5_minutes",
+      RunCollectorContinuationJob => "within_5_minutes",
+      StyleGuideExtractionJob => "within_1_hour",
+      StyleGuideCompressionJob => "within_1_hour",
+      DashboardBroadcastJob => "within_5_seconds",
+      LiveDashboardBroadcastJob => "within_5_seconds",
+      DelayedHumanFeedbackCollectionJob => "within_1_hour"
     }.each do |job_class, expected_queue|
       it "assigns #{job_class} to the #{expected_queue} queue" do
         expect(job_class.new.queue_name).to eq(expected_queue)
       end
     end
 
-    it "lists queue pools in configured order" do
+    it "serves every latency queue in a separate pool" do
       queue_order = Rails.application.config.good_job.queues
         .split(";")
-        .map { |entry| entry.split(":").first }
+        .map { |entry| entry.split(":").first.split(",").first }
 
-      expect(queue_order.index("default")).to be < queue_order.index("maintenance")
-      expect(queue_order.index("maintenance")).to be < queue_order.index("metrics")
-      expect(queue_order.index("metrics")).to be < queue_order.index("knowledge")
-      expect(queue_order.index("knowledge")).to be < queue_order.index("low_priority")
+      expect(queue_order).to match_array(%w[within_5_seconds within_30_seconds within_5_minutes within_1_hour shadow_evaluation])
     end
 
     it "allocates per-queue thread caps that sum to max_threads" do

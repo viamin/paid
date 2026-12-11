@@ -30,6 +30,7 @@ require Rails.root.join("db/migrate/20261116080000_create_staged_closeout_adopti
 require Rails.root.join("db/migrate/20261117100000_create_project_delegation_intent_checkpoints")
 require Rails.root.join("db/migrate/20261123000000_secure_conflict_repair_scope_evidences")
 require Rails.root.join("db/migrate/20261124133739_enable_tenant_rls_on_shared_delivery_evidence_associations")
+require Rails.root.join("db/migrate/20261202063828_create_pull_request_implementation_links")
 
 RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENCE-001
   around do |example|
@@ -375,6 +376,23 @@ RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENC
     end
   end
 
+  it "isolates pull request implementation links and rejects cross-project references" do # @spec POSTGRESQL-PERSISTENCE-001 PRIORITY-LABEL-SYNC-006
+    link, pull_request, issue, other_project_issue, cross_tenant_issue = implementation_link_scope
+    expect(rls_flags("pull_request_implementation_links"))
+      .to include("relrowsecurity" => true, "relforcerowsecurity" => true)
+
+    as_restricted_role do
+      described_class.with(account_a) do
+        expect(PullRequestImplementationLink.all).to contain_exactly(link)
+        expect_rls_rejection { insert_pull_request_implementation_link(pull_request, other_project_issue) }
+        expect_rls_rejection { insert_pull_request_implementation_link(pull_request, cross_tenant_issue) }
+        expect_db_rejection(/duplicate key/) do
+          insert_pull_request_implementation_link(pull_request, issue)
+        end
+      end
+    end
+  end
+
   it "does not return tenant rows without tenant context" do # @spec POSTGRESQL-PERSISTENCE-001
     described_class.with_system_access { create(:project, account: account_a) }
 
@@ -557,6 +575,8 @@ RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENC
       CreateStagedCloseoutAdoption.new.enable_tenant_rls
       EnableTenantRlsOnSharedDeliveryEvidenceAssociations.new.down if shared_delivery_evidence_has_rls?
       EnableTenantRlsOnSharedDeliveryEvidenceAssociations.new.up
+      CreatePullRequestImplementationLinks.new.disable_tenant_rls
+      CreatePullRequestImplementationLinks.new.enable_tenant_rls
       EnableRlsOnNotificationRuleStates.new.up
       EnableRlsOnKnowledgeUsageStats.new.up unless knowledge_usage_stats_has_rls?
       EnableRlsOnLlmOutputMetrics.new.up unless llm_output_metrics_has_rls?
@@ -587,6 +607,40 @@ RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENC
     ActiveRecord::Base.connection.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO paid_rls_spec")
     ActiveRecord::Base.connection.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO paid_rls_spec")
     ActiveRecord::Base.connection.execute("GRANT paid_rls_spec TO current_user")
+  end
+
+
+  def insert_pull_request_implementation_link(pull_request, issue)
+    PullRequestImplementationLink.insert_all!([ {
+      pull_request_id: pull_request.id,
+      issue_id: issue.id,
+      evidence: "closing_reference",
+      created_at: Time.current,
+      updated_at: Time.current
+    } ])
+  end
+
+  def implementation_link_scope
+    described_class.with_system_access do
+      project = create(:project, account: account_a)
+      pull_request = create(:issue, :pull_request, project:)
+      issue = create(:issue, project:)
+      link = create(:pull_request_implementation_link, pull_request:, issue:)
+      other_project_issue = create(:issue, project: create(:project, account: account_a))
+      cross_tenant_project = create(:project, account: account_b)
+      cross_tenant_issue = create(:issue, project: cross_tenant_project)
+      create(:pull_request_implementation_link,
+        pull_request: create(:issue, :pull_request, project: cross_tenant_project), issue: cross_tenant_issue)
+      [ link, pull_request, issue, other_project_issue, cross_tenant_issue ]
+    end
+  end
+
+  def rls_flags(table)
+    ActiveRecord::Base.connection.select_one(<<~SQL.squish)
+      SELECT relrowsecurity, relforcerowsecurity
+      FROM pg_class
+      WHERE oid = #{ActiveRecord::Base.connection.quote(table)}::regclass
+    SQL
   end
 
   def knowledge_recommendations_has_rls?

@@ -77,14 +77,15 @@ module Containers
       end
 
       def start_container(container, deadline: nil, execution_permit: nil)
-        info = with_deadline(container, deadline) { container.info }
+        info = with_deadline(container, deadline) { container.json }
         deadline = ExecutionAdmission::ImagePermit.authorize_start!(backend: self, container: container,
           info: info, permit: execution_permit, deadline: deadline)
         with_deadline(container, deadline) { container.start }
       end
 
+      # @spec CONTAINER-RUNTIME-082
       def stop_container(container, deadline: nil, **options)
-        with_deadline(container, deadline) { container.stop(**options) }
+        with_deadline(container, deadline) { container.stop(options.stringify_keys) }
       end
 
       def delete_container(container, deadline: nil, **options)

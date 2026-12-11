@@ -102,7 +102,8 @@ RSpec.describe StagedCiWorkflow, :no_db do
   # @spec TEST-SUITE-054
   it "retains full normal-test, coverage, system, security, and CodeQL coverage" do
     ci = workflow("ci")
-    expect(ci.fetch("jobs").fetch("test-shards").fetch("strategy").fetch("matrix").fetch("shard")).to eq([ 0, 1, 2, 3, 4 ])
+    expect(ci.fetch("jobs").fetch("test-shards").fetch("strategy").fetch("matrix").fetch("shard"))
+      .to eq("${{ fromJSON(needs.mcp-write-tool-inventory.outputs.shards) }}")
     expect(ci.fetch("jobs").fetch("test").fetch("steps").map { |step| step["run"] }.join("\n")).to include("bin/rspec-coverage")
     expect(workflow("system_tests").fetch(true)).to have_key("pull_request")
     expect(workflow("security").fetch(true)).to have_key("pull_request")

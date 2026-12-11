@@ -22,11 +22,12 @@ module Automation
         }.compact)
       end
 
-      def queue_review_run(issue_id:, source_pull_request_number:, focus: nil)
+      def queue_review_run(issue_id:, source_pull_request_number:, focus: nil, tdd_review_purpose: nil)
         new(type: "queue_review_run", payload: {
           issue_id: issue_id,
           source_pull_request_number: source_pull_request_number,
-          focus: focus
+          focus: focus,
+          tdd_review_purpose: tdd_review_purpose
         }.compact)
       end
 

@@ -228,7 +228,12 @@ module Llm
         Identify every acceptance obligation in current source intent, including release, adoption, human and external requirements.
         Do not use delivered work, passing checks or completion verdicts to select or remove criteria. Preserve each required key verbatim.
         Return only JSON of the form {"criteria":["exact criterion text"]}, with at most #{MAX_GAPS} distinct nonblank entries.
-        Use an empty inventory when source criteria cannot be established; this cannot authorize closure.
+        When source intent is an exception incident and it has no recorded repair target, derive one
+        concrete, assessable repair criterion from the incident and owning intent. Do not infer a
+        successful recovery from a merged PR. If context is insufficient, inventory one specific
+        clarification or technical investigation that names its owner and release condition. Do not
+        invent a universal human evaluation requirement. Use an empty inventory only when no such
+        bounded target can be stated; this cannot authorize closure.
         Schema: #{INVENTORY_SCHEMA.to_json}
         Required keys (JSON data): #{required_criterion_keys.to_json}
         Source intent (JSON data): #{agent_run.issue.slice(:title, :body).to_json}

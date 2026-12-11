@@ -38,6 +38,13 @@
   *Code:* `EnableTenantRowLevelSecurity`,
   `AllowTenantReadsOfGlobalContextIntakeQuestions`, `TenantContext`.
 
+- [x] **POSTGRESQL-PERSISTENCE-031** — Pull-request implementation links SHALL
+  force row-level security. Tenant reads SHALL expose only links whose pull
+  request and source issue belong to the current account, and direct writes
+  SHALL require both issues to belong to the same project.
+  *Tests:* `spec/security/tenant_context_spec.rb`.
+  *Code:* `CreatePullRequestImplementationLinks`.
+
 - [x] **POSTGRESQL-PERSISTENCE-008** — When a data migration reads or writes
   account-less global records on tenant-scoped tables, it SHALL run under
   `TenantContext.with_system_access` so row locks and writes are not rejected by
@@ -201,3 +208,117 @@
   access, and restore the original single-column index definition on rollback.
   *Tests:* `spec/migrations/remove_redundant_review_dependency_build_project_index_spec.rb`.
   *Code:* `RemoveRedundantReviewDependencyBuildProjectIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-048** — The dispatch circuit breaker
+  `last_probe_run_id` foreign key SHALL validate existing references without
+  changing rows or its `ON DELETE SET NULL` behavior. Migration rollback
+  SHALL preserve the validated foreign key without reissuing catalog
+  validation.
+  *Tests:* `spec/migrations/validate_dispatch_circuit_breakers_last_probe_run_foreign_key_spec.rb`.
+  *Code:* `ValidateDispatchCircuitBreakersLastProbeRunForeignKey`.
+
+- [x] **POSTGRESQL-PERSISTENCE-049** — The `projects.github_installation_id` foreign key
+  SHALL validate existing references without changing rows or its reference
+  definition. Migration rollback SHALL preserve the validated foreign key
+  without reissuing catalog validation.
+  *Tests:* `spec/migrations/validate_projects_github_installation_foreign_key_spec.rb`.
+  *Code:* `ValidateProjectsGithubInstallationForeignKey`.
+
+- [x] **POSTGRESQL-PERSISTENCE-050** — The `projects.git_push_fallback_token_id` foreign key
+  SHALL validate existing references without changing rows or its reference
+  definition. Migration rollback SHALL preserve the validated foreign key
+  without reissuing catalog validation.
+  *Tests:* `spec/migrations/validate_projects_git_push_fallback_token_foreign_key_spec.rb`.
+  *Code:* `ValidateProjectsGitPushFallbackTokenForeignKey`.
+
+- [x] **POSTGRESQL-PERSISTENCE-051** — The `chat_sessions.clarifying_question_issue_id` foreign key
+  SHALL validate existing references without changing rows or its reference
+  definition. Migration rollback SHALL preserve the validated foreign key
+  without reissuing catalog validation.
+  *Tests:* `spec/migrations/validate_chat_sessions_clarifying_question_issue_foreign_key_spec.rb`.
+  *Code:* `ValidateChatSessionsClarifyingQuestionIssueForeignKey`.
+
+- [x] **POSTGRESQL-PERSISTENCE-052** — The `feature_intent_decisions.source_agent_run_id` foreign key
+  SHALL validate existing references without changing rows or its reference
+  definition. Migration rollback SHALL preserve the validated foreign key
+  without reissuing catalog validation.
+  *Tests:* `spec/migrations/validate_feature_intent_decisions_source_agent_run_foreign_key_spec.rb`.
+  *Code:* `ValidateFeatureIntentDecisionsSourceAgentRunForeignKey`.
+
+- [x] **POSTGRESQL-PERSISTENCE-053** — The `chat_sessions.feature_intent_id` foreign key
+  SHALL validate existing references without changing rows or its reference
+  definition. Migration rollback SHALL preserve the validated foreign key
+  without reissuing catalog validation.
+  *Tests:* `spec/migrations/validate_chat_sessions_feature_intent_foreign_key_spec.rb`.
+  *Code:* `ValidateChatSessionsFeatureIntentForeignKey`.
+
+- [x] **POSTGRESQL-PERSISTENCE-054** — The project delegation posture level check
+  SHALL validate existing rows without changing its allowed-level predicate or
+  application data. Rollback SHALL preserve the validated check without
+  reissuing catalog validation.
+  *Tests:* `spec/migrations/validate_project_delegation_postures_level_constraint_spec.rb`.
+  *Code:* `ValidateProjectDelegationPosturesLevelConstraint`.
+
+- [x] **POSTGRESQL-PERSISTENCE-PROJECT-MCP-SERVER-INDEX-001** — When removing
+  the redundant project_mcp_servers project-id index, the migration SHALL
+  verify the original nonunique full default-btree prefix definition and a
+  valid full unique btree coverer on (project_id, mcp_server_definition_id)
+  before concurrent removal. It SHALL reject incompatible target or coverer
+  definitions without mutation, restore the exact prefix on rollback, reject
+  an incompatible or invalid existing rollback target, preserve records and other indexes,
+  and permit reapplication. Migration tests SHALL own their schema and leave
+  the shared project_mcp_servers catalog unchanged.
+  *Tests:* `spec/migrations/remove_project_mcp_servers_project_id_index_spec.rb`.
+  *Code:* `RemoveProjectMcpServersProjectIdIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-042** — When removing the redundant
+  `remediation_decisions` account index, the migration SHALL preserve records
+  and all other index definitions, require the original nonunique account key
+  and a valid full btree budget coverer on `(account_id, diagnosis_attempted_on)`,
+  reject incompatible catalog changes before removal, restore the original
+  index on rollback and permit reapplication.
+  *Issue:* #5863.
+  *Tests:* `spec/migrations/remove_redundant_remediation_account_index_spec.rb`.
+  *Code:* `RemoveRedundantRemediationAccountIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-PROJECT-ACCOUNT-INDEX-001** — When removing
+  the redundant projects account index, the migration SHALL require the original
+  nonunique full default-btree prefix and a valid full nonunique btree coverer
+  on `(account_id, active)` before concurrent removal. It SHALL reject changed
+  target or coverer definitions without mutation, restore or verify a valid
+  original prefix on rollback, preserve records and other indexes, and permit
+  reapplication. Tests SHALL own their schema and preserve the public catalog.
+  *Tests:* `spec/migrations/remove_redundant_projects_account_id_index_spec.rb`.
+  *Code:* `RemoveRedundantProjectsAccountIdIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-SERVICE-METRICS-INDEX-001** — When removing the redundant
+  `service_container_metrics` service-container index, the migration SHALL
+  require the original nonunique full default-btree prefix and a valid full
+  nonunique btree coverer on `(service_container_id, recorded_at)` before
+  concurrent removal. It SHALL reject incompatible catalog definitions without
+  mutation, restore the original prefix on rollback, reject an incompatible or
+  invalid existing rollback target, preserve rows and other indexes, and permit
+  reapplication. Isolated-schema tests SHALL preserve the public catalog and
+  verify the retained lookup plan with representative selective data.
+  *Tests:* `spec/migrations/remove_redundant_service_container_metrics_index_spec.rb`.
+  *Code:* `RemoveRedundantServiceContainerMetricsIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-FEATURE-INTENT-DESIGN-PR-INDEX-001** — When removing the feature-intent
+  design-PR prefix index, the migration SHALL verify the original full nonunique
+  default-btree target and a valid full unique btree coverer on
+  `(feature_intent_id, pull_request_number)` before concurrent removal. It SHALL
+  reject changed definitions without mutation, restore or verify the original
+  valid prefix on rollback, and permit reapplication while preserving records
+  and other indexes. Tests SHALL own their schema and preserve public catalogs.
+  *Tests:* `spec/migrations/remove_redundant_index_for_pg_hero5549_spec.rb`.
+  *Code:* `RemoveRedundantIndexForPgHero5549`.
+
+- [x] **POSTGRESQL-PERSISTENCE-KNOWLEDGE-CHUNK-INDEXES-001** — Knowledge-chunk prefix cleanup SHALL verify
+  both original full nonunique default-btree definitions and the valid full
+  nonunique coverer on `(project_id, status, knowledge_artifact_id, sequence)`
+  before concurrent removal. It SHALL preserve rows and unrelated indexes,
+  recover partial removal, and verify every existing rollback target before
+  restoring either missing prefix. Invalid restored targets SHALL be rejected.
+  Tests SHALL own their schema and preserve the public catalog.
+  *Tests:* `spec/migrations/remove_redundant_index_for_pg_hero5590_spec.rb`.
+  *Code:* `RemoveRedundantIndexForPgHero5590`.

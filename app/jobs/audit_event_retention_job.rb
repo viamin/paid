@@ -3,7 +3,7 @@
 class AuditEventRetentionJob < ApplicationJob
   DEFAULT_RETENTION_PERIOD = 365.days
 
-  queue_as :maintenance
+queue_as :within_1_hour
 
   def perform(retention_period: DEFAULT_RETENTION_PERIOD)
     cutoff = retention_period.ago

@@ -11,7 +11,7 @@ module ChatTurns
   class RecoverStalledTurnJob < ApplicationJob
     AuthorizationRevokedError = Class.new(StandardError)
 
-    queue_as :maintenance
+queue_as :within_30_seconds
 
     discard_on ActiveRecord::RecordNotFound
 

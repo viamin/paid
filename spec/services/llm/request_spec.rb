@@ -25,6 +25,20 @@ RSpec.describe Llm::Request do
     allow(standalone_executor).to receive(:close)
   end
 
+  # @spec LLM-ROUTING-014
+  it "keeps structural executor diagnostics in the request attempt trace" do
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+    allow(standalone_executor).to receive(:diagnostics).and_return(
+      process_exit_code: -9, termination_signal: 9, oom_killed: true, memory_limit_bytes: 1_073_741_824,
+      diagnostic_status: "available")
+    allow(response).to receive(:success?).and_return(false)
+
+    result = described_class.call(agent_run: run, prompt: "Assess", timeout: 30)
+
+    expect(described_class.attempt_trace_for(result).fetch(:attempts).sole).to include(
+      process_exit_code: -9, termination_signal: 9, oom_killed: true, diagnostic_status: "available")
+  end
+
   # @spec LLM-ROUTING-001 LLM-ROUTING-003 LLM-ROUTING-005
   it "uses a disposable text container for a configured subscription" do
     owner.settings.update!(kb_chat_runner: runner.routing_key)

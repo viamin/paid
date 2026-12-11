@@ -341,7 +341,10 @@ Publication requires the exact repository, default branch, source SHA, producing
 CI run/attempt and every required full-verification workflow to be complete and
 successful. Missing, skipped, neutral, unavailable and truncated evidence are
 unverified. A newer attempt supersedes older success. Recheck the default-branch
-head and attempts immediately before publication and abort on observed movement.
+ancestry and attempts immediately before publication. A verified producer may remain
+usable after main advances when it is an ancestor of the trusted evaluator and
+the collection recipes match. Recheck that the producer and evaluator remain
+ancestors of current main; divergent history or changed verification prevents publication.
 The manifest identifies the verified revision; it does not assert that revision
 is still the current head after publication. An incomplete or failed publication leaves the prior baseline available.
 
@@ -361,6 +364,18 @@ workflows retain their required full application and native verification.
 
 Consumers discover baselines by the reviewed publisher workflow identity and
 successful default-branch run provenance, then verify artifact IDs and digests.
+Search newest first for a recipe-compatible ancestor of the tested candidate.
+Discover named artifacts through the repository index and bind their workflow-run
+IDs to trusted publishers; do not list artifacts once per publisher. Search at
+most eight candidate archives and accept at most 64 MiB of compressed archive
+data in total. Exhausting either budget requires full fallback with
+`baseline_search_budget_exceeded`; a small declared size cannot expand the
+remaining download allowance. Per-archive decompression limits still apply.
+An interrupted transfer cannot restore its byte allowance; retain full fallback
+instead of starting another archive download.
+Record skipped recipe and ancestry mismatches instead of interpreting them as
+missing Git history. A malformed artifact or superseded producer proof remains
+untrusted; searching cannot convert it into valid coverage.
 Revalidate the producing workflows' latest attempts and terminal results before
 trusting the manifest; unavailable or superseded proof causes full fallback.
 An artifact name or producer-supplied success flag alone establishes no trust.
@@ -406,7 +421,8 @@ identities leave missed-failure evidence unknown.
 
 Use full fallback for schema/migrations, dependencies and lockfiles,
 configuration, CI/build/collector scripts, shared test support/factories,
-JavaScript/assets/templates, passive data/document inputs, and any unmapped,
+JavaScript/assets/templates, passive data/document inputs outside the audited
+intent-Markdown class, and any unmapped,
 invalid or unsupported path. Ruby line traces do not establish dependencies for
 native code, subprocesses, external data or file-content inspection. Preserve
 an explicitly reviewed always-run inventory for structural/source-inspection
@@ -492,8 +508,8 @@ without enabling automatic collection for subsequent revisions. The existing
 preflight supplies one collection decision to normal and recovered shards;
 both kill switches take precedence. PRs, other branches and manual rehearsals
 cannot use the bootstrap. The baseline publisher accepts only the matching
-trusted main-push producer and retains all complete-green, current-main and
-recipe checks. Clear the SHA after retaining the verified baseline receipt.
+trusted main-push producer and retains all complete-green, verified-main
+ancestry and recipe checks. Clear the SHA after retaining the verified baseline receipt.
 This opt-in grants no selective-execution or merge authority.
 
 Revalidate PR and default-branch identity in the final gate. A compatible older
@@ -506,7 +522,7 @@ execution, or fail the final gate if already selected.
 The shard runner intersects the authorized file selection with its normal
 partition without truncation. A valid empty partition records an explicit
 zero-work receipt instead of invoking RSpec with no file arguments. The stable
-`test` check requires all five current receipts and reporter results; skipped,
+`test` check requires every planned current receipt and reporter result; skipped,
 missing, duplicate, cancelled or stale legs cannot satisfy it. Selected PR
 coverage is reported as selected scope and cannot satisfy the full-main 80%
 coverage gate. System and query contracts remain mandatory.
@@ -773,3 +789,54 @@ their own mutation boundaries. Do not restore a suite-wide prepared-statement
 opt-out to mask a local fixture problem. Existing complete DATABASE_URL routing,
 transactional fixtures, callbacks, RLS roles and the aggregate coverage gate
 remain authoritative.
+
+### Audited intent-document inputs
+
+Markdown under `docs/intent/` accompanies LID-linked changes. The reviewed
+source-input audit identifies its local readers and retains their structural
+contracts in the always-run set. Empty regular UTF-8 Markdown uses the same
+audited-input path; structural contracts still validate its contents.
+The local Markdown reader in the operations
+contract catalog is covered by its existing always-run spec; config, script,
+library and Paid structural contracts also remain always-run. API schemas,
+corpus manifests and operator guides outside this namespace retain full scope.
+Declare these paths to the predictor as known
+inputs, preserving any recorded document-to-spec dependencies. This declaration
+does not remove a document from the committed delta or omit a mapped consumer.
+Other document roots, data formats, executables, symlinks and unknown inputs
+remain conservative. Source-reader changes require renewing this audit.
+
+### Configurable selected-PR shards
+
+Authorized TIA-selected pull requests default to one RSpec shard. The repository
+variable `PAID_TIA_PR_SHARDS` accepts integers 1–5; `5` restores the previous
+five-shard layout without code changes. Missing or empty configuration uses one;
+invalid values conservatively use five and remain visible in the plan summary.
+Main pushes, shadow-only plans, disabled selection, recovery branches and full
+preflight fallbacks retain five shards and the existing complete-suite contract.
+
+The existing preflight validates selection before exporting one shard count and
+matrix. Normal execution, dropped-job classification and recovery, reporter
+verification and coverage use that same count. Verification rejects missing,
+extra, mixed-count or stale receipts; reduced-count evidence cannot establish
+full-suite/main acceptance. A distributed plan that becomes unavailable still
+fails the selected-scope final gate rather than becoming a passing partial run.
+Baseline collection and publication remain five-shard operations.
+
+Each run retains candidate/run/attempt identity, selected and total file counts,
+configured shard count and GitHub-observed shard/setup/test times in a summary
+and artifact. Total runner time and shard wall time are distinct; failed jobs
+and recovery remain visible. Missing or malformed timing data is unavailable,
+not zero cost, and never changes the test verdict. Compare subsequent PRs by
+selection size; an uncontrolled rollout does not establish causal savings.
+
+Tune the repository variable in GitHub **Settings → Secrets and variables →
+Actions → Variables**, or use `gh variable set PAID_TIA_PR_SHARDS --body 5`
+to restore five shards. Use `--body 2` for two shards or `--body 1` to restore
+the selected-PR default. This changes future preflight plans; it does not resize
+an in-flight run. Removing the variable restores the one-shard default.
+
+The CI summary and `rspec-shard-metrics.json` in the existing
+`rspec-impact-shadow-report` artifact retain the rollout measurements. A workflow
+or collection-recipe change can temporarily select full fallback until a compatible
+healthy main baseline is published; those runs belong to the full-scope group.

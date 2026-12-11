@@ -575,6 +575,128 @@ RSpec.describe Issues::ParseDependencies do
         expect(issue.dependencies).to contain_exactly(dep)
       end
 
+      # @spec DEPENDENCY-DECLARATIONS-013
+      it "preserves existing project bindings when projects share an issue repository" do
+        direct_project = create(:project, account: account, owner: "viamin", repo: "paid")
+        upstream_project = create(
+          :project,
+          :upstream_pr_target,
+          account: account,
+          owner: "fork-owner",
+          repo: "paid-fork",
+          upstream_full_name: "viamin/paid"
+        )
+        direct_dep = create(:issue, project: direct_project, github_number: 3)
+        upstream_dep = create(:issue, project: upstream_project, github_number: 4)
+        issue = create(:issue, project: project, body: "Depends on viamin/paid#3, viamin/paid#4")
+        create(:issue_dependency, issue: issue, depends_on_issue: direct_dep)
+        create(:issue_dependency, issue: issue, depends_on_issue: upstream_dep)
+
+        described_class.call(issue: issue)
+
+        expect(issue.dependencies.reload).to contain_exactly(direct_dep, upstream_dep)
+        expect(issue.issue_dependencies.where.not(depends_on_owner: nil)).to be_empty
+      end
+
+      # @spec DEPENDENCY-DECLARATIONS-013
+      it "preserves a shared-repository binding when the source project owns that repository" do
+        direct_project = create(:project, account: account, owner: "viamin", repo: "paid")
+        upstream_project = create(
+          :project,
+          :upstream_pr_target,
+          account: account,
+          owner: "fork-owner",
+          repo: "paid-fork",
+          upstream_full_name: "viamin/paid"
+        )
+        create(:issue, project: direct_project, github_number: 4)
+        upstream_dep = create(:issue, project: upstream_project, github_number: 4)
+        issue = create(:issue, project: direct_project, body: "Depends on viamin/paid#4")
+        create(:issue_dependency, issue: issue, depends_on_issue: upstream_dep)
+
+        described_class.call(issue: issue)
+
+        expect(issue.dependencies.reload).to contain_exactly(upstream_dep)
+      end
+
+      # @spec DEPENDENCY-DECLARATIONS-013
+      [ "Depends on #4", "Depends on #4, viamin/paid#4", "Blocked by deployment of #4" ].each do |declaration|
+        it "preserves the tracked shared-repository binding for #{declaration}" do
+          direct_project = create(:project, account:, owner: "viamin", repo: "paid")
+          upstream_project = create(:project, :upstream_pr_target, account:,
+            owner: "fork-owner", repo: "paid-fork", upstream_full_name: "viamin/paid")
+          create(:issue, project: direct_project, github_number: 4)
+          tracked = create(:issue, project: upstream_project, github_number: 4)
+          issue = create(:issue, project: direct_project, body: declaration)
+          edge = create(:issue_dependency, issue:, depends_on_issue: tracked)
+
+          described_class.call(issue:)
+
+          expect(issue.dependencies.reload).to contain_exactly(tracked)
+          expect(edge.reload.requires_deployment?).to eq(declaration.start_with?("Blocked"))
+          expect(issue.issue_dependencies.pluck(:id)).to eq([ edge.id ])
+        end
+      end
+
+      # @spec DEPENDENCY-DECLARATIONS-013
+      it "retains local deployment wording beside a qualified shared-repository alias" do
+        direct_project = create(:project, account:, owner: "viamin", repo: "paid")
+        upstream_project = create(:project, :upstream_pr_target, account:,
+          owner: "fork-owner", repo: "paid-fork", upstream_full_name: "viamin/paid")
+        create(:issue, project: direct_project, github_number: 4)
+        tracked = create(:issue, project: upstream_project, github_number: 4)
+        issue = create(:issue, project: direct_project,
+          body: "Blocked by deployment of #4\nDepends on viamin/paid#4")
+        edge = create(:issue_dependency, issue:, depends_on_issue: tracked)
+
+        local, qualified = described_class.extract(body: issue.body)
+        expect(local).to eq(4 => true)
+        expect(qualified).to eq([ "viamin", "paid", 4 ] => false)
+
+        described_class.call(issue:)
+
+        expect(issue.dependencies.reload).to contain_exactly(tracked)
+        expect(edge.reload.requires_deployment?).to be(true)
+        expect(issue.issue_dependencies.pluck(:id)).to eq([ edge.id ])
+      end
+
+      # @spec DEPENDENCY-DECLARATIONS-013
+      [ "Depends on #4", "Depends on viamin/paid#4", "Blocked by deployment of #4\nDepends on viamin/paid#4" ].each do |declaration|
+        it "retains all existing shared-repository bindings for #{declaration}" do
+          direct_project = create(:project, account:, owner: "viamin", repo: "paid")
+          upstream_project = create(:project, :upstream_pr_target, account:,
+            owner: "fork-owner", repo: "paid-fork", upstream_full_name: "viamin/paid")
+          direct = create(:issue, project: direct_project, github_number: 4)
+          upstream = create(:issue, project: upstream_project, github_number: 4)
+          issue = create(:issue, project: direct_project, body: declaration)
+          edges = [ direct, upstream ].map { |target| create(:issue_dependency, issue:, depends_on_issue: target) }
+
+          described_class.call(issue:)
+
+          expect(issue.dependencies.reload).to contain_exactly(direct, upstream)
+          expect(issue.issue_dependencies.pluck(:id)).to match_array(edges.map(&:id))
+          expect(edges.map { |edge| edge.reload.requires_deployment? }).to eq([ declaration.start_with?("Blocked") ] * 2)
+        end
+      end
+
+      # @spec DEPENDENCY-DECLARATIONS-005 DEPENDENCY-DECLARATIONS-013
+      [ "## Blockers", "### Release gates (v1)" ].each do |heading|
+        it "extracts configured #{heading} with the shared section contract" do
+          body = "#{heading}\n- Requires #34\n- Awaits deployment of other/repo#35\n\n## Notes\n- #36"
+
+          local, qualified = described_class.extract(body:, dependency_heading: heading)
+
+          expect(local).to eq(34 => false)
+          expect(qualified).to eq([ "other", "repo", 35 ] => true)
+        end
+
+        it "preserves code, negative and reverse exclusions under #{heading}" do
+          body = "#{heading}\n- Not blocked by #34\n- Blocks #35\n```text\n- #36\n```\n\n## Notes\n- #37"
+
+          expect(described_class.extract(body:, dependency_heading: heading)).to eq([ {}, {} ])
+        end
+      end
+
       it "creates external dependency when project is not synced" do
         issue = create(:issue, project: project,
                        body: "Depends on unknown-org/unknown-repo#9042")

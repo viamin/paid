@@ -6,7 +6,7 @@ class LinearTicketSyncJob < ApplicationJob
 
   ROLLOUT_PROJECT_CACHE_TTL = 5.minutes
 
-  queue_as :maintenance
+queue_as :within_5_minutes
   self.perform_timeout = 240
 
   good_job_control_concurrency_with(

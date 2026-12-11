@@ -1,14 +1,13 @@
 # frozen_string_literal: true
 
-# Monitors queue depths across GoodJob and Temporal task queues, alerting
-# when queues grow beyond healthy thresholds. Publishes notifications per
-# account so operators see queue health in their dashboard.
+# Reports due GoodJob start latency and Temporal/agent queue depths.
+# Publishes queue-health notifications for each account.
 #
 # Scheduled via GoodJob cron every 5 minutes.
 class QueueMonitorJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :maintenance
+queue_as :within_30_seconds
 
   good_job_control_concurrency_with(
     total_limit: 1,

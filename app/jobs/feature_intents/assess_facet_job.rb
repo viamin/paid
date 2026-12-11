@@ -3,7 +3,7 @@
 module FeatureIntents
   # @spec FACET-CONFIDENCE-002 FACET-CONFIDENCE-012 FACET-CONFIDENCE-014
   class AssessFacetJob < ApplicationJob
-    queue_as :default
+queue_as :within_5_minutes
 
     discard_on ActiveRecord::RecordNotFound
 

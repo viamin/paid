@@ -297,7 +297,20 @@ module Api
       end
 
       def manual_review_payload
-        { questions: question_texts, comment_url: entry.manual_review_comment_url }
+        { questions: question_texts, comment_url: entry.manual_review_comment_url,
+          technical_recovery: technical_recovery_payload }
+      end
+
+      def technical_recovery_payload
+        recovery = entry.manual_review_recovery
+        return unless recovery&.create_pr?
+
+        { pull_request_number: recovery.pull_request.github_number,
+          head_sha: recovery.pull_request.last_scanned_head_sha,
+          stop_reason: recovery.stop_reason,
+          release_condition: recovery.release_condition,
+          agent_run_id: recovery.current_run.id,
+          agent_run_status: recovery.current_run.status }
       end
 
       def manual_review_list_payload
@@ -376,13 +389,20 @@ module Api
       # @spec DESIGN-RECONCILIATION-001
       def traceability_gap_payload
         finding = entry.record
+        action = if finding.semantic_assessment_unavailable?
+          "Record an explicit owner or disposition while retrying semantic assessment."
+        elsif finding.unverifiable?
+          "Restore coverage access and recheck."
+        else
+          "Record an explicit owner or disposition."
+        end
         {
           artifact_path: finding.artifact_path,
           revision: finding.revision,
           state: finding.state,
           evidence: finding.evidence,
           covered_at: finding.covered_at.iso8601,
-          recommended_action: finding.unverifiable? ? "Restore coverage access and recheck." : "Record an explicit owner or disposition."
+          recommended_action: action
         }
       end
     end

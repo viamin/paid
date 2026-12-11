@@ -196,7 +196,7 @@ RSpec.describe TechnicalPrerequisiteValidationJob do
 
   # @spec PARTIAL-CLOSEOUT-032
   it "uses a bounded low-priority worker for isolated network and container execution" do
-    expect(described_class.queue_name).to eq("low_priority")
+    expect(described_class.queue_name).to eq("within_5_minutes")
     expect(described_class.perform_timeout).to eq(20.minutes.to_i)
     expect(TechnicalPrerequisites::ValidateExecution::COMMAND_TIMEOUT).to eq(5.minutes)
   end

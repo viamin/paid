@@ -143,7 +143,7 @@ module WorkerAdmissionRecovery
       paths=lambda generation: {role:root/generation/('paid-worker-ready-temporal_worker-'+role) for role in ('poll','agent')}
       h=Handoff(root/'state',paths('old'),paths('new'),compatible_workflows=True,
                 check_source=lambda *_args,**_options:None,check_services=lambda *_args:None)
-      print(h.run(.2))
+      print(h.run(5))
     PYTHON
     output, status = Open3.capture2e({ "PYTHONPATH" => File.join(root, "bin/lib"), "PYTHONDONTWRITEBYTECODE" => "1" },
       "python3", "-c", script, directory)
