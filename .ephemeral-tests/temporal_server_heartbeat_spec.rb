@@ -23,7 +23,7 @@ module HeartbeatServerAcceptance
         Activity,
         start_to_close_timeout: 30,
         heartbeat_timeout: 5,
-        retry_policy: Temporalio::RetryPolicy.new(maximum_attempts: 1)
+        retry_policy: Temporalio::RetryPolicy.new(max_attempts: 1)
       )
     end
   end
