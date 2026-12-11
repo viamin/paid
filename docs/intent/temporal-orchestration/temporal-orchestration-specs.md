@@ -389,7 +389,7 @@
   `spec/lib/paid/temporal_worker_dependency_boot_spec.rb`,
   `spec/lib/setup_script_spec.rb`, `spec/temporal/workflow_replay_fixtures_spec.rb`.
   *Code:* `Gemfile`, `bin/temporal_worker`, `Paid::WorkerAdmission`.
-- [x] **TEMPORAL-ORCHESTRATION-025** — New GitHub poll histories SHALL scan
+- [ ] **TEMPORAL-ORCHESTRATION-025** — New GitHub poll histories SHALL scan
   at most ten PRs per activity page within an immutable issue-ID upper bound,
   limit database candidates before authorization and GitHub reads, cover
   discovery and authorization with periodic activity heartbeats,
