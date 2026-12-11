@@ -53,6 +53,10 @@ preferred selection when supplied and the configured default otherwise. Absence
 of placement never disables hardware checks: resolve the host before looking up
 its configured concurrency ceiling. Remote physical observations must
 come from the selected backend; local capacity is not evidence of remote space.
+Before a fresh execution-runner provision, retain an explicit admitted host as
+planned-host metadata. The runner resolves its backend from that reservation;
+the ownership column remains unset until a real resource is created or claimed.
+Persisting the plan must retain unrelated metadata and current workspace affinity.
 
 Host-local user/project/memory denials exclude only work constrained to that
 saturated host. Other hosts remain eligible in the same bounded scheduler pass.
