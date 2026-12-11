@@ -517,7 +517,7 @@
   `spec/jobs/stale_run_detector_job_spec.rb`.
   *Code:* `StaleRunDetectorJob`.
 
-- [ ] **TEMPORAL-ORCHESTRATION-034** — While `RunAgent` waits for a container
+- [x] **TEMPORAL-ORCHESTRATION-034** — While `RunAgent` waits for a container
   execution or model-recovery operation, it SHALL submit periodic Temporal
   heartbeats without treating provider output as heartbeat evidence. It SHALL
   record bounded, secret-free stage observations before the first heartbeat RPC,
