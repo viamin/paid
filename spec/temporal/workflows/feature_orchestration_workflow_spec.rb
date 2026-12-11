@@ -143,6 +143,18 @@ RSpec.describe Workflows::FeatureOrchestrationWorkflow, :no_db do
           )
       end
 
+      # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+      it "propagates the selected host to parallel execution" do
+        workflow.execute(input.merge(container_host: "remote"))
+
+        expect(Temporalio::Workflow).to have_received(:execute_child_workflow)
+          .with(
+            Workflows::ParallelAgentExecutionWorkflow,
+            hash_including(container_host: "remote"),
+            anything
+          )
+      end
+
       it "records coordination experiment outcomes after parallel execution" do
         workflow.execute(input)
 

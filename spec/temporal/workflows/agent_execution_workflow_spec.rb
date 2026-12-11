@@ -851,6 +851,20 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
       end
     end
 
+    # @spec CONTAINER-RUNTIME-073
+    it "carries selected placement into child creation and provisioning" do
+      stub_review_activities
+
+      workflow.execute(input.merge(container_host: "remote"))
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::CreateAgentRunActivity, hash_including(container_host: "remote"), timeout: 30
+      )
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::ProvisionContainerActivity, hash_including(container_host: "remote"), any_args
+      )
+    end
+
     it "runs CompleteReviewGoalActivity after a successful agent run" do
       stub_review_activities
 

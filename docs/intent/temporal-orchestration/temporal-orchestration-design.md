@@ -55,6 +55,46 @@ keyword options and does not enable object additions, matching the JSON 3 API
 and preserving safe, deterministic serialization for clients, workers, and
 checked-in workflow replay histories.
 
+Evolution histories retain their original initial activity commands. Workers
+connect through `Paid.temporal_worker_client`, and replay verification explicitly
+uses the same Paid converter. Representative prompt-evolution and
+coordination-policy-evolution histories must replay successfully; a changed
+initial activity type must be rejected as nondeterminism. The supported SDK/JSON
+combination may also replay these histories with its default converter, so default
+success or failure alone does not prove the configured Paid boundary or establish
+the cause of an opaque historical failure. Recovery operators inspect the exact
+execution's decoded history and loaded worker identity separately. `RUNNING`
+status and an empty activity list are observations, not liveness or authority to
+discard work. Source delivery does not authorize cancellation, termination,
+reset, replacement work, retry changes, budget changes or completion.
+
+Cold-process tests use temporary, valid encrypted credentials and the isolated
+test database in read-only mode. They keep job execution and cron disabled while
+booting the real development application, so boot temperature can be tested
+without production credentials or background work.
+
+A second replay boundary is worker boot temperature. A worker that has not
+eager-loaded the application resolves autoload-managed constants lazily, and
+workflow code that references them from inside `execute` runs Zeitwerk's
+Monitor-locked directory autoload on the workflow thread. Temporal's
+illegal-call tracer rejects that `Monitor#synchronize` call as
+nondeterminism, so the workflow task fails and the execution keeps retrying
+without doing business work. The evolution workflows therefore resolve their
+service constants (for example
+`CoordinationPolicyEvolution::PrepareInputs::POLICY_TYPE`,
+`PromptEvolution::SampleRuns::QUALITY_THRESHOLD`, and
+`StyleGuideEvolution::SampleRuns::DEFAULT_SAMPLE_SIZE`) when the workflow
+file loads during worker boot. The in-process replay fixtures run after
+`Rails.application.eager_load!` and cannot surface this failure, so a separate
+cold-worker verification boots a fresh development worker without eager
+loading, follows `bin/temporal_worker`'s route/activity/workflow boot order,
+confirms the coordination-policy and prompt-evolution namespaces are still
+pending autoloads after activities and before workflows load, and replays the
+  coordination-policy, knowledge, prompt, strategy, and style-guide evolution
+  histories with the Paid converter (`script/temporal/replay_cold_worker.rb`).
+  Recovery coverage claims for evolution workflows require that cold check, not
+  only the eager-loaded replay.
+
 Paid runs separate Temporal task queues for polling and agent workloads. Poll
 work is isolated from long-running agent execution so time-sensitive repository
 polling does not compete with broader execution throughput.

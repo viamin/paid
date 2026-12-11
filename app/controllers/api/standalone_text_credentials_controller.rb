@@ -42,13 +42,16 @@ module Api
     end
 
     def credential_generation_matches?(credential)
-      return true unless runner.runner_key == "codex" && identity[:credential_id]
+      return true unless %w[claude codex].include?(runner.runner_key) && identity[:credential_id]
 
       credential.updated_at.iso8601(6) == identity[:credential_generation]
     end
 
     def refresh_managed_credential!(credential)
       readiness = Runners::ManagedCredentialLifecycle.readiness(credential, runner_key: runner.runner_key)
+      if runner.runner_key == "claude" && identity[:credential_id]
+        return readiness == :fresh && credential.updated_at.iso8601(6) == identity[:credential_generation]
+      end
       return true if readiness == :fresh
       return false unless readiness == :refreshable
 
@@ -66,7 +69,9 @@ module Api
     end
 
     def render_unready_subscription
-      render json: { error: "Managed subscription credential requires reconnecting" }, status: :service_unavailable
+      message = runner.runner_key == "claude" ? "Managed Claude credential renewal is unavailable" :
+        "Managed subscription credential requires reconnecting"
+      render json: { error: message }, status: :service_unavailable
     end
 
     def with_tenant_context

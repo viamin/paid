@@ -159,6 +159,10 @@ module Containers
     end
 
     def managed_subscription_credential_for(runner_key, require_active: true)
+      if runner_key.to_s == "claude"
+        recoverable = Runners::ManagedCredentialLifecycle.credential_for(account:, runner_key:)
+        return recoverable if recoverable
+      end
       scope = account.runner_credentials.for_runner(runner_key)
       scope = scope.where(auth_kind: "oauth_token") if %w[claude codex gemini copilot].include?(runner_key.to_s)
       scope = scope.active if require_active
@@ -166,6 +170,10 @@ module Containers
     end
 
     def managed_credential_state_for(runner_key, credential)
+      if runner_key.to_s == "claude"
+        state = Runners::ManagedCredentialLifecycle.readiness(credential, runner_key:)
+        return %i[fresh refreshable].include?(state) ? :active : :expired
+      end
       return :expired if credential.revoked?
       return :expired unless credential.active?
 

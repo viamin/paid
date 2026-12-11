@@ -3816,7 +3816,7 @@ class AgentRun < ApplicationRecord
     return reuse_or_reconcile_container(restart_provisioning_cycle: restart_provisioning_cycle, **options) if container_id.present?
 
     planned_container_host = options.delete(:container_host)
-    pool_host_scope = planned_container_host.presence || container_host.presence
+    pool_host_scope = planned_container_host.presence || workspace_volume_host
 
     # Resolved up front (not left to RunSpec.from_agent_run) so a warm-pool
     # claim honors the same owner-setting/profile timeout precedence as a
@@ -3835,6 +3835,12 @@ class AgentRun < ApplicationRecord
 
     pooled_result = acquire_pooled_container(pool_host_scope: pool_host_scope, **options)
     return pooled_result if pooled_result
+
+    if planned_container_host.present?
+      with_lock do
+        update!(external_metadata: external_metadata.merge("planned_container_host" => planned_container_host))
+      end
+    end
 
     runner = ExecutionRunners.resolve_for(self)
     resolved_policy = networking_policy || Containers::Provision.networking_policy_for(
@@ -4443,7 +4449,7 @@ class AgentRun < ApplicationRecord
     # warm-pool scoping and backend selection; the persisted container_host
     # is only updated from the actual provision/pool result below.
     planned_container_host = options.delete(:container_host)
-    pool_host_scope = planned_container_host.presence || container_host.presence
+    pool_host_scope = planned_container_host.presence || workspace_volume_host
 
     # Restamped before the pooled claim (not just the fresh-provision branch
     # below) so a reprovision that claims a warm container still starts a new
@@ -4456,13 +4462,10 @@ class AgentRun < ApplicationRecord
     pooled_result = acquire_pooled_container(pool_host_scope: pool_host_scope, **options)
     return pooled_result if pooled_result
 
-    backend_host = pool_host_scope.presence
-    backend_host ||= container_host if container_host.present?
-
     @container_service = Containers::Provision.new(
       agent_run: self,
       worktree_path: worktree_path.presence,
-      backend: Containers.backend_for(backend_host),
+      backend: Containers.backend_for(pool_host_scope),
       networking_policy: networking_policy,
       **options
     )

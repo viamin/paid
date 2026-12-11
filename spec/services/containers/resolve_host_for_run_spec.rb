@@ -1,0 +1,41 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe Containers::ResolveHostForRun do # @spec SUBSCRIPTION-RUNNER-AUTH-019
+  let(:user) { create(:user) }
+  let(:account) { user.account }
+  let(:project) { create(:project, created_by: user, account:) }
+  let(:runner) { user.runners.find_by!(runner_key: "claude") }
+  let(:host) { create(:docker_host, account:) }
+
+  def credential(expiry:, refresh: "refresh")
+    create(:runner_credential, account:, runner:, expires_at: expiry,
+      token: JSON.generate("claudeAiOauth" => { "accessToken" => "access",
+        "refreshToken" => refresh, "expiresAt" => expiry.iso8601 }))
+  end
+
+  def resolve
+    described_class.call(project:, runner:, account:, requested_container_host: host.identifier)
+  end
+
+  before do
+    allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+  end
+
+  it "allows a remote host when an expired native credential can renew before provisioning" do
+    credential(expiry: 1.minute.ago)
+    expect(resolve.fetch(:container_host)).to eq(host.identifier)
+  end
+
+  it "rejects an expired native credential without a refresh grant" do
+    credential(expiry: 1.minute.ago, refresh: nil)
+    expect { resolve }.to raise_error(described_class::InvalidDockerHostSelectionError)
+  end
+
+  it "does not let a newer unusable expiry shadow a fresh credential" do
+    credential(expiry: 8.hours.from_now)
+    credential(expiry: 1.minute.ago, refresh: nil)
+    expect(resolve.fetch(:container_host)).to eq(host.identifier)
+  end
+end
