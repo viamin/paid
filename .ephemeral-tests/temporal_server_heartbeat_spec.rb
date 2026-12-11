@@ -89,7 +89,7 @@ RSpec.describe Activities::RunAgentActivity do
         expect(Timeout.timeout(2) { acknowledged_heartbeats.pop }).to eq([ "server_acceptance" ])
         expect(gate).to be_empty
         File.write("tmp/test_prof/server-heartbeat-acceptance.json", JSON.pretty_generate(
-          canonical: "8affbae6290380985551c1673513bb5bd2ef2d47",
+          canonical: "e0bba2444b25f0bb710ba2d6564678edf7ca2bbf",
           source_sha256: Digest::SHA256.file(Rails.root.join("app/temporal/activities/run_agent_activity.rb")).hexdigest,
           sdk_version: Temporalio::VERSION,
           isolated_test_server: true,
