@@ -199,6 +199,7 @@ yielding `/api/v1/...` paths and `Api::V1::*` controllers.
 | `GET /api/v1/inbox/count` | `Inbox::Count` | Already cached 90 s per user; the badge is the cheapest poll target. |
 | `GET /api/v1/inbox/entries/:entry_id` | `Inbox::FindEntry` (new, thin) | Entry detail. Stale/absent id → `404` envelope (the API analog of the web stale-member redirect). |
 | `POST /api/v1/inbox/entries/:entry_id/chat` | `Inbox::OpenInteractiveChat` | Returns `{ "chat_session_id": … }`; the client routes itself natively instead of consuming a URL. |
+| `POST /api/v1/inbox/entries/:entry_id/resolve_verified_layered_verification_finding` | `Inbox::ResolveVerifiedLayeredVerificationFinding` | Requires project authorization and current targeted successful evidence; records a repair resolution without changing canonical intent. |
 
 **Polymorphic entry envelope.** Every entry carries the common fields
 (`id`, `kind`, `waiting_since`, `project` `{ id, owner, repo, name }`,
