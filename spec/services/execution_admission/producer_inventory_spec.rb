@@ -29,7 +29,7 @@ RSpec.describe ExecutionAdmission::ProducerInventory do
 
     expect(image).to have_attributes(
       implementation: :implemented,
-      source_verification: :passed,
+      source_verification: :source_tested,
       operating_verification: :not_run,
       availability: :registered
     )
@@ -37,10 +37,15 @@ RSpec.describe ExecutionAdmission::ProducerInventory do
   end
 
   # @spec EXECUTION-ADMISSION-010
+  it "registers a source path that still exists for every producer family" do
+    expect(described_class.current.source_drift).to be_empty
+  end
+
+  # @spec EXECUTION-ADMISSION-010
   it "fails conformance when a registered source path disappears" do
     inventory = described_class.new(entries: [
       described_class::Entry.new(key: :image, owner: "#6152", paths: [ "missing/source.rb" ],
-        implementation: :implemented, source_verification: :passed,
+        implementation: :implemented, source_verification: :source_tested,
         operating_verification: :not_run, availability: :registered)
     ])
 

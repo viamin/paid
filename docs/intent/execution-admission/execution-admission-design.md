@@ -286,6 +286,15 @@ an operating receipt for every family before reporting strict activation as
 available. The preflight does not mutate feature flags, workers, capacity,
 credentials, reservations or resource ownership.
 
+`bin/rails execution_admission:producer_conformance` is the preflight's entry
+point. It prints a receipt naming every family with its owner and
+verification state, the registered paths that vanished, the container-creating
+paths that no family registers, and whether strict activation is available. CI
+runs the task before the shard matrix and `bin/ci` runs it locally, so source
+drift and an unregistered producer fail the build instead of waiting for a
+reviewer. A textual scan cannot prove a negative; a producer that creates
+containers through an unregistered API still needs a new family row.
+
 The only operating environment is the development container. Source tests,
 recorder-owned operating acceptance and deployment/adoption are separate
 claims. This document does not authorize a worker restart, operating flag

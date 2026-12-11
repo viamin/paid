@@ -11,9 +11,10 @@
 ## Spec Coverage
 
 Status: **MAPPED**, reconciled at `35e5ff67bc793f8a7da8414164b3a161fc777cbe`
-on 2026-12-10. EXECUTION-ADMISSION-001 through EXECUTION-ADMISSION-011 remain
-unchecked. The source preflight verifies inventory drift and keeps strict
-activation unavailable; it does not certify operating acceptance.
+on 2026-12-10 and re-checked on 2026-12-11. EXECUTION-ADMISSION-001 through
+EXECUTION-ADMISSION-011 remain unchecked. The preflight verifies inventory
+drift and unregistered producers, and keeps strict activation unavailable; it
+does not certify operating acceptance.
 
 | Claims | Delivery evidence still required |
 | --- | --- |
@@ -32,5 +33,7 @@ owns the delivered first image adapter; open
 open [#5520](https://github.com/viamin/paid/issues/5520) retains pending
 acceptance and maintenance. [#6274](https://github.com/viamin/paid/issues/6274)
 owns the remaining full-inventory migration and conformance. The producer
-inventory exposes unavailable families before strict activation; rollback
-preserves running ownership and cleanup.
+inventory exposes unavailable families before strict activation, and
+`bin/rails execution_admission:producer_conformance` surfaces the drift and
+unregistered-producer result in CI and in `bin/ci`; rollback preserves running
+ownership and cleanup.
