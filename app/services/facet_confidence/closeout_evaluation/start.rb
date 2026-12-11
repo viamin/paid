@@ -15,19 +15,20 @@ module FacetConfidence
     # @spec FACET-CONFIDENCE-020
     # @spec FACET-CONFIDENCE-023
     class Start
+      CollectionBinding = Data.define(:issue, :prerequisite_identity)
+
       Result = Data.define(:success, :error, :evaluation, :resumed) do
         def success? = success
       end
 
       def self.call(...) = new(...).call
 
-      def initialize(project:, issue:, actor:, status: nil, collection_issue: nil, collection_prerequisite_identity: nil)
+      def initialize(project:, issue:, actor:, status: nil, collection_binding: nil)
         @project = project
         @issue = issue
         @actor = actor
         @status = status
-        @collection_issue = collection_issue
-        @collection_prerequisite_identity = collection_prerequisite_identity
+        @collection_binding = collection_binding
       end
 
       def call
@@ -48,8 +49,8 @@ module FacetConfidence
         evaluation = FacetConfidenceEvaluation.create!(
           project: @project,
           issue: @issue,
-          collection_issue: @collection_issue,
-          collection_prerequisite_identity: @collection_prerequisite_identity,
+          collection_issue: collection_issue,
+          collection_prerequisite_identity: collection_prerequisite_identity,
           status: "labeling",
           corpus_path: CloseoutEvaluationPacket::MANIFEST_PATH,
           corpus_digest: digest,
@@ -80,7 +81,9 @@ module FacetConfidence
 
       private
 
-      attr_reader :project, :issue, :actor, :status, :collection_issue, :collection_prerequisite_identity
+      attr_reader :project, :issue, :actor, :status, :collection_binding
+
+      delegate :issue, :prerequisite_identity, to: :collection_binding, prefix: :collection, allow_nil: true
 
       # The generation key pins the revision the closeout's recorded
       # assessment covers — the same revision the packet displays and the

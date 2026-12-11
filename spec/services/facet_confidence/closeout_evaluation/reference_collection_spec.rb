@@ -124,6 +124,14 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
     expect(result).to be_no_target
   end
 
+  it "resolves a released typed child notification through its source history" do
+    notification = typed_notification
+    notification.update!(resolved_at: Time.current,
+      metadata: notification.metadata.merge("released_by" => "facet_confidence_evaluation"))
+
+    expect(described_class.source_for(project:, issue: collection)).to eq(parent)
+  end
+
   it "does not choose arbitrarily between typed collection occurrences" do
     notification = typed_notification
     duplicate = notification.metadata.fetch("prerequisites").sole.merge("identity" => "another-reference")
