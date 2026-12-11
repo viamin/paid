@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/rspec-6273.json
+--seed 6273
+--default-path .
+--pattern {spec/temporal/activities/scan_paid_prs_activity_spec.rb,spec/temporal/activities/queue_agent_run_activity_spec.rb}
