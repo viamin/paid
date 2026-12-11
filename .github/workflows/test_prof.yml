@@ -242,9 +242,6 @@ jobs:
         if: inputs.profiler != 'impact_pair'
         run: bin/rails db:create db:schema:load
 
-      - name: Generate schema through actual collection migrations
-        run: bin/rails runner .ephemeral-tests/generate_schema_6068.rb
-
       - name: Bootstrap test defaults
         if: inputs.profiler != 'impact_pair'
         run: bin/rails ci:bootstrap_test_defaults
