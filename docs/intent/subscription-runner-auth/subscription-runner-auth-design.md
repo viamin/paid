@@ -273,10 +273,16 @@ code, retryability and retry-after fields from the public harness contract.
 Provider response text and native exception messages remain discarded. Unknown
 metadata and legacy untyped failures remain unavailable, without a re-login claim.
 
-Unclassified renewal errors retain the grant and report renewal as unavailable;
-they do not establish revocation or require a new login. Provider-owned typed
-transport/throttling versus invalid-grant recovery remains tracked by
-viamin/agent-harness#602. Paid must not infer those categories from vendor text.
+Non-retryable harness authentication errors with the allowlisted codes
+`invalid_refresh_token`, `refresh_token_reused`, `refresh_token_revoked` or
+`refresh_token_expired` require reconnection. The lifecycle records only the
+bounded code, tied to the unchanged canonical generation; maintenance skips that
+generation and provisioning reports reconnect rather than a temporary outage.
+This does not alter the stored token, expiry or revocation state, and a newer
+canonical generation cannot inherit an older failure. Unclassified, transport
+and throttling errors retain the grant and report renewal as unavailable; they
+do not establish revocation or require a new login. Paid never classifies vendor
+text.
 
 Unselected Claude material is optional for another runner's provisioning. It
 must not trigger renewal or wait on a busy Claude execution lease. A later

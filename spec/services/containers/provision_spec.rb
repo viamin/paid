@@ -2450,6 +2450,17 @@ RSpec.describe Containers::Provision do
       end
 
       # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "reports reconnection instead of a temporary outage for a rejected refresh grant" do
+        managed_credential.update!(expires_at: 1.minute.ago)
+        failure = Runners::RefreshClaudeCredential::Error.new("refresh_token_revoked",
+          error_category: "authentication", retryable: false)
+        allow(Runners::RefreshClaudeCredential).to receive(:call).and_raise(failure)
+        expect { service.provision }
+          .to raise_error(Containers::Provision::ProvisionError, "Managed Claude credential requires reconnecting")
+        expect(managed_credential.reload).not_to be_revoked
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
       it "harvests a native CLI rotation before releasing its execution lease" do
         service.provision
         rotated = JSON.parse(managed_credential.token)

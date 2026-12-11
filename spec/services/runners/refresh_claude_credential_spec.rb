@@ -260,6 +260,54 @@ RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-A
     expect(credential.reload.token).to eq(native)
   end
 
+  describe "permanent failure through the lifecycle" do
+    let(:lifecycle) { Runners::ManagedCredentialLifecycle }
+
+    %w[invalid_refresh_token refresh_token_reused refresh_token_revoked refresh_token_expired].each do |code|
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "requires reconnection and skips another exchange after #{code}" do
+        stub_child_error({ error_category: "authentication", error_code: code, retryable: false })
+        expect(lifecycle.refresh_if_near_expiry!(credential, runner_key: "claude", lease_held: true)).to eq(:requires_reconnect)
+        expect(lifecycle.readiness(credential.reload, runner_key: "claude")).to eq(:requires_reconnect)
+        expect(credential).to have_attributes(token: native, revoked_at: nil)
+        expect(Process).not_to receive(:spawn)
+        expect(lifecycle.refresh_if_near_expiry!(credential, runner_key: "claude", lease_held: true)).to eq(:requires_reconnect)
+      end
+    end
+
+    [ [ "transport", "transport_failure", false ], [ "authentication", "invalid_refresh_token", true ] ].each do |category, code, retryable|
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "leaves #{category}/#{code}/#{retryable} recoverable" do
+        stub_child_error({ error_category: category, error_code: code, retryable: retryable })
+        expect(lifecycle.refresh_if_near_expiry!(credential, runner_key: "claude", lease_held: true)).to eq(:refresh_failed)
+        expect(lifecycle.readiness(credential.reload, runner_key: "claude")).to eq(:refreshable)
+      end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    it "does not carry the rejected generation into a replacement canonical write" do
+      stub_child_error({ error_category: "authentication", error_code: "refresh_token_revoked", retryable: false })
+      lifecycle.refresh_if_near_expiry!(credential, runner_key: "claude", lease_held: true)
+      travel 1.second do
+        credential.update!(token: rotated, expires_at: 8.hours.from_now)
+      end
+      expect(lifecycle.readiness(credential.reload, runner_key: "claude")).to eq(:fresh)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    it "does not reject a newer credential when an older exchange fails" do
+      stub_child_error({ error_category: "authentication", error_code: "invalid_refresh_token", retryable: false })
+      allow(Process).to receive(:spawn).and_wrap_original do |original, *arguments, **options|
+        pid = original.call(*arguments, **options)
+        credential.update!(token: rotated, expires_at: 8.hours.from_now)
+        pid
+      end
+      lifecycle.refresh_if_near_expiry!(credential, runner_key: "claude", lease_held: true)
+      expect(lifecycle.readiness(credential.reload, runner_key: "claude")).to eq(:fresh)
+      expect(credential.token).to eq(rotated)
+    end
+  end
+
   it "does not classify legacy untyped failures as invalid grants", :typed_refresh_error_regression do
     stub_child_error({ error_category: "authentication", error_code: "invalid_credential", retryable: false }, typed_contract: false)
 
