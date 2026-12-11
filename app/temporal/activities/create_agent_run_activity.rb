@@ -75,7 +75,8 @@ module Activities
         # cannot retroactively alter the run's review behavior.
         review_depth_snapshot: project.effective_review_depth,
         prompt_version: prompt_version,
-        external_metadata: build_external_metadata(plan_docs: plan_docs),
+        external_metadata: build_external_metadata(plan_docs: plan_docs, container_host: input[:container_host]),
+        container_host: nil,
         status: "queued",
         temporal_workflow_id: input[:workflow_id] || AgentRun::CLAIMED_SENTINEL
       }
@@ -358,10 +359,10 @@ module Activities
       )
     end
 
-    def build_external_metadata(plan_docs:)
-      return {} if plan_docs.empty?
-
-      { "plan_docs" => plan_docs }
+    def build_external_metadata(plan_docs:, container_host:)
+      metadata = plan_docs.empty? ? {} : { "plan_docs" => plan_docs }
+      metadata["planned_container_host"] = container_host if container_host.present?
+      metadata
     end
 
     def normalize_plan_docs(raw_docs)

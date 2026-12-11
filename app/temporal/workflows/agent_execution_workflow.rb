@@ -122,6 +122,7 @@ module Workflows
         focus: input[:focus],
         parent_workflow_id: parent_workflow_id,
         workflow_id: current_workflow_id,
+        container_host: planned_container_host,
         count_toward_draft_review_round: input[:count_toward_draft_review_round],
         expected_draft_review_count: input[:expected_draft_review_count],
         plan_docs: input[:plan_docs] }.compact
