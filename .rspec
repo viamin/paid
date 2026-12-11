@@ -2,3 +2,5 @@
 --format progress
 --color
 --profile 5
+--order defined
+--pattern {spec/migrations/create_facet_confidence_evaluations_spec.rb,spec/requests/projects/facet_confidence_evaluations_spec.rb,spec/services/facet_confidence/closeout_evaluation/freeze_labels_spec.rb,spec/services/facet_confidence/closeout_evaluation/reconcile_report_spec.rb,spec/services/facet_confidence/closeout_evaluation/record_label_spec.rb,spec/services/facet_confidence/closeout_evaluation/reference_collection_spec.rb,spec/services/facet_confidence/closeout_evaluation/revise_label_spec.rb,spec/services/facet_confidence/closeout_evaluation/start_spec.rb,spec/services/facet_confidence/closeout_evaluation_packet_spec.rb}
