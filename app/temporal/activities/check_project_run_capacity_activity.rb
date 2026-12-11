@@ -25,12 +25,14 @@ module Activities
       # @spec CONTAINER-RUNTIME-073
       # An explicit host is preserved through the workflow graph so batch
       # sizing and every child execution use the same backend.
+      selected_host = input[:container_host].presence ||
+        project.effective_preferred_docker_host_identifier.presence || Containers.host_registry.default_host
       admission = Capacity::RunAdmission.call(
         user: user,
         project: project,
         goal: input[:goal],
-        selected_host: input[:container_host],
-        selected_host_limit: Containers.host_registry.host_limit_for(input[:container_host])
+        selected_host: selected_host,
+        selected_host_limit: Containers.host_registry.host_limit_for(selected_host)
       )
       max_parallel = user.settings.max_parallel_agents_per_project
 
