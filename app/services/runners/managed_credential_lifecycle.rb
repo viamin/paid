@@ -14,6 +14,7 @@ module Runners
   # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006 SUBSCRIPTION-RUNNER-AUTH-018 SUBSCRIPTION-RUNNER-AUTH-019 LLM-ROUTING-005
   class ManagedCredentialLifecycle
     ROTATING_RUNNER_KEYS = %w[codex opencode omp claude].freeze
+    CLAUDE_PERMANENT_REFRESH_CODES = %w[invalid_refresh_token refresh_token_reused refresh_token_revoked refresh_token_expired].freeze
     REFRESH_WINDOW_SECONDS = 600
     DEFAULT_LOCK_TIMEOUT_SECONDS = 30
     CLAUDE_LEASE_TTL_SECONDS = 90
@@ -179,6 +180,7 @@ module Runners
       def readiness(credential, runner_key:)
         return :missing unless credential
         return :revoked if credential.revoked?
+        return :requires_reconnect if runner_key.to_s == "claude" && claude_refresh_rejected?(credential)
         return :fresh unless near_expiry?(credential, runner_key: runner_key)
         return :fresh if credential.active? && !refreshable?(credential, runner_key: runner_key)
         return :unsupported_refresh unless rotating?(runner_key) && refresh_supported?(runner_key)
@@ -231,11 +233,20 @@ module Runners
           deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout.to_f if timeout
           refresh = -> do
             credential.reload
+            return :requires_reconnect if claude_refresh_rejected?(credential)
             return :not_needed unless near_expiry?(credential, runner_key:)
+
+            generation = credential.updated_at
 
             options = { credential: }
             options[:timeout] = [ deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0 ].max if deadline
             RefreshClaudeCredential.call(**options) ? :refreshed : :refresh_failed
+          rescue RefreshClaudeCredential::Error => error
+            permanent = error.error_category == "authentication" && error.retryable == false &&
+              CLAUDE_PERMANENT_REFRESH_CODES.include?(error.error_code)
+            raise unless permanent
+
+            reject_claude_refresh_generation!(credential, generation:, code: error.error_code)
           end
           return refresh.call if lease_held
 
@@ -382,6 +393,26 @@ module Runners
       end
 
       private
+
+      def claude_refresh_rejected?(credential)
+        rejection = credential.metadata.to_h["claude_refresh_rejection"]
+        rejection.is_a?(Hash) && CLAUDE_PERMANENT_REFRESH_CODES.include?(rejection["code"]) &&
+          rejection["generation"] == credential.updated_at.iso8601(6)
+      end
+
+      def reject_claude_refresh_generation!(credential, generation:, code:)
+        credential.with_lock do
+          return :refresh_failed if credential.revoked? || credential.updated_at != generation
+
+          rejected_at = Time.current
+          rejection = { "code" => code, "generation" => rejected_at.iso8601(6) }
+          credential.update!(metadata: credential.metadata.to_h.merge("claude_refresh_rejection" => rejection),
+            updated_at: rejected_at)
+        end
+        Rails.logger.warn(message: "runners.managed_credential_lifecycle.requires_reconnect",
+          runner_key: "claude", credential_id: credential.id, error_code: code)
+        :requires_reconnect
+      end
 
       def with_shared_claude_lease(credential:, timeout:)
         key = managed_auth_lease_key(runner_key: "claude", credential: credential)
