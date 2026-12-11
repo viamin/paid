@@ -524,7 +524,105 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(result[:pr_issue_ids]).to eq([ pull_requests.first.id ])
         expect(result[:rate_budget_exhausted]).to be true
         expect(result[:next_cursor]).to be_nil
+        expect(pull_requests.first.reload.last_pr_scan_at).to be_nil
+        expect(pull_requests.first.auto_merge_evaluated_at).to be_present
         expect(pull_requests.second.reload.last_pr_scan_at).to be_nil
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "redelivers actionable work when the activity completion result is lost" do
+        pull_requests.first(2).each { |issue| issue.update!(github_updated_at: 1.hour.ago) }
+        counts = pull_requests.first(2).map(&:pr_followup_count)
+
+        lost_result = activity.execute(project_id: project.id, paginated: true)
+        expect(lost_result[:automation_results].pluck(:pr_number))
+          .to match_array(pull_requests.first(2).map(&:github_number))
+
+        retry_result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(retry_result[:automation_results].pluck(:pr_number))
+          .to match_array(pull_requests.first(2).map(&:github_number))
+        expect(pull_requests.first(2).map { |issue| issue.reload.pr_followup_count }).to eq(counts)
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "does not redeliver admitted work while retrying another lost decision" do
+        pull_requests.first(2).each { |issue| issue.update!(github_updated_at: 1.hour.ago) }
+        activity.execute(project_id: project.id, paginated: true)
+        admitted = create(:agent_run, project:, issue: pull_requests.first,
+          source_pull_request_number: pull_requests.first.github_number, goal: "create_pr", status: "queued")
+
+        retry_result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(retry_result[:automation_results].pluck(:pr_number)).to eq([ pull_requests.second.github_number ])
+        expect(project.agent_runs.pluck(:id)).to eq([ admitted.id ])
+        expect(pull_requests.first(2).map { |issue| issue.reload.pr_followup_count }).to eq([ 0, 0 ])
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      [ RuntimeError, Timeout::Error ].each do |error_class|
+        it "retries actionable work after #{error_class.name} interrupts a page before its handoff" do
+          actionable_pr = pull_requests.first
+          failing_pr = pull_requests.second
+          actionable_pr.update!(github_updated_at: 1.hour.ago)
+
+          allow(github_client).to receive(:pull_request)
+            .with(project.full_name, failing_pr.github_number)
+            .and_raise(error_class, "simulated page interruption")
+
+          expect {
+            activity.execute(project_id: project.id, paginated: true)
+          }.to raise_error(error_class, "simulated page interruption")
+          expect(actionable_pr.reload.last_pr_scan_at).to be_nil
+
+          stub_github_for_pr(pr_number: failing_pr.github_number,
+            checks: [ { name: "ci", conclusion: "failure" } ])
+
+          retry_result = activity.execute(project_id: project.id, paginated: true)
+
+          expect(retry_result[:automation_results]).to include(
+            hash_including(pr_number: actionable_pr.github_number)
+          )
+        end
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "retries the whole page when metadata persistence fails after the first PR" do
+        pull_requests.first(2).each { |issue| issue.update!(github_updated_at: 1.hour.ago) }
+        persisted = 0
+        allow(Inbox::MergeAssessmentHistoryRecorder).to receive(:call).and_wrap_original do |method, **arguments|
+          persisted += 1
+          raise ActiveRecord::StatementInvalid, "simulated metadata failure" if persisted == 2
+
+          method.call(**arguments)
+        end
+
+        expect {
+          activity.execute(project_id: project.id, paginated: true)
+        }.to raise_error(ActiveRecord::StatementInvalid, "simulated metadata failure")
+        expect(pull_requests.first(2).map { |issue| issue.reload.last_pr_scan_at }).to all(be_nil)
+
+        allow(Inbox::MergeAssessmentHistoryRecorder).to receive(:call).and_call_original
+
+        retry_result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(retry_result[:automation_results].pluck(:pr_number))
+          .to match_array(pull_requests.first(2).map(&:github_number))
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "returns the page when inbox cache invalidation fails after metadata commits" do
+        allow(Rails.logger).to receive(:warn)
+        allow(Dashboard::CacheVersion).to receive(:bump).and_raise("cache unavailable")
+
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:automation_results].size).to eq(2)
+        expect(pull_requests.first(2).map { |issue| issue.reload.last_pr_scan_at }).to all(be_nil)
+        expect(pull_requests.first(2).map(&:auto_merge_evaluated_at)).to all(be_present)
+        expect(Rails.logger).to have_received(:warn).with(
+          hash_including(message: "pr_scanner.inbox_cache_invalidation_failed", account_id: project.account_id)
+        )
       end
 
       # @spec TEMPORAL-ORCHESTRATION-025
@@ -1126,6 +1224,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(result[:automation_results]).to eq([])
+        expect(pr_issue.reload.last_pr_scan_at).to be_present
       end
 
       it "re-requests review again once a new commit invalidates a previously re-requested approval" do
@@ -1201,12 +1300,13 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           last_scanned_head_sha: "priorsha"
         )
         stub_github_for_pr(mergeable: false)
+        prior_scan_at = pr_issue.reload.last_pr_scan_at
 
         freeze_time do
           activity.execute(project_id: project.id)
 
           pr_issue.reload
-          expect(pr_issue.last_pr_scan_at).to eq(Time.current)
+          expect(pr_issue.last_pr_scan_at).to eq(prior_scan_at)
           expect(pr_issue.auto_merge_blockers).to eq(stale_approval_snapshot)
           expect(pr_issue.auto_merge_evaluated_at).to be_within(1.second).of(prior_evaluated_at)
           expect(pr_issue.last_scanned_head_sha).to eq("priorsha")
@@ -7127,7 +7227,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
         expect(automation_scan_results(result).size).to eq(1)
         expect(automation_scan_results(result).first[:triggers].first[:type]).to eq("ready_for_owner")
-        expect(draft_issue.reload.last_pr_scan_at).to be_present
+        expect(draft_issue.reload.last_pr_scan_at).to be_nil
       end
 
       it "returns :skipped when check fetch fails (checks nil)" do
@@ -11177,13 +11277,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         }.to change { unchanged_pr.reload.last_pr_scan_at }.from(nil)
       end
 
-      it "updates last_pr_scan_at even when triggers are emitted" do
+      it "retains last_pr_scan_at while emitted work awaits handoff" do
         unchanged_pr.update_columns(last_pr_scan_at: nil, github_updated_at: Time.current)
         stub_github_for_pr(checks: [ { name: "ci", conclusion: "failure" } ])
 
-        expect {
-          activity.execute(project_id: project.id)
-        }.to change { unchanged_pr.reload.last_pr_scan_at }.from(nil)
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).not_to be_empty
+        expect(unchanged_pr.reload.last_pr_scan_at).to be_nil
       end
 
       it "does not update last_pr_scan_at when an active run exists" do
