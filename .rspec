@@ -7,3 +7,6 @@
 --seed 5975
 --format json
 --out tmp/test_prof/rspec-5975-current-whole.json
+--require ./.ephemeral-tests/heartbeat_example_trace.rb
+--format HeartbeatExampleTrace
+--out tmp/test_prof/heartbeat-example-trace.log
