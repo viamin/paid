@@ -605,3 +605,13 @@ failures when no tmux socket responds.
   `ChatSessions::ReenqueuePendingProvisionJob`,
   `Knowledge::ContextIntake::GenerateFollowUpQuestionsJob`,
   `Onboarding::ValidateChatApiKeyJob`.
+
+- [ ] **RAILS-CONTROL-PLANE-053** — When a dispatcher wakeup collides with an
+  existing scheduler pass, it SHALL finish without admission work or a
+  concurrency-error retry. Native enqueue coalescing SHALL retain at most one
+  pending wakeup without moving its schedule. The existing PostgreSQL advisory
+  mutex SHALL prevent simultaneous admission work; bounded loops, priority,
+  authority, quotas and resource checks SHALL remain enforced.
+  *Tests:* `spec/jobs/process_run_queue_job_coalescing_spec.rb`,
+  `spec/jobs/process_run_queue_job_spec.rb`, `spec/system/worker_pool_load_spec.rb`.
+  *Code:* `ProcessRunQueueJob`.
