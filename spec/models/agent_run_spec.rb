@@ -3243,6 +3243,53 @@ RSpec.describe AgentRun do
         end
       end
 
+      describe "selected-host runner provisioning" do
+        let(:remote_backend) do
+          Containers::Backends::RemoteDocker.new(
+            host: "worker.example.test", identifier: "remote",
+            tls_config: { client_cert: "cert.pem", client_key: "key.pem", ssl_ca_file: "ca.pem" }
+          )
+        end
+
+        around do |example|
+          registry = Containers::Backends::Resolver.instance_variable_get(:@registry)
+          Containers::Backends::Resolver.instance_variable_set(:@registry, registry.dup)
+          Containers::Backends::Resolver.register(:remote, -> { remote_backend })
+          example.run
+        ensure
+          Containers::Backends::Resolver.instance_variable_set(:@registry, registry)
+        end
+
+        # @spec CONTAINER-RUNTIME-073
+        it "routes an admitted fallback through the real runner and preserves fail-closed remote egress" do
+          run = create(:agent_run, worktree_path: nil, external_metadata: { "trace" => "retained" })
+          FeatureFlags.enable!(:execution_runner_enabled, project: run.project)
+
+          expect {
+            run.provision_container(container_host: "remote", image: "example/agent:latest")
+          }.to raise_error(ExecutionRunners::ProvisionError, /no egress policy snapshot/)
+
+          expect(Docker::Container).not_to have_received(:create)
+          expect(run.reload.container_host).to be_nil
+          expect(run.external_metadata).to include("planned_container_host" => "remote", "trace" => "retained")
+        end
+
+        # @spec CONTAINER-RUNTIME-073
+        it "retains planned placement for a later provision without an explicit host" do
+          run = create(:agent_run, worktree_path: nil,
+            external_metadata: { "planned_container_host" => "remote", "trace" => "retained" })
+          FeatureFlags.enable!(:execution_runner_enabled, project: run.project)
+
+          expect {
+            run.provision_container(image: "example/agent:latest")
+          }.to raise_error(ExecutionRunners::ProvisionError, /no egress policy snapshot/)
+
+          expect(Docker::Container).not_to have_received(:create)
+          expect(run.reload.container_host).to be_nil
+          expect(run.external_metadata).to include("planned_container_host" => "remote", "trace" => "retained")
+        end
+      end
+
       describe "#provision_container (runner shim)" do
         let(:mock_runner) { instance_double(ExecutionRunners::LocalDockerRunner) }
         let(:mock_handle) do

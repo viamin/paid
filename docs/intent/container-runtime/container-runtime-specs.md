@@ -1210,8 +1210,12 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   Paid SHALL apply user manual concurrency and project parallelism to that
   backend's agent and dependency-build reservations only, including its declared
   host aliases, planned-host reservations, and conservative legacy-local rows.
-  Unresolved placement SHALL use a known default or fail closed.
+  Unresolved placement SHALL use a known default or fail closed. Fresh execution-runner
+  provisioning SHALL retain the admitted host as planned placement, route the
+  actual backend through it, and retain unrelated run metadata. Resource ownership
+  SHALL be recorded only after successful creation or pool claim.
   *Tests:* `spec/services/capacity/run_admission_spec.rb`,
+  `spec/models/agent_run_spec.rb`,
   `spec/temporal/activities/check_run_capacity_activity_spec.rb`,
   `spec/temporal/activities/check_project_run_capacity_activity_spec.rb`,
   `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`,
