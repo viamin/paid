@@ -355,7 +355,10 @@ failures when no tmux socket responds.
   issue state. The scanner SHALL close a shared repair only when all members meet
   their resolution evidence and recorded explicit acceptance requirements; its
   closure write SHALL refresh generated member status and evidence while
-  preserving authored text and ownership markers.
+  preserving authored text and ownership markers. If that remote close succeeds
+  but its local checkpoint fails, a retry SHALL recover scanner-closure ownership
+  from the repair-bound marker written with the close, without claiming external
+  closures that lack that marker.
   *Tests:* `spec/services/development/pg_hero_overview/issue_filer_spec.rb`,
   `spec/services/development/pg_hero_overview/plan_repairs_spec.rb`,
   `spec/lib/tasks/development_pghero_rake_spec.rb`.

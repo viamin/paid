@@ -436,6 +436,10 @@ the scanner leaves it unchanged, including on recurrence, so the owner can make
 the explicit lifecycle decision. The scanner records its own managed closure and
 only that recorded closure may reopen after the sustained-recurrence evidence
 described above.
+The remote close writes a repair-bound scanner-closure marker in the same issue
+update as its closed state. If the local checkpoint fails, a retry recovers
+scanner ownership only from that matching marker, preserving externally closed
+owners without it.
 A `pghero-repair-covers` marker declares coverage without transferring lifecycle
 ownership; scanner-origin finding or repair markers establish managed work.
 Explicitly superseded legacy issue links remain historical aliases and are not

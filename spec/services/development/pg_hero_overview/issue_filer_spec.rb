@@ -181,6 +181,7 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
       expect(client).to have_received(:update_issue).with(anything, 100, state: "closed", body: anything).once
     end
 
+    # @spec RAILS-CONTROL-PLANE-043
     it "reconciles a closed issue after its local resolution checkpoint fails" do
       repair = PgHeroOverviewRepair.find_by!(project: project, github_issue_number: 100)
       fail_next_resolution_checkpoint_for(repair, resolved: true)
@@ -193,7 +194,14 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
       publisher(publication_limit: 1).resume
 
       expect(repair.reload.resolved_at).to be_present
+      expect(repair.scanner_closed_at).to be_present
       expect(client).to have_received(:update_issue).with(anything, 100, state: "closed", body: anything).once
+
+      repair.findings.first.update!(resolved_at: nil)
+      publisher(publication_limit: 1).resume
+
+      expect(publication_issues.first.state).to eq("open")
+      expect(repair.reload.scanner_closed_at).to be_nil
     end
 
     it "reconciles an open issue after its local recurrence checkpoint fails" do
