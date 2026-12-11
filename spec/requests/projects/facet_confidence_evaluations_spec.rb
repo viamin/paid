@@ -86,8 +86,8 @@ RSpec.describe "Projects::FacetConfidenceEvaluations" do
 
   # A reassessed closeout records its assessment snapshot — and with it the
   # closeout's current source revision — on a completed run.
-  def record_closeout_assessment!
-    run = create(:agent_run, :completed, project: project, issue: issue)
+  def record_closeout_assessment!(work_item: issue)
+    run = create(:agent_run, :completed, project: project, issue: work_item)
     run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run,
       { "classification" => "complete", "criteria" => [], "gaps" => [] }) })
     run.reconciliation.dig("assessment", "source_revision")
