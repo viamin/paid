@@ -127,7 +127,8 @@ class SelfAdoptionCases(unittest.TestCase):
     def test_the_transition_journal_and_its_receipts_survive_the_loss_of_the_database_temporal_and_workers(self):
         state = self.recorded_transition('stopped')
         # No operating database, Temporal server or worker process exists in this fixture.
-        self.assertTrue(process_gone({'pid': 4000001, 'start_ticks': 4000101}))
+        with patch('dev_executor_handoff.process_start_ticks', side_effect=FileNotFoundError):
+            self.assertTrue(process_gone({'pid': 4000001, 'start_ticks': 4000101}))
         receipt = read_json(self.executor.path)
         self.assertEqual(receipt['phase'], 'stopped')
         self.assertEqual(receipt['target'], str(self.target))
