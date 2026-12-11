@@ -517,7 +517,7 @@
   `spec/jobs/stale_run_detector_job_spec.rb`.
   *Code:* `StaleRunDetectorJob`.
 
-- [x] **TEMPORAL-ORCHESTRATION-034** — While `RunAgent` waits for a container
+- [ ] **TEMPORAL-ORCHESTRATION-034** — While `RunAgent` waits for a container
   execution or model-recovery operation, it SHALL submit periodic Temporal
   heartbeats without treating provider output as heartbeat evidence. It SHALL
   record bounded, secret-free stage observations before the first heartbeat RPC,
@@ -528,6 +528,8 @@
   SHALL be able to reconnect to the still-running container. Healthy quiet
   execution SHALL remain live, while a genuinely hung provider remains bounded
   by its existing execution timeout.
+  Run-scoped heartbeat observations during preflight and post-run bookkeeping
+  SHALL NOT enable main-output loop detection in those stages.
   Cancellation and a late attempt's terminal-state guard SHALL retain their
   existing cleanup and ownership behavior (#5969).
   *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`,

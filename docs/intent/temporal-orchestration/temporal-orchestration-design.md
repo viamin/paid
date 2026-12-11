@@ -401,6 +401,10 @@ reconnect to it and start the next attempt. Server pause and reset observations
 leave the active exec running; only a cancellation request uses the existing
 container-stop cleanup path.
 
+Run-scoped heartbeat observations during preflight and post-run bookkeeping do
+not enable main-output loop detection in those stages. Their heartbeat and
+cancellation behavior remain active without re-scanning provider output.
+
 ## Local rolling worker handoff
 
 The [operator walkthrough](../../guides/local-rolling-workers.md) covers
