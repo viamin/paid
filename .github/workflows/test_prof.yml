@@ -259,10 +259,10 @@ jobs:
               bin/profile-test-impact
               ;;
             factory_prof)
-              FPROF=1 bin/rspec --exclude-pattern "spec/performance/**/*_spec.rb,spec/system/**/*_spec.rb" | tee tmp/test_prof/factory_prof.log
+              FPROF=1 bin/rspec --exclude-pattern "spec/performance/**/*_spec.rb" | tee tmp/test_prof/factory_prof.log
               ;;
             factory_doctor)
-              FDOC=1 bin/rspec --exclude-pattern "spec/performance/**/*_spec.rb,spec/system/**/*_spec.rb" | tee tmp/test_prof/factory_doctor.log
+              FDOC=1 bin/rspec --exclude-pattern "spec/performance/**/*_spec.rb" | tee tmp/test_prof/factory_doctor.log
               ;;
           esac
 
