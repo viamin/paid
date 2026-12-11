@@ -3338,7 +3338,7 @@ module Activities
           record_heartbeat_delivered(agent_run, details) unless heartbeat_delivered
           heartbeat_delivered = true
           begin
-            check_infinite_loop!(agent_run) if agent_run && details.first != "preflight"
+            check_infinite_loop!(agent_run) if agent_run && !%w[preflight post_run_bookkeeping].include?(details.first)
           rescue InfiniteLoopError
             # Mark as interrupted so the ensure block terminates the
             # worker instead of joining it (which would re-raise the
