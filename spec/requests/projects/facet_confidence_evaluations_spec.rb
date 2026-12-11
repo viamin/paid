@@ -86,8 +86,8 @@ RSpec.describe "Projects::FacetConfidenceEvaluations" do
 
   # A reassessed closeout records its assessment snapshot — and with it the
   # closeout's current source revision — on a completed run.
-  def record_closeout_assessment!
-    run = create(:agent_run, :completed, project: project, issue: issue)
+  def record_closeout_assessment!(work_item: issue)
+    run = create(:agent_run, :completed, project: project, issue: work_item)
     run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run,
       { "classification" => "complete", "criteria" => [], "gaps" => [] }) })
     run.reconciliation.dig("assessment", "source_revision")
@@ -178,9 +178,16 @@ RSpec.describe "Projects::FacetConfidenceEvaluations" do
 
     # @spec FACET-CONFIDENCE-024
     it "does not create a child generation after the typed notification resolves" do
+      revision = record_closeout_assessment!(work_item: parent)
+      metadata = notification.metadata.deep_dup
+      metadata.fetch("prerequisites").sole["source_revision"] = revision
+      notification.update!(metadata:)
       post project_facet_confidence_evaluations_path(project), params: { issue_id: parent.id }
       evaluation = parent.facet_confidence_evaluations.sole
-      notification.update!(resolved_at: Time.current)
+      label_all!(evaluation)
+      post freeze_project_facet_confidence_evaluation_path(project, evaluation)
+      expect(notification.reload.resolved_at).to be_present
+      expect(notification.metadata["released_by"]).to eq("facet_confidence_evaluation")
 
       expect {
         post project_facet_confidence_evaluations_path(project), params: { issue_id: collection.id }
