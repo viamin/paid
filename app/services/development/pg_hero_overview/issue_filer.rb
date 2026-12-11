@@ -98,7 +98,7 @@ module Development
           Rails.logger.warn(message: "pghero_overview.assessment_deferred", project_id: @project.id,
             error_class: error.class.name, reason: planning_error)
         end
-        pending_repairs = maintain_repairs(repairs_scope, recovery_samples:)
+        pending_repairs = maintain_repairs(repairs_scope)
         deferred = actionable_findings.filter_map do |finding|
           row = rows.fetch(finding.key).reload
           finding.key unless row.repair && (row.repair.github_issue_number || row.repair.github_pr_number)
@@ -132,13 +132,13 @@ module Development
         @plans = []
       end
 
-      def maintain_repairs(scope, recovery_samples: {})
+      def maintain_repairs(scope)
         repairs = scope.includes(:findings).order(Arel.sql("issue_last_updated_at ASC NULLS FIRST"), :id).to_a
         repairs.each_with_index do |repair, index|
           return repairs.size - index if @counts.values.sum >= @publication_limit ||
             (@publication_deadline && @clock.call >= @publication_deadline)
 
-          maintain_repair(repair, recovery_samples:)
+          maintain_repair(repair)
         end
         0
       end
@@ -329,7 +329,7 @@ module Development
         @plans << plan.merge("action" => issue || pr ? "reuse" : "create")
       end
 
-      def maintain_repair(repair, recovery_samples:)
+      def maintain_repair(repair)
         members = repair.findings.to_a
         return if members.empty?
 
@@ -360,20 +360,12 @@ module Development
         # Missing or newly untrusted work is not evidence of a closed issue.
         return unless issue
 
-        closure_marker = "<!-- pghero-overview-scanner-closed: #{repair.repair_key} -->"
-        if issue.state == "closed" && repair.scanner_closed_at.nil? && issue.body.to_s.include?(closure_marker)
-          repair.update!(resolved_at: repair.resolved_at || @now.call, scanner_closed_at: @now.call)
-          # Observation checkpoints precede GitHub lookup. Retain this scan's
-          # first fresh recurrence after recovering its lost close checkpoint.
-          members.each do |row|
-            next unless row.finding_type == "slow_query" && row.resolved_at.nil?
-
-            record_slow_observation(row, recovery_samples["#{row.database}/#{row.finding_key}"])
-          end
-        end
         if !active
+          closure_marker = "<!-- pghero-overview-scanner-closed: #{repair.repair_key} -->"
           if issue.state == "closed" && repair.acceptance_satisfied?
-            repair.update!(resolved_at: repair.resolved_at || @now.call)
+            scanner_closed_at = repair.scanner_closed_at
+            scanner_closed_at ||= @now.call if issue.body.to_s.include?(closure_marker)
+            repair.update!(resolved_at: repair.resolved_at || @now.call, scanner_closed_at: scanner_closed_at)
           elsif repair.acceptance_satisfied?
             # The remote state and marker survive a failed local checkpoint together.
             body = "#{refreshed_body(repair, members, issue)}\n#{closure_marker}"
@@ -390,7 +382,7 @@ module Development
             publish_body(repair, members, issue)
           end
         elsif issue.state != "open"
-          return unless repair.scanner_closed_at? && issue.body.to_s.include?(closure_marker) && members.any? { |row| reopenable?(row) }
+          return unless repair.scanner_closed_at? && members.any? { |row| reopenable?(row) }
           write_issue(issue.number, state: "open", body: refreshed_body(repair, members, issue))
           repair.update!(resolved_at: nil, scanner_closed_at: nil, issue_last_updated_at: @now.call)
           @client.add_comment(@project.full_name, issue.number, "Covered finding observed again; reopening.") unless @dry_run
