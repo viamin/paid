@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/rspec-6271.json
+--seed 6271
+--default-path .
+--pattern {spec/services/outcome_feedbacks/record_spec.rb,spec/services/outcome_feedbacks/record_concurrency_spec.rb,spec/mcp/tools/record_outcome_feedback_spec.rb,spec/mcp/tools/registry_spec.rb,spec/mcp/tools/registry_authorization_parity_spec.rb,spec/lib/committee/drivers_mobile_inbox_contract_spec.rb,spec/requests/api/v1/outcome_feedback_spec.rb}
