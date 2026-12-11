@@ -80,6 +80,49 @@ RSpec.describe Activities::DetectLabelsActivity do
       end
     end
 
+    context "when capacity-aware feature execution uses subscription credentials" do
+      let(:issue) { create(:issue, project: project, labels: [ "paid-plan" ], paid_state: "new") }
+      let(:runner) { project.created_by.runners.find_by!(runner_key: "claude") }
+
+      before do
+        FeatureFlags.enable!(:feature_orchestration, project: project)
+        project.account.tenant_setting!.update!(docker_host_fallback_behavior: "capacity_aware")
+        create(:docker_host, account: project.account, identifier: "remote")
+        create(:docker_host, :local, account: project.account, identifier: "local")
+        project.update!(preferred_docker_host_identifier: "remote")
+        registry = Containers::HostRegistry::Registry.new(
+          default_host: "remote", fallback_policy: "capacity_aware",
+          hosts: %w[remote local].map do |identifier|
+            Containers::HostRegistry::HostDefinition.new(identifier: identifier, backend: nil,
+              max_concurrent_runs: 1, fallback_enabled: true)
+          end
+        )
+        allow(Containers).to receive(:host_registry).and_return(registry)
+      end
+
+      # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+      it "excludes remote fallback hosts that cannot mount the resolved runner credential" do
+        runner.update!(auth_type: "subscription")
+
+        result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+        expect(result[:decisions]).to eq([
+          { type: "start_planning", issue_id: issue.id, container_hosts: [ "local" ] }
+        ])
+      end
+
+      # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+      it "retains compatible remote hosts for an API-authenticated runner" do
+        runner.update!(auth_type: "api_key", provider_api_key: create(:provider_api_key, user: project.created_by))
+
+        result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+        expect(result[:decisions]).to eq([
+          { type: "start_planning", issue_id: issue.id, container_hosts: %w[remote local] }
+        ])
+      end
+    end
+
     context "when issue has build label but is already in_progress" do
       let(:issue) { create(:issue, project: project, labels: [ "paid-build" ], paid_state: "in_progress") }
 
