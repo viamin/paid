@@ -55,6 +55,26 @@ There is no permanent rule that security majors require a human: an explicitly
 delegated, qualified migration can run automatically. Missing capability or
 evidence remains a visible technical stop, not permission to weaken checks.
 
+## Owner review decisions
+
+The owner selected these directions during the interactive review:
+
+- Compare updater approaches before selection; require no paid service or
+  commercial license.
+- Configure routine and security automation endpoints independently.
+- Require service-owner authorization and every affected project's consent for
+  shared-service mutation.
+- Default to zero acknowledged-write loss; any loss allowance needs separate
+  explicit authorization.
+- Permit delegated major security upgrades only with qualified compatibility,
+  migration and recovery.
+- Include Paid self-adoption through the same system, requiring an independently
+  surviving executor and journal before enablement.
+- Deliver progressively, with exact coverage and visible unsupported transitions.
+
+These settle individual choices, not acceptance of the entire RDR. Urgency
+exceptions and authorization of qualification remain for the final review.
+
 ## Load-bearing assumptions
 
 | Assumption | Status | Verification method and evidence | If wrong |
