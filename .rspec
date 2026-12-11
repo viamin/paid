@@ -4,3 +4,5 @@
 --profile 5
 --order defined
 --pattern {spec/lib/tasks/development_pghero_rake_spec.rb,spec/services/development/pg_hero_overview/collect_spec.rb,spec/services/development/pg_hero_overview/issue_filer_spec.rb,spec/services/development/pg_hero_overview/issue_filer_sync_spec.rb,spec/services/development/pg_hero_overview/plan_repairs_spec.rb,spec/services/development/pg_hero_overview/policy_spec.rb,spec/services/development/pg_hero_overview/scan_concurrency_spec.rb,spec/services/development/pg_hero_overview/scan_spec.rb,spec/services/development/pg_hero_overview/state_store_spec.rb}
+--format json
+--out tmp/test_prof/rspec.json
