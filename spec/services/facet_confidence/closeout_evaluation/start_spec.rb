@@ -62,8 +62,8 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::Start do
       case_id: existing.corpus_case_ids.first, state: "skipped", recorded_at: Time.current)
     collection_issue = create(:issue, project:, parent_issue: issue)
 
-    result = described_class.call(project:, issue:, actor: owner, status: ready_status, collection_issue:,
-      collection_prerequisite_identity: "reference")
+    result = described_class.call(project:, issue:, actor: owner, status: ready_status,
+      collection_binding: described_class::CollectionBinding.new(issue: collection_issue, prerequisite_identity: "reference"))
 
     expect(result).not_to be_success
     expect(result.error).to include("already has collection activity")
@@ -75,8 +75,8 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::Start do
     existing.update!(status: "frozen", labels_frozen_at: Time.current)
     collection_issue = create(:issue, project:, parent_issue: issue)
 
-    result = described_class.call(project:, issue:, actor: owner, status: ready_status, collection_issue:,
-      collection_prerequisite_identity: "reference")
+    result = described_class.call(project:, issue:, actor: owner, status: ready_status,
+      collection_binding: described_class::CollectionBinding.new(issue: collection_issue, prerequisite_identity: "reference"))
 
     expect(result).not_to be_success
     expect(result.error).to include("cannot be assigned to a collection work item")

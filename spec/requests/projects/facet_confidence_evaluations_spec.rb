@@ -180,7 +180,8 @@ RSpec.describe "Projects::FacetConfidenceEvaluations" do
     it "does not create a child generation after the typed notification resolves" do
       post project_facet_confidence_evaluations_path(project), params: { issue_id: parent.id }
       evaluation = parent.facet_confidence_evaluations.sole
-      notification.update!(resolved_at: Time.current)
+      notification.update!(resolved_at: Time.current,
+        metadata: notification.metadata.merge("released_by" => "facet_confidence_evaluation"))
 
       expect {
         post project_facet_confidence_evaluations_path(project), params: { issue_id: collection.id }

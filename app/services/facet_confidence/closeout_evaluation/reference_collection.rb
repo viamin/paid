@@ -7,8 +7,6 @@ module FacetConfidence
     # linked collection/measurement cycle.
     # @spec FACET-CONFIDENCE-024
     class ReferenceCollection
-      Target = Data.define(:issue, :prerequisite_identity)
-
       Result = Data.define(:success, :error, :evaluation, :resumed, :collection_issue, :outcome) do
         def success? = success
         def no_target? = outcome == :no_target
@@ -21,12 +19,19 @@ module FacetConfidence
       def self.source_for(project:, issue:)
         return unless issue&.project_id == project.id
 
-        escalations = Notification.active.where(account: project.account,
+        # Reconciliation releases the typed occurrence's notification after a
+        # complete collection. Its durable occurrence identity still owns this
+        # child entry, so active-only lookup would reopen an unrelated child
+        # evaluation after release.
+        escalations = Notification.where(account: project.account,
           source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, subject: issue)
           .includes(:subject).filter_map { |notification| InboxEscalation.for(notification) }
         return issue if escalations.empty?
 
-        sources = escalations.map(&:source_issue).uniq
+        sources = escalations.map(&:source_issue)
+        return if sources.any?(&:nil?)
+
+        sources = sources.uniq
         sources.sole if sources.one?
       end
 
@@ -42,8 +47,7 @@ module FacetConfidence
         target = collection_target
         return no_target unless target
 
-        result = Start.call(project:, issue:, actor:, status: status, collection_issue: target.issue,
-          collection_prerequisite_identity: target.prerequisite_identity)
+        result = Start.call(project:, issue:, actor:, status:, collection_binding: target)
         Result.new(success: result.success?, error: result.error, evaluation: result.evaluation,
           resumed: result.resumed, collection_issue: target.issue, outcome: :target_found)
       end
@@ -64,7 +68,7 @@ module FacetConfidence
               child.parent_issue_id == issue.id && child.github_state == "open"
 
             typed_collection_occurrences(notification).map do |occurrence|
-              Target.new(issue: child, prerequisite_identity: occurrence.fetch("identity"))
+              Start::CollectionBinding.new(issue: child, prerequisite_identity: occurrence.fetch("identity"))
             end
           end.uniq
         candidates.sole if candidates.one?
