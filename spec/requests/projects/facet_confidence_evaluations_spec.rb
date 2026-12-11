@@ -177,6 +177,19 @@ RSpec.describe "Projects::FacetConfidenceEvaluations" do
     end
 
     # @spec FACET-CONFIDENCE-024
+    it "does not create a child generation after the typed notification resolves" do
+      post project_facet_confidence_evaluations_path(project), params: { issue_id: parent.id }
+      evaluation = parent.facet_confidence_evaluations.sole
+      notification.update!(resolved_at: Time.current)
+
+      expect {
+        post project_facet_confidence_evaluations_path(project), params: { issue_id: collection.id }
+      }.not_to change(FacetConfidenceEvaluation, :count)
+      expect(parent.facet_confidence_evaluations.pluck(:id)).to eq([ evaluation.id ])
+      expect(collection.facet_confidence_evaluations).to be_empty
+    end
+
+    # @spec FACET-CONFIDENCE-024
     it "refuses a child entry whose typed source no longer exists" do
       metadata = notification.metadata.deep_dup
       metadata.fetch("prerequisites").sole["source_issue_number"] = 999_999
