@@ -1,20 +1,6 @@
 # frozen_string_literal: true
 
-# Periodic keep-warm job for host-forwarded Claude subscription credentials
-# (RDR-041 Phase 3).
-#
-# Detects when the host `.credentials.json` is near expiry and attempts a
-# refresh-token exchange via `AgentHarness::Authentication.exchange_refresh_token`
-# (viamin/agent-harness#265). The rotated credential is written back to the
-# source directory under a serializing file lock — the same
-# `with_claude_auth_lock` pattern used at provision-preflight time.
-#
-# When the upstream exchange API is not yet available, the job logs and exits
-# cleanly so future runs keep trying once the gem ships.
-#
-# This job runs independently of any provision flow and is designed to keep
-# credentials warm between runs, so containers provisioned shortly after the
-# job fires get a fresh token rather than an about-to-expire one.
+# Renews managed account credentials and legacy host-forwarded Claude auth.
 class ClaudeCredentialKeepWarmJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
@@ -37,6 +23,8 @@ queue_as :within_30_seconds
       return
     end
 
+    refresh_managed_credentials
+
     provision = Containers::Provision.new(credential_maintenance: true)
     result = provision.keep_warm_claude_credentials!
 
@@ -49,6 +37,34 @@ queue_as :within_30_seconds
   end
 
   private
+
+  # @spec SUBSCRIPTION-RUNNER-AUTH-019
+  def refresh_managed_credentials
+    account_ids = TenantContext.with_system_access do
+      RunnerCredential.for_runner("claude").where(auth_kind: "oauth_token", revoked_at: nil, long_lived: false)
+        .distinct.pluck(:account_id)
+    end
+    account_ids.each do |account_id|
+      account = TenantContext.with_system_access { Account.find_by(id: account_id) }
+      next unless account
+
+      TenantContext.with(account) do
+        account.runner_credentials.for_runner("claude")
+          .where(auth_kind: "oauth_token", revoked_at: nil, long_lived: false).find_each do |credential|
+          refresh_managed_credential(credential)
+        end
+      end
+    end
+  end
+
+  def refresh_managed_credential(credential)
+    outcome = Runners::ManagedCredentialLifecycle.refresh_if_near_expiry!(credential, runner_key: "claude")
+    Rails.logger.info(message: "claude_credential.keep_warm.managed", credential_id: credential.id,
+      account_id: credential.account_id, outcome: outcome)
+  rescue ActiveRecord::Encryption::Errors::Decryption => error
+    Rails.logger.warn(message: "claude_credential.keep_warm.unreadable", credential_id: credential.id,
+      account_id: credential.account_id, error_class: error.class.name)
+  end
 
   def claude_refresh_exchange_supported?
     AgentHarness::Authentication.respond_to?(:exchange_refresh_token) &&
