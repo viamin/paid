@@ -8,7 +8,10 @@
   runtime enablement is authorized by this proposal.
 - Scope: Paid itself and repositories managed by Paid, through the same system.
 - Prior RDR impact: RDR-020, RDR-075, RDR-077, RDR-078 and RDR-086; see below.
-- Related issues and explicit dependencies: No implementation issue filed.
+- Tracking epic: [#6282](https://github.com/viamin/paid/issues/6282).
+- Decision and delivery dependencies: [issue tree](../intent/coordinated-upgrades/coordinated-upgrades-issue-tree.md).
+  Implementation is blocked by [#6284](https://github.com/viamin/paid/issues/6284)
+  and the Final, reconciled HLD/LLD/EARS handoff.
 
 ## Problem
 

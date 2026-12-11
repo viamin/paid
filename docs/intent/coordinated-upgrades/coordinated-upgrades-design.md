@@ -292,6 +292,10 @@ polls reuse findings/plans rather than flooding issues and PRs.
 
 ## Delivery and validation slices
 
+The [issue tree](coordinated-upgrades-issue-tree.md) owns execution dependencies,
+owner decision and qualification gates. These slices describe intended coverage;
+they do not authorize implementation while RDR-087 remains Proposed.
+
 1. **Inventory and report:** both Paid and a managed project; qualify producer
    interfaces, opt-in, drift/advisory coverage and duplicate-producer handling.
 2. **Coordinated PRs:** runtime/framework/image groups, source-ref retirement,
