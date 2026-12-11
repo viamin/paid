@@ -122,7 +122,7 @@ module Runners
 
           parsed = ClaudeCredentials::Secret.parse(native)
           credential.update!(token: native, expires_at: parsed.expires_at,
-            metadata: credential.metadata.to_h.merge("source" => "server_refresh",
+            metadata: ManagedCredentialLifecycle.metadata_with_stable_origin(credential).merge("source" => "server_refresh",
               "storage_format" => "claude_credentials_json", "access_token_expires_at" => parsed.expires_at.iso8601))
         end
         connection.execute("SET LOCAL lock_timeout = #{connection.quote(lock_timeout)}")

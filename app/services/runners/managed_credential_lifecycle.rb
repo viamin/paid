@@ -644,6 +644,7 @@ module Runners
         end
         metadata
       end
+      public :metadata_with_stable_origin
 
       def parse_omp_rotation_expiry(raw)
         return nil if raw.blank?
