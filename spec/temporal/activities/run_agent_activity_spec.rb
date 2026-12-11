@@ -3349,8 +3349,13 @@ RSpec.describe Activities::RunAgentActivity do
         let(:preflight_context) { instance_double(Temporalio::Activity::Context) }
 
         before do
+          preflight_info = instance_double(Temporalio::Activity::Info, task_token: "preflight-task-token")
+          preflight_heartbeat_handle = instance_double(Temporalio::Client::AsyncActivityHandle, heartbeat: nil)
+          preflight_client = instance_double(Temporalio::Client, async_activity_handle: preflight_heartbeat_handle)
           allow(git_ops).to receive(:has_changes_since?).and_return(false)
           allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(preflight_context)
+          allow(preflight_context).to receive(:info).and_return(preflight_info)
+          allow(Paid).to receive(:temporal_worker_client).and_return(preflight_client)
           allow(preflight_context).to receive(:heartbeat)
           allow(activity).to receive(:with_periodic_heartbeat).and_wrap_original do |original, *details, **options, &block|
             if details.first == "preflight"
@@ -3899,8 +3904,6 @@ RSpec.describe Activities::RunAgentActivity do
         activity.execute(agent_run_id: agent_run.id)
 
         expect(activity).to have_received(:with_periodic_heartbeat)
-          .with("post_run_bookkeeping", "claude_code")
-        expect(activity).not_to have_received(:with_periodic_heartbeat)
           .with("post_run_bookkeeping", "claude_code", agent_run: agent_run)
       end
 
