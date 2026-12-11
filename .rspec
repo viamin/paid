@@ -3,7 +3,7 @@
 --format progress
 --color
 --default-path .
---pattern {spec/services/containers/provision_spec.rb,spec/temporal/activities/run_agent_activity_spec.rb}
+--pattern {spec/services/containers/provision_spec.rb,spec/temporal/activities/run_agent_activity_spec.rb,.ephemeral-tests/temporal_server_heartbeat_spec.rb}
 --seed 5975
 --format json
 --out tmp/test_prof/rspec-5975-current-whole.json
