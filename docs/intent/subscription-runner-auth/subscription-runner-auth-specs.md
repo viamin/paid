@@ -298,6 +298,10 @@
   Provider-owned typed failure metadata SHALL survive the private
   child boundary without exposing raw messages; unknown or legacy untyped
   metadata SHALL NOT establish an invalid grant or require browser login.
+  Non-retryable, allowlisted invalid-grant authentication failures SHALL require
+  reconnection and suppress maintenance exchanges for that canonical generation,
+  without changing its token, expiry or revocation state. A superseding
+  canonical write SHALL NOT inherit an older generation's rejection.
   A validated native commit observed after the exchange deadline
   SHALL be persisted without another provider call; caller cancellation,
   including the operating drain's `Interrupt`, SHALL propagate only after the
