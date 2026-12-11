@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/rspec-5962.json
+--seed 5962
+--default-path .
+--pattern {spec/temporal/activities/check_project_run_capacity_activity_spec.rb,spec/temporal/activities/check_run_capacity_activity_spec.rb,spec/temporal/activities/detect_labels_activity_spec.rb,spec/temporal/workflows/feature_orchestration_workflow_spec.rb,spec/temporal/workflows/git_hub_poll_workflow_spec.rb,spec/temporal/workflows/parallel_agent_execution_workflow_spec.rb,spec/services/capacity/run_admission_spec.rb,spec/models/agent_run_spec.rb,spec/jobs/process_run_queue_job_spec.rb,spec/jobs/process_run_queue_job_image_spec.rb,spec/models/review_dependency_build_spec.rb,spec/services/review_dependency_images/build_spec.rb,spec/services/review_dependency_images/prepare_spec.rb,spec/requests/user_settings_spec.rb,spec/requests/agent_runs_spec.rb}
