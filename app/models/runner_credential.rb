@@ -28,8 +28,12 @@ class RunnerCredential < ApplicationRecord
   scope :for_runner, ->(runner_key) { where(runner_key: runner_key.to_s) }
   scope :long_lived, -> { where(long_lived: true) }
   scope :from_runner_login, -> {
-    where(auth_kind: "oauth_token")
+    legacy_logins = LoginSession.where(status: "completed")
+      .where("login_sessions.account_id = runner_credentials.account_id").select(:runner_credential_id)
+    oauth = where(auth_kind: "oauth_token")
+    oauth
       .where("metadata ->> 'origin' = ? OR metadata ->> 'source' IN (?)", RUNNER_LOGIN_ORIGIN, RUNNER_LOGIN_SOURCES)
+      .or(oauth.where("metadata ->> 'origin' IS NULL").where(id: legacy_logins))
   }
   scope :setup_tokens, -> { where.not(id: from_runner_login) }
 

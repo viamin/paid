@@ -113,6 +113,15 @@ RSpec.describe RunnerCredential do
       expect(described_class.from_runner_login).not_to include(credential)
     end
 
+    it "does not accept a foreign account's completed session as login provenance" do
+      credential = create(:runner_credential, metadata: { "source" => "server_refresh" })
+      foreign_session = create(:login_session, status: "completed")
+      foreign_session.update_columns(runner_credential_id: credential.id)
+
+      expect(described_class.setup_tokens).to include(credential)
+      expect(described_class.from_runner_login).not_to include(credential)
+    end
+
     it "excludes credentials captured by Runner Login" do
       setup_token = create(:runner_credential)
       create(:runner_credential, metadata: { "source" => "browser_completed_login" })

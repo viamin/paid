@@ -480,7 +480,7 @@ module Runners
 
       def metadata_with_stable_origin(credential)
         metadata = credential.metadata.to_h
-        if RunnerCredential::RUNNER_LOGIN_SOURCES.include?(metadata["source"])
+        if RunnerCredential.from_runner_login.where(account_id: credential.account_id).exists?(id: credential.id)
           metadata["origin"] = RunnerCredential::RUNNER_LOGIN_ORIGIN
         end
         metadata
