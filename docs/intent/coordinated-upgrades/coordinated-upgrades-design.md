@@ -5,7 +5,8 @@ prefix: UPGRADE
 
 # Low-Level Design: Coordinated Upgrades
 
-> Proposed review draft, 2026-12-11. Not implemented or accepted.
+> Provisional LID handoff, 2026-12-11. RDR-087 is Accepted, not Final;
+> detailed contracts remain subject to qualification. Not implemented.
 > Decision: [RDR-087](../../rdrs/RDR-087-coordinated-dependency-and-service-upgrades.md).
 > Claims: [proposed EARS](coordinated-upgrades-specs.md).
 > Mode: Full. Version: 1.3.0.
@@ -300,7 +301,7 @@ polls reuse findings/plans rather than flooding issues and PRs.
 
 The [issue tree](coordinated-upgrades-issue-tree.md) owns execution dependencies,
 owner decision and qualification gates. These slices describe intended coverage;
-they do not authorize implementation while RDR-087 remains Proposed.
+they do not authorize implementation before RDR-087 reaches Final.
 
 1. **Inventory and report:** both Paid and a managed project; qualify producer
    interfaces, opt-in, drift/advisory coverage and duplicate-producer handling.

@@ -3,9 +3,11 @@
 ## Metadata
 
 - Date: 2026-12-11
-- Status: Proposed
-- Owner decision: Required on the exact design revision; no implementation or
-  runtime enablement is authorized by this proposal.
+- Status: Accepted
+- Owner decision: Accepted in the interactive owner review on 2026-12-11,
+  [PR #6297 revision `66f4e39ebb`](https://github.com/viamin/paid/pull/6297/commits/66f4e39ebb1954a91a4677e1d6863028034bc004).
+  Authorized scope: the four disposable qualification tasks #6285–#6288.
+  Implementation and operating upgrades remain blocked pending Final handoff.
 - Scope: Paid itself and repositories managed by Paid, through the same system.
 - Prior RDR impact: RDR-020, RDR-075, RDR-077, RDR-078 and RDR-086; see below.
 - Tracking epic: [#6282](https://github.com/viamin/paid/issues/6282).
@@ -75,8 +77,10 @@ The owner selected these directions during the interactive review:
   maintenance windows only under explicit owner delegation; preserve validation,
   authority, data guarantees and resource limits.
 
-These settle individual choices, not acceptance of the entire RDR. Acceptance
-of the exact revision and authorization of qualification remain for final review.
+After these choices were recorded, the owner selected “Accept and authorize
+qualification” for revision `66f4e39ebb1954a91a4677e1d6863028034bc004`.
+This record changes status only; load-bearing assumptions remain pending and
+no feature activation, operating mutation or implementation is authorized.
 
 ## Load-bearing assumptions
 
@@ -149,8 +153,8 @@ operating acceptance environment today; no spike affects its operating services.
 
 ## Finalization record
 
-Pending owner review, tool-interface qualification, stateful recovery proof and
-pairwise authority reconciliation. The accompanying LLD/EARS are provisional
+Owner acceptance is recorded above. Final remains pending tool-interface
+qualification, stateful recovery proof and pairwise authority reconciliation. The accompanying LLD/EARS are provisional
 review material, not accepted runtime contracts. Before Final, record evidence
 for each assumption and resolve contradictions with existing merge, maintenance,
 service and self-adoption contracts under the [future RDR contract](future-authoring-contract.md).

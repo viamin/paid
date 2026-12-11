@@ -1,12 +1,12 @@
 # Coordinated upgrades issue tree
 
-RDR-087 is **Proposed**. [Epic #6282](https://github.com/viamin/paid/issues/6282)
+RDR-087 is **Accepted**, not Final. [Epic #6282](https://github.com/viamin/paid/issues/6282)
 tracks delivery; merging documentation closes neither the epic nor its decision
 gates. Mode: Full. Version: 1.3.0.
 
 ## Decision and qualification
 
-The owner must accept the exact RDR revision and authorize disposable qualification
+The owner accepted revision `66f4e39ebb` and authorized disposable qualification
 in #6283. Qualification tasks depend on that decision, not on Final, so the
 handoff has no circular prerequisite. #6284 requires all four receipts and the
 written finalization record before implementation becomes eligible.
@@ -32,8 +32,9 @@ written finalization record before implementation becomes eligible.
 
 ## Release and closeout
 
-- Owner decision and qualification issues retain auto-pick-blocking labels.
-  Remove a planning/research stop only after its stated release condition is met.
+- The owner-decision gate is complete and qualification is authorized. Research
+  auto-pick stops may be removed from #6285–#6288 for that disposable scope only.
+  The Final handoff gate remains open and blocks every implementation slice.
 - Delivery issues require Final RDR-087 and the reconciled, merged HLD/LLD/EARS
   handoff in addition to their explicit issue dependencies. Recheck the artifacts;
   issue closure alone is not acceptance evidence.
