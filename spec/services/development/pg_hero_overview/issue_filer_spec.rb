@@ -204,6 +204,21 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
       expect(repair.reload.scanner_closed_at).to be_nil
     end
 
+    # @spec RAILS-CONTROL-PLANE-043
+    it "does not recover scanner ownership from another repair's close marker" do
+      publication_issues.first.state = "closed"
+      publication_issues.first.body += "\n<!-- pghero-overview-scanner-closed: batch_1 -->"
+      repair = PgHeroOverviewRepair.find_by!(project: project, github_issue_number: 100)
+
+      publisher(publication_limit: 1).resume
+
+      expect(repair.reload.scanner_closed_at).to be_nil
+      repair.findings.first.update!(resolved_at: nil)
+      publisher(publication_limit: 1).resume
+
+      expect(publication_issues.first.state).to eq("closed")
+    end
+
     it "reconciles an open issue after its local recurrence checkpoint fails" do
       publisher(publication_limit: 1).resume
       repair = PgHeroOverviewRepair.find_by!(project: project, github_issue_number: 100)

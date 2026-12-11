@@ -361,10 +361,15 @@ module Development
         return unless issue
 
         if !active
+          closure_marker = "<!-- pghero-overview-scanner-closed: #{repair.repair_key} -->"
           if issue.state == "closed" && repair.acceptance_satisfied?
-            repair.update!(resolved_at: repair.resolved_at || @now.call)
+            scanner_closed_at = repair.scanner_closed_at
+            scanner_closed_at ||= @now.call if issue.body.to_s.include?(closure_marker)
+            repair.update!(resolved_at: repair.resolved_at || @now.call, scanner_closed_at: scanner_closed_at)
           elsif repair.acceptance_satisfied?
-            write_issue(issue.number, state: "closed", body: refreshed_body(repair, members, issue))
+            # The remote state and marker survive a failed local checkpoint together.
+            body = "#{refreshed_body(repair, members, issue)}\n#{closure_marker}"
+            write_issue(issue.number, state: "closed", body: body)
             repair.update!(resolved_at: repair.resolved_at || @now.call, scanner_closed_at: @now.call)
             @counts[:closed] += 1
             @client.add_comment(@project.full_name, issue.number,
