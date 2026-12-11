@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/rspec-6069.json
+--seed 6069
+--default-path .
+--pattern {spec/lib/committee/drivers_mobile_inbox_contract_spec.rb,spec/mcp/tools/registry_authorization_parity_spec.rb,spec/mcp/tools/registry_spec.rb,spec/mcp/tools/resolve_verified_layered_verification_finding_spec.rb,spec/requests/api/v1/inbox_spec.rb,spec/requests/inbox_spec.rb,spec/services/inbox/resolve_verified_layered_verification_finding_spec.rb,spec/models/layered_verification_finding_concurrency_spec.rb,spec/models/layered_verification_finding_spec.rb,spec/services/inbox/decide_layered_verification_finding_spec.rb,spec/services/inbox/count_spec.rb}
