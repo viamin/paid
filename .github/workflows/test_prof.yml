@@ -35,7 +35,7 @@ concurrency:
 jobs:
   profile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 20
 
     services:
       postgres:
@@ -249,6 +249,9 @@ jobs:
       - name: Verify Qdrant health
         run: |
           curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-connrefused "$QDRANT_URL/healthz"
+
+      - name: Verify recovery migration with the restricted test role
+        run: bin/rails runner .ephemeral-tests/validate_pghero_recovery_6031.rb
 
       - name: Run test-prof
         run: |
