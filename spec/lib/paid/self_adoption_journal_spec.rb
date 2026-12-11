@@ -4,7 +4,7 @@ require "rspec"
 require "open3"
 
 RSpec.describe "Independent Paid self-adoption executor and journal" do # rubocop:disable RSpec/DescribeClass
-  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-016 DEVELOPMENT-ENVIRONMENT-UPDATE-017 TEMPORAL-ORCHESTRATION-021
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-016 TEMPORAL-ORCHESTRATION-021
   it "keeps recoverable receipts outside the control-plane database, Temporal and workers" do
     root = File.expand_path("../../..", __dir__)
     output, status = Open3.capture2e(
