@@ -3896,6 +3896,7 @@ RSpec.describe Activities::RunAgentActivity do
         expect_change_detection_retry_logs(logger, operation: "commit_uncommitted_changes")
       end
 
+      # @spec TEMPORAL-ORCHESTRATION-005
       it "heartbeats during post-run bookkeeping after runner execution" do
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
 
@@ -3904,7 +3905,8 @@ RSpec.describe Activities::RunAgentActivity do
         activity.execute(agent_run_id: agent_run.id)
 
         expect(activity).to have_received(:with_periodic_heartbeat)
-          .with("post_run_bookkeeping", "claude_code", agent_run: agent_run)
+          .with("post_run_bookkeeping", "claude_code",
+            hash_including(agent_run: agent_run, on_cancellation: an_instance_of(Proc)))
       end
 
       it "persists the agent-recorded verification result before auto-commit" do
