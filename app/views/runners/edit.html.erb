@@ -46,7 +46,13 @@
                 <%= render_integration_status(connection) %>
               </div>
               <% unless connection.active? %>
-                <p class="mt-2 text-xs text-amber-700">This connection cannot authenticate until it is reconnected.</p>
+                <p class="mt-2 text-xs text-amber-700">
+                  <% if @selected_runner_credential == connection %>
+                    This connection requires a refresh before runs can use it. Reconnect in Runner Logins if recovery fails.
+                  <% else %>
+                    This connection cannot authenticate until it is reconnected.
+                  <% end %>
+                </p>
               <% end %>
               <p class="mt-2 text-xs text-gray-500">Token material is stored securely and is never shown here.</p>
               <div class="mt-3 flex flex-wrap gap-4 text-xs font-medium">
