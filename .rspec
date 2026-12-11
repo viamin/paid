@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern "{spec/services/runners/refresh_claude_credential_spec.rb,spec/services/runners/managed_credential_lifecycle_spec.rb,spec/models/runner_credential_spec.rb}"
+--seed 58870
+--format json
+--out tmp/test_prof/claude-origin-red.json
