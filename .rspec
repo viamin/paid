@@ -1,4 +1,9 @@
 --require spec_helper
+--require ./.ephemeral-tests/queue-adapter-shadow.rb
 --format progress
 --color
 --profile 5
+--order defined
+--pattern {spec/jobs/process_run_queue_job_spec.rb,spec/lib/tasks/development_pghero_rake_spec.rb,spec/services/development/pg_hero_overview/collect_spec.rb,spec/services/development/pg_hero_overview/issue_filer_spec.rb,spec/services/development/pg_hero_overview/issue_filer_sync_spec.rb,spec/services/development/pg_hero_overview/plan_repairs_spec.rb,spec/services/development/pg_hero_overview/policy_spec.rb,spec/services/development/pg_hero_overview/scan_concurrency_spec.rb,spec/services/development/pg_hero_overview/scan_spec.rb,spec/services/development/pg_hero_overview/state_store_spec.rb,spec/temporal/activities/queue_agent_run_activity_concurrency_spec.rb,spec/temporal/activities/queue_agent_run_activity_spec.rb}
+--format json
+--out tmp/test_prof/rspec.json
