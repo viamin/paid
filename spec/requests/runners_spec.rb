@@ -529,6 +529,24 @@ RSpec.describe "Runners" do
 
     before { sign_in owner_user }
 
+    %w[server_refresh container_rotation_harvest].each do |source|
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "shows a completed legacy Runner Login after #{source}" do
+        credential = create(:runner_credential, account: account, created_by: owner_user,
+          runner_key: "claude", name: "Legacy Claude Login", expires_at: 2.days.from_now,
+          metadata: { "source" => source })
+        create(:login_session, account: account, created_by: owner_user,
+          runner_credential: credential, status: "completed")
+        expect(AgentHarness::Authentication).not_to receive(:exchange_refresh_token)
+
+        get edit_runner_path(runner)
+
+        expect(response.body).to include("Runner Login connection", credential.name)
+        expect(response.body).to include("This Paid-managed OAuth connection is selected for runs")
+        expect(response.body).not_to include("A setup token is selected for runs", credential.token)
+      end
+    end
+
     # @spec SUBSCRIPTION-RUNNER-AUTH-017
     context "when Codex connections have different refresh readiness" do
       let(:runner) { owner_user.runners.find_or_create_by!(runner_key: "codex", auth_type: "subscription") }

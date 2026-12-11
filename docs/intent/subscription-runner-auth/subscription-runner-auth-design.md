@@ -103,6 +103,11 @@ Logins. It also explains that host-forwarded credentials are a separate fallback
 source used only when no eligible managed credential exists: neither a host
 refresh nor a managed login updates the other.
 
+Legacy refreshed or rotation-harvested OAuth records may lack the stable login
+origin. A completed login session belonging to the credential's account supplies
+that provenance; incomplete sessions and non-OAuth credentials do not. Credential
+writes preserve the origin so later session retention does not change its meaning.
+
 The runner login UI is now registry-driven. A single Connect Runner surface
 enumerates only the registered flows, then delegates to the existing Claude
 browser-capture or OpenAI device-code engines with a target `runner_key`.

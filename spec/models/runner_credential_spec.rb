@@ -81,6 +81,38 @@ RSpec.describe RunnerCredential do
 
   # @spec SUBSCRIPTION-RUNNER-AUTH-017
   describe ".setup_tokens" do
+    %w[server_refresh container_rotation_harvest].each do |source|
+      it "retains a completed legacy login after #{source}" do
+        credential = create(:runner_credential, metadata: { "source" => source })
+        create(:login_session, account: credential.account, created_by: credential.created_by,
+          runner_credential: credential, status: "completed")
+
+        expect(described_class.from_runner_login).to include(credential)
+        expect(described_class.setup_tokens).not_to include(credential)
+      end
+    end
+
+    it "does not infer login provenance from an unfinished or failed session" do
+      credentials = %w[authorizing failed].map do |status|
+        credential = create(:runner_credential, metadata: { "source" => "server_refresh" })
+        create(:login_session, account: credential.account, created_by: credential.created_by,
+          runner_credential: credential, status: status)
+        credential
+      end
+
+      expect(described_class.setup_tokens).to include(*credentials)
+      expect(described_class.from_runner_login).not_to include(*credentials)
+    end
+
+    it "does not classify an API key as an OAuth login through a session" do
+      credential = create(:runner_credential, auth_kind: "api_key", metadata: { "source" => "server_refresh" })
+      create(:login_session, account: credential.account, created_by: credential.created_by,
+        runner_credential: credential, status: "completed")
+
+      expect(described_class.setup_tokens).to include(credential)
+      expect(described_class.from_runner_login).not_to include(credential)
+    end
+
     it "excludes credentials captured by Runner Login" do
       setup_token = create(:runner_credential)
       create(:runner_credential, metadata: { "source" => "browser_completed_login" })
