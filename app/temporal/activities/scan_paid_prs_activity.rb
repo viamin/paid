@@ -220,10 +220,12 @@ module Activities
         end
       end
 
-      # A page that raises never returns its decisions to the workflow. Keep
-      # the unchanged-state acknowledgement behind that page boundary so a
-      # retry can rediscover work collected before the interruption.
-      persist_page_scan_metadata(scanned_issues, Time.current)
+      # Persist diagnostics without acknowledging delivery of actionable work:
+      # the activity completion can be lost after this transaction commits.
+      # A retry must rediscover it until normal lifecycle state observes the
+      # durable effect and the strategy returns no work.
+      persist_page_scan_metadata(scanned_issues, Time.current,
+        actionable_issue_ids: automation_results.pluck(:issue_id))
 
       logger.info(
         message: "pr_scanner.scan_complete",
@@ -4581,9 +4583,11 @@ module Activities
     end
 
     # @spec TEMPORAL-ORCHESTRATION-025 INBOX-PROGRESS-002
-    def persist_page_scan_metadata(issues, scanned_at)
+    def persist_page_scan_metadata(issues, scanned_at, actionable_issue_ids:)
       accounts = Issue.transaction do
-        issues.filter_map { |issue| persist_scan_metadata(issue, scanned_at) }.uniq
+        issues.filter_map do |issue|
+          persist_scan_metadata(issue, scanned_at, acknowledge: !actionable_issue_ids.include?(issue.id))
+        end.uniq
       end
       accounts.each { |account| invalidate_inbox_cache(account) }
     end
@@ -4598,7 +4602,7 @@ module Activities
       )
     end
 
-    def persist_scan_metadata(issue, scanned_at)
+    def persist_scan_metadata(issue, scanned_at, acknowledge:)
       # `scan_merge_conflict_only` calls this for a PR that was eligible for a
       # rescan but never reached `stage_auto_merge_snapshot`. Without this
       # guard the persisted snapshot from the previous full scan would be wiped
@@ -4611,7 +4615,7 @@ module Activities
       current_head_sha = live_pr_states.dig(issue.id, :head_sha)
       approval_evidence = auto_merge_approval_evidences.delete(issue.id) || {}
 
-      attributes = { last_pr_scan_at: scanned_at }
+      attributes = acknowledge ? { last_pr_scan_at: scanned_at } : {}
       if staged_this_pass
         previous_snapshot = issue.auto_merge_blockers
         assessment_head_sha = snapshot_head_sha || current_head_sha
@@ -4623,7 +4627,7 @@ module Activities
       # Draft scans do not stage an auto-merge assessment, but their observed
       # head is still the authoritative revision for a local TDD verdict.
       attributes[:last_scanned_head_sha] = current_head_sha if current_head_sha.present?
-      issue.update_columns(attributes)
+      issue.update_columns(attributes) if attributes.any?
       if staged_this_pass
         Inbox::MergeAssessmentHistoryRecorder.call(
           issue:, previous_snapshot:, snapshot:, scanned_at:, head_sha: assessment_head_sha, approval_evidence:
