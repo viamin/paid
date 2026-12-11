@@ -38,7 +38,7 @@
   *Code:* `EnableTenantRowLevelSecurity`,
   `AllowTenantReadsOfGlobalContextIntakeQuestions`, `TenantContext`.
 
-- [ ] **POSTGRESQL-PERSISTENCE-055** — Durable evidence and provenance tables
+- [x] **POSTGRESQL-PERSISTENCE-055** — Durable evidence and provenance tables
   SHALL enforce their account, project, producer, requester and revision
   references on raw SQL writes by an actual `NOSUPERUSER NOBYPASSRLS` role.
   Where a consumer accepts persisted evidence, it SHALL independently reject
