@@ -25,13 +25,23 @@ connection.transaction do
     migration.migrate(:down) if round.zero?
   end
 end
+scanner_path = "db/migrate/20261211120253_add_scanner_closed_at_to_pg_hero_overview_repairs.rb"
+require Rails.root.join(scanner_path)
+scanner = AddScannerClosedAtToPgHeroOverviewRepairs.new
+connection.transaction do
+  scanner.migrate(:down)
+  scanner.migrate(:up)
+  column = connection.columns("pghero_overview_repairs").find { |entry| entry.name == "scanner_closed_at" }
+  raise "Scanner closure column missing" unless column&.type == :datetime && column.null
+end
 output = StringIO.new
 ActiveRecord::SchemaDumper.dump(ActiveRecord::Base.connection_pool, output)
 FileUtils.mkdir_p("tmp/test_prof")
 File.write("tmp/test_prof/generated-schema-6031.rb", output.string)
 File.write("tmp/test_prof/migration-6031.json", JSON.pretty_generate(
   head: ENV.fetch("GITHUB_SHA"), environment: Rails.env, database: connection.current_database,
-  restricted_role: true, tables_empty_before_down: true, migration_up_down_up: true,
+  restricted_role: true, tables_empty_before_down: true, migration_up_down_up: true, scanner_closed_migration_up_down_up: true,
+  scanner_migration_sha256: Digest::SHA256.file(scanner_path).hexdigest,
   migration_sha256: Digest::SHA256.file(path).hexdigest,
   input_schema_sha256: Digest::SHA256.file("db/schema.rb").hexdigest,
   generated_schema_sha256: Digest::SHA256.hexdigest(output.string)
