@@ -613,5 +613,5 @@ failures when no tmux socket responds.
   mutex SHALL prevent simultaneous admission work; bounded loops, priority,
   authority, quotas and resource checks SHALL remain enforced.
   *Tests:* `spec/jobs/process_run_queue_job_coalescing_spec.rb`,
-  `spec/jobs/process_run_queue_job_spec.rb`.
+  `spec/jobs/process_run_queue_job_spec.rb`, `spec/system/worker_pool_load_spec.rb`.
   *Code:* `ProcessRunQueueJob`.
