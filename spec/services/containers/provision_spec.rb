@@ -4378,7 +4378,7 @@ RSpec.describe Containers::Provision do
       end
 
       it "stops and deletes the container" do
-        expect(mock_container).to receive(:stop).with("timeout" => 10)
+        expect(mock_container).to receive(:stop).with(eq("timeout" => 10))
         expect(mock_container).to receive(:delete).with(force: false, v: true)
 
         service.cleanup
@@ -4404,7 +4404,7 @@ RSpec.describe Containers::Provision do
       end
 
       it "force stops and deletes the container" do
-        expect(mock_container).to receive(:stop).with("timeout" => 0)
+        expect(mock_container).to receive(:stop).with(eq("timeout" => 0))
         expect(mock_container).to receive(:delete).with(force: true, v: true)
 
         service.cleanup(force: true)

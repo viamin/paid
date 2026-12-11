@@ -321,7 +321,7 @@ RSpec.describe Containers::ChatSessionManager do
 
   describe "#cleanup!" do
     it "stops and removes the container" do
-      expect(mock_container).to receive(:stop).with("timeout" => 10)
+      expect(mock_container).to receive(:stop).with(eq("timeout" => 10))
       expect(mock_container).to receive(:delete).with(force: true, v: true)
 
       manager.cleanup!
@@ -388,7 +388,7 @@ RSpec.describe Containers::ChatSessionManager do
 
   describe "#release_resources!" do
     it "removes the container and volumes without recording a state transition" do
-      expect(mock_container).to receive(:stop).with("timeout" => 10)
+      expect(mock_container).to receive(:stop).with(eq("timeout" => 10))
       expect(mock_container).to receive(:delete).with(force: true, v: true)
       expect(mock_volume).to receive(:remove).twice
 
