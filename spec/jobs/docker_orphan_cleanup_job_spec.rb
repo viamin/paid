@@ -146,7 +146,7 @@ RSpec.describe DockerOrphanCleanupJob do
 
         job.perform
 
-        expect(container).to have_received(:stop).with(timeout: 10)
+        expect(container).to have_received(:stop).with("timeout" => 10)
         expect(container).to have_received(:delete).with(force: true, v: true)
       end
 

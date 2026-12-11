@@ -324,7 +324,13 @@
   cannot be held within the established bounds, or path metadata contains
   control characters, Paid SHALL fail closed before the harness call with an
   explicit input-coverage reason rather than omit paths the response must
-  classify. Output validation SHALL remain strict: every actual result path
+  classify. Mechanically verified imports SHALL remain in the input inventory
+  without requiring the model to repeat them in its response; Paid SHALL
+  assemble those paths into the final result while requiring semantic approval
+  or rejection and model classification of every unverified path. Response path
+  arrays SHALL contain only nonempty strings; malformed fields or members SHALL
+  NOT be repaired by filling in verified imports or coercing values to paths.
+  Output validation SHALL remain strict: every actual result path
   must be accounted for, a path outside the base-import range SHALL NOT be
   accepted as a base import, a mechanically verified base import SHALL NOT be
   accepted as repair-authored, and malformed or path-incomplete results SHALL

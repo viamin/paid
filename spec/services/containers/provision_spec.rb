@@ -3759,7 +3759,7 @@ RSpec.describe Containers::Provision do
       it "stops the container immediately" do
         service.execute("kilo run --auto", abort_patterns: abort_patterns) rescue nil
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "logs the abort pattern match with stream type" do
@@ -3885,7 +3885,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "logs stdout as the stream type when structured JSONL triggers abort" do
@@ -3924,7 +3924,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "falls back to raw stdout matching for malformed brace-prefixed fatal output" do
@@ -3940,7 +3940,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "checks a buffered brace-prefixed fatal fragment when the stream ends" do
@@ -3956,7 +3956,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
     end
 
@@ -3997,7 +3997,7 @@ RSpec.describe Containers::Provision do
 
         service.execute("codex exec --json") rescue nil
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "handles JSONL events split across chunks" do
@@ -4378,7 +4378,7 @@ RSpec.describe Containers::Provision do
       end
 
       it "stops and deletes the container" do
-        expect(mock_container).to receive(:stop).with(timeout: 10)
+        expect(mock_container).to receive(:stop).with(eq("timeout" => 10))
         expect(mock_container).to receive(:delete).with(force: false, v: true)
 
         service.cleanup
@@ -4404,7 +4404,7 @@ RSpec.describe Containers::Provision do
       end
 
       it "force stops and deletes the container" do
-        expect(mock_container).to receive(:stop).with(timeout: 0)
+        expect(mock_container).to receive(:stop).with(eq("timeout" => 0))
         expect(mock_container).to receive(:delete).with(force: true, v: true)
 
         service.cleanup(force: true)

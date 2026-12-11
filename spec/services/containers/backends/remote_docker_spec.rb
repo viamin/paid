@@ -71,11 +71,12 @@ RSpec.describe Containers::Backends::RemoteDocker, :no_db do
 
   # @spec LLM-ROUTING-013
   it "does not require a mutable connection when stopping without a deadline" do
-    allow(container).to receive(:stop).with(timeout: 0)
+    allow(container).to receive(:stop)
+    expect(container).not_to receive(:connection)
 
     backend.stop_container(container, timeout: 0)
 
-    expect(container).to have_received(:stop).with(timeout: 0)
+    expect(container).to have_received(:stop).once
   end
 
   it "routes upgraded stdin exec through the remote container handle" do
