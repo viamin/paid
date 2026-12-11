@@ -607,6 +607,7 @@ module Inbox
         next if project_filter_excludes?(project)
 
         escalation = FacetConfidence::CloseoutEvaluation::InboxEscalation.for(notification)
+        escalation = nil unless escalation&.source_issue
 
         Entry.new(
           id: "#{ACTION_REQUIRED_KIND}:#{notification.id}",

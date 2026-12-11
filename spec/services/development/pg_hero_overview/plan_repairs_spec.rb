@@ -182,6 +182,23 @@ RSpec.describe Development::PgHeroOverview::PlanRepairs do
     expect { planner.call }.to raise_error(described_class::InvalidAssessment)
   end
 
+  # @spec RAILS-CONTROL-PLANE-043
+  it "accepts an optional declared acceptance requirement and normalizes blank declarations" do
+    proposal["acceptance_requirement"] = "Execute the rewritten query shape under representative load"
+    expect(planner.call.fetch("repairs").first.fetch("acceptance_requirement"))
+      .to eq("Execute the rewritten query shape under representative load")
+
+    proposal["acceptance_requirement"] = ""
+    expect(planner.call.fetch("repairs").first.fetch("acceptance_requirement")).to be_nil
+  end
+
+  # @spec RAILS-CONTROL-PLANE-043
+  it "rejects malformed acceptance requirements" do
+    proposal["acceptance_requirement"] = 42
+
+    expect { planner.call }.to raise_error(described_class::InvalidAssessment)
+  end
+
   # @spec RAILS-CONTROL-PLANE-036
   it "does not count the unselected scope as a detailed assessment" do
     work_items.concat((1..100).map { |number| { "number" => number, "kind" => "issue", "title" => "Repair", "body" => "x" * 3_000 } })
