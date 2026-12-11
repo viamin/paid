@@ -7,9 +7,14 @@ module PartialCloseouts
   # @spec STAGED-CLOSEOUT-ADOPTION-015
   class AuditRefreshNeeded
     def self.call(issue:, assessment: Assessment.call(issue), recovery: nil, continuing_recovery: false)
+      recovery ||= RecoveredAuditInput.call(issue:, assessment:, continuing_recovery:)
+      # A changed but still truncated packet has not repaired the recorded
+      # incomplete input. Its source revision alone must not schedule an
+      # ordinary audit that would consume another bounded attempt.
+      return false if recovery.code == :input_incomplete
       return true if assessment.stale?
       return true if binding_repair?(issue:, assessment:)
-      return true if (recovery || RecoveredAuditInput.call(issue:, assessment:, continuing_recovery:)).recovered?
+      return true if recovery.recovered?
       return false unless assessment.closeout_state == "accepted_awaiting_github_closure"
       return false unless SourceClosureDisposition.call(issue:, assessment: assessment.assessment)["disposition"] == SourceClosureDisposition::CLOSE
 

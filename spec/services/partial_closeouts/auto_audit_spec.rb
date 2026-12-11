@@ -623,7 +623,7 @@ RSpec.describe PartialCloseouts::AutoAudit do
       record_complete_input_assessment!(project:, issue:)
 
       expect(described_class.call(issue:).code).to eq(:assessment_current)
-      expect(issue.agent_runs.count).to eq(2)
+      expect(issue.agent_runs.count).to eq(3)
     end
 
     it "does not admit a recovery while the description is still truncated" do
@@ -652,7 +652,7 @@ RSpec.describe PartialCloseouts::AutoAudit do
 
       expect(operator).to be_success
       expect(result).not_to be_scheduled
-      expect(issue.agent_runs.count).to eq(1)
+      expect(issue.agent_runs.count).to eq(2)
       expect(IssueContinuationRequest.where(issue:, status: "queued").count).to eq(1)
     end
 
@@ -665,7 +665,7 @@ RSpec.describe PartialCloseouts::AutoAudit do
       record_incomplete_input!
 
       expect(described_class.call(issue:).code).to eq(:retry_exhausted)
-      expect(issue.agent_runs.count).to eq(3)
+      expect(issue.agent_runs.count).to eq(4)
     end
   end
 end

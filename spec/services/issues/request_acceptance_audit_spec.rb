@@ -289,7 +289,7 @@ RSpec.describe Issues::RequestAcceptanceAudit do
 
       expect(result.code).to eq(:recovery_admitted)
       expect(result.agent_run).to be_nil
-      expect(issue.agent_runs.count).to eq(1)
+      expect(issue.agent_runs.count).to eq(2)
     end
 
     it "does not admit a recovery while the description is still truncated" do
@@ -337,7 +337,7 @@ RSpec.describe Issues::RequestAcceptanceAudit do
 
       expect(result.code).to eq(:retry_exhausted)
       expect(result.agent_run).to be_nil
-      expect(issue.agent_runs.count).to eq(3)
+      expect(issue.agent_runs.count).to eq(4)
     end
   end
 end

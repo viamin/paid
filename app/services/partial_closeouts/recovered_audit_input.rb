@@ -25,10 +25,10 @@ module PartialCloseouts
     def call
       return result(:no_assessment) if assessment.assessment.blank?
       return result(:input_complete) if Assessment.input_complete?(assessment.assessment)
+      return result(:input_incomplete) unless current_coverage_complete?
       return result(:source_drift) unless source_bound?
       return result(:intent_drift) unless intent_bound?
       return result(:already_recovered) if recovery_admitted?
-      return result(:input_incomplete) unless current_coverage_complete?
 
       Result.new(code: nil, source_revision:, intent_revision:, previous_reasons:, pr_numbers: affected_pr_numbers)
     end
