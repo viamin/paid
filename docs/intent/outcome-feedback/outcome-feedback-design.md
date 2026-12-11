@@ -71,7 +71,8 @@ submissions reuse one active generation; distinct concurrent votes serialize
 into successive generations. Withdrawal history snapshots the vote and
 revision being withdrawn, rather than its replacement.
 Criterion identity retains the separate key and revision fields; delimiter
-characters in either field must not collapse two targets into one.
+characters in either field must not collapse two targets into one. Its internal
+lookup key serializes the feature ID, criterion key, and revision as a JSON tuple.
 
 Reuse existing quality collectors and reports where their evidence semantics
 fit. Existing approval/amendment-based delivery telemetry keeps its original
