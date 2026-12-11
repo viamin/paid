@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/rspec-5544.json
+--seed 5544
+--default-path .
+--pattern {spec/lib/paid/temporal_data_converter_spec.rb,spec/lib/paid/temporal_worker_boot_spec.rb,spec/temporal/workflow_replay_fixtures_spec.rb,spec/temporal/workflow_replay_fixtures_cold_worker_spec.rb,spec/temporal/workflows/coordination_policy_evolution_workflow_spec.rb,spec/temporal/workflows/prompt_evolution_workflow_spec.rb,spec/temporal/workflows/strategy_evolution_workflow_spec.rb,spec/temporal/workflows/knowledge_evolution_workflow_spec.rb}
