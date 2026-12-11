@@ -302,10 +302,10 @@ RSpec.describe Issues::RequestAcceptanceAudit do
       expect(result.agent_run).to be_nil
     end
 
-    it "admits an ordinary audit instead of a recovery when the source drifted" do
+    it "admits an ordinary audit when a stale source remains incomplete" do
       merged_partial_pr(body: "a" * 6_357)
       record_incomplete_input_assessment!(project:, issue:)
-      Issue.find_by(project_id: project.id, github_number: 12, is_pull_request: true).update!(body: "a" * 6_358)
+      Issue.find_by(project_id: project.id, github_number: 12, is_pull_request: true).update!(body: "a" * 72_001)
 
       result = described_class.call(issue:, actor: user)
 

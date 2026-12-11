@@ -627,16 +627,16 @@ RSpec.describe PartialCloseouts::AutoAudit do
     end
 
     it "does not admit a recovery while the description is still truncated" do
-      record_incomplete_input!
       merged_pr.update!(body: "a" * 72_001)
+      record_incomplete_input!
 
       expect(described_class.call(issue:).code).to eq(:assessment_current)
       expect(issue.agent_runs.count).to eq(1)
     end
 
-    it "admits an ordinary audit instead of a recovery when the source drifted" do
+    it "admits an ordinary audit when a stale source remains incomplete" do
       record_incomplete_input!
-      merged_pr.update!(body: "a" * 6_358)
+      merged_pr.update!(body: "a" * 72_001)
 
       result = described_class.call(issue:)
 
