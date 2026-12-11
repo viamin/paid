@@ -109,26 +109,29 @@ RSpec.describe WorkflowReplayFixtures, :no_db do
       [ Workflows::CoordinationPolicyEvolutionWorkflow, Workflows::PromptEvolutionWorkflow ].freeze
     end
 
-    def evolution_replay(workflow_class, data_converter: nil)
-      history = Temporalio::WorkflowHistory.from_history_json(
-        fixture_dir.join("#{workflow_class.name.demodulize.underscore}.json").read
-      )
-      options = {
+    def evolution_replay(workflow_class, history:)
+      Temporalio::Worker::WorkflowReplayer.new(
         workflows: [ workflow_class ],
+        data_converter: Paid::TemporalDataConverter.new,
         logger: Logger.new(nil),
         workflow_failure_exception_types: [ Exception ]
-      }
-      options[:data_converter] = data_converter if data_converter
-      Temporalio::Worker::WorkflowReplayer.new(**options).replay_workflow(history, raise_on_replay_failure: false)
+      ).replay_workflow(history, raise_on_replay_failure: false)
     end
 
-    # @spec TEMPORAL-ORCHESTRATION-022, PROMPT-EVOLUTION-006
-    it "replays both evolution workflows only with Paid's JSON converter" do
+    # @spec TEMPORAL-ORCHESTRATION-035, PROMPT-EVOLUTION-006
+    it "replays both evolution histories and rejects an altered initial activity command" do
       evolution_workflows.each do |workflow_class|
-        paid_replay = evolution_replay(workflow_class, data_converter: Paid::TemporalDataConverter.new)
+        history = Temporalio::WorkflowHistory.from_history_json(
+          fixture_dir.join("#{workflow_class.name.demodulize.underscore}.json").read
+        )
+        expect(evolution_replay(workflow_class, history: history).replay_failure).to be_nil
 
-        expect(paid_replay.replay_failure).to be_nil
-        expect(evolution_replay(workflow_class).replay_failure).to be_a(Temporalio::Workflow::NondeterminismError)
+        initial_activity = history.events.filter_map(&:activity_task_scheduled_event_attributes).first
+        expect(initial_activity).to be_present
+        initial_activity.activity_type.name = "IncompatibleEvolutionActivity"
+
+        expect(evolution_replay(workflow_class, history: history).replay_failure)
+          .to be_a(Temporalio::Workflow::NondeterminismError)
       end
     end
 
@@ -164,7 +167,7 @@ RSpec.describe WorkflowReplayFixtures, :no_db do
       statuses
     end
 
-    # @spec TEMPORAL-ORCHESTRATION-022, PROMPT-EVOLUTION-006
+    # @spec TEMPORAL-ORCHESTRATION-035, PROMPT-EVOLUTION-006
     it "executes both evolution workflows through a supported Temporal server with the Paid converter" do
       # Runs warm (see the eager_load! note at the top of this file); the
       # cold-worker replay spec covers the lazy-load path this cannot reach.

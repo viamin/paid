@@ -32,7 +32,7 @@
   *Code:* `Paid::TemporalDataConverter`, `Paid.temporal_client`,
   `Paid.temporal_worker_client`.
 
-- [x] **TEMPORAL-ORCHESTRATION-022** — When a prompt-evolution or
+- [x] **TEMPORAL-ORCHESTRATION-035** — When a prompt-evolution or
   coordination-policy-evolution workflow is replayed from a `json/plain`
   history, the worker and replay verifier SHALL use
   `Paid::TemporalDataConverter` before workflow code runs. The compatibility
