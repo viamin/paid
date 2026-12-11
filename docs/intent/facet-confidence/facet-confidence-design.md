@@ -195,16 +195,17 @@ evidence only: they never close the source issue, enable delivery, or change
 the 80/80 defaults.
 
 When a partial-closeout escalation specifically requires this evaluation, its
-durable workflow marker gives the Action Required list and detail shared
-plain-language copy, current-generation judgment progress, and a state-specific
-action. The action starts, resumes, continues, freezes, or opens the evaluation
-through the existing authorized project route while preserving the validated
-Inbox context. Operator-facing labels explain the reference-judgment action
-without showing internal design-record identifiers. An operator other than the
-evaluation's sole judge gets a view-only action and no judgment controls. Other
-Action Required notifications retain their generic remediation presentation;
-presentation selection never infers a workflow from free-form notification
-text.
+durable workflow marker and resolved subject-or-parent source give the Action
+Required list and detail shared plain-language copy, current-generation judgment
+progress, and a state-specific action. The action starts, resumes, continues,
+freezes, or opens the evaluation through the existing authorized project route
+while preserving the validated Inbox context. A missing or unrelated typed source
+falls back to generic remediation without an evaluation action. Operator-facing
+labels explain the reference-judgment action without showing internal
+design-record identifiers. An operator other than the evaluation's sole judge
+gets a view-only action and no judgment controls. Other Action Required
+notifications retain their generic remediation presentation; presentation
+selection never infers a workflow from free-form notification text.
 
 When that typed evaluation freezes its complete report, the system records the
 report digest, sole judge, and pinned source revision against only its bound

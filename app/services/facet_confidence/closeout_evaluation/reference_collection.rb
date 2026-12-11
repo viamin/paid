@@ -13,7 +13,24 @@ module FacetConfidence
       end
 
       def self.call(...) = new(...).call
-      def self.target_for(project:, issue:) = new(project:, issue:, actor: nil).send(:collection_target)&.issue
+
+      def self.collection_target_for(project:, issue:)
+        return unless issue&.project_id == project.id
+
+        child_ids = Issue.where(project:, parent_issue_id: issue.id, is_pull_request: false, github_state: "open").pluck(:id)
+        candidates = Notification.active.where(account: project.account,
+          source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, subject_type: "Issue", subject_id: child_ids)
+          .includes(:subject).flat_map do |notification|
+            child = notification.subject
+            next [] unless child.is_a?(Issue) && !child.is_pull_request? && child.project_id == project.id &&
+              child.parent_issue_id == issue.id && child.github_state == "open"
+
+            typed_collection_occurrences(notification, issue:).map do |occurrence|
+              Start::CollectionBinding.new(issue: child, prerequisite_identity: occurrence.fetch("identity"))
+            end
+          end.uniq
+        candidates.sole if candidates.one?
+      end
 
       # @spec FACET-CONFIDENCE-024
       def self.source_for(project:, issue:)
@@ -35,10 +52,9 @@ module FacetConfidence
         sources.sole if sources.one?
       end
 
-      def initialize(project:, issue:, actor:, status: nil)
+      def initialize(project:, issue:, actor:)
         @project, @actor = project, actor
         @issue = self.class.source_for(project:, issue:)
-        @status = status if @issue == issue
       end
 
       def call
@@ -47,39 +63,24 @@ module FacetConfidence
         target = collection_target
         return no_target unless target
 
-        result = Start.call(project:, issue:, actor:, status:, collection_binding: target)
+        result = Start.call(project:, issue:, actor:, collection_binding: target)
         Result.new(success: result.success?, error: result.error, evaluation: result.evaluation,
           resumed: result.resumed, collection_issue: target.issue, outcome: :target_found)
       end
 
       private
 
-      attr_reader :project, :issue, :actor, :status
+      attr_reader :project, :issue, :actor
 
-      def collection_target
-        return unless issue
-
-        child_ids = Issue.where(project:, parent_issue_id: issue.id, is_pull_request: false, github_state: "open").pluck(:id)
-        candidates = Notification.active.where(account: project.account,
-          source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, subject_type: "Issue", subject_id: child_ids)
-          .includes(:subject).flat_map do |notification|
-            child = notification.subject
-            next [] unless child.is_a?(Issue) && !child.is_pull_request? && child.project_id == project.id &&
-              child.parent_issue_id == issue.id && child.github_state == "open"
-
-            typed_collection_occurrences(notification).map do |occurrence|
-              Start::CollectionBinding.new(issue: child, prerequisite_identity: occurrence.fetch("identity"))
-            end
-          end.uniq
-        candidates.sole if candidates.one?
-      end
-
-      def typed_collection_occurrences(notification)
+      def self.typed_collection_occurrences(notification, issue:)
         PartialCloseouts::PrerequisiteOccurrences.for(notification).select do |occurrence|
           occurrence["kind"] != "external" && occurrence["workflow"] == InboxEscalation::WORKFLOW &&
             occurrence["source_issue_number"].to_i == issue.github_number && occurrence["identity"].present?
         end
       end
+      private_class_method :typed_collection_occurrences
+
+      def collection_target = self.class.collection_target_for(project:, issue:)
 
       def failure(error)
         Result.new(success: false, error:, evaluation: nil, resumed: false, collection_issue: nil, outcome: :failure)

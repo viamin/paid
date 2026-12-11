@@ -201,6 +201,21 @@ RSpec.describe "Projects::FacetConfidenceEvaluations" do
       }.not_to change(FacetConfidenceEvaluation, :count)
       expect(response).to have_http_status(:not_found)
     end
+
+    # @spec FACET-CONFIDENCE-022 FACET-CONFIDENCE-024
+    it "renders generic remediation instead of an unusable evaluation action for an unrelated typed source" do
+      unrelated_source = create(:issue, project:, github_number: 9_999, paid_state: "in_progress")
+      metadata = notification.metadata.deep_dup
+      metadata.fetch("prerequisites").sole["source_issue_number"] = unrelated_source.github_number
+      notification.update!(metadata:)
+      action_entry_id = entry_id(Inbox::Queue::ACTION_REQUIRED_KIND, notification)
+
+      get inbox_entry_path(action_entry_id, project_id: project.id, kind: Inbox::Queue::ACTION_REQUIRED_KIND)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Remediation Required")
+      expect(response.body).not_to include("Independent evaluation needed", "Start evaluation")
+    end
   end
 
   it "falls back to normal Start only when no collection target exists" do # @spec FACET-CONFIDENCE-024

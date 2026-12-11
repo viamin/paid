@@ -17,7 +17,7 @@ module Projects
       authorize FacetConfidenceEvaluation.new(project: @project)
       @issue = originating_issue
       @packet = FacetConfidence::CloseoutEvaluationPacket.call(issue: @issue, status: Issues::CloseoutStatus.call(@issue))
-      @reference_collection_target = FacetConfidence::CloseoutEvaluation::ReferenceCollection.target_for(project: @project, issue: @issue)
+      @reference_collection_target = FacetConfidence::CloseoutEvaluation::ReferenceCollection.collection_target_for(project: @project, issue: @issue)&.issue
       # The existing banner shows the generation Start would resume: the same
       # corpus digest AND the closeout's currently recorded source revision.
       # A moved revision leaves no current-generation row, so the start form

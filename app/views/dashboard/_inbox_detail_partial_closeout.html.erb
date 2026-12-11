@@ -133,7 +133,8 @@
               class: "inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500" %>
       <% end %>
     <% else %>
-      <% reference_collection_target = FacetConfidence::CloseoutEvaluation::ReferenceCollection.target_for(project: entry.project, issue:) %>
+      <% source_issue = FacetConfidence::CloseoutEvaluation::ReferenceCollection.source_for(project: entry.project, issue:) %>
+      <% reference_collection_target = FacetConfidence::CloseoutEvaluation::ReferenceCollection.collection_target_for(project: entry.project, issue: source_issue)&.issue %>
       <% if reference_collection_target %>
         <p class="text-sm font-medium text-indigo-900">Reference collection is owned by #<%= reference_collection_target.github_number %>; its own admission checks still apply.</p>
         <%= link_to "Start reference collection",

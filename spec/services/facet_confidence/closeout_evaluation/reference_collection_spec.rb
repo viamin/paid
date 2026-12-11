@@ -132,6 +132,14 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
     expect(described_class.source_for(project:, issue: collection)).to eq(parent)
   end
 
+  it "finds a collection target from an already-resolved source issue" do
+    typed_notification
+
+    target = described_class.collection_target_for(project:, issue: parent)
+
+    expect(target).to have_attributes(issue: collection, prerequisite_identity: "reference")
+  end
+
   it "does not choose arbitrarily between typed collection occurrences" do
     notification = typed_notification
     duplicate = notification.metadata.fetch("prerequisites").sole.merge("identity" => "another-reference")
