@@ -300,6 +300,8 @@ failures when no tmux socket responds.
   per assessed repair with explicit member identities and evidence. Recovery
   SHALL adopt marked open or closed work even when observation rows already
   exist, preserve established ownership, and never duplicate an ambiguous write.
+  Adopting closed work SHALL NOT itself reopen it: recurrence may reopen only
+  a persisted scanner-owned closure, preserving manual or external closure.
   Embedded query text SHALL be literal-filtered and contain no credentials.
   *Tests:* `spec/services/development/pg_hero_overview/issue_filer_spec.rb`.
   *Design:* `rails-control-plane-design.md`, Repair assessment and ownership.

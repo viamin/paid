@@ -295,6 +295,17 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
   it "reopens a tracked issue that GitHub reports closed when the finding persists" do
     f = finding
     row = row_for(f, github_issue_number: 7)
+    issue = github_issue(number: 7, body: legacy_body(f))
+    allow(client).to receive(:all_issues) { [ issue ] }
+    allow(client).to receive(:update_issue) do |_, _, **attributes|
+      attributes.each { |key, value| issue.public_send("#{key}=", value) }
+      issue
+    end
+
+    closure = filer.sync(observed_findings: [], actionable_findings: [], rows: { f.key => row },
+      collected_categories: Set.new(%i[indexes]))
+    expect(closure.closed).to eq(1)
+    expect(row.reload.repair.scanner_closed_at).to be_present
 
     changed = finding(observed: { table: "public.issues", index: "idx_broken", valid: "f", detail: "new evidence" })
 
@@ -303,8 +314,22 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
 
     expect(client).to have_received(:update_issue).with("viamin/paid", 7,
       state: "open", body: include("detail: new evidence"))
-    expect(client).to have_received(:add_comment).with("viamin/paid", 7, kind_of(String))
+    expect(client).to have_received(:add_comment).with("viamin/paid", 7, "Covered finding observed again; reopening.")
     expect(result.reopened).to eq(1)
+  end
+
+  # @spec RAILS-CONTROL-PLANE-027 RAILS-CONTROL-PLANE-043
+  it "retains a manually closed structural owner and its canonical finding link" do
+    f = finding
+    row = row_for(f, github_issue_number: 7)
+
+    result = filer.sync(observed_findings: [ f ], actionable_findings: [ f ], rows: { f.key => row },
+      collected_categories: Set.new(%i[indexes]))
+
+    expect(result.reopened).to eq(0)
+    expect(row.reload.repair.github_issue_number).to eq(7)
+    expect(row.repair.scanner_closed_at).to be_nil
+    expect(client).not_to have_received(:update_issue).with("viamin/paid", 7, hash_including(state: "open"))
   end
 
   # @spec RAILS-CONTROL-PLANE-027 RAILS-CONTROL-PLANE-029

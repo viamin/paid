@@ -126,7 +126,7 @@ RSpec.describe Development::PgHeroOverview::IssueFiler, "#sync" do
   end
 
   # @spec RAILS-CONTROL-PLANE-034
-  it "recovers a closed issue for an unlinked observation and reopens its canonical owner" do
+  it "recovers a closed canonical owner without reopening an external closure" do
     remote << item(7, body: "<!-- pghero-overview-finding: #{first.identity} -->", state: "closed")
     row = PgHeroOverviewFinding.create!(project: project, database: "primary", finding_key: first.key,
       finding_type: first.type, first_seen_at: Time.current, last_seen_at: Time.current)
@@ -134,9 +134,9 @@ RSpec.describe Development::PgHeroOverview::IssueFiler, "#sync" do
     result = sync([ first ])
 
     expect(row.reload.repair.github_issue_number).to eq(7)
-    expect(result.reopened).to eq(1)
+    expect(result.reopened).to eq(0)
     expect(client).not_to have_received(:create_issue)
-    expect(client).to have_received(:update_issue).with("viamin/paid", 7, hash_including(state: "open"))
+    expect(client).not_to have_received(:update_issue).with("viamin/paid", 7, hash_including(state: "open"))
   end
 
   # @spec RAILS-CONTROL-PLANE-027
@@ -258,7 +258,7 @@ RSpec.describe Development::PgHeroOverview::IssueFiler, "#sync" do
   end
 
   # @spec RAILS-CONTROL-PLANE-027
-  it "recovers a closed marked issue before assessing an existing unlinked row" do
+  it "recovers closed marked ownership before assessment without reopening an external closure" do
     remote << item(7, state: "closed", body: "<!-- pghero-overview-finding: #{first.identity} -->")
     PgHeroOverviewFinding.create!(project: project, database: "primary", finding_key: first.key,
       finding_type: first.type, first_seen_at: Time.current, last_seen_at: Time.current,
@@ -270,10 +270,10 @@ RSpec.describe Development::PgHeroOverview::IssueFiler, "#sync" do
 
     result = sync([ first ])
 
-    expect(result.reopened).to eq(1)
+    expect(result.reopened).to eq(0)
     expect(result.created).to eq(0)
     expect(Llm::Request).not_to have_received(:call)
-    expect(client).to have_received(:update_issue).with("viamin/paid", 7, hash_including(state: "open"))
+    expect(client).not_to have_received(:update_issue).with("viamin/paid", 7, hash_including(state: "open"))
   end
 
   # @spec RAILS-CONTROL-PLANE-034
