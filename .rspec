@@ -1,8 +1,8 @@
 --require spec_helper
+-I spec
 --format progress
 --format json
 --out tmp/test_prof/rspec-5837.json
 --seed 5837
-spec/security/tenant_context_spec.rb
-spec/services/pull_requests/conflict_repair_scope_gate_spec.rb
-spec/models/shared_delivery_evidence_association_spec.rb
+--default-path .
+--pattern {spec/security/tenant_context_spec.rb,spec/services/pull_requests/conflict_repair_scope_gate_spec.rb,spec/models/shared_delivery_evidence_association_spec.rb}
