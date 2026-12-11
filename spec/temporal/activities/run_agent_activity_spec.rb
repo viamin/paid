@@ -4719,8 +4719,8 @@ RSpec.describe Activities::RunAgentActivity do
         expect(container_service).to have_received(:execute).with(
           %w[echo ok],
           hash_including(
-            timeout: 60,
-            idle_timeout: 60
+            timeout: described_class::DIRECT_OUTBOUND_PREFLIGHT_TIMEOUT_SECONDS,
+            idle_timeout: described_class::DIRECT_OUTBOUND_PREFLIGHT_TIMEOUT_SECONDS
           )
         )
       end

@@ -131,8 +131,9 @@ module Activities
     RETRY_IDLE_TIMEOUT_MULTIPLIER = 1.5
 
     PREFLIGHT_TIMEOUT_SECONDS = 10
+    # Shared CLI smoke allowance; retain the existing runner-form constant.
     # @spec RUNNER-FALLBACK-020
-    SMOKE_PREFLIGHT_TIMEOUT_SECONDS = 60
+    DIRECT_OUTBOUND_PREFLIGHT_TIMEOUT_SECONDS = 60
     PREFLIGHT_TIMEOUT_CIRCUIT_BREAKER_THRESHOLD = 3
     # Backoff applied to a runner whose credit/quota is exhausted. Long
     # enough that we don't re-attempt every minute, short enough that a
@@ -2413,7 +2414,7 @@ module Activities
       configured_timeout = provider_entry&.runner_preflight_timeout_seconds
       return configured_timeout if configured_timeout.present?
 
-      SMOKE_PREFLIGHT_TIMEOUT_SECONDS
+      DIRECT_OUTBOUND_PREFLIGHT_TIMEOUT_SECONDS
     end
 
     # Checks if the agent run is stuck in an infinite loop by analyzing
