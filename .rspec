@@ -5,4 +5,4 @@
 --out tmp/test_prof/rspec-5962-runner.json
 --seed 5962
 --default-path .
---pattern {spec/models/agent_run_spec.rb,spec/services/execution_runners_spec.rb,spec/services/execution_runners/local_docker_runner_spec.rb}
+--pattern {spec/models/agent_run_spec.rb,spec/services/execution_runners_spec.rb,spec/services/execution_runners/local_docker_runner_spec.rb,spec/temporal/activities/create_agent_run_activity_spec.rb,spec/temporal/workflows/agent_execution_workflow_spec.rb}
