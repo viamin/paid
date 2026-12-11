@@ -1219,7 +1219,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   execution candidates SHALL satisfy the resolved default child runner's native
   subscription-auth eligibility before host admission. A fresh child SHALL
   validate its inherited planned host against its actual resolved runner before
-  inserting the run; incompatible placement SHALL fail closed rather than route
+  inserting the run. If no compatible candidate exists, label evaluation SHALL
+  leave the issue actionable for a later poll rather than mark it as planning.
+  Incompatible placement SHALL fail closed rather than route
   credentials to a different host or silently change the admitted host.
   *Tests:* `spec/services/capacity/run_admission_spec.rb`,
   `spec/models/agent_run_spec.rb`,

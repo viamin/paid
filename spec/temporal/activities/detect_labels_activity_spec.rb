@@ -121,6 +121,23 @@ RSpec.describe Activities::DetectLabelsActivity do
           { type: "start_planning", issue_id: issue.id, container_hosts: %w[remote local] }
         ])
       end
+
+      # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+      it "leaves work unclaimed when no compatible host exists and reevaluates it after recovery" do
+        runner.update!(auth_type: "subscription")
+        local = project.account.docker_hosts.find_by!(identifier: "local")
+        local.update!(enabled: false)
+
+        result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+        expect(result[:action]).to eq("none")
+        expect(issue.reload.paid_state).to eq("new")
+        local.update!(enabled: true)
+        retried = activity.execute(project_id: project.id, issue_id: issue.id)
+        expect(retried[:decisions]).to eq([
+          { type: "start_planning", issue_id: issue.id, container_hosts: [ "local" ] }
+        ])
+      end
     end
 
     context "when issue has build label but is already in_progress" do
