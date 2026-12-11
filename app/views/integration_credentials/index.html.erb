@@ -58,6 +58,8 @@
                 <%= link_to "Reconnect", new_runner_login_flow_path(return_to: integration_credentials_path(category: @category_filter, service_key: @service_key_filter)), class: "text-indigo-600 hover:text-indigo-500" %>
                 <% if (runner = @runners_by_key[credential.runner_key]) %>
                   <%= link_to "Manage or revoke", runner_runner_credential_path(runner, credential), class: "text-indigo-600 hover:text-indigo-500" %>
+                <% else %>
+                  <%= link_to "Set up a runner to manage or revoke", new_runner_path(form_variant: "subscription", runner_key: credential.runner_key), class: "text-indigo-600 hover:text-indigo-500" %>
                 <% end %>
               </div>
             </article>

@@ -247,7 +247,9 @@
   SHALL separately list policy-scoped canonical runner OAuth connections for
   the selected runner or LLM-provider category. Each connection SHALL identify
   its runner/provider, secret-free state, and expiry, and offer reconnect plus
-  available management navigation. The integration/API-key empty state SHALL
+  available management navigation. When no matching Runner exists, that
+  navigation SHALL lead to preselected subscription-runner setup so the
+  connection can be managed or revoked. The integration/API-key empty state SHALL
   explain that it does not mean a runner OAuth connection is absent. Revoked,
   expired, and another account's credentials SHALL remain accurately scoped;
   no token, refresh material, or native JSON SHALL be rendered or duplicated.

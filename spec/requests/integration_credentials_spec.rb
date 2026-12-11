@@ -71,6 +71,19 @@ RSpec.describe "IntegrationCredentials" do
       expect(response.body).not_to include(setup_token.name)
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "links an unassigned runner OAuth connection to runner setup for management" do
+      credential = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Claude Runner OAuth", expires_at: 2.days.from_now,
+        metadata: { "source" => "browser_completed_login" })
+
+      get integration_credentials_path(category: "llm_provider", service_key: "claude")
+
+      expect(response.body).to include(credential.name)
+      expect(response.body).to include("Set up a runner to manage or revoke")
+      expect(response.body).to include(new_runner_path(form_variant: "subscription", runner_key: "claude"))
+    end
+
     it "filters credentials by category" do
       matching = create(:integration_credential, account: account, created_by: owner_user, service_key: "claude", category: "llm_provider", name: "Claude Token")
       create(:integration_credential, :gitlab, account: account, created_by: owner_user, name: "GitLab Token")

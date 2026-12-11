@@ -93,7 +93,9 @@ secret-free status, and expiry, with reconnect and available management
 navigation, including revoked and expired records. They never copy native OAuth
 payloads into `IntegrationCredential` or expose their contents. This keeps a
 safe return to the provider settings page from implying that a completed runner
-login did not persist. Runner Settings shows the most recent managed OAuth
+login did not persist. If no matching Runner exists, the connection directs the
+user to subscription-runner setup with its provider selected, where it can be
+managed or revoked. Runner Settings shows the most recent managed OAuth
 connection separately from setup tokens. It uses the shared runtime selector,
 which prefers a fresh credential over a newer refreshable credential, and shows
 the selected Runner Login when available rather than misclassifying an older
