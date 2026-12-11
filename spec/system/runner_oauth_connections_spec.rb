@@ -20,7 +20,7 @@ RSpec.describe "Runner OAuth connections", system_driver: :rack_test, type: :sys
     runner = owner_user.runners.find_or_create_by!(runner_key: "claude")
     credential = create(:runner_credential, account: account, created_by: owner_user,
       runner_key: "claude", name: "Claude Browser Login", token: "browser-runner-oauth-secret",
-      expires_at: 2.days.from_now)
+      expires_at: 2.days.from_now, metadata: { "source" => "browser_completed_login" })
     login_session = create(:claude_login_session, account: account, created_by: owner_user,
       status: "completed", runner_credential: credential)
 
