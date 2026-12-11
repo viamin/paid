@@ -35,4 +35,27 @@ RSpec.describe "Outcome feedback API" do
 
     expect(response).to have_http_status(:not_found)
   end
+
+  # @spec OUTCOME-FEEDBACK-009
+  it "does not withdraw feedback through a different project path" do
+    other_project = create(:project, account:, created_by: user)
+    FeatureFlags.enable!(:outcome_feedback, project: other_project)
+    feedback = OutcomeFeedbacks::Record.call(account:, project: other_project, author: user, vote: "negative", target_kind: "project")
+
+    post "/api/v1/projects/#{project.id}/outcome_feedback/#{feedback.public_id}/withdraw", headers: headers
+
+    expect(response).to have_http_status(:not_found)
+    expect(feedback.reload).to be_active
+  end
+
+  # @spec OUTCOME-FEEDBACK-009
+  it "does not let another project owner withdraw the author's feedback" do
+    author = create(:user, :owner, account:)
+    feedback = OutcomeFeedbacks::Record.call(account:, project:, author:, vote: "negative", target_kind: "project")
+
+    post "/api/v1/projects/#{project.id}/outcome_feedback/#{feedback.public_id}/withdraw", headers: headers
+
+    expect(response).to have_http_status(:forbidden)
+    expect(feedback.reload).to be_active
+  end
 end
