@@ -3,6 +3,7 @@
 require "rails_helper"
 require "psych"
 require "open3"
+require "tmpdir"
 
 class CiWorkflowFile < Pathname
 end
@@ -31,8 +32,9 @@ RSpec.describe CiWorkflowFile, :no_db do
   # @spec TEST-SUITE-003
   it "assigns every shard index an isolated set of test services" do
     job = workflow.fetch("jobs").fetch("test-shards")
-    count = Integer(job.fetch("env").fetch("RSPEC_SHARD_COUNT"))
-    expect(job.fetch("strategy").fetch("matrix").fetch("shard")).to eq((0...count).to_a)
+    expect(job.fetch("env").fetch("RSPEC_SHARD_COUNT")).to eq("${{ needs.mcp-write-tool-inventory.outputs.shard_count }}")
+    expect(job.fetch("strategy").fetch("matrix").fetch("shard"))
+      .to eq("${{ fromJSON(needs.mcp-write-tool-inventory.outputs.shards) }}")
     expect(job.fetch("strategy").fetch("fail-fast")).to be(false)
     expect(job.fetch("env").fetch("RSPEC_SHARD_INDEX")).to eq("${{ matrix.shard }}")
     expect(job.fetch("services").keys).to include("postgres", "qdrant")
@@ -61,6 +63,29 @@ RSpec.describe CiWorkflowFile, :no_db do
     shards = workflow.fetch("jobs").fetch("test-shards")
     expect(shards.fetch("needs")).to include("mcp-write-tool-inventory")
     expect(shards.fetch("if")).not_to include("always()")
+  end
+
+  # @spec TEST-SUITE-050
+  it "runs the full queue inventory in the required preflight before impact planning" do
+    steps = workflow.fetch("jobs").fetch("mcp-write-tool-inventory").fetch("steps")
+    inventory = steps.find { |step| step["name"] == "Check ApplicationJob queue assignments" }
+
+    expect(inventory).not_to be_nil
+    expect(inventory.fetch("run")).to include("bin/rspec spec/config/application_job_queue_priority_spec.rb")
+    expect(steps.index(inventory)).to be < steps.index { |step| step["name"] == "Plan test impact" }
+    expect(workflow.fetch("jobs").fetch("test-shards").fetch("needs")).to include("mcp-write-tool-inventory")
+  end
+
+  # @spec TEST-SUITE-050
+  it "records queue preflight duration without losing the command exit status" do
+    steps = workflow.fetch("jobs").fetch("mcp-write-tool-inventory").fetch("steps")
+    script = steps.find { |step| step["name"] == "Check ApplicationJob queue assignments" }.fetch("run")
+
+    [ 0, 42 ].each do |exit_code|
+      status, summary = run_queue_inventory(script, exit_code)
+      expect(status.exitstatus).to eq(exit_code)
+      expect(summary).to match(/ApplicationJob queue inventory elapsed: \d+s/)
+    end
   end
 
   # @spec TEST-SUITE-020
@@ -132,7 +157,7 @@ RSpec.describe CiWorkflowFile, :no_db do
     job = workflow.fetch("jobs").fetch("shard-status")
     classify = job.fetch("steps").first
 
-    expect(job.fetch("needs")).to eq("test-shards")
+    expect(job.fetch("needs")).to eq([ "test-shards", "mcp-write-tool-inventory" ])
     expect(job.fetch("if")).to include("always()")
     expect(job.fetch("if")).to include("needs.test-shards.result != 'success'")
     expect(job.fetch("permissions")).to eq("actions" => "read")
@@ -163,7 +188,7 @@ RSpec.describe CiWorkflowFile, :no_db do
   it "gates shard recovery on a completed classification with recoverable legs" do
     job = workflow.fetch("jobs").fetch("shard-recovery")
 
-    expect(job.fetch("needs")).to eq("shard-status")
+    expect(job.fetch("needs")).to eq([ "shard-status", "mcp-write-tool-inventory" ])
     expect(job.fetch("if")).to include("needs.shard-status.result == 'success'")
     expect(job.fetch("if")).to include("needs.shard-status.outputs.recoverable != ''")
     expect(job.fetch("services").keys).to include("postgres", "qdrant")
@@ -183,6 +208,13 @@ RSpec.describe CiWorkflowFile, :no_db do
     expect(recovery_condition).to include("!cancelled()")
     expect(artifact_steps).not_to be_empty
     expect(artifact_steps).to all(include("if" => a_string_including("always()")))
+  end
+
+  # @spec TEST-SUITE-025 TEST-SUITE-026
+  it "does not start the stable test aggregate after its preflight is cancelled" do
+    condition = workflow.fetch("jobs").fetch("test").fetch("if")
+
+    expect(condition).to include("needs.mcp-write-tool-inventory.result != 'cancelled'")
   end
 
   # @spec TEST-SUITE-018 @spec POSTGRESQL-PERSISTENCE-002
@@ -470,6 +502,7 @@ RSpec.describe CiWorkflowFile, :no_db do
     expect(fuzz_command).to include(
       "for attempt in 1 2 3", "Schemathesis contract fuzzing failed",
       "schemathesis==4.6.0", "--constraint .github/schemathesis-constraints.txt",
+      "--retries 5", "--timeout 60",
       "--include-path /inbox/entries/{entry_id}",
       "--include-path /inbox/entries/{entry_id}/chat",
       "--phases examples,fuzzing", "--mode positive",
@@ -549,5 +582,19 @@ RSpec.describe CiWorkflowFile, :no_db do
 
   def step_run(job, name)
     job.fetch("steps").find { |step| step["name"] == name }.fetch("run")
+  end
+  def run_queue_inventory(script, exit_code)
+    Dir.mktmpdir do |directory|
+      command = File.join(directory, "bin/rspec")
+      FileUtils.mkdir_p(File.dirname(command))
+      File.write(command, "#!/bin/sh\nexit #{exit_code}\n")
+      File.chmod(0o755, command)
+      summary = File.join(directory, "summary")
+      File.write(summary, "")
+      _output, _error, status = Open3.capture3(
+        { "GITHUB_STEP_SUMMARY" => summary }, "bash", "-e", "-c", script, chdir: directory
+      )
+      [ status, File.read(summary) ]
+    end
   end
 end

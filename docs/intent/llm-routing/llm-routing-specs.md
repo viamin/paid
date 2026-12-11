@@ -18,7 +18,9 @@
 - [x] **LLM-ROUTING-005** — Standalone text calls SHALL execute through a
   disposable restricted container with no repository or Rails-workspace mount,
   using the selected runner, model, authentication mode, and harness provider;
-  a subscription SHALL NOT silently switch to API billing.
+  a subscription SHALL NOT silently switch to API billing. Codex commands SHALL
+  execute without a session-long credential file lease; post-command writeback
+  SHALL reject revoked or changed canonical credential generations.
 - [x] **LLM-ROUTING-006** — A standalone isolated text request SHALL bound
   prompt and output size, deadline, cancellation, and egress. Its container SHALL
   have a 1 GiB memory limit with no additional swap allowance while preserving
@@ -84,7 +86,13 @@
   producing attempt; permanent authentication/configuration failures retain
   their existing precedence over transient failures. No entry may contain a
   prompt, response, credential, URL, HTTP body, or unbounded error text.
+  Traces attached to garbage-collectable frozen responses or failures SHALL survive garbage
+  collection while their subjects remain reachable, remain distinct for equal
+  but separate subjects (including frozen Strings), and become collectible with
+  unreachable subjects without requiring singleton classes. Noncollectible
+  immediate response values SHALL retain their existing return behavior.
   *Tests:* `spec/services/llm/request_spec.rb`,
+  `spec/services/llm/request_trace_lifetime_spec.rb`,
   `spec/services/llm/analyze_partial_closeout_spec.rb`.
 
 - [x] **LLM-ROUTING-013** — An isolated text request SHALL carry one finite
@@ -113,3 +121,17 @@
   `spec/services/containers/backends/local_docker_spec.rb`,
   `spec/services/containers/backends/remote_docker_spec.rb`,
   `spec/services/network_policy_spec.rb`.
+
+- [x] **LLM-ROUTING-014** — When isolated text execution returns a nonzero exit
+  status, Paid SHALL retain bounded process-return, termination-signal and
+  available memory-kill evidence before cleanup. Observed child signals SHALL
+  remain distinct from ordinary numeric exit codes. Missing OOM evidence SHALL
+  remain unknown. Diagnostic collection SHALL respect the existing deadline,
+  SHALL NOT mask the execution result, and SHALL expose only allowlisted
+  structural fields in request traces and persisted assessment receipts. It
+  SHALL NOT alter limits, provider classifications, retries or authority.
+  *Code:* `Containers::StandaloneTextExecutor`, `Llm::Request`,
+  `ReviewThreads::FollowupAssessment`.
+  *Tests:* `spec/services/containers/standalone_text_executor_spec.rb`,
+  `spec/services/llm/request_spec.rb`,
+  `spec/services/review_threads/followup_assessment_spec.rb`.

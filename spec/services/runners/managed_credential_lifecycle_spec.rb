@@ -38,6 +38,62 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
     end
   end
 
+  # @spec SUBSCRIPTION-RUNNER-AUTH-002
+  it "reuses a Codex refresh completed by another login while waiting for the row lease" do
+    credential = create_credential(runner_key: "codex", token: valid_codex_auth, expires_at: 1.minute.ago)
+    waiting_login = RunnerCredential.find(credential.id)
+    credential.update!(expires_at: 1.hour.from_now)
+    allow(described_class).to receive(:exchange_refresh_token!)
+
+    outcome = described_class.refresh_if_near_expiry!(waiting_login, runner_key: "codex", provision: true)
+
+    expect(outcome).to eq(:not_needed)
+    expect(described_class).not_to have_received(:exchange_refresh_token!)
+  end
+
+  describe ".persist_rotation!" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009 LLM-ROUTING-005
+    it "does not let an unchanged session invalidate a concurrent rotation" do
+      credential = create_credential(runner_key: "codex", token: valid_codex_auth)
+      generation = credential.updated_at
+
+      unchanged = described_class.persist_rotation!(credential, runner_key: "codex",
+        raw: Base64.strict_encode64(valid_codex_auth), expected_updated_at: generation)
+      rotated = described_class.persist_rotation!(credential, runner_key: "codex",
+        raw: Base64.strict_encode64(rotated_codex_auth), expected_updated_at: generation)
+
+      expect(unchanged.reason).to eq("no_rotated_credential")
+      expect(rotated).to be_performed
+      expect(credential.reload.token).to eq(rotated_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009 LLM-ROUTING-005
+    it "rejects a concurrent session harvest after canonical credentials advance" do
+      credential = create_credential(runner_key: "codex", token: valid_codex_auth)
+      generation = credential.updated_at
+      credential.update!(token: rotated_codex_auth)
+
+      result = described_class.persist_rotation!(credential, runner_key: "codex",
+        raw: Base64.strict_encode64(valid_codex_auth), expected_updated_at: generation)
+
+      expect(result.reason).to eq("materialization_stale")
+      expect(credential.reload.token).to eq(rotated_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009 LLM-ROUTING-005
+    it "does not resurrect a credential revoked during concurrent execution" do
+      credential = create_credential(runner_key: "codex", token: valid_codex_auth)
+      credential.revoke!
+
+      result = described_class.persist_rotation!(credential, runner_key: "codex",
+        raw: Base64.strict_encode64(rotated_codex_auth))
+
+      expect(result.reason).to eq("materialization_stale")
+      expect(credential.reload).to be_revoked
+      expect(credential.token).to eq(valid_codex_auth)
+    end
+  end
+
   describe ".rotating?" do
     it "is true only for the rotating managed runners" do
       expect(described_class.rotating?("codex")).to be(true)
@@ -163,6 +219,46 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       credential = create_credential(runner_key: "codex", token: valid_codex_auth, expires_at: 5.minutes.from_now)
 
       expect(described_class.readiness(credential, runner_key: "codex")).to eq(:refreshable)
+    end
+  end
+
+  # Verified against the pinned agent-harness release (#5930 oauth renewal
+  # coverage audit). These pin the real, unstubbed capability facts the audit
+  # found rather than Paid's assumptions about ROTATING_RUNNER_KEYS, so a
+  # silent agent-harness version bump that changes a provider's capability is
+  # noticed here instead of only in production telemetry.
+  # @spec SUBSCRIPTION-RUNNER-AUTH-018
+  describe "pinned agent-harness refresh-exchange capability" do
+    it "does not yet support OpenCode refresh-token exchange (tracked by #5945)" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:opencode)).to be(false)
+    end
+
+    it "does not yet support Gemini refresh-token exchange (tracked by #5946)" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:gemini)).to be(false)
+    end
+
+    it "does not yet support Copilot refresh-token exchange (tracked by #5947)" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:copilot)).to be(false)
+    end
+
+    it "supports Codex and the Claude exchange used by OMP and host-forwarded credentials" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:codex)).to be(true)
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:claude)).to be(true)
+    end
+
+    it "marks OpenCode not rotating-refreshable once its access token is fully expired" do
+      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.ago)
+
+      expect(described_class.readiness(credential, runner_key: "opencode")).to eq(:unsupported_refresh)
+    end
+
+    it "attempts and non-fatally fails a near-expiry OpenCode pre-run refresh (#5945)" do
+      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.from_now)
+
+      outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "opencode", provision: true)
+
+      expect(outcome).to eq(:refresh_failed)
+      expect(credential.reload.token).to eq(valid_codex_auth)
     end
   end
 

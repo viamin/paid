@@ -29,6 +29,10 @@ RSpec.describe Containers::Backends::RemoteDocker, :no_db do
     allow(Docker::Connection).to receive(:new).and_return(connection)
   end
 
+  # @spec CONTAINER-RUNTIME-082
+  it_behaves_like "bounded Docker HTTP transport"
+
+
   it "reports a remote backend identifier" do
     expect(backend.identifier).to eq("worker-1")
     expect(backend).to be_remote
@@ -67,11 +71,12 @@ RSpec.describe Containers::Backends::RemoteDocker, :no_db do
 
   # @spec LLM-ROUTING-013
   it "does not require a mutable connection when stopping without a deadline" do
-    allow(container).to receive(:stop).with(timeout: 0)
+    allow(container).to receive(:stop)
+    expect(container).not_to receive(:connection)
 
     backend.stop_container(container, timeout: 0)
 
-    expect(container).to have_received(:stop).with(timeout: 0)
+    expect(container).to have_received(:stop).once
   end
 
   it "routes upgraded stdin exec through the remote container handle" do
@@ -117,7 +122,7 @@ RSpec.describe Containers::Backends::RemoteDocker, :no_db do
     timed_connection = instance_double(Docker::Connection)
     allow(connection).to receive_messages(url: "tcp://worker-1.internal:2376", options: { read_timeout: 60 })
     allow(Docker::Connection).to receive(:new)
-      .with("tcp://worker-1.internal:2376", { read_timeout: 60, timeout: 0.1, retry_limit: 0 })
+      .with("tcp://worker-1.internal:2376", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
       .and_return(timed_connection)
     allow(Docker::Network).to receive_messages(get: network, create: network)
 
@@ -126,6 +131,20 @@ RSpec.describe Containers::Backends::RemoteDocker, :no_db do
 
     expect(Docker::Network).to have_received(:get).with("paid_agent", {}, timed_connection)
     expect(Docker::Network).to have_received(:create).with("paid_agent", { "Driver" => "bridge" }, timed_connection)
+  end
+
+  # @spec CONTAINER-RUNTIME-060
+  it "scopes container inspection to the supplied deadline" do
+    timed_connection = instance_double(Docker::Connection)
+    allow(connection).to receive_messages(url: "tcp://worker-1.internal:2376", options: { read_timeout: 60 })
+    allow(Docker::Connection).to receive(:new)
+      .with("tcp://worker-1.internal:2376", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
+      .and_return(timed_connection)
+    allow(Docker::Container).to receive(:get).and_return(container)
+
+    backend.get_container("abc123", deadline: 0.1)
+
+    expect(Docker::Container).to have_received(:get).with("abc123", {}, timed_connection)
   end
 
   it "builds an image from a Dockerfile string via docker-api's string-body build API" do

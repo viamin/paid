@@ -69,7 +69,29 @@ language only when its evidence shows no required gaps remain. This avoids a
 closeout PR bypassing the final audit or creating parent/child dependency
 cycles.
 
+## Declaring implementation ownership
+
+Automated design-artifact reconciliation only treats an issue mention as the
+*owner* of an RDR's implementation when the `## Metadata` section says so
+explicitly. Use an `**Implementation prerequisite:**` (or `**Implementation
+issue prerequisite:**`) bullet whose text names the owning issue immediately
+after the phrase "tracked in" or "tracked by", for example:
+
+> - **Implementation prerequisite:** Final RDR-NNN and reconciled `SEGMENT`
+>   EARS claims. Implementation is tracked in [#1234](https://github.com/<owner>/<repo>/issues/1234).
+
+An issue number appearing anywhere else in the document — related work, a
+`Depends on`/`Blocked by` dependency, or incidental prose — is read as that
+weaker relationship, never as the declared owner, and never alone authorizes
+or completes implementation work.
+
 ## Index
+
+### Proposed LID workflow
+
+| RDR | Title | Status | Priority |
+| --- | --- | --- | --- |
+| [RDR-085](RDR-085-consolidated-lid-planning-approval.md) | Consolidated LID Planning Approval | Accepted | P2 |
 
 ### Foundation (Core Technology Stack)
 
@@ -176,7 +198,8 @@ cycles.
 | [RDR-074](RDR-074-project-readiness.md) | Settings-Aware Project Readiness | Implemented | P2 |
 | [RDR-075](RDR-075-general-maintenance-runs.md) | General Maintenance Runs — Directed Audits and Recurring Repository Care | Final | — |
 | [RDR-081](RDR-081-partial-closeout-lane-read-model.md) | Partial-Closeout Lane Read Model — Moving the Lane's Admission Off the Request Path | Accepted | P2 |
-| [RDR-082](RDR-082-optional-outcome-feedback-for-autonomous-assessments.md) | Optional Outcome Feedback for Autonomous Assessments | Draft | — |
+| [RDR-082](RDR-082-optional-outcome-feedback-for-autonomous-assessments.md) | Optional Outcome Feedback for Autonomous Assessments | Final | — |
+| [RDR-086](RDR-086-deferred-operating-adoption.md) | Deferred Operating Adoption from Reviewed Source Integration | Proposed | P1 |
 
 ### Cloud Execution Readiness
 

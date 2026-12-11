@@ -141,13 +141,17 @@
   stale configured manual reviewer approval (#4519). With automatic merge
   inactive, guidance SHALL direct the operator to review the current changes
   and make the manual merge decision on GitHub; re-approval alone SHALL NOT
-  be described as triggering a Paid merge or clearing the Inbox item. A prior
-  failed execution SHALL NOT replace manual-merge guidance after a PR reaches
-  `ready` with a current policy assessment. With automatic merge active, it
+  be described as triggering a Paid merge or clearing the Inbox item. A draft
+  execution failure SHALL route through its technical-recovery owner, never
+  this lane, and a prior failed execution SHALL NOT replace manual-merge
+  guidance after a PR reaches `ready` with a current policy assessment. With automatic merge active, it
   SHALL say that current-revision approval causes a later scan to reevaluate
   subject to remaining checks and policy, not promise a merge. The web
   detail, API, chat context, and displayed blocker next actions SHALL use
   the same guidance.
+  Queue, badge and filter availability SHALL batch recovery policy and state
+  reads independently of candidate count, while final merge authorization
+  continues to use fresh uncached persisted evidence.
   *Code:* `app/services/inbox/merge_approval.rb`, `app/services/inbox/queue.rb`,
   `app/services/inbox/count.rb`, `app/services/inbox/availability.rb`,
   `app/views/dashboard/_inbox_detail_merge_approval.html.erb`,
@@ -155,6 +159,40 @@
   *Test:* `spec/services/inbox/queue_spec.rb`, `spec/services/inbox/count_spec.rb`,
   `spec/services/inbox/availability_spec.rb`, `spec/requests/inbox_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **OPERATOR-INBOX-002M** — When a terminal `create_pr` run leaves its
+  source issue with a matching open draft pull request, failure finalization
+  SHALL park the source issue in `manual_review` instead of the retryable
+  `failed` state. The existing manual-review Inbox entry SHALL identify the
+  draft pull request and current recorded head, show the sanitized run stop
+  reason and the release condition for review readiness, and link to the
+  failed run as the bounded recovery action. When a replacement recovery run
+  is queued or running, the entry SHALL retain the terminal stop evidence and
+  expose that active run instead of becoming an unknown hold. The draft pull
+  request SHALL NOT
+  also appear as a `merge_approval` decision. A structured
+  `paid-hold-review` on that pull request remains an independent human-only
+  decision and SHALL remain visible. When GitHub later reports that pull
+  request ready or closed, reconciliation SHALL clear only matching source
+  recovery holds while retaining their failed-run history. A missing parent link
+  SHALL NOT strand the hold when a matching failed/retried `create_pr` run
+  identifies its source issue in the same project. Unrelated manual-review
+  reasons and independent pull-request holds SHALL remain unchanged. Failure
+  finalization SHALL reload the source under its row lock before deciding its
+  state. Cleanup SHALL serialize the current PR endpoint before locking source
+  rows and SHALL reject a PR that has returned to draft/restarted. A cleanup
+  reason SHALL exactly match the canonical sanitized, bounded reason from a
+  same-project terminal/retried producer; a shared prefix is insufficient.
+  *Code:* `app/temporal/activities/mark_agent_run_failed_activity.rb`,
+  `app/services/inbox/manual_review_recovery.rb`,
+  `app/services/inbox/reconcile_manual_review_recovery.rb`,
+  `app/services/inbox/queue.rb`.
+  *Test:* `spec/services/inbox/reconcile_manual_review_recovery_spec.rb`,
+  `spec/services/inbox/reconcile_manual_review_recovery_concurrency_spec.rb`,
+  `spec/temporal/activities/mark_agent_run_failed_activity_concurrency_spec.rb`,
+  `spec/temporal/activities/mark_agent_run_failed_activity_spec.rb`,
+  `spec/services/inbox/queue_spec.rb`, `spec/services/inbox/count_spec.rb`,
+  `spec/requests/api/v1/inbox_spec.rb`.
 
 - [x] **OPERATOR-INBOX-024** — When an operator selects a supported pull-request
   Inbox entry (`merge_approval`, `escalated_pr`, or `test_review_pending`), the
@@ -1012,3 +1050,46 @@
   *Test:* `spec/services/inbox/decision_brief_spec.rb`,
   `spec/serializers/api/v1/inbox_entry_serializer_spec.rb`,
   `spec/services/inbox/chat_context_spec.rb`, `spec/requests/inbox_spec.rb`.
+
+- [x] **OPERATOR-INBOX-028** — When an operator lists only
+  `clarifying_questions` Inbox entries, the collection SHALL paginate before
+  retaining entry payloads. It SHALL preserve the lane's waiting order,
+  authorized project visibility, personal removals, phase relevance, and
+  allowlisted search behavior across every reachable page. A deep page MAY
+  scan preceding lightweight candidates, but SHALL retain at most one fixed
+  candidate batch plus the rendered page; it SHALL NOT construct and slice the
+  complete queue. Crafted page input SHALL not widen project visibility, and a
+  page past the end SHALL retain navigation to actionable work.
+  *Code:* `app/services/inbox/clarifying_question_page.rb`,
+  `app/services/inbox/scope.rb`, `app/controllers/inbox_controller.rb`.
+  *Test:* `spec/services/inbox/clarifying_question_page_spec.rb`,
+  `spec/requests/inbox_spec.rb`.
+
+- [x] **OPERATOR-INBOX-029** — When an authorized operator records that a
+  retained layered-verification finding has been independently verified
+  repaired, the Inbox, scoped bearer API, and MCP SHALL invoke the same
+  revision-bound resolution command and expose matching list/count state. The
+  command SHALL retain the evidence and rationale that justified each action in
+  an append-only resolution history, so resolving a recurrence appends a new
+  receipt without discarding earlier repair audit history. It SHALL refuse
+  stale source or code scope and incomplete/failed acceptance evidence, and
+  leave canonical-intent approval on its separate workflow.
+  *Code:* `Inbox::ResolveVerifiedLayeredVerificationFinding`,
+  `InboxController`, `Api::V1::InboxController`,
+  `Tools::ResolveVerifiedLayeredVerificationFinding`.
+  *Test:* `spec/services/inbox/resolve_verified_layered_verification_finding_spec.rb`,
+  `spec/requests/inbox_spec.rb`, `spec/requests/api/v1/inbox_spec.rb`,
+  `spec/mcp/tools/resolve_verified_layered_verification_finding_spec.rb`.
+- [x] **OPERATOR-INBOX-030** — When a no-output run is technically blocked by
+  an existing owner or external prerequisite, Inbox and its API projection
+  SHALL render the persisted prerequisite and release condition as an
+  `action_required` remediation item, rather than a clarifying-question entry,
+  duplicate badge count, or retry instruction. Superseded questions and notifications
+  SHALL leave their old lanes while pauses and explicit human-review holds remain
+  intact. A genuine unresolved product question SHALL remain
+  in the clarifying-question lane.
+  *Tests:* `spec/requests/api/v1/inbox_spec.rb`,
+  `spec/temporal/activities/handle_no_output_issue_run_activity_spec.rb`.
+  *Code:* `app/services/inbox/queue.rb`,
+  `app/serializers/api/v1/inbox_entry_serializer.rb`,
+  `app/temporal/activities/handle_no_output_issue_run_activity.rb`.

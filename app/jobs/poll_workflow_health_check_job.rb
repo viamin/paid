@@ -15,14 +15,14 @@ require "temporalio/client"
 # `project.last_polled_at` after each major step (fetch issues, detect
 # labels, scans) via RecordPollHeartbeatActivity, so the timestamp
 # reflects last forward progress — not just cycle completion. If that
-# timestamp exceeds `3 * poll_interval + 3 minutes`, the workflow is
-# restarted.
+# timestamp and the latest Temporal activity heartbeat both exceed
+# `3 * poll_interval + 3 minutes`, the workflow is restarted.
 #
 # Scheduled via GoodJob cron every 5 minutes.
 class PollWorkflowHealthCheckJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :maintenance
+queue_as :within_30_seconds
 
   good_job_control_concurrency_with(
     total_limit: 1,
@@ -69,7 +69,7 @@ class PollWorkflowHealthCheckJob < ApplicationJob
     status = ProjectWorkflowManager.workflow_status(project)
 
     if status[:running]
-      return check_stale_running(project)
+      return check_stale_running(project, status)
     end
 
     return unless RESTARTABLE_STATUSES.include?(status[:status])
@@ -89,8 +89,11 @@ class PollWorkflowHealthCheckJob < ApplicationJob
     restart_workflow(project, reason: "health check: was #{latest_status[:status]}")
   end
 
-  def check_stale_running(project)
+  # @spec TEMPORAL-ORCHESTRATION-026
+  def check_stale_running(project, status)
     return unless project.poll_stale_with_recheck?
+    heartbeat_at = status[:last_activity_heartbeat_at]
+    return if heartbeat_at && heartbeat_at >= project.poll_staleness_window.ago
 
     reason = "health check: stale RUNNING (last polled #{project.last_polled_at})"
 

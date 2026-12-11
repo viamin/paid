@@ -2,9 +2,9 @@
 
 # Cold-worker replay verification for the evolution workflows.
 #
-# Boots a fresh Ruby process the way `bin/temporal_worker` does — Rails
-# environment without eager loading, then explicit requires of the activity
-# and workflow files — and replays the checked-in evolution histories with
+# Boots a fresh Ruby process using the historical non-eager development
+# boot path, then explicit requires of activity and workflow files, and
+# replays the checked-in evolution histories with
 # `Paid::TemporalDataConverter`. Resolving autoload-managed constants (for
 # example `CoordinationPolicyEvolution::PrepareInputs::POLICY_TYPE`) from
 # inside workflow execution instead makes Zeitwerk run its Monitor-locked
@@ -87,7 +87,7 @@ module Script
 
       private
 
-      # Mirror `bin/temporal_worker` boot: reload routes before worker threads,
+      # Exercise the historical cold boot order: routes before worker threads,
       # then explicitly require activities before workflows.
       def boot_worker_files
         Rails.application.reload_routes!

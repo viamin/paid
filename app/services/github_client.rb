@@ -25,6 +25,11 @@ class GithubClient
   DEFAULT_CHECK_RUNS_MAX_PAGES = 10
   PULL_REQUEST_REVIEWS_MAX_PAGES = 10
   WORKFLOW_RUNS_PER_PAGE = 100
+  OPTIONAL_SCREENSHOT_WORKFLOW_PATHS = %w[
+    .github/workflows/pr-screenshots.yml
+    .github/workflows/pr-screenshots-publish.yml
+  ].freeze
+  private_constant :OPTIONAL_SCREENSHOT_WORKFLOW_PATHS
   RETRY_MAX = 3
   RETRY_INTERVAL = 0.5
   RETRY_INTERVAL_RANDOMNESS = 0.5
@@ -82,6 +87,7 @@ class GithubClient
 
   class IncompleteReviewsError < Error; end
   class IncompleteComparisonError < Error; end
+  class ComparisonMovedError < IncompleteComparisonError; end
 
   COMPARE_FILE_LIMIT = 300
   COMPARISON_FILE_STATUSES = %w[added removed modified renamed copied changed unchanged].freeze
@@ -356,6 +362,14 @@ class GithubClient
     handle_errors { client.get("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}") }
   end
 
+  # @spec MAIN-CI-003 MAIN-CI-006
+  def rerun_workflow_run(repo, run_id)
+    handle_errors do
+      client.post("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}/rerun")
+      true
+    end
+  end
+
   # Re-runs only the failed jobs in a GitHub Actions workflow run.
   #
   # @param repo [String] Repository in "owner/name" format
@@ -455,34 +469,36 @@ class GithubClient
     end.map(&:filename)
   end
 
-  # Lists files changed in a pull request with their full metadata (status,
-  # additions/deletions, and the unified diff patch), capped at +max_files+.
-  # Used by callers that need to reason about the diff itself (e.g. the
-  # verified-review pipeline's changed-line parsing), not just the file list.
+  # Compares the current named base and exact PR head, refusing incomplete
+  # evidence rather than truncating a historical provider file list.
   #
   # @param repo [String] Repository in "owner/name" format
   # @param number [Integer] Pull request number
-  # @param max_files [Integer] Cap on returned entries
-  # @return [Array<Hash>] :filename, :status, :additions, :deletions, :patch
-  def detailed_pull_request_files(repo, number, max_files: 100)
-    handle_errors do
-      with_auto_paginate { client.pull_request_files(repo, number) }
-    end.first(max_files).map do |file|
-      {
-        filename: file.filename,
-        status: file.status,
-        additions: file.additions,
-        deletions: file.deletions,
-        patch: file.patch
-      }
+  # @param max_files [Integer] Maximum complete file list accepted
+  # @param base_sha [String, nil] Admitted comparison base, when already captured
+  # @param head_sha [String, nil] Admitted review head, when already captured
+  # @return [Array<Hash>] :filename, :sha, :status, :additions, :deletions,
+  #   :changes, :patch, :previous_filename (see #detailed_compare_files)
+  # @spec REVIEW-VERIFY-007
+  def detailed_pull_request_files(repo, number, max_files: 100, base_sha: nil, head_sha: nil)
+    detailed_pull_request_comparison(repo, number, max_files:, base_sha:, head_sha:)[:files]
+  end
+
+  # Returns complete files and the merge base from one immutable comparison.
+  # @spec REVIEW-VERIFY-007
+  def detailed_pull_request_comparison(repo, number, max_files: 100, base_sha: nil, head_sha: nil)
+    refs = pull_request_ref_oids(repo, number, named_base: true)
+    raise IncompleteComparisonError, "Current pull request refs are unavailable" if refs[:base].blank? || refs[:head].blank?
+    if (base_sha && base_sha != refs[:base]) || (head_sha && head_sha != refs[:head])
+      raise ComparisonMovedError, "Pull request refs moved before comparison"
     end
+
+    detailed_compare_evidence(repo, refs[:base], refs[:head], max_files:)
   end
 
   # Lists files changed between two immutable commits with full metadata,
-  # refusing incomplete evidence above +max_files+. Unlike +detailed_pull_request_files+ (which reflects
-  # a pull request's *mutable* current head), this binds the diff to the exact
-  # SHAs the caller captured, so a concurrent head change cannot swap the
-  # evidence out from under a SHA-pinned assessment.
+  # refusing incomplete evidence above +max_files+. The caller supplies exact
+  # SHAs so a concurrent ref change cannot replace the captured evidence.
   #
   # @param repo [String] Repository in "owner/name" format
   # @param base [String] Base commit SHA
@@ -491,6 +507,16 @@ class GithubClient
   # @raise [IncompleteComparisonError] if the local or upstream limit prevents a complete listing
   # @return [Array<Hash>] :filename, :status, :additions, :deletions, :changes, :patch
   def detailed_compare_files(repo, base, head, max_files: 100)
+    detailed_comparison(repo, base, head, max_files:, require_merge_base: false)[:files]
+  end
+
+  # Returns the complete file list and merge base from the same provider read.
+  # @spec REVIEW-VERIFY-007
+  def detailed_compare_evidence(repo, base, head, max_files: 100)
+    detailed_comparison(repo, base, head, max_files:, require_merge_base: true)
+  end
+
+  def detailed_comparison(repo, base, head, max_files:, require_merge_base:)
     handle_errors do
       comparison = client.compare(repo, base, head)
       files = comparison.files
@@ -501,9 +527,15 @@ class GithubClient
         raise IncompleteComparisonError, "GitHub comparison file evidence is incomplete"
       end
 
-      compare_files_payload(files)
+      merge_base_sha = comparison.merge_base_commit&.sha
+      if require_merge_base && merge_base_sha.blank?
+        raise IncompleteComparisonError, "GitHub comparison merge base is unavailable"
+      end
+
+      { files: compare_files_payload(files), merge_base_sha: }
     end
   end
+  private :detailed_comparison
 
   # Compares two commits and returns the list of changed file paths.
   #
@@ -756,11 +788,14 @@ class GithubClient
       all_check_runs.map do |cr|
         {
           id: cr.id,
+          head_sha: cr[:head_sha],
+          app_slug: cr[:app]&.[](:slug),
           name: cr.name,
           status: cr.status,
           conclusion: cr.conclusion,
           html_url: cr.html_url,
           details_url: cr.details_url,
+          workflow_run_id: actions_run_id_from_url(repo, cr.details_url),
           job_id: actions_job_id_from_url(cr.details_url),
           output_text: check_run_output_text(cr)
         }
@@ -783,26 +818,90 @@ class GithubClient
     end
   end
 
+  # @spec MAIN-CI-001 MAIN-CI-006
+  def default_branch_head(repo)
+    handle_errors do
+      branch = client.repository(repo).default_branch
+      { branch: branch, sha: client.ref(repo, "heads/#{branch}").object.sha }
+    end
+  end
+
+  # Exact-SHA proofs reject truncation; branch history is bounded discovery only.
+  # @spec MAIN-CI-002 MAIN-CI-006
+  def full_verification_runs(repo, sha: nil, branch:, event: "push")
+    handle_errors do
+      options = { head_sha: sha, event: event, branch: (branch if event == "push"), per_page: WORKFLOW_RUNS_PER_PAGE,
+        headers: { "Cache-Control" => "no-cache" } }.compact
+      response = client.repository_workflow_runs(repo, **options)
+      raise Error, "Full verification workflow results are truncated" if sha && (response.total_count != response.workflow_runs.size || response.total_count > WORKFLOW_RUNS_PER_PAGE)
+
+      response.workflow_runs.map do |run|
+        { id: run.id, run_attempt: run.run_attempt, path: run.path, event: run.event, head_branch: run.head_branch,
+          head_sha: run.head_sha, status: run.status, conclusion: run.conclusion, html_url: run.html_url }
+      end
+    end
+  end
+
+  # @spec MAIN-CI-009
+  def workflow_attempt_jobs(repo, run_id:, attempt:)
+    handle_errors do
+      raise Error, "Invalid workflow identity" unless Integer(run_id).positive? && Integer(attempt).positive?
+
+      response = client.get("repos/#{repo}/actions/runs/#{Integer(run_id)}/attempts/#{Integer(attempt)}/jobs", per_page: 100)
+      raise Error, "Workflow job evidence is truncated" unless response.total_count == response.jobs.size && response.jobs.size <= 100
+
+      response.jobs.map do |job|
+        { id: job.id, run_id: job.run_id, head_sha: job.head_sha, name: job.name,
+          status: job.status, conclusion: job.conclusion,
+          steps: Array(job.steps).map { |step| { name: step.name, status: step.status, conclusion: step.conclusion } } }
+      end
+    end
+  end
+
+  # A POST binds default-branch policy and PR refs without the shared GET cache.
+  # @spec MAIN-CI-009
+  def pull_request_ci_context(repo, number)
+    owner, name = repo.split("/", 2)
+    query = <<~GRAPHQL
+      query($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          defaultBranchRef { name target { oid } }
+          pullRequest(number: $number) { baseRefOid headRefOid baseRefName merged mergeCommit { oid } }
+        }
+      }
+    GRAPHQL
+    data = graphql_request(query, owner: owner, name: name, number: number)
+    raise_graphql_errors(data, context: "reading CI refs for #{repo}##{number}")
+    repository = data.dig("data", "repository") || {}
+    pr = repository["pullRequest"] || {}
+    { base: pr["baseRefOid"], head: pr["headRefOid"], base_ref: pr["baseRefName"],
+      default_branch: repository.dig("defaultBranchRef", "name"), default_sha: repository.dig("defaultBranchRef", "target", "oid"),
+      merged: pr["merged"], merge_sha: pr.dig("mergeCommit", "oid") }
+  end
+
   # Lists GitHub Actions workflow runs for a specific commit SHA, deduped to
   # the latest run per workflow file. Used as a fallback CI verifier when
   # callers cannot read the Checks API (e.g., fine-grained tokens, which
   # expose +Actions: Read+ but no Checks permission).
   #
-  # Deduping is required because "Re-run all jobs" creates a new workflow_run
-  # sharing the same head_sha, leaving the original (failed) run in place;
-  # without deduping, a stale failure would block a now-green merge. GitHub
-  # returns runs newest-first by created_at, so keeping the first occurrence
-  # per workflow_id wins.
+  # Keep the highest run ID for each workflow, independent of response order.
+  # Only a complete inventory can prove which exact-head runs it supersedes.
+  # In viamin/paid, .github/workflows/pr-screenshots.yml and
+  # .github/workflows/pr-screenshots-publish.yml are optional. Completed startup
+  # failures are omitted only after an additional uncached read proves matching
+  # workflow identity, canonical path and disabled_manually state. GitHub @ref
+  # suffixes are normalized; optional lookup outages retain every run. Global
+  # credential-refresh and rate-limit handling remain unchanged.
   #
   # @param repo [String] Repository in "owner/name" format
   # @param sha [String] Commit SHA
   # @return [Array<Hash>] Workflow runs with :id, :workflow_id, :name, :status,
-  #   :conclusion, :head_sha, and :html_url keys
+  #   :conclusion, :head_sha, :superseded_run_ids, and :html_url keys
   def workflow_runs_for_sha(repo, sha)
     handle_errors do
       response = client.repository_workflow_runs(repo, head_sha: sha, per_page: WORKFLOW_RUNS_PER_PAGE)
 
-      truncated = response.total_count > WORKFLOW_RUNS_PER_PAGE
+      truncated = !response.total_count.is_a?(Integer) || response.total_count != response.workflow_runs.size || response.total_count > WORKFLOW_RUNS_PER_PAGE
 
       if truncated
         Rails.logger.warn(
@@ -814,12 +913,18 @@ class GithubClient
         )
       end
 
-      latest_per_workflow = {}
-      response.workflow_runs.each do |wr|
-        latest_per_workflow[wr.workflow_id] ||= wr
-      end
+      latest_per_workflow = response.workflow_runs.group_by(&:workflow_id)
+        .transform_values { |workflow| workflow.max_by { |run| run.id.to_i } }
 
-      runs = latest_per_workflow.values.map do |wr|
+      applicable = latest_per_workflow.values.reject do |run|
+        !truncated && disabled_optional_startup?(repo, sha, run)
+      end
+      runs = applicable.map do |wr|
+        superseded = unless truncated || wr.head_sha != sha || !wr.workflow_id.is_a?(Integer) || !wr.id.is_a?(Integer)
+          response.workflow_runs.filter_map do |older|
+            older.id if older.workflow_id == wr.workflow_id && older.head_sha == sha && older.id.is_a?(Integer) && older.id.positive? && older.id < wr.id
+          end
+        end
         {
           id: wr.id,
           workflow_id: wr.workflow_id,
@@ -827,6 +932,7 @@ class GithubClient
           status: wr.status,
           conclusion: wr.conclusion,
           head_sha: wr.head_sha,
+          superseded_run_ids: superseded || [],
           html_url: wr.html_url
         }
       end
@@ -1082,15 +1188,15 @@ class GithubClient
     end
   end
 
-  # Reads immutable pull-request ref identities over GraphQL. Unlike REST GETs,
-  # this POST bypasses the shared HTTP cache and is suitable for freshness gates.
+  # Reads the recorded PR base and head over uncached GraphQL.
+  # named_base opts comparison readers into the current named branch tip.
   # @spec FOCUSED-RUN-011
-  def pull_request_ref_oids(repo, number)
+  def pull_request_ref_oids(repo, number, named_base: false)
     owner, name = repo.split("/", 2)
     query = <<~GRAPHQL
       query($owner: String!, $name: String!, $number: Int!) {
         repository(owner: $owner, name: $name) {
-          pullRequest(number: $number) { baseRefOid headRefOid }
+          pullRequest(number: $number) { baseRefOid baseRef { target { oid } } headRefOid }
         }
       }
     GRAPHQL
@@ -1099,7 +1205,8 @@ class GithubClient
     raise_graphql_errors(data, context: "reading refs for #{repo}##{number}")
     pull_request = data.dig("data", "repository", "pullRequest") || {}
 
-    { base: pull_request["baseRefOid"], head: pull_request["headRefOid"] }
+    base = named_base ? pull_request.dig("baseRef", "target", "oid") : pull_request["baseRefOid"]
+    { base: base, head: pull_request["headRefOid"] }
   end
 
   # Resolves a review thread on a pull request via GraphQL.
@@ -1778,6 +1885,27 @@ class GithubClient
     end
   end
 
+  # Includes both closing-keyword and manually linked Development issues.
+  # Repository identity is retained because issue numbers are only unique
+  # within a repository.
+  def pull_request_closing_issue_references(repo, number)
+    owner, name = repo.split("/", 2)
+    query = <<~GRAPHQL
+      query($owner: String!, $name: String!, $number: Int!, $after: String) {
+        repository(owner: $owner, name: $name) {
+          pullRequest(number: $number) {
+            closingIssuesReferences(first: 100, after: $after) {
+              nodes { number repository { nameWithOwner } }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        }
+      }
+    GRAPHQL
+    nodes = paginated_closing_issue_references(query, owner:, name:, number:)
+    nodes.map { |node| { repository: node.dig("repository", "nameWithOwner"), number: node["number"] } }
+  end
+
   # Fetches reactions on an issue (same API as PR reactions).
   #
   # @param repo [String] Repository in "owner/name" format
@@ -1786,6 +1914,33 @@ class GithubClient
   def issue_reactions(repo, number)
     pull_request_reactions(repo, number)
   end
+
+  private
+
+  def paginated_closing_issue_references(query, owner:, name:, number:)
+    nodes = []
+    after = nil
+    cursors = {}
+    loop do
+      data = graphql_request(query, owner:, name:, number:, after:)
+      raise_graphql_errors(data, context: "fetching closing issue references for #{owner}/#{name}##{number}")
+      connection = data.dig("data", "repository", "pullRequest", "closingIssuesReferences")
+      raise ApiError, "Closing issue references were unavailable" unless connection
+
+      nodes.concat(connection["nodes"] || [])
+      page_info = connection["pageInfo"] || {}
+      break unless page_info["hasNextPage"]
+
+      after = page_info["endCursor"]
+      raise ApiError, "Closing issue reference pagination returned no cursor" if after.blank?
+      raise ApiError, "Closing issue reference pagination repeated cursor" if cursors.key?(after)
+
+      cursors[after] = true
+    end
+    nodes
+  end
+
+  public
 
   # Fetches reactions on a specific issue comment.
   #
@@ -1816,9 +1971,17 @@ class GithubClient
   # @param number [Integer] Pull request number
   # @param per_page [Integer, nil] When set, fetches a single page of this size
   #   (no auto-pagination). When nil, auto-paginates all comments.
+  # @param review_id [Integer, nil] Fetch complete, bounded evidence for this review only.
   # @return [Array<Hash>] Comments with :id, :user_login, :body, :created_at, :path, :pull_request_review_id keys
-  def pull_request_review_comments(repo, number, per_page: nil)
+  # @spec REVIEW-PR-010
+  def pull_request_review_comments(repo, number, per_page: nil, review_id: nil)
     handle_errors do
+      if review_id
+        raise IncompleteReviewsError, "Review publication requires complete comment evidence" if per_page
+
+        next bounded_review_publication_comments(repo, number, review_id)
+      end
+
       comments = if per_page
         client.pull_request_comments(repo, number, per_page: per_page)
       else
@@ -2045,6 +2208,50 @@ class GithubClient
   }.freeze
 
   private
+
+  def bounded_review_publication_comments(repo, number, review_id)
+    unless review_id.to_s.match?(/\A[1-9]\d*\z/)
+      raise IncompleteReviewsError, "Review comment identity is unavailable"
+    end
+
+    path = "#{Octokit::Repository.path(repo)}/pulls/#{number}/reviews/#{review_id}/comments"
+    records = []
+    bytes = 0
+    REVIEW_THREAD_MAX_PAGES.times do |index|
+      page = client.get(path, per_page: 100, page: index + 1)
+      unless page.is_a?(Array) && page.all? { |comment| comment.respond_to?(:to_h) && comment.to_h.is_a?(Hash) }
+        raise IncompleteReviewsError, "Review comment page is malformed"
+      end
+
+      page_records = page.map { |comment| comment.to_h.deep_symbolize_keys }
+      records.concat(page_records)
+      bytes += page_records.to_json.bytesize
+      if records.size > REVIEW_THREAD_MAX_COMMENTS || bytes > REVIEW_THREAD_MAX_BYTES
+        raise IncompleteReviewsError, "Review comments exceed the evidence budget"
+      end
+      response = client.last_response
+      raise IncompleteReviewsError, "Review comment pagination is unavailable" unless response
+      next if response.rels[:next].present?
+
+      return records.map { |record| normalize_review_publication_comment(record, review_id) }
+    end
+    raise IncompleteReviewsError, "Review comments remain incomplete at the page budget"
+  end
+
+  def normalize_review_publication_comment(record, review_id)
+    unless record[:id].to_s.match?(/\A[1-9]\d*\z/) && record[:pull_request_review_id].to_s == review_id.to_s
+      raise IncompleteReviewsError, "Review comment lineage is unavailable"
+    end
+
+    {
+      id: record[:id],
+      user_login: record[:user].is_a?(Hash) ? record[:user][:login] : nil,
+      body: record[:body],
+      created_at: parse_timestamp(record[:created_at]),
+      path: record[:path],
+      pull_request_review_id: record[:pull_request_review_id]
+    }
+  end
 
   def issue_comments_batch_query(repo, owner, name, issue_numbers)
     nodes_subquery = issue_numbers.map do |number|
@@ -2303,6 +2510,11 @@ class GithubClient
 
   def actions_job_id_from_url(url)
     url.to_s[%r{/actions/runs/\d+/job/(\d+)}, 1]
+  end
+
+  def actions_run_id_from_url(repo, url)
+    match = url.to_s.match(%r{\Ahttps://github\.com/#{Regexp.escape(repo)}/actions/runs/([1-9]\d{0,19})/job/[1-9]\d{0,19}(?:[?#].*)?\z}i)
+    match[1].to_i if match
   end
 
   # Octokit follows cross-host redirects by replacing Authorization with a
@@ -2592,6 +2804,37 @@ class GithubClient
       health_endpoint: health_endpoint,
       error: e.message
     )
+    false
+  end
+
+  # @spec AUTO-MERGE-016
+  def disabled_optional_startup?(repo, sha, run)
+    return false unless repo == "viamin/paid"
+    return false unless sha.is_a?(String) && !sha.empty? && run.head_sha == sha &&
+      run.id.is_a?(Integer) && run.id.positive? && run.workflow_id.is_a?(Integer) && run.workflow_id.positive? &&
+      run.status == "completed" && run.conclusion == "startup_failure"
+
+    path = run[:path]
+    return false unless path.is_a?(String)
+
+    path = path.split("@", 2).first
+    return false unless OPTIONAL_SCREENSHOT_WORKFLOW_PATHS.include?(path)
+
+    workflow = client.get("repos/#{repo}/actions/workflows/#{run.workflow_id}", headers: { "Cache-Control" => "no-cache" })
+    return false unless workflow.is_a?(Hash) || workflow.is_a?(Sawyer::Resource)
+    return false unless workflow[:id].is_a?(Integer) && workflow[:id] == run.workflow_id &&
+      workflow[:path] == path && workflow[:state] == "disabled_manually"
+
+    Rails.logger.info(message: "github_client.optional_workflow_disabled", repo: repo, sha: sha,
+      workflow_id: run.workflow_id, run_id: run.id, path: path, conclusion: run.conclusion)
+    true
+  rescue Octokit::Error, Faraday::Error => error
+    raise if error.is_a?(Octokit::Unauthorized) || error.is_a?(Octokit::TooManyRequests) ||
+      (error.is_a?(Octokit::Error) && error.response_status == 429) ||
+      (error.is_a?(Octokit::Forbidden) && error.message.include?("rate limit"))
+
+    Rails.logger.warn(message: "github_client.optional_workflow_state_unavailable", repo: repo, sha: sha,
+      workflow_id: run.workflow_id, run_id: run.id, path: path, error_class: error.class.name)
     false
   end
 

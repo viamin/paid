@@ -69,6 +69,24 @@ RSpec.describe Tools::Registry do
         }
       },
       {
+        tool_name: "get_review_dependency_images", # @spec CONTAINER-RUNTIME-069
+        denied_user: -> { create(:user, :member, account: other_account) },
+        arguments: -> { { project_id: project.id } },
+        ui_call: ->(user) {
+          project_record = Pundit.policy_scope!(user, Project).find(project.id)
+          authorize_record!(user, project_record, :show?, policy_class: ProjectPolicy)
+        }
+      },
+      {
+        tool_name: "manage_review_dependency_image", # @spec CONTAINER-RUNTIME-069
+        denied_user: -> { create(:user, :member, account: account) },
+        arguments: -> { { project_id: project.id, action: "prepare", source_revision: "a" * 40, confirmed: true } },
+        ui_call: ->(user) {
+          project_record = Pundit.policy_scope!(user, Project).find(project.id)
+          authorize_record!(user, project_record, :update?, policy_class: ProjectPolicy)
+        }
+      },
+      {
         tool_name: "get_project_delegation",
         denied_user: -> { create(:user, :member, account: other_account) },
         arguments: -> { { project_id: project.id } },
@@ -154,6 +172,21 @@ RSpec.describe Tools::Registry do
         arguments: -> {
           { project_id: project.id, issue_id: issue.id, pull_request_id: pull_request.id,
             action: "associate", confirmed: true }
+        },
+        ui_call: ->(user) {
+          project_record = Pundit.policy_scope!(user, Project).find(project.id)
+          authorize_record!(user, project_record, :manage_issues?, policy_class: ProjectPolicy)
+        }
+      },
+      {
+        tool_name: "record_operator_acceptance_report",
+        denied_user: -> {
+          project
+          create(:user, :viewer, account: account)
+        },
+        arguments: -> {
+          { project_id: project.id, pull_request_id: pull_request.id, comment_id: 1,
+            environment: "devcontainer", results: "reported", confirmed: true }
         },
         ui_call: ->(user) {
           project_record = Pundit.policy_scope!(user, Project).find(project.id)
@@ -438,6 +471,15 @@ RSpec.describe Tools::Registry do
         tool_name: "approve_layered_verification_review_package",
         denied_user: -> { create(:user, :member, account: other_account) },
         arguments: -> { { project_id: project.id, review_package_id: 1, confirmed: true } },
+        ui_call: ->(user) {
+          project_record = Pundit.policy_scope!(user, Project).find(project.id)
+          authorize_record!(user, project_record, :manage_issues?, policy_class: ProjectPolicy)
+        }
+      },
+      {
+        tool_name: "resolve_verified_layered_verification_finding",
+        denied_user: -> { create(:user, :member, account: other_account) },
+        arguments: -> { { project_id: project.id } },
         ui_call: ->(user) {
           project_record = Pundit.policy_scope!(user, Project).find(project.id)
           authorize_record!(user, project_record, :manage_issues?, policy_class: ProjectPolicy)
@@ -1137,6 +1179,7 @@ RSpec.describe Tools::Registry do
   end
 
   describe "authorization parity" do
+    # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
     it "covers every registered tool" do
       expect(scenarios.map { |scenario| scenario[:tool_name] })
         .to match_array(described_class.all.map(&:tool_name))

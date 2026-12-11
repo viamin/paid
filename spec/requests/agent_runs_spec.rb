@@ -6,6 +6,11 @@ RSpec.describe "AgentRuns" do
   # @spec TEST-SUITE-017
   include_context "with stable agent run request project"
 
+  before do
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
+  end
+
   describe "GET /agent_runs" do
     context "when not authenticated" do
       it "redirects to the sign in page" do
@@ -21,6 +26,29 @@ RSpec.describe "AgentRuns" do
         get agent_runs_path
         expect(response).to have_http_status(:ok)
         expect(response.body).to include("Agent Runs")
+      end
+
+      # @spec FOCUSED-RUN-017 AGENT-RUNS-INDEX-003
+      it "shows review reconciliation for no-output runs without loading their full metadata" do
+        run = create(:agent_run, project: project, status: "no_output", error_message: "no_changes",
+          goal: "create_pr", source_pull_request_number: 42,
+          external_metadata: {
+            "unrelated_payload" => "large diagnostic data",
+            "review_thread_assessment" => {
+              "status" => "authorized", "head_sha" => "head", "resolution" => {
+                "head_sha" => "head", "resolved_thread_ids" => [ "thread_1" ], "failed_count" => 0
+              }
+            }
+          })
+
+        listed_run = AgentRun.excluding_list_payload.find(run.id)
+        expect(listed_run).not_to have_attribute(:external_metadata)
+
+        get agent_runs_path
+
+        expect(response).to have_http_status(:ok)
+        expect(response.body).to include("No Output", "1 review thread resolved")
+        expect(response.body).not_to include("large diagnostic data")
       end
 
       # @spec AGENT-RUNS-INDEX-003
@@ -840,6 +868,28 @@ RSpec.describe "AgentRuns" do
         expect(response.body).to include(">1</dd>")
       end
 
+      # @spec QUEUE-TIER-012
+      it "shows a recorded admission denial reason for a queued run" do
+        agent_run = create(:agent_run, :queued, project: project, queue_entered_at: 5.minutes.ago)
+        ExecutionAuditEvents::Lifecycle.record(event_name: "execution.rejected", actor_id: "scheduler",
+          agent_run: agent_run, metadata: { reason: "insufficient_docker_capacity" })
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).to include("Latest scheduler admission was denied: Insufficient docker capacity.")
+        expect(response.body).not_to include("Scheduler admission has not been observed yet.")
+      end
+
+      # @spec QUEUE-TIER-012
+      it "shows unobserved admission status for a queued run without a recorded denial" do
+        agent_run = create(:agent_run, :queued, project: project, queue_entered_at: 5.minutes.ago)
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).to include("Scheduler admission has not been observed yet.")
+        expect(response.body).not_to include("Latest scheduler admission was denied")
+      end
+
       # @spec LAYERED-VERIFY-015 LAYERED-VERIFY-024
       it "shows a layered-verification audit coverage report" do
         obligation = create(:layered_verification_obligation, project:, external_identity: "PAYMENTS-017")
@@ -1558,6 +1608,18 @@ RSpec.describe "AgentRuns" do
   end
 
   describe "POST /projects/:project_id/agent_runs" do
+    # @spec RUNNER-FALLBACK-016
+    it "allows a manual run to opt out of runner fallback" do
+      sign_in user
+      issue = create(:issue, project: project)
+
+      post project_agent_runs_path(project), params: { issue_id: issue.id, selected_runner_only: "1" }
+
+      expect(response).to have_http_status(:redirect)
+      expect(AgentRun.last).to be_selected_runner_only
+      expect(AgentRun.last.runner).to be_present
+    end
+
     context "when not authenticated" do
       it "redirects to the sign in page" do
         post project_agent_runs_path(project), params: { issue_id: 1 }
@@ -2018,6 +2080,19 @@ RSpec.describe "AgentRuns" do
         expect(AgentRun.last.container_host).to eq("healthy-host")
       end
 
+      # @spec CONTAINER-RUNTIME-073
+      it "checks the selected remote host when local project slots are full" do
+        create_placement_ready_remote_host(project: project, identifier: "remote-host")
+        configure_codex_create_pr_default!(project)
+        project.created_by.settings.update!(max_parallel_agents_per_project: 1)
+        create(:agent_run, :running, project: project, container_host: "local")
+
+        post project_agent_runs_path(project), params: { issue_id: issue.id, container_host: "remote-host" }
+
+        expect(response).to redirect_to(project_path(project))
+        expect(flash[:notice]).to include("will start momentarily")
+      end
+
       it "allows explicit remote host selection for Codex when proxy auth is the available fallback" do
         create_placement_ready_remote_host(project: project, identifier: "remote-host")
         codex = configure_codex_create_pr_default!(project)
@@ -2425,6 +2500,21 @@ RSpec.describe "AgentRuns" do
         expect(run).to have_attributes(goal: "bootstrap_readiness", trigger_type: "manual", status: "queued")
         expect(run.custom_prompt).to include("CI is required.")
         expect(response).to redirect_to(project_agent_run_path(project, run))
+      end
+
+      it "refuses a direct bootstrap request when repository-profile evidence is unavailable" do # @spec PROJECT-READINESS-007 PROJECT-READINESS-014
+        project.update!(readiness_gaps: [
+          { "kind" => "repository_profile_unavailable", "description" => "Repository profile detection is unavailable.", "evidence" => {} }
+        ])
+        allow(ProcessRunQueueJob).to receive(:perform_later).and_call_original
+
+        expect {
+          post bootstrap_readiness_project_agent_runs_path(project)
+        }.not_to change(AgentRun, :count)
+
+        expect(response).to redirect_to(inbox_path)
+        expect(flash[:alert]).to include("Repository profile detection is unavailable")
+        expect(ProcessRunQueueJob).not_to have_received(:perform_later)
       end
 
       it "does not queue a second unfinished bootstrap attempt" do
@@ -3650,6 +3740,51 @@ RSpec.describe "AgentRuns" do
   end
 
   describe "POST /projects/:project_id/agent_runs/:id/retry" do
+    # @spec RUNNER-FALLBACK-016
+    it "keeps an unavailable explicit retry host visible rather than selecting inherit" do
+      sign_in user
+      host = create(:docker_host, :local, account: account, enabled: false)
+      original = create(:agent_run, :failed, project: project,
+        external_metadata: { "container_host_selection" => { "explicit_host" => host.identifier } })
+
+      get project_agent_run_path(project, original)
+
+      option = Nokogiri::HTML(response.body).at_css("#retry-host-#{original.id} option[selected]")
+      expect(option&.[]("value")).to eq(host.identifier)
+      expect(option&.text).to include("unavailable")
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "requires an explicit replacement when the selected-only runner was deleted" do
+      sign_in user
+      runner = project.effective_owner.runners.find_by!(runner_key: "claude")
+      original = create(:agent_run, :failed, project: project, runner: runner,
+        external_metadata: { "runner_selection_mode" => "selected_only" })
+      original.update_column(:runner_id, nil)
+
+      expect { post retry_project_agent_run_path(project, original) }.not_to change(AgentRun, :count)
+      expect(flash[:alert]).to include("Choose a replacement runner")
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "preserves selected-only routing and explicit placement on a plain retry" do
+      sign_in user
+      runner = project.effective_owner.runners.find_by!(runner_key: "claude")
+      host = create(:docker_host, :local, account: account)
+      original = create(:agent_run, :failed, project: project, runner: runner,
+        external_metadata: {
+          "runner_selection_mode" => "selected_only",
+          "container_host_selection" => { "explicit_host" => host.identifier }
+        })
+
+      post retry_project_agent_run_path(project, original)
+
+      retried = AgentRun.last
+      expect(retried.id).not_to eq(original.id)
+      expect(retried).to be_selected_runner_only
+      expect(retried.container_host_selection).to include("explicit_host" => host.identifier)
+    end
+
     context "when not authenticated" do
       it "redirects to the sign in page" do
         agent_run = create(:agent_run, :failed, project: project)

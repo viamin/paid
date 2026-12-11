@@ -9,6 +9,22 @@ RSpec.describe Tools::GetAgentRun do
   let(:tool) { described_class.new(user: user, session: session) }
 
   describe "#call" do
+    # @spec FOCUSED-RUN-017
+    it "exposes confirmed reconciliation without changing the recorded run status" do
+      run = create(:agent_run, project: create(:project, account: account), status: "no_output",
+        error_message: "no_changes", source_pull_request_number: 42,
+        external_metadata: { "review_thread_assessment" => {
+          "status" => "authorized", "head_sha" => "head", "resolution" => {
+            "head_sha" => "head", "resolved_thread_ids" => [ "thread_1" ], "failed_count" => 0
+          }
+        } })
+
+      result = tool.call(agent_run_id: run.id)
+
+      expect(result).to include(status: "no_output", error_message: "no_changes",
+        review_reconciliation: { status: "resolved", resolved_count: 1, failed_count: 0 })
+    end
+
     it "returns agent run attributes" do
       run = create(:agent_run, :completed, :with_metrics, project: create(:project, account: account))
 
@@ -27,6 +43,13 @@ RSpec.describe Tools::GetAgentRun do
         tokens_output: run.tokens_output,
         cost_cents: run.cost_cents
       )
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "exposes the recorded automatic review admission outcome" do
+      state = { "version" => 1, "status" => "unavailable", "reason" => "compatible_image_unavailable" }
+      run = create(:agent_run, project: create(:project, account: account), external_metadata: { "automatic_review_dependencies" => state })
+      expect(tool.call(agent_run_id: run.id)[:prepared_review_admission]).to eq(state)
     end
 
     it "raises for runs outside the user's account" do

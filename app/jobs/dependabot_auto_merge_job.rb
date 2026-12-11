@@ -15,7 +15,7 @@ class DependabotAutoMergeJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
   include CiStatusVerification
 
-  queue_as :default
+queue_as :within_5_minutes
 
   good_job_control_concurrency_with(
     total_limit: 1,
@@ -355,6 +355,10 @@ class DependabotAutoMergeJob < ApplicationJob
         message: "Paid has unresolved technical work; no human approval is requested.", credential_mode:)
       return false
     end
+
+    # @spec STAGED-CI-003
+    return false unless Ci::StagePolicy.merge_ready?(project: project, client: client, pr_data: pr_data)
+    return false unless MainCi::MergeGate.allowed?(project: project, number: pr_number, head_sha: head_sha, client: client)
 
     primary_merge_client(client).merge_pull_request(
       project.full_name, pr_number,

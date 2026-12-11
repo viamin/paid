@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "tmpdir"
 
 RSpec.describe Activities::QueueAgentRunActivity do
   include ActiveJob::TestHelper
@@ -23,7 +24,79 @@ RSpec.describe Activities::QueueAgentRunActivity do
       ActiveJob::Base.queue_adapter = original_adapter
     end
 
-    it "creates an agent run with queued status" do
+    context "with a technical acceptance snapshot" do # @spec AUTO-MERGE-012
+      let(:pr_issue) { create(:issue, :pull_request, project:) }
+      let(:acceptance_owner) { create(:issue, project:) }
+      let(:acceptance_head) { "a" * 40 }
+      let(:acceptance_entry) do
+        PullRequests::TechnicalMergeBlockers.record!(issue: pr_issue, actor: user,
+          key: "acceptance", head_sha: acceptance_head, reason: "Acceptance missing",
+          owner_issue_id: acceptance_owner.id, release_condition: "Verify current acceptance")
+      end
+      let(:snapshot) do
+        { "issue_id" => pr_issue.id, "pull_request_number" => pr_issue.github_number,
+          "head_sha" => acceptance_head, "entries" => [ acceptance_entry ],
+          "checks" => [ { "id" => 11, "name" => "CI", "status" => "completed", "conclusion" => "success" } ] }
+      end
+      let(:queue_input) do
+        { project_id: project.id, issue_id: pr_issue.id, source_pull_request_number: pr_issue.github_number,
+          goal: "create_pr", focus_evidence: { "technical_merge_blocker_followup" => snapshot } }
+      end
+
+      before do
+        user.add_role(:owner, user.account)
+        snapshot
+        repository = instance_double(Automation::Providers::Github::RepositoryProvider)
+        allow(Automation::Providers::Resolver).to receive(:repository_for).with(project).and_return(repository)
+        allow(repository).to receive(:fetch_pull_request).and_return(Struct.new(:head_sha).new(acceptance_head))
+      end
+
+      it "retains exact acceptance work on the normal queued run" do
+        result = activity.execute(queue_input)
+        expect(result[:queued]).to be(true)
+        expect(AgentRun.find(result[:agent_run_id]).external_metadata)
+          .to include("technical_merge_blocker_followup" => snapshot)
+        expect(pr_issue.reload.technical_merge_blockers).to eq([ acceptance_entry ])
+      end
+
+      it "rejects a snapshot whose blocker was replaced before queue admission" do
+        pr_issue.update!(technical_merge_blockers: [])
+        expect(activity.execute(queue_input)).to include(queued: false, reason: "technical_blocker_changed")
+        expect(pr_issue.agent_runs).to be_empty
+      end
+
+      it "rejects a snapshot for an old remote head" do
+        repository = Automation::Providers::Resolver.repository_for(project)
+        allow(repository).to receive(:fetch_pull_request).and_return(Struct.new(:head_sha).new("b" * 40))
+        expect(activity.execute(queue_input)).to include(queued: false, reason: "technical_blocker_changed")
+        expect(pr_issue.agent_runs).to be_empty
+      end
+
+      [ Automation::Providers::RepositoryProvider::ProviderError, GithubClient::AuthenticationError ].each do |failure|
+        it "defers #{failure.name} without preventing the next queue decision" do
+          repository = Automation::Providers::Resolver.repository_for(project)
+          allow(repository).to receive(:fetch_pull_request).and_raise(failure, "Provider unavailable")
+
+          expect(activity.execute(queue_input))
+            .to include(queued: false, skipped: true, reason: "technical_blocker_unavailable")
+          expect(pr_issue.agent_runs).to be_empty
+          expect(pr_issue.reload.technical_merge_blockers).to eq([ acceptance_entry ])
+          expect(ProcessRunQueueJob).not_to have_been_enqueued
+          expect(activity.execute(project_id: project.id, issue_id: issue.id)).to include(queued: true)
+        end
+      end
+
+      it "does not turn an internal head-lookup bug into a provider deferral" do
+        repository = Automation::Providers::Resolver.repository_for(project)
+        allow(repository).to receive(:fetch_pull_request).and_raise(RuntimeError, "Programming fault")
+
+        expect { activity.execute(queue_input) }.to raise_error(RuntimeError, "Programming fault")
+        expect(pr_issue.agent_runs).to be_empty
+      end
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-022
+    it "creates an agent run with queued status and dispatches it immediately" do
       result = activity.execute(project_id: project.id, issue_id: issue.id)
 
       expect(result[:agent_run_id]).to be_present
@@ -36,6 +109,129 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(agent_run.issue).to eq(issue)
       expect(agent_run.agent_type).to eq("claude_code")
       expect(agent_run.runner).to eq(user.runners.find_by!(runner_key: "claude"))
+    end
+
+    it "persists the TDD test-review purpose on a review run" do # @spec TDD-PR-008
+      result = activity.execute(project_id: project.id, issue_id: issue.id,
+        source_pull_request_number: 42, goal: "review", tdd_review_purpose: "test_contract")
+
+      expect(AgentRun.find(result[:agent_run_id]).external_metadata)
+        .to include("tdd_review_purpose" => "test_contract")
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-022
+    it "dispatches a committed run when a UI broadcast delivery fails" do
+      broadcast_error = IOError.new("Redis unavailable")
+      allow(Project).to receive(:find).with(project.id).and_return(project)
+      allow(project).to receive(:broadcast_agent_runs_update).and_raise(broadcast_error)
+      allow(Rails.logger).to receive(:error)
+
+      result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+      expect(result).to include(queued: true)
+      expect(AgentRun.find(result[:agent_run_id])).to have_attributes(status: "queued", project: project)
+      expect(ProcessRunQueueJob).to have_been_enqueued
+      expect(Rails.logger).to have_received(:error).with(hash_including(
+        message: "agent_run.broadcast_failed",
+        agent_run_id: result[:agent_run_id],
+        project_id: project.id,
+        error_class: "IOError"
+      ))
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-022
+    it "does not admit work while migrations are pending" do
+      allow(ActiveRecord::Migration).to receive(:check_pending_migrations)
+        .and_raise(ActiveRecord::PendingMigrationError.new("pending migration"))
+
+      result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+      expect(result).to eq(queued: false, skipped: true, reason: "schema_not_ready")
+      expect(AgentRun.where(project: project, issue: issue)).to be_empty
+      expect(ProcessRunQueueJob).not_to have_been_enqueued
+    end
+
+    context "with multiple migration configurations" do
+      self.use_transactional_tests = false
+
+      # A replaced primary pool must not destroy RSpec's pinned fixture transaction.
+      around do |example|
+        ActiveRecord::Base.transaction(requires_new: true) do
+          example.run
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-012 TEMPORAL-ORCHESTRATION-022 POSTGRESQL-PERSISTENCE-006
+      it "queues once without replacing the caller's connection, transaction, or tenant" do
+        input = { project_id: project.id, issue_id: issue.id }
+        stub_secondary_migration_database
+
+        TenantContext.with(user.account) do
+          before = admission_connection_state
+          expect(before).to include(account_id: user.account_id.to_s, bypass: "false")
+          expect(before[:transaction_depth]).to be_positive
+
+          result = activity.execute(input)
+
+          expect(admission_connection_state).to eq(before)
+          expect(result).to include(queued: true)
+          expect(AgentRun.where(project: project, issue: issue).pluck(:id)).to eq([ result[:agent_run_id] ])
+          expect(ProcessRunQueueJob).to have_been_enqueued.exactly(:once)
+          retry_result = activity.execute(input)
+          expect(retry_result).to include(agent_run_id: result[:agent_run_id], queued: false, duplicate: true)
+          expect(admission_connection_state).to eq(before)
+          expect(ProcessRunQueueJob).to have_been_enqueued.exactly(:twice)
+        end
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-022 POSTGRESQL-PERSISTENCE-006
+      it "declines a pending secondary migration without losing the caller's tenant or transaction" do
+        input = { project_id: project.id, issue_id: issue.id }
+        Dir.mktmpdir("admission-pending-migration") do |directory|
+          version = Time.current.utc.strftime("%Y%m%d%H%M%S")
+          File.write(File.join(directory, "#{version}_pending_queue_admission.rb"), <<~RUBY)
+            class PendingQueueAdmission < ActiveRecord::Migration[8.1]
+              def change
+              end
+            end
+          RUBY
+          stub_secondary_migration_database(migrations_paths: [ directory ])
+
+          TenantContext.with(user.account) do
+            before = admission_connection_state
+            result = activity.execute(input)
+
+            expect(admission_connection_state).to eq(before)
+            expect(result).to eq(queued: false, skipped: true, reason: "schema_not_ready")
+            expect(AgentRun.where(project: project, issue: issue)).to be_empty
+            expect(ProcessRunQueueJob).not_to have_been_enqueued
+          end
+        end
+      end
+
+      def stub_secondary_migration_database(migrations_paths: ActiveRecord::Migrator.migrations_paths)
+        primary = ActiveRecord::Base.connection_db_config
+        secondary = ActiveRecord::DatabaseConfigurations::HashConfig.new(
+          Rails.env,
+          "admission_secondary",
+          primary.configuration_hash.merge(application_name: "paid_admission_readiness", migrations_paths: migrations_paths)
+        )
+        configurations = ActiveRecord::Base.configurations
+        allow(configurations).to receive(:configs_for).and_call_original
+        allow(configurations).to receive(:configs_for).with(env_name: Rails.env).and_return([ primary, secondary ])
+        allow(configurations).to receive(:configs_for).with(env_name: Rails.env, name: nil).and_return([ primary, secondary ])
+      end
+
+      def admission_connection_state
+        connection = ActiveRecord::Base.connection
+        {
+          backend_pid: connection.raw_connection.backend_pid,
+          transaction_depth: connection.open_transactions,
+          account_id: connection.select_value("SELECT current_setting('paid.current_account_id', true)"),
+          bypass: connection.select_value("SELECT current_setting('paid.bypass_tenant_rls', true)")
+        }
+      end
     end
 
     it "accepts a custom agent_type" do
@@ -527,7 +723,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
         expect(result[:agent_run_id]).to eq(existing.id)
         expect(result[:duplicate]).to be true
         expect(AgentRun.where(project: project, issue: issue).count).to eq(1)
-        expect(ProcessRunQueueJob).not_to have_been_enqueued
+        expect(ProcessRunQueueJob).to have_been_enqueued
       end
 
       # @spec ISSUE-ENHANCEMENT-011
@@ -583,7 +779,8 @@ RSpec.describe Activities::QueueAgentRunActivity do
         expect(existing.expected_draft_review_count).to eq(5)
       end
 
-      it "returns existing run when a queued run exists for the same PR" do
+      # @spec TEMPORAL-ORCHESTRATION-022
+      it "re-dispatches the existing queued run for the same PR without duplicating it" do
         existing = create(:agent_run, :queued, project: project,
           source_pull_request_number: 42, custom_prompt: "Fix it")
 
@@ -595,7 +792,20 @@ RSpec.describe Activities::QueueAgentRunActivity do
 
         expect(result[:agent_run_id]).to eq(existing.id)
         expect(result[:duplicate]).to be true
-        expect(ProcessRunQueueJob).not_to have_been_enqueued
+        expect(ProcessRunQueueJob).to have_been_enqueued
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-022
+      it "re-dispatches an existing queued run while migrations are pending" do
+        existing = create(:agent_run, :queued, project: project, issue: issue)
+        allow(ActiveRecord::Migration).to receive(:check_pending_migrations)
+          .and_raise(ActiveRecord::PendingMigrationError.new("pending migration"))
+
+        result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+        expect(result).to include(agent_run_id: existing.id, duplicate: true)
+        expect(AgentRun.where(project: project, issue: issue)).to contain_exactly(existing)
+        expect(ProcessRunQueueJob).to have_been_enqueued
       end
 
       it "treats a rate_limited run as in-flight and does not mint a duplicate for the same issue" do

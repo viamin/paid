@@ -13,6 +13,10 @@ RSpec.describe Projects::DetectServices do
 
   let(:service_container_class) do
     Class.new do
+      def self.configured_services
+        self
+      end
+
       def self.where(**_kwargs)
         raise "stub me"
       end

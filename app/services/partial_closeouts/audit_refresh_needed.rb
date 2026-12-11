@@ -6,10 +6,16 @@ module PartialCloseouts
   # rewriting its captured authority or closing from the obsolete request.
   # @spec STAGED-CLOSEOUT-ADOPTION-015
   class AuditRefreshNeeded
-    def self.call(issue:, assessment: Assessment.call(issue))
+    def self.call(issue:, assessment: Assessment.call(issue), recovery: nil, continuing_recovery: false)
       return true if assessment.stale?
-      return false unless assessment.closeout_state == "accepted_awaiting_github_closure"
+
+      recovery ||= RecoveredAuditInput.call(issue:, assessment:, continuing_recovery:)
+      # A current packet with a truncated residual has not repaired the
+      # recorded incomplete input. It must not schedule another bounded audit.
+      return false if recovery.code == :input_incomplete
       return true if binding_repair?(issue:, assessment:)
+      return true if recovery.recovered?
+      return false unless assessment.closeout_state == "accepted_awaiting_github_closure"
       return false unless SourceClosureDisposition.call(issue:, assessment: assessment.assessment)["disposition"] == SourceClosureDisposition::CLOSE
 
       signature = Issues::AutoResolveCloseout.authority_signature(issue)
@@ -34,7 +40,9 @@ module PartialCloseouts
     # @spec STAGED-CLOSEOUT-ADOPTION-017
     def self.binding_repair?(issue:, assessment: Assessment.call(issue))
       return false unless issue.github_state == "open" && !assessment.stale? &&
-        assessment.closeout_state == "accepted_awaiting_github_closure"
+        Assessment.input_complete?(assessment.assessment) &&
+        assessment.criteria.present? && assessment.criteria.all? { |criterion| criterion["state"] == "satisfied" } &&
+        Array(assessment.assessment["gaps"]).empty?
 
       readiness = CloseoutVerifications::ClosureReadiness.new(issue:, criteria: assessment.criteria.pluck("criterion"))
       return false unless readiness.call.blockers.any? { |blocker| blocker.code == :criterion_not_assessed }

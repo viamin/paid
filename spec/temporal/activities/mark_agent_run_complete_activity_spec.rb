@@ -16,6 +16,20 @@ RSpec.describe Activities::MarkAgentRunCompleteActivity do
         expect(agent_run.reload.status).to eq("no_output")
       end
 
+      # @spec FOCUSED-RUN-014
+      it "persists pending review scope before publishing no-output completion" do
+        agent_run = create(:agent_run, :running, project: project, source_pull_request_number: 42,
+          external_metadata: { "pre_run_head_sha" => "head" })
+        create(:agent_run_phase, agent_run: agent_run, phase_key: "prepare_pr_prompt", phase_group: "prompt",
+          status: "completed", metadata: { "review_thread_versions" => { "thread" => "sha256:#{'a' * 64}" } })
+
+        activity.execute(agent_run_id: agent_run.id, reason: "no_changes")
+
+        expect(agent_run.reload.status).to eq("no_output")
+        expect(agent_run.external_metadata.fetch("review_thread_assessment")).to include(
+          "status" => "pending", "head_sha" => "head")
+      end
+
       it "stores the reason in error_message" do
         agent_run = create(:agent_run, :running, project: project)
 

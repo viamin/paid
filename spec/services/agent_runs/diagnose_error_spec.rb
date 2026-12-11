@@ -48,7 +48,7 @@ allow(project).to receive_messages(
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_including("diagnosing a failed agent run"), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: 60,
+        timeout: (be > 0).and(be <= 60),
         tools: :none))
     end
 
@@ -144,7 +144,7 @@ allow(project).to receive_messages(
         expect(AgentHarness.conductor).to have_received(:execute_direct).with(
           a_string_including("API_KEY=[REDACTED]").and(satisfy { |s| !s.include?("sk_live_abcdef1234567890") }), hash_including(provider: :claude,
           model: "configured-mid",
-          timeout: 60,
+          timeout: (be > 0).and(be <= 60),
           tools: :none))
       end
 
@@ -169,7 +169,7 @@ allow(project).to receive_messages(
         expect(AgentHarness.conductor).to have_received(:execute_direct).with(
           a_string_including("API_KEY=[REDACTED]").and(satisfy { |s| !s.include?("sk_live_secret123") }), hash_including(provider: :claude,
           model: "configured-mid",
-          timeout: 60,
+          timeout: (be > 0).and(be <= 60),
           tools: :none))
       end
 
@@ -196,7 +196,7 @@ allow(project).to receive_messages(
         expect(AgentHarness.conductor).to have_received(:execute_direct).with(
           a_string_including("TOKEN=[REDACTED]").and(satisfy { |s| !s.include?("ghp_abc123secret") }), hash_including(provider: :claude,
           model: "configured-mid",
-          timeout: 60,
+          timeout: (be > 0).and(be <= 60),
           tools: :none))
       end
     end
@@ -236,7 +236,7 @@ allow(project).to receive_messages(
         expect(AgentHarness.conductor).to have_received(:execute_direct).with(
           satisfy { |s| !s.include?("ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789") }, hash_including(provider: :claude,
           model: "configured-mid",
-          timeout: 60,
+          timeout: (be > 0).and(be <= 60),
           tools: :none))
       end
 

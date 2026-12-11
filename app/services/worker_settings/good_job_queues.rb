@@ -1,104 +1,92 @@
 # frozen_string_literal: true
 
 module WorkerSettings
-  # Normalizes the GoodJob queue string (`name:threads;name:threads`).
-  #
-  # A tenant can persist its own `good_job_queues` override, and that override
-  # wins over the deployment environment. Without normalization such an
-  # override silently drops queues the platform requires — for example
-  # `shadow_evaluation`, which serves the long-running reviewer evaluations —
-  # leaving the matching jobs queued with no worker to run them.
-  #
-  # @spec INTENT-CONFORMANCE-ROLLOUT-011
+  # @spec RAILS-CONTROL-PLANE-046
   class GoodJobQueues
-    # Queues the platform requires to be served, with their minimum threads.
-    REQUIRED = { "shadow_evaluation" => 1 }.freeze
-    # Highest priority first. Reconciliation reclaims threads from the end.
-    PRIORITY = %w[default maintenance metrics knowledge low_priority shadow_evaluation].freeze
+    TARGETS = {
+      "within_5_seconds" => 5,
+      "within_30_seconds" => 30,
+      "within_5_minutes" => 300,
+      "within_1_hour" => 3600,
+      "shadow_evaluation" => 3600
+    }.freeze
+    DEFAULT_ALLOCATION = "within_5_seconds:1;within_30_seconds:2;within_5_minutes:2;within_1_hour:1;shadow_evaluation:1"
+    LEGACY = {
+      "default" => "within_30_seconds",
+      "maintenance" => "within_5_minutes",
+      "metrics" => "within_30_seconds",
+      "knowledge" => "within_5_minutes",
+      "low_priority" => "within_1_hour"
+    }.freeze
 
     class << self
-      # Ensure the required queues are served without changing any other
-      # allocation. Unparseable values are returned untouched so model
-      # validation can report them.
       def normalize(value)
         queues = parse(value)
-        return value if queues.nil?
+        return value unless queues
 
-        serialize(with_required_queues(queues))
+        serialize(normalized(queues))
       end
 
-      # Ensure the required queues are served and the per-queue thread
-      # allocation fits the pool budget, reclaiming threads from the
-      # lowest-priority queues first.
       def reconcile(value, max_threads:)
         queues = parse(value)
-        return value if queues.nil?
+        raise ArgumentError, "Invalid GoodJob queue allocation" unless queues
 
-        reconciled = trim_to_budget(with_required_queues(queues), max_threads)
-        warn_over_budget(reconciled, max_threads)
-        serialize(reconciled)
+        queues = normalized(queues)
+        minimum = queues.size
+        raise ArgumentError, "GoodJob requires at least #{minimum} threads for its isolated pools" if max_threads.to_i < minimum
+
+        surplus = queues.values.sum - max_threads.to_i
+        (TARGETS.keys.reverse + (queues.keys - TARGETS.keys)).each do |name|
+          break unless surplus.positive?
+          next unless queues.key?(name)
+
+          reclaimed = [ queues[name] - 1, surplus ].min
+          queues[name] -= reclaimed
+          surplus -= reclaimed
+        end
+        serialize(queues)
       end
 
-      # Parsed queues as `name => threads`, or nil when the value is not a
-      # well-formed queue string.
       def parse(value)
-        entries = value.to_s.split(";").map(&:strip).reject(&:empty?)
-        return nil if entries.empty?
+        entries = value.to_s.split(";", -1).map(&:strip)
+        return if entries.empty? || entries.any?(&:empty?)
 
         entries.each_with_object({}) do |entry, queues|
-          name, threads = entry.split(":", 2)
-          count = Integer(threads.to_s, exception: false)
-          return nil if name.to_s.strip.empty? || count.nil? || count.negative?
+          match = /\A([a-z][a-z0-9_]*):(\d+)\z/.match(entry)
+          return unless match
+          return if queues.key?(match[1])
 
-          queues[name.strip] = count
+          queues[match[1]] = match[2].to_i
         end
+      end
+
+      # @spec RAILS-CONTROL-PLANE-050
+      def with_legacy_aliases(value)
+        parse(value).map do |name, threads|
+          aliases = LEGACY.select { |_legacy, target| target == name }.keys
+          "#{([ name ] + aliases).join(',')}:#{threads}"
+        end.join(";")
       end
 
       private
 
-      def with_required_queues(queues)
-        REQUIRED.each_with_object(queues.dup) do |(name, threads), result|
-          result[name] = [ result.fetch(name, 0), threads ].max
+      def normalized(queues)
+        result = queues.each_with_object({}) do |(name, threads), values|
+          target = LEGACY.fetch(name, name)
+          values[target] = values.fetch(target, 0) + threads
         end
-      end
-
-      def trim_to_budget(queues, max_threads)
-        budget = max_threads.to_i
-        return queues if budget <= 0
-
-        total = queues.values.sum
-        PRIORITY.reverse_each do |name|
-          break if total <= budget
-          next if REQUIRED.key?(name)
-          next unless queues.key?(name)
-
-          reclaimable = queues[name] - 1
-          next if reclaimable <= 0
-
-          reclaimed = [ reclaimable, total - budget ].min
-          queues[name] -= reclaimed
-          total -= reclaimed
+        # Legacy default mixed chat and dispatch; move one spare slot to chat.
+        if queues.fetch("default", 0) > 1 && !queues.key?("within_5_seconds")
+          result["within_30_seconds"] -= 1
+          result["within_5_seconds"] = 1
         end
-        queues
+        result.transform_values! { |threads| [ threads, 1 ].max }
+        TARGETS.each_key { |name| result[name] = [ result.fetch(name, 0), 1 ].max }
+        result
       end
 
       def serialize(queues)
         queues.map { |name, threads| "#{name}:#{threads}" }.join(";")
-      end
-
-      # Every served queue keeps one thread, so an allocation with more queues
-      # than the budget cannot fit and is reported instead of hidden.
-      def warn_over_budget(queues, max_threads)
-        budget = max_threads.to_i
-        total = queues.values.sum
-        return if budget <= 0 || total <= budget
-
-        Rails.logger.warn(
-          message: "worker_settings.good_job_queues.budget_exceeded",
-          queue_count: queues.size,
-          queue_threads: total,
-          max_threads: budget
-        )
       end
     end
   end

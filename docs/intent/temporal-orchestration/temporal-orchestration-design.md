@@ -21,6 +21,30 @@ The shipped implementation uses the official `temporalio` Ruby SDK. Client
 connections are created lazily from Rails so boot time does not eagerly load the
 native Temporal client stack.
 
+Native custom-slot permit cleanup must unregister Ruby GC roots on a Ruby
+thread. The worker SDK must include the upstream deferred-cleanup fix
+([sdk-ruby#569](https://github.com/temporalio/sdk-ruby/pull/569)); releasing
+roots from Tokio threads can corrupt the GC root list and freeze or crash the
+worker. Paid uses Temporal SDK 1.12 with its supported JSON 2.x dependency.
+Core activity-map locking can also wait synchronously for a Ruby custom-slot
+notification. The heartbeat bridge must release the Ruby GVL before entering
+Core; otherwise a heartbeat can retain the GVL while waiting for the map mutex
+and prevent the slot notification from releasing that mutex. Until an upstream
+release contains that correction, the dependency uses an immutable source ref.
+Source builds provision checksum-verified Rust and protoc plus libclang before
+Bundler in setup, CI, and the image build stage. Build-only tooling stays out of
+the final runtime image. SDK adoption preserves task queues, admission limits,
+and workflow commands and is verified against saved workflow histories and
+native permit lifecycle acceptance runs. Both poller types explicitly use the
+fixed `SimpleMaximum` behavior so the SDK's autoscaling defaults cannot change
+admission's poll budgets. Worker boot activates Bundler before readiness helpers
+load dependencies such as JSON.
+
+Native lifecycle acceptance runs in its dedicated subprocess. Its fixture stays
+outside Rails' automatically loaded spec support, so loading ordinary service
+tests does not initialize native acceptance classes. The lifecycle test still
+requires the real pinned bridge and retains its completion assertions.
+
 Workflow and activity code lives under `app/temporal/workflows` and
 `app/temporal/activities`. This is the intentional shipped path layout,
 replacing the earlier illustrative `app/workflows` and `app/activities`
@@ -112,6 +136,21 @@ fails, new histories preserve the original workflow failure, log the unavailable
 bookkeeping operation and continue normal cleanup/janitor handling; they do not
 invent a terminal database write, assessment or renewed retry allowance.
 
+The stale-run detector may reconcile missing failure bookkeeping before the
+execution-age timeout only after fresh Temporal evidence reports FAILED for
+the same stored workflow identity, including its execution run ID when recorded.
+The latest owned container, service and worktree cleanup phases must have
+completed, with no container, runner or service-container identity remaining.
+Retained worktree records must be marked cleaned; an archived path must match
+its cleaned record. Preserve these records and service configuration history
+without repeating cleanup. Active or unverified worktree ownership defers recovery.
+Inspect at most five candidates per sweep with five-second, nonretrying status
+reads. Recheck identity, cleanup and running state under the row lock; preserve
+finished runs, withheld verification, human issue decisions and original scope
+evidence. Record failure, not an invented timeout, and resume normal queue
+processing without replaying work or renewing an allowance. Unknown or live
+workflows retain their existing recovery policy (TEMPORAL-ORCHESTRATION-032).
+
 Report-only acceptance audits do not provision a coding container, MCP server,
 service container, or worktree. New histories resolve cleanup ownership from
 the persisted run and execution-resource ledger behind the
@@ -129,6 +168,15 @@ cleanup and finite janitor path. The resolver's bounded failure fails safe to
 the legacy cleanup set. Unpatched histories retain their recorded cleanup
 commands. Only this metadata read moves to control capacity; expensive
 cleanup commands and long-running AI work remain on the agent queue (#5266).
+
+Workflow-task interruptions are not application outcomes. For new histories,
+select `cleanup-after-workflow-outcome-v1` before scheduling the first activity.
+An interruption outside Ruby's `StandardError` application-error hierarchy must
+escape without cleanup or terminal-state commands. Otherwise cleanup can yield,
+commit a partial task, and leave a history whose cleanup marker is absent on
+ordinary replay. Success, application failures, and cancellation retain their
+existing cleanup paths. Unpatched histories retain legacy ordering; the guard
+does not repair an already contaminated history (#6148).
 
 Post-push source-closure parking is also short control-plane state publication
 (#5268). New `AgentExecutionWorkflow` and `SourceClosureRecoveryWorkflow`
@@ -172,6 +220,20 @@ failure-marking and diagnostic-retention paths. No workflow-history structure
 changes, so in-flight runs replay unchanged, and no completion-path work
 moves to the bounded poll/control queue.
 
+Startup patch retirement must retain SDK deprecation markers for quality-gate,
+MCP provisioning and pre-clone proxy checks while open histories still contain
+their original markers. Preserve the current activity sequence for newer,
+unmarked histories. Runtime limits do not prove that Temporal executions closed.
+Qualify retirement against actual open histories and preserve sanitized replay
+fixtures for observed legacy command sequences.
+
+Worker boot eagerly loads the Rails application before workflow execution.
+Pre-Rails deployment identity capture loads the canonical trusted-measurement
+registry before its child namespace, retaining the allowlist and typed
+unknown-check error when Rails initializes its autoloader.
+Workflow constant lookup must not enter Zeitwerk autoload synchronization under
+the SDK determinism tracer. This changes no workflow commands or history.
+
 Worker shutdown signals request cancellation and remove the readiness marker
 from a normal Ruby thread. A watchdog starts before cancellation so a blocked
 callback cannot prevent the forced exit. A repeated signal removes readiness
@@ -194,6 +256,20 @@ the project, including runs that reference different issue records for the same
 PR. A matching active run is returned as a duplicate; otherwise the original
 uniqueness error propagates for diagnosis. Failed admission rolls back any
 enhancement-round accounting and does not enqueue queue processing.
+
+Admission dispatch is immediate after the admission transaction commits.
+Presentation broadcasts are noncritical to that handoff: a render failure is
+contained at the `AgentRun` broadcast callback and logged with the persisted
+run ID, allowing the activity to retain its runner-selection audit and enqueue
+the existing `ProcessRunQueueJob`. A caller retry reconciles the original
+queued row and re-enqueues that same processor; it never creates a replacement
+row or consumes another admission allocation. Before a new admission, the
+activity checks that migrations are current. A pending migration declines new
+work rather than relying on a Rails health endpoint that may be unavailable
+while a newly loaded execution path lacks its schema. Readiness inspection
+covers every configured migration database through a connection-preserving
+Rails API. It must retain the caller's tenant-bound connection and active
+transaction, including deduplication and rollout locks.
 
 ## Human-input pauses and stale recovery
 
@@ -324,3 +400,133 @@ matrix are in [the quiescence decision](decisions/task-safe-worker-quiescence.md
 Operational choices such as deployment topology changes or Temporal Cloud
 adoption are outside this brownfield backfill. This segment documents the
 currently shipped self-managed Ruby worker model.
+
+## PR scan delivery and polling health
+
+New poll histories scan pull requests in bounded pages using an immutable local
+issue-ID upper bound and an increasing cursor. SQL activation filters precede
+an ID-only page lookup; at most ten candidate records reach authorization or
+GitHub reads. Unauthorized candidates still advance the cursor. Periodic
+activity heartbeats cover discovery and
+authorization as well as signal collection. The workflow executes each page's
+existing automation decisions and records poll progress after each PR handoff
+and before requesting the next page. Notification inputs accumulate across
+completed pages. Closing or deactivating an earlier PR cannot shift an offset
+and skip later work. Newly synced PRs above the bound wait for the next cycle.
+Rate-budget exhaustion, including a GitHub rate-limit exception during signal
+collection, ends the pass after handing off already collected work;
+PRs at and after the interruption are omitted from notification coverage.
+a failed page remains an unavailable observation, never an empty healthy scan.
+The scanner records a returnable page's diagnostics in one database transaction.
+Diagnostics do not acknowledge delivery: an actionable decision remains eligible
+for retry even if the activity completed locally but Temporal did not record its
+return value. Only a no-action observation advances the unchanged-state scan
+timestamp. After the ordinary lifecycle observes admitted or reconciled work,
+that no-action optimization applies again. Existing admission deduplication and
+finite budgets remain authoritative. An uncaught error or metadata write failure
+rolls back the whole page; inbox cache invalidation follows the commit and cannot
+turn a completed page into a failed handoff. No workflow command changes.
+The `github-poll-pr-scan-pages-v1` patch preserves the unpaged command sequence
+for recorded histories.
+The `github-poll-pr-handoff-progress-v1` patch preserves recorded handoff
+command sequences while new executions record progress between PRs.
+
+The poll health checker considers both persisted step progress and the latest
+server-observed activity heartbeat. A heartbeat within the existing project
+staleness window prevents a restart even when a scan has not returned. Stale or
+absent heartbeats retain existing restart behavior. Heartbeats do not extend
+activity deadlines, retry budgets, or agent admission authority.
+
+RunAgent periodic heartbeats use the activity task token through the worker
+client's synchronous async-activity heartbeat RPC. This makes server rejection
+and transport failure observable to the activity instead of relying on Core's
+fire-and-forget heartbeat enqueue. The ordinary activity-context heartbeat runs
+first so SDK cancellation stays responsive while the synchronous RPC uses a
+bounded deadline. Delivery failure interrupts only the active container exec;
+the provisioner signals that exec's process group through a separate container
+exec. The shared container remains running so the finite activity retry can
+reconnect to it and start the next attempt. Server pause and reset observations
+leave the active exec running; only a cancellation request uses the existing
+container-stop cleanup path.
+
+Run-scoped heartbeat observations during preflight and post-run bookkeeping do
+not enable main-output loop detection in those stages. Their heartbeat and
+cancellation behavior remain active without re-scanning provider output.
+
+## Local rolling worker handoff
+
+The [operator walkthrough](../../guides/local-rolling-workers.md) covers
+bootstrap, handoff and rollback.
+
+`bin/dev-roll-workers` hands off between two separately supervised, immutable
+Temporal worker generations. It operates on explicit poll/agent readiness
+files, verifies live PID/start-time identities, the actual gate path/inode and
+the replacement's source identity, then fences the old generation with the existing admission request
+files. New workers may consume tasks while old admitted work finishes. The
+command sends TERM only after every old admission lock is exclusively held;
+it never cancels an activity or extends a retry or activity deadline.
+
+Worker generations on the same control-plane machine share file-backed SDK
+slot budgets for each role and task type. Durable pool UUIDs, configuration
+identities and lease inode manifests prevent replacement files from creating
+a second budget. Permits, including unused polls,
+retain their shared budget lease until SDK release. Local activities can finish
+while their parent workflow drains. This budget does not replace application
+or physical execution-host admission. Replacement boot memory and database
+connections still require operator capacity preflight.
+
+Readiness files, metrics listeners, source directories and supervisor instances
+must be distinct. The replacement must run a clean, fixed source revision and
+use the same operating database and Temporal namespace. The operator explicitly
+confirms workflow compatibility: this command does not introduce worker
+versioning or authorize replay-incompatible workflow changes. Legacy workers
+without shared-budget metadata require a one-time ordinary drained update.
+
+A durable handoff journal owns drain requests and the pool until completion
+or rollback, so a later handoff cannot strand an earlier generation. A timeout leaves the old
+workers draining and the replacement serving; repeating the command resumes
+that handoff. Rollback drains the replacement before reopening old admission.
+The controller validates every victim gate before waiting on any gate or
+reopening replacement admission, and revalidates gate identities and the
+cohort before retirement. A replaced private regular victim gate blocks retirement. During forward drain,
+the replacement may continue serving only after revalidating original boot and
+process identities, both immutable sources, unchanged shared pool manifests and
+lease identities, owned old fences, replacement readiness and the complete
+cohort. The journal retains the gate blocker and pool ownership while the gate
+stays replaced; old workers remain fenced and alive. Restoring the original
+gate file clears the recorded blocker and resumes the ordinary drain. Shared
+leases continue to bound both generations.
+An unsafe gate, changed source, pool or owner still fences both generations.
+Serving recovery alone does not authorize termination. Linux retirement recovery
+additionally holds every current victim gate exclusively, verifies unchanged
+boot/source/pool/process identities and owned fences, and reads every live
+victim descriptor's kernel lock records with a visible shared-lock control in
+the same PID and mount namespace. It repeats complete observations until the
+numeric descriptor inventory is stable, so a permit that opens an unlinked
+original gate after an initial inventory cannot authorize retirement. Any shared
+FLOCK blocks retirement, including
+locks on renamed or deleted gates. An unreadable, malformed or oversized record
+or incomplete process visibility leaves retirement unavailable while a verified
+replacement keeps serving. Descriptor enumeration follows Linux's numeric FD
+cursor; an active permit retains its File until SDK release. Persistent fences
+and exclusive current gates prevent newly assigned permits during observation.
+The proof never substitutes an empty descriptor list or global /proc/locks scan
+for lock visibility, changes a recorded gate identity, or authorizes a new
+cohort. Retirement repeats all source/cohort checks and retains the existing
+pidfd-bound, once-only termination intent across controller interruption.
+Kernel contracts: [descriptor enumeration and fdinfo](https://github.com/torvalds/linux/blob/master/fs/proc/fd.c),
+[per-file lock reporting](https://github.com/torvalds/linux/blob/master/fs/locks.c).
+
+It records termination intent before signalling and never blindly repeats TERM.
+Unknown process state, another controller's requests, changed source, changed
+budgets or unsupported workers fail closed. Web and GoodJob updates remain
+separate; Temporal handoff alone does not attest their adoption.
+
+## Repository setup heartbeat coverage
+
+CloneRepo keeps its periodic activity heartbeat active during bounded CodeGraph
+initialization and installation. These optional commands can outlast the
+60-second heartbeat deadline even while the container is working. The existing
+180-second activity deadline, command deadlines, finite retries and cancellation
+remain authoritative; a heartbeat reports activity liveness, not indexing
+completion. Optimization failure remains nonfatal.

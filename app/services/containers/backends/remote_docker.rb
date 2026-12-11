@@ -55,8 +55,8 @@ module Containers
         Docker.info(connection)
       end
 
-      def get_container(id)
-        Docker::Container.get(id, {}, connection)
+      def get_container(id, deadline: nil)
+        Docker::Container.get(id, {}, connection_with_deadline(connection, deadline))
       end
 
       def create_container(config = nil, deadline: nil, **keyword_config)
@@ -70,8 +70,9 @@ module Containers
         with_deadline(container, deadline) { container.start }
       end
 
+      # @spec CONTAINER-RUNTIME-082
       def stop_container(container, deadline: nil, **options)
-        with_deadline(container, deadline) { container.stop(**options) }
+        with_deadline(container, deadline) { container.stop(options.stringify_keys) }
       end
 
       def delete_container(container, deadline: nil, **options)
@@ -156,10 +157,14 @@ module Containers
         container.connection = original_connection if original_connection
       end
 
+      # @spec CONTAINER-RUNTIME-082
       def connection_with_deadline(selected_connection, deadline)
         return selected_connection unless deadline
 
-        Docker::Connection.new(selected_connection.url, selected_connection.options.merge(timeout: deadline, retry_limit: 0))
+        Docker::Connection.new(selected_connection.url, selected_connection.options.merge(
+          timeout: deadline, connect_timeout: deadline, read_timeout: deadline,
+          write_timeout: deadline, retry_limit: 0
+        ))
       end
 
       def build_tls_config(tls_config)

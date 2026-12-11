@@ -40,7 +40,7 @@ RSpec.describe "agent_runs/_index_table", :no_db, type: :view do
     allow(view).to receive(:sort_link_to) { |label, *_args| label }
     allow(view).to receive(:dom_id).with(run).and_return("agent_run_123")
     allow(view).to receive(:agent_run_runner_displays).with([ run ]).and_return({ run.id => "Cursor Stable" })
-    allow(view).to receive(:agent_run_status_badge).with(run.status).and_return('<span>Completed</span>'.html_safe)
+    allow(view).to receive(:agent_run_status_badge).with(run.status, run: run).and_return('<span>Completed</span>'.html_safe)
     allow(view).to receive(:agent_run_priority_badge).with(run).and_return('<span>2 - P1</span>'.html_safe)
     allow(view).to receive(:agent_run_runner_display).with(run, { run.id => "Cursor Stable" }).and_return("Cursor Stable")
     allow(view).to receive(:agent_run_goal_display).with(run).and_return('<span class="goal-label">Code Review</span>'.html_safe)

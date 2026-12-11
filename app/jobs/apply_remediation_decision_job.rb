@@ -2,7 +2,7 @@
 
 # @spec RUN-OBSTACLE-004
 class ApplyRemediationDecisionJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   def perform(remediation_decision_id, actor_id: nil)
     TenantContext.with_system_access do

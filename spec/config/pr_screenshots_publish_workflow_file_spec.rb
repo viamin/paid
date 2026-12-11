@@ -32,7 +32,7 @@ RSpec.describe PrScreenshotsPublishWorkflowFile, :no_db do
   end
 
   def step(name)
-    job.fetch("steps").find { |job_step| job_step["name"] == name }
+    workflow.fetch("jobs").values.flat_map { |workflow_job| workflow_job.fetch("steps") }.find { |job_step| job_step["name"] == name }
   end
 
   def checkout_step
@@ -126,13 +126,14 @@ RSpec.describe PrScreenshotsPublishWorkflowFile, :no_db do
     expect(step("Bootstrap test defaults").fetch("run")).to eq("bin/rails ci:bootstrap_test_defaults")
   end
 
-  # @spec TEST-SUITE-023
-  it "does not install Temporal native build tools before publishing screenshots" do
-    native_tool_steps = job.fetch("steps").select do |job_step|
-      job_step.fetch("run", "").include?("bin/install-temporal-build-tools")
-    end
+  # @spec SCREENSHOT-CI-004
+  it "installs Temporal build tools only when the trusted base provides the helper" do
+    run_script = step("Install Temporal native build tools").fetch("run")
 
-    expect(native_tool_steps).to be_empty
+    expect(run_script).to include(
+      "if [ -x bin/install-temporal-build-tools ]; then"
+    )
+    expect(run_script).to include("bin/retry-with-process-group bin/install-temporal-build-tools")
   end
 
   it "queries recent screenshot capture runs without relying on GitHub branch filtering" do
@@ -223,7 +224,7 @@ RSpec.describe PrScreenshotsPublishWorkflowFile, :no_db do
   end
 
   it "passes only comment status at the final publish step and normalizes the fallback key before publishing" do
-    expect(publish_env).to include("SCREENSHOT_COMMENT_STATUS" => "${{ steps.resolve.outputs.comment_status }}")
+    expect(publish_env).to include("SCREENSHOT_COMMENT_STATUS" => "${{ needs.resolve.outputs.comment_status }}")
     expect(publish_env).not_to have_key("RAILS_MASTER_KEY")
     expect(publish_step.fetch("run")).to include('export RAILS_TEST_KEY="${RAILS_TEST_KEY:-$RAILS_MASTER_KEY_FALLBACK}"')
     expect(publish_step.fetch("run")).to include("bin/rails screenshots:publish")

@@ -9,8 +9,7 @@ require "open3"
 # after `Rails.application.eager_load!`, so it cannot surface failures that
 # only occur when a fresh worker process lazily resolves autoload-managed
 # constants from the workflow thread. This spec boots a separate cold
-# development-worker process (no eager loading, `bin/temporal_worker` boot
-# order) and asserts it replays the checked-in evolution histories cleanly.
+# development-worker process (historical non-eager boot order) and asserts it replays the checked-in evolution histories cleanly.
 RSpec.describe WorkflowReplayFixtures, :no_db do
   def run_cold_worker_replay
     Open3.capture3(

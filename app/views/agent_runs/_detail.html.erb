@@ -31,7 +31,7 @@
           </p>
         </div>
         <div class="flex items-center space-x-3">
-          <%= agent_run_status_badge(agent_run.status) %>
+          <%= agent_run_status_badge(agent_run.status, run: agent_run) %>
         </div>
       </div>
     </div>
@@ -500,6 +500,11 @@
           <br><span class="text-amber-600 dark:text-amber-400"><%= agent_run.error_message %></span>
         <% end %>
       </p>
+    </div>
+  <% elsif agent_run.error_message == "no_changes" && ReviewThreads::FollowupAssessment.summary_for(agent_run) %>
+    <div class="mt-6 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
+      <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">No code changes</h2>
+      <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">This run produced no code changes. Its review reconciliation outcome is shown above.</p>
     </div>
   <% elsif agent_run.error_message.present? %>
     <div class="mt-6 rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/30">

@@ -194,8 +194,8 @@ module ExecutionRunners
     end
 
     def start(handle:, command:, timeout: nil, startup_timeout: nil, idle_timeout: nil,
-              abort_patterns: nil, preparation: nil, heartbeat_path: nil)
-      @start_calls << { handle: handle, command: command, timeout: timeout }
+              abort_patterns: nil, preparation: nil, heartbeat_path: nil, stdin_data: nil)
+      @start_calls << { handle: handle, command: command, timeout: timeout, **(stdin_data.nil? ? {} : { stdin_data: stdin_data }) }
       @execute_result || ExecutionResult.success(stdout: "ok", exit_code: 0)
     end
 
@@ -224,7 +224,7 @@ module ExecutionRunners
 
     def cleanup(handle:, force: false)
       @cleanup_calls << { handle: handle, force: force }
-      nil
+      true
     end
 
     private

@@ -3,7 +3,7 @@
 # Bounded recovery for merge observations that arrived while enrollment was
 # disabled or whose webhook delivery was missed.
 class CloseoutVerificationReconciliationSweepJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   PROJECT_BATCH_SIZE = 20
   PULL_REQUEST_BATCH_SIZE = 100

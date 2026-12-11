@@ -4,11 +4,11 @@
   "packageManager": "yarn@1.22.22",
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@herb-tools/linter": "^0.11.2",
+    "@herb-tools/linter": "^0.11.3",
     "esbuild": "0.28.2",
-    "eslint": "10.15.0",
+    "eslint": "10.16.0",
     "markdownlint-cli": "0.50.1",
-    "playwright": "1.65.1"
+    "playwright": "1.65.2"
   },
   "scripts": {
     "build": "esbuild app/javascript/*.* --bundle --sourcemap --format=esm --outdir=app/assets/builds --public-path=/assets",
@@ -19,19 +19,20 @@
     "@hotwired/turbo-rails": "8.0.23",
     "@rails/actioncable": "8.1.401",
     "@tailwindcss/cli": "4.3.5",
-    "chart.js": "4.6.2",
+    "chart.js": "4.6.3",
     "chartkick": "5.0.1",
     "highlight.js": "11.12.0",
-    "marked": "18.3.0",
-    "minimatch": "11.0.9",
+    "marked": "18.4.1",
+    "minimatch": "11.0.11",
     "sortablejs": "1.15.7"
   },
   "resolutions": {
     "brace-expansion": ">=5.0.12",
+    "cross-spawn": "7.1.2",
     "js-yaml": ">=5.4.1",
     "katex": ">=0.18.2",
     "markdown-it": "~14.3.3",
-    "minimatch": "11.0.9",
+    "minimatch": "11.0.11",
     "re2js": "2.8.8",
     "smol-toml": ">=1.9.0"
   }

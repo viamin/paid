@@ -36,12 +36,32 @@ requirements by name with precedence `project > user > account`; disabled
 overrides act as tombstones that suppress inherited requirements with the same
 name. The resulting enabled checks are ordered by position/name.
 
+Each recipe defaults to running before commits. A maintainer may turn off
+`run_before_commit` to keep a focused recipe available for explicitly authorized
+prerequisite or mapped acceptance checks without adding it to every coding run.
+The evaluator and automatic mutation hooks exclude those recipes. Resolution
+still retains them, including normal override and disabled-tombstone rules, for
+the authorized acceptance and prerequisite surfaces. Existing recipes retain
+their pre-commit behavior.
+
+Apply the additive migration and adopt the new evaluator in all coding workers
+before registering or enabling acceptance-only recipes. An old evaluator does
+not honor the new opt-out. Rollback restores those recipes to pre-commit mode
+or disables them before adopting the old evaluator; it does not delete mapping
+or execution history.
+
 `PreCommitRequirements::Evaluate` executes the resolved checks in the agent
 container after the agent commits but before branch push/PR creation. Warn-mode
 checks surface feedback without blocking; block/auto-fix checks can stop the
 run from proceeding. Mutation-test requirements route through the current
 mutation results reader so surviving mutations become structured quality
 feedback instead of opaque stdout.
+
+Review goals report findings rather than deliver code. After the reviewer
+returns, `RunAgentActivity` retains change detection and normal completion but
+skips coding pre-commit evaluation and automatic commits. Checks deliberately
+run by the reviewer are unaffected. Coding goals retain their configured
+checks, failure policies and commit processing (QUALITY-LOOPS-011).
 
 ### Warden security scan
 
@@ -146,3 +166,11 @@ produce the same reviewer chain during the schema transition.
 - **Not Paid's own repo scan coverage.** The host pre-commit secret scan and
   CI workflow scan are intentionally documented in their sibling intent
   segments to avoid duplication.
+
+## Style-guide version statistics
+
+Quality collection aggregates scored automated metrics for all versions exposed
+to the completed run in one grouped query. It preserves the existing scoreable
+run and tenant filters, distinct run counts, metric-weighted averages and
+four-decimal rounding. An exposed version without eligible rows resets to zero
+uses and a null average; versions not exposed to the run are not updated.

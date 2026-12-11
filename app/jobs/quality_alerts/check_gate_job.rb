@@ -2,7 +2,7 @@
 
 module QualityAlerts
   class CheckGateJob < ApplicationJob
-    queue_as :metrics
+queue_as :within_30_seconds
 
     def perform(project_id:)
       project = Project.find(project_id)

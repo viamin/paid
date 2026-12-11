@@ -1,0 +1,145 @@
+# frozen_string_literal: true
+
+module ReviewThreads
+  # Persists reconciliation scope without treating verification failure as new coding work.
+  # @spec FOCUSED-RUN-014
+  module FollowupAssessment
+    KEY = "review_thread_assessment"
+    MAX_REQUESTS = 2
+    TRACE_FIELDS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason
+      process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes diagnostic_status].freeze
+    REQUEST_CATEGORIES = %w[success provider_unsuccessful verification_timeout verification_error authentication_unavailable configuration_error rate_limited billing_unavailable quota_exhausted].freeze
+    BLOCKING_STATUSES = %w[pending inconclusive unavailable authorized].freeze
+    RELEASE_CONDITION = "Reassess the captured feedback through an explicit normal retry; a new head or changed thread evidence permits normal coding admission."
+
+    module_function
+
+    def record!(run, status:, reason:, head_sha:, thread_versions:, requests: nil)
+      state = { "status" => status, "reason" => reason, "head_sha" => head_sha,
+        "thread_versions" => thread_versions.stringify_keys, "recorded_at" => Time.current.utc.iso8601,
+        "release_condition" => RELEASE_CONDITION }
+      state["requests"] = safe_requests(requests) if requests
+      run.with_lock do
+        run.update!(external_metadata: run.external_metadata.merge(KEY => state))
+      end
+      run.log!("system", "agent_execution.review_thread_assessment", metadata: state)
+      state
+    end
+
+    # @spec FOCUSED-RUN-017
+    def record_resolution!(run, head_sha:, resolved_ids:, failed_count:, thread_versions:)
+      thread_versions = thread_versions.stringify_keys
+      run.with_lock do
+        state = run.external_metadata[KEY]
+        return unless state.is_a?(Hash) && state["status"] == "authorized" && state["head_sha"] == head_sha
+
+        return unless thread_versions.all? { |id, digest| state.fetch("thread_versions", {})[id.to_s] == digest }
+
+        previous = state["resolution"].to_h
+        previous_ids = previous["head_sha"] == head_sha ? Array(previous["resolved_thread_ids"]) : []
+        confirmed = (previous_ids + (resolved_ids & thread_versions.keys)).uniq & state.fetch("thread_versions", {}).keys
+        resolution = { "head_sha" => head_sha, "resolved_thread_ids" => confirmed,
+          "failed_count" => failed_count, "recorded_at" => Time.current.utc.iso8601 }
+        run.update!(external_metadata: run.external_metadata.merge(KEY => state.merge("resolution" => resolution)))
+      end
+    end
+
+    # @spec FOCUSED-RUN-017
+    def summary_for(run)
+      return unless run.status == "no_output" && run.error_message == "no_changes" &&
+        run.goal == "create_pr" && run.source_pull_request_number.present?
+
+      state = if run.has_attribute?(KEY)
+        run[KEY]
+      else
+        run.external_metadata[KEY]
+      end
+      return unless state.is_a?(Hash) && BLOCKING_STATUSES.include?(state["status"])
+
+      result = { status: state["status"], resolved_count: 0, failed_count: 0 }
+      resolution = state["resolution"]
+      return result unless state["status"] == "authorized" && resolution.is_a?(Hash) &&
+        state["head_sha"].present? && resolution["head_sha"] == state["head_sha"]
+
+      result[:resolved_count] = Array(resolution["resolved_thread_ids"]).grep(String).uniq.size
+      failed = resolution["failed_count"]
+      result[:failed_count] = failed if failed.is_a?(Integer) && failed.positive?
+      if result[:resolved_count].positive?
+        result[:status] = result[:failed_count].positive? ? "partially_resolved" : "resolved"
+      elsif result[:failed_count].positive?
+        result[:status] = "resolution_failed"
+      end
+      result
+    end
+
+    def safe_requests(requests)
+      Array(requests).first(MAX_REQUESTS).filter_map do |request|
+        next unless request.is_a?(Hash)
+
+        source = request.stringify_keys
+        category = source["category"]
+        result = { "category" => REQUEST_CATEGORIES.include?(category) ? category : "verification_error" }
+        result["retryable"] = source["retryable"] if [ true, false ].include?(source["retryable"])
+        code = source["exit_code"]
+        result["exit_code"] = code if code.is_a?(Integer) && (-255..255).cover?(code)
+        trace = source["trace"]
+        result["trace"] = safe_trace(trace) if trace.is_a?(Hash)
+        result
+      end
+    end
+
+    def safe_trace(trace)
+      source = trace.stringify_keys
+      attempts = source["attempts"].is_a?(Array) ? source["attempts"].first(5) : []
+      result = { "attempts" => attempts.filter_map do |attempt|
+        next unless attempt.is_a?(Hash)
+
+        attempt.stringify_keys.slice(*TRACE_FIELDS).transform_values do |value|
+          case value
+          when String, Symbol then value.to_s.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).first(120)
+          when Integer then value if value.abs <= 1_000_000_000_000
+          when true, false then value
+          end
+        end.compact
+      end }
+      selected = source["selected_attempt_ordinal"]
+      result["selected_attempt_ordinal"] = selected if selected.is_a?(Integer) && (1..5).cover?(selected)
+      result
+    end
+
+    def prepare_pending!(run)
+      return unless run.existing_pr? && run.goal == "create_pr" && %w[review_feedback general label_action].include?(run.focus)
+
+      phase = run.agent_run_phases.where(phase_key: "prepare_pr_prompt", status: "completed").order(:id).last
+      versions = phase&.metadata&.fetch("review_thread_versions", {}) || {}
+      return if versions.empty?
+
+      record!(run, status: "pending", reason: "awaiting_assessment",
+        head_sha: run.external_metadata["pre_run_head_sha"], thread_versions: versions)
+    end
+
+    def versions_for(threads, project:)
+      threads.filter_map do |thread|
+        comments = Array(thread[:comments]).select do |comment|
+          PromptAssembly::Trust.review_thread_author_trusted?(project, comment[:author])
+        end
+        next if comments.empty?
+
+        [ thread[:id].to_s, ContentDigest.call(thread.merge(comments: comments, comment_count: comments.size)) ]
+      end.to_h
+    end
+
+    def blocks?(state, head_sha:, threads:, project:)
+      return false unless state.is_a?(Hash) && BLOCKING_STATUSES.include?(state["status"])
+      return false if head_sha.blank? || state["head_sha"] != head_sha || threads.empty?
+
+      versions = state["thread_versions"]
+      return false unless versions.is_a?(Hash) && versions.present?
+
+      current = versions_for(threads, project: project)
+      current.present? && current.keys.to_set == versions.keys.to_set && current.all? do |id, digest|
+        ContentDigest.valid?(versions[id]) && versions[id] == digest
+      end
+    end
+  end
+end

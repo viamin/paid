@@ -46,6 +46,13 @@
   `spec/jobs/run_collectors_job_spec.rb`,
   `spec/jobs/run_collector_batch_job_spec.rb`.
 
+- [x] **KNOWLEDGE-018** — When isolated collector workspace setup fails, the
+  runner SHALL report both the failed setup action and the underlying Docker
+  error message, so operators can distinguish container infrastructure failures
+  from repository filesystem failures.
+  *Code:* `app/services/knowledge/containerized_runner.rb`.
+  *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
+
 - [x] **KNOWLEDGE-015** — When import-time knowledge collection or collector
   execution encounters a transient PostgreSQL connection failure, it SHALL
   retry through its bounded job retry policy, retain the project's
@@ -78,16 +85,22 @@
   parser errors, timeouts, and malformed parser output SHALL fail a paged
   collector without advancing its checkpoint or permitting finalization. Only
   the exact no-matches exit status SHALL count as an empty successful shard.
+  The churn-hotspot collector SHALL likewise process a bounded page of its
+  ranked file list per perform, recomputing the ranking each page and
+  resuming from the last-stored file as cursor, so storing a large
+  repository's churn artifacts cannot alone exceed the job's perform_timeout.
   *Code:* `app/jobs/run_collector_batch_job.rb`,
   `app/jobs/run_collector_continuation_job.rb`,
   `app/services/knowledge/collector_runner.rb`,
   `app/services/knowledge/artifact_store.rb`,
-  `app/services/knowledge/collectors/concerns/ast_grep_runner.rb`.
+  `app/services/knowledge/collectors/concerns/ast_grep_runner.rb`,
+  `app/services/knowledge/collectors/churn_hotspot_collector.rb`.
   *Test:* `spec/jobs/run_collector_batch_job_spec.rb`,
   `spec/services/knowledge/collector_runner_spec.rb`,
   `spec/services/knowledge/artifact_store_spec.rb`,
   `spec/services/knowledge/collector_runner_shard_failures_spec.rb`,
-  `spec/services/knowledge/collectors/concerns/ast_grep_runner_spec.rb`.
+  `spec/services/knowledge/collectors/concerns/ast_grep_runner_spec.rb`,
+  `spec/services/knowledge/collectors/churn_hotspot_collector_spec.rb`.
 
 - [x] **KNOWLEDGE-CREDENTIAL-001** — When a knowledge owner selects a saved
   credential for embeddings, Paid SHALL persist a binding

@@ -51,9 +51,14 @@ lost. Each shard streams artifacts to the store instead of accumulating the
 repository's matches or artifacts in Puma. A paged parser timeout, unexpected
 exit status, or malformed output fails the collector and retains its last
 persisted checkpoint; it cannot authorize stale-artifact finalization. The
-exact ast-grep no-matches status remains a valid empty shard. A collector run completes only
-after its final page; direct full collection retains its existing single-call
-behavior. The final continuation checks every collector's
+exact ast-grep no-matches status remains a valid empty shard. The churn-hotspot
+collector pages the same way: it recomputes its repo-wide revision/complexity
+ranking each continuation but only stores at most 500 ranked files per
+perform, resuming from the last-stored file as cursor, since storing an
+unbounded one-artifact-per-file ranking for a large repository — not the
+ranking computation itself — was what could exceed the job's perform_timeout.
+A collector run completes only after its final page; direct full collection
+retains its existing single-call behavior. The final continuation checks every collector's
 persisted status before marking older artifacts stale and the project ready;
 skipped collectors that preserve existing artifacts remain exempt from staling.
 Artifact identity serialization uses PostgreSQL transaction-scoped advisory
@@ -143,6 +148,11 @@ shallow host-side fetch of the pinned commit. That fetch has its own five-minute
 budget: long enough for a large repository or a transiently slow GitHub transfer
 without consuming the full collection ceiling, while still failing as a
 `CloneError` and removing its temporary checkout when the budget is exceeded.
+
+After a collector container is provisioned, workspace setup failures retain the
+setup action and the underlying Docker error in the raised collection error.
+This makes a failed setup diagnosable without logging repository contents or
+environment values.
 
 ### Derived vector indexing
 

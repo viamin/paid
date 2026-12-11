@@ -29,11 +29,17 @@ module PullRequests
       :consecutive_operational_failures,
       :consecutive_provider_transient_outages,
       :last_meaningful_progress_at,
+      :last_meaningful_progress_run_id,
+      :last_meaningful_progress_run_completed_at,
       :latest_automatic_run_at,
       :latest_unsuccessful_run_at,
       :latest_unsuccessful_run_goal,
       :latest_unsuccessful_run_status
     ) do
+      def initialize(last_meaningful_progress_run_id: nil, last_meaningful_progress_run_completed_at: nil, **attributes)
+        super(**attributes, last_meaningful_progress_run_id:, last_meaningful_progress_run_completed_at:)
+      end
+
       # Returns true when every operational failure in the consecutive streak
       # is a purely transient provider outage (rate limits, circuit-open,
       # provider/runner exhaustion). These resolve on their own — no human
@@ -84,13 +90,14 @@ module PullRequests
     # current head is NOT meaningful progress — the triggering condition was
     # not resolved (#3271).
     def initialize(project:, issue:, runs: nil, current_head_sha: nil, current_head_updated_at: nil,
-      current_head_resolved: nil)
+      current_head_resolved: nil, require_current_head_review: false)
       @project = project
       @issue = issue
       @runs = runs
       @current_head_sha = current_head_sha
       @current_head_updated_at = current_head_updated_at
       @current_head_resolved = current_head_resolved
+      @require_current_head_review = require_current_head_review
     end
 
     def call
@@ -100,19 +107,21 @@ module PullRequests
       operational_streak = nil
       transient_in_op_streak = 0
       latest_failure = nil
+      progress_run = nil
       latest_automatic_run_at = nil
 
       each_relevant_run(explicit_reset_at:) do |run|
         run_time = run_timestamp(run)
         latest_automatic_run_at ||= run_time if automatic_pr_run?(run)
 
-        if superseded_by_new_head?(run)
+        if !require_current_head_review && superseded_by_new_head?(run)
           progress_at = [ progress_at, current_head_updated_at ].compact.max
           break
         end
 
         if meaningful_progress?(run)
           progress_at = [ progress_at, progress_timestamp(run) ].compact.max
+          progress_run = run
           break
         end
 
@@ -137,6 +146,8 @@ module PullRequests
         consecutive_operational_failures: operational_streak || 0,
         consecutive_provider_transient_outages: transient_in_op_streak,
         last_meaningful_progress_at: progress_at,
+        last_meaningful_progress_run_id: progress_run&.id,
+        last_meaningful_progress_run_completed_at: progress_run&.completed_at,
         latest_automatic_run_at: latest_automatic_run_at,
         latest_unsuccessful_run_at: latest_failure && run_timestamp(latest_failure),
         latest_unsuccessful_run_goal: latest_failure&.goal,
@@ -147,7 +158,7 @@ module PullRequests
     private
 
     attr_reader :project, :issue, :runs, :current_head_sha, :current_head_updated_at,
-      :current_head_resolved
+      :current_head_resolved, :require_current_head_review
 
     def each_relevant_run(explicit_reset_at:, &block)
       return enum_for(__method__, explicit_reset_at:) unless block
@@ -240,11 +251,14 @@ module PullRequests
 
     def meaningful_progress?(run)
       return false unless pr_run?(run)
+      return review_progress?(run) if require_current_head_review
 
       create_pr_progress?(run) || review_progress?(run)
     end
 
     def unsuccessful?(run)
+      return false if Reviews::EnvironmentBlockedRuns.blocked?(run)
+
       automatic_pr_run?(run) && run.finished? && !meaningful_progress?(run)
     end
 
@@ -279,8 +293,17 @@ module PullRequests
       run.result_commit_sha == current_head_sha
     end
 
+    # @spec PR-ESCALATION-032
     def review_progress?(run)
-      run.goal == "review" && (run.status == "completed" || run.review_posted_at.present?)
+      return false unless run.goal == "review" && (run.status == "completed" || run.review_posted_at.present?)
+      return true unless require_current_head_review
+      return false if current_head_sha.blank?
+
+      reviewed_head_sha(run) == current_head_sha
+    end
+
+    def reviewed_head_sha(run)
+      run.expected_remote_head_sha.presence || run.external_metadata&.dig("pre_run_head_sha").presence
     end
 
     def progress_timestamp(run)

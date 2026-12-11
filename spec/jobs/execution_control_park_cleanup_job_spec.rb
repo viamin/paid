@@ -72,7 +72,7 @@ RSpec.describe ExecutionControlParkCleanupJob, type: :job do
 
       described_class.perform_now(agent_run.id, nil, "container-123")
 
-      expect(container).to have_received(:stop).with(timeout: 0)
+      expect(container).to have_received(:stop).with("timeout" => 0)
       expect(container).to have_received(:delete).with(force: true, v: true)
       expect(volume).to have_received(:remove)
       expect(agent_run.reload.container_id).to be_nil

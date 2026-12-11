@@ -111,6 +111,26 @@ RSpec.describe Prompts::BuildForPr do
     allow(AgentRuns::UserSettingsResolver).to receive(:call).and_return(user_settings)
   end
 
+  it "asks the acceptance worker for evidence and exact-version tool resolution" do # @spec AUTO-MERGE-012
+    issue = create(:issue, :pull_request, project:, github_number: 42)
+    owner = create(:issue, project:)
+    pr_data.head.sha = "a" * 40
+    project.created_by.add_role(:owner, project.account)
+    entry = PullRequests::TechnicalMergeBlockers.record!(issue:, actor: project.created_by,
+      key: "acceptance", head_sha: pr_data.head.sha, reason: "Acceptance missing",
+      owner_issue_id: owner.id, release_condition: "Verify the current acceptance controls")
+    run = create(:agent_run, project:, issue:, source_pull_request_number: 42,
+      external_metadata: { "technical_merge_blocker_followup" => {
+        "issue_id" => issue.id, "pull_request_number" => 42,
+        "head_sha" => pr_data.head.sha, "entries" => [ entry ],
+        "checks" => [ { "id" => 11, "name" => "CI", "status" => "completed", "conclusion" => "success" } ] } })
+    prompt = described_class.call(project:, pr_number: 42, github_client:, rebase_succeeded: true, issue:, agent_run: run)
+
+    expect(prompt).to include("# Technical Acceptance", entry.fetch("version"), entry.fetch("release_condition"))
+    expect(prompt).to include("update_technical_merge_blocker", "Do not manufacture source edits")
+    expect(issue.reload.technical_merge_blockers).to eq([ entry ])
+  end
+
   describe ".call" do
     subject(:prompt) do
       described_class.call(
@@ -1630,8 +1650,9 @@ RSpec.describe Prompts::BuildForPr do
   end
 
   describe "focused prompt scoping without a database", :no_db do
+    let(:pr_issues) { class_double(Issue, find_by: nil) }
     let(:project) do
-      OpenStruct.new(full_name: "owner/repo", service_containers: [], detected_language: "ruby").tap do |proj|
+      OpenStruct.new(full_name: "owner/repo", service_containers: [], detected_language: "ruby", issues: pr_issues).tap do |proj|
         proj.define_singleton_method(:trusted_github_user?) { |login| login == "trusteduser" }
       end
     end
@@ -1645,6 +1666,7 @@ RSpec.describe Prompts::BuildForPr do
     end
 
     before do
+      allow(pr_issues).to receive(:pull_requests_only).and_return(pr_issues)
       allow(StyleGuides::InjectIntoPrompt).to receive(:call) { |prompt:, project:, **| prompt }
       allow(ProjectConventions::InjectIntoPrompt).to receive(:call) { |prompt:, project:| prompt }
       allow(Prompts::Render).to receive(:call) do |slug:, project:, variables:, fallback:|

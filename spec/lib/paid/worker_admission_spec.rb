@@ -55,6 +55,128 @@ RSpec.describe Paid::WorkerAdmission do # @spec TEMPORAL-ORCHESTRATION-021
       "workflow_task_polls" => 4, "activity_task_polls" => activity_slots }
   end
 
+  # @spec TEMPORAL-ORCHESTRATION-027
+  it "shares execution capacity across generations until SDK release" do
+    pool = File.join(directory, "pool")
+    first = described_class::SlotSupplier.new(slots: 1, readiness_file:,
+      pool: described_class::SlotPool.new(directory: pool, name: "agent-activity", capacity: 1))
+    second = described_class::SlotSupplier.new(slots: 1, readiness_file: "#{readiness_file}-new",
+      pool: described_class::SlotPool.new(directory: pool, name: "agent-activity", capacity: 1))
+    permit = first.try_reserve_slot(nil)
+    expect(permit).not_to be_nil
+    expect(second.try_reserve_slot(nil)).to be_nil
+    first.mark_slot_used(Struct.new(:permit).new(permit))
+    expect(second.try_reserve_slot(nil)).to be_nil
+    first.release_slot(Struct.new(:permit).new(permit))
+    second.release_slot(Struct.new(:permit).new(second.try_reserve_slot(nil)))
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-027
+  it "allows local activity completion during a parent workflow drain" do
+    local = described_class::SlotSupplier.new(slots: 1, readiness_file:, gate: false)
+    request_drain
+    permit = local.try_reserve_slot(nil)
+    expect(permit).not_to be_nil
+    expect(exclusive_available?).to be(true)
+    local.release_slot(Struct.new(:permit).new(permit))
+    expect(exclusive_available?).to be(true)
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-027
+  it "retains shared local capacity without retaining the remote admission gate" do
+    pool = described_class::SlotPool.new(directory:, name: "agent-local", capacity: 1)
+    local = described_class::SlotSupplier.new(slots: 1, readiness_file:, pool:, gate: false)
+    other = described_class::SlotSupplier.new(slots: 1, readiness_file:, pool:, gate: false)
+    permit = local.try_reserve_slot(nil)
+    expect(permit).not_to be_nil
+    expect(exclusive_available?).to be(true)
+    expect(other.try_reserve_slot(nil)).to be_nil
+    local.mark_slot_used(Struct.new(:permit).new(permit))
+    expect(other.try_reserve_slot(nil)).to be_nil
+    local.release_slot(Struct.new(:permit).new(permit))
+    permit = nil
+    replacement = other.try_reserve_slot(nil)
+    expect(replacement).not_to be_nil
+  ensure
+    local&.release_slot(Struct.new(:permit).new(permit)) if permit
+    other&.release_slot(Struct.new(:permit).new(replacement)) if replacement
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-027
+  it "does not acquire a remote admission lock for local completion" do
+    local = described_class::SlotSupplier.new(slots: 1, readiness_file:, gate: false)
+    File.open(lock_path, File::RDWR) do |lock|
+      expect(lock.flock(File::LOCK_EX | File::LOCK_NB)).to be_truthy
+      permit = local.try_reserve_slot(nil)
+      expect(permit).not_to be_nil
+      local.release_slot(Struct.new(:permit).new(permit)) if permit
+    end
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-027
+  it "retains the parent workflow gate until its SDK release after local completion" do
+    parent = reserve
+    local = described_class::SlotSupplier.new(slots: 1, readiness_file:, gate: false)
+    request_drain
+    permit = local.try_reserve_slot(nil)
+    expect(permit).not_to be_nil
+    local.release_slot(Struct.new(:permit).new(permit))
+    expect(exclusive_available?).to be(false)
+    release(parent)
+    expect(exclusive_available?).to be(true)
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-027
+  it "shares the unused poll budget and releases it at task-used, not execution capacity" do
+    pool = File.join(directory, "pool")
+    suppliers = 2.times.map do |index|
+      described_class::SlotSupplier.new(slots: 3, readiness_file: "#{readiness_file}-#{index}",
+        pool: described_class::SlotPool.new(directory: pool, name: "agent-activity", capacity: 3),
+        poll_pools: { false => described_class::SlotPool.new(directory: pool, name: "agent-activity-poll", capacity: 1) })
+    end
+    first = reserve_poll(from: suppliers.first)
+    expect(first).not_to be_nil
+    expect(reserve_poll(from: suppliers.last)).to be_nil
+    suppliers.first.mark_slot_used(Struct.new(:permit).new(first))
+    second = reserve_poll(from: suppliers.last)
+    expect(second).not_to be_nil
+    suppliers.first.release_slot(Struct.new(:permit).new(first))
+    suppliers.last.release_slot(Struct.new(:permit).new(second))
+    permits.clear
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-028
+  it "does not renew admission against a replaced gate" do
+    original = described_class::SlotSupplier.new(slots: 2, readiness_file:)
+    first = original.try_reserve_slot(nil)
+    File.rename(lock_path, "#{lock_path}.held")
+    File.write(lock_path, "", perm: 0o600)
+    expect do
+      expect(original.try_reserve_slot(nil)).to be_nil
+    end.to output(/temporal.worker_admission_closed/).to_stderr
+    expect(original.try_reserve_slot(nil)).to be_nil
+  ensure
+    original&.release_slot(Struct.new(:permit).new(first)) if first
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-027
+  it "does not scan execution leases while the shared poll budget is full" do
+    execution_pool = instance_double(described_class::SlotPool)
+    poll_pool = instance_double(described_class::SlotPool, acquire: nil)
+    bounded = described_class::SlotSupplier.new(slots: 2, readiness_file:,
+      pool: execution_pool, poll_pools: { false => poll_pool })
+    expect(execution_pool).not_to receive(:acquire)
+    expect(reserve_poll(from: bounded)).to be_nil
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-024
+  it "keeps explicit fixed pollers even at the SDK default count" do
+    options = described_class.poller_options(workflow_task_polls: 5, activity_task_polls: 5)
+
+    expect(options.values).to all(be_a(Temporalio::Worker::PollerBehavior::SimpleMaximum))
+    expect(options.values.map(&:maximum)).to eq([ 5, 5 ])
+  end
+
   it "owns an unused reservation before any task-used notification" do
     expect(reserve).not_to be_nil
     expect(exclusive_available?).to be(false)
@@ -121,6 +243,7 @@ RSpec.describe Paid::WorkerAdmission do # @spec TEMPORAL-ORCHESTRATION-021
   end
 
   it "returns an acquired permit when cancellation arrives before delivery" do
+      supplier
     cancellation = Struct.new(:canceled?).new(false)
     allow(File).to receive(:open).and_wrap_original do |original, *arguments|
       original.call(*arguments).tap { cancellation[:canceled?] = true if arguments.first == lock_path }
@@ -132,6 +255,7 @@ RSpec.describe Paid::WorkerAdmission do # @spec TEMPORAL-ORCHESTRATION-021
   end
 
   it "returns capacity when a request arrives during lock acquisition" do
+      supplier
     allow(File).to receive(:open).and_wrap_original do |original, *arguments|
       original.call(*arguments).tap { request_drain if arguments.first == lock_path }
     end
@@ -143,6 +267,7 @@ RSpec.describe Paid::WorkerAdmission do # @spec TEMPORAL-ORCHESTRATION-021
   end
 
   it "returns capacity after an admission lock cannot be opened" do
+      supplier
     allow(File).to receive(:open).with(lock_path, anything, anything).and_raise(Errno::EACCES)
     expect(reserve).to be_nil
     allow(File).to receive(:open).and_call_original
@@ -245,6 +370,7 @@ RSpec.describe Paid::WorkerAdmission do # @spec TEMPORAL-ORCHESTRATION-021
     end
 
     it "restores both budgets when cancellation wins before permit delivery" do
+      supplier
       cancellation = Struct.new(:canceled?).new(false)
       allow(File).to receive(:open).and_wrap_original do |original, *arguments|
         original.call(*arguments).tap { cancellation[:canceled?] = true }
@@ -256,6 +382,7 @@ RSpec.describe Paid::WorkerAdmission do # @spec TEMPORAL-ORCHESTRATION-021
     end
 
     it "restores both budgets when the admission lock cannot be opened" do
+      supplier
       allow(File).to receive(:open).with(lock_path, anything, anything).and_raise(Errno::EACCES)
       expect(reserve_poll).to be_nil
       allow(File).to receive(:open).and_call_original

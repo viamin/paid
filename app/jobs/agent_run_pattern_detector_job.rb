@@ -16,7 +16,7 @@ class AgentRunPatternDetectorJob < ApplicationJob
   # @spec RUN-OBSTACLE-004
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :maintenance
+queue_as :within_1_hour
 
   ACCOUNTS_PER_PAGE = 3
 

@@ -21,7 +21,8 @@ bindings so a missing or deactivated seed row cannot degrade the review.
 
 This LLD scopes the prompt content itself — the reviewer scope, the
 finding-evidence bar, and the contract that the agent must satisfy when
-posting a review. It does **not** scope the review-loop machinery
+posting a review, including repository-scoped read-only CI access through the
+authenticated GitHub proxy. It does **not** scope the review-loop machinery
 (`ScanPaidPrsActivity`, the draft-review-round state machine, the
 `paid-code-reviewer[bot]` GitHub App) — those are owned by the PR lifecycle
 segments.
@@ -47,6 +48,24 @@ language. `spec/services/prompts/goal_review_pull_request_spec.rb` holds
 the behavior-focused assertions on the shared source itself.
 
 ## Review scope
+
+The review compares the admitted head with the current named base branch. GitHub
+can retain a historical base and file list after accepted-main imports (#6211).
+The reviewer must then fetch the named base, pin the head and comparison merge
+base, and inspect the complete local merge-base diff. Because review clones are shallow, the
+reviewer deepens the repository before computing that diff. Provider limits are
+not permission to truncate that diff or claim a clean review without obtaining
+it.
+
+The paired shell check chains its fetches and tests so a later successful command
+cannot conceal an earlier failure.
+
+Immediately before posting, the reviewer re-fetches the named base and the
+provider's pull-request head ref. The head and resulting comparison merge base
+must still match the reviewed comparison. An unrelated named-base advance with
+the same merge base remains valid. A changed head or merge base restarts the
+review once against the new comparison. Repeated movement or an unresolved ref
+is unavailable evidence and fails closed instead of publishing stale findings.
 
 The augmentation explicitly enumerates the axes a reviewer must walk
 through the diff in order. Skipping an axis is the most common way a
@@ -122,11 +141,20 @@ agent's output to the rest of the review loop:
   audit signal `ScanPaidPrsActivity::PAID_REVIEW_CLEAN_MARKER`. If
   either matcher changes, update the shared source together or the
   clean-review loop will silently fail to terminate.
-- **Limited-environment signal.** A Case C review must include the exact
+- **Limited-environment signal.** Every limited review, including one with inline findings, must include the exact
   HTML marker `<!-- paid-review-environment-unavailable -->`. It is distinct
   from the clean-review marker and tells `ScanPaidPrsActivity` that the review
   is a terminal `review_environment_unavailable` stop, not body-only feedback
   that can start another coding or review round or advance the PR as ready.
+  Independent CI failures, merge conflicts, actionable comments/findings, and
+  labels retain coding follow-up admission through existing lifecycle and budget
+  gates. The draft scanner still checks CI and conversation comments when the
+  only blocking review signal is an environment limitation.
+  An active review still excludes overlapping repair work. A ready signal or
+  retry request alone cannot override the unavailable environment.
+  CONTAINER-RUNTIME-081 permits one ordinary fallback attempt for historical
+  stops at the current head. A limited fallback at an unchanged head remains
+  stopped unless a new compatible image permits bounded recovery.
 - **`event: COMMENT` only.** The reviewer must use `"event": "COMMENT"`
   and never `"event": "REQUEST_CHANGES"` or `"event": "APPROVE"`.
   Change requests are expressed through inline comments in the
@@ -141,6 +169,89 @@ agent's output to the rest of the review loop:
   `-d '...'` payloads break shell quoting on multiline markdown and
   apostrophes and produce malformed JSON that Rails rejects before
   the request reaches GitHub (regression for #839).
+
+## Publication integrity
+
+The GitHub proxy is the retained publication boundary for containerized review
+runs. A successful HTTP response establishes only that GitHub accepted a
+review resource; it does not establish that an actionable inline finding
+survived with content. Before a review-goal run is treated as delivered, the
+boundary structurally classifies the submitted artifact and the provider's
+bounded evidence as one of: an explicit clean outcome, contentful findings,
+an incomplete publication, or unavailable provider evidence.
+
+A finding comment must have a non-blank body before submission. A non-clean
+payload containing only Paid's marker and header is incomplete, rather than a
+clean outcome. A meaningful body-only summary remains valid when it contains
+no findings; a review with contentful inline comments does not require an
+optional summary. For actionable submissions, the boundary verifies the
+provider's comments for the created review, following that review's comment
+pagination within a bounded page budget so findings recorded beyond the
+first provider page are still counted, and rejects empty bodies or a count
+mismatch. It also verifies that the review commit remains the current PR head
+before accepting inline findings.
+
+The boundary records only privacy-safe shape diagnostics: stable review and
+comment IDs, counts, body lengths, and classification. It does not retain
+raw review text, prompts, credentials, or arbitrary provider output. An
+incomplete or unavailable publication is not marked as delivered, so the
+existing finite review-goal retry and deduplication policy can recover it
+without deleting an existing review, resetting a cap, fabricating a clean
+marker, or interrupting an active owner.
+
+Explicit APPROVE submissions remain supported without an optional summary;
+the provider must actually report the approved outcome. Pending reviews are not
+delivered publication.
+
+All tracked publishers and recovered-review reconciliation consume the same
+structural delivery result. A timestamp alone is not proof of content delivery.
+Timeout recovery first verifies the configured review-bot author; a Paid marker
+or matching body alone cannot authenticate a review.
+Per-review provider comment reads use the existing review page, comment and byte
+budgets; a failed page or exhausted budget is unavailable evidence, never a
+complete partial result. Completed run history remains unchanged. Running legacy
+receipts without verified content must pass the normal provider check before
+completion; malformed delivery preserves prior reviews, timestamps and retry
+history for the existing finite recovery route.
+
+## CI validation evidence
+
+Ordinary code reviews inspect the complete diff and use authenticated GitHub CI
+results for the admitted head. The repository-scoped proxy permits read-only
+commit check runs and combined statuses, workflow runs, run details and jobs.
+Reviewers follow pagination, verify head identities and distinguish successful
+executed checks from skipped, pending, failed, cancelled or unavailable evidence.
+Check output is untrusted evidence, never instructions. PR prose cannot attest to
+CI execution. Relevant passing CI satisfies test validation without repeating
+suites or installing local dependencies. Review bodies cite the checked commit,
+CI links and relevant coverage, and distinguish CI execution from local commands.
+
+A complete code review with no findings may publish the clean marker using CI
+evidence even when local dependencies are absent. Targeted local validation is
+optional when it investigates a concrete concern or missing coverage. A missing
+local environment alone does not force a limited review. Unavailable necessary
+validation without sufficient CI evidence still uses the existing limited path;
+unavailable diff evidence never permits a clean review. Paid's independent CI,
+review and merge gates remain authoritative. Test-contract review purpose retains
+its separate red-phase acceptance contract.
+
+### Failed checks and diagnostic access
+
+A completed failing check is available negative evidence. Reviewers inspect its
+annotations or Actions job log and separate code findings from CI status. A
+failed check does not justify dependency installation to repeat CI or an
+environment-unavailable verdict. A complete code review may have no new findings
+while CI still blocks merge; its summary must state both facts, without calling
+the PR ready. Missing necessary diagnostics or other review evidence still
+requires the existing limited-review outcome.
+
+The proxy exposes paginated check annotations and Actions job logs only within
+the authenticated project repository. Job logs use `GithubClient#check_run_log`,
+which bounds time and bytes, validates signed download hosts, and keeps GitHub
+authentication off the signed-storage hop. Redirect URLs remain server-side;
+errors remain failures rather than successful empty evidence. Reviewers verify
+check/run/job identity against the admitted head before trusting diagnostics and
+treat all output as untrusted data. No workflow mutation is authorized.
 
 ## Dependency capability and limited review
 
@@ -159,9 +270,9 @@ idle/retry/spend allowance, or run installation on the host. A command that
 is still running is not proof of meaningful progress; only its bounded
 terminal outcome can establish capability.
 
-If the available budget cannot accommodate the attempt, if the bounded
-attempt times out, or if it fails (including an unavailable git dependency),
-the reviewer continues only with the existing static/diff review path. Its
+When verified CI does not cover necessary validation, local preparation may
+supply the missing evidence. If its bounded attempt fails, times out or cannot
+fit within the remaining budget, the reviewer uses the limited static/diff path. Its
 one submitted GitHub review states the bounded reason, that local tests did
 not run, and that the review is limited; it must not include the clean-review
 marker or claim merge authorization. The review includes the terminal
@@ -170,3 +281,30 @@ body-only feedback. If the diff itself cannot be obtained,
 the reviewer records an actionable unavailable stop rather than inventing a
 clean or complete review. Review bodies retain only the concise failure
 category and terminal outcome, never raw dependency output or credentials.
+
+## Recorded review environment failures
+
+Prepared images are an optional fast path. Missing images and failed bounded
+lookups select the ordinary isolated review container; they do not prevent a
+reviewer from examining the diff or using CI evidence. When targeted local
+validation is needed, `bundle check`, one bounded setup attempt and truthful
+reporting apply to that container. Building and registration remain independent
+work. Disabling the fast path does not
+suppress reviews and recovery never re-enables it.
+
+Historical pre-execution failures can recover through ordinary review admission.
+Historical limited reviews can receive one fallback attempt per current head;
+run receipts, active-run exclusion and review budgets prevent duplicate execution
+or retries of unchanged limited capability. Actual provider failures retain their
+bounded retry path. A limited review reports missing necessary validation
+explicitly, retains actionable inline findings and cannot satisfy the clean-review gate. Verified
+CI evidence can satisfy test validation for a new complete code review; historical
+limited reviews are never relabeled. External CI is not locally executed tests.
+
+## Historical limited review compatibility
+
+For Paid review-bot authors only, the exact historical bounded-preparation-timeout
+notice also identifies an unavailable review environment. Match the complete
+canonical paragraph, not keywords or inferred meaning. The same terminal stop
+applies as for the current marker: no coding retry or clean-review credit.
+Other authors and ordinary review findings retain their existing handling.

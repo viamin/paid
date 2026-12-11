@@ -75,6 +75,59 @@ RSpec.describe Activities::CloneRepoActivity do
       activity.execute(agent_run_id: agent_run.id)
     end
 
+    # @spec TEMPORAL-ORCHESTRATION-029
+    it "creates the worktree when optional CodeGraph commands fail" do
+      allow(container_service).to receive(:execute).and_raise(StandardError, "optional setup failed")
+
+      result = activity.execute(agent_run_id: agent_run.id)
+
+      expect(result[:agent_run_id]).to eq(agent_run.id)
+      expect(Worktree.find_by(agent_run: agent_run)).to be_present
+    end
+
+    context "when CodeGraph setup is still running" do
+      let(:context) { instance_double(Temporalio::Activity::Context, heartbeat: nil) }
+      let(:setup_started) { Queue.new }
+      let(:setup_release) { Queue.new }
+
+      before do
+        allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(context)
+        allow(activity).to receive(:with_periodic_heartbeat).and_wrap_original do |method, *args, **kwargs, &block|
+          method.call(*args, **kwargs, interval: 0.01, &block)
+        end
+        allow(Containers::TokenOptimization).to receive(:codegraph_setup) do
+          setup_started << true
+          raise "setup received no heartbeat" unless setup_release.pop(timeout: 1)
+        end
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-029
+      it "delivers a heartbeat before the blocking setup completes" do
+        allow(context).to receive(:heartbeat) do |stage, *_details|
+          setup_release << true if stage == "clone_repo.codegraph_setup" && !setup_started.empty?
+        end
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result[:agent_run_id]).to eq(agent_run.id)
+        expect(Worktree.find_by(agent_run: agent_run)).to be_present
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-029
+      it "propagates cancellation during setup without creating the worktree lease" do
+        allow(context).to receive(:heartbeat) do |stage, *_details|
+          next unless stage == "clone_repo.codegraph_setup" && !setup_started.empty?
+
+          setup_release << true
+          raise Temporalio::Error::CanceledError, "canceled during setup"
+        end
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(Temporalio::Error::CanceledError)
+        expect(Worktree.find_by(agent_run: agent_run)).to be_nil
+      end
+    end
+
     context "when the run is for a layered-verification audit" do
       let(:agent_run) do
         create(:agent_run, :running, project:, issue: nil, goal: "layered_verification_audit", container_id: "abc123")
@@ -158,10 +211,6 @@ RSpec.describe Activities::CloneRepoActivity do
           .with(project.full_name, 135)
           .and_return(pr_data)
         allow(git_ops).to receive(:clone_and_checkout_branch)
-        allow(git_ops).to receive(:install_artifact_excludes)
-        allow(git_ops).to receive(:install_git_hooks)
-      allow(git_ops).to receive(:install_co_author_hook)
-      allow(container_service).to receive(:execute)
 
         agent_run.update!(
           branch_name: "existing-feature-branch",
@@ -178,6 +227,65 @@ RSpec.describe Activities::CloneRepoActivity do
         expect(git_ops).not_to receive(:clone_and_setup_branch)
 
         activity.execute(agent_run_id: agent_run.id)
+      end
+
+      context "when an automatic prepared checkout fails verification" do
+        let(:ordinary_service) { instance_double(Containers::Provision) }
+        let(:ordinary_git_ops) { instance_double(Containers::GitOperations) }
+
+        before do
+          dependency_build = create(:review_dependency_build, project: project, status: "succeeded", receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+          image = create(:agent_image, account: project.account, architecture: "arm64", provenance: { "review_dependencies" => dependency_build.manifest })
+          dependency_build.update!(agent_image: image)
+          FeatureFlags.enable!(:automatic_prepared_review_dependencies, project: project)
+          FeatureFlags.disable!(:execution_runner_enabled, project: project)
+          selection = ReviewDependencyImages::Selection.for_automatic_review(project: project, image_id: image.id)
+          agent_run.update!(goal: "review", started_at: nil, expected_remote_head_sha: "c" * 40, container_host: "local",
+            authority_grants: { "grants" => [ { "kind" => "test" } ] }, external_metadata: {
+              ReviewDependencyImages::Selection::KEY => selection,
+              ReviewDependencyImages::AutomaticSelection::KEY => { "version" => 1, "status" => "selected", "agent_image_id" => image.id }
+            })
+          allow(container_service).to receive(:container).and_return(instance_double(Docker::Container,
+            info: { "Image" => dependency_build.receipt["local_image_id"], "Config" => { "User" => "agent" } }))
+          allow(container_service).to receive(:execute).with(array_including("ruby", "-e"), timeout: 30, stream: false)
+            .and_return(Containers::Provision::Result.success(exit_code: 1))
+          allow(container_service).to receive(:cleanup).with(force: true).and_return(true)
+          allow(Containers::Provision).to receive(:reconnect).with(agent_run: agent_run, container_id: "abc123", worktree_path: "/workspace").and_return(container_service)
+          allow(Containers::Provision).to receive(:reconnect).with(agent_run: agent_run, container_id: "ordinary").and_return(ordinary_service)
+          allow(Containers::Provision).to receive(:new).and_return(ordinary_service)
+          allow(ordinary_service).to receive(:provision).and_return(Containers::Provision::Result.success(container_id: "ordinary", container_host: "local"))
+          allow(Containers::PoolManager).to receive(:new).and_return(instance_double(Containers::PoolManager, acquire: nil))
+          allow(Containers::GitOperations).to receive(:new).with(container_service: ordinary_service, agent_run: agent_run).and_return(ordinary_git_ops)
+          allow(ordinary_git_ops).to receive_messages(clone_and_restore_branch: nil, checkout_commit: "c" * 40,
+            install_artifact_excludes: nil, install_git_hooks: nil, install_co_author_hook: nil)
+          allow(ordinary_service).to receive(:execute)
+        end
+
+        it "continues in one ordinary container at the checked-out head and reuses it on activity retry" do # @spec CONTAINER-RUNTIME-081
+          expect { activity.execute(agent_run_id: agent_run.id) }.not_to change(AgentRun, :count)
+          expect(agent_run.reload.container_id).to eq("ordinary")
+          expect(ordinary_git_ops).to have_received(:clone_and_restore_branch).with(branch_name: "existing-feature-branch", base_commit_sha: "abc123def456", pull_request_number: 135)
+          expect(ordinary_git_ops).to have_received(:checkout_commit).with("c" * 40)
+          expect(git_ops).not_to have_received(:install_artifact_excludes)
+          expect(ordinary_git_ops).to have_received(:install_artifact_excludes)
+          expect(agent_run.external_metadata.dig("review_dependency_capability", "status")).to eq("unavailable")
+
+          expect { activity.execute(agent_run_id: agent_run.id) }.not_to change(Worktree, :count)
+          expect(ordinary_service).to have_received(:provision).once
+          expect(container_service).to have_received(:cleanup).once
+        end
+
+        it "keeps an explicit prepared-image failure strict" do # @spec CONTAINER-RUNTIME-068
+          metadata = agent_run.external_metadata
+          metadata[ReviewDependencyImages::Selection::KEY].delete("selection_mode")
+          agent_run.update!(external_metadata: metadata)
+          FeatureFlags.enable!(:prepared_review_dependencies, project: project)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::ApplicationError) { |error| expect(error.type).to eq("PreparedReviewEnvironmentUnavailable") }
+          expect(ordinary_service).not_to have_received(:provision)
+          expect(container_service).not_to have_received(:cleanup)
+        end
       end
 
       context "when fixing a merge conflict for an upstream PR" do

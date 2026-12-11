@@ -6,7 +6,7 @@
 #
 # @spec SESSION-SUMMARY-001
 class CaptureAgentRunSessionSummaryJob < ApplicationJob
-  queue_as :knowledge
+queue_as :within_1_hour
   self.notification_subsystem = "knowledge"
 
   # Transient LLM/DB/sync failures should retry instead of silently dropping
