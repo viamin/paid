@@ -126,6 +126,16 @@ RSpec.describe PrScreenshotsPublishWorkflowFile, :no_db do
     expect(step("Bootstrap test defaults").fetch("run")).to eq("bin/rails ci:bootstrap_test_defaults")
   end
 
+  # @spec SCREENSHOT-CI-004
+  it "installs Temporal build tools only when the trusted base provides the helper" do
+    run_script = step("Install Temporal native build tools").fetch("run")
+
+    expect(run_script).to include(
+      "if [ -x bin/install-temporal-build-tools ]; then"
+    )
+    expect(run_script).to include("bin/retry-with-process-group bin/install-temporal-build-tools")
+  end
+
   it "queries recent screenshot capture runs without relying on GitHub branch filtering" do
     expect(resolve_step.fetch("run")).to include("runs?event=pull_request&per_page=100")
     expect(resolve_step.fetch("run")).not_to include("branch=\#{head_ref}")

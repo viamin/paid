@@ -51,14 +51,81 @@ Devise/Warden middleware state that normal controller requests have.
 GoodJob remains the mechanism for lightweight asynchronous work such as cron
 sweeps, notifications, cleanup, and health checks. Durable multi-step agent
 execution does not run in GoodJob; it is delegated to Temporal.
-Agent dispatch stays in `default` with priority -10, ahead of ordinary priority-0
-work. Deferred human-feedback collection uses the existing `low_priority` pool,
-including jobs produced by its delayed sweep. This preserves the configured
-thread budget and dispatcher admission controls while preventing feedback
-bursts from occupying the only available default thread ahead of dispatch.
-Changing class defaults does not rewrite persisted jobs: adoption must separately
-verify loaded definitions and any queued-only correction, preserving job identity,
-arguments, attempts, schedules and active ownership.
+
+### Job start latency
+
+Jobs declare the maximum intended wait until execution starts, rather than a
+business-function queue. These are service targets, not response-completion
+guarantees or authority to bypass provider, tenant or container admission.
+
+| Queue | Target | Initial threads | Work |
+| --- | --- | --- | --- |
+| `within_5_seconds` | 5 seconds | 1 | Chat turns, tool confirmations, chat resumption and live broadcasts |
+| `within_30_seconds` | 30 seconds | 2 | Dispatch, cancellation, credential validation, user-awaited intake questions, active-container measurements and time-sensitive recovery |
+| `within_5_minutes` | 5 minutes | 2 | Background workspace provisioning, acceptance scheduling and ordinary automation |
+| `within_1_hour` | 1 hour | 1 | Historical analysis, profile calculation, enrichment and retention |
+| `shadow_evaluation` | 1 hour | 1 | Isolated long-running external evaluations |
+
+Background workspace preparation uses the five-minute pool so it cannot occupy
+the single interactive thread. Intake questions use the thirty-second pool
+because the wizard may be waiting for them; credential validation shares that
+start target while inline onboarding chat remains available.
+These targets measure wait until start, not execution duration.
+
+The exhaustive inventory includes namespaced and inherited jobs. Agent dispatch
+retains priority -10 and its existing admission, singleton and bounded-loop
+controls. Historical analysis and feedback collection stay outside the chat and
+dispatch pools. Shadow evaluation retains its own pool because its external
+calls can occupy a thread for long periods.
+
+GoodJob serves isolated thread pools in one external worker process. Seven is
+the default total; an explicit operator budget remains authoritative. Every pool
+retains at least one slot. Reconciliation trims slower pools first and refuses
+a budget below the protected minimum rather than silently exceeding it. Legacy
+allocation names normalize into the latency classes without dropping requested
+threads before budget reconciliation. When the legacy default pool has multiple
+slots and no explicit interactive allocation, one becomes the interactive slot.
+Queue names may contain digits.
+
+Stored worker settings override inherited environment values. Startup without
+tenant context intentionally reads the first account's shared configuration
+under scoped system access, restoring the caller's RLS state afterward. Calls
+with tenant context continue to use that account's settings.
+
+Native filters include legacy names in their mapped background pools: default
+and metrics share thirty-second capacity, maintenance and knowledge share
+five-minute capacity, and low_priority shares hourly capacity. This uses
+GoodJob's comma-separated filters within the same thread allocation, allowing
+older producers to continue during adoption. Legacy work can still occupy those
+background slots until migrated; it cannot occupy the five-second pool.
+
+Queue-monitor observations report the oldest due, unclaimed delivery's wait
+from its scheduled time, or creation time when unscheduled. Future deliveries
+and active work do not produce a waiting-latency breach. GoodJob health follows
+the latency target while retaining queue depth as context. Native job starts log
+their own scheduled-to-start delay; sampled monitor results do not establish
+continuous five-second compliance. Provider cooldown and container admission
+remain separate observations.
+
+Changing class defaults does not rewrite persisted jobs. Replace the GoodJob
+worker through its ordinary graceful shutdown contract and verify its new
+filters before migrating deliveries. An SDK restart is unnecessary for queue
+compatibility; existing agent work continues to publish into served legacy
+filters. Migration takes GoodJob's execution advisory lock and a row lock;
+it changes only legacy queue names and their serialized queue field on
+unperformed, unfinished, unclaimed deliveries. Identity, arguments, attempts,
+schedule and ownership remain intact. Unknown classes and custom queues remain
+unchanged. Legacy filters remain served even when active work cannot be migrated.
+
+These pools reserve worker slots, not physical memory or provider entitlement.
+The execution-admission segment owns protected chat memory and child allocation;
+this change does not claim that unfinished guarantee or live autoscaling.
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Separate latency pools in one process | A Rails process per queue | Avoid duplicating the application heap in the memory-constrained dev environment |
+| Preserve a shadow-evaluation exception | Mix long external calls into ordinary automation | Bound that workload without allowing it to occupy interactive slots |
+| Refuse an impossible thread budget | Start more threads than configured | An operator ceiling must not silently become a larger memory envelope |
 
 The dedicated GoodJob worker has a separate liveness contract from its boot
 readiness marker.  Its marker remains ready only while the worker can observe a

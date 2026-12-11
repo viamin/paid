@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class ModelsSyncJob < ApplicationJob
-  queue_as :default
+queue_as :within_1_hour
 
   # @spec MODEL-AVAILABILITY-004 MODEL-AVAILABILITY-008
   def perform

@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "open3"
+require "tmpdir"
 
 # @spec PROMPT-EVOLUTION-003, RUNNER-FALLBACK-001, RUNNER-FALLBACK-002, RUNNER-FALLBACK-011, RUNNER-FALLBACK-012
 RSpec.describe Activities::RunAgentActivity do
@@ -42,6 +44,7 @@ RSpec.describe Activities::RunAgentActivity do
       install_git_hooks: nil,
       install_co_author_hook: nil
     )
+    allow(git_ops).to receive(:with_preserved_dependency_locks).and_yield
 
     # Fallback reprovisioning reaches AgentRun#provision_container, which
     # derives and persists execution authority grants (RDR-058) before
@@ -169,7 +172,7 @@ RSpec.describe Activities::RunAgentActivity do
     reset_at
   end
 
-  # @spec TEMPORAL-ORCHESTRATION-019
+  # @spec TEMPORAL-ORCHESTRATION-019 TEMPORAL-ORCHESTRATION-034
   it "rejects a terminal run before starting agent execution" do
     agent_run.update!(status: "failed", error_message: "newer terminal failure")
 
@@ -317,9 +320,20 @@ RSpec.describe Activities::RunAgentActivity do
 
   describe "#with_periodic_heartbeat" do
     let(:mock_context) { instance_double(Temporalio::Activity::Context) }
+    let(:heartbeat_handle) { instance_double(Temporalio::Client::AsyncActivityHandle, heartbeat: nil) }
+    let(:logger) { instance_double(ActiveSupport::Logger, info: nil, warn: nil) }
+
+    def heartbeat_error
+      Temporalio::Error::RPCError.new("heartbeat RPC unavailable", code: 14, raw_grpc_status: nil)
+    end
 
     before do
+      activity_info = instance_double(Temporalio::Activity::Info, task_token: "activity-task-token")
+      temporal_client = instance_double(Temporalio::Client, async_activity_handle: heartbeat_handle)
+      allow(mock_context).to receive(:info).and_return(activity_info)
       allow(mock_context).to receive(:heartbeat)
+      allow(Paid).to receive(:temporal_worker_client).and_return(temporal_client)
+      allow(activity).to receive(:logger).and_return(logger)
     end
 
     it "yields the block and returns its result" do
@@ -339,6 +353,104 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       expect(mock_context).to have_received(:heartbeat).with("test").at_least(:once)
+    end
+
+    %w[preflight post_run_bookkeeping].each do |stage|
+      # @spec TEMPORAL-ORCHESTRATION-034 RUNNER-FALLBACK-019
+      it "retains #{stage} heartbeat evidence without scanning main output" do
+        allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+        provider = Queue.new
+        allow(heartbeat_handle).to receive(:heartbeat) { provider << :complete }
+        expect(activity).not_to receive(:check_infinite_loop!)
+
+        expect(
+          activity.send(:with_periodic_heartbeat, stage, interval: 0.01, agent_run: agent_run) { provider.pop }
+        ).to eq(:complete)
+        expect(heartbeat_handle).to have_received(:heartbeat).with(stage,
+          rpc_options: have_attributes(timeout: described_class::HEARTBEAT_RPC_TIMEOUT))
+      end
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "records one secret-free stage observation after server-acknowledged heartbeat delivery" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      provider = Queue.new
+      allow(heartbeat_handle).to receive(:heartbeat) { provider << :complete }
+
+      expect(
+        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01, agent_run: agent_run) { provider.pop }
+      ).to eq(:complete)
+
+      expect(logger).to have_received(:info).once.with(
+        message: "agent_execution.heartbeat_submission_started",
+        agent_run_id: agent_run.id,
+        stage: "executing"
+      )
+      expect(logger).to have_received(:info).once.with(
+        message: "agent_execution.heartbeat_delivered",
+        agent_run_id: agent_run.id,
+        stage: "executing"
+      )
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "stops the running execution and surfaces a heartbeat delivery failure" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_error)
+      blocked_provider = Queue.new
+      cancellation = instance_double(Proc, call: nil)
+
+      expect {
+        activity.send(
+          :with_periodic_heartbeat,
+          "executing",
+          interval: 0.01,
+          on_heartbeat_failure: cancellation
+        ) { blocked_provider.pop }
+      }.to raise_error(Temporalio::Error::RPCError, "heartbeat RPC unavailable")
+
+      expect(cancellation).to have_received(:call)
+      expect(logger).to have_received(:warn).with(
+        hash_including(
+          message: "agent_execution.heartbeat_delivery_failed",
+          stage: "executing",
+          error_class: "Temporalio::Error::RPCError"
+        )
+      )
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "emits the activity heartbeat before a deadline-bounded server heartbeat" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      provider = Queue.new
+      heartbeat_order = []
+      allow(mock_context).to receive(:heartbeat) { heartbeat_order << :context }
+      allow(heartbeat_handle).to receive(:heartbeat) do |*, rpc_options:|
+        heartbeat_order << :server
+        expect(rpc_options.timeout).to eq(described_class::HEARTBEAT_RPC_TIMEOUT)
+        provider << :complete
+      end
+
+      activity.send(:with_periodic_heartbeat, "executing", interval: 0.01) { provider.pop }
+
+      expect(heartbeat_order).to eq(%i[context server])
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "ignores an infinite-loop check error after a successful heartbeat" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      provider = Queue.new
+      allow(heartbeat_handle).to receive(:heartbeat) { provider << :complete }
+      allow(activity).to receive(:check_infinite_loop!).and_raise(ActiveRecord::ConnectionNotEstablished)
+      heartbeat_run = instance_double(AgentRun, id: 42)
+
+      expect(
+        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01, agent_run: heartbeat_run) { provider.pop }
+      ).to eq(:complete)
+
+      expect(logger).not_to have_received(:warn).with(
+        hash_including(message: "agent_execution.heartbeat_delivery_failed")
+      )
     end
 
     it "propagates exceptions from the block with original backtrace" do
@@ -378,13 +490,92 @@ RSpec.describe Activities::RunAgentActivity do
     it "re-raises CanceledError from heartbeat" do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
       allow(mock_context).to receive(:heartbeat).and_raise(Temporalio::Error::CanceledError, "canceled")
+      provider = Queue.new
+      cancellation = -> { provider << :stopped }
+      expect(cancellation).to receive(:call).and_call_original
 
       expect {
-        activity.send(:with_periodic_heartbeat, "test", interval: 0.01) do
-          sleep 0.05
-          :done
-        end
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
       }.to raise_error(Temporalio::Error::CanceledError)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "translates server cancellation from the synchronous heartbeat" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      cancellation_details = Temporalio::Activity::CancellationDetails.new(cancel_requested: true)
+      heartbeat_error = Temporalio::Error::AsyncActivityCanceledError.new(cancellation_details)
+      provider = Queue.new
+      allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_error)
+      cancellation = -> { provider << :stopped }
+      expect(cancellation).to receive(:call).and_call_original
+
+      expect {
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
+      }.to raise_error(Temporalio::Error::CanceledError, "Activity canceled")
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "keeps the execution running when the server pauses the activity" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      details = Temporalio::Activity::CancellationDetails.new(cancel_requested: false, paused: true)
+      pause_error = Temporalio::Error::AsyncActivityCanceledError.new(details)
+      provider = Queue.new
+      heartbeat_calls = 0
+      allow(heartbeat_handle).to receive(:heartbeat) do
+        heartbeat_calls += 1
+        raise pause_error if heartbeat_calls == 1
+
+        provider << :complete
+      end
+      cancellation = instance_double(Proc, call: nil)
+
+      expect(
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
+      ).to eq(:complete)
+
+      expect(cancellation).not_to have_received(:call)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "keeps the execution running when the server resets the activity" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      details = Temporalio::Activity::CancellationDetails.new(cancel_requested: false, reset: true)
+      reset_error = Temporalio::Error::AsyncActivityCanceledError.new(details)
+      provider = Queue.new
+      heartbeat_calls = 0
+      allow(heartbeat_handle).to receive(:heartbeat) do
+        heartbeat_calls += 1
+        raise reset_error if heartbeat_calls == 1
+
+        provider << :complete
+      end
+      cancellation = instance_double(Proc, call: nil)
+
+      expect(
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
+      ).to eq(:complete)
+
+      expect(cancellation).not_to have_received(:call)
     end
 
     it "raises InfiniteLoopError when a loop is detected" do
@@ -2916,7 +3107,58 @@ RSpec.describe Activities::RunAgentActivity do
     end
   end
 
+  def stub_failed_heartbeat_then_successful_execution
+    context = instance_double(Temporalio::Activity::Context)
+    activity_info = instance_double(Temporalio::Activity::Info, task_token: "activity-task-token")
+    heartbeat_handle = instance_double(Temporalio::Client::AsyncActivityHandle)
+    temporal_client = instance_double(Temporalio::Client, async_activity_handle: heartbeat_handle)
+    provider = Queue.new
+    attempts = 0
+    failed_heartbeat = false
+    activity_thread = Thread.current
+
+    allow(context).to receive_messages(info: activity_info, heartbeat: nil)
+    allow(Temporalio::Activity::Context).to receive(:current_or_nil) do
+      Thread.current == activity_thread ? context : nil
+    end
+    allow(Paid).to receive(:temporal_worker_client).and_return(temporal_client)
+    allow(heartbeat_handle).to receive(:heartbeat) do
+      next unless attempts.positive? && !failed_heartbeat
+
+      failed_heartbeat = true
+      raise heartbeat_rpc_error
+    end
+    allow(container_service).to receive(:execute) do
+      attempts += 1
+      attempts == 1 ? provider.pop : exec_success
+    end
+  end
+
+  def heartbeat_rpc_error
+    Temporalio::Error::RPCError.new("heartbeat RPC unavailable", code: 14, raw_grpc_status: nil)
+  end
+
   describe "#execute", :container_execution do
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "retries against the running container after heartbeat delivery fails" do
+      stub_const("Activities::RunAgentActivity::HEARTBEAT_INTERVAL", 0.01)
+      stub_failed_heartbeat_then_successful_execution
+      allow(git_ops).to receive_messages(
+        head_sha: "pre_agent_sha_abc123",
+        commit_uncommitted_changes: false,
+        has_changes_since?: false
+      )
+      expect(container_service).not_to receive(:stop_container)
+      expect(container_service).to receive(:cancel_current_execution).once
+
+      expect {
+        activity.execute(agent_run_id: agent_run.id)
+      }.to raise_error(Temporalio::Error::RPCError, "heartbeat RPC unavailable")
+
+      expect(container_service).to be_container_running
+      expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true)
+    end
+
     # @spec CONTAINER-RUNTIME-077
     it "records launch sizes when Docker rejects runner startup" do
       diagnostics = { argv_count: 3, argv_bytes: 150_440, max_argument_bytes: 150_000,
@@ -3126,8 +3368,13 @@ RSpec.describe Activities::RunAgentActivity do
         let(:preflight_context) { instance_double(Temporalio::Activity::Context) }
 
         before do
+          preflight_info = instance_double(Temporalio::Activity::Info, task_token: "preflight-task-token")
+          preflight_heartbeat_handle = instance_double(Temporalio::Client::AsyncActivityHandle, heartbeat: nil)
+          preflight_client = instance_double(Temporalio::Client, async_activity_handle: preflight_heartbeat_handle)
           allow(git_ops).to receive(:has_changes_since?).and_return(false)
           allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(preflight_context)
+          allow(preflight_context).to receive(:info).and_return(preflight_info)
+          allow(Paid).to receive(:temporal_worker_client).and_return(preflight_client)
           allow(preflight_context).to receive(:heartbeat)
           allow(activity).to receive(:with_periodic_heartbeat).and_wrap_original do |original, *details, **options, &block|
             if details.first == "preflight"
@@ -3269,6 +3516,9 @@ RSpec.describe Activities::RunAgentActivity do
 
       # @spec QUALITY-LOOPS-011
       it "retains coding pre-commit checks before automatic commits" do
+        allow(PreCommitRequirement).to receive(:resolve).and_return([
+          instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "test")
+        ])
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
         expect(PreCommitRequirements::Evaluate).to receive(:call).with(agent_run: agent_run)
           .ordered.and_return({ passed: true, results: [], blocking: false })
@@ -3277,6 +3527,131 @@ RSpec.describe Activities::RunAgentActivity do
         result = activity.execute(agent_run_id: agent_run.id)
 
         expect(result).to include(success: true, has_changes: false)
+      end
+
+      context "with a native dependency lockfile" do
+        let(:git_ops) { Containers::GitOperations.new(container_service: container_service, agent_run: agent_run) }
+        let(:directory) { Dir.mktmpdir("paid-verification-lock") }
+        let(:lockfile) { File.join(directory, "Gemfile.lock") }
+        let(:original) { "GEM\n  remote: https://rubygems.org/\n  specs:\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n\nBUNDLED WITH\n   4.0.14\n" }
+
+        before do
+          allow(PreCommitRequirement).to receive(:resolve).and_return([
+            instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "test")
+          ])
+          File.write(lockfile, original)
+          allow(git_ops).to receive(:with_preserved_dependency_locks).and_call_original
+          system("git", "init", "--quiet", directory, exception: true)
+          system("git", "-C", directory, "add", "--", "Gemfile.lock", exception: true)
+          allow(git_ops).to receive(:has_changes_since?).and_return(true)
+          allow(container_service).to receive(:execute) do |command, **|
+            if command.is_a?(Array) && command.first.in?(%w[git bash])
+              stdout, stderr, status = Open3.capture3(*command, chdir: directory)
+              stdout = Containers::Provision.allocate.send(:normalize_output_chunk, stdout)
+              Containers::Provision::Result.new(success: status.success?,
+                data: { stdout: stdout, stderr: stderr, exit_code: status.exitstatus },
+                error: status.success? ? nil : "native command failed")
+            else
+              exec_success
+            end
+          end
+        end
+
+        after { FileUtils.remove_entry(directory) }
+
+        # @spec CONTAINER-RUNTIME-085
+        it "refuses incidental lockfile changes without publishing or discarding the work" do
+          changed = original.sub("4.0.14", "4.0.15")
+          allow(PreCommitRequirements::Evaluate).to receive(:call) do
+            File.write(lockfile, changed)
+            { passed: true, results: [], blocking: false }
+          end
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError) do |error|
+            expect(error.type).to eq("PostRunBookkeepingFailed")
+            expect(error.message).to include("Gemfile.lock", "Bundler", "retry")
+          end
+          expect(File.read(lockfile)).to eq(changed)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "retains intentional dependency edits already present before verification" do
+          changed = original.sub("4.0.14", "4.0.15")
+          File.write(lockfile, changed)
+          allow(PreCommitRequirements::Evaluate).to receive(:call)
+            .and_return({ passed: true, results: [], blocking: false })
+          expect(git_ops).to receive(:commit_uncommitted_changes).and_return(true)
+
+          result = activity.execute(agent_run_id: agent_run.id)
+
+          expect(result).to include(success: true, has_changes: true)
+          expect(File.read(lockfile)).to eq(changed)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "retains an intentional lockfile deletion already present before verification" do
+          File.unlink(lockfile)
+          allow(PreCommitRequirements::Evaluate).to receive(:call)
+            .and_return({ passed: true, results: [], blocking: false })
+          expect(git_ops).to receive(:commit_uncommitted_changes).and_return(true)
+
+          expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true, has_changes: true)
+          expect(File).not_to exist(lockfile)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "refuses unavailable lockfile inspection before running verification or committing" do
+          allow(container_service).to receive(:execute)
+            .with(array_including("paid-git-paths", "ls-files"), anything)
+            .and_return(Containers::Provision::Result.failure(error: "inspection unavailable"))
+          expect(PreCommitRequirements::Evaluate).not_to receive(:call)
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError) do |error|
+            expect(error.type).to eq("PostRunBookkeepingFailed")
+            expect(error.message).to include("restore Git validation and retry")
+          end
+          expect(File.read(lockfile)).to eq(original)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "retains ordinary fail-closed handling when the verification service itself fails" do
+          allow(PreCommitRequirements::Evaluate).to receive(:call).and_raise("verification service unavailable")
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect(activity.execute(agent_run_id: agent_run.id)).to include(success: false, error: "pre_commit_requirements_failed")
+          expect(File.read(lockfile)).to eq(original)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "propagates cancellation during lockfile inspection without committing" do
+          cancellation = Temporalio::Error::CanceledError.new("cancelled lock inspection")
+          allow(container_service).to receive(:execute).with(array_including("paid-git-paths", "ls-files"), anything).and_raise(cancellation)
+          expect(PreCommitRequirements::Evaluate).not_to receive(:call)
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError) { |error| expect(error).to equal(cancellation) }
+          expect(File.read(lockfile)).to eq(original)
+        end
+
+        # @spec CONTAINER-RUNTIME-085
+        it "propagates post-run reconnect cancellation without retrying or committing" do
+          cancellation = Temporalio::Error::CanceledError.new("cancelled reconnect")
+          attempts = 0
+          allow(Containers::Provision).to receive(:reconnect) do
+            attempts += 1
+            raise cancellation if attempts == 2
+
+            container_service
+          end
+          expect(git_ops).not_to receive(:commit_uncommitted_changes)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::CanceledError) { |error| expect(error).to equal(cancellation) }
+          expect(attempts).to eq(2)
+        end
       end
 
       context "when the run is a layered-verification audit" do
@@ -3606,6 +3981,9 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       it "does not retry permanent container-not-found reconnect failures" do
+        allow(PreCommitRequirement).to receive(:resolve).and_return([
+          instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "test")
+        ])
         allow(activity).to receive(:sleep)
         stub_reconnect_not_found_on_second_attempt
 
@@ -3615,7 +3993,7 @@ RSpec.describe Activities::RunAgentActivity do
           aggregate_failures do
             expect(error.type).to eq("PostRunBookkeepingFailed")
             expect(error.non_retryable).to be(true)
-            expect(error.message).to include("Post-run commit_uncommitted_changes failed after 1 attempts")
+            expect(error.message).to include("Post-run dependency_lockfile_inspection failed after 1 attempts")
             expect(error.message).to include("Containers::Provision::ProvisionError")
             expect(error.message).to include("not found")
           end
@@ -3668,6 +4046,7 @@ RSpec.describe Activities::RunAgentActivity do
         expect_change_detection_retry_logs(logger, operation: "commit_uncommitted_changes")
       end
 
+      # @spec TEMPORAL-ORCHESTRATION-005
       it "heartbeats during post-run bookkeeping after runner execution" do
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
 
@@ -3676,9 +4055,8 @@ RSpec.describe Activities::RunAgentActivity do
         activity.execute(agent_run_id: agent_run.id)
 
         expect(activity).to have_received(:with_periodic_heartbeat)
-          .with("post_run_bookkeeping", "claude_code")
-        expect(activity).not_to have_received(:with_periodic_heartbeat)
-          .with("post_run_bookkeeping", "claude_code", agent_run: agent_run)
+          .with("post_run_bookkeeping", "claude_code",
+            hash_including(agent_run: agent_run, on_cancellation: an_instance_of(Proc)))
       end
 
       it "persists the agent-recorded verification result before auto-commit" do
@@ -7491,6 +7869,26 @@ RSpec.describe Activities::RunAgentActivity do
 
         # The cache must produce distinct plans — not reuse the first one
         expect(plan_with_mcp).not_to eq(plan_without_mcp)
+      end
+    end
+  end
+
+  describe "#evaluate_pre_commit_requirements without runnable checks" do
+    [ :none, :performance_only, :after_commit_only ].each do |configuration|
+      it "avoids container inspection for #{configuration}" do # @spec CONTAINER-RUNTIME-085
+        requirements = case configuration
+        when :none then []
+        when :performance_only then [ instance_double(PreCommitRequirement, run_before_commit?: true, check_type: "performance_measurement") ]
+        else [ instance_double(PreCommitRequirement, run_before_commit?: false, check_type: "test") ]
+        end
+        expect(PreCommitRequirement).to receive(:resolve).once.and_return(requirements)
+        allow(PreCommitRequirements::Evaluate).to receive(:call).and_call_original
+        expect(activity).not_to receive(:reconnect_container)
+        expect(git_ops).not_to receive(:with_preserved_dependency_locks)
+
+        result = activity.send(:evaluate_pre_commit_requirements, agent_run)
+
+        expect(result).to eq(passed: true, results: [], blocking: false)
       end
     end
   end

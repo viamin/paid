@@ -87,6 +87,7 @@ class GithubClient
 
   class IncompleteReviewsError < Error; end
   class IncompleteComparisonError < Error; end
+  class ComparisonMovedError < IncompleteComparisonError; end
 
   COMPARE_FILE_LIMIT = 300
   COMPARISON_FILE_STATUSES = %w[added removed modified renamed copied changed unchanged].freeze
@@ -468,34 +469,36 @@ class GithubClient
     end.map(&:filename)
   end
 
-  # Lists files changed in a pull request with their full metadata (status,
-  # additions/deletions, and the unified diff patch), capped at +max_files+.
-  # Used by callers that need to reason about the diff itself (e.g. the
-  # verified-review pipeline's changed-line parsing), not just the file list.
+  # Compares the current named base and exact PR head, refusing incomplete
+  # evidence rather than truncating a historical provider file list.
   #
   # @param repo [String] Repository in "owner/name" format
   # @param number [Integer] Pull request number
-  # @param max_files [Integer] Cap on returned entries
-  # @return [Array<Hash>] :filename, :status, :additions, :deletions, :patch
-  def detailed_pull_request_files(repo, number, max_files: 100)
-    handle_errors do
-      with_auto_paginate { client.pull_request_files(repo, number) }
-    end.first(max_files).map do |file|
-      {
-        filename: file.filename,
-        status: file.status,
-        additions: file.additions,
-        deletions: file.deletions,
-        patch: file.patch
-      }
+  # @param max_files [Integer] Maximum complete file list accepted
+  # @param base_sha [String, nil] Admitted comparison base, when already captured
+  # @param head_sha [String, nil] Admitted review head, when already captured
+  # @return [Array<Hash>] :filename, :sha, :status, :additions, :deletions,
+  #   :changes, :patch, :previous_filename (see #detailed_compare_files)
+  # @spec REVIEW-VERIFY-007
+  def detailed_pull_request_files(repo, number, max_files: 100, base_sha: nil, head_sha: nil)
+    detailed_pull_request_comparison(repo, number, max_files:, base_sha:, head_sha:)[:files]
+  end
+
+  # Returns complete files and the merge base from one immutable comparison.
+  # @spec REVIEW-VERIFY-007
+  def detailed_pull_request_comparison(repo, number, max_files: 100, base_sha: nil, head_sha: nil)
+    refs = pull_request_ref_oids(repo, number, named_base: true)
+    raise IncompleteComparisonError, "Current pull request refs are unavailable" if refs[:base].blank? || refs[:head].blank?
+    if (base_sha && base_sha != refs[:base]) || (head_sha && head_sha != refs[:head])
+      raise ComparisonMovedError, "Pull request refs moved before comparison"
     end
+
+    detailed_compare_evidence(repo, refs[:base], refs[:head], max_files:)
   end
 
   # Lists files changed between two immutable commits with full metadata,
-  # refusing incomplete evidence above +max_files+. Unlike +detailed_pull_request_files+ (which reflects
-  # a pull request's *mutable* current head), this binds the diff to the exact
-  # SHAs the caller captured, so a concurrent head change cannot swap the
-  # evidence out from under a SHA-pinned assessment.
+  # refusing incomplete evidence above +max_files+. The caller supplies exact
+  # SHAs so a concurrent ref change cannot replace the captured evidence.
   #
   # @param repo [String] Repository in "owner/name" format
   # @param base [String] Base commit SHA
@@ -504,6 +507,16 @@ class GithubClient
   # @raise [IncompleteComparisonError] if the local or upstream limit prevents a complete listing
   # @return [Array<Hash>] :filename, :status, :additions, :deletions, :changes, :patch
   def detailed_compare_files(repo, base, head, max_files: 100)
+    detailed_comparison(repo, base, head, max_files:, require_merge_base: false)[:files]
+  end
+
+  # Returns the complete file list and merge base from the same provider read.
+  # @spec REVIEW-VERIFY-007
+  def detailed_compare_evidence(repo, base, head, max_files: 100)
+    detailed_comparison(repo, base, head, max_files:, require_merge_base: true)
+  end
+
+  def detailed_comparison(repo, base, head, max_files:, require_merge_base:)
     handle_errors do
       comparison = client.compare(repo, base, head)
       files = comparison.files
@@ -514,9 +527,15 @@ class GithubClient
         raise IncompleteComparisonError, "GitHub comparison file evidence is incomplete"
       end
 
-      compare_files_payload(files)
+      merge_base_sha = comparison.merge_base_commit&.sha
+      if require_merge_base && merge_base_sha.blank?
+        raise IncompleteComparisonError, "GitHub comparison merge base is unavailable"
+      end
+
+      { files: compare_files_payload(files), merge_base_sha: }
     end
   end
+  private :detailed_comparison
 
   # Compares two commits and returns the list of changed file paths.
   #
@@ -1169,15 +1188,15 @@ class GithubClient
     end
   end
 
-  # Reads immutable pull-request ref identities over GraphQL. Unlike REST GETs,
-  # this POST bypasses the shared HTTP cache and is suitable for freshness gates.
+  # Reads the recorded PR base and head over uncached GraphQL.
+  # named_base opts comparison readers into the current named branch tip.
   # @spec FOCUSED-RUN-011
-  def pull_request_ref_oids(repo, number)
+  def pull_request_ref_oids(repo, number, named_base: false)
     owner, name = repo.split("/", 2)
     query = <<~GRAPHQL
       query($owner: String!, $name: String!, $number: Int!) {
         repository(owner: $owner, name: $name) {
-          pullRequest(number: $number) { baseRefOid headRefOid }
+          pullRequest(number: $number) { baseRefOid baseRef { target { oid } } headRefOid }
         }
       }
     GRAPHQL
@@ -1186,7 +1205,8 @@ class GithubClient
     raise_graphql_errors(data, context: "reading refs for #{repo}##{number}")
     pull_request = data.dig("data", "repository", "pullRequest") || {}
 
-    { base: pull_request["baseRefOid"], head: pull_request["headRefOid"] }
+    base = named_base ? pull_request.dig("baseRef", "target", "oid") : pull_request["baseRefOid"]
+    { base: base, head: pull_request["headRefOid"] }
   end
 
   # Resolves a review thread on a pull request via GraphQL.
@@ -1865,6 +1885,27 @@ class GithubClient
     end
   end
 
+  # Includes both closing-keyword and manually linked Development issues.
+  # Repository identity is retained because issue numbers are only unique
+  # within a repository.
+  def pull_request_closing_issue_references(repo, number)
+    owner, name = repo.split("/", 2)
+    query = <<~GRAPHQL
+      query($owner: String!, $name: String!, $number: Int!, $after: String) {
+        repository(owner: $owner, name: $name) {
+          pullRequest(number: $number) {
+            closingIssuesReferences(first: 100, after: $after) {
+              nodes { number repository { nameWithOwner } }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        }
+      }
+    GRAPHQL
+    nodes = paginated_closing_issue_references(query, owner:, name:, number:)
+    nodes.map { |node| { repository: node.dig("repository", "nameWithOwner"), number: node["number"] } }
+  end
+
   # Fetches reactions on an issue (same API as PR reactions).
   #
   # @param repo [String] Repository in "owner/name" format
@@ -1873,6 +1914,33 @@ class GithubClient
   def issue_reactions(repo, number)
     pull_request_reactions(repo, number)
   end
+
+  private
+
+  def paginated_closing_issue_references(query, owner:, name:, number:)
+    nodes = []
+    after = nil
+    cursors = {}
+    loop do
+      data = graphql_request(query, owner:, name:, number:, after:)
+      raise_graphql_errors(data, context: "fetching closing issue references for #{owner}/#{name}##{number}")
+      connection = data.dig("data", "repository", "pullRequest", "closingIssuesReferences")
+      raise ApiError, "Closing issue references were unavailable" unless connection
+
+      nodes.concat(connection["nodes"] || [])
+      page_info = connection["pageInfo"] || {}
+      break unless page_info["hasNextPage"]
+
+      after = page_info["endCursor"]
+      raise ApiError, "Closing issue reference pagination returned no cursor" if after.blank?
+      raise ApiError, "Closing issue reference pagination repeated cursor" if cursors.key?(after)
+
+      cursors[after] = true
+    end
+    nodes
+  end
+
+  public
 
   # Fetches reactions on a specific issue comment.
   #

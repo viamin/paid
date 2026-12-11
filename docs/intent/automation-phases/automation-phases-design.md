@@ -122,6 +122,18 @@ A grant never bypasses review methods, CI requirements, merge rules, budgets,
 trust rules, tenant permissions, or scheduler safety holds — those are applied
 after the phase decision by the existing paths.
 
+## Report-only acceptance-audit authority
+
+An automatic `analyze_issue` run whose continuation request records
+`acceptance_audit` uses the delegated Merge/issue-closure policy captured at
+admission. Dequeue compares its captured signature with the current authority;
+it does not require Issue preparation when that separate authority remains
+valid. A request without a captured delegated signature retains the ordinary
+Issue preparation policy. The exception cannot authorize a coding goal.
+Dequeue and rollback reconciliation use the same effective-policy decision.
+Queue priority never converts an automatic audit into manual authorization.
+All ordinary continuation and scheduler guards still apply.
+
 ## Continuation grants
 
 `work_item_continuation_grants` is the durable record: project, work item

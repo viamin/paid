@@ -407,7 +407,12 @@ module Activities
             # Do not run infinite-loop detection here: the agent is no longer
             # producing output, so re-scanning the same stdout snapshots during
             # git bookkeeping can falsely classify a successful run as looping.
-            bookkeeping_result = with_periodic_heartbeat("post_run_bookkeeping", runner) do
+            bookkeeping_result = with_periodic_heartbeat(
+              "post_run_bookkeeping",
+              runner,
+              agent_run: agent_run,
+              on_cancellation: -> { execution_environment.stop_container(force: true) }
+            ) do
               # Evaluate pre-commit requirements against the working directory
               # before committing, so blocking failures prevent commits.
               # Review and audit goals retain their own validation, without
@@ -1839,7 +1844,12 @@ module Activities
       pre_agent_sha = capture_head_sha(execution_environment, agent_run)
 
       # @spec RUNNER-FALLBACK-019
-      with_periodic_heartbeat("preflight", runner) do
+      with_periodic_heartbeat(
+        "preflight",
+        runner,
+        agent_run: agent_run,
+        on_cancellation: -> { execution_environment.stop_container(force: true) }
+      ) do
         run_runner_preflight!(
           agent_run: agent_run,
           execution_environment: execution_environment,
@@ -1900,7 +1910,13 @@ module Activities
       # checkpoint heartbeats at runner attempt boundaries (lines 106, 129).
       # Runner calls can run for many minutes, so without periodic
       # heartbeats the 120s heartbeat_timeout would fire mid-execution.
-      result = with_periodic_heartbeat("executing", runner, agent_run: agent_run) do
+      result = with_periodic_heartbeat(
+        "executing",
+        runner,
+        agent_run: agent_run,
+        on_cancellation: -> { execution_environment.stop_container(force: true) },
+        on_heartbeat_failure: -> { execution_environment.cancel_current_execution }
+      ) do
         execution_environment.execute(
           command,
           timeout: effective_timeout,
@@ -1910,7 +1926,8 @@ module Activities
           preparation: command_preparation,
           **command_stdin_options(command_context, prompt, agent_run: agent_run),
           heartbeat_path: heartbeat.available? ? heartbeat.heartbeat_path : nil,
-          abort_patterns: aggregated_abort_patterns
+          abort_patterns: aggregated_abort_patterns,
+          cancellable: true
         )
       end
       stdout = normalize_output_text(result[:stdout])
@@ -3229,9 +3246,17 @@ module Activities
     #
     # The interval (default 30s) is well under the 120s heartbeat timeout
     # configured on the workflow side, giving plenty of margin.
+    # @spec TEMPORAL-ORCHESTRATION-034
     HEARTBEAT_INTERVAL = 30
+    HEARTBEAT_RPC_TIMEOUT = 10
 
-    def with_periodic_heartbeat(*details, interval: HEARTBEAT_INTERVAL, agent_run: nil)
+    def with_periodic_heartbeat(
+      *details,
+      interval: HEARTBEAT_INTERVAL,
+      agent_run: nil,
+      on_cancellation: nil,
+      on_heartbeat_failure: nil
+    )
       context = Temporalio::Activity::Context.current_or_nil
       return yield unless context
 
@@ -3287,15 +3312,33 @@ module Activities
       worker.report_on_exception = false
       canceled = false
       interrupted = false
+      heartbeat_delivered = false
       begin
         # Periodically heartbeat while the worker thread is still running.
         until worker.join(interval)
+          record_heartbeat_submission_started(agent_run, details) unless heartbeat_delivered
           begin
-            context.heartbeat(*details)
-            check_infinite_loop!(agent_run) if agent_run
+            deliver_heartbeat(context, details)
+          rescue Temporalio::Error::AsyncActivityCanceledError => error
+            next unless error.details.cancel_requested?
+
+            canceled = true
+            cancel_worker(on_cancellation, agent_run, details)
+            raise Temporalio::Error::CanceledError.new(error.message), cause: error
           rescue Temporalio::Error::CanceledError
             canceled = true
+            cancel_worker(on_cancellation, agent_run, details)
             raise
+          rescue StandardError => error
+            record_heartbeat_delivery_failure(agent_run, details, error)
+            interrupted = true
+            cancel_worker(on_heartbeat_failure, agent_run, details)
+            raise
+          end
+          record_heartbeat_delivered(agent_run, details) unless heartbeat_delivered
+          heartbeat_delivered = true
+          begin
+            check_infinite_loop!(agent_run) if agent_run && !%w[preflight post_run_bookkeeping].include?(details.first)
           rescue InfiniteLoopError
             # Mark as interrupted so the ensure block terminates the
             # worker instead of joining it (which would re-raise the
@@ -3311,36 +3354,23 @@ module Activities
         # than blocking indefinitely — this allows the activity to shut
         # down promptly during worker shutdown or workflow cancellation.
         if canceled
-          worker.join(5)
+          wait_for_worker(worker)
           if worker.alive?
             # Use Thread#raise instead of Thread#kill so that ensure blocks
             # in the worker (e.g., Docker exec teardown) still execute.
             worker.raise(Interrupt)
-            worker.join(5)
+            wait_for_worker(worker)
             # Last resort if the thread is stuck in an uninterruptible call.
             worker.kill if worker.alive?
           end
         elsif interrupted
-          # Worker is still running — send Interrupt so the container
-          # stops, then wait briefly for cleanup.
-          #
-          # NOTE: Thread.raise(Interrupt) is a best-effort signal here.
-          # Containers::Provision#execute uses a watchdog that stops the
-          # container to unblock blocking I/O (Thread.raise is unreliable
-          # with Excon's blocking reads). For infinite-loop termination
-          # the container exec has typically already produced output and
-          # returned, so the Interrupt suffices. If the exec is mid-stream,
-          # the container's own wall-clock timeout will eventually stop it.
-          # A more robust approach would accept a cancellation proc to
-          # directly stop the container; tracked for future improvement.
           worker.raise(Interrupt) if worker.alive?
           # Poll instead of worker.join — Interrupt inherits from
           # SignalException (not StandardError), so Thread#join can
           # propagate it to the calling thread and mask the
           # InfiniteLoopError already in flight. Thread#value has the
           # same issue. Polling with alive? avoids both problems.
-          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
-          sleep(0.05) while worker.alive? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+          wait_for_worker(worker)
           worker.kill if worker.alive?
         else
           worker.join
@@ -3353,6 +3383,61 @@ module Activities
       # intentionally interrupted (infinite loop) — re-raising the
       # Interrupt would mask the InfiniteLoopError already propagating.
       worker.value unless interrupted
+    end
+
+    def record_heartbeat_submission_started(agent_run, details)
+      return unless agent_run
+
+      logger.info(
+        message: "agent_execution.heartbeat_submission_started",
+        agent_run_id: agent_run.id,
+        stage: details.first.to_s
+      )
+    end
+
+    def deliver_heartbeat(context, details)
+      context.heartbeat(*details)
+      Paid.temporal_worker_client
+        .async_activity_handle(context.info.task_token)
+        .heartbeat(
+          *details,
+          rpc_options: Temporalio::Client::RPCOptions.new(timeout: HEARTBEAT_RPC_TIMEOUT)
+        )
+    end
+
+    def wait_for_worker(worker, timeout: 5)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+      sleep(0.05) while worker.alive? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+    end
+
+    def record_heartbeat_delivered(agent_run, details)
+      return unless agent_run
+
+      logger.info(
+        message: "agent_execution.heartbeat_delivered",
+        agent_run_id: agent_run.id,
+        stage: details.first.to_s
+      )
+    end
+
+    def record_heartbeat_delivery_failure(agent_run, details, error)
+      logger.warn(
+        message: "agent_execution.heartbeat_delivery_failed",
+        agent_run_id: agent_run&.id,
+        stage: details.first.to_s,
+        error_class: error.class.name
+      )
+    end
+
+    def cancel_worker(callback, agent_run, details)
+      callback&.call
+    rescue StandardError => error
+      logger.warn(
+        message: "agent_execution.heartbeat_cancellation_failed",
+        agent_run_id: agent_run&.id,
+        stage: details.first.to_s,
+        error_class: error.class.name
+      )
     end
 
     # @spec RUNNER-FALLBACK-002
@@ -3909,8 +3994,26 @@ module Activities
     # Evaluates pre-commit requirements for the agent run.
     # Returns a hash with :passed, :results, and :blocking keys.
     def evaluate_pre_commit_requirements(agent_run)
-      PreCommitRequirements::Evaluate.call(agent_run: agent_run)
+      return { passed: true, results: [], blocking: false } if PreCommitRequirements::Evaluate.requirements_for(agent_run).empty?
+
+      execution_environment = with_change_detection_retry(agent_run, operation: "dependency_lockfile_inspection") do
+        reconnect_container(agent_run)
+      end
+      git_ops = Containers::GitOperations.new(container_service: execution_environment, agent_run: agent_run)
+      git_ops.with_preserved_dependency_locks do
+        PreCommitRequirements::Evaluate.call(agent_run: agent_run)
+      end
+    rescue Temporalio::Error::CanceledError
+      raise
+    rescue Containers::GitOperations::Error => e
+      raise Temporalio::Error::ApplicationError.new(
+        "Post-run dependency lockfile validation failed: #{e.message}",
+        type: POST_RUN_BOOKKEEPING_ERROR_TYPE,
+        non_retryable: true
+      )
     rescue => e
+      raise if e.is_a?(Temporalio::Error::ApplicationError) && e.type == POST_RUN_BOOKKEEPING_ERROR_TYPE
+
       logger.warn(
         message: "agent_execution.pre_commit_evaluation_failed",
         agent_run_id: agent_run.id,
@@ -3950,6 +4053,8 @@ module Activities
       begin
         attempt += 1
         yield(attempt)
+      rescue Temporalio::Error::CanceledError
+        raise
       rescue StandardError => e
         transient = transient_container_error?(e)
 
@@ -4414,6 +4519,7 @@ module Activities
       {
         "sufficient_context": true or false,
         "comment_body": "Markdown comment with implementation context or concise numbered questions",
+        "repair_target": "Concrete, assessable repair criterion when the issue contains a pending repair acceptance target",
         "questions": [
           {
             "question": "One short standalone question?",
@@ -4439,6 +4545,13 @@ module Activities
       - ...
       ### Suggested approach
       - ...
+
+      When the issue contains `## Repair acceptance target` followed by `Pending trusted incident analysis.`,
+      include a non-empty `repair_target`. Ground it in the recorded incident and the owning
+      codebase intent. It must be a concrete criterion that an acceptance audit can assess;
+      do not claim that the incident has recovered. If the incident lacks enough context,
+      make the target a specific clarification or technical investigation with an owner and
+      a release condition. Do not add this field for ordinary issues.
 
       If sufficient_context is false, include a non-empty `questions` array and
       make comment_body include the same concise numbered question labels:

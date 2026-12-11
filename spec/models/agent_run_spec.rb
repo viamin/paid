@@ -900,6 +900,17 @@ RSpec.describe AgentRun do
 
           expect(run.tdd_phase).to be_nil
         end
+
+        it "scopes a purpose-bound review to the red-phase test contract" do # @spec TDD-PR-008
+          run = create(:agent_run, :review_goal, project: project,
+            external_metadata: { "tdd_review_purpose" => "test_contract" })
+
+          expect(run.tdd_test_review?).to be(true)
+          expect(run.send(:prompt_for_review)).to include(
+            "Do not require production implementation",
+            "local test capability is unavailable"
+          )
+        end
       end
 
       describe "#tdd_test_writing_phase?" do
@@ -1213,6 +1224,14 @@ RSpec.describe AgentRun do
       it "returns true for failed status with Clone failed" do
         agent_run = build(:agent_run, :failed,
           error_message: "Clone failed: could not resolve host")
+
+        expect(agent_run.operational_failure?).to be true
+      end
+
+      # @spec CONTAINER-RUNTIME-085
+      it "returns true for post-run lockfile inspection reconnect failures" do
+        agent_run = build(:agent_run, :failed,
+          error_message: "Post-run dependency_lockfile_inspection failed after 1 attempts: Containers::Provision::ProvisionError: not found")
 
         expect(agent_run.operational_failure?).to be true
       end
@@ -1795,6 +1814,35 @@ RSpec.describe AgentRun do
     end
 
     describe "#cancel!" do
+      # @spec PARTIAL-CLOSEOUT-070
+      it "merges partial cancellation metadata with the current locked record" do
+        run = create(:agent_run, external_metadata: { "existing" => true, "replace" => "old" })
+        described_class.find(run.id).update!(external_metadata: run.external_metadata.merge("concurrent" => true))
+
+        run.cancel!(external_metadata: { "replace" => "new", "authorization_withdrawn" => true })
+
+        expect(run.reload.external_metadata).to eq(
+          "existing" => true, "concurrent" => true, "replace" => "new", "authorization_withdrawn" => true
+        )
+      end
+
+      # @spec PARTIAL-CLOSEOUT-070
+      it "preserves metadata when cancellation supplies no additions" do
+        run = create(:agent_run, external_metadata: { "existing" => true })
+
+        run.cancel!
+
+        expect(run.reload.external_metadata).to eq("existing" => true)
+      end
+
+      # @spec PARTIAL-CLOSEOUT-070
+      it "does not merge metadata into an already terminal run" do
+        run = create(:agent_run, :completed, external_metadata: { "existing" => true })
+
+        expect(run.cancel!(external_metadata: { "new" => true })).to be false
+        expect(run.reload.external_metadata).to eq("existing" => true)
+      end
+
       it "sets status to cancelled with duration" do
         started_time = 5.minutes.ago
         agent_run = create(:agent_run, status: "running", started_at: started_time)
@@ -2476,7 +2524,123 @@ RSpec.describe AgentRun do
 
         run.clear_execution_environment_reference_if_unchanged!("stale-container")
 
+        expect(run).to have_attributes(container_id: "stale-container", container_host: "local")
+        expect(run).not_to be_changed
         expect(run.reload).to have_attributes(container_id: "replacement", container_host: "remote")
+      end
+
+      # @spec CONTAINER-RUNTIME-016 IMMUTABLE-IMAGE-002
+      it "retains image provenance during terminal cleanup" do
+        metadata = { "runtime_image" => { "resolved_image" => "runtime:old" } }
+        run.update_column(:external_metadata, metadata)
+
+        expect(run.clear_execution_environment_reference_if_unchanged!("stale-container")).to be(true)
+
+        expect(run.reload).to have_attributes(container_id: nil, container_host: nil, external_metadata: metadata)
+      end
+
+      # @spec CONTAINER-RUNTIME-016 IMMUTABLE-IMAGE-002
+      it "does not re-record a stale service's image after its container was replaced" do
+        metadata = { "runtime_image" => { "resolved_image" => "runtime:new" }, "concurrent" => true }
+        described_class.where(id: run.id).update_all(container_id: "replacement", external_metadata: metadata)
+
+        expect(run.record_runtime_image_selection!({ "resolved_image" => "runtime:old" })).to be(false)
+
+        expect(run).not_to be_changed
+        expect(run.reload.external_metadata).to eq(metadata)
+      end
+
+      # @spec IMMUTABLE-IMAGE-002
+      it "records the owned image without overwriting concurrent metadata or unrelated unsaved fields" do
+        described_class.where(id: run.id).update_all(external_metadata: { "concurrent" => true })
+        run.custom_prompt = "unsaved fixture prompt"
+
+        expect(run.record_runtime_image_selection!({ "resolved_image" => "runtime:current" })).to be(true)
+
+        expect(run.external_metadata).to eq("concurrent" => true, "runtime_image" => { "resolved_image" => "runtime:current" })
+        expect(run.changes.keys).to contain_exactly("custom_prompt")
+        expect(run.reload.external_metadata).to include("concurrent" => true)
+      end
+
+      context "with a persisted runner handle" do
+        let(:handle) { { "identifier" => "stale-container", "runner_type" => "local_docker" } }
+
+        before { run.update_column(:runner_handle, handle) }
+
+        # @spec CONTAINER-RUNTIME-016 IMMUTABLE-IMAGE-002
+        it "acknowledges only owned runner fields and removes only the stored image selection" do
+          run.update_column(:external_metadata, { "runtime_image" => { "resolved_image" => "runtime:old" } })
+          described_class.where(id: run.id).update_all(external_metadata: run.external_metadata.merge("concurrent" => true))
+          run.custom_prompt = "unsaved fixture prompt"
+
+          expect(run.send(:clear_execution_environment_reference_for_runner_if_unchanged!, "stale-container", handle,
+            clear_runtime_image: true)).to be(true)
+
+          expect(run).to have_attributes(container_id: nil, container_host: nil, runner_handle: nil, external_metadata: { "concurrent" => true })
+          expect(run.changes.keys).to contain_exactly("custom_prompt")
+          expect(run.reload.external_metadata).to eq("concurrent" => true)
+        end
+
+        # @spec CONTAINER-RUNTIME-016 IMMUTABLE-IMAGE-002
+        it "preserves a changed runner handle even when its container identifier is unchanged" do
+          metadata = { "runtime_image" => { "resolved_image" => "runtime:new" }, "concurrent" => true }
+          replacement_handle = handle.merge("generation" => "replacement")
+          described_class.where(id: run.id).update_all(runner_handle: replacement_handle, external_metadata: metadata)
+
+          expect(run.send(:clear_execution_environment_reference_for_runner_if_unchanged!, "stale-container", handle,
+            clear_runtime_image: true)).to be(false)
+
+          expect(run).to have_attributes(container_id: "stale-container", runner_handle: handle)
+          expect(run).not_to be_changed
+          expect(run.reload).to have_attributes(container_id: "stale-container", runner_handle: replacement_handle, external_metadata: metadata)
+        end
+      end
+
+      context "when clearing a missing environment for replacement" do
+        let(:old_metadata) { { "runtime_image" => { "resolved_image" => "runtime:old" }, "note" => "old" } }
+
+        before do
+          run.update_column(:external_metadata, old_metadata)
+        end
+
+        # @spec CONTAINER-RUNTIME-016 IMMUTABLE-IMAGE-002
+        it "clears only the owned image while retaining concurrently recorded metadata" do
+          described_class.where(id: run.id).update_all(external_metadata: old_metadata.merge("note" => "new", "concurrent" => true))
+          run.custom_prompt = "unsaved fixture prompt"
+
+          expect(run.send(:reconcile_missing_container!)).to be(true)
+
+          persisted = described_class.find(run.id)
+          expect(persisted).to have_attributes(container_id: nil, container_host: nil,
+            external_metadata: { "note" => "new", "concurrent" => true })
+          expect(run.external_metadata).to eq(persisted.external_metadata)
+          expect(run.changes.keys).to contain_exactly("custom_prompt")
+          expect(run.custom_prompt).to eq("unsaved fixture prompt")
+          expect(persisted.custom_prompt).not_to eq("unsaved fixture prompt")
+        end
+
+        # @spec CONTAINER-RUNTIME-016 IMMUTABLE-IMAGE-002
+        it "preserves a concurrent replacement and leaves the stale instance unacknowledged" do
+          replacement = { "runtime_image" => { "resolved_image" => "runtime:new" }, "concurrent" => true }
+          described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote", external_metadata: replacement)
+
+          expect(run.send(:reconcile_missing_container!)).to be(false)
+
+          expect(run).to have_attributes(container_id: "stale-container", container_host: "local", external_metadata: old_metadata)
+          expect(run).not_to be_changed
+          expect(described_class.find(run.id)).to have_attributes(container_id: "replacement", container_host: "remote", external_metadata: replacement)
+        end
+
+        [ "legacy metadata", %w[runtime_image retained] ].each do |metadata|
+          # @spec CONTAINER-RUNTIME-016 IMMUTABLE-IMAGE-002
+          it "retains non-object metadata #{metadata.inspect} while clearing owned references" do
+            run.update_column(:external_metadata, metadata)
+
+            expect(run.send(:reconcile_missing_container!)).to be(true)
+
+            expect(run.reload).to have_attributes(container_id: nil, container_host: nil, external_metadata: metadata)
+          end
+        end
       end
     end
 
@@ -2491,6 +2655,7 @@ RSpec.describe AgentRun do
           delete: true,
           refresh!: true,
           info: { "State" => { "Running" => true, "ExitCode" => 0 } },
+          json: {},
           exec: [ [], [], 0 ]
         )
       end
@@ -2679,6 +2844,26 @@ RSpec.describe AgentRun do
           resource = ExecutionResource.find_by(agent_run: agent_run)
           expect(resource.state).to eq("cleanup_pending")
           expect(resource.last_cleanup_error).to include("Could not confirm cleanup")
+        end
+
+        # @spec CONTAINER-RUNTIME-016 IMMUTABLE-IMAGE-002 RUNNER-FALLBACK-014
+        it "does not provision over a replacement recorded while stale cleanup finishes" do
+          old_metadata = { "runtime_image" => { "resolved_image" => "runtime:old" } }
+          replacement_metadata = { "runtime_image" => { "resolved_image" => "runtime:new" }, "concurrent" => true }
+          agent_run = create(:agent_run, worktree_path: worktree_path, container_id: "stale-container",
+            container_host: "local", external_metadata: old_metadata)
+          stale = dead_container_double("stale-container")
+          allow(Docker::Container).to receive(:get).with("stale-container").and_return(stale)
+          allow(stale).to receive(:delete) do
+            described_class.where(id: agent_run.id).update_all(container_id: "replacement", container_host: "local",
+              external_metadata: replacement_metadata)
+            true
+          end
+          expect(Docker::Container).not_to receive(:create)
+
+          expect(agent_run.provision_container).to be_nil
+
+          expect(agent_run.reload).to have_attributes(container_id: "replacement", external_metadata: replacement_metadata)
         end
 
         def with_synthetic_codex_auth
@@ -3443,6 +3628,29 @@ RSpec.describe AgentRun do
           resource = ExecutionResource.find_by(agent_run: agent_run)
           expect(resource.state).to eq("cleanup_pending")
           expect(resource.last_cleanup_error).to include("Could not confirm cleanup")
+        end
+
+        # @spec CONTAINER-RUNTIME-016 IMMUTABLE-IMAGE-002 RUNNER-FALLBACK-014
+        it "does not provision over a replacement recorded while runner cleanup finishes" do
+          agent_run = create(:agent_run, worktree_path: worktree_path,
+            container_id: "runner-container-123", container_host: "local")
+          original_handle = build_handle(agent_run)
+          replacement_handle = build_handle(agent_run, identifier: "replacement")
+          metadata = { "runtime_image" => { "resolved_image" => "runtime:new" }, "concurrent" => true }
+          agent_run.update!(runner_handle: original_handle.to_storage)
+          FeatureFlags.enable!(:execution_runner_enabled, project: agent_run.project)
+          allow(mock_runner).to receive(:running?).and_return(false)
+          allow(mock_runner).to receive(:cleanup).with(handle: original_handle, force: true) do
+            described_class.where(id: agent_run.id).update_all(container_id: "replacement",
+              runner_handle: replacement_handle.to_storage, external_metadata: metadata)
+            true
+          end
+          expect(mock_runner).not_to receive(:provision)
+
+          expect(agent_run.provision_container).to be_nil
+
+          expect(agent_run.reload).to have_attributes(container_id: "replacement",
+            runner_handle: replacement_handle.to_storage, external_metadata: metadata)
         end
 
         it "cleans up a dead environment and provisions fresh from the runner handle" do

@@ -121,4 +121,129 @@ RSpec.describe PullRequests::TechnicalMergeBlockers do
     }.to raise_error(ArgumentError, /changed/)
     expect(described_class.entries(issue.reload).sole.fetch("reason")).to eq("A newly reproduced failure")
   end
+
+  describe "technical acceptance follow-ups" do # @spec AUTO-MERGE-012
+    let(:checks) { [ { id: 11, name: "CI", status: "completed", conclusion: "success" } ] }
+    let(:evidence) { described_class.followup_evidence(issue:, head_sha: head, checks:) }
+
+    before do
+      record
+      stub_request(:post, %r{\Ahttps://api\.github\.com/repos/#{Regexp.escape(project.full_name)}/issues/\d+/labels})
+        .to_return(status: 200, body: "[]", headers: { "Content-Type" => "application/json" })
+    end
+
+    def previous_attempt(snapshot, **attributes)
+      create(:agent_run, project:, issue:, goal: "create_pr", source_pull_request_number: issue.github_number,
+        status: "completed", started_at: 1.minute.ago,
+        external_metadata: { "technical_merge_blocker_followup" => snapshot }, **attributes)
+    end
+
+    it "offers exact-version work on the current PR without activating its owner issue" do
+      expect(evidence).to include("issue_id" => issue.id, "pull_request_number" => issue.github_number,
+        "head_sha" => head, "entries" => described_class.entries(issue))
+      expect(owner.reload.agent_runs).to be_empty
+      expect(described_class.blocked?(issue.reload)).to be(true)
+    end
+
+    it "suppresses a repeated started attempt for the same evidence" do
+      previous_attempt(evidence)
+      expect(described_class.followup_evidence(issue:, head_sha: head, checks:)).to be_nil
+    end
+
+    it "suppresses a queued attempt for the same evidence" do
+      create(:agent_run, :queued, project:, issue:, goal: "create_pr",
+        source_pull_request_number: issue.github_number,
+        external_metadata: { "technical_merge_blocker_followup" => evidence })
+
+      expect(described_class.followup_evidence(issue:, head_sha: head, checks:)).to be_nil
+    end
+
+    it "reconsiders a new head through ordinary follow-up limits" do
+      previous_attempt(evidence)
+      expect(described_class.followup_evidence(issue:, head_sha: "b" * 40, checks:)).to be_present
+    end
+
+    it "reconsiders a materially changed check observation" do
+      previous_attempt(evidence)
+      expect(described_class.followup_evidence(issue:, head_sha: head, checks: [ checks.first.merge(id: 12) ])).to be_present
+    end
+
+    it "reconsiders a replacement blocker version" do
+      previous_attempt(evidence)
+      record(reason: "A newly verified failure")
+      expect(described_class.followup_evidence(issue:, head_sha: head, checks:)).to be_present
+    end
+
+    it "does not permanently consume work cancelled before execution" do
+      previous_attempt(evidence, status: "cancelled", started_at: nil)
+      expect(described_class.followup_evidence(issue:, head_sha: head, checks:)).to be_present
+    end
+
+    it "does not interpret unavailable check data as empty successful evidence" do
+      expect(described_class.followup_evidence(issue:, head_sha: head, checks: nil)).to be_nil
+      expect(described_class.followup_evidence(issue:, head_sha: head, checks: [])).to be_nil
+    end
+
+    it "waits for pending checks" do
+      checks.first.merge!(status: "in_progress", conclusion: nil)
+      expect(evidence).to be_nil
+    end
+
+    it "respects a paused responsible issue" do
+      owner.update!(paused: true)
+      expect(evidence).to be_nil
+    end
+
+    it "refuses an invalid stored blocker" do
+      issue.update_column(:technical_merge_blockers, [ { "key" => "broken" } ])
+      expect(evidence).to be_nil
+    end
+
+    it "refuses an owner from another project" do
+      entries = described_class.entries(issue)
+      entries.first["owner_issue_id"] = create(:issue).id
+      issue.update_column(:technical_merge_blockers, entries)
+      expect(evidence).to be_nil
+    end
+
+    it "does not manufacture work from the derived main-CI stop" do
+      issue.update!(technical_merge_blockers: [])
+      allow(MainCi::MergeGate).to receive(:blocked?).with(issue).and_return(true)
+      expect(evidence).to be_nil
+      expect(described_class.blocked?(issue)).to be(true)
+    end
+
+    it "rejects stale head and entry versions before starting queued work" do
+      snapshot = evidence
+      expect(described_class.followup_current?(issue:, evidence: snapshot, head_sha: "b" * 40)).to be(false)
+      record(reason: "Replacement stop")
+      expect(described_class.followup_current?(issue:, evidence: snapshot, head_sha: head)).to be(false)
+    end
+
+    it "rejects removed blockers and newly paused owners" do
+      snapshot = evidence
+      owner.update!(paused: true)
+      expect(described_class.followup_current?(issue:, evidence: snapshot, head_sha: head)).to be(false)
+      issue.update!(technical_merge_blockers: [])
+      expect(described_class.followup_current?(issue:, evidence: snapshot, head_sha: head)).to be(false)
+    end
+
+    it "does not transfer task evidence to another PR" do
+      snapshot = evidence.merge("issue_id" => issue.id + 1)
+      expect(described_class.followup_current?(issue:, evidence: snapshot, head_sha: head)).to be(false)
+    end
+
+    it "keeps acceptance actionable after its responsible issue closes" do
+      owner.update!(github_state: "closed")
+      expect(evidence).to be_present
+      expect(described_class.blocked?(issue.reload)).to be(true)
+    end
+
+    it "normalizes check ordering rather than creating work for the same observation" do
+      second = { id: 12, name: "Security", status: "completed", conclusion: "success" }
+      snapshot = described_class.followup_evidence(issue:, head_sha: head, checks: checks + [ second ])
+      previous_attempt(snapshot)
+      expect(described_class.followup_evidence(issue:, head_sha: head, checks: [ second ] + checks)).to be_nil
+    end
+  end
 end

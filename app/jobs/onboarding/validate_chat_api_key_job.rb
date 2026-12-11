@@ -6,7 +6,7 @@ module Onboarding
   # harness performs its normal runner health check in the background.
   # @spec ONBOARD-CHAT-003
   class ValidateChatApiKeyJob < ApplicationJob
-    queue_as :default
+queue_as :within_30_seconds
 
     discard_on ActiveRecord::RecordNotFound
 

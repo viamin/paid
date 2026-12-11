@@ -29,6 +29,17 @@ RSpec.describe Automation::Strategies::AutoReview do
     expect(evaluate.to_h).to eq(decisions: [ { type: "noop" } ])
   end
 
+  it "queues technical acceptance through the existing PR follow-up and accounting path" do # @spec AUTO-MERGE-012
+    evidence = { technical_merge_blocker_followup: { head_sha: "a" * 40, entries: [] } }
+    result = evaluate(scan: { issue_id: pull_request.id, pr_number: 42, phase: "ready",
+      focus: "general", triggers: [ { type: "technical_merge_blocker", evidence: } ] }).to_h
+
+    expect(result[:decisions]).to include(hash_including(type: "queue_create_pr_run",
+      issue_id: pull_request.id, source_pull_request_number: 42, focus_evidence: evidence))
+    expect(result[:decisions]).to include(hash_including(type: "record_pr_followup", issue_id: pull_request.id))
+    expect(result[:decisions].pluck(:type)).not_to include("merge", "queue_review_run")
+  end
+
   describe "trigger routing" do
     # @spec PR-ESCALATION-032
     it "carries failure-streak recovery provenance into the dismissal decision" do

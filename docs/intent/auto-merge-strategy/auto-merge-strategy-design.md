@@ -37,7 +37,10 @@ settle it, and the pull-request, run, and issue evidence in a durable
 operator-visible update; the label remains the merge blocker. Held PRs appear
 in the Inbox's merge-approval lane with a human-review summary, even if
 ordinary approval/check signals have not yet been evaluated. A human releases
-the hold by removing the label.
+the hold by removing the label. A terminal execution stop on a draft PR remains
+technical-recovery work and does not itself create a merge decision, but it
+does not absorb or suppress an explicit `paid-hold-review`: the recovery action
+and the concrete human-only decision remain independently visible.
 
 Technical merge blockers are Paid state on the pull request, independent of
 GitHub labels and label integration mode. Each bounded entry identifies a stable
@@ -57,6 +60,40 @@ that state does not create a human-approval Inbox item. Agents use this path for
 technical acceptance/integration stops instead of `paid-hold-review`. Existing
 labels are never automatically reclassified from prose. Converting a verified
 technical hold requires enforcing its internal replacement before label removal.
+
+### Technical acceptance follow-up
+
+An otherwise idle ready PR with valid explicit technical blockers is eligible for
+an ordinary PR follow-up. The run targets that PR; its responsible same-project
+issue is a reference, not authorization to activate another work item. Derived
+main-CI diagnostics are not work requests. Missing or paused owners, malformed
+state, unavailable checks, and pending checks remain technical waits.
+
+The scanner passes the current head, exact blocker entries and stable check
+identities/status/conclusions through the existing focus-evidence payload. Queue
+admission stores that snapshot on the normal run. A started attempt with the
+same snapshot suppresses repeated polling. A changed head, blocker version, or
+check observation permits reconsideration under the existing follow-up limits.
+Unstarted cancellations do not permanently consume the work.
+
+Queue and dequeue revalidate the task before execution. Changed head or entries
+invalidate unstarted work; unavailable provider data defers it. Running work is
+not cancelled. The prompt asks the delegated agent to verify release conditions,
+record attributable evidence, and resolve only the matching version through the
+public tool. Evidence-only work does not require a fabricated source edit.
+Neither a queued task nor green CI resolves a blocker or grants merge approval.
+Provider-read failures defer only that follow-up, allowing the remaining poll
+decisions to proceed. Handled provider outages log at warn severity;
+authentication failures retain error severity so credential repair is visible.
+Existing scan trust, pauses, phase policy, pending-review gates, deduplication,
+budgets, capacity, human holds and final merge gates remain authoritative.
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Reuse PR follow-ups | Activate the responsible issue | Keeps same-work authority and avoids duplicate implementation PRs. |
+| Snapshot existing internal entries | Interpret diagnostic prose | Bounds work and preserves separate main-repair controls. |
+| Reuse run history and follow-up limits | Add a recovery ledger or scheduler | Existing retry and admission boundaries already own this work. |
+| Agent verifies release conditions | Clear on green CI | Semantic acceptance requires evidence beyond check status. |
 
 This segment captures the shipped behavior rather than the abandoned umbrella
 PR strategy discussed in RDR-022.
@@ -261,7 +298,14 @@ inventory or the per-path evidence cannot be held within the established
 bounds, or when path metadata contains control characters that could forge
 inventory lines, the assessment fails closed before the harness call with an
 explicit input-coverage reason rather than sending hidden or truncated
-evidence. Output validation stays strict and mechanical: every actual result
+evidence. Mechanically verified imports remain in the complete input inventory
+but need not be repeated in the model's output. Paid assembles those proven
+paths into the final result; the model must still return approval or rejection
+and classify every unverified path. Empty model arrays cannot approve a request
+without a successful semantic response or account for an unverified path.
+Response path arrays contain only nonempty strings; invalid fields or members
+are refused before filling in imports, without coercion or silent removal.
+Output validation stays strict and mechanical: every actual result
 path must be accounted for, a path outside the base-import range cannot be
 claimed as a base import, a blob-verified import cannot be classified as
 repair-authored, and malformed or path-incomplete results classify as
@@ -355,6 +399,11 @@ Exact-range assessment reuse requires a fresh match of those identities.
 
 ## Standalone reassessment deadline
 
+Standalone reassessment binds comparisons and evidence reuse to uncached base
+and head refs, then rechecks both before publication. Normalized PR metadata
+cannot establish those identities. Missing refs or a moved range retain the
+scope stop within the existing deadline.
+
 Artifact-only scope recovery shares its existing 45-second perform ceiling across
 provider reads, comparisons, isolated semantic work and immutable publication.
 Comparison and setup time cannot grant a fresh inference budget. The assessor
@@ -363,6 +412,9 @@ ordinary adapter error handlers cannot turn into a retry. Expiration yields
 unavailable evidence only while bounded publication remains possible; otherwise
 the existing finite job retry path retains the unresolved scope stop. Structured
 phase timing names the boundary and elapsed budget without provider content.
+Timeout evidence also retains the expired phase in its existing explanation.
+If publication cannot finish, the terminal error retains that phase; historical
+immutable evidence is not rewritten to add diagnostics.
 This does not renew the producer, allow coding, or change retry allowances.
 
 The standalone job's existing timeout wraps tenant/query-monitor setup as well
@@ -371,3 +423,16 @@ model resolution reduces the provider allocation, and late responses are not
 accepted. Scope consumer protocol 3 requires the inherited job wrapper and all
 assessor components, plus text deadline protocol 1. Missing or mixed loaded
 capabilities prevent new automatic admission without charging an allowance.
+
+## Transient CI retry attempts
+
+An authorized transient GitHub Actions retry reruns the complete workflow through
+GitHub's existing rerun endpoint. Passing sibling jobs can produce plans and
+reports bound to their workflow attempt; retrying only failed jobs leaves those
+receipts stale when the final aggregator verifies the new attempt. Regenerating
+the workflow keeps that provenance consistent without weakening validation.
+
+Run-ID deduplication, transient classification, cooldowns, authorization and
+existing budgets remain in force. A retry does not grant approval or make checks
+green. The evidence verifier continues to require matching run, head, base,
+candidate, plan and attempt identities.

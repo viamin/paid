@@ -341,8 +341,10 @@ RSpec.describe PartialCloseouts::Reconcile do
 
     described_class.call(agent_run: run, assessment: gaps([ mixed_case_gap ]))
 
+    replayed_run = AgentRun.find(run.id)
+    allow(replayed_run.project).to receive(:client).and_return(client)
     expect {
-      described_class.call(agent_run: AgentRun.find(run.id), assessment: gaps([ mixed_case_gap ]))
+      described_class.call(agent_run: replayed_run, assessment: gaps([ mixed_case_gap ]))
     }.not_to raise_error
     expect(parent.issue_dependencies.where(depends_on_owner: "viamin", depends_on_repo: "agent-harness", depends_on_number: 517).count).to eq(1)
   end
@@ -525,9 +527,7 @@ RSpec.describe PartialCloseouts::Reconcile do
   end
 
   it "raises the intended validation when the agent gap omits a title" do
-    created = OpenStruct.new(number: 446, html_url: "https://example.test/issues/446", id: 446, title: "Fallback", body: "")
-    allow(client).to receive(:create_issue).and_return(created)
-    allow(Issues::UpsertFromGithub).to receive(:call).and_return(create(:issue, project: project, github_number: 446))
+    allow(client).to receive(:create_issue)
 
     expect {
       described_class.call(agent_run: run, assessment: gaps([ { "criterion" => "dispatch", "body" => "Wire dispatch" } ]))
@@ -590,6 +590,140 @@ RSpec.describe PartialCloseouts::Reconcile do
     )
   end
 
+  # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
+  it "preserves local, tracked cross-project, and unresolved external target identities" do
+    local = create(:issue, project:, github_number: 4, github_state: "open")
+    crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")
+    tracked = create(:issue, project: crystalball, github_number: 3, github_state: "open")
+    create(:issue_dependency, issue: parent, depends_on_issue: local, requires_deployment: true)
+    create(:issue_dependency, issue: parent, depends_on_issue: tracked, requires_deployment: true)
+    create(:issue_dependency, issue: parent, depends_on_issue: nil,
+      depends_on_owner: "other", depends_on_repo: "external", depends_on_number: 3)
+
+    described_class.call(agent_run: run, assessment: gaps([]))
+
+    local_references, qualified_references = Issues::ParseDependencies.extract(body: updated_body.sole)
+    expect(local_references).to eq(4 => true)
+    expect(qualified_references).to eq({ [ "viamin", "crystalball", 3 ] => true, [ "other", "external", 3 ] => false })
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
+  it "publishes a tracked upstream target with its issue repository identity" do
+    upstream_project = create(:project, :upstream_pr_target, account: project.account,
+      owner: "contributor", repo: "paid-fork", upstream_full_name: "viamin/paid")
+    tracked = create(:issue, project: upstream_project, github_number: 3, github_state: "open")
+    direct_project = create(:project, account: project.account, owner: "viamin", repo: "paid")
+    create(:issue, project: direct_project, github_number: 3, github_state: "open")
+    create(:issue_dependency, issue: parent, depends_on_issue: tracked)
+
+    described_class.call(agent_run: run, assessment: gaps([]))
+
+    parent.update!(body: updated_body.sole)
+    Issues::ParseDependencies.call(issue: parent)
+
+    local_references, qualified_references = Issues::ParseDependencies.extract(body: parent.body)
+    expect(local_references).to be_empty
+    expect(qualified_references).to eq([ "viamin", "paid", 3 ] => false)
+    expect(parent.reload.dependencies).to contain_exactly(tracked)
+    expect(parent.issue_dependencies.where(depends_on_issue_id: nil)).to be_empty
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
+  it "preserves a tracked project binding when projects share the source repository" do
+    upstream_project = create(:project, :upstream_pr_target, account: project.account,
+      owner: "contributor", repo: "paid-fork", upstream_full_name: project.issue_target_repository.upcase)
+    tracked = create(:issue, project: upstream_project, github_number: 4, github_state: "open")
+    direct_target = create(:issue, project:, github_number: 4, github_state: "open")
+    create(:issue_dependency, issue: parent, depends_on_issue: tracked)
+    live_body = "Human edit\n\n## Dependencies\n\n- Depends on #4"
+    allow(client).to receive(:issue).and_return(OpenStruct.new(body: live_body))
+
+    described_class.call(agent_run: run, assessment: gaps([]))
+
+    parent.update!(body: updated_body.sole)
+    Issues::ParseDependencies.call(issue: parent)
+
+    expect(direct_target).to be_present
+    expect(parent.reload.dependencies).to contain_exactly(tracked)
+    expect(parent.body).to include("Depends on #{project.issue_target_repository.downcase}#4")
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
+  [ false, true ].each do |requires_deployment|
+    it "preserves an independent live local prerequisite with deployment=#{requires_deployment}" do
+      create(:project_convention_override, project:, key: "issue_dependency_format",
+        value: { "depends_on_prefix" => "Requires", "blocked_by_prefix" => "Awaits", "heading" => "## Blockers" })
+      local = create(:issue, project:, github_number: 34, github_state: "open")
+      other = create(:project, account: project.account, owner: "other", repo: "dependency")
+      tracked = create(:issue, project: other, github_number: 34, github_state: "open")
+      create(:issue_dependency, issue: parent, depends_on_issue: tracked)
+      local_line = requires_deployment ? "- Awaits deployment of #34" : "- Requires #34"
+      live_body = "Human edit\n\n## Blockers\n\n#{local_line}\n\n## Acceptance\n\nKeep these criteria"
+      allow(client).to receive(:issue).and_return(OpenStruct.new(body: live_body))
+
+      described_class.call(agent_run: run, assessment: gaps([]))
+
+      expect(updated_body.sole).to include(local_line, "- Requires other/dependency#34", "Keep these criteria")
+      parent.update!(body: updated_body.sole)
+      Issues::ParseDependencies.call(issue: parent)
+      expect(parent.reload.dependencies).to contain_exactly(local, tracked)
+      expect(parent.issue_dependencies.find_by!(depends_on_issue: local).requires_deployment?).to eq(requires_deployment)
+      expect(parent.issue_dependencies.find_by!(depends_on_issue: tracked).requires_deployment?).to be(false)
+      expect(run.reload.reconciliation.fetch("status")).to eq("pending_sync")
+    end
+
+    it "preserves a live local prerequisite beside an unresolved external target with deployment=#{requires_deployment}" do
+      local = create(:issue, project:, github_number: 34, github_state: "open")
+      external = create(:issue_dependency, issue: parent, depends_on_issue: nil,
+        depends_on_owner: "untracked", depends_on_repo: "external", depends_on_number: 34)
+      local_line = requires_deployment ? "- Blocked by deployment of #34" : "- Depends on #34"
+      allow(client).to receive(:issue).and_return(OpenStruct.new(body: "Human edit\n\n## Dependencies\n\n#{local_line}"))
+
+      described_class.call(agent_run: run, assessment: gaps([]))
+
+      expect(updated_body.sole).to include(local_line, "- Depends on untracked/external#34")
+      parent.update!(body: updated_body.sole)
+      Issues::ParseDependencies.call(issue: parent)
+      expect(parent.reload.dependencies).to contain_exactly(local)
+      expect(parent.issue_dependencies.find_by!(depends_on_issue: local).requires_deployment?).to eq(requires_deployment)
+      expect(external.reload.requires_deployment?).to be(false)
+      expect(parent.issue_dependencies.where(depends_on_issue_id: nil).pluck(:id)).to eq([ external.id ])
+    end
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
+  it "does not add a local same-number dependency when the live body already declares the tracked target" do
+    local_same_number = create(:issue, project:, github_number: 3, github_state: "open")
+    crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")
+    tracked = create(:issue, project: crystalball, github_number: 3, github_state: "open")
+    create(:issue_dependency, issue: parent, depends_on_issue: tracked)
+    live_body = "Human edit\n\n## Dependencies\n\n- Depends on viamin/crystalball#3"
+    allow(client).to receive(:issue).and_return(OpenStruct.new(body: live_body))
+
+    described_class.call(agent_run: run, assessment: gaps([]))
+
+    expect(local_same_number).to be_present
+    expect(client).not_to have_received(:update_issue)
+    local_references, qualified_references = Issues::ParseDependencies.extract(body: live_body)
+    expect(local_references).to be_empty
+    expect(qualified_references).to eq([ "viamin", "crystalball", 3 ] => false)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
+  it "does not rewrite an equivalent qualified deployment declaration" do
+    crystalball = create(:project, account: project.account, owner: "ViAmin", repo: "CrystalBall")
+    tracked = create(:issue, project: crystalball, github_number: 3, github_state: "open")
+    create(:issue_dependency, issue: parent, depends_on_issue: tracked, requires_deployment: true)
+    live_body = "Human edit\n\n## Dependencies\n\n- Blocked by deployment of viamin/crystalball#3"
+    allow(client).to receive(:issue).and_return(OpenStruct.new(body: live_body))
+
+    described_class.call(agent_run: run, assessment: gaps([]))
+
+    expect(client).not_to have_received(:update_issue)
+    _, qualified_references = Issues::ParseDependencies.extract(body: live_body)
+    expect(qualified_references).to eq([ "viamin", "crystalball", 3 ] => true)
+  end
+
   it "appends under the existing heading instead of adding a second one" do
     parent.update!(body: "Original body\n\n## Dependencies\n\n- Depends on #1")
     owner = create(:issue, project: project, github_state: "open", paid_state: "new")
@@ -648,17 +782,19 @@ RSpec.describe PartialCloseouts::Reconcile do
 
   # @spec NO-OUTPUT-ISSUE-007
   it "records the created number before the local upsert so a crash mid-reconcile does not duplicate the issue" do
-    created = OpenStruct.new(number: 448, html_url: "https://example.test/issues/448", id: 448, title: "Finish dispatch", body: "")
+    owner_number = parent.github_number + 1
+    created = OpenStruct.new(number: owner_number, html_url: "https://example.test/issues/#{owner_number}",
+      id: owner_number, title: "Finish dispatch", body: "")
     allow(client).to receive(:create_issue).and_return(created)
     allow(Issues::UpsertFromGithub).to receive(:call).and_raise(StandardError, "upsert crashed")
 
     expect {
       described_class.call(agent_run: run, assessment: gaps([ { "criterion" => "dispatch", "title" => "Finish dispatch", "body" => "Wire dispatch" } ]))
     }.to raise_error(StandardError, "upsert crashed")
-    expect(run.reconciliation.dig("gaps", "0", "owner_issue_number")).to eq(448)
+    expect(run.reconciliation.dig("gaps", "0", "owner_issue_number")).to eq(owner_number)
 
     # A later sync landed the created issue locally; the retry must reuse it.
-    synced = create(:issue, project: project, github_number: 448, github_state: "open")
+    synced = create(:issue, project: project, github_number: owner_number, github_state: "open")
     allow(Issues::UpsertFromGithub).to receive(:call).and_call_original
 
     described_class.call(agent_run: run, assessment: gaps([ { "criterion" => "dispatch", "title" => "Finish dispatch", "body" => "Wire dispatch" } ]))

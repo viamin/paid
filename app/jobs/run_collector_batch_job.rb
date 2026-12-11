@@ -4,7 +4,7 @@
 # every collector's working set in Puma for an entire collection cycle.
 # @spec KNOWLEDGE-014
 class RunCollectorBatchJob < RunCollectorsJob
-  queue_as :knowledge
+queue_as :within_5_minutes
 
   good_job_control_concurrency_with(
     total_limit: 1,

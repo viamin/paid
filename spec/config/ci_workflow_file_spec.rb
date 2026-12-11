@@ -32,8 +32,9 @@ RSpec.describe CiWorkflowFile, :no_db do
   # @spec TEST-SUITE-003
   it "assigns every shard index an isolated set of test services" do
     job = workflow.fetch("jobs").fetch("test-shards")
-    count = Integer(job.fetch("env").fetch("RSPEC_SHARD_COUNT"))
-    expect(job.fetch("strategy").fetch("matrix").fetch("shard")).to eq((0...count).to_a)
+    expect(job.fetch("env").fetch("RSPEC_SHARD_COUNT")).to eq("${{ needs.mcp-write-tool-inventory.outputs.shard_count }}")
+    expect(job.fetch("strategy").fetch("matrix").fetch("shard"))
+      .to eq("${{ fromJSON(needs.mcp-write-tool-inventory.outputs.shards) }}")
     expect(job.fetch("strategy").fetch("fail-fast")).to be(false)
     expect(job.fetch("env").fetch("RSPEC_SHARD_INDEX")).to eq("${{ matrix.shard }}")
     expect(job.fetch("services").keys).to include("postgres", "qdrant")
@@ -156,7 +157,7 @@ RSpec.describe CiWorkflowFile, :no_db do
     job = workflow.fetch("jobs").fetch("shard-status")
     classify = job.fetch("steps").first
 
-    expect(job.fetch("needs")).to eq("test-shards")
+    expect(job.fetch("needs")).to eq([ "test-shards", "mcp-write-tool-inventory" ])
     expect(job.fetch("if")).to include("always()")
     expect(job.fetch("if")).to include("needs.test-shards.result != 'success'")
     expect(job.fetch("permissions")).to eq("actions" => "read")
@@ -207,6 +208,13 @@ RSpec.describe CiWorkflowFile, :no_db do
     expect(recovery_condition).to include("!cancelled()")
     expect(artifact_steps).not_to be_empty
     expect(artifact_steps).to all(include("if" => a_string_including("always()")))
+  end
+
+  # @spec TEST-SUITE-025 TEST-SUITE-026
+  it "does not start the stable test aggregate after its preflight is cancelled" do
+    condition = workflow.fetch("jobs").fetch("test").fetch("if")
+
+    expect(condition).to include("needs.mcp-write-tool-inventory.result != 'cancelled'")
   end
 
   # @spec TEST-SUITE-018 @spec POSTGRESQL-PERSISTENCE-002
