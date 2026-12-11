@@ -238,6 +238,8 @@ schema — Postgres/Qdrant remain the runtime retrieval engine:
   `Knowledge::DashboardStats#usage_by_lane` bucket existing
   `knowledge_usage_stats` rows (already keyed by `artifact_type`) into
   curated/derived totals rather than requiring a new usage-tracking column.
+  The account dashboard reuses one aggregate grouped by artifact type and goal
+  for all three usage summaries, avoiding repeated scans without caching usage.
 - **Context bundles** — `Knowledge::ContextBundle::Build::SECTION_ORDER`
   places every curated section (business context, imported documents, OKF,
   decisions, change intents) before every derived section (routes, symbols,
