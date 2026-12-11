@@ -57,6 +57,7 @@ RSpec.describe Development::PgHeroOverview::IssueFiler, "#sync" do
   # @spec RAILS-CONTROL-PLANE-034
   it "keeps the shared owner open until every member resolves" do
     sync
+    PgHeroOverviewRepair.last.record_acceptance!(kind: "verification", reference: "verification/shared-repair")
     sync([ first ])
     expect(client).not_to have_received(:update_issue).with("viamin/paid", 51, hash_including(state: "closed"))
 
