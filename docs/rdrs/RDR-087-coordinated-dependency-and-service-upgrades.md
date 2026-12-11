@@ -71,9 +71,12 @@ The owner selected these directions during the interactive review:
 - Include Paid self-adoption through the same system, requiring an independently
   surviving executor and journal before enablement.
 - Deliver progressively, with exact coverage and visible unsupported transitions.
+- Permit urgent security work to skip routine batching, release-age delays or
+  maintenance windows only under explicit owner delegation; preserve validation,
+  authority, data guarantees and resource limits.
 
-These settle individual choices, not acceptance of the entire RDR. Urgency
-exceptions and authorization of qualification remain for the final review.
+These settle individual choices, not acceptance of the entire RDR. Acceptance
+of the exact revision and authorization of qualification remain for final review.
 
 ## Load-bearing assumptions
 
