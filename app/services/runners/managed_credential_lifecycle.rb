@@ -349,7 +349,7 @@ module Runners
           token: token.to_s,
           expires_at: parsed.expires_at || credential.expires_at,
           revoked_at: nil,
-          metadata: credential.metadata.to_h.merge(
+          metadata: metadata_with_stable_origin(credential).merge(
             "source" => "server_refresh",
             "storage_format" => "codex_auth_json",
             "access_token_expires_at" => (parsed.expires_at || credential.expires_at)&.iso8601
@@ -371,7 +371,7 @@ module Runners
           token: canonical_auth,
           expires_at: parsed.expires_at || credential.expires_at,
           revoked_at: nil,
-          metadata: credential.metadata.to_h.merge(
+          metadata: metadata_with_stable_origin(credential).merge(
             "source" => "server_refresh",
             "storage_format" => "codex_auth_json",
             "access_token_expires_at" => (parsed.expires_at || credential.expires_at)&.iso8601
@@ -389,7 +389,7 @@ module Runners
           token: parsed.credentials_json,
           expires_at: parsed.expires_at || credential.expires_at,
           revoked_at: nil,
-          metadata: credential.metadata.to_h.merge(
+          metadata: metadata_with_stable_origin(credential).merge(
             "source" => "server_refresh",
             "storage_format" => "claude_credentials_json",
             "access_token_expires_at" => (parsed.expires_at || credential.expires_at)&.iso8601,
@@ -464,7 +464,7 @@ module Runners
           expires_at: expires_at,
           last_used_at: Time.current,
           revoked_at: nil,
-          metadata: credential.metadata.to_h.merge(
+          metadata: metadata_with_stable_origin(credential).merge(
             "source" => "container_rotation_harvest",
             "storage_format" => storage_format,
             "access_token_expires_at" => expires_at&.iso8601
@@ -476,6 +476,14 @@ module Runners
 
       def rejection_result(reason)
         Result.new(supported: true, performed: false, reason: reason)
+      end
+
+      def metadata_with_stable_origin(credential)
+        metadata = credential.metadata.to_h
+        if RunnerCredential::RUNNER_LOGIN_SOURCES.include?(metadata["source"])
+          metadata["origin"] = RunnerCredential::RUNNER_LOGIN_ORIGIN
+        end
+        metadata
       end
 
       def parse_omp_rotation_expiry(raw)

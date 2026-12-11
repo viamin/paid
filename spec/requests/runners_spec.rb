@@ -522,6 +522,184 @@ RSpec.describe "Runners" do
     end
   end
 
+  describe "GET /runners/:id/edit" do
+    let(:account) { create(:account) }
+    let(:owner_user) { create(:user, :owner, account: account) }
+    let(:runner) { owner_user.runners.find_or_create_by!(runner_key: "claude", auth_type: "subscription") }
+
+    before { sign_in owner_user }
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    context "when Codex connections have different refresh readiness" do
+      let(:runner) { owner_user.runners.find_or_create_by!(runner_key: "codex", auth_type: "subscription") }
+      let(:oauth_token) { file_fixture("codex_auth_valid.json").read }
+      let(:fresh_connection) do
+        create(:runner_credential, account: account, created_by: owner_user, runner_key: "codex",
+          name: "Older fresh connection", token: oauth_token, expires_at: 2.hours.from_now,
+          metadata: { "origin" => "runner_login" }, created_at: 2.hours.ago)
+      end
+      let(:refreshable_connection) do
+        create(:runner_credential, account: account, created_by: owner_user, runner_key: "codex",
+          name: "Newer refreshable connection", token: oauth_token, expires_at: 5.minutes.from_now,
+          metadata: { "origin" => "runner_login" }, created_at: 1.hour.ago)
+      end
+
+      it "identifies an older fresh setup token instead of a newer refreshable login" do
+        expect(AgentHarness::Authentication).not_to receive(:exchange_refresh_token)
+        fresh_connection.update!(metadata: {})
+        refreshable_connection
+        expect(Runners::ManagedCredentialLifecycle.credential_for(account: account, runner_key: "codex"))
+          .to eq(fresh_connection)
+
+        get edit_runner_path(runner)
+
+        expect(response).to have_http_status(:ok)
+        expect(response.body).to include(refreshable_connection.name, "A setup token is selected for runs")
+        expect(response.body).to include("This setup token is selected for runs")
+        expect(response.body).not_to include("This Paid-managed OAuth connection is selected for runs", oauth_token)
+      end
+
+      it "shows the older fresh Runner Login that runtime selects" do
+        expect(AgentHarness::Authentication).not_to receive(:exchange_refresh_token)
+        fresh_connection
+        refreshable_connection
+        expect(Runners::ManagedCredentialLifecycle.readiness(refreshable_connection, runner_key: "codex"))
+          .to eq(:refreshable)
+
+        get edit_runner_path(runner)
+
+        expect(response).to have_http_status(:ok)
+        expect(response.body).to include(fresh_connection.name, "This Paid-managed OAuth connection is selected for runs")
+        expect(response.body).not_to include(refreshable_connection.name, "A setup token is selected for runs", oauth_token)
+      end
+
+      it "explains when the selected expired login requires refresh before use" do
+        expect(AgentHarness::Authentication).not_to receive(:exchange_refresh_token)
+        refreshable_connection.update!(expires_at: 1.minute.ago)
+        expect(Runners::ManagedCredentialLifecycle.credential_for(account: account, runner_key: "codex"))
+          .to eq(refreshable_connection)
+
+        get edit_runner_path(runner)
+
+        expect(response).to have_http_status(:ok)
+        expect(response.body).to include(refreshable_connection.name, "This Paid-managed OAuth connection is selected for runs")
+        expect(response.body).to include("This connection requires a refresh before runs can use it.")
+        expect(response.body).not_to include("cannot authenticate until it is reconnected", oauth_token)
+      end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "identifies the selected managed OAuth connection separately from host-forwarded auth" do
+      credential = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Claude Runner Login", token: "managed-runner-oauth-secret",
+        expires_at: 2.days.from_now, metadata: { "source" => "browser_completed_login" })
+
+      get edit_runner_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Runner Login connection", credential.name)
+      expect(response.body).to include("This Paid-managed OAuth connection is selected for runs")
+      expect(response.body).to include(credential.expiry_label)
+      expect(response.body).to include("Host-forwarded credentials stay separate")
+      expect(response.body).to include(new_runner_login_flow_path(return_to: edit_runner_path(runner)))
+      expect(response.body.scan(credential.name).size).to eq(1)
+      expect(response.body).to include("Add setup token")
+      expect(response.body).not_to include("Manage setup tokens", "Token stored", "No credentials stored yet")
+      expect(response.body).not_to include(credential.token)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "identifies a newer setup token as the credential selected for runs" do
+      managed_connection = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Claude Runner Login", expires_at: 2.days.from_now,
+        metadata: { "source" => "browser_completed_login" }, created_at: 2.hours.ago)
+      setup_token = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Newer setup token", created_at: 1.hour.ago)
+
+      get edit_runner_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include(managed_connection.name)
+      expect(response.body).to include("A setup token is selected for runs")
+      expect(response.body).to include("This setup token is selected for runs")
+      expect(response.body).to include(runner_runner_credential_path(runner, setup_token))
+      expect(response.body).not_to include("Paid-managed OAuth connection is selected for this runner")
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "directs an expired managed OAuth connection to Runner Logins" do
+      credential = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Expired Claude Runner Login", token: "expired-managed-runner-oauth-secret",
+        expires_at: 1.hour.ago, metadata: { "source" => "browser_completed_login" })
+
+      get edit_runner_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include(credential.name, "Expired")
+      expect(response.body).to include("Reconnect in Runner Logins")
+      expect(response.body).to include("cannot authenticate until it is reconnected")
+      expect(response.body).not_to include(credential.token)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "does not show another account's managed OAuth connection" do
+      other_account = create(:account)
+      other_user = create(:user, :owner, account: other_account)
+      other_credential = create(:runner_credential, account: other_account, created_by: other_user,
+        runner_key: "claude", name: "Other Account Runner Login", token: "other-account-oauth-secret",
+        metadata: { "source" => "browser_completed_login" })
+
+      get edit_runner_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).not_to include(other_credential.name, other_credential.token)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "does not identify a manual setup token as a Runner Login connection" do
+      setup_token = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Manual setup token", token: "manual-setup-secret")
+
+      get edit_runner_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("No Paid-managed OAuth connection is selected")
+      expect(response.body).not_to include(setup_token.name, setup_token.token)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "selects an older non-revoked login instead of a newer revoked login" do
+      active = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Active Runner Login", expires_at: 2.days.from_now,
+        metadata: { "source" => "browser_completed_login" }, created_at: 2.hours.ago)
+      revoked = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Revoked Runner Login", revoked_at: 1.hour.ago,
+        metadata: { "source" => "browser_completed_login" }, created_at: 1.hour.ago)
+
+      get edit_runner_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include(active.name, "Active")
+      expect(response.body).not_to include(revoked.name)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "selects an older active login instead of a newer expired login" do
+      active = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Active Runner Login", expires_at: 2.days.from_now,
+        metadata: { "source" => "browser_completed_login" }, created_at: 2.hours.ago)
+      expired = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Expired Runner Login", expires_at: 1.hour.ago,
+        metadata: { "source" => "browser_completed_login" }, created_at: 1.hour.ago)
+
+      get edit_runner_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include(active.name, "Active")
+      expect(response.body).not_to include(expired.name)
+    end
+  end
+
   describe "PATCH /runners/settings" do
     before do
       sign_in user
