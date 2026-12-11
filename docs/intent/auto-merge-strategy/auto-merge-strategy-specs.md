@@ -229,8 +229,10 @@
   rejected result, unavailable provider evidence, cancellation, pause, trust,
   tenant authorization, cost admission, or concurrent duplicate request SHALL
   fail closed. The normal conflict-repair scope gate SHALL consume only a
-  complete current-head decision record and preserve original evidence when no
-  reassessment exists. A terminal timeout SHALL qualify only when the latest
+  complete current-head decision record whose account, project, issue and
+  optional requester remain bound to its producer, and preserve original
+  evidence when no reassessment exists. Legacy malformed scope rows SHALL NOT
+  become merge proof. A terminal timeout SHALL qualify only when the latest
   coding and push phases completed in order and a subsequent failed completion
   retains scope evidence bound to the same pre-run, base and result SHAs. Missing,
   superseded, failed or reordered phases and mismatched evidence SHALL refuse
