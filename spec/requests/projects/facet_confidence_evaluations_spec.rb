@@ -70,6 +70,20 @@ RSpec.describe "Projects::FacetConfidenceEvaluations" do
       metadata: { "workflow" => FacetConfidence::CloseoutEvaluation::InboxEscalation::WORKFLOW })
   end
 
+  def typed_collection_notification!(parent:, collection:)
+    create(:notification, :error, account:, subject: collection,
+      source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, blocking: true,
+      metadata: { "workflow" => FacetConfidence::CloseoutEvaluation::InboxEscalation::WORKFLOW,
+        "prerequisites" => [ { "identity" => "collection-#{collection.github_number}",
+          "workflow" => FacetConfidence::CloseoutEvaluation::InboxEscalation::WORKFLOW,
+          "source_issue_number" => parent.github_number, "source_revision" => nil } ] })
+  end
+
+  def merged_pr_for!(parent_issue:, number:)
+    create(:issue, :pull_request, project: project, github_number: number, github_state: "closed",
+      pr_review_phase: "merged", parent_issue_id: parent_issue.id, created_at: 2.days.ago)
+  end
+
   # A reassessed closeout records its assessment snapshot — and with it the
   # closeout's current source revision — on a completed run.
   def record_closeout_assessment!
@@ -88,6 +102,112 @@ RSpec.describe "Projects::FacetConfidenceEvaluations" do
 
     expect(issue.facet_confidence_evaluations.count).to eq(1)
     expect(response).to redirect_to(project_facet_confidence_evaluation_path(project, evaluation))
+  end
+
+  it "offers the #4323 collection link and routes its POST to the bound collection" do # @spec FACET-CONFIDENCE-024
+    parent = create(:issue, project: project, github_number: 4323, paid_state: "in_progress")
+    collection = create(:issue, project: project, parent_issue: parent, github_number: 4662, paid_state: "in_progress")
+    measurement = create(:issue, project: project, parent_issue: parent, github_number: 4661, paid_state: "in_progress")
+    create(:issue_dependency, issue: measurement, depends_on_issue: collection)
+    create(:issue_dependency, issue: parent, depends_on_issue: collection)
+    create(:issue_dependency, issue: parent, depends_on_issue: measurement)
+    merged_pr_for!(parent_issue: parent, number: 4324)
+    merged_pr_for!(parent_issue: collection, number: 4664)
+    typed_collection_notification!(parent:, collection:)
+    entry = entry_id(Inbox::Queue::PARTIAL_CLOSEOUT_KIND, parent)
+
+    get inbox_entry_path(entry, project_id: project.id, kind: Inbox::Queue::PARTIAL_CLOSEOUT_KIND)
+
+    expect(response.body).to include("Start reference collection", "Reference collection is owned by #4662")
+    post project_facet_confidence_evaluations_path(project), params: { issue_id: parent.id }
+
+    evaluation = parent.facet_confidence_evaluations.sole
+    expect(response).to redirect_to(project_facet_confidence_evaluation_path(project, evaluation))
+    expect(evaluation).to have_attributes(collection_issue: collection, collection_prerequisite_identity: "collection-4662")
+    expect(measurement.reload.github_state).to eq("open")
+  end
+
+  context "when collection is entered through its typed child notification" do
+    let(:parent) { create(:issue, project:, github_number: 4323, paid_state: "in_progress") }
+    let(:collection) { create(:issue, project:, parent_issue: parent, github_number: 4662, paid_state: "in_progress") }
+    let(:notification) { typed_collection_notification!(parent:, collection:) }
+
+    before do
+      merged_pr_for!(parent_issue: parent, number: 4324)
+      merged_pr_for!(parent_issue: collection, number: 4664)
+      notification
+    end
+
+    # @spec FACET-CONFIDENCE-024
+    it "starts one parent-bound collection and resumes it from either entry" do
+      post project_facet_confidence_evaluations_path(project), params: { issue_id: collection.id }
+
+      evaluation = FacetConfidenceEvaluation.where(project:).sole
+      expect(evaluation).to have_attributes(issue: parent, collection_issue: collection)
+      expect(response).to redirect_to(project_facet_confidence_evaluation_path(project, evaluation))
+
+      post project_facet_confidence_evaluations_path(project), params: { issue_id: parent.id }
+
+      expect(FacetConfidenceEvaluation.where(project:).pluck(:id)).to eq([ evaluation.id ])
+      expect(response).to redirect_to(project_facet_confidence_evaluation_path(project, evaluation))
+    end
+
+    # @spec FACET-CONFIDENCE-024
+    it "finds the parent generation when rendering the child escalation" do
+      post project_facet_confidence_evaluations_path(project), params: { issue_id: parent.id }
+      evaluation = parent.facet_confidence_evaluations.sole
+
+      escalation = FacetConfidence::CloseoutEvaluation::InboxEscalation.for(notification)
+
+      expect(escalation.evaluation).to eq(evaluation)
+      expect(escalation.action_label(actor: owner)).to eq("Resume evaluation")
+    end
+
+    # @spec FACET-CONFIDENCE-024
+    it "renders the parent generation and source on the child start form" do
+      post project_facet_confidence_evaluations_path(project), params: { issue_id: parent.id }
+      evaluation = parent.facet_confidence_evaluations.sole
+
+      get new_project_facet_confidence_evaluation_path(project, issue_id: collection.id)
+
+      expect(response.body).to include("A review is already in progress",
+        project_facet_confidence_evaluation_path(project, evaluation))
+      form = Nokogiri::HTML(response.body)
+      expect(form.at_css('input[name="issue_id"]')["value"]).to eq(parent.id.to_s)
+    end
+
+    # @spec FACET-CONFIDENCE-024
+    it "refuses a child entry whose typed source no longer exists" do
+      metadata = notification.metadata.deep_dup
+      metadata.fetch("prerequisites").sole["source_issue_number"] = 999_999
+      notification.update!(metadata:)
+
+      expect {
+        post project_facet_confidence_evaluations_path(project), params: { issue_id: collection.id }
+      }.not_to change(FacetConfidenceEvaluation, :count)
+      expect(response).to have_http_status(:not_found)
+    end
+  end
+
+  it "falls back to normal Start only when no collection target exists" do # @spec FACET-CONFIDENCE-024
+    post project_facet_confidence_evaluations_path(project), params: { issue_id: issue.id }
+
+    evaluation = issue.facet_confidence_evaluations.sole
+    expect(response).to redirect_to(project_facet_confidence_evaluation_path(project, evaluation))
+    expect(evaluation.collection_issue).to be_nil
+  end
+
+  it "does not fall back when the collection admission check fails" do # @spec FACET-CONFIDENCE-024
+    parent = create(:issue, project: project, github_number: 4323, paid_state: "in_progress")
+    collection = create(:issue, project: project, parent_issue: parent, github_number: 4662, paid_state: "manual_review")
+    merged_pr_for!(parent_issue: parent, number: 4324)
+    typed_collection_notification!(parent:, collection:)
+
+    post project_facet_confidence_evaluations_path(project), params: { issue_id: parent.id }
+
+    expect(response).to redirect_to(new_project_facet_confidence_evaluation_path(project, issue_id: parent.id))
+    expect(flash[:alert]).to include("waiting for a human decision")
+    expect(parent.facet_confidence_evaluations).to be_empty
   end
 
   it "shows the current-generation banner on the start screen while the recorded revision holds" do

@@ -155,6 +155,23 @@ assessments rather than calibrated probabilities, and that a completed
 evaluation neither closes the source issue nor enables delivery or changes the
 default 80/80 thresholds.
 
+When a typed prerequisite occurrence is owned by one open native child, the
+parent Inbox also exposes a reference-collection entry point. It binds the
+evaluation to that child while retaining the parent as the source closeout and
+source revision. The parent and owning child's closeout admission blockers
+remain in force for collection, except for the named collection child and its
+explicitly dependent measurement work. This permits the required evidence to
+be collected before a downstream measurement child or final parent closure
+completes. It does not bypass unrelated parent holds, arbitrary children, or
+any other blocker on the owning child. Ambiguous or untyped child work has no
+collection entry point.
+
+The typed child-subject Action Required entry resolves the occurrence's source
+closeout within the same project and native parent relationship. Its form,
+Start/Resume action and current-generation progress use that parent-owned
+evaluation; an unavailable or ambiguous source fails closed rather than
+starting an unrelated child evaluation.
+
 Start/Resume begins one persisted evaluation per originating closeout, pinned
 to the frozen corpus digest and the closeout's recorded source revision:
 repeated clicks resume the same evaluation, and a changed corpus digest or
@@ -190,12 +207,13 @@ presentation selection never infers a workflow from free-form notification
 text.
 
 When that typed evaluation freezes its complete report, the system records the
-report digest, sole judge, and pinned source revision against only matching
-prerequisite occurrences. An occurrence is located on whichever active
+report digest, sole judge, and pinned source revision against only its bound
+typed prerequisite occurrence. The binding retains that occurrence's identity
+as well as the collection owner. An occurrence is located on whichever active
 prerequisite notification carries it — reassessment can move an occurrence onto
-another owner's notification while its source issue stays recorded on the
-occurrence — and typing is decided per occurrence, so a merged notification
-that also carries generic occurrences still reconciles its typed occurrence
+another owner's notification while its identity and source issue stay recorded
+on the occurrence — and typing is decided per occurrence, so a merged
+notification that also carries generic occurrences still reconciles its typed occurrence
 while its release waits for every occurrence. It releases the notification only
 if every current occurrence is sufficient at that revision; a changed revision
 records stale evidence and retains the scheduling guard. A stale disposition is
@@ -203,7 +221,8 @@ recoverable rather than terminal: because the evidence generation is keyed by th
 source revision, a closeout whose evidence changed gets a fresh Start for the
 new generation once its reassessment records the moved revision, and the typed
 Inbox entry offers that Start instead of linking only the stale frozen report.
-This uses the established
+This prevents one collection child from releasing another child's prerequisite
+for the same parent and revision. It uses the established
 occurrence-level reconciliation path, refreshes its normal Inbox and
 eligibility readers, and neither attests whole-issue acceptance nor enables
 delivery.
