@@ -605,6 +605,22 @@ RSpec.describe Development::PgHeroOverview::IssueFiler do
       expect(client).to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything).once
     end
 
+    it "preserves a manual close after a remote reopen loses its local checkpoint" do
+      close_through_scanner
+      hourly_sync(Time.utc(2026, 11, 21, 14), [ slow ], 36, 245)
+      fail_next_resolution_checkpoint_for(row.repair, resolved: false)
+      expect { hourly_sync(Time.utc(2026, 11, 21, 15), [ slow ], 44, 245) }
+        .to raise_error(ActiveRecord::StatementInvalid, "checkpoint failure")
+      expect(issue.state).to eq("open")
+      issue.state = "closed"
+
+      recurrence = hourly_sync(Time.utc(2026, 11, 21, 16), [ slow ], 52, 245)
+
+      expect(recurrence.reopened).to eq(0)
+      expect(issue.state).to eq("closed")
+      expect(client).to have_received(:update_issue).with("viamin/paid", 7, state: "open", body: anything).once
+    end
+
     it "does not reopen an owner closed outside the scanner" do
       repair = row.repair
       repair.update!(resolved_at: Time.utc(2026, 11, 21, 13))

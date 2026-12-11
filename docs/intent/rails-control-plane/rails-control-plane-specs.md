@@ -362,6 +362,8 @@ failures when no tmux socket responds.
   activity, including immediate recurrence, and SHALL retain the first fresh
   recurrence sample through the existing two-confirmation gate without letting
   publication-only retries manufacture confirmations.
+  A failed local reopen checkpoint SHALL NOT authorize reopening a subsequently
+  closed issue whose remote body no longer carries the matching closure marker.
   *Tests:* `spec/services/development/pg_hero_overview/issue_filer_spec.rb`,
   `spec/services/development/pg_hero_overview/plan_repairs_spec.rb`,
   `spec/lib/tasks/development_pghero_rake_spec.rb`.
