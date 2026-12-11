@@ -70,6 +70,8 @@ withdrawn rows, under the author's persistence lock. Identical concurrent
 submissions reuse one active generation; distinct concurrent votes serialize
 into successive generations. Withdrawal history snapshots the vote and
 revision being withdrawn, rather than its replacement.
+Criterion identity retains the separate key and revision fields; delimiter
+characters in either field must not collapse two targets into one.
 
 Reuse existing quality collectors and reports where their evidence semantics
 fit. Existing approval/amendment-based delivery telemetry keeps its original

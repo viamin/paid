@@ -32,7 +32,7 @@ module Api
       end
 
       def scoped_feedback
-        OutcomeFeedback.for_tenant(current_account).find_by!(public_id: params.require(:id))
+        scoped_project.outcome_feedback.find_by!(public_id: params.require(:id))
       end
 
       def feedback_attributes
