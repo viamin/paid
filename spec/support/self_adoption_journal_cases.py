@@ -233,9 +233,7 @@ class SelfAdoptionCases(unittest.TestCase):
 
     def test_the_recorded_cohort_is_the_coordinator_snapshot_of_the_running_workers(self):
         state = self.recorded_transition('prepared')
-        coordinator = Handoff(self.root / 'coordinator', {}, readiness_paths(self.old_readiness),
-                              compatible_workflows=True).snapshot(readiness_paths(self.old_readiness))
-        self.assertEqual(state['old'], coordinator)
+        self.assertEqual(state['old'], self.cohort())
         for role, process in self.workers.items():
             record = state['old'][role]
             self.assertEqual(record['pid'], process.pid)
