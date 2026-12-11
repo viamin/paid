@@ -14,15 +14,79 @@ RSpec.describe ConflictRepairs::ReassessScope do
       external_metadata: { "pre_run_head_sha" => "pre-sha", "conflict_repair_scope_assessment" => { "status" => "unavailable" } })
   end
   let(:client) { instance_double(GithubClient) }
-  let(:head) { OpenStruct.new(sha: "result-sha") }
-  let(:base) { OpenStruct.new(sha: "base-sha") }
-  let(:pr) { OpenStruct.new(head:, base:) }
 
   before do
     allow(project).to receive(:client).and_return(client)
     allow(CostBudgets::Check).to receive(:call).and_return({ allowed: true })
-    allow(client).to receive(:pull_request).with(project.full_name, 42).and_return(pr)
+    allow(client).to receive(:pull_request_ref_oids).with(project.full_name, 42)
+      .and_return({ head: "result-sha", base: "base-sha" })
     allow(client).to receive(:compare_summary).and_return({ files: [] })
+  end
+
+  context "with uncached range identities" do
+    before do
+      allow(client).to receive(:pull_request).and_return(
+        OpenStruct.new(head: OpenStruct.new(sha: "result-sha"), base: OpenStruct.new(sha: "base-sha")))
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
+        ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair",
+          base_imported_paths: [], repair_authored_paths: []))
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-017
+    it "compares the current base when normalized PR metadata is stale" do
+      allow(client).to receive(:pull_request_ref_oids).and_return({ head: "result-sha", base: "current-base" })
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(client).to have_received(:pull_request_ref_oids).with(project.full_name, 42).twice
+      expect(client).to have_received(:compare_summary).with(project.full_name, "pre-sha", "current-base")
+      expect(result.evidence).to have_attributes(status: "approved", integration_base_sha: "current-base")
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-017
+    it "refuses semantic work when current HEAD differs from the immutable producer" do
+      allow(client).to receive(:pull_request_ref_oids).and_return({ head: "new-head", base: "base-sha" })
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(ConflictRepairs::AssessScope).not_to have_received(:call)
+      expect(result.evidence.status).to eq("unavailable")
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-017
+    it "does not reuse an approval for a stale normalized integration base" do
+      previous = ConflictRepairScopeEvidence.create!(agent_run: run, account: project.account, project:, issue:,
+        requested_by: requester, pre_run_sha: "pre-sha", integration_base_sha: "base-sha",
+        result_sha: "result-sha", provider_head_sha: "result-sha", status: "approved", explanation: "old range",
+        base_imported_paths: [], repair_authored_paths: [])
+      allow(client).to receive(:pull_request_ref_oids).and_return({ head: "result-sha", base: "current-base" })
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence).not_to eq(previous)
+      expect(result.evidence.integration_base_sha).to eq("current-base")
+      expect(ConflictRepairs::AssessScope).to have_received(:call).once
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-017
+    it "retains the scope stop when current refs are unavailable" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(nil)
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(ConflictRepairs::AssessScope).not_to have_received(:call)
+      expect(result.evidence.status).to eq("unavailable")
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-017
+    it "rejects a moved current range even when both normalized responses agree" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(
+        { head: "result-sha", base: "base-sha" }, { head: "result-sha", base: "moved-base" })
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(result.evidence).to have_attributes(status: "unavailable", integration_base_sha: "moved-base")
+    end
   end
 
   context "with one assessment deadline" do
@@ -76,7 +140,23 @@ RSpec.describe ConflictRepairs::ReassessScope do
 
       expect(result.evidence).to have_attributes(status: "unavailable")
       expect(swallowed_abort).to be(false)
+      expect(result.evidence.explanation).to include("phase: base_comparison")
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 4
+    end
+
+    # @spec AUTO-MERGE-011 AUTO-MERGE-015
+    it "retains the expired semantic phase in durable unavailable evidence" do
+      stub_const("ConflictRepairs::ReassessScope::TIMEOUT", 2)
+      allow(ConflictRepairs::AssessScope).to receive(:call) { Queue.new.pop }
+
+      result = Timeout.timeout(5, Class.new(Exception)) do
+        described_class.call(agent_run: run, requested_by: requester)
+      end
+
+      expect(result.evidence).to have_attributes(status: "unavailable")
+      expect(result.evidence.explanation).to include("phase: semantic")
+      expect(result.reason).to eq("transient_harness_timeout")
+      expect(run.reload.status).to eq("failed")
     end
 
     # @spec AUTO-MERGE-011 AUTO-MERGE-015
@@ -90,7 +170,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
 
       expect {
         Timeout.timeout(5, Class.new(Exception)) { described_class.call(agent_run: run, requested_by: requester) }
-      }.to raise_error(AgentHarness::TimeoutError)
+      }.to raise_error(AgentHarness::TimeoutError, /phase: publication/)
 
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 4
       expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
@@ -108,7 +188,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
 
       expect {
         Timeout.timeout(5, Class.new(Exception)) { described_class.call(agent_run: run, requested_by: requester) }
-      }.to raise_error(AgentHarness::TimeoutError)
+      }.to raise_error(AgentHarness::TimeoutError, /phase: semantic/)
 
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 4
       expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
@@ -137,7 +217,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
   end
 
   it "records unavailable evidence and does not call the harness when the provider head is stale" do
-    allow(client).to receive(:pull_request).and_return(OpenStruct.new(head: OpenStruct.new(sha: "new-head"), base:))
+    allow(client).to receive(:pull_request_ref_oids).and_return({ head: "new-head", base: "base-sha" })
     expect(ConflictRepairs::AssessScope).not_to receive(:call)
 
     result = described_class.call(agent_run: run, requested_by: requester)
@@ -146,8 +226,8 @@ RSpec.describe ConflictRepairs::ReassessScope do
   end
 
   it "returns the same unavailable evidence for repeated stale-head requests" do
-    stale_pr = OpenStruct.new(head: OpenStruct.new(sha: "new-head"), base:)
-    allow(client).to receive(:pull_request).and_return(stale_pr)
+    stale_refs = { head: "new-head", base: "base-sha" }
+    allow(client).to receive(:pull_request_ref_oids).and_return(stale_refs)
 
     first = described_class.call(agent_run: run, requested_by: requester)
     second = described_class.call(agent_run: run, requested_by: requester)
@@ -157,7 +237,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
   end
 
   it "returns the same unavailable evidence across repeated provider failures" do
-    allow(client).to receive(:pull_request).and_raise(GithubClient::Error, "provider unavailable")
+    allow(client).to receive(:pull_request_ref_oids).and_raise(GithubClient::Error, "provider unavailable")
 
     first = described_class.call(agent_run: run, requested_by: requester)
     second = described_class.call(agent_run: run, requested_by: requester)
@@ -180,8 +260,8 @@ RSpec.describe ConflictRepairs::ReassessScope do
   end
 
   it "publishes unavailable evidence when the provider base changes during assessment" do
-    changed = OpenStruct.new(head:, base: OpenStruct.new(sha: "new-base"))
-    allow(client).to receive(:pull_request).and_return(pr, changed)
+    changed = { head: "result-sha", base: "new-base" }
+    allow(client).to receive(:pull_request_ref_oids).and_return({ head: "result-sha", base: "base-sha" }, changed)
     allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
       ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair", base_imported_paths: [], repair_authored_paths: []))
 
@@ -199,7 +279,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
 
   it "refuses a non-failed producer without provider or harness I/O" do
     run.update!(status: "completed")
-    expect(client).not_to receive(:pull_request)
+    expect(client).not_to receive(:pull_request_ref_oids)
     expect(ConflictRepairs::AssessScope).not_to receive(:call)
 
     expect(described_class.call(agent_run: run, requested_by: requester)).to have_attributes(status: :refused, reason: "producer_is_not_an_immutable_failed_repair")
@@ -260,7 +340,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
 
     it "refuses a timeout without a completed push before external work" do
       run.agent_run_phases.find_by!(phase_key: "push_branch").destroy!
-      expect(client).not_to receive(:pull_request)
+      expect(client).not_to receive(:pull_request_ref_oids)
       expect(ConflictRepairs::AssessScope).not_to receive(:call)
 
       expect(described_class.call(agent_run: run, requested_by: requester).status).to eq(:refused)
@@ -269,7 +349,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
     it "refuses a newer failed push instead of trusting an older completed phase" do
       AgentRunPhase.record!(agent_run: run, phase_key: "push_branch", phase_group: "post",
         started_at: phase_origin + 105, finished_at: phase_origin + 110, status: "failed")
-      expect(client).not_to receive(:pull_request)
+      expect(client).not_to receive(:pull_request_ref_oids)
       expect(ConflictRepairs::AssessScope).not_to receive(:call)
 
       expect(described_class.call(agent_run: run, requested_by: requester).status).to eq(:refused)
@@ -277,7 +357,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
 
     it "refuses a push that predates the completed coding phase" do
       run.agent_run_phases.find_by!(phase_key: "push_branch").update!(started_at: phase_origin + 55)
-      expect(client).not_to receive(:pull_request)
+      expect(client).not_to receive(:pull_request_ref_oids)
       expect(ConflictRepairs::AssessScope).not_to receive(:call)
 
       expect(described_class.call(agent_run: run, requested_by: requester).status).to eq(:refused)
@@ -287,7 +367,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
       metadata = run.external_metadata.deep_dup
       metadata.fetch("conflict_repair_scope_assessment")["head_sha"] = "other-result"
       run.update!(external_metadata: metadata)
-      expect(client).not_to receive(:pull_request)
+      expect(client).not_to receive(:pull_request_ref_oids)
       expect(ConflictRepairs::AssessScope).not_to receive(:call)
 
       expect(described_class.call(agent_run: run, requested_by: requester).status).to eq(:refused)
@@ -296,14 +376,14 @@ RSpec.describe ConflictRepairs::ReassessScope do
 
   it "refuses a manual producer without provider or harness I/O" do
     run.update!(trigger_type: "manual")
-    expect(client).not_to receive(:pull_request)
+    expect(client).not_to receive(:pull_request_ref_oids)
     expect(ConflictRepairs::AssessScope).not_to receive(:call)
 
     expect(described_class.call(agent_run: run, requested_by: requester)).to have_attributes(status: :refused, reason: "producer_is_not_an_immutable_failed_repair")
   end
 
   it "refuses a missing or removed requester before provider or semantic I/O" do
-    expect(client).not_to receive(:pull_request)
+    expect(client).not_to receive(:pull_request_ref_oids)
     expect(ConflictRepairs::AssessScope).not_to receive(:call)
 
     expect(described_class.call(agent_run: run)).to have_attributes(status: :refused, reason: "requesting_actor_not_authorized")
@@ -322,10 +402,10 @@ RSpec.describe ConflictRepairs::ReassessScope do
   end
 
   it "refuses comparison work when the requester loses authorization during the head read" do
-    allow(client).to receive(:pull_request) do
+    allow(client).to receive(:pull_request_ref_oids) do
       requester.add_role(:viewer, project.account)
       expect(AgentRunPolicy.new(requester.reload, run).retry?).to be(false)
-      pr
+      { head: "result-sha", base: "base-sha" }
     end
     expect(client).not_to receive(:compare_summary)
     expect(ConflictRepairs::AssessScope).not_to receive(:call)
@@ -365,10 +445,10 @@ RSpec.describe ConflictRepairs::ReassessScope do
     allow(ConflictRepairs::AssessScope).to receive(:call).and_return(
       ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair", base_imported_paths: [], repair_authored_paths: []))
     reads = 0
-    allow(client).to receive(:pull_request) do
+    allow(client).to receive(:pull_request_ref_oids) do
       reads += 1
       requester.add_role(:viewer, project.account) if reads == 2
-      pr
+      { head: "result-sha", base: "base-sha" }
     end
 
     expect(described_class.call(agent_run: run, requested_by: requester))
@@ -377,7 +457,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
   end
 
   it "does not record an unavailable outcome for a requester revoked during failed provider work" do
-    allow(client).to receive(:pull_request) do
+    allow(client).to receive(:pull_request_ref_oids) do
       requester.add_role(:viewer, project.account)
       raise GithubClient::Error, "provider unavailable"
     end

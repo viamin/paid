@@ -72,5 +72,16 @@ module Paid
         context["base_sha"] == context["policy_sha"] &&
         %w[run_id attempt pr_number].all? { |key| context[key].is_a?(String) && context[key].match?(/\A[1-9][0-9]{0,19}\z/) }
     end
+
+    # @spec TEST-SUITE-058
+    def execution_shard_count(root:, plan:, context:, requested:)
+      return SHARDS unless execution_context_valid?(context)
+      return SHARDS unless execution(root:, count: SHARDS, index: 0, plan:, context:).fetch("scope") == "selected"
+
+      value = requested.to_s
+      return 1 if value.empty?
+
+      value.match?(/\A[1-5]\z/) ? value.to_i : SHARDS
+    end
   end
 end

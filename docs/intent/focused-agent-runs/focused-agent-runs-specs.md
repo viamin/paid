@@ -268,3 +268,25 @@
   *Code:* `AssessFollowupReviewThreadsActivity`, `ReviewThreads::FollowupAssessment`.
   *Tests:* `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
   `spec/services/review_threads/followup_assessment_spec.rb`.
+
+- [x] **FOCUSED-RUN-017** — When a no-change existing-PR coding run has review
+  reconciliation evidence, run lists and details SHALL display its outcome
+  beside the recorded execution status. Only confirmed GitHub resolution
+  receipts SHALL display resolved thread counts; assessment authorization alone
+  SHALL NOT imply resolution. Receipt comparison SHALL use the same trusted-comment
+  projection as assessment state; GitHub mutation freshness SHALL continue to use
+  the complete raw thread versions. Same-head repeated calls SHALL retain confirmed
+  resolutions. Pending, unavailable, inconclusive, partial and unconfirmed
+  authorization SHALL remain distinguishable. Agent inspection SHALL expose the
+  same outcome. Display SHALL NOT change run status, retry or merge authority.
+  List queries SHALL retain that outcome without loading unrelated external
+  metadata or execution payloads, and SHALL omit the assessment for runs that
+  cannot display a reconciliation outcome.
+  *Code:* `AgentRun`, `ReviewThreads::FollowupAssessment`, `ResolveReviewThreadsActivity`,
+  `ApplicationHelper`, `Tools::GetAgentRun`.
+  *Tests:* `spec/helpers/application_helper_agent_run_status_spec.rb`,
+  `spec/requests/agent_runs_spec.rb`,
+  `spec/models/agent_run_list_payload_spec.rb`,
+  `spec/temporal/activities/resolve_review_threads_activity_spec.rb`,
+  `spec/services/review_threads/followup_assessment_spec.rb`,
+  `spec/mcp/tools/get_agent_run_spec.rb`.

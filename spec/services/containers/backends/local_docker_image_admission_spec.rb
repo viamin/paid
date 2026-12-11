@@ -21,7 +21,7 @@ RSpec.describe Containers::Backends::LocalDocker do
   before do
     create(:execution_reservation, review_dependency_build: image_build)
     allow(Docker::Container).to receive(:create).and_return(container)
-    allow(container).to receive(:info) { { "Name" => "/owned-image-build", "Config" => { "Labels" => labels } } }
+    allow(container).to receive(:json) { { "Name" => "/owned-image-build", "Config" => { "Labels" => labels } } }
     allow(container).to receive(:start)
   end
 
@@ -40,6 +40,22 @@ RSpec.describe Containers::Backends::LocalDocker do
   end
 
   # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-010
+  it "rejects an unpermitted start even when the create response has no labels" do
+    allow(container).to receive(:info).and_return("Id" => container.id)
+
+    expect { backend.start_container(container) }.to raise_error(ArgumentError, /permit/i)
+    expect(container).not_to have_received(:start)
+  end
+
+  # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-010
+  it "does not start a container when fresh inspection fails" do
+    allow(container).to receive(:json).and_raise(Docker::Error::NotFoundError)
+
+    expect { backend.start_container(container) }.to raise_error(Docker::Error::NotFoundError)
+    expect(container).not_to have_received(:start)
+  end
+
+  # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-010
   it "does not treat an owner label string as provisioning authority" do
     expect do
       backend.create_container(config, execution_permit: image_build.receipt.fetch("ownership_token"))
@@ -51,7 +67,7 @@ RSpec.describe Containers::Backends::LocalDocker do
   # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-010
   it "does not confuse inherited image labels with the original build container" do
     review_container = instance_double(Docker::Container, id: "different-review-container",
-      info: { "Name" => "/paid-review-agent", "Config" => { "Labels" => labels } })
+      json: { "Name" => "/paid-review-agent", "Config" => { "Labels" => labels } })
     allow(review_container).to receive(:start)
 
     backend.start_container(review_container)
@@ -107,6 +123,27 @@ RSpec.describe Containers::Backends::LocalDocker do
       expect(backend.create_container(config, execution_permit: permit)).to eq(container)
 
       expect(Docker::Container).to have_received(:create).once
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-010
+    it "inspects a newly created container before authorizing its start" do
+      connection = Docker::Connection.new("http://local-docker.test", {})
+      allow(Docker::Container).to receive(:create).and_call_original
+      stub_request(:post, "http://local-docker.test/containers/create")
+        .to_return(body: { "Id" => container.id, "Warnings" => [] }.to_json)
+      fresh = Docker::Container.create({ "Image" => image_build.base_image }, connection)
+      image_build.update!(container_id: fresh.id)
+      inspected = { "Name" => "/owned-image-build", "Config" => { "Labels" => labels } }
+      stub_request(:get, "http://local-docker.test/containers/#{fresh.id}/json")
+        .to_return(body: inspected.to_json)
+      start = stub_request(:post, "http://local-docker.test/containers/#{fresh.id}/start")
+        .to_return(status: 204)
+
+      backend.start_container(fresh, execution_permit: permit, deadline: 1)
+
+      expect(start).to have_been_requested.once
+      expect(fresh.info).not_to have_key("Config")
+      expect(fresh.connection).to equal(connection)
     end
 
     # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-010

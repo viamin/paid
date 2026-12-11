@@ -175,9 +175,18 @@
   cancelling owners or changing queues, task attempts, deadlines, concurrency
   or shutdown budgets. Process discovery SHALL emit only role PID/start-time
   identities, never raw process arguments, environment or credentials.
+  Explicit retirement of a historical acknowledged/stopped generation SHALL
+  preserve its original journal, require serialized ownership, prove every
+  original PID/start-time instance absent, verify a stable supervisor-identified
+  current cohort for both roles and require all recorded request paths absent.
+  Live or unknown originals, request ownership, cohort races, malformed metadata
+  and unknown visibility SHALL defer without changing workers or admission.
+  Retirement SHALL NOT acknowledge current quiescence or authorize stop/resume;
+  a new drain SHALL independently satisfy the existing acknowledgement contract.
   *Required tests:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/worker_admission_cohort_spec.rb`, the protocol's supplier and
   controller tests, and real unchanged-budget SDK/server adoption evidence.
+  *Retirement tests:* `spec/support/worker_admission_retirement_cases.py`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-018** — When the owner has accepted
   and deliberately activated the deferred-adoption policy after its bootstrap
@@ -231,7 +240,7 @@
   *Code:* `bin/dev-update`.
   *Test:* `spec/lib/dev_update_spec.rb`.
 
-- [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-008** — When an update has compatible
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-008** — When an update has compatible
   cumulative source changes and supported workers, `bin/dev-update` SHALL
   prepare and verify a separately supervised immutable standby generation,
   reuse the shared-budget rolling admission protocol, admit new tasks before
@@ -242,13 +251,35 @@
   Temporal generation supervisor. Automatic updates SHALL use this same path.
   Startup failure, malformed state, incompatible changes and unknown process
   identities SHALL NOT authorize a whole-supervisor fallback after managed
-  generation ownership exists. Explicit drained maintenance SHALL verify SDK
+  generation ownership exists. When the devcontainer starts with a managed
+  generation or executor transition marker, its post-start hook SHALL
+  provision Docker dependencies and skip ordinary application setup. An active
+  generation with verified prior-container readiness, absent owners and stale
+  supervisor sockets SHALL restart its pinned source and verify fresh Temporal
+  and GoodJob readiness. Before reporting startup success, cold recovery and
+  same-boot re-runs SHALL require a bounded supervisor-owned web health check:
+  the primary checkout's web descendant that owns the IPv4 loopback listener
+  SHALL answer `/up` and serve non-empty compiled CSS and JavaScript responses
+  with 200. Before cold launch, startup SHALL complete both JavaScript and CSS
+  builds through the primary checkout's Yarn resolution path. The worker
+  supervisor SHALL run from the recorded immutable source while the primary
+  supervisor SHALL run from the primary checkout advanced by later updates.
+  Live owners SHALL be preserved; partial or unknown
+  state SHALL fail visibly without starting duplicate services. Cold startup
+  SHALL retain previous readiness through launch failure and require replacement
+  boot identities with the same operating service identity before success.
+  Supervisor status SHALL be parsed with the shared bounded admission parser;
+  dead retired Temporal rows in the primary supervisor SHALL NOT conceal dead
+  active services. Updater discovery SHALL recognize the recorded operating
+  source under its existing user and socket identity checks.
+  Explicit drained maintenance SHALL verify SDK
   quiescence and original-process exit before ordinary setup, and SHALL
   preserve migration ordering, recovery and instance-bound stop intent.
   Rollback SHALL retain the existing handoff's admission and retirement checks.
   *Code:* `bin/dev-update`, `bin/lib/dev_worker_generations.py`, `bin/dev`,
-  `app/temporal/activities/trigger_dev_environment_update_activity.rb`.
-  *Test:* `spec/lib/dev_update_spec.rb`,
+  `app/temporal/activities/trigger_dev_environment_update_activity.rb`,
+  `.devcontainer/start-application.sh`.
+  *Test:* `spec/config/devcontainer_file_spec.rb`, `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/dev_worker_generations_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-010** — When a local worker snapshot is
@@ -276,7 +307,7 @@
   already own workers, compatible local snapshots SHALL reuse rolling handoff
   and rollback without changing the primary checkout or web service; GoodJob
   SHALL adopt the same committed source through
-  DEVELOPMENT-ENVIRONMENT-UPDATE-016.
+  DEVELOPMENT-ENVIRONMENT-UPDATE-021.
   Incompatible changes and uncaptured upstream updates SHALL defer explicitly;
   local snapshot operations SHALL NOT invoke setup or database pruning.
   *Tests:* `spec/support/dev_worker_generations_cases.py`,
@@ -320,7 +351,7 @@
   admission, retirement and rollback checks. Bootstrap, unpinned inputs and
   drained maintenance SHALL defer. The primary HEAD, index, pending edits and
   other services SHALL remain unchanged; GoodJob adoption SHALL follow
-  DEVELOPMENT-ENVIRONMENT-UPDATE-016. Checkout mutation or source races SHALL
+  DEVELOPMENT-ENVIRONMENT-UPDATE-021. Checkout mutation or source races SHALL
   defer before admission. Pending handoffs SHALL retain their existing pinned
   target. Receipts SHALL identify excluded primary changes and SHALL NOT
   authorize an adoption claim for the whole dirty primary source. Ordinary

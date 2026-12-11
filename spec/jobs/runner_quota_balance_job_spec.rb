@@ -27,7 +27,7 @@ RSpec.describe RunnerQuotaBalanceJob do
     end
 
     it "uses the maintenance queue" do
-      expect(described_class.new.queue_name).to eq("maintenance")
+      expect(described_class.new.queue_name).to eq("within_5_minutes")
     end
   end
 end

@@ -161,7 +161,7 @@ module Activities
         page = pr_scan_page(project, input)
         paid_prs = page.fetch(:prs)
         pr_issue_ids = paid_prs.map(&:id)
-        scanned_prs = paid_prs.reject { |issue| merged_issue?(issue) }
+        scanned_prs = paid_prs.reject { |issue| issue.paused? || merged_issue?(issue) }
         scanned_prs.each_with_index do |issue, index|
           heartbeat("scan_paid_prs.pr", project_id: project_id, issue_id: issue.id, pr_number: issue.github_number, index: index, total: scanned_prs.size)
 
@@ -684,6 +684,8 @@ module Activities
           type: "review_goal_retry",
           details: "Retrying failed review-goal run (attempt #{failed_count + 1}/#{max_retries})"
         }
+        retry_purpose = review_goal_retry_purpose(project, issue, progress_state:) if tdd_test_review_pr?(issue)
+        retry_trigger[:tdd_review_purpose] = retry_purpose if retry_purpose.present?
       end
 
       result = case issue.pr_review_phase
@@ -696,8 +698,10 @@ module Activities
       when "ready"
         if maybe_restart_draft(project, issue, pr_data)
           scan_draft_pr(project, client, issue, pr_data: pr_data)
-        else
+        elsif !pr_data.draft && issue.mark_pr_ready!(head_sha: head_sha, expected_phase: "ready")
           scan_ready_pr(project, client, issue, pr_data: pr_data)
+        else
+          retry_trigger = nil
         end
       when "escalated"
         if escalation_dismissed?(issue)
@@ -1017,7 +1021,7 @@ module Activities
         type: "tdd_tests_approved",
         details: "Test review approved; implementation may begin") if review_state == "approved"
 
-      return tdd_rejection_trigger(project, client, issue, pr_data:) if review_state == "changes_requested"
+      return tdd_rejection_trigger(project, client, issue, tdd_mode:, pr_data:) if review_state == "changes_requested"
 
       return nil if tdd_mode == "strict"
 
@@ -1051,7 +1055,7 @@ module Activities
       return :skipped if reviews.nil? || unresolved_threads.nil?
 
       reviews = current_tdd_test_review_verdicts(project, issue, reviews, pr_data:)
-      unresolved_threads = current_tdd_unresolved_threads(project, issue, unresolved_threads, pr_data:)
+      unresolved_threads = current_tdd_unresolved_threads(project, issue, unresolved_threads, reviews:, pr_data:)
       last_run = last_completed_run(project, issue)
       status_triggers = check_review_bot_status(reviews, unresolved_threads,
         project: project, last_run: last_run, client: client, issue: issue,
@@ -1062,15 +1066,14 @@ module Activities
       end
 
       if tdd_review_rejected?(status_triggers)
-        sync_tdd_test_review_verdict!(client, project, issue, TDD_TEST_CHANGES_REQUESTED_LABEL,
-          head_sha: pr_head_sha(pr_data))
-        return tdd_rejection_trigger(project, client, issue, reviews:, unresolved_threads:, pr_data:)
+        return tdd_rejection_trigger(project, client, issue, tdd_mode: "non_strict", reviews:, unresolved_threads:, pr_data:)
       end
 
       latest_paid_agent_review = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
-      if latest_paid_agent_review
+      if latest_paid_agent_review && completed_tdd_test_contract_review_at(project, issue, reviews)
         sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
           head_sha: pr_head_sha(pr_data))
+        issue.update!(review_goal_retry_count: 0) if issue.review_goal_retry_count.positive?
         return tdd_followup_trigger(issue,
           type: "tdd_tests_approved",
           details: "Automated test review approved the proposed tests")
@@ -1078,7 +1081,9 @@ module Activities
 
       return if tdd_review_goal_retry_limit_reached?(project, issue)
 
-      pending_review = check_paid_agent_review_status(project, issue)
+      pending_review = check_paid_agent_review_status(project, issue).map do |trigger|
+        trigger.merge(tdd_review_purpose: "test_contract")
+      end
       draft_trigger_payload(issue, pending_review) if pending_review.any?
     end
 
@@ -1091,25 +1096,50 @@ module Activities
       end
     end
 
-    # Drops paid-agent thread comments left by a stale (pre-revision) test
-    # review from each thread's comment list before the thread is evaluated
-    # by check_review_bot_status. GitHub does not resolve review threads
-    # when the review that created them is dismissed (see
-    # Api::GithubProxyController#dismiss_stale_changes_requested_reviews),
-    # so an old paid-agent change-request thread otherwise survives past a
-    # newer clean review and re-triggers "paid-test-changes-requested",
-    # breaking the freshness guarantee in current_tdd_test_review_verdicts.
-    # Non-paid-agent comments in the same thread are left untouched.
-    def current_tdd_unresolved_threads(project, issue, unresolved_threads, pr_data: nil)
+    # GitHub does not resolve threads when their review is dismissed. Drop
+    # paid-agent comments from an older revision, or comments superseded by a
+    # tracked purpose-bound clean review. Preserve other reviewers' comments.
+    # @spec TDD-PR-006 TDD-PR-008
+    def current_tdd_unresolved_threads(project, issue, unresolved_threads, reviews:, pr_data: nil)
       paid_agent_logins = tdd_paid_agent_review_logins
+      clean_review_at = completed_tdd_test_contract_review_at(project, issue, reviews)
 
       unresolved_threads.map do |thread|
         comments = thread[:comments].reject do |comment|
+          comment_created_at = tdd_thread_comment_created_at(comment)
           paid_agent_logins.include?(comment[:author]&.downcase) &&
-            !tdd_thread_comment_current_for_revision?(project, issue, comment, pr_data:)
+            (!tdd_thread_comment_current_for_revision?(project, issue, comment, pr_data:) ||
+              clean_review_at && comment_created_at && comment_created_at < clean_review_at)
         end
         thread.merge(comments: comments)
       end
+    end
+
+    def tdd_thread_comment_created_at(comment)
+      created_at = comment[:created_at]
+      created_at.is_a?(String) ? Time.parse(created_at) : created_at
+    end
+
+    def completed_tdd_test_contract_review_at(project, issue, reviews)
+      latest = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
+      return unless review_bot_review_status_from(reviews, latest) == :clean
+
+      run = tracked_tdd_test_contract_review_run(project, issue, latest[:id])
+      run&.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE ? latest[:submitted_at] : nil
+    end
+
+    # GitHub rounds submitted_at to seconds, while posting paths record their
+    # local completion time. The review URL contains GitHub's stable review ID;
+    # callers retain GitHub's timestamp for ordering review-thread comments.
+    # @spec TDD-PR-008
+    def tracked_tdd_test_contract_review_run(project, issue, review_id)
+      review_id = review_id.to_s
+      return unless review_id.match?(/\A\d+\z/)
+
+      attempted_automatic_review_runs(project, issue).completed
+        .where("review_url LIKE ?", "%#pullrequestreview-#{review_id}")
+        .order(review_posted_at: :desc)
+        .first
     end
 
     def tdd_review_current_for_revision?(project, issue, review, pr_data: nil)
@@ -1225,18 +1255,77 @@ module Activities
       end
     end
 
-    # @spec TDD-PR-007
-    def tdd_rejection_trigger(project, client, issue, reviews: nil, unresolved_threads: nil, pr_data: nil)
+    # @spec TDD-PR-007 TDD-PR-008
+    def tdd_rejection_trigger(project, client, issue, tdd_mode:, reviews: nil, unresolved_threads: nil, pr_data: nil)
       return tdd_draft_review_limit_result(project, client, issue) if draft_review_limit_reached?(project, issue)
 
       feedback = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
       return escalate_trigger(issue, reason: "TDD test review requested changes, but no trusted current feedback is accessible") if feedback.blank?
-      return escalate_trigger(issue, reason: "TDD test revision reported no changes for the same unresolved feedback") if repeated_tdd_no_changes?(project, issue, feedback)
 
+      if tdd_mode == "non_strict"
+        classification = Tdd::ClassifyTestReviewFeedback.call(project:, feedback:)
+        return tdd_feedback_classification_unavailable(project, issue, pr_data:) unless classification
+        return recover_unverified_tdd_review(project, issue, pr_data:,
+          reason: "Missing-implementation feedback cannot verify the red-phase test contract.") if classification.outcome == "missing_implementation"
+        return recover_unverified_tdd_review(project, issue, pr_data:,
+          reason: "The red-phase test-contract review capability is unavailable.") if classification.outcome == "capability_unavailable"
+
+        feedback = classification.feedback
+        return tdd_feedback_classification_unavailable(project, issue, pr_data:) if feedback.blank?
+      end
+
+      if repeated_tdd_no_changes?(project, issue, feedback)
+        return escalate_trigger(issue, reason: "TDD test revision reported no changes for the same unresolved feedback")
+      end
+
+      sync_tdd_test_review_verdict!(client, project, issue, TDD_TEST_CHANGES_REQUESTED_LABEL,
+        head_sha: pr_head_sha(pr_data))
       tdd_followup_trigger(issue,
         type: "tdd_test_changes_requested",
         details: "Test review requested changes before implementation",
         feedback: feedback)
+    end
+
+    def recover_unverified_tdd_review(project, issue, pr_data:, reason:)
+      if issue.review_goal_retry_count.to_i >= review_goal_max_retries(project)
+        stop_details = record_tdd_review_technical_stop(project, issue, pr_data:, reason:)
+        return tdd_followup_trigger(issue, type: "tdd_review_technical_stop",
+          details: stop_details || "Test-contract review remained unverified after bounded recovery")
+      end
+
+      draft_trigger_payload(issue, [ {
+        type: "review_goal_retry",
+        details: "Retrying unverified test-contract review",
+        tdd_review_purpose: "test_contract"
+      } ]).merge(current_review_goal_retry_count: issue.review_goal_retry_count)
+    end
+
+    def record_tdd_review_technical_stop(project, issue, pr_data:, reason:)
+      head_sha = pr_head_sha(pr_data)
+      return unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/)
+
+      existing = PullRequests::TechnicalMergeBlockers.entries(issue)
+        .find { |entry| entry["key"] == "tdd_review_capability" && entry["head_sha"] == head_sha }
+      return if existing
+
+      owner_issue = issue.parent_issue
+      unless owner_issue && owner_issue.project_id == issue.project_id && !owner_issue.is_pull_request?
+        return "Link a source issue in this project before recording the test-review technical stop."
+      end
+
+      PullRequests::TechnicalMergeBlockers.record!(issue:, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha:,
+        reason:,
+        owner_issue_id: owner_issue.id,
+        release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+      nil
+    end
+
+    def tdd_feedback_classification_unavailable(project, issue, pr_data:)
+      stop_details = record_tdd_review_technical_stop(project, issue, pr_data:,
+        reason: "Trusted red-phase review feedback could not be classified safely.")
+      tdd_followup_trigger(issue, type: "tdd_review_technical_stop",
+        details: stop_details || "Trusted test-review feedback could not be classified safely")
     end
 
     # A rejected test verdict is an automatic draft follow-up just like CI or
@@ -1620,12 +1709,13 @@ module Activities
     # Dismissal and draft-restart detection run ahead of this method in
     # scan_pr. Owner approval is checked here because it is an owner action
     # clearing the way to merge, not automation continuing on its own.
-    # @spec PR-ESCALATION-001
+    # @spec PR-ESCALATION-001 @spec PR-ESCALATION-033
     def scan_escalated_pr(project, client, issue, pr_data: nil)
       return nil unless project.auto_merge_enabled?
 
       pr_data ||= fetch_pr_data(client, project, issue)
       return nil if pr_data.blank?
+      return nil if pr_data.draft == true
 
       return owner_approved_trigger(issue) if owner_approval_clears_merge?(project, client, issue, pr_data)
 
@@ -1896,47 +1986,93 @@ module Activities
       resolve_focus(triggers)
     end
 
-    # Detect when a user converts a ready/escalated PR back to draft on GitHub.
-    # Reset counts and transition to "restarted" phase so the scanner treats it
-    # like a fresh draft PR. Returns true if the phase was restarted.
-    # @spec PR-ESCALATION-005
+    # Detect an authorized conversion to draft. An escalated PR needs evidence
+    # of a trusted conversion event in this cycle and at this cycle's revision;
+    # its current draft boolean is not itself an authority grant.
+    # @spec PR-ESCALATION-005 @spec PR-ESCALATION-033
     def maybe_restart_draft(project, issue, pr_data)
       return false unless pr_data&.draft
+      return false unless issue.pr_review_phase.in?(%w[ready escalated])
 
-      had_escalated_label = issue.has_label?(PAID_ESCALATED_LABEL)
+      expected_identity = draft_restart_identity(issue)
+      boundary, cycle_head = draft_restart_boundary(issue)
+      return false if boundary.blank? || cycle_head.blank? || pr_head_sha(pr_data) != cycle_head
 
-      if issue.escalated_phase?
-        # Converting an escalated PR to draft is one of the owner-initiated
-        # clearing paths, so it goes through the single clearing operation
-        # rather than a parallel reset that could drift from it.
-        issue.clear_escalation!(draft: true)
-      else
-        reset_at = Time.current
-        issue.update!(
-          pr_review_phase: "restarted",
-          pr_escalation_reason: nil,
-          awaiting_approval_since: nil,
-          draft_review_count: 0,
-          pr_followup_count: 0,
-          review_goal_retry_count: 0,
-          review_goal_retry_reset_at: reset_at,
-          operational_failure_reset_at: reset_at,
-          ci_retry_requested_at: nil,
-          labels: issue.labels - [ PAID_ESCALATED_LABEL ]
-        )
+      events = draft_transition_events(project, issue)
+      return false unless authorized_draft_restart?(project, issue, pr_data, events)
+
+      had_escalated_label = false
+      issue.with_lock do
+        return false unless draft_restart_identity(issue) == expected_identity
+        return false unless authorized_draft_restart?(project, issue, pr_data, events)
+
+        had_escalated_label = issue.has_label?(PAID_ESCALATED_LABEL)
+        if issue.escalated_phase?
+          issue.clear_escalation!(draft: true)
+        else
+          restart_non_escalated_draft(issue)
+        end
       end
-
       remove_escalated_label_from_github(project, issue) if had_escalated_label
+
       invalidate_pr_progress_state(issue)
-
-      logger.info(
-        message: "pr_scanner.phase_restarted",
-        project_id: project.id,
-        pr_number: issue.github_number,
-        previous_phase: issue.pr_review_phase_before_last_save
-      )
-
+      logger.info(message: "pr_scanner.phase_restarted", project_id: project.id,
+        pr_number: issue.github_number, previous_phase: issue.pr_review_phase_before_last_save)
       true
+    end
+
+    def draft_restart_identity(issue)
+      [ issue.pr_review_phase, *draft_restart_boundary(issue) ]
+    end
+
+    def restart_non_escalated_draft(issue)
+      reset_at = Time.current
+      issue.update!(
+        pr_review_phase: "restarted",
+        pr_ready_cycle_started_at: nil,
+        pr_ready_cycle_head_sha: nil,
+        pr_escalation_reason: nil,
+        awaiting_approval_since: nil,
+        draft_review_count: 0,
+        pr_followup_count: 0,
+        review_goal_retry_count: 0,
+        review_goal_retry_reset_at: reset_at,
+        operational_failure_reset_at: reset_at,
+        ci_retry_requested_at: nil,
+        labels: issue.labels - [ PAID_ESCALATED_LABEL ]
+      )
+    end
+
+    def authorized_draft_restart?(project, issue, pr_data, events)
+      return false if issue.escalated_phase? && issue.local_control_state?
+
+      boundary, head_sha = draft_restart_boundary(issue)
+      return false if boundary.blank? || head_sha.blank?
+      return false unless pr_head_sha(pr_data) == head_sha
+
+      events.any? do |event|
+        event.event == :converted_to_draft &&
+          event.created_at && event.created_at >= boundary &&
+          project.trusted_github_user?(event.actor_login)
+      end
+    end
+
+    def draft_restart_boundary(issue)
+      if issue.escalated_phase?
+        [ issue.pr_escalation_started_at, issue.pr_escalation_head_sha ]
+      else
+        [ issue.pr_ready_cycle_started_at, issue.pr_ready_cycle_head_sha ]
+      end
+    end
+
+    def draft_transition_events(project, issue)
+      Automation::Signals::ProviderContext.for(project).work_item_provider.fetch_issue_timeline(
+        repo: project.full_name, number: issue.github_number
+      )
+    rescue Automation::Providers::WorkItemProvider::ProviderError => e
+      logger.warn(message: "pr_scanner.draft_transition_history_unavailable", project_id: project.id,
+        pr_number: issue.github_number, error_class: e.class.name, error: e.message)
+      []
     end
 
     # @spec PR-ESCALATION-008 @spec PR-ESCALATION-032
@@ -2105,7 +2241,11 @@ module Activities
       return false unless issue.draft_phase?
 
       previous_phase = issue.pr_review_phase
-      issue.update!(pr_review_phase: "ready")
+      issue.with_lock do
+        return false unless issue.draft_phase?
+
+        issue.mark_pr_ready!(head_sha: pr_head_sha(pr_data), expected_phase: issue.pr_review_phase)
+      end
       invalidate_pr_progress_state(issue)
 
       logger.info(
@@ -2497,6 +2637,11 @@ module Activities
       true
     end
 
+    def review_goal_retry_purpose(project, issue, progress_state: nil)
+      latest_run = latest_finished_automatic_review_run(project, issue, progress_state:)
+      latest_run&.external_metadata.to_h["tdd_review_purpose"]
+    end
+
     def last_completed_run(project, issue)
       pr_run_history_scope(project, issue)
         .completed
@@ -2739,13 +2884,14 @@ module Activities
       )
     end
 
+    # @spec AUTO-MERGE-018
     def attempt_ci_rerun(failed_checks, client, project, issue)
       run_ids = failed_checks.filter_map { |c| Ci::FailureContext.actions_run_id_from_url(c[:details_url]) }.uniq
       return false if run_ids.empty?
 
       rerun_succeeded = false
       run_ids.each do |run_id|
-        client.rerun_workflow_run_failed_jobs(project.full_name, run_id)
+        client.rerun_workflow_run(project.full_name, run_id)
         rerun_succeeded = true
       rescue GithubClient::Error => e
         logger.warn(

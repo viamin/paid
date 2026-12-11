@@ -70,8 +70,9 @@ module Containers
         with_deadline(container, deadline) { container.start }
       end
 
+      # @spec CONTAINER-RUNTIME-082
       def stop_container(container, deadline: nil, **options)
-        with_deadline(container, deadline) { container.stop(**options) }
+        with_deadline(container, deadline) { container.stop(options.stringify_keys) }
       end
 
       def delete_container(container, deadline: nil, **options)

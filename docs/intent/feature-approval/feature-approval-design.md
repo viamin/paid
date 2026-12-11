@@ -134,9 +134,21 @@ when their structural status form explicitly says so. External identities are
 read only from account-authorized project coverage; missing or inaccessible
 coverage is unknown, never evidence that local implementation work is missing.
 A weak semantic candidate is not linked
-until an `agent_harness` assessment confirms it. The existing daily sweep is a bounded
-fallback; sync and design events prompt reassessment, while unchanged assessed inputs
-do not cause repeated semantic work.
+until an `agent_harness` assessment confirms it. A completed no-match may establish a
+missing-tree finding, while an unavailable, incomplete, or malformed assessment remains
+unverifiable with its recovery reason. Inbox, API and dashboard projections distinguish
+semantic assessment unavailability from incomplete GitHub coverage using the
+existing factual evidence marker. Semantic unavailability permits linking verified
+existing work while retaining the unknown finding; it does not offer to file new
+implementation work. Incomplete GitHub coverage retains its access/recheck action.
+A completed response requires an explicit
+nullable issue identity and a nonblank text explanation; missing or wrongly typed
+fields are not a no-match judgment. Cache reuse is bound to that validation
+version, so older ambiguous entries are reassessed once. Unknown coverage cannot
+resolve earlier findings or their operator assignments; verified recovery can.
+The existing daily sweep is a bounded fallback; sync
+and design events prompt reassessment, while unchanged completed assessed inputs do not cause
+repeated semantic work.
 Discovery first resolves the default branch to an immutable revision and then
 uses a complete, non-truncated repository tree at that revision to establish
 whether the configured directory is absent, empty, or has no matching files.

@@ -67,6 +67,8 @@
 - [x] **AGENT-HARNESS-008** — When Paid initializes optional token optimizations
   for an OpenCode runner, it SHALL skip RTK plugin installation so cold plugin
   dependencies cannot block agent startup. RTK initialization for other supported
-  runners and CodeGraph setup SHALL retain their existing behavior.
+  runners and CodeGraph setup SHALL remain optional. When any optional setup
+  command exceeds its budget, Paid SHALL stop that command without stopping the
+  agent container, log the failure, and continue without the optimization.
   *Code:* `Containers::TokenOptimization`.
   *Test:* `spec/services/containers/token_optimization_spec.rb`.

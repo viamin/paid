@@ -2,6 +2,8 @@
 
 require "rails_helper"
 require "json"
+require "open3"
+require "tmpdir"
 require "yaml"
 
 class DevcontainerFile < Pathname
@@ -82,12 +84,44 @@ RSpec.describe DevcontainerFile, :no_db do
     expect(installers).to all(include('timeout -k 10 "$STEP_TIMEOUT" "$@" </dev/null 2>&1 | cat'))
   end
 
-  it "re-runs setup on every start to restore the detached dev supervisor" do
+  it "configures Git and provisions Docker dependencies on every start" do
     command = devcontainer.fetch("postStartCommand")
 
     expect(command).to include("git config --local remote.origin.url https://github.com/viamin/paid.git")
     expect(command).to include("git config --local credential.helper '!/usr/bin/gh auth git-credential'")
-    expect(command).to include("bash .devcontainer/ensure-networks-and-qdrant.sh && bin/setup")
+    expect(command).to include("bash .devcontainer/ensure-networks-and-qdrant.sh")
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "delegates managed startup and preserves executor transition ownership" do
+    Dir.mktmpdir do |workspace|
+      root = Pathname.new(workspace)
+      prepare_startup_workspace(root)
+
+      output, status = Open3.capture2e("sh", "-c", devcontainer.fetch("postStartCommand"), chdir: workspace)
+      expect(status).to be_success, output
+      expect(output).to eq("setup\n")
+
+      %w[current.json executor-transition.json].each do |marker|
+        owner = root.join("tmp/dev-worker-generations", marker)
+        owner.make_symlink("missing")
+        output, status = Open3.capture2e({ "PATH" => "#{workspace}:#{ENV.fetch("PATH")}" }, "sh", "-c", devcontainer.fetch("postStartCommand"), chdir: workspace)
+        expect(status).to be_success, output
+        expect(output).to match(/\A(?:managed-startup|An executor transition[^\n]*)\n\z/)
+        owner.delete
+      end
+    end
+  end
+
+  def prepare_startup_workspace(root)
+    %w[bin .devcontainer tmp/dev-worker-generations].each { |dir| root.join(dir).mkpath }
+    root.join(".devcontainer/ensure-networks-and-qdrant.sh").write("")
+    FileUtils.cp(Rails.root.join(".devcontainer/start-application.sh"), root.join(".devcontainer"))
+    { "bin/setup" => "setup", "python3" => "managed-startup" }.each do |path, message|
+      root.join(path).write("#!/bin/sh\necho #{message}\n")
+      root.join(path).chmod(0o755)
+    end
+    expect(system("git", "init", "--quiet", chdir: root.to_s)).to be(true)
   end
 
   # @spec CONTAINER-RUNTIME-055

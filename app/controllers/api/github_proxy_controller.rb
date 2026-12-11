@@ -28,6 +28,14 @@ module Api
       # Pull requests (for review goal)
       { method: "GET",   pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\d+)\z} },
       { method: "GET",   pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\d+)/files\z} },
+      # CI evidence (read-only, repository-scoped)
+      # @spec REVIEW-PR-011
+      { method: "GET",   pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/commits/[0-9a-fA-F]{40}/(?:check-runs|status)\z} },
+      { method: "GET",   pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/actions/runs\z} },
+      { method: "GET",   pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/actions/runs/[1-9]\d*(?:/jobs)?\z} },
+      # @spec REVIEW-PR-013
+      { method: "GET",   pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/check-runs/[1-9]\d*/annotations\z} },
+      { method: "GET",   pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/actions/jobs/(?<job_id>[1-9]\d*)/logs\z} },
       { method: "POST",  pattern: %r{\Arepos/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\d+)/reviews\z} }
     ].freeze
 
@@ -72,6 +80,11 @@ module Api
       github_token = project.github_credential
       unless github_token
         render json: { error: github_credential_unavailable_message(project) }, status: :service_unavailable
+        return
+      end
+
+      if match[:job_id]
+        render_ci_job_log(project, match[:job_id])
         return
       end
 
@@ -128,6 +141,22 @@ module Api
     end
 
     private
+
+    # @spec REVIEW-PR-013
+    def render_ci_job_log(project, job_id)
+      log = project.client.check_run_log(project.full_name, job_id: job_id.to_i)
+      project.github_token&.touch_last_used!
+      response.headers["Cache-Control"] = "no-store"
+      render plain: log
+    rescue GithubClient::Error => error
+      status = case error
+      when GithubClient::NotFoundError then :not_found
+      when GithubClient::RateLimitError then :too_many_requests
+      else :bad_gateway
+      end
+      Rails.logger.warn(message: "github_proxy.ci_job_log_unavailable", error_class: error.class.name)
+      render json: { error: "CI job log unavailable" }, status: status
+    end
 
     def enhancement_mutation?
       @agent_run&.enhance_issue_goal? && request.method != "GET"

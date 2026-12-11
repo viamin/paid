@@ -1,26 +1,11 @@
 # frozen_string_literal: true
 
 module AgentRuns
-  # RDR-032 hardening: recheck a queued run's issue eligibility at dequeue
-  # time. Eager queue seeding creates a queued run the moment an issue
-  # becomes eligible, but the issue can lose eligibility before the
-  # scheduler claims the run — a skip label added, a new blocking dependency,
-  # the issue closed, an untrusted creator, etc. Paid's internal workflow
-  # state is intentionally not a dequeue-time exclusion.
-  #
-  # Those stale queued runs would otherwise hold a unique-active-run slot
-  # and pollute the dashboard queue preview forever. Cancel them here so
-  # the re-enqueue hooks (sync, paid_state change, dependency close) can
-  # recreate the run when the issue becomes eligible again.
-  #
-  # Only eagerly-seeded auto-pick runs tied to an issue are rechecked:
-  # manual runs are an explicit operator request, create_issue / no-issue
-  # runs have nothing to recheck, and review goals are PR-scoped with
-  # their own retry/limit handling. Separately, a queued automatic
-  # source-issue create_pr replacement is cancelled when the issue still
-  # holds recoverable produced implementation work; a create_pr run
-  # scoped to an existing PR is an ordinary repair, never replacement
-  # coding (#5273).
+  # RDR-032: cancel stale eager auto-pick work so eligibility hooks can reseed it.
+  # Internal Paid workflow state is not an eligibility exclusion. Existing-PR
+  # repairs are distinct from source-issue replacement coding (#5273).
+  # A paused PR defers its unclaimed automatic repair without losing queue age.
+  # Manual requests and workflow owners retain their normal authorization.
   class RecheckIssueEligibility
     # RDR-077: goal -> automation capability, so the dequeue recheck asks the
     # same effective policy the entry points asked when the run was created.
@@ -54,16 +39,40 @@ module AgentRuns
       return unless automatic_authorization?(agent_run)
       return unless Automation::RolloutGuard.enabled?(agent_run.project)
 
-      capability = PHASE_CAPABILITIES[agent_run.goal]
-      return if capability.nil?
+      policy = effective_policy_for(agent_run)
+      policy if policy && !policy.permitted?
+    end
 
-      policy = Automation::EffectivePolicy.call(
+    # One effective policy for a queued run's execution authority. A
+    # report-only acceptance audit is a closeout report rather than issue
+    # preparation: its authority is the delegated Merge/issue-closure policy
+    # captured when the audit was admitted. Every other goal keeps the phase
+    # that owns its capability.
+    # @spec AUTOMATION-PHASES-020 PARTIAL-CLOSEOUT-070
+    def self.effective_policy_for(agent_run)
+      if acceptance_audit_run?(agent_run) && agent_run.issue
+        delegated_authority = PartialCloseouts::AuditAuthority.call(
+          issue: agent_run.issue, request: agent_run.continuation_request
+        )
+        return delegated_authority if delegated_authority
+      end
+
+      capability = PHASE_CAPABILITIES[agent_run.goal]
+      return unless capability
+
+      Automation::EffectivePolicy.call(
         project: agent_run.project.reload,
         phase: Automation::Phases.for_capability(capability),
         work_item: agent_run,
         trigger: :automatic
       )
-      policy unless policy.permitted?
+    end
+
+    # The durable typed provenance of a report-only acceptance audit: its
+    # continuation request records the mode the run was authorized under.
+    def self.acceptance_audit_run?(agent_run)
+      agent_run.analyze_issue_goal? &&
+        agent_run.continuation_request&.evidence&.fetch("continuation_mode", nil) == "acceptance_audit"
     end
 
     def initialize(agent_run, after_claim: false)
@@ -71,11 +80,12 @@ module AgentRuns
       @after_claim = after_claim
     end
 
-    # Returns true when the run was cancelled because its issue is no
-    # longer eligible; false when the run should proceed normally.
+    # Returns true when the scheduler must skip a cancelled or deferred run;
+    # false when the run should proceed normally.
     def call # @spec EAGER-QUEUE-005 ISSUE-ENHANCEMENT-018
       return cancel_phase_unauthorized_run if phase_revoked?
       return cancel_feature_admission_denied_run if feature_admission_denied?
+      return true if paused_pr_repair?
       return recheck_continuation if continuation_run?
       return recheck_automatic_enhancement_hold if automatic_enhancement_recheck?
       return cancel_produced_work_replacement if produced_work_replacement?
@@ -88,6 +98,20 @@ module AgentRuns
     private
 
     attr_reader :agent_run
+
+    # @spec AUTOMATION-ACTIVATION-004
+    def paused_pr_repair?
+      return false unless self.class.automatic_authorization?(agent_run) && agent_run.create_pr_goal? &&
+        agent_run.queued? && agent_run.temporal_workflow_id.nil?
+
+      prs = agent_run.project.issues.pull_requests_only
+      target = if issue&.is_pull_request?
+        prs.where(id: issue.id)
+      else
+        prs.local_repository.where(github_number: agent_run.source_pull_request_number)
+      end
+      target.where(paused: true).exists?
+    end
 
     def after_claim?
       @after_claim
@@ -106,7 +130,8 @@ module AgentRuns
 
     def cancel_phase_unauthorized_run
       cancel_run(reason: "Authorization for #{agent_run.goal} was withdrawn before the run started " \
-                         "(#{@phase_policy.reason}); it will be re-seeded when the phase permits it again")
+                         "(#{@phase_policy.reason}); it will be re-seeded when the authority permits it again",
+        deferral: true)
     end
 
     def continuation_run?
@@ -196,7 +221,9 @@ module AgentRuns
       issue.reload
       request = agent_run.continuation_request
       return cancel_continuation("Continuation authorization is no longer open.") unless request&.open?
-      return cancel_continuation("Continuation requester no longer has execution authority.") unless continuation_requester_authorized?(request)
+      unless continuation_requester_authorized?(request) || delegated_acceptance_audit_authorized?(request)
+        return cancel_continuation("Continuation requester no longer has execution authority.")
+      end
       if issue.closeout_closing?
         return cancel_continuation("Continuation superseded: GitHub closure is in progress.")
       end
@@ -228,6 +255,16 @@ module AgentRuns
     def continuation_requester_authorized?(request)
       requester = request.requested_by
       requester && ProjectPolicy.new(requester, agent_run.project).run_agent?
+    end
+
+    # An automatically admitted acceptance audit executes under its captured
+    # delegated closeout authority, not under the historical requester's
+    # ordinary run permission. The same signature comparison used by the
+    # phase recheck must still permit it at dequeue.
+    def delegated_acceptance_audit_authorized?(request)
+      return false unless agent_run.automatic? && self.class.acceptance_audit_run?(agent_run)
+
+      PartialCloseouts::AuditAuthority.call(issue:, request:)&.permitted?
     end
 
     def acceptance_audit_source_changed?(request)
@@ -263,14 +300,17 @@ module AgentRuns
     # post-claim recheck while the run has its private claim sentinel, closing
     # the policy-change race between peek and claim. A workflow ID or running
     # status is already executing and remains owned by the normal lifecycle.
-    def cancel_run(reason: nil)
+    def cancel_run(reason: nil, deferral: false)
       reason ||= "This issue is no longer eligible for automatic work. " \
                  "It will be queued again when it becomes eligible."
 
       cancelled = agent_run.with_lock do
         next false unless cancellable_before_execution?
 
-        agent_run.cancel!(error: reason)
+        metadata = if deferral && self.class.acceptance_audit_run?(agent_run)
+          { AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY => true }
+        end
+        agent_run.cancel!(error: reason, external_metadata: metadata)
       end
 
       log_cancelled if cancelled
@@ -310,6 +350,5 @@ module AgentRuns
       agent_run.automatic? || agent_run.external_metadata["automatic_authorization"] ||
         (agent_run.manual? && agent_run.source_pull_request_number.present? && agent_run.initiating_user_id.nil?)
     end
-    private_class_method :automatic_authorization?
   end
 end

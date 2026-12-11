@@ -6,7 +6,8 @@ module ReviewThreads
   module FollowupAssessment
     KEY = "review_thread_assessment"
     MAX_REQUESTS = 2
-    TRACE_FIELDS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason].freeze
+    TRACE_FIELDS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason
+      process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes diagnostic_status].freeze
     REQUEST_CATEGORIES = %w[success provider_unsuccessful verification_timeout verification_error authentication_unavailable configuration_error rate_limited billing_unavailable quota_exhausted].freeze
     BLOCKING_STATUSES = %w[pending inconclusive unavailable authorized].freeze
     RELEASE_CONDITION = "Reassess the captured feedback through an explicit normal retry; a new head or changed thread evidence permits normal coding admission."
@@ -23,6 +24,52 @@ module ReviewThreads
       end
       run.log!("system", "agent_execution.review_thread_assessment", metadata: state)
       state
+    end
+
+    # @spec FOCUSED-RUN-017
+    def record_resolution!(run, head_sha:, resolved_ids:, failed_count:, thread_versions:)
+      thread_versions = thread_versions.stringify_keys
+      run.with_lock do
+        state = run.external_metadata[KEY]
+        return unless state.is_a?(Hash) && state["status"] == "authorized" && state["head_sha"] == head_sha
+
+        return unless thread_versions.all? { |id, digest| state.fetch("thread_versions", {})[id.to_s] == digest }
+
+        previous = state["resolution"].to_h
+        previous_ids = previous["head_sha"] == head_sha ? Array(previous["resolved_thread_ids"]) : []
+        confirmed = (previous_ids + (resolved_ids & thread_versions.keys)).uniq & state.fetch("thread_versions", {}).keys
+        resolution = { "head_sha" => head_sha, "resolved_thread_ids" => confirmed,
+          "failed_count" => failed_count, "recorded_at" => Time.current.utc.iso8601 }
+        run.update!(external_metadata: run.external_metadata.merge(KEY => state.merge("resolution" => resolution)))
+      end
+    end
+
+    # @spec FOCUSED-RUN-017
+    def summary_for(run)
+      return unless run.status == "no_output" && run.error_message == "no_changes" &&
+        run.goal == "create_pr" && run.source_pull_request_number.present?
+
+      state = if run.has_attribute?(KEY)
+        run[KEY]
+      else
+        run.external_metadata[KEY]
+      end
+      return unless state.is_a?(Hash) && BLOCKING_STATUSES.include?(state["status"])
+
+      result = { status: state["status"], resolved_count: 0, failed_count: 0 }
+      resolution = state["resolution"]
+      return result unless state["status"] == "authorized" && resolution.is_a?(Hash) &&
+        state["head_sha"].present? && resolution["head_sha"] == state["head_sha"]
+
+      result[:resolved_count] = Array(resolution["resolved_thread_ids"]).grep(String).uniq.size
+      failed = resolution["failed_count"]
+      result[:failed_count] = failed if failed.is_a?(Integer) && failed.positive?
+      if result[:resolved_count].positive?
+        result[:status] = result[:failed_count].positive? ? "partially_resolved" : "resolved"
+      elsif result[:failed_count].positive?
+        result[:status] = "resolution_failed"
+      end
+      result
     end
 
     def safe_requests(requests)
@@ -51,6 +98,7 @@ module ReviewThreads
           case value
           when String, Symbol then value.to_s.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).first(120)
           when Integer then value if value.abs <= 1_000_000_000_000
+          when true, false then value
           end
         end.compact
       end }

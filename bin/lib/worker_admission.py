@@ -267,7 +267,7 @@ class Drain:
         deadline = time.monotonic() + timeout
         try:
             self.serialize()
-            if self.journal.exists() and read_json(self.journal).get("phase") not in ("aborted", "resumed"):
+            if self.journal.exists() and read_json(self.journal).get("phase") not in ("aborted", "resumed", "retired"):
                 raise AdmissionError("previous generation requires explicit recovery")
             self.snapshots = {role: self.snapshot(role) for role in self.roles}
             self.record("requested")
@@ -282,6 +282,69 @@ class Drain:
         except BaseException:
             self.close()
             raise
+
+    def retire(self, timeout):
+        """Archive a dead stopped generation without draining today's cohort."""
+        if self.stopped or not 0 < timeout <= 120:
+            raise AdmissionError("retirement requires a current cohort and the existing observation budget")
+        deadline = time.monotonic() + timeout
+        try:
+            self.serialize()
+            self.preserve_requests = True
+            previous = read_json(self.journal)
+            if (type(previous.get("protocol")) is not int or previous["protocol"] != 1 or
+                    previous.get("workspace") != self.workspace or previous.get("target_revision") != self.target_revision or
+                    previous.get("phase") != "acknowledged" or previous.get("update_phase") != "stopped"):
+                raise AdmissionError("only the recorded historical stopped generation may retire")
+            generation = str(uuid.UUID(previous["generation"]))
+            if generation != previous["generation"]:
+                raise AdmissionError("recorded generation is invalid")
+            roles = self.normalize_roles(previous.get("roles"))
+            gates = {self.normalize_path(path) for path in previous.get("gates", roles.values())}
+            if roles != self.roles or gates != set(self.gate_paths):
+                raise AdmissionError("retirement launch-path coverage disagrees")
+            originals = self.validate_processes(previous.get("expected_processes"))
+            self.snapshots = previous["snapshots"]
+            if not isinstance(self.snapshots, dict) or set(self.snapshots) != set(self.roles):
+                raise AdmissionError("retirement snapshots are incomplete")
+            for role, value in self.snapshots.items():
+                if (not isinstance(value, dict) or value.get("workspace") != self.workspace or
+                        not re.fullmatch(r"[0-9a-f]{40}", str(value.get("revision", ""))) or
+                        {"pid": value.get("pid"), "start_ticks": value.get("process_start_ticks")} != originals[role]):
+                    raise AdmissionError("recorded original identity disagrees")
+                uuid.UUID(value["boot_id"])
+            if previous.get("target_snapshots") or previous.get("target_roles"):
+                raise AdmissionError("a recorded replacement must finish its existing recovery")
+            current = {role: self.snapshot(role) for role in self.roles}
+            if any(current[role]["boot_id"] == self.snapshots[role]["boot_id"] for role in self.roles):
+                raise AdmissionError("current cohort retains an original boot identity")
+
+            def verify_retirement():
+                self.verify_original_instances_gone(self.roles)
+                if any(self.snapshot(role) != current[role] for role in self.roles):
+                    raise AdmissionError("current worker changed during retirement")
+                if any(os.path.lexists(path) for path in self.request_paths()):
+                    raise AdmissionError("an admission request requires its existing recovery")
+                if read_json(self.journal) != previous:
+                    raise AdmissionError("recorded generation changed during retirement")
+                self.check_deadline(deadline)
+
+            verify_retirement()
+            archive = self.directory / ("worker-admission-retired-" + generation + ".json")
+            try:
+                os.link(self.journal, archive, follow_symlinks=False)
+            except FileExistsError:
+                if archive.is_symlink() or read_json(archive) != previous:
+                    raise AdmissionError("retirement archive belongs to another record") from None
+            verify_retirement()
+            write_json(self.journal, {**previous, "phase": "retired", "retirement": {
+                "archive": str(archive), "current_snapshots": current,
+                "current_quiescence_acknowledged": False,
+            }})
+            return {"status": "retired", "generation": generation, "archive": str(archive),
+                    "current_quiescence_acknowledged": False}
+        finally:
+            self.close()
 
     def recover(self, timeout):
         if not 0 < timeout <= 120:
@@ -563,14 +626,15 @@ def main():
     parser.add_argument("--gate", action="append", help="old or target launch path to fence before acknowledgement")
     parser.add_argument("--target-revision", required=True)
     parser.add_argument("--timeout", type=float, required=True)
-    parser.add_argument("--mode", choices=("drain", "recover"), default="drain")
+    parser.add_argument("--mode", choices=("drain", "recover", "retire"), default="drain")
     parser.add_argument("--stopped", action="store_true", help="recover a cohort whose original instances are proved gone")
     parser.add_argument("--finish-handshake", action="store_true",
                         help="wait at most five seconds for caller close after final status")
     arguments = parser.parse_args()
     drain = None
     recovery = [sys.executable, str(Path(__file__).resolve()), "--workspace", arguments.workspace,
-                "--target-revision", arguments.target_revision, "--timeout", str(arguments.timeout), "--mode", "recover"]
+                "--target-revision", arguments.target_revision, "--timeout", str(arguments.timeout), "--mode",
+                "retire" if arguments.mode == "retire" else "recover"]
     if arguments.stopped:
         recovery.append("--stopped")
     for gate in arguments.gate or []:
@@ -603,6 +667,9 @@ def main():
             processes[role] = {"pid": int(pid), "start_ticks": int(start_ticks)}
         drain = Drain(arguments.workspace, roles, arguments.target_revision, processes,
                       stopped=arguments.stopped, gate_paths=arguments.gate)
+        if arguments.mode == "retire":
+            print(json.dumps(drain.retire(arguments.timeout)), flush=True)
+            return 0
         acknowledgement = drain.recover(arguments.timeout) if arguments.mode == "recover" else drain.acquire(arguments.timeout)
         print(json.dumps({"status": "acknowledged", **acknowledgement}), flush=True)
         command = read_command(drain.parent_pid)

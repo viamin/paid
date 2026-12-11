@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class AgentRunResourceProfileRefreshJob < ApplicationJob
-  queue_as :default
+queue_as :within_1_hour
 
   # @spec RAILS-CONTROL-PLANE-012
   def perform(agent_run_id, profile_level: AgentRunResourceProfiles::RefreshForRun::PROFILE_LEVELS.first)

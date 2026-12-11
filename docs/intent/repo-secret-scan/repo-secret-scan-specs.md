@@ -31,3 +31,16 @@
   tooling area before the hook is likely to need it.
   *Tests:* `spec/lib/setup_script_spec.rb`.
   *Code:* `bin/setup`, `bin/install-gitleaks`.
+
+## Failure Classification
+
+- [x] **REPO-SECRET-SCAN-004** — When the shared secret-scan wrapper runs
+  the pinned Gitleaks CLI, the wrapper SHALL report its outcome through the
+  audit failure contract: a completed scan with findings SHALL exit with the
+  findings status, a scan that did not complete SHALL exit with the
+  incomplete-scan status, an unavailable scanner SHALL exit with the
+  configuration status, and any other failure SHALL exit with the
+  unclassified status. The wrapper SHALL NOT infer the outcome from the
+  scanner's prose, and SHALL NOT print a detected credential.
+  *Tests:* `spec/scripts/secret_scan_spec.rb`.
+  *Code:* `bin/secret-scan`.
