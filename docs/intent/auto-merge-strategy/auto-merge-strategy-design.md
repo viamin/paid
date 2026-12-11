@@ -82,6 +82,9 @@ not cancelled. The prompt asks the delegated agent to verify release conditions,
 record attributable evidence, and resolve only the matching version through the
 public tool. Evidence-only work does not require a fabricated source edit.
 Neither a queued task nor green CI resolves a blocker or grants merge approval.
+Provider-read failures defer only that follow-up, allowing the remaining poll
+decisions to proceed. Handled provider outages log at warn severity;
+authentication failures retain error severity so credential repair is visible.
 Existing scan trust, pauses, phase policy, pending-review gates, deduplication,
 budgets, capacity, human holds and final merge gates remain authoritative.
 

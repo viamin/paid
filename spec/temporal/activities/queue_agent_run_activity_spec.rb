@@ -71,6 +71,28 @@ RSpec.describe Activities::QueueAgentRunActivity do
         expect(activity.execute(queue_input)).to include(queued: false, reason: "technical_blocker_changed")
         expect(pr_issue.agent_runs).to be_empty
       end
+
+      [ Automation::Providers::RepositoryProvider::ProviderError, GithubClient::AuthenticationError ].each do |failure|
+        it "defers #{failure.name} without preventing the next queue decision" do
+          repository = Automation::Providers::Resolver.repository_for(project)
+          allow(repository).to receive(:fetch_pull_request).and_raise(failure, "Provider unavailable")
+
+          expect(activity.execute(queue_input))
+            .to include(queued: false, skipped: true, reason: "technical_blocker_unavailable")
+          expect(pr_issue.agent_runs).to be_empty
+          expect(pr_issue.reload.technical_merge_blockers).to eq([ acceptance_entry ])
+          expect(ProcessRunQueueJob).not_to have_been_enqueued
+          expect(activity.execute(project_id: project.id, issue_id: issue.id)).to include(queued: true)
+        end
+      end
+
+      it "does not turn an internal head-lookup bug into a provider deferral" do
+        repository = Automation::Providers::Resolver.repository_for(project)
+        allow(repository).to receive(:fetch_pull_request).and_raise(RuntimeError, "Programming fault")
+
+        expect { activity.execute(queue_input) }.to raise_error(RuntimeError, "Programming fault")
+        expect(pr_issue.agent_runs).to be_empty
+      end
     end
 
     # @spec TEMPORAL-ORCHESTRATION-022

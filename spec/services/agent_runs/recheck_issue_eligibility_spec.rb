@@ -34,6 +34,8 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     before do
       allow(Automation::Providers::Resolver).to receive(:repository_for).with(project).and_return(repository)
       allow(repository).to receive(:fetch_pull_request).and_return(Struct.new(:head_sha).new("b" * 40))
+      allow(Rails.logger).to receive(:warn)
+      allow(Rails.logger).to receive(:error)
     end
 
     it "cancels stale unstarted work without clearing a merge blocker" do
@@ -46,6 +48,9 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
         .and_raise(Automation::Providers::RepositoryProvider::ProviderError, "Provider unavailable")
       expect(described_class.call(run)).to be(true)
       expect(run.reload.status).to eq("queued")
+      expect(Rails.logger).to have_received(:warn).with(hash_including(
+        message: "process_run_queue.technical_followup_deferred", agent_run_id: run.id))
+      expect(Rails.logger).not_to have_received(:error)
     end
 
     it "defers authentication failures without cancelling the queued owner" do
@@ -54,6 +59,9 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
 
       expect(described_class.call(run)).to be(true)
       expect(run.reload.status).to eq("queued")
+      expect(Rails.logger).to have_received(:error).with(hash_including(
+        message: "process_run_queue.recheck_eligibility_failed", agent_run_id: run.id))
+      expect(Rails.logger).not_to have_received(:warn)
     end
 
     it "releases its unstarted claim when provider data becomes unavailable after claim" do
@@ -63,6 +71,9 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
 
       expect(described_class.call(run, after_claim: true)).to be(true)
       expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil, started_at: nil)
+      expect(Rails.logger).to have_received(:warn).with(hash_including(
+        message: "process_run_queue.technical_followup_deferred", agent_run_id: run.id))
+      expect(Rails.logger).not_to have_received(:error)
     end
 
     it "releases its unstarted claim when authentication fails after claim" do
@@ -72,6 +83,9 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
 
       expect(described_class.call(run, after_claim: true)).to be(true)
       expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil, started_at: nil)
+      expect(Rails.logger).to have_received(:error).with(hash_including(
+        message: "process_run_queue.recheck_eligibility_failed", agent_run_id: run.id))
+      expect(Rails.logger).not_to have_received(:warn)
     end
 
     it "preserves a real workflow that acquired ownership during provider lookup" do

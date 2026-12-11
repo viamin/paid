@@ -329,7 +329,7 @@
   *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`,
   `spec/services/conflict_repairs/scope_evidence_spec.rb`,
   `spec/services/github_client_spec.rb`.
-- [x] **AUTO-MERGE-012** — Technical acceptance, integration, and verification
+- [ ] **AUTO-MERGE-012** — Technical acceptance, integration, and verification
   stops SHALL be bounded internal PR state, independent of GitHub labels.
   Each entry SHALL identify its key, observed head, reason, responsible project
   issue, release condition and recorder. Confirmed project-authorized writes
@@ -346,6 +346,9 @@
   defer work. Identical started attempts SHALL NOT repeat on each poll; material
   head, entry or check changes MAY be reconsidered within existing limits.
   Queue/dequeue SHALL reject stale unstarted work and defer provider outages.
+  A failed provider read SHALL defer only its follow-up, without failing the
+  poll's remaining decisions. Handled provider outages SHALL log at warn
+  severity; authentication failures SHALL retain error severity.
   The prompt SHALL require attributable evidence and exact-version public-tool
   resolution without manufacturing source edits. Existing policy, trust, pauses,
   review gates, budgets, deduplication and merge checks SHALL remain enforced.
