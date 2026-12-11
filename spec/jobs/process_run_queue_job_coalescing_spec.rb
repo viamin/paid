@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "rails_helper"
-require "timeout"
 
 RSpec.describe ProcessRunQueueJob, :good_job do
   around do |example|
@@ -20,27 +19,15 @@ RSpec.describe ProcessRunQueueJob, :good_job do
   end
 
   def with_dispatcher_mutex
-    ready = Queue.new
-    release = Queue.new
-    holder = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do |connection|
-        acquired = connection.select_value("SELECT pg_try_advisory_lock(#{described_class::ADVISORY_LOCK_KEY})")
-        ready << acquired
-        begin
-          release.pop
-        ensure
-          connection.execute("SELECT pg_advisory_unlock(#{described_class::ADVISORY_LOCK_KEY})") if acquired
-        end
-      end
-    end
-    raise "Dispatcher mutex fixture could not acquire its lock" unless Timeout.timeout(5) { ready.pop }
+    connection = ActiveRecord::Base.connection
+    holder = PG.connect(connection.raw_connection.conninfo_hash.compact_blank)
+    acquired = holder.exec("SELECT pg_try_advisory_lock(#{described_class::ADVISORY_LOCK_KEY})").getvalue(0, 0)
+    raise "Dispatcher mutex fixture could not acquire its lock" unless acquired == "t"
 
+    expect(connection.select_value("SELECT pg_try_advisory_lock(#{described_class::ADVISORY_LOCK_KEY})")).to be(false)
     yield
   ensure
-    release << true
-    raise "Dispatcher mutex fixture did not terminate" unless holder.join(5)
-
-    holder.value
+    holder&.close
   end
 
   # @spec RAILS-CONTROL-PLANE-053
