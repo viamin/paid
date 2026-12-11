@@ -17,12 +17,27 @@ module FacetConfidence
       def self.call(...) = new(...).call
       def self.target_for(project:, issue:) = new(project:, issue:, actor: nil).send(:collection_target)&.issue
 
+      # @spec FACET-CONFIDENCE-024
+      def self.source_for(project:, issue:)
+        return unless issue&.project_id == project.id
+
+        escalations = Notification.active.where(account: project.account,
+          source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, subject: issue)
+          .includes(:subject).filter_map { |notification| InboxEscalation.for(notification) }
+        return issue if escalations.empty?
+
+        sources = escalations.map(&:source_issue).uniq
+        sources.sole if sources.one?
+      end
+
       def initialize(project:, issue:, actor:, status: nil)
-        @project, @issue, @actor, @status = project, issue, actor, status
+        @project, @actor = project, actor
+        @issue = self.class.source_for(project:, issue:)
+        @status = status if @issue == issue
       end
 
       def call
-        return failure("the originating work item must belong to this project") unless issue.project_id == project.id
+        return failure("the originating work item must belong to this project") unless issue&.project_id == project.id
 
         target = collection_target
         return no_target unless target
@@ -38,6 +53,8 @@ module FacetConfidence
       attr_reader :project, :issue, :actor, :status
 
       def collection_target
+        return unless issue
+
         child_ids = Issue.where(project:, parent_issue_id: issue.id, is_pull_request: false, github_state: "open").pluck(:id)
         candidates = Notification.active.where(account: project.account,
           source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, subject_type: "Issue", subject_id: child_ids)
