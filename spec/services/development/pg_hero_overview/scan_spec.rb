@@ -236,14 +236,12 @@ RSpec.describe Development::PgHeroOverview::Scan do
     scanner(findings: [ structural_finding ]).call
     accept_repair
     row = PgHeroOverviewFinding.find_by!(finding_key: "invalid_index/public/idx_broken")
-    allow(client).to receive(:all_issues) { [ github_issue(77, "body", "open") ] }
-
     closed = scanner(findings: []).call
     expect(closed.closed).to eq(1)
-    expect(client).to have_received(:update_issue).with("viamin/paid", 77, state: "closed", body: anything)
+    expect(client).to have_received(:update_issue).with("viamin/paid", 77, state: "closed",
+      body: include("pghero-overview-scanner-closed: #{row.repair.repair_key}"))
     expect(row.reload.resolved_at).to be_present
 
-    allow(client).to receive(:all_issues) { [ github_issue(77, "body", "closed") ] }
     recurred = scanner(findings: [ structural_finding ]).call
     expect(recurred.reopened).to eq(1)
     expect(client).to have_received(:update_issue).with(
