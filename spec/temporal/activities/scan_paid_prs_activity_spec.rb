@@ -524,7 +524,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(result[:pr_issue_ids]).to eq([ pull_requests.first.id ])
         expect(result[:rate_budget_exhausted]).to be true
         expect(result[:next_cursor]).to be_nil
-        expect(pull_requests.first.reload.last_pr_scan_at).to be_present
+        expect(pull_requests.first.reload.last_pr_scan_at).to be_nil
+        expect(pull_requests.first.auto_merge_evaluated_at).to be_present
         expect(pull_requests.second.reload.last_pr_scan_at).to be_nil
       end
 
@@ -617,7 +618,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id, paginated: true)
 
         expect(result[:automation_results].size).to eq(2)
-        expect(pull_requests.first(2).map { |issue| issue.reload.last_pr_scan_at }).to all(be_present)
+        expect(pull_requests.first(2).map { |issue| issue.reload.last_pr_scan_at }).to all(be_nil)
+        expect(pull_requests.first(2).map(&:auto_merge_evaluated_at)).to all(be_present)
         expect(Rails.logger).to have_received(:warn).with(
           hash_including(message: "pr_scanner.inbox_cache_invalidation_failed", account_id: project.account_id)
         )
