@@ -96,8 +96,11 @@ module AgentRuns
 
       cancel_run(reason: "Technical blocker follow-up no longer matches the current PR head or blocker state.")
       true
-    rescue Automation::Providers::RepositoryProvider::ProviderError,
-      GithubClient::AuthenticationError => e
+    rescue Automation::Providers::RepositoryProvider::ProviderError => e
+      Rails.logger.warn(message: "process_run_queue.technical_followup_deferred",
+        agent_run_id: agent_run.id, issue_id: agent_run.issue_id, error_class: e.class.name)
+      defer_technical_followup
+    rescue GithubClient::AuthenticationError => e
       log_failure(e)
       defer_technical_followup
     end

@@ -92,7 +92,7 @@ module Activities
         unless goal == "create_pr" && issue&.project_id == project.id && issue.github_number == source_pull_request_number
           return { queued: false, skipped: true, reason: "technical_blocker_changed" }
         end
-        technical_head = PullRequests::TechnicalMergeBlockers.followup_head(issue)
+        technical_head = technical_followup_head(issue)
         return { queued: false, skipped: true, reason: "technical_blocker_unavailable" } unless technical_head
       end
       provider_id, agent_type = resolve_runner_selection(
@@ -268,6 +268,16 @@ module Activities
         error: error.message
       )
       false
+    end
+
+    # @spec AUTO-MERGE-012
+    def technical_followup_head(issue)
+      PullRequests::TechnicalMergeBlockers.followup_head(issue)
+    rescue Automation::Providers::RepositoryProvider::ProviderError, GithubClient::AuthenticationError => error
+      level = error.is_a?(GithubClient::AuthenticationError) ? :error : :warn
+      logger.public_send(level, message: "queue_agent_run.technical_followup_deferred",
+        project_id: issue.project_id, issue_id: issue.id, error_class: error.class.name)
+      nil
     end
 
     def normalized_action_evidence(evidence)
