@@ -1,4 +1,8 @@
 --require spec_helper
+-I spec
+--seed 42831
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/rspec.json
+--default-path .
+--pattern {spec/models/runner_credential_spec.rb,spec/requests/claude_login_sessions_spec.rb,spec/requests/codex_login_sessions_spec.rb,spec/requests/integration_credentials_spec.rb,spec/requests/runner_credentials_spec.rb,spec/requests/runners_spec.rb,spec/services/runners/managed_credential_lifecycle_spec.rb}
