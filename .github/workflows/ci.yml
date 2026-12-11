@@ -394,6 +394,13 @@ jobs:
           elapsed_seconds=$(( $(date +%s) - started_at ))
           printf 'MCP write-tool inventory elapsed: %ss\n' "$elapsed_seconds" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Check execution admission producer conformance
+        # Surfaces the RDR-084 producer inventory receipt: a tracked source
+        # path that vanished, or a container-creating path no family
+        # registers, fails the build before the shard matrix runs.
+        # @spec EXECUTION-ADMISSION-010
+        run: bin/rails execution_admission:producer_conformance
+
       - name: Plan test impact
         id: impact_plan
         env:
