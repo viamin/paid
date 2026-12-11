@@ -196,6 +196,41 @@ RSpec.describe "Projects::FacetConfidenceEvaluations" do
       expect(collection.facet_confidence_evaluations).to be_empty
     end
 
+    context "when collection and generic evidence reconcile a mixed prerequisite" do
+      let(:evaluation) { parent.facet_confidence_evaluations.sole }
+
+      before do
+        revision = record_closeout_assessment!(work_item: parent)
+        occurrence = notification.metadata.fetch("prerequisites").sole.merge("source_revision" => revision)
+        notification.update!(metadata: notification.metadata.merge("prerequisites" => [ occurrence ]))
+        post project_facet_confidence_evaluations_path(project), params: { issue_id: parent.id }
+        notification.update!(metadata: { "prerequisites" => [ occurrence,
+          { "identity" => "run-log", "criterion" => "Attach run log",
+            "source_issue_number" => parent.github_number, "source_revision" => revision }
+        ] })
+        label_all!(evaluation)
+        post freeze_project_facet_confidence_evaluation_path(project, evaluation)
+      end
+
+      # @spec FACET-CONFIDENCE-024
+      it "keeps the child entry bound to its parent generation" do
+        expect(notification.reload).to be_active
+        PartialCloseouts::SubmitEvidence.call(notification:, actor: owner,
+          prerequisite_identity: "run-log", evidence_url: "https://example.com/run-log",
+          explanation: "The run log is attached.")
+        PartialCloseouts::ReconcileEvidence.call(notification:, prerequisite_identity: "run-log",
+          evidence_url: "https://example.com/run-log", explanation: "The run log is attached.", outcome: "sufficient")
+        expect(notification.reload.resolved_at).to be_present
+        expect(notification.metadata["released_by"]).to eq("reconciled_evidence")
+
+        expect {
+          post project_facet_confidence_evaluations_path(project), params: { issue_id: collection.id }
+        }.not_to change(FacetConfidenceEvaluation, :count)
+        expect(collection.facet_confidence_evaluations).to be_empty
+        expect(response).to redirect_to(project_facet_confidence_evaluation_path(project, evaluation))
+      end
+    end
+
     # @spec FACET-CONFIDENCE-024
     it "refuses a child entry whose typed source no longer exists" do
       metadata = notification.metadata.deep_dup

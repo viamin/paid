@@ -169,8 +169,11 @@ collection entry point.
 The typed child-subject Action Required entry resolves the occurrence's source
 closeout within the same project and native parent relationship. Its form,
 Start/Resume action and current-generation progress use that parent-owned
-evaluation; an unavailable or ambiguous source fails closed rather than
+evaluation; an unavailable, malformed or ambiguous source fails closed rather than
 starting an unrelated child evaluation.
+Source binding follows occurrence-level workflow identity even when a mixed
+notification has no notification-wide workflow marker. Its generic presentation
+does not discard collection history or relax unrelated admission blockers.
 
 Start/Resume begins one persisted evaluation per originating closeout, pinned
 to the frozen corpus digest and the closeout's recorded source revision:

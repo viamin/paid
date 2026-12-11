@@ -191,6 +191,53 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::ReferenceCollection do
     expect(result.collection_issue).to eq(collection)
   end
 
+  it "resumes the parent collection through a mixed child notification" do
+    notification = typed_notification
+    notification.update!(metadata: { "prerequisites" => [
+      notification.metadata.fetch("prerequisites").sole,
+      { "identity" => "generic", "criterion" => "Attach run log", "source_issue_number" => parent.github_number }
+    ] })
+    allow(Issues::CloseoutStatus).to receive(:call).with(parent).and_return(circular_parent_status)
+    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(ready_status)
+    existing = described_class.call(project:, issue: parent, actor: owner).evaluation
+
+    result = described_class.call(project:, issue: collection, actor: owner)
+
+    expect(result).to be_success
+    expect(result.evaluation).to eq(existing)
+    expect(collection.facet_confidence_evaluations).to be_empty
+  end
+
+  it "rejects ambiguous typed sources in a mixed child notification" do
+    notification = typed_notification
+    occurrence = notification.metadata.fetch("prerequisites").sole
+    notification.update!(metadata: { "prerequisites" => [ occurrence,
+      occurrence.merge("identity" => "other-reference", "source_issue_number" => measurement.github_number),
+      { "identity" => "generic", "criterion" => "Attach run log" }
+    ] })
+
+    expect(described_class.source_for(project:, issue: collection)).to be_nil
+  end
+
+  it "retains the ordinary source for generic-only notification history" do
+    notification = typed_notification
+    notification.update!(metadata: { "prerequisites" => [
+      { "identity" => "generic", "criterion" => "Attach run log", "source_issue_number" => parent.github_number }
+    ] })
+
+    expect(described_class.source_for(project:, issue: collection)).to eq(collection)
+  end
+
+  it "rejects malformed source numbers when selecting a parent collection target" do
+    notification = typed_notification
+    occurrence = notification.metadata.fetch("prerequisites").sole.merge("source_issue_number" => "#{parent.github_number}junk")
+    notification.update!(metadata: notification.metadata.merge("prerequisites" => [ occurrence ]))
+    allow(Issues::CloseoutStatus).to receive(:call).with(parent).and_return(circular_parent_status)
+    allow(Issues::CloseoutStatus).to receive(:call).with(collection).and_return(ready_status)
+
+    expect(described_class.call(project:, issue: parent, actor: owner)).to be_no_target
+  end
+
   it "ignores typed external occurrences that reconciliation cannot release" do
     notification = typed_notification
     occurrence = notification.metadata.fetch("prerequisites").sole.merge("kind" => "external")
