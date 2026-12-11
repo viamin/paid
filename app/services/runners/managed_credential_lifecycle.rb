@@ -246,7 +246,9 @@ module Runners
               CLAUDE_PERMANENT_REFRESH_CODES.include?(error.error_code)
             raise unless permanent
 
-            reject_claude_refresh_generation!(credential, generation:, code: error.error_code)
+            with_persistence_timeout(credential, 5) do
+              reject_claude_refresh_generation!(credential, generation:, code: error.error_code)
+            end
           end
           return refresh.call if lease_held
 
