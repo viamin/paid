@@ -3247,8 +3247,17 @@ RSpec.describe AgentRun do
         let(:remote_backend) do
           Containers::Backends::RemoteDocker.new(
             host: "worker.example.test", identifier: "remote",
-            tls_config: { client_cert: "cert.pem", client_key: "key.pem", ssl_ca_file: "ca.pem" }
+            tls_config: { client_cert: "cert.pem", client_key: "key.pem", ssl_ca_file: "ca.pem" },
+            proxy_external_url: "https://proxy.example.test"
           )
+        end
+
+        let(:placement_project) { create(:project) }
+        let(:placement_runner) do
+          key = create(:provider_api_key, user: placement_project.effective_owner, api_service_type: "openrouter")
+          create(:runner, :api_key, user: placement_project.effective_owner, runner_key: "opencode",
+            provider_api_key: key,
+            config: { "opencode" => { "api_provider" => "openrouter", "model" => "moonshotai/kimi-k2.5" } })
         end
 
         around do |example|
@@ -3262,7 +3271,8 @@ RSpec.describe AgentRun do
 
         # @spec CONTAINER-RUNTIME-073
         it "routes an admitted fallback through the real runner to its selected Docker daemon" do
-          run = create(:agent_run, worktree_path: nil, external_metadata: { "trace" => "retained" })
+          run = create(:agent_run, project: placement_project, runner: placement_runner, agent_type: "opencode",
+            container_host: nil, worktree_path: nil, external_metadata: { "trace" => "retained" })
           FeatureFlags.enable!(:execution_runner_enabled, project: run.project)
           expect(FeatureFlags.enabled?(:execution_runner_enabled, project: run.project)).to be(true)
           expect(Containers.backend_for("remote")).to equal(remote_backend)
@@ -3281,8 +3291,8 @@ RSpec.describe AgentRun do
 
         # @spec CONTAINER-RUNTIME-073
         it "retains planned placement for a later provision without an explicit host" do
-          run = create(:agent_run, worktree_path: nil,
-            external_metadata: { "planned_container_host" => "remote", "trace" => "retained" })
+          run = create(:agent_run, project: placement_project, runner: placement_runner, agent_type: "opencode",
+            container_host: nil, worktree_path: nil, external_metadata: { "planned_container_host" => "remote", "trace" => "retained" })
           FeatureFlags.enable!(:execution_runner_enabled, project: run.project)
           expect(FeatureFlags.enabled?(:execution_runner_enabled, project: run.project)).to be(true)
           expect(Containers.backend_for("remote")).to equal(remote_backend)
@@ -3297,6 +3307,20 @@ RSpec.describe AgentRun do
           )
           expect(run.reload.container_host).to eq("remote")
           expect(run.external_metadata).to include("planned_container_host" => "remote", "trace" => "retained")
+        end
+
+        # @spec CONTAINER-RUNTIME-073
+        it "keeps recorded workspace ownership ahead of a planned reservation" do
+          run = create(:agent_run, project: placement_project, runner: placement_runner, agent_type: "opencode",
+            container_host: "local", worktree_path: nil, external_metadata: { "planned_container_host" => "remote" })
+          FeatureFlags.enable!(:execution_runner_enabled, project: run.project)
+
+          result = run.provision_container(image: "example/agent:latest")
+
+          expect(result).to be_success
+          expect(result[:container_host]).to eq("local")
+          expect(run.reload.container_host).to eq("local")
+          expect(run.runner_handle).to include("host" => "local")
         end
       end
 
