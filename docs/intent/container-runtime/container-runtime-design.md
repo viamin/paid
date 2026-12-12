@@ -50,8 +50,25 @@ counts. Fairness ordering continues using cross-host workload counts.
 Resolve a target host before evaluating hardware admission. Queue dispatch uses
 its selected candidate; existing advisory and Temporal checks use explicit or
 preferred selection when supplied and the configured default otherwise. Absence
-of placement never disables hardware checks. Remote physical observations must
+of placement never disables hardware checks: resolve the host before looking up
+its configured concurrency ceiling. Remote physical observations must
 come from the selected backend; local capacity is not evidence of remote space.
+At fresh child creation, validate the admitted host against the actual resolved
+runner using the existing `Containers::ResolveHostForRun` subscription-auth
+eligibility, including task-level runner overrides. Reject an incompatible host
+before inserting a claimed run; do not silently substitute an unadmitted host.
+Creation retries reuse existing ownership without reinterpreting a later input
+as permission to move its resource. API-only planning does not inherit an unused
+CLI runner's credential restriction. The current registered flag snapshot does
+not enable the legacy feature-orchestration branch; enabling that containerized
+branch later requires runner-aware placement at its own admission boundary.
+
+Fresh workflow children retain the admitted host as planned metadata at creation,
+with resource ownership unset; retrying creation preserves an existing run.
+Before a fresh execution-runner provision, retain an explicit admitted host as
+planned-host metadata. The runner resolves its backend from that reservation;
+the ownership column remains unset until a real resource is created or claimed.
+Persisting the plan must retain unrelated metadata and current workspace affinity.
 
 Host-local user/project/memory denials exclude only work constrained to that
 saturated host. Other hosts remain eligible in the same bounded scheduler pass.

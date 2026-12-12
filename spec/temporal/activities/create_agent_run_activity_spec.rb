@@ -189,6 +189,54 @@ RSpec.describe Activities::CreateAgentRunActivity do
       expect(agent_run.configuration_bundle).to be_present
     end
 
+    # @spec CONTAINER-RUNTIME-073
+    it "records selected child placement without claiming resource ownership" do
+      create(:docker_host, account: project.account, identifier: "remote")
+      result = activity.execute(project_id: project.id, issue_id: issue.id,
+        workflow_id: "selected-host-child", runner_id: codex_runner.id, container_host: "remote", plan_docs: [ { name: "plan.md" } ])
+      run = AgentRun.find(result.fetch(:agent_run_id))
+
+      expect(run.container_host).to be_nil
+      expect(run.external_metadata).to include(
+        "planned_container_host" => "remote", "plan_docs" => [ { "name" => "plan.md" } ]
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "preserves actual resource ownership and planned metadata when creation is retried" do
+      create(:docker_host, account: project.account, identifier: "remote")
+      input = { project_id: project.id, issue_id: issue.id,
+        workflow_id: "selected-host-retry", runner_id: codex_runner.id, container_host: "remote" }
+      first = activity.execute(input)
+      run = AgentRun.find(first.fetch(:agent_run_id))
+      run.update!(container_id: "owned-container", container_host: "remote",
+        external_metadata: run.external_metadata.merge("trace" => "retained"))
+
+      second = activity.execute(input.merge(container_host: "other"))
+
+      expect(second.fetch(:agent_run_id)).to eq(run.id)
+      expect(run.reload).to have_attributes(container_id: "owned-container", container_host: "remote")
+      expect(run.external_metadata).to include("planned_container_host" => "remote", "trace" => "retained")
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "rejects an inherited remote host incompatible with the actual child runner before recording a run" do
+      create(:docker_host, account: project.account, identifier: "remote")
+      claude_runner.update!(auth_type: "subscription")
+      before_ids = project.agent_runs.pluck(:id)
+
+      expect {
+        activity.execute(project_id: project.id, issue_id: issue.id, runner_id: claude_runner.id,
+          workflow_id: "incompatible-host-child", container_host: "remote")
+      }.to raise_error(Temporalio::Error::ApplicationError) { |error|
+        expect(error.type).to eq("InvalidDockerHostSelection")
+        expect(error.non_retryable).to be(true)
+      }
+
+      expect(project.agent_runs.pluck(:id)).to eq(before_ids)
+      expect(issue.reload.paid_state).to eq("new")
+    end
+
     it "reuses the AgentRun when retried with the same workflow_id" do
       base_input = { project_id: project.id, issue_id: issue.id, workflow_id: "wf-idempotent-123" }
 

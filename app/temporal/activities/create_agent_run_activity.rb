@@ -75,7 +75,8 @@ module Activities
         # cannot retroactively alter the run's review behavior.
         review_depth_snapshot: project.effective_review_depth,
         prompt_version: prompt_version,
-        external_metadata: build_external_metadata(plan_docs: plan_docs),
+        external_metadata: build_external_metadata(plan_docs: plan_docs, container_host: input[:container_host]),
+        container_host: nil,
         status: "queued",
         temporal_workflow_id: input[:workflow_id] || AgentRun::CLAIMED_SENTINEL
       }
@@ -338,11 +339,45 @@ module Activities
     # setup steps are all idempotent when re-run against the same run.
     def find_or_create_agent_run(attrs)
       workflow_id = attrs[:temporal_workflow_id]
-      return AgentRun.create!(**attrs) if workflow_id.blank? || workflow_id == AgentRun::CLAIMED_SENTINEL
+      if workflow_id.blank? || workflow_id == AgentRun::CLAIMED_SENTINEL
+        validate_planned_host!(attrs)
+        return AgentRun.create!(**attrs)
+      end
 
       AgentRun.find_or_create_by!(temporal_workflow_id: workflow_id) do |run|
+        validate_planned_host!(attrs)
         run.assign_attributes(attrs)
       end
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    # Deterministic for the current host/runner state, so the rejection is
+    # non-retryable: a Temporal retry would re-run the full create pipeline
+    # for the same outcome before the child finally fails.
+    def validate_planned_host!(attrs)
+      container_host = attrs[:external_metadata]["planned_container_host"]
+      return if container_host.blank? || NON_CONTAINER_GOALS.include?(attrs[:goal])
+
+      project = attrs.fetch(:project)
+      runner = AgentRuns::RunnerResolver.selected_runner(project: project, runner_id: attrs[:runner_id])
+      unless runner
+        raise_invalid_docker_host_selection!("A resolved runner is required to validate the planned Docker host.")
+      end
+
+      begin
+        Containers::ResolveHostForRun.call(project: project, account: project.account, runner: runner,
+          requested_container_host: container_host)
+      rescue Containers::ResolveHostForRun::InvalidDockerHostSelectionError => e
+        raise_invalid_docker_host_selection!(e.message)
+      end
+    end
+
+    def raise_invalid_docker_host_selection!(message)
+      raise Temporalio::Error::ApplicationError.new(
+        message,
+        type: "InvalidDockerHostSelection",
+        non_retryable: true
+      )
     end
 
     def resolve_runner_selection(project:, requested_agent_type:, requested_runner_id:, goal:, respect_requested: true,
@@ -358,10 +393,10 @@ module Activities
       )
     end
 
-    def build_external_metadata(plan_docs:)
-      return {} if plan_docs.empty?
-
-      { "plan_docs" => plan_docs }
+    def build_external_metadata(plan_docs:, container_host:)
+      metadata = plan_docs.empty? ? {} : { "plan_docs" => plan_docs }
+      metadata["planned_container_host"] = container_host if container_host.present?
+      metadata
     end
 
     def normalize_plan_docs(raw_docs)

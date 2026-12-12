@@ -35,17 +35,77 @@ RSpec.describe Activities::DetectLabelsActivity do
     context "when issue has plan label and is new" do
       let(:issue) { create(:issue, project: project, labels: [ "paid-plan" ], paid_state: "new") }
 
+      before do
+        create(:docker_host, account: project.account, identifier: "remote")
+        project.update!(preferred_docker_host_identifier: "remote")
+      end
+
+      # @spec CONTAINER-RUNTIME-073
       it "returns start_planning action" do
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         expect(result[:action]).to eq("start_planning")
-        expect(result[:decisions]).to eq([ { type: "start_planning", issue_id: issue.id } ])
+        expect(result[:decisions]).to eq([
+          { type: "start_planning", issue_id: issue.id, container_host: "remote" }
+        ])
       end
 
       it "updates paid_state to planning" do
         activity.execute(project_id: project.id, issue_id: issue.id)
 
         expect(issue.reload.paid_state).to eq("planning")
+      end
+
+      # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+      it "limits capacity-aware placement to hosts ready for every agent runner" do
+        project.account.tenant_setting!.update!(docker_host_fallback_behavior: "capacity_aware")
+        create(:docker_host, account: project.account, identifier: "fallback")
+        create(:docker_host, account: project.account, identifier: "restricted-only", required_infra_network_status: "failing")
+        registry = Containers::HostRegistry::Registry.new(
+          default_host: "remote",
+          fallback_policy: "capacity_aware",
+          hosts: [
+            Containers::HostRegistry::HostDefinition.new(identifier: "remote", backend: nil, max_concurrent_runs: 1, fallback_enabled: true),
+            Containers::HostRegistry::HostDefinition.new(identifier: "fallback", backend: nil, max_concurrent_runs: 1, fallback_enabled: true),
+            Containers::HostRegistry::HostDefinition.new(identifier: "restricted-only", backend: nil, max_concurrent_runs: 1, fallback_enabled: true)
+          ]
+        )
+        allow(Containers).to receive(:host_registry).and_return(registry)
+
+        result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+        expect(result[:decisions]).to eq([
+          { type: "start_planning", issue_id: issue.id, container_hosts: %w[remote fallback] }
+        ])
+      end
+    end
+
+    context "when capacity-aware API planning has a host-forwarded CLI runner" do
+      let(:issue) { create(:issue, project: project, labels: [ "paid-plan" ], paid_state: "new") }
+
+      before do
+        project.created_by.runners.find_by!(runner_key: "claude").update!(auth_type: "subscription")
+        project.account.tenant_setting!.update!(docker_host_fallback_behavior: "capacity_aware")
+        create(:docker_host, account: project.account, identifier: "remote")
+        create(:docker_host, :local, account: project.account, identifier: "local")
+        project.update!(preferred_docker_host_identifier: "remote")
+        registry = Containers::HostRegistry::Registry.new(
+          default_host: "remote", fallback_policy: "capacity_aware",
+          hosts: %w[remote local].map do |identifier|
+            Containers::HostRegistry::HostDefinition.new(identifier: identifier, backend: nil,
+              max_concurrent_runs: 1, fallback_enabled: true)
+          end
+        )
+        allow(Containers).to receive(:host_registry).and_return(registry)
+      end
+
+      # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+      it "keeps API-only planning independent of unused CLI credential mounts" do
+        result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+        expect(result[:decisions]).to eq([
+          { type: "start_planning", issue_id: issue.id, container_hosts: %w[remote local] }
+        ])
       end
     end
 

@@ -23,11 +23,10 @@ module Activities
         }
       end
 
-      admission = Capacity::RunAdmission.call(
-        user: user,
-        project: project,
-        goal: input[:goal]
-      )
+      # @spec CONTAINER-RUNTIME-073
+      # The chosen candidate is preserved through the workflow graph so this
+      # advisory decision and eventual provisioning use the same backend.
+      admission = admission_for(user:, project:, input:)
 
       logger.info(
         message: "concurrency.capacity_check",
@@ -38,6 +37,9 @@ module Activities
         has_capacity: admission[:allowed],
         reason: admission[:reason],
         mode: admission[:mode],
+        selected_host: admission[:selected_host],
+        hardware_scope: admission[:hardware_scope],
+        tenant_user_scope: admission[:tenant_user_scope],
         available_memory_bytes: admission[:available_memory_bytes]
       )
 
@@ -49,12 +51,46 @@ module Activities
         global_active_count: admission[:global_active_count],
         global_max_concurrent_executions: admission[:global_max_concurrent_executions],
         global_available_slots: admission[:global_available_slots],
+        selected_host: admission[:selected_host],
+        hardware_scope: admission[:hardware_scope],
+        tenant_user_scope: admission[:tenant_user_scope],
         reason: admission[:reason],
         available_memory_bytes: admission[:available_memory_bytes]
       }
     end
 
     private
+
+    def admission_for(user:, project:, input:)
+      return no_eligible_host_admission if input.key?(:container_hosts) && input[:container_hosts].blank?
+
+      last_admission = nil
+      candidate_hosts(input, project).each do |selected_host|
+        last_admission = Capacity::RunAdmission.call(
+          user: user,
+          project: project,
+          goal: input[:goal],
+          selected_host: selected_host,
+          selected_host_limit: Containers.host_registry.host_limit_for(selected_host)
+        )
+        return last_admission if last_admission[:allowed]
+        next if Capacity::RunAdmission::HOST_LOCAL_DENIAL_REASONS.include?(last_admission[:reason])
+
+        return last_admission
+      end
+      last_admission
+    end
+
+    def candidate_hosts(input, project)
+      hosts = Array(input[:container_hosts]).presence || [ input[:container_host] ]
+      hosts.map do |host|
+        host.presence || project.effective_preferred_docker_host_identifier.presence || Containers.host_registry.default_host
+      end.uniq
+    end
+
+    def no_eligible_host_admission
+      { allowed: false, reason: "no_eligible_container_host", selected_host: nil }
+    end
 
     # BaseActivity normalizes Temporal inputs to symbol-keyed hashes
     def find_user_from_input(input)
