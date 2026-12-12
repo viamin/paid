@@ -37,10 +37,15 @@ module Issues
         decision = current_decision(reviewed_scope)
         next false unless decision
 
-        record("scanner_publication", reviewed_scope,
+        publication = record("scanner_publication", reviewed_scope,
           "decision_event_id" => decision.id, "repair_id" => repair.id,
           "body_sha256" => Digest::SHA256.hexdigest(github_issue.body),
           "revision" => github_issue.updated_at.getutc.iso8601)
+        if issue.paid_state == "new" && resumable?
+          record("retain_intent", reviewed_scope,
+            "decision_event_id" => decision.id, "publication_event_id" => publication.id,
+            "revision" => github_issue.updated_at.getutc.iso8601)
+        end
         true
       end
     end
