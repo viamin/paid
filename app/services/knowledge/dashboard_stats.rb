@@ -120,22 +120,25 @@ module Knowledge
       end
     end
 
+    # @spec KNOWLEDGE-DASHBOARD-003
     def knowledge_usage_summary
-      @knowledge_usage_summary ||= KnowledgeUsageStat
-        .joins(:project)
-        .where(projects: { account_id: account.id })
-        .group(:artifact_type)
-        .sum(:artifact_count)
-        .sort_by { |_, v| -v }
+      @knowledge_usage_summary ||= usage_counts.each_with_object(Hash.new(0)) do |((type, _goal), count), totals|
+        totals[type] += count
+      end.sort_by { |_, count| -count }
     end
 
     def usage_by_goal
-      @usage_by_goal ||= KnowledgeUsageStat
+      @usage_by_goal ||= usage_counts.each_with_object(Hash.new(0)) do |((_type, goal), count), totals|
+        totals[goal] += count
+      end.sort_by { |_, count| -count }
+    end
+
+    def usage_counts
+      @usage_counts ||= KnowledgeUsageStat
         .joins(:project)
         .where(projects: { account_id: account.id })
-        .group(:goal)
+        .group(:artifact_type, :goal)
         .sum(:artifact_count)
-        .sort_by { |_, v| -v }
     end
 
     def usage_by_lane

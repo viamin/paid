@@ -643,6 +643,25 @@ RSpec.describe Knowledge::DashboardStats do
         expect(by_goal["create_pr"]).to eq(15)
       end
 
+      # @spec KNOWLEDGE-DASHBOARD-003
+      it "shares one usage aggregate across type, goal and lane summaries" do
+        review = create(:agent_run, project: project, goal: "review", source_pull_request_number: 123)
+        create(:knowledge_usage_stat, agent_run: review, project: project,
+          artifact_type: "route", artifact_count: 3)
+        queries = []
+        subscriber = lambda do |event|
+          sql = event.payload[:sql]
+          queries << sql if sql.match?(/SELECT.*SUM.*knowledge_usage_stats.*GROUP BY/im)
+        end
+
+        result = ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { stats }
+
+        expect(result[:knowledge_usage_summary].to_h).to eq("route" => 13, "dependency" => 5)
+        expect(result[:usage_by_goal].to_h).to eq("create_pr" => 15, "review" => 3)
+        expect(result[:usage_by_lane]).to eq("curated" => 0, "derived" => 18)
+        expect(queries.size).to eq(1)
+      end
+
       it "excludes usage from other accounts" do
         other_account = create(:account)
         other_project = create(:project, account: other_account)

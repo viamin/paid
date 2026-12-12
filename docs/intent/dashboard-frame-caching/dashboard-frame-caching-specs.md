@@ -1,5 +1,13 @@
 # EARS Specs: Dashboard Frame Caching
 
+- [x] **DASHBOARD-FRAME-CACHE-009** — When an authenticated browser visits a
+  dashboard tile URL without a Turbo frame request, the system SHALL redirect
+  to the full dashboard before computing tile data, preserving only dashboard
+  time/status/goal filters. Turbo frame requests SHALL retain partial rendering;
+  authentication and mutation behavior SHALL remain unchanged.
+  *Test:* `spec/requests/dashboard_tile_navigation_spec.rb`,
+  `spec/requests/dashboard_spec.rb`.
+
 > Testable claims for the dashboard tile stale-while-revalidate cache.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 > Each ID is a grep target across specs, tests, and code
