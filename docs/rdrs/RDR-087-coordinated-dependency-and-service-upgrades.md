@@ -9,7 +9,8 @@
   Authorized scope: the four disposable qualification tasks #6285–#6288.
   Implementation and operating upgrades remain blocked pending Final handoff.
 - Scope: Paid itself and repositories managed by Paid, through the same system.
-- Prior RDR impact: RDR-020, RDR-075, RDR-077, RDR-078 and RDR-086; see below.
+- Prior RDR impact: RDR-020, RDR-022, RDR-075, RDR-077, RDR-078 and RDR-086;
+  see below.
 - Tracking epic: [#6282](https://github.com/viamin/paid/issues/6282).
 - Decision and delivery dependencies: [issue tree](../intent/coordinated-upgrades/coordinated-upgrades-issue-tree.md).
   Implementation is blocked by [#6284](https://github.com/viamin/paid/issues/6284)
@@ -107,9 +108,14 @@ assumptions prevent Final status.
   current continuation endpoints do not grant deployment. Add separate explicit
   runtime-adoption delegation, and enforce upgrade-specific stops even when a
   project's ordinary auto-merge policy would proceed.
-- **Auto-merge contract:** propose an explicit `policy_scoped` project mode for
-  qualified upgrade plans. Existing `off` still denies automatic merge. Enabling
-  automatic security merge must explicitly change that setting or use an already
+- **RDR-022 / auto-merge-strategy:** the shipped merge-mode contract governs
+  and RDR-087 narrows it only by proposing a new narrow project mode. The
+  owning LLD is
+  [auto-merge-strategy](../intent/auto-merge-strategy/auto-merge-strategy-design.md)
+  with its `AUTO-MERGE-*` claims; RDR-087 adds no merge authority of its own.
+  Propose an explicit `policy_scoped` project mode for qualified upgrade
+  plans. Existing `off` still denies automatic merge. Enabling automatic
+  security merge must explicitly change that setting or use an already
   adequate mode; it must never set ordinary PRs to `all` implicitly. Repository
   protections and concrete human-only holds remain independent.
 - **RDR-086:** consume its source/adoption separation and bootstrap requirements;
@@ -154,10 +160,16 @@ operating acceptance environment today; no spike affects its operating services.
 ## Finalization record
 
 Owner acceptance is recorded above. Final remains pending tool-interface
-qualification, stateful recovery proof and pairwise authority reconciliation. The accompanying LLD/EARS are provisional
-review material, not accepted runtime contracts. Before Final, record evidence
-for each assumption and resolve contradictions with existing merge, maintenance,
-service and self-adoption contracts under the [future RDR contract](future-authoring-contract.md).
+qualification, stateful recovery proof and pairwise authority reconciliation.
+The accompanying LLD/EARS are provisional review material, not accepted runtime
+contracts. Before Final, record evidence for each assumption and reconcile
+pairwise with every affected record named under Prior-RDR impact — RDR-020
+(service ownership and drain fence), RDR-022 (project merge-mode delegation),
+RDR-075 (maintenance investigation), RDR-077 and RDR-078 (phase identity and
+bounded repair authority) and RDR-086 (self-adoption) — stating for each which
+contract governs, whether either side is narrowed or overridden, and where the
+owning LLD lives, under the
+[future RDR contract](future-authoring-contract.md).
 
 ## Closeout and post-mortem trigger
 

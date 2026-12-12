@@ -81,9 +81,10 @@ release age, maintenance window, maximum unavailability, budget and allowed
 recovery actions are explicit policy inputs; a version label alone proves no
 compatibility. Security can have its own priority, window and release-age rules.
 
-The setup preview shows proposed settings changes and effective coverage. A
-security-auto profile must explicitly obtain coding, merge and adoption rights;
-it must not silently enable ordinary PR auto-merge. Propose `policy_scoped` as a
+The opt-in preview (see User and agent surfaces) shows the proposed settings
+changes and effective coverage before enrollment. A security-auto profile must
+explicitly obtain coding, merge and adoption rights; it must not silently
+enable ordinary PR auto-merge. Propose `policy_scoped` as a
 new narrow project merge mode; existing `off` continues to deny automatic merge.
 Existing `all` never bypasses an upgrade plan's earlier stop. Phase policy,
 repository protections, current-head reviews/checks and explicit human-only
@@ -126,8 +127,9 @@ do not create competing PRs for the same upgrade. Configure a delegated producer
 to respect Paid's selected endpoint, including no PR creation in report mode
 and no independent merge when Paid owns merge/adoption coordination.
 Report-only enrollment does not revoke an independently authorized existing
-bot's actions. The preview discloses that distinction; coordinated automation
-requires explicit producer handoff before claiming end-to-end control.
+bot's actions. The opt-in preview discloses that distinction; coordinated
+automation requires explicit producer handoff before claiming end-to-end
+control.
 
 Build explicit compatibility groups from manifests, Paid's pin registry,
 configured constraints and service bindings. Examples include Rails component
@@ -287,7 +289,8 @@ Add an Upgrades view under Operations and a project Upgrades tab. Show inventory
 coverage, declared versus observed versions, compatibility groups, normal and
 security policy, active plans, source/adoption milestones, exposure, blockers
 and recovery evidence. The opt-in preview lists affected services/projects,
-available automation endpoints, policy changes and unqualified capabilities.
+available automation endpoints, proposed settings changes, effective coverage,
+policy changes and unqualified capabilities.
 
 Operators can preview, change policy, trigger discovery, approve a target plan,
 pause/revoke, retry a qualified step and inspect receipts through the existing
