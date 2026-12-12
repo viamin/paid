@@ -64,8 +64,10 @@ fulfillment retains the original acceptance requirement and source.
 The scanner records the exact successful GitHub reopen response, body digest
 and revision against that decision before saving its local checkpoint. It omits
 the redundant reopening comment when recording this evidence, so that comment
-cannot immediately invalidate the response revision. Synchronization consumes
-the evidence once under the issue lock and records the retained decision.
+cannot immediately invalidate the response revision. The producer consumes
+the evidence immediately when the local issue is already eligible and has no
+unfinished run; otherwise subsequent synchronization consumes it. Consumption
+happens once under the issue lock and records the retained decision.
 It clears only the dedicated reopen-review hold and creates no agent run or
 continuation allowance. Active work, unknown provenance, stale response data,
 changed scope, legacy decisions without a scope digest and other manual holds
