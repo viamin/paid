@@ -3575,7 +3575,7 @@ module Containers
     # @spec CONTAINER-RUNTIME-088
     def exec_environment(env)
       values = environment_variables.to_h { |value| value.split("=", 2) }
-      unless read_only_workspace?
+      if !read_only_workspace? && container.respond_to?(:info)
         configured = Array(container.info.dig("Config", "Env")).to_h { |value| value.split("=", 2) }
         values.merge!(configured.slice("BUNDLE_PATH", "CARGO_HOME"))
       end
