@@ -30,10 +30,10 @@ class PgHeroOverviewRepair < ApplicationRecord
   end
 
   def record_acceptance!(kind:, reference:, recorded_at: Time.current)
-    update!(acceptance_evidence: {
+    update!(acceptance_evidence: acceptance_evidence.slice("requirement", "source").merge(
       "status" => "satisfied", "kind" => kind, "reference" => reference,
       "recorded_at" => recorded_at.utc.iso8601(6)
-    })
+    ))
   end
 
   private

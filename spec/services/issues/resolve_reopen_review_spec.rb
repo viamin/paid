@@ -47,6 +47,7 @@ RSpec.describe Issues::ResolveReopenReview do
     evidence = AccountActivityEvent.last.metadata.fetch("reopen_review_scope")
     expect(evidence).to include("version" => 1, "digest" => match(/\A[0-9a-f]{64}\z/))
     expect(AccountActivityEvent.last.actor).to eq(actor)
+    expect { AccountActivityEvent.last.update!(metadata: {}) }.to raise_error(ActiveRecord::ReadOnlyRecord)
     expect(issue.agent_runs).to be_empty
   end
 
