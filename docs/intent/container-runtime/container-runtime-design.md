@@ -117,6 +117,18 @@ block ordinary coding or other tool integrations.
 - seeds runner credentials and applies network restrictions after start, and
 - records the backend-owned `container_host` only from the created container.
 
+New ordinary containers default Bundler dependencies and Cargo registry/cache state to
+the workspace's Git-excluded `.bundle/` directory, on the existing per-run
+disk-backed storage. Native dependency builds must not compete with transient
+files for the bounded `/tmp` tmpfs. Prepared review images retain their verified
+Bundler path. This changes new container environments without requiring an image
+rebuild; existing containers retain their original paths.
+Execution preserves the dependency paths configured on an ordinary container,
+including after reconnection or pool acquisition. Maintenance and layered
+verification audits instead keep writable dependency state under `/tmp/.bundle/`
+because Paid seals their entire checkout read-only before execution. This
+exception retains the bounded temporary-storage limit for those report-only runs.
+
 For Codex exec commands, the container boundary closes stdin to prevent the
 CLI from waiting for input. The wrapper forwards the planned command as
 separate arguments, preserving large prompts and shell-wrapper arguments

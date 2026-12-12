@@ -799,7 +799,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(command.last).to eq("-")
       expect(command.sum(&:bytesize)).to be < 4_096
       expect(options).to eq(stdin_data: prompt)
-      expect(command[2]).to include("--disable apps", "--add-dir")
+      expect(command[2]).to include("--disable apps")
     end
 
     it "disables Codex app connectors for review-goal runs" do
@@ -815,8 +815,6 @@ RSpec.describe Activities::RunAgentActivity do
 
       expect(script).to include("--disable")
       expect(script).to include("apps")
-      expect(script).to include("--add-dir")
-      expect(script).to include("/tmp/bundle")
       expect(command.last).to eq("-")
     end
 
@@ -832,11 +830,10 @@ RSpec.describe Activities::RunAgentActivity do
 
       expect(script).not_to include("--disable")
       expect(script).not_to include("apps")
-      expect(script).to include("--add-dir")
-      expect(script).to include("/tmp/bundle")
     end
 
-    it "allows Codex to inspect the container Bundler path" do
+    # @spec CONTAINER-RUNTIME-088
+    it "uses workspace dependency access without a separate Codex sandbox allowance" do
       context = described_class::CommandContext.new(
         runner_candidate: "codex",
         runner: "codex",
@@ -847,12 +844,11 @@ RSpec.describe Activities::RunAgentActivity do
       script = command[2]
 
       expect(script).to include("codex")
-      expect(script).to include("--add-dir")
-      expect(script).to include("/tmp/bundle")
+      expect(script).not_to include("--add-dir", "/tmp/bundle")
       expect(command.last).to eq("-")
     end
 
-    it "preserves trailing Codex harness args when adding bundle access and review disables" do
+    it "preserves trailing Codex harness args when disabling review connectors" do
       plan = Runners::HarnessExecutionPlan::Result.new(
         command: [ "codex", "exec", "--json", "review prompt", "--extra-output" ],
         env: {},
@@ -865,13 +861,13 @@ RSpec.describe Activities::RunAgentActivity do
       result = activity.send(:harness_execution_plan_for, "codex", "review prompt", agent_run: review_run)
 
       expect(result.command).to eq(
-        [ "codex", "exec", "--disable", "apps", "--add-dir", "/tmp/bundle", "--json", "review prompt", "--extra-output" ]
+        [ "codex", "exec", "--disable", "apps", "--json", "review prompt", "--extra-output" ]
       )
     end
 
-    it "does not duplicate existing Codex bundle access or review disables" do
+    it "preserves explicit harness writable paths and existing review disables" do
       plan = Runners::HarnessExecutionPlan::Result.new(
-        command: [ "codex", "exec", "--disable", "apps", "--add-dir", "/tmp/bundle", "review prompt" ],
+        command: [ "codex", "exec", "--disable", "apps", "--add-dir", "/extra-cache", "review prompt" ],
         env: {},
         preparation: AgentHarness::ExecutionPreparation.new(file_writes: [])
       )
