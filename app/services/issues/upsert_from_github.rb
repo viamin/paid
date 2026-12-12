@@ -15,6 +15,7 @@ module Issues
       issue = project.issues.find_or_initialize_by(github_issue_id: github_issue.id)
       was_open = issue.github_state == "open"
       was_closed = issue.persisted? && issue.github_state == "closed"
+      previous_github_updated_at = issue.github_updated_at
       previous_labels = Array(issue.labels)
       development_issue_references = development_issue_references(project, github_issue)
 
@@ -46,7 +47,7 @@ module Issues
       enqueue_readiness_evaluation_after_bootstrap_merge(project, issue, github_pull_request)
 
       deliver_completion_notifications(issue, github_issue: github_issue, was_open: was_open)
-      require_reopen_review(issue, was_closed: was_closed)
+      require_reopen_review(issue, was_closed:, previous_github_updated_at:)
       AgentPlanningHolds::ReconcileIssueLifecycle.call(issue: issue)
       maybe_unpark_recommend_close_dependents(issue, was_open: was_open)
       maybe_clear_recommend_close(issue, project: project, previous_labels: previous_labels, new_labels: new_labels)
@@ -148,12 +149,14 @@ module Issues
     private_class_method :enqueue_readiness_evaluation_after_bootstrap_merge
 
     # @spec ISSUE-REOPEN-REVIEW-001
-    def self.require_reopen_review(issue, was_closed:)
-      return unless was_closed
+    def self.require_reopen_review(issue, was_closed:, previous_github_updated_at:)
+      return unless was_closed || issue.reopen_review_pending? || issue.paid_state == "completed"
       return unless issue.github_state == "open"
       return if issue.is_pull_request?
+      return if ReopenReviewEvidence.new(issue).retain_intent(previous_revision: previous_github_updated_at)
+      return if issue.paid_state == "manual_review" && !issue.reopen_review_pending?
 
-      issue.require_reopen_review!
+      issue.require_reopen_review! if was_closed
     end
     private_class_method :require_reopen_review
 

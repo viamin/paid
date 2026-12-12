@@ -10,13 +10,13 @@ prefix: ISSUE-REOPEN-REVIEW
 A GitHub issue can be reopened by a chat tool or any other external actor after
 Paid has completed or recommended closing it. That transition invalidates the
 previous completion decision: the current intent and the original resolution
-must be reviewed before Paid can treat the issue as complete again.
+must be validated before Paid can treat the issue as complete again.
 
 ## Reopen gate
 
 `Issues::UpsertFromGithub` is the single synchronization boundary for GitHub
-issue state. When it observes a persisted non-PR issue transition from `closed`
-to `open`, it places the issue in `manual_review` with the dedicated reopen
+issue state. By default, when it observes a persisted non-PR issue transition
+from `closed` to `open`, it places the issue in `manual_review` with the dedicated reopen
 review reason. The Inbox exposes this state to an operator, and ordinary
 automatic selection remains state-neutral; completion remains gated until the
 review is resolved.

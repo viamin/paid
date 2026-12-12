@@ -56,6 +56,9 @@
   untrusted issues, active work and unrelated manual holds SHALL retain normal
   review. Acceptance fulfillment SHALL preserve its requirement and source.
   *Tests:* `spec/services/issues/resolve_reopen_review_spec.rb`,
-  `spec/models/pg_hero_overview_repair_spec.rb`.
+  `spec/models/account_activity_event_spec.rb`,
+  `spec/models/pg_hero_overview_repair_spec.rb`,
+  `spec/services/issues/upsert_from_github_repair_recurrence_spec.rb`.
   *Code:* `Issues::ResolveReopenReview`, `Issues::UpsertFromGithub`,
-  `Development::PgHeroOverview::IssueFiler`, `PgHeroOverviewRepair`.
+  `Issues::ReopenReviewEvidence`, `Development::PgHeroOverview::IssueFiler`,
+  `PgHeroOverviewRepair`, `AccountActivityEvent`.

@@ -316,4 +316,23 @@ RSpec.describe Issues::UpsertFromGithub do
       expect(issue.paid_state).to eq("new")
     end
   end
+
+  # @spec ISSUE-REOPEN-REVIEW-006
+  it "consumes scanner evidence even when the issue was already eligible and synchronization missed closure" do
+    expect(approval_result).to be_success
+    finding.update!(resolved_at: now)
+    filer.resume
+    expect(remote.state).to eq("closed")
+
+    recur
+    synchronize
+
+    expect(AccountActivityEvent.where(subject: issue).last.metadata).to include("reopen_review" => "retain_intent")
+    remote.state = "closed"
+    synchronize
+    remote.state = "open"
+    synchronize
+
+    expect(issue).to be_reopen_review_pending
+  end
 end
