@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.18.0](https://github.com/viamin/paid/compare/v1.17.0...v1.18.0) (2026-12-12)
+
+
+### Features
+
+* [RDR-087] Qualify an independent Paid self-adoption executor and journal ([#6305](https://github.com/viamin/paid/issues/6305)) ([fc05467](https://github.com/viamin/paid/commit/fc054678ec113089147aaf84823bcee47155b6da))
+
+
+### Bug Fixes
+
+* **dashboard:** reduce tile queries and redirect standalone tile visits ([#6303](https://github.com/viamin/paid/issues/6303)) ([15589e2](https://github.com/viamin/paid/commit/15589e2542579c53c0b7f355579d91c2d5b75c26))
+
 ## [1.17.0](https://github.com/viamin/paid/compare/v1.16.0...v1.17.0) (2026-12-11)
 
 
