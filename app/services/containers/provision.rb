@@ -4565,11 +4565,13 @@ module Containers
       snapshot["digest"] if snapshot && snapshot["container_id"] == container&.id
     end
 
-    def record_codex_host_auth_digest!(digest)
+    def record_codex_host_auth_digest!(digest) # @spec CONTAINER-RUNTIME-016
       @codex_host_auth_digest = digest
       return unless agent_run&.persisted?
 
       agent_run.with_lock do
+        return if agent_run.container_id.present? && agent_run.container_id != container.id
+
         agent_run.update!(external_metadata: agent_run.external_metadata.merge(
           "codex_host_auth_snapshot" => { "container_id" => container.id, "digest" => digest }
         ))

@@ -2519,6 +2519,22 @@ RSpec.describe AgentRun do
       end
 
       # @spec CONTAINER-RUNTIME-016
+      it "rejects stale Codex-auth provenance after cleanup loses ownership", :aggregate_failures do
+        replacement = { "container_id" => "replacement", "digest" => "replacement-owner" }
+        described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote",
+          external_metadata: { "codex_host_auth_snapshot" => replacement })
+        service = Containers::Provision.new(agent_run: run)
+        allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "stale-container"))
+
+        run.clear_execution_environment_reference_if_unchanged!("stale-container")
+
+        service.send(:record_codex_host_auth_digest!, "stale-owner")
+        persisted = described_class.find(run.id)
+        expect(persisted).to have_attributes(container_id: "replacement", container_host: "remote")
+        expect(persisted.external_metadata.fetch("codex_host_auth_snapshot")).to eq(replacement)
+      end
+
+      # @spec CONTAINER-RUNTIME-016
       it "does not clear a concurrently replaced persisted environment" do
         described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote")
 
