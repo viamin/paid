@@ -28,5 +28,11 @@ RSpec.describe ApplicationHelper, :no_db, type: :helper do
       expect(helper.agent_run_environment_display(run("rate_limited", nil))).to eq("Not assigned")
       expect(helper.agent_run_environment_display(run("failed", ""))).to eq("Unknown")
     end
+
+    it "treats a lightweight completed-run display object as historically unknown" do
+      run_without_host = Struct.new(:status).new("completed")
+
+      expect(helper.agent_run_environment_display(run_without_host)).to eq("Unknown")
+    end
   end
 end

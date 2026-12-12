@@ -238,7 +238,9 @@ module ApplicationHelper
   # @spec AGENT-RUNS-INDEX-006
   def agent_run_environment_display(run)
     return "Not assigned" if run.status == "queued"
-    return run.container_host if run.container_host.present?
+
+    container_host = run.container_host if run.respond_to?(:container_host)
+    return container_host if container_host.present?
 
     AgentRun::DEDUP_BLOCKING_STATUSES.include?(run.status) ? "Not assigned" : "Unknown"
   end
