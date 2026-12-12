@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_11_120253) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_093659) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -3863,6 +3863,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_120253) do
     t.index ["user_id", "project_id"], name: "index_project_memberships_on_user_id_and_project_id", unique: true
   end
 
+  create_table "project_publication_tokens", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.datetime "created_at", null: false
+    t.bigint "created_by_id", null: false
+    t.datetime "expires_at"
+    t.datetime "last_used_at"
+    t.string "name", null: false
+    t.bigint "project_id", null: false
+    t.string "public_id", null: false, comment: "Non-secret identifier safe to show in audit history"
+    t.string "repository_full_name", null: false, comment: "Repository authority snapshot at issuance"
+    t.datetime "revoked_at"
+    t.string "scopes", default: [], null: false, array: true
+    t.string "token_digest", null: false, comment: "SHA-256 digest of the show-once bearer secret"
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_project_publication_tokens_on_account_id"
+    t.index ["created_by_id"], name: "index_project_publication_tokens_on_created_by_id"
+    t.index ["project_id", "revoked_at"], name: "index_project_publication_tokens_on_project_id_and_revoked_at"
+    t.index ["project_id"], name: "index_project_publication_tokens_on_project_id"
+    t.index ["public_id"], name: "index_project_publication_tokens_on_public_id", unique: true
+    t.index ["token_digest"], name: "index_project_publication_tokens_on_token_digest", unique: true
+  end
+
   create_table "project_service_containers", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.bigint "project_id", null: false
@@ -5709,6 +5731,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_120253) do
   add_foreign_key "project_mcp_servers", "projects"
   add_foreign_key "project_memberships", "projects"
   add_foreign_key "project_memberships", "users"
+  add_foreign_key "project_publication_tokens", "accounts"
+  add_foreign_key "project_publication_tokens", "projects"
+  add_foreign_key "project_publication_tokens", "users", column: "created_by_id"
   add_foreign_key "project_service_containers", "projects", on_delete: :cascade
   add_foreign_key "project_service_containers", "service_containers", on_delete: :cascade
   add_foreign_key "project_versions", "projects"
