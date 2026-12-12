@@ -7,6 +7,8 @@ module AppleVerificationAttempts
   # allocated a guest. When a precondition fails, the attempt is marked failed
   # with the matching failure classification; otherwise it is left untouched.
   # @spec APPLE-ATTEMPT-005
+  # @spec APPLE-VERIFY-006
+  # @spec APPLE-WORKER-014
   class Validate
     Result = Data.define(:valid, :classification, :reason)
 
@@ -52,9 +54,18 @@ module AppleVerificationAttempts
     end
 
     def unsupported_capability_failure
-      return nil if @attempt.apple_worker_profile&.available?
+      return [ "unsupported_capability", "worker profile unavailable" ] unless @attempt.apple_worker_profile&.available?
 
-      [ "unsupported_capability", "worker profile unavailable" ]
+      missing_capability_failure
+    end
+
+    def missing_capability_failure
+      capability = configuration.required_capabilities.find { |required| !worker_capabilities.include?(required) }
+      [ "unsupported_capability", "worker profile lacks #{capability} capability" ] if capability
+    end
+
+    def worker_capabilities
+      Array(@attempt.apple_worker_profile.capabilities["capabilities"]).map(&:to_s)
     end
 
     def quota_failure
@@ -101,7 +112,7 @@ module AppleVerificationAttempts
       return "workflow configuration is missing" if content.blank?
       return "workflow configuration digest does not match approved revision" unless workflow_digest_matches?(content)
 
-      AppleVerification::ConfigurationParser.call(content:)
+      configuration
       AppleVerification::GuestProtocol.validate!(
         "version" => AppleVerification::GuestProtocol::VERSION,
         "operations" => AppleVerification::GuestManifest::Build.call(attempt: @attempt)
@@ -112,6 +123,10 @@ module AppleVerificationAttempts
       AppleVerification::GuestProtocol::UnsupportedOperationError,
       AppleVerification::GuestProtocol::ArbitraryShellError => error
       error.message
+    end
+
+    def configuration
+      @configuration ||= AppleVerification::ConfigurationParser.call(content: @attempt.apple_verification_workflow_revision.configuration_content)
     end
 
     def workflow_digest_matches?(content)

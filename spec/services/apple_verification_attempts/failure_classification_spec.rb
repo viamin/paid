@@ -43,8 +43,8 @@ RSpec.describe AppleVerificationAttempts::FailureClassification do
   end
 
   describe "TAXONOMY" do
-    it "has exactly ten unique entries" do
-      expect(described_class::TAXONOMY.uniq.size).to eq(10)
+    it "has exactly eleven unique entries" do
+      expect(described_class::TAXONOMY.uniq.size).to eq(11)
     end
 
     it "contains the infrastructure subset" do

@@ -7,7 +7,7 @@ class AppleVerificationAttempt < ApplicationRecord
   TERMINAL_STATES = %w[succeeded failed cancelled timed_out unavailable].freeze
   LIFECYCLE_GATES = AppleVerificationWorkflowRevision::LIFECYCLE_GATES
   # @spec APPLE-ATTEMPT-009
-  FAILURE_CLASSIFICATIONS = %w[project_configuration compile_or_link test_assertion launch_or_ui_flow required_capture network_policy unsupported_capability capacity_or_quota worker_infrastructure cancellation_or_timeout].freeze
+  FAILURE_CLASSIFICATIONS = %w[project_configuration project_generation compile_or_link test_assertion launch_or_ui_flow required_capture network_policy unsupported_capability capacity_or_quota worker_infrastructure cancellation_or_timeout].freeze
 
   belongs_to :account
   belongs_to :project

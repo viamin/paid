@@ -4,6 +4,7 @@ require "uri"
 
 # @spec APPLE-VERIFY-001
 # @spec APPLE-VERIFY-002
+# @spec APPLE-VERIFY-006
 class AppleVerificationImage < ApplicationRecord
   SmokeTestRequiredError = Class.new(StandardError)
   STATUSES = %w[candidate active deprecated retired revoked].freeze
@@ -103,6 +104,11 @@ class AppleVerificationImage < ApplicationRecord
 
   def toolchain_is_complete
     errors.add(:toolchain, "must record all macOS, Xcode, SDK, runtime, and executor facts") unless object_with_keys?(toolchain, TOOLCHAIN_KEYS)
+    errors.add(:toolchain, "must pin the XcodeGen version") if xcodegen_version_required? && toolchain["xcodegen_version"].blank?
+  end
+
+  def xcodegen_version_required?
+    new_record? || attribute_in_database(:toolchain).to_h.key?("xcodegen_version")
   end
 
   def resources_are_complete

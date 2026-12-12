@@ -14,7 +14,9 @@
   deprecated, retired, or revoked, the system SHALL enforce the documented
   lifecycle transition, require a future retirement time while deprecating an
   image, and require a passing smoke test before promotion;
-  only active images SHALL be schedulable for new work.
+  only active images SHALL be schedulable for new work. Images published before
+  XcodeGen support SHALL remain eligible for deprecation, retirement, and
+  revocation without mutating their immutable toolchain facts.
   *Tests:* `spec/models/apple_verification_image_spec.rb`.
   *Code:* `AppleVerificationImage`.
 
@@ -45,3 +47,23 @@
   `spec/lib/apple_verification/guest_connection_spec.rb`.
   *Code:* `AppleVerification::ExecuteGuestJob`,
   `AppleVerification::GuestConnection`.
+
+- [ ] **APPLE-VERIFY-006** — When a digest-bound Apple workflow declares
+  `bootstrap: xcodegen`, the system SHALL require an immutable worker profile
+  that advertises `xcodegen`, dispatch exactly one required
+  `generate_xcode_project` operation for literal `project.yml` after source
+  materialization and before package resolution, build, test, or capture, and
+  reject arbitrary generator paths or setup commands. The guest SHALL report an
+  unavailable capability or failed generation explicitly and SHALL not treat
+  unexecuted required tests as passed.
+  *Tests:* `spec/services/apple_verification/configuration_parser_spec.rb`,
+  `spec/services/apple_verification/guest_manifest/build_spec.rb`,
+  `spec/services/apple_verification/execute_guest_job_spec.rb`,
+  `spec/lib/apple_verification/guest_protocol_spec.rb` (admission remains
+  blocked pending guest-executor implementation and acceptance evidence),
+  `spec/services/apple_verification_attempts/validate_spec.rb`,
+  `spec/services/apple_verification_attempts/guest_result_spec.rb`.
+  *Code:* `AppleVerification::ConfigurationParser`,
+  `AppleVerification::GuestManifest::Build`,
+  `AppleVerification::GuestProtocol`, `AppleVerificationAttempts::Validate`,
+  `AppleVerificationAttempts::GuestResult`.
