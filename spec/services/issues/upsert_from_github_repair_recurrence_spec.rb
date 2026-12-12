@@ -303,4 +303,17 @@ RSpec.describe Issues::UpsertFromGithub do
 
     expect(issue).to be_reopen_review_pending
   end
+
+  # @spec ISSUE-REOPEN-REVIEW-006
+  it "compares GitHub and database revisions as the same instant across time zones" do
+    close_recovered_repair
+
+    Time.use_zone("America/Los_Angeles") do
+      recur
+      synchronize
+
+      expect(issue.github_updated_at.utc_offset).to eq(-8.hours)
+      expect(issue.paid_state).to eq("new")
+    end
+  end
 end

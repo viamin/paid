@@ -40,7 +40,7 @@ module Issues
         record("scanner_publication", reviewed_scope,
           "decision_event_id" => decision.id, "repair_id" => repair.id,
           "body_sha256" => Digest::SHA256.hexdigest(github_issue.body),
-          "revision" => github_issue.updated_at.iso8601)
+          "revision" => github_issue.updated_at.getutc.iso8601)
         true
       end
     end
@@ -64,7 +64,7 @@ module Issues
 
         record("retain_intent", reviewed_scope,
           "decision_event_id" => decision.id, "publication_event_id" => publication.id,
-          "revision" => issue.github_updated_at.iso8601)
+          "revision" => issue.github_updated_at.getutc.iso8601)
         attributes = { paid_state: "new" }
         attributes[:manual_review_reason] = nil if issue.manual_review_reason == Issue::REOPEN_REVIEW_REQUIRED_REASON
         issue.update!(attributes)
@@ -98,7 +98,7 @@ module Issues
 
     def valid_response?(response)
       return false unless %i[id number title body state updated_at].all? { |key| response.respond_to?(key) }
-      return false unless response.updated_at.respond_to?(:iso8601)
+      return false unless response.updated_at.respond_to?(:getutc)
       return false unless response.id == issue.github_issue_id && response.number == issue.github_number
 
       response.state == "open" && response.body.is_a?(String) && response.title.present?
@@ -115,7 +115,7 @@ module Issues
       return false unless publication && publication.id > decision.id && publication.actor_id.nil?
 
       publication.metadata.values_at("decision_event_id", "reopen_review_scope", "revision", "body_sha256") == [
-        decision.id, reviewed_scope, issue.github_updated_at.iso8601, Digest::SHA256.hexdigest(issue.body.to_s)
+        decision.id, reviewed_scope, issue.github_updated_at.getutc.iso8601, Digest::SHA256.hexdigest(issue.body.to_s)
       ]
     end
 
