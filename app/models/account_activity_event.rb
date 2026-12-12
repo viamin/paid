@@ -146,7 +146,13 @@ class AccountActivityEvent < ApplicationRecord
   end
 
   def immutable_action?
-    persisted? && IMMUTABLE_ACTIONS.include?(attribute_in_database(:action))
+    return false unless persisted?
+    return true if IMMUTABLE_ACTIONS.include?(attribute_in_database(:action))
+
+    # Scope-bound reopen decisions and their scanner receipts are append-only.
+    # @spec ISSUE-REOPEN-REVIEW-006
+    metadata = attribute_in_database(:metadata)
+    attribute_in_database(:action) == "issue.updated" && metadata.is_a?(Hash) && metadata.key?("reopen_review_scope")
   end
 
   def description

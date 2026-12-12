@@ -182,4 +182,111 @@ RSpec.describe Issues::UpsertFromGithub do
 
     expect(issue).to be_reopen_review_pending
   end
+
+  # @spec ISSUE-REOPEN-REVIEW-006
+  it "preserves an unrelated manual-review reason" do
+    close_recovered_repair
+    recur
+    issue.update!(paid_state: "manual_review", manual_review_reason: "Owner must approve database access.")
+
+    synchronize
+
+    expect(issue).to have_attributes(paid_state: "manual_review", manual_review_reason: "Owner must approve database access.")
+  end
+
+  # @spec ISSUE-REOPEN-REVIEW-006
+  it "keeps expanded repair membership in review" do
+    close_recovered_repair
+    PgHeroOverviewFinding.create!(project:, repair:, database: "primary", finding_key: "new-query",
+      finding_type: "suggested_index", github_issue_number: remote.number, resolved_at: now)
+
+    recur
+    synchronize
+
+    expect(issue).to be_reopen_review_pending
+  end
+
+  # @spec ISSUE-REOPEN-REVIEW-006
+  it "keeps a new acceptance requirement in review" do
+    close_recovered_repair
+    repair.record_pending_acceptance!(requirement: "Owner must approve the new plan", source: "comment 456")
+
+    recur
+    synchronize
+
+    expect(issue).to be_reopen_review_pending
+  end
+
+  # @spec ISSUE-REOPEN-REVIEW-006
+  it "does not infer scope from an authenticated legacy decision" do
+    AccountActivityEvent.create!(account: project.account, actor: project.created_by,
+      subject: issue, action: "issue.updated", metadata: {
+        "reopen_review" => "resume_work", "reason" => "Historical approval", "revision" => issue.github_updated_at.iso8601
+      })
+    close_recovered_repair
+
+    recur
+    synchronize
+
+    expect(issue).to be_reopen_review_pending
+  end
+
+  # @spec ISSUE-REOPEN-REVIEW-006
+  it "does not retain the decision for an issue whose author is no longer trusted" do
+    close_recovered_repair
+    recur
+    remote.user.login = "unknown-contributor"
+
+    synchronize
+
+    expect(issue).to be_reopen_review_pending
+  end
+
+  # @spec ISSUE-REOPEN-REVIEW-006
+  it "permanently rejects a publication observed behind a newer synchronized revision" do
+    close_recovered_repair
+    recur
+    issue.update!(github_updated_at: remote.updated_at + 1.second)
+
+    synchronize
+    expect(issue).to be_reopen_review_pending
+    synchronize
+
+    expect(issue).to be_reopen_review_pending
+  end
+
+  # @spec ISSUE-REOPEN-REVIEW-006
+  it "retains remote publication proof when the local scanner checkpoint fails" do
+    close_recovered_repair
+    finding.update!(resolved_at: nil, last_seen_at: now)
+    repair_id = repair.id
+    callback = lambda do |row|
+      if row.id == repair_id && row.will_save_change_to_scanner_closed_at? && row.scanner_closed_at.nil?
+        raise ActiveRecord::RecordInvalid, row
+      end
+    end
+    PgHeroOverviewRepair.set_callback(:update, :before, callback)
+
+    expect { filer.resume }.to raise_error(ActiveRecord::RecordInvalid)
+    expect(remote.state).to eq("open")
+    synchronize
+
+    expect(issue.paid_state).to eq("new")
+  ensure
+    PgHeroOverviewRepair.skip_callback(:update, :before, callback) if callback
+  end
+
+  # @spec ISSUE-REOPEN-REVIEW-006
+  it "reconciles recurrence when synchronization missed the intermediate closure" do
+    expect(approval_result).to be_success
+    finding.update!(resolved_at: now)
+    filer.resume
+    expect(remote.state).to eq("closed")
+    issue.update!(paid_state: "completed")
+
+    recur
+    synchronize
+
+    expect(issue.paid_state).to eq("new")
+  end
 end
