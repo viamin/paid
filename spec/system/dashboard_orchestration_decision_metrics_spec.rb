@@ -59,6 +59,7 @@ RSpec.describe "Dashboard orchestration decision metrics", system_driver: :rack_
   it "renders decision metrics sections and actor context in the frame endpoint" do
     create_status_breakdown(project)
     sign_in_as(user)
+    page.driver.header "Turbo-Frame", "dashboard-decision-metrics"
     visit dashboard_decision_metrics_path(time_range: "cumulative")
 
     expect(page).to have_content("Orchestration Decision Metrics")
