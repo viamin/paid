@@ -2,4 +2,4 @@
 --format progress
 --format json
 --out tmp/test_prof/rspec.json
---pattern spec/models/account_activity_event_spec.rb,spec/models/pg_hero_overview_repair_spec.rb,spec/services/issues/resolve_reopen_review_spec.rb,spec/services/issues/upsert_from_github_repair_recurrence_spec.rb
+--pattern spec/models/account_activity_event_spec.rb,spec/models/pg_hero_overview_repair_spec.rb,spec/services/issues/resolve_reopen_review_spec.rb,spec/services/issues/upsert_from_github_spec.rb,spec/services/issues/upsert_from_github_repair_recurrence_spec.rb,spec/services/development/pg_hero_overview/issue_filer_spec.rb,spec/services/development/pg_hero_overview/issue_filer_sync_spec.rb,spec/services/development/pg_hero_overview/scan_spec.rb,spec/services/development/pg_hero_overview/scan_concurrency_spec.rb,spec/mcp/tools/resolve_reopen_review_spec.rb,spec/requests/agent_runs_spec.rb,spec/requests/api/v1/inbox_spec.rb
