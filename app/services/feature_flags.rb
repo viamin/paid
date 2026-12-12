@@ -29,6 +29,13 @@ class FeatureFlags
 
   # @spec SETTINGS-COPY-001
   DEFINITIONS = {
+    outcome_feedback: Definition.new(
+      name: :outcome_feedback,
+      owner: "outcome-feedback",
+      intent: "Collect revision-bound human outcome feedback without changing execution, merge, release, or quality-metric authority.",
+      rollout_plan: "Default-off; enable only for an authorized pilot project after persistence, tenant isolation, API/agent parity, and rollback preservation are verified. Disabling stops new collection and preserves feedback history.",
+      cleanup_criteria: "Remove only after pilot closeout verifies the feedback workflow, rollback, attribution, and separate-evidence reporting boundaries."
+    ),
     central_execution_admission: Definition.new(
       name: :central_execution_admission,
       owner: "execution-admission",

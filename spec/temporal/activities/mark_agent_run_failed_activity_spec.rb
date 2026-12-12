@@ -419,17 +419,21 @@ RSpec.describe Activities::MarkAgentRunFailedActivity do
 
     it "enqueues ProcessRunQueueJob when status transitions to failed" do
       agent_run = create(:agent_run, :running, project: project)
+      allow(ProcessRunQueueJob).to receive(:perform_later).and_call_original
 
-      expect { activity.execute(agent_run_id: agent_run.id, error: "Something broke") }
-        .to have_enqueued_job(ProcessRunQueueJob)
+      activity.execute(agent_run_id: agent_run.id, error: "Something broke")
+
+      expect(ProcessRunQueueJob).to have_received(:perform_later)
     end
 
     it "enqueues ProcessRunQueueJob even when run is already finished" do
       agent_run = create(:agent_run, :running, project: project)
       agent_run.timeout!(error: "startup_timeout: No output received")
+      allow(ProcessRunQueueJob).to receive(:perform_later).and_call_original
 
-      expect { activity.execute(agent_run_id: agent_run.id, error: "Activity task failed") }
-        .to have_enqueued_job(ProcessRunQueueJob)
+      activity.execute(agent_run_id: agent_run.id, error: "Activity task failed")
+
+      expect(ProcessRunQueueJob).to have_received(:perform_later)
     end
 
     context "with auth failure detection" do

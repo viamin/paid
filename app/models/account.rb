@@ -70,6 +70,8 @@ class Account < ApplicationRecord
   has_many :chat_investigations, dependent: :destroy
   has_many :clarifying_question_progresses, dependent: :destroy
   has_many :explicit_preferences, dependent: :destroy
+  has_many :outcome_feedback, dependent: :destroy
+  has_many :outcome_feedback_histories, dependent: :destroy
   has_many :api_usage_attempts, dependent: :destroy
   has_many :quality_thresholds, dependent: :destroy
   has_many :exception_incidents, dependent: :destroy
