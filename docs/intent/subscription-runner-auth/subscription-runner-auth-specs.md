@@ -286,3 +286,47 @@
   revised whenever a provider's verified harness capability changes.
   *Tests:* `spec/services/runners/managed_credential_lifecycle_spec.rb`.
   *Code:* `Runners::ManagedCredentialLifecycle`, `AgentHarness::Authentication`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-019** — When a managed native Claude access
+  token approaches or passes expiry and has a supported refresh grant, Paid
+  SHALL attempt bounded renewal through agent-harness, without provider I/O
+  under a database lock or changes to the parent process environment. Failed,
+  malformed, revoked or superseded exchanges SHALL NOT overwrite canonical
+  credentials.
+  Successful renewal SHALL preserve Runner Login origin when recording the
+  server-refresh source, including credentials without an explicit origin field.
+  Provider-owned typed failure metadata SHALL survive the private
+  child boundary without exposing raw messages; unknown or legacy untyped
+  metadata SHALL NOT establish an invalid grant or require browser login.
+  Non-retryable, allowlisted invalid-grant authentication failures SHALL require
+  reconnection and suppress maintenance exchanges for that canonical generation,
+  without changing its token, expiry or revocation state. A superseding
+  canonical write SHALL NOT inherit an older generation's rejection.
+  A validated native commit observed after the exchange deadline
+  SHALL be persisted without another provider call; caller cancellation,
+  including the operating drain's `Interrupt`, SHALL propagate only after the
+  bounded canonical write. Warm containers SHALL defer native credential seeding until run
+  claim. Maintenance and execution SHALL serialize refresh and harvest
+  for the selected credential; lease contention SHALL fail closed. Native
+  runtime rotations SHALL persist only to their original record and generation.
+  An unreadable stored record SHALL NOT prevent maintenance of healthy records;
+  its contents and failure message SHALL NOT be logged or overwritten.
+  A run selecting another runner SHALL NOT block on renewal or lease contention
+  for optional Claude material. A later explicit Claude execution SHALL obtain
+  its own managed lease; existing host and environment-token bindings SHALL NOT
+  switch to another managed identity. Long-lived tokens SHALL remain unchanged. Reconnect and provider usage limits
+  SHALL remain distinct from successful renewal.
+  *Tests:* `spec/services/runners/refresh_claude_credential_spec.rb`,
+  `spec/services/runners/managed_credential_lifecycle_spec.rb`,
+  `spec/services/containers/resolve_host_for_run_spec.rb`,
+  `spec/services/containers/provision_spec.rb`,
+  `spec/services/containers/standalone_text_executor_spec.rb`,
+  `spec/requests/api/standalone_text_credentials_spec.rb`,
+  `spec/jobs/claude_credential_keep_warm_job_spec.rb`,
+  `spec/services/containers/provision_runner_auth_attempt_telemetry_2960_spec.rb`,
+  `spec/integration/runners/managed_credential_lifecycle_redis_spec.rb`,
+  `spec/config/claude_lease_workflow_file_spec.rb`.
+  *Code:* `Runners::RefreshClaudeCredential`, `Runners::ManagedCredentialLifecycle`,
+  `Containers::Provision`, `Containers::ResolveHostForRun`,
+  `Containers::StandaloneTextExecutor`, `Api::StandaloneTextCredentialsController`,
+  `ClaudeCredentialKeepWarmJob`.
