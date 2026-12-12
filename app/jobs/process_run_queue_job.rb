@@ -8,6 +8,10 @@ class ProcessRunQueueJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
   queue_as :within_30_seconds
+  # Queue immediately after a caller persists work so the shared scheduler is
+  # not held until an outer request or job transaction commits.
+  # @spec PARTIAL-CLOSEOUT-067
+  self.enqueue_after_transaction_commit = false
   # @spec RAILS-CONTROL-PLANE-044
   queue_with_priority(-10)
 

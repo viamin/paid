@@ -202,6 +202,11 @@ RSpec.describe ApplicationJob, :no_db do
     expect(AgentRunResourceProfileRefreshJob.new.queue_name).to eq("within_1_hour")
   end
 
+  # @spec PARTIAL-CLOSEOUT-067
+  it "enqueues scheduler wakes without waiting for an outer transaction" do
+    expect(ProcessRunQueueJob.enqueue_after_transaction_commit).to be(false)
+  end
+
   # @spec RAILS-CONTROL-PLANE-052
   it "keeps background preparation out of the interactive worker" do
     expect(ChatSessions::ProvisionContainerJob.new.queue_name).to eq("within_5_minutes")
