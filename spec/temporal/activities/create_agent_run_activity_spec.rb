@@ -228,7 +228,10 @@ RSpec.describe Activities::CreateAgentRunActivity do
       expect {
         activity.execute(project_id: project.id, issue_id: issue.id, runner_id: claude_runner.id,
           workflow_id: "incompatible-host-child", container_host: "remote")
-      }.to raise_error(Containers::ResolveHostForRun::InvalidDockerHostSelectionError)
+      }.to raise_error(Temporalio::Error::ApplicationError) { |error|
+        expect(error.type).to eq("InvalidDockerHostSelection")
+        expect(error.non_retryable).to be(true)
+      }
 
       expect(project.agent_runs.pluck(:id)).to eq(before_ids)
       expect(issue.reload.paid_state).to eq("new")

@@ -462,7 +462,9 @@ module Workflows
     # Unlike agent workflows, planning workflows cannot be queued via QueueAgentRunActivity
     # because ProcessRunQueueJob always starts AgentExecutionWorkflow. Instead of blocking
     # the poll workflow while waiting for capacity, we perform a single capacity check and
-    # defer planning to a future poll cycle if needed.
+    # defer planning to a future poll cycle if needed. Planning is API-only and creates no
+    # container runs — its sub-issues are admitted later through the queue with their own
+    # host selection — so the child input carries no container_host.
     # @spec CONTAINER-RUNTIME-073
     def start_planning_workflow(project_id, issue_id, container_host: nil, container_hosts: nil)
       capacity_input = { project_id: project_id, container_host: container_host, container_hosts: container_hosts }.compact
@@ -478,8 +480,7 @@ module Workflows
       end
 
       workflow_id = "plan-#{project_id}-#{issue_id}-#{Temporalio::Workflow.now.to_i}"
-      selected_host = capacity[:selected_host] || container_host
-      child_input = { project_id: project_id, issue_id: issue_id, container_host: selected_host }.compact
+      child_input = { project_id: project_id, issue_id: issue_id }
 
       timeout_config = run_activity(Activities::FetchPlanReviewTimeoutActivity,
         { project_id: project_id }, timeout: 10)

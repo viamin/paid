@@ -840,7 +840,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
     end
 
     # @spec CONTAINER-RUNTIME-073
-    it "uses the selected host for planning capacity and child execution" do
+    it "scopes the planning capacity check to the selected host" do
       evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_host: "remote" } ] }
 
       stub_planning_workflow_start(workflow)
@@ -857,13 +857,13 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       )
       expect(Temporalio::Workflow).to have_received(:start_child_workflow).with(
         Workflows::PlanningWorkflow,
-        hash_including(container_host: "remote"),
+        { project_id: project_id, issue_id: 20, plan_review_timeout_hours: 24 },
         anything
       )
     end
 
     # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
-    it "uses the capacity-selected fallback for planning child execution" do
+    it "checks planning capacity across the preferred host list" do
       evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_hosts: %w[preferred remote] } ] }
 
       stub_planning_workflow_start(workflow)
@@ -882,7 +882,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       )
       expect(Temporalio::Workflow).to have_received(:start_child_workflow).with(
         Workflows::PlanningWorkflow,
-        hash_including(container_host: "remote"),
+        { project_id: project_id, issue_id: 20, plan_review_timeout_hours: 24 },
         anything
       )
     end

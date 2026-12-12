@@ -351,6 +351,9 @@ module Activities
     end
 
     # @spec CONTAINER-RUNTIME-073
+    # Deterministic for the current host/runner state, so the rejection is
+    # non-retryable: a Temporal retry would re-run the full create pipeline
+    # for the same outcome before the child finally fails.
     def validate_planned_host!(attrs)
       container_host = attrs[:external_metadata]["planned_container_host"]
       return if container_host.blank? || NON_CONTAINER_GOALS.include?(attrs[:goal])
@@ -358,12 +361,23 @@ module Activities
       project = attrs.fetch(:project)
       runner = AgentRuns::RunnerResolver.selected_runner(project: project, runner_id: attrs[:runner_id])
       unless runner
-        raise Containers::ResolveHostForRun::InvalidDockerHostSelectionError,
-          "A resolved runner is required to validate the planned Docker host."
+        raise_invalid_docker_host_selection!("A resolved runner is required to validate the planned Docker host.")
       end
 
-      Containers::ResolveHostForRun.call(project: project, account: project.account, runner: runner,
-        requested_container_host: container_host)
+      begin
+        Containers::ResolveHostForRun.call(project: project, account: project.account, runner: runner,
+          requested_container_host: container_host)
+      rescue Containers::ResolveHostForRun::InvalidDockerHostSelectionError => e
+        raise_invalid_docker_host_selection!(e.message)
+      end
+    end
+
+    def raise_invalid_docker_host_selection!(message)
+      raise Temporalio::Error::ApplicationError.new(
+        message,
+        type: "InvalidDockerHostSelection",
+        non_retryable: true
+      )
     end
 
     def resolve_runner_selection(project:, requested_agent_type:, requested_runner_id:, goal:, respect_requested: true,
