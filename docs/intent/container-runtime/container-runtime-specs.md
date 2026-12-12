@@ -4,6 +4,22 @@
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
+- [x] **CONTAINER-RUNTIME-088** — When provisioning a new ordinary agent container,
+  Paid SHALL default Bundler dependencies and Cargo registry/cache state beneath the
+  configured disk-backed workspace in a Git-excluded directory, rather than the
+  bounded `/tmp` tmpfs. The directory SHALL remain run-scoped and retain existing
+  workspace cleanup and isolation. Prepared review images SHALL retain their
+  verified Bundler path. The environment override SHALL work with existing agent
+  images and custom workspace mounts without an additional Codex writable path.
+  Maintenance and layered-verification audit runs SHALL default writable dependency
+  state to container-temporary storage outside their sealed checkout. Execution
+  in an existing ordinary container SHALL retain its configured dependency paths
+  so reconnecting or claiming a warm container does not discard installed gems
+  or Cargo state. Explicit command environment overrides SHALL retain precedence.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `Containers::Provision`, `Activities::RunAgentActivity`.
+
 - [x] **CONTAINER-RUNTIME-086** — Before an ordinary coding image is admitted
   for a repository revision whose frozen dependencies require Temporal's native
   source build, Paid SHALL provide the repository-pinned Rust, Cargo, protoc,

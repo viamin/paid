@@ -3506,7 +3506,6 @@ module Activities
         )
       end
 
-      plan = allow_codex_bundle_dir(runner_key, plan)
       plan = disable_codex_apps(plan) if disable_codex_apps_for_review_goal?(runner_key, agent_run)
 
       @harness_plan_cache[cache_key] = plan
@@ -3518,24 +3517,6 @@ module Activities
       RunnerSupport.runner_key_for_agent_type(runner_key) == "codex"
     rescue ArgumentError
       false
-    end
-
-    def allow_codex_bundle_dir(runner_key, plan)
-      return plan unless RunnerSupport.runner_key_for_agent_type(runner_key) == "codex"
-      return plan if plan.command.each_cons(2).any? { |left, right| left == "--add-dir" && right == "/tmp/bundle" }
-
-      command = plan.command.dup
-      exec_index = command.index("exec") || 0
-      command.insert(exec_index + 1, "--add-dir", "/tmp/bundle")
-
-      Runners::HarnessExecutionPlan::Result.new(
-        command: command,
-        env: plan.env,
-        preparation: plan.preparation,
-        stdin_data: plan.stdin_data
-      )
-    rescue ArgumentError
-      plan
     end
 
     def disable_codex_apps(plan)

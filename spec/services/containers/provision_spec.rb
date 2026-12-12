@@ -1296,8 +1296,6 @@ RSpec.describe Containers::Provision do
       # mkmf's File.executable? check fail when bundle install builds native
       # gem extensions in /tmp — surfacing as a misleading "compiler failed
       # to generate an executable file" error (e.g. bigdecimal extconf).
-      # Agent containers default Bundler to /tmp/bundle and the
-      # coding/review/rebase flows all run bundle install early.
       it "mounts /tmp tmpfs with exec so bundle install can build native gems" do
         expect(Docker::Container).to receive(:create) do |config|
           tmp_options = config.dig("HostConfig", "Tmpfs", "/tmp")
@@ -1622,16 +1620,48 @@ RSpec.describe Containers::Provision do
         service.provision
       end
 
-      it "sets writable Bundler and Yarn cache paths for all agent containers" do
+      # @spec CONTAINER-RUNTIME-088
+      it "keeps native dependency installation on the disk-backed workspace" do
         expect(Docker::Container).to receive(:create) do |config|
           env = config["Env"]
-          expect(env).to include("BUNDLE_PATH=/tmp/bundle")
+          expect(env).to include("BUNDLE_PATH=/workspace/.bundle/gems")
+          expect(env).to include("CARGO_HOME=/workspace/.bundle/cargo")
           expect(env).to include("BUNDLE_APP_CONFIG=/tmp/bundle-config")
           expect(env).to include("YARN_CACHE_FOLDER=/workspace/.yarn-cache")
+          expect(Containers::GitOperations::CONTAINER_ARTIFACT_EXCLUDES.lines.map(&:strip)).to include(".bundle/")
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          expect(config.dig("HostConfig", "Tmpfs")).not_to have_key("/workspace")
           mock_container
         end
 
         service.provision
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "uses the configured workspace mount for native dependency storage" do
+        provision = described_class.new(agent_run: agent_run, worktree_path: worktree_path, workspace_mount: "/checkout")
+        expect(Docker::Container).to receive(:create) do |config|
+          expect(config["Env"]).to include("BUNDLE_PATH=/checkout/.bundle/gems", "CARGO_HOME=/checkout/.bundle/cargo")
+          expect(config.dig("HostConfig", "Binds")).to include("#{worktree_path}:/checkout:rw")
+          mock_container
+        end
+
+        provision.provision
+      end
+
+      %w[maintenance layered_verification_audit].each do |goal|
+        # @spec CONTAINER-RUNTIME-088
+        # @spec LAYERED-VERIFY-010
+        it "keeps dependency state outside the sealed #{goal} checkout" do
+          agent_run.assign_attributes(goal: goal)
+          expect(Docker::Container).to receive(:create) do |config|
+            expect(config["Env"]).to include("BUNDLE_PATH=/tmp/.bundle/gems", "CARGO_HOME=/tmp/.bundle/cargo")
+            expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+            mock_container
+          end
+
+          service.provision
+        end
       end
 
       it "writes preview tunnel client config when preview metadata is provided" do
@@ -3548,6 +3578,43 @@ RSpec.describe Containers::Provision do
           "container.execute.start",
           metadata: hash_including(command: satisfy { |command| !command.include?("super-secret") })
         )
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "preserves installed dependency paths when executing in an existing container" do
+        allow(mock_container).to receive(:info).and_return(
+          "Config" => { "Env" => [ "BUNDLE_PATH=/tmp/bundle", "CARGO_HOME=/tmp/paid-temporal-cargo" ] },
+          "State" => { "Running" => true, "ExitCode" => 0 })
+        expect(mock_container).to receive(:exec).with(
+          [ "bundle", "check" ],
+          hash_including(Env: array_including("BUNDLE_PATH=/tmp/bundle", "CARGO_HOME=/tmp/paid-temporal-cargo")))
+
+        service.execute([ "bundle", "check" ])
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "lets explicit command overrides replace configured dependency paths" do
+        allow(mock_container).to receive(:info).and_return(
+          "Config" => { "Env" => [ "BUNDLE_PATH=/tmp/bundle" ] },
+          "State" => { "Running" => true, "ExitCode" => 0 })
+        expect(mock_container).to receive(:exec).with(
+          [ "bundle", "check" ],
+          hash_including(Env: array_including("BUNDLE_PATH=/tmp/explicit-bundle")))
+
+        service.execute([ "bundle", "check" ], env: { "BUNDLE_PATH" => "/tmp/explicit-bundle" })
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "keeps sealed-run caches writable when claiming an ordinary warm container" do
+        agent_run.assign_attributes(goal: "layered_verification_audit")
+        allow(mock_container).to receive(:info).and_return(
+          "Config" => { "Env" => [ "BUNDLE_PATH=/workspace/.bundle/gems", "CARGO_HOME=/workspace/.bundle/cargo" ] },
+          "State" => { "Running" => true, "ExitCode" => 0 })
+        expect(mock_container).to receive(:exec).with(
+          [ "bundle", "check" ],
+          hash_including(Env: array_including("BUNDLE_PATH=/tmp/.bundle/gems", "CARGO_HOME=/tmp/.bundle/cargo")))
+
+        service.execute([ "bundle", "check" ])
       end
 
       # @spec CONTAINER-RUNTIME-019
