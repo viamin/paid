@@ -2,7 +2,8 @@
 
 - [x] **ISSUE-REOPEN-REVIEW-001** - When GitHub synchronization observes a
   non-pull-request issue transition from closed to open, the system SHALL place
-  the issue in manual review with a reopen-review reason, and the system SHALL
+  the issue in manual review with a reopen-review reason unless the same-scope
+  producer evidence in ISSUE-REOPEN-REVIEW-006 applies, and the system SHALL
   not let an automated completion path overwrite that pending review.
   *Tests:* `spec/services/issues/upsert_from_github_spec.rb`,
   `spec/temporal/activities/update_issue_with_pr_activity_spec.rb`.
@@ -44,3 +45,17 @@
   `spec/mcp/tools/resolve_reopen_review_spec.rb`.
   *Code:* `Issues::ResolveReopenReview`, `Projects::AgentRunsController`,
   `Api::V1::InboxController`, `Tools::ResolveReopenReview`.
+
+- [ ] **ISSUE-REOPEN-REVIEW-006** - When a managed PgHero scanner reopens an
+  issue with unchanged structurally recorded repair scope, synchronization SHALL
+  retain its authenticated prior intent decision only with single-use producer
+  evidence bound to the exact GitHub body and revision. It SHALL record the
+  original decision and consumed publication in the audit trail, clear only
+  the dedicated reopen hold, and create no run or continuation allowance.
+  Changed scope, stale or missing evidence, legacy decisions without scope,
+  untrusted issues, active work and unrelated manual holds SHALL retain normal
+  review. Acceptance fulfillment SHALL preserve its requirement and source.
+  *Tests:* `spec/services/issues/resolve_reopen_review_spec.rb`,
+  `spec/models/pg_hero_overview_repair_spec.rb`.
+  *Code:* `Issues::ResolveReopenReview`, `Issues::UpsertFromGithub`,
+  `Development::PgHeroOverview::IssueFiler`, `PgHeroOverviewRepair`.
