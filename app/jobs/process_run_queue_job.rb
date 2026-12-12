@@ -8,11 +8,6 @@ class ProcessRunQueueJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
   queue_as :within_30_seconds
-  # Queue immediately after a caller persists a queued run. Deferring until the
-  # outer transaction commits leaves native validation dispatches dormant when
-  # their transaction is owned by a longer-lived request or job.
-  # @spec PARTIAL-CLOSEOUT-067
-  self.enqueue_after_transaction_commit = false
   # @spec RAILS-CONTROL-PLANE-044
   queue_with_priority(-10)
 

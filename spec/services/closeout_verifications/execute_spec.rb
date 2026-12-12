@@ -45,12 +45,14 @@ RSpec.describe CloseoutVerifications::Execute do
   context "with main-queue native dispatch" do
     before do
       allow(TechnicalPrerequisites::ValidateExecution).to receive(:call).and_return(validation_result("completed"))
+      allow(ProcessRunQueueJob).to receive(:perform_later)
     end
 
     it "leaves a legacy delivery queued and wakes the main scheduler" do
-      expect { described_class.call(agent_run:) }.to have_enqueued_job(ProcessRunQueueJob)
+      described_class.call(agent_run:)
 
       expect(agent_run.reload).to have_attributes(status: "queued", started_at: nil)
+      expect(ProcessRunQueueJob).to have_received(:perform_later).once
       expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
     end
 
