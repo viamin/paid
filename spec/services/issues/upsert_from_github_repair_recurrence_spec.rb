@@ -38,6 +38,7 @@ RSpec.describe Issues::UpsertFromGithub do
   before do
     issue
     finding
+    project.created_by.add_role(:member, project.account)
     allow(client).to receive(:all_issues) { [ remote ] }
     allow(client).to receive(:update_issue) do |_, _, **attributes|
       attributes.each { |key, value| remote.public_send("#{key}=", value) }
@@ -56,6 +57,7 @@ RSpec.describe Issues::UpsertFromGithub do
   end
 
   def close_recovered_repair
+    expect(ProjectPolicy.new(project.created_by, project).run_agent?).to be(true)
     expect(approval_result).to be_success
     finding.update!(resolved_at: now)
     filer.resume
@@ -198,7 +200,8 @@ RSpec.describe Issues::UpsertFromGithub do
   it "keeps expanded repair membership in review" do
     close_recovered_repair
     PgHeroOverviewFinding.create!(project:, repair:, database: "primary", finding_key: "new-query",
-      finding_type: "suggested_index", github_issue_number: remote.number, resolved_at: now)
+      finding_type: "suggested_index", github_issue_number: remote.number,
+      first_seen_at: now, last_seen_at: now, resolved_at: now)
 
     recur
     synchronize
@@ -288,5 +291,16 @@ RSpec.describe Issues::UpsertFromGithub do
     synchronize
 
     expect(issue.paid_state).to eq("new")
+  end
+
+  # @spec ISSUE-REOPEN-REVIEW-006
+  it "does not reuse the decision after its actor loses project authority" do
+    close_recovered_repair
+    recur
+    project.created_by.remove_role(:member, project.account)
+
+    synchronize
+
+    expect(issue).to be_reopen_review_pending
   end
 end

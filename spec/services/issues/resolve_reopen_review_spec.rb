@@ -35,6 +35,8 @@ RSpec.describe Issues::ResolveReopenReview do
 
   # @spec ISSUE-REOPEN-REVIEW-006
   it "records comparable repair scope with the authenticated intent decision" do
+    actor.add_role(:member, project.account)
+    expect(ProjectPolicy.new(actor, project).run_agent?).to be(true)
     project.update!(allowed_github_usernames: [ "viamin" ])
     issue.update!(github_creator_login: "viamin", body: "Keep this repair.\n\n<!-- pghero-overview-repair: slow-primary -->")
     PgHeroOverviewRepair.create!(project:, database: "primary", repair_key: "slow-primary",
@@ -53,6 +55,7 @@ RSpec.describe Issues::ResolveReopenReview do
 
   # @spec ISSUE-REOPEN-REVIEW-006
   it "does not invent comparable repair scope for a generic issue" do
+    actor.add_role(:member, project.account)
     described_class.call(issue:, actor:, reason: "Resume this issue.", revision: issue.github_updated_at.iso8601)
 
     expect(AccountActivityEvent.last.metadata).not_to have_key("reopen_review_scope")
