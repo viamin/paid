@@ -255,8 +255,8 @@ boundary, including harness provider checks, CLI smoke retries and state repair.
 The activity thread keeps the server lease alive while the worker thread
 preserves Rails execution and tenant context. Cancellation propagates through
 the same boundary. Preflight does not run main-output infinite-loop detection.
-Smoke deadlines, retry counts, overall execution budgets and workflow commands
-remain unchanged.
+Heartbeat handling preserves configured smoke deadlines, retry counts, overall
+execution budgets and workflow commands.
 
 ## Normalized preflight rate limits
 
@@ -265,3 +265,17 @@ code under a transient category. Paid maps that code to its existing cooldown
 handling, preserving retry-after evidence. Subscription usage is recorded only
 when the public result identifies it or uses the legacy subscription-limit
 category; generic rate limits do not become subscription-limit claims.
+
+## Cold CLI smoke allowance
+
+Cheap harness authentication/version checks retain their ten-second deadline.
+The container CLI smoke command uses a finite sixty-second default for every
+runner, including proxy-backed subscription runners: cold CLI startup is part
+of that wall-clock allowance. This reuses the established direct-outbound smoke
+budget instead of treating a healthy proxy runner as failed merely because CLI
+startup consumed ten seconds. Explicit runner smoke-timeout overrides remain
+authoritative, including shorter values. Timeout classification, cleanup and
+stop intent, selected-only routing, retry limits, cancellation and the overall
+execution guardrail remain unchanged; a longer smoke allowance does not renew
+an execution budget. Provider-specific command/output behavior stays in
+`agent_harness`.

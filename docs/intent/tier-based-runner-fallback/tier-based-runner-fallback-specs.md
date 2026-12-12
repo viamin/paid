@@ -245,3 +245,14 @@
   retry counts, activity timeouts or concurrency.
   *Code:* `Activities::RunAgentActivity#run_agent_with_runner`.
   *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [ ] **RUNNER-FALLBACK-020** — A container CLI smoke preflight SHALL allow a
+  finite sixty-second default that includes cold startup for proxy-backed and
+  direct-outbound runners. Explicit runner overrides SHALL remain authoritative,
+  including shorter deadlines. Cheap harness preflight checks SHALL retain their
+  ten-second deadline. Genuine timeouts/errors, stop-intent cleanup, selected-only
+  restrictions, retries, cancellation and overall execution guardrails SHALL
+  remain enforced.
+  *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `Activities::RunAgentActivity#preflight_timeout_seconds_for`,
+  `#run_runner_preflight!`.

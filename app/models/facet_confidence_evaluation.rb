@@ -17,6 +17,7 @@ class FacetConfidenceEvaluation < ApplicationRecord
 
   belongs_to :project
   belongs_to :issue
+  belongs_to :collection_issue, class_name: "Issue", optional: true
   belongs_to :created_by, class_name: "User"
   has_many :labels, class_name: "FacetConfidenceEvaluationLabel",
     foreign_key: :facet_confidence_evaluation_id, inverse_of: :facet_confidence_evaluation, dependent: :destroy

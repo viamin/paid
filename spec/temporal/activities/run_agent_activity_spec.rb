@@ -261,7 +261,7 @@ RSpec.describe Activities::RunAgentActivity do
     expect(state.rate_limit_kind).to eq("subscription_usage")
   end
 
-  def run_direct_outbound_preflight(activity:, agent_run:, container_service:, provider:, user:)
+  def run_smoke_preflight(activity:, agent_run:, container_service:, provider:, user:)
     command_context = Activities::RunAgentActivity::CommandContext.new(
       runner_candidate: provider,
       runner: provider.runner_key,
@@ -4651,7 +4651,7 @@ RSpec.describe Activities::RunAgentActivity do
         expect(container_service).to have_received(:execute).exactly(3).times
       end
 
-      it "uses a short timeout for codex preflight" do
+      it "uses a finite cold-start allowance for Codex smoke preflight" do # @spec RUNNER-FALLBACK-020
         allow(container_service).to receive(:execute).and_return(codex_auth_expired_output, exec_success)
         allow(git_ops).to receive(:commit_uncommitted_changes).and_return(false)
         allow(git_ops).to receive(:has_changes_since?).with("pre_agent_sha_abc123").and_return(false)
@@ -4662,17 +4662,53 @@ RSpec.describe Activities::RunAgentActivity do
           array_including("-"),
           hash_including(
             stdin_data: "Reply with exactly OK.",
-            timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS,
-            idle_timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS
+            timeout: 60,
+            idle_timeout: 60
           )
         )
+      end
+
+      # @spec RUNNER-FALLBACK-020
+      it "accepts a healthy proxy runner whose cold CLI response takes fourteen seconds" do
+        runner = user.runners.find_or_create_by!(runner_key: "codex")
+        runner.update!(auth_type: "subscription")
+        allow(container_service).to receive(:execute) do |_command, timeout:, **_options|
+          if timeout < 14
+            raise Containers::Provision::TimeoutError.new("Command timed out after #{timeout} seconds",
+              diagnostics: { container_stop_requested: true, elapsed_seconds: 14, output_received: true })
+          end
+
+          Containers::Provision::Result.success(stdout: "OK", stderr: "", exit_code: 0)
+        end
+
+        expect {
+          run_smoke_preflight(activity: activity, agent_run: agent_run,
+            container_service: container_service, provider: runner, user: user)
+        }.not_to raise_error
+        expect(container_service).to have_received(:execute).once
+      end
+
+      # @spec RUNNER-FALLBACK-020
+      it "preserves an explicitly shorter runner smoke deadline" do
+        runner = create_opencode_provider_for(user)
+        runner.update!(config: runner.config.merge("opencode" => runner.opencode_config.merge("preflight_timeout_seconds" => "10")))
+        allow(container_service).to receive(:execute).and_raise(
+          Containers::Provision::TimeoutError.new("Command timed out after 10 seconds",
+            diagnostics: { container_stop_requested: true, elapsed_seconds: 14, output_received: true })
+        )
+
+        expect {
+          run_smoke_preflight(activity: activity, agent_run: agent_run,
+            container_service: container_service, provider: runner, user: user)
+        }.to raise_error(described_class::PreflightTimeoutError, /after 1 attempt/)
+        expect(container_service).to have_received(:execute).with(%w[echo ok], hash_including(timeout: 10, idle_timeout: 10)).once
       end
 
       it "uses a longer timeout for direct-outbound provider preflight" do
         opencode_provider = create_opencode_provider_for(user)
         allow(container_service).to receive(:execute).and_return(exec_success)
 
-        run_direct_outbound_preflight(
+        run_smoke_preflight(
           activity: activity,
           agent_run: agent_run,
           container_service: container_service,
@@ -4695,7 +4731,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_raise(timeout_error)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4720,7 +4756,7 @@ RSpec.describe Activities::RunAgentActivity do
         )
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4737,7 +4773,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_raise(timeout_error)
 
         expect {
-          run_direct_outbound_preflight(activity: activity, agent_run: agent_run,
+          run_smoke_preflight(activity: activity, agent_run: agent_run,
             container_service: container_service, provider: create_opencode_provider_for(user), user: user)
         }.to raise_error(described_class::PreflightTimeoutError, /after 1 attempt/) { |error|
           expect(error.diagnostics).to include(container_stop_requested: true)
@@ -4757,7 +4793,7 @@ RSpec.describe Activities::RunAgentActivity do
         end
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4780,7 +4816,7 @@ RSpec.describe Activities::RunAgentActivity do
         end
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4805,7 +4841,7 @@ RSpec.describe Activities::RunAgentActivity do
         end
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4822,7 +4858,7 @@ RSpec.describe Activities::RunAgentActivity do
         opencode_provider.update!(config: opencode_provider.config.merge("opencode" => opencode_provider.opencode_config.merge("preflight_timeout_seconds" => "90")))
         allow(container_service).to receive(:execute).and_return(exec_success)
 
-        run_direct_outbound_preflight(
+        run_smoke_preflight(
           activity: activity,
           agent_run: agent_run,
           container_service: container_service,
@@ -4843,7 +4879,7 @@ RSpec.describe Activities::RunAgentActivity do
         )
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4861,7 +4897,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_return(oom_preflight_failure)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4879,7 +4915,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_return(sigkill_preflight_failure)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4900,7 +4936,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_return(checkpoint_failure, repair_success, exec_success)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4932,7 +4968,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_return(wal_checkpoint_preflight_failure, repair_failure, exec_success)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4955,7 +4991,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_return(checkpoint_failure, repair_success, checkpoint_failure)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4979,7 +5015,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_return(checkpoint_failure, repair_success, exec_success)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -5008,7 +5044,7 @@ RSpec.describe Activities::RunAgentActivity do
         )
         allow(container_service).to receive(:execute).and_return(credit_error)
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,

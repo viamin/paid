@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_11_120253) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -1970,6 +1970,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
   end
 
   create_table "facet_confidence_evaluations", comment: "Facet-confidence closeout evaluation (#4596): one blinded reference-judgment session per originating closeout (issue, frozen corpus digest, source revision) over the shipped RDR-070 corpus.", force: :cascade do |t|
+    t.bigint "collection_issue_id", comment: "Open native child that currently owns the typed reference-collection prerequisite."
+    t.string "collection_prerequisite_identity", comment: "Typed prerequisite occurrence reconciled by this reference collection."
     t.string "corpus_digest", null: false, comment: "SHA-256 of the frozen corpus manifest content; changing the corpus starts a new evidence generation."
     t.string "corpus_path", null: false, comment: "Repository-relative path of the frozen corpus manifest."
     t.string "corpus_version", null: false, comment: "Frozen corpus version pinned at start."
@@ -1985,6 +1987,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
     t.string "source_revision", comment: "Closeout source revision pinned at start; a changed revision starts a new evidence generation."
     t.string "status", default: "labeling", null: false, comment: "labeling | frozen (see FacetConfidenceEvaluation::STATUSES)."
     t.datetime "updated_at", null: false
+    t.index ["collection_issue_id"], name: "index_facet_confidence_evaluations_on_collection_issue_id"
     t.index ["created_by_id"], name: "index_facet_confidence_evaluations_on_created_by_id"
     t.index ["issue_id", "corpus_digest", "source_revision"], name: "idx_facet_confidence_evaluations_one_per_closeout_generation", unique: true, nulls_not_distinct: true, comment: "Repeated Start/Resume actions reuse the same evaluation for the same evidence generation (issue, corpus digest, source revision)."
     t.index ["issue_id"], name: "index_facet_confidence_evaluations_on_issue_id"
@@ -3625,6 +3628,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
     t.datetime "last_seen_at", null: false
     t.jsonb "observation", default: {}, null: false
     t.bigint "project_id", null: false
+    t.jsonb "recovery_evidence", default: {}, null: false, comment: "Fresh slow-query recovery or recurrence confirmations."
     t.bigint "repair_id"
     t.datetime "resolved_at"
     t.datetime "updated_at", null: false
@@ -3633,6 +3637,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
   end
 
   create_table "pghero_overview_repairs", comment: "Project-scoped development database repair ownership.", force: :cascade do |t|
+    t.jsonb "acceptance_evidence", default: {"status" => "not_required"}, null: false, comment: "Explicit repair acceptance requirement and evidence, when required."
     t.datetime "created_at", null: false
     t.text "database", null: false
     t.bigint "github_issue_number"
@@ -3644,6 +3649,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
     t.text "rationale", default: "", null: false
     t.text "repair_key", null: false
     t.datetime "resolved_at"
+    t.datetime "scanner_closed_at", comment: "When this scanner last closed the managed GitHub issue."
     t.text "title", null: false
     t.datetime "updated_at", null: false
     t.index ["project_id", "database", "repair_key"], name: "index_pghero_repairs_on_project_database_key", unique: true
@@ -5568,6 +5574,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_102000) do
   add_foreign_key "facet_confidence_evaluation_labels", "facet_confidence_evaluations"
   add_foreign_key "facet_confidence_evaluation_labels", "users", column: "recorded_by_id"
   add_foreign_key "facet_confidence_evaluations", "issues"
+  add_foreign_key "facet_confidence_evaluations", "issues", column: "collection_issue_id"
   add_foreign_key "facet_confidence_evaluations", "projects"
   add_foreign_key "facet_confidence_evaluations", "users", column: "created_by_id"
   add_foreign_key "failure_classifications", "agent_runs", on_delete: :cascade
