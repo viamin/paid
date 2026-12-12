@@ -121,7 +121,7 @@ RSpec.describe CloseoutVerifications::Admit do
 
   # @spec STAGED-CLOSEOUT-ADOPTION-015
   it "bounds merged-revision retry delivery to one job while reconciling every observed mapping" do
-    previous_adapter = ActiveJob::Base.queue_adapter
+    previous_adapter = ProcessRunQueueJob.queue_adapter
     criteria = 7.times.map { |index| "Merged retry evidence #{index}" }
     assessment = assessment_run.reconciliation.fetch("assessment")
     assessment["criteria"] = criteria.map { |criterion| { "criterion" => criterion, "state" => "unmet" } }
@@ -131,8 +131,7 @@ RSpec.describe CloseoutVerifications::Admit do
       pr_review_phase: "merged", merged_commit_sha: merge_sha)
     described_class.call(source_pr: merged_pr, merge_commit_sha: merge_sha)
     ActiveJob::Base.queue_adapter.enqueued_jobs.clear
-    # Keep subclasses inheriting later test-adapter changes from Base.
-    ActiveJob::Base.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+    ProcessRunQueueJob.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
 
     expect { CloseoutVerificationRetrySweepJob.perform_now }
       .to change { GoodJob::Job.unfinished.where(job_class: ProcessRunQueueJob.name).count }.by(1)
@@ -141,7 +140,7 @@ RSpec.describe CloseoutVerifications::Admit do
     expect(AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, source_pull_request_number: merged_pr.github_number)
       .pluck(:closeout_mapping_id)).to match_array(mappings.map(&:id))
   ensure
-    ActiveJob::Base.queue_adapter = previous_adapter
+    ProcessRunQueueJob.queue_adapter = previous_adapter
     GoodJob::Job.where(job_class: ProcessRunQueueJob.name).delete_all
   end
 
