@@ -1,4 +1,5 @@
 --require spec_helper
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/rspec.json
+--pattern spec/requests/claude_login_sessions_spec.rb,spec/services/llm/request_spec.rb,spec/services/llm/analyze_partial_closeout_spec.rb
