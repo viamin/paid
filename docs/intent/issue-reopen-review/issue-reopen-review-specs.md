@@ -46,7 +46,7 @@
   *Code:* `Issues::ResolveReopenReview`, `Projects::AgentRunsController`,
   `Api::V1::InboxController`, `Tools::ResolveReopenReview`.
 
-- [ ] **ISSUE-REOPEN-REVIEW-006** - When a managed PgHero scanner reopens an
+- [x] **ISSUE-REOPEN-REVIEW-006** - When a managed PgHero scanner reopens an
   issue with unchanged structurally recorded repair scope, synchronization SHALL
   retain its authenticated prior intent decision only with single-use producer
   evidence bound to the exact GitHub body and revision. It SHALL record the
