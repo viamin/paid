@@ -107,12 +107,7 @@ class SelfAdoptionCases(unittest.TestCase):
         self.readiness = self.target / 'tmp/executor'
         self.old_readiness = self.root / 'old-ready'
         self.workers = {}
-        self.permits = []
         self.start_workers()
-
-    def tearDown(self):
-        for permit in self.permits:
-            os.close(permit)
 
     # -- worker cohort fixtures ------------------------------------------
 
@@ -168,7 +163,6 @@ class SelfAdoptionCases(unittest.TestCase):
     def reserve(self, role):
         descriptor = os.open(str(self.marker(role)) + '.admission.lock', os.O_RDWR | os.O_CREAT, 0o600)
         fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        self.permits.append(descriptor)
         return descriptor
 
     # -- executor transition fixtures -------------------------------------
@@ -326,7 +320,6 @@ class SelfAdoptionCases(unittest.TestCase):
                     self.executor.drain()
         finally:
             os.close(permit)
-            self.permits.remove(permit)
         current = read_json(self.manager.state_path)
         self.assertEqual(current['phase'], 'maintenance')
         self.assertEqual(current['maintenance_snapshots'], state['old'])
