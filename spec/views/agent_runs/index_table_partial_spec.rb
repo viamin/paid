@@ -9,6 +9,7 @@ RSpec.describe "agent_runs/_index_table", :no_db, type: :view do
       :id,
       :project,
       :status,
+      :container_host,
       :duration_seconds,
       :started_at,
       :created_at,
@@ -25,6 +26,7 @@ RSpec.describe "agent_runs/_index_table", :no_db, type: :view do
       id: 123,
       project: project,
       status: "completed",
+      container_host: "retired-remote",
       duration_seconds: 12,
       started_at: nil,
       created_at: Time.zone.parse("2026-05-13 00:00:00 UTC"),
@@ -65,6 +67,8 @@ RSpec.describe "agent_runs/_index_table", :no_db, type: :view do
     row = fragment.at_css("tr#agent_run_123")
 
     expect(headers.count("Runner")).to eq(1)
+    expect(headers.count("Environment")).to eq(1)
+    expect(row.css("td")[headers.index("Environment")].text.squish).to eq("retired-remote")
     expect(row).to be_present
 
     goal_index = headers.index("Goal")
@@ -97,6 +101,19 @@ RSpec.describe "agent_runs/_index_table", :no_db, type: :view do
     context_cell = row.css("td")[context_index]
     expect(context_cell.at_css("details")).to be_present
     expect(context_cell.at_css("a").ancestors).not_to include(context_cell.at_css("details"))
+  end
+
+  # @spec AGENT-RUNS-INDEX-006
+  [ "projects/agent_runs/table", "agent_runs/table" ].each do |partial|
+    it "shows the environment in #{partial}" do
+      allow(view).to receive(:dom_id).with(project, :agent_runs_list).and_return("project_runs")
+
+      render partial: partial, locals: { agent_runs: [ run ], project: project }
+
+      fragment = Nokogiri::HTML.fragment(rendered)
+      headers = fragment.css("thead th").map { |header| header.text.squish }
+      expect(fragment.at_css("tbody tr").css("td")[headers.index("Environment")].text.squish).to eq("retired-remote")
+    end
   end
 
   def build_context_wrapper_html(label, url)
