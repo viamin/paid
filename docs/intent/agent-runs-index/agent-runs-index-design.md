@@ -31,3 +31,13 @@ structured execution payloads are omitted from each paginated page; the
 custom prompt remains available for runs without an issue or PR context.
 Review reconciliation badges use a projection of the review assessment rather
 than loading the complete external metadata.
+
+The dashboard active-run table, account and project run tables, and run details
+show an Environment value from the run's persisted `container_host`. Historical
+host identifiers remain visible without looking up the current host catalog.
+Queued runs show `Not assigned`, including records carrying the schema's local
+default: queue placement has not established an execution environment. Other
+unfinished runs with no recorded host also show `Not assigned`; terminal runs
+without a recorded host show `Unknown`. Host identifiers are escaped as text.
+Rendering performs no host lookup, changes no placement, and exposes no Docker
+endpoint or credential.
