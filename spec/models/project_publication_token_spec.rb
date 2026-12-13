@@ -26,6 +26,20 @@ RSpec.describe ProjectPublicationToken do
     expect(token.allows?("pull_requests")).to be(false)
   end
 
+  # @spec PROJECT-PUBLICATION-002
+  it "keeps issuance identity immutable after persistence" do
+    token = described_class.create_for!(project:, created_by: creator, name: "Harness", scopes: [ "issues" ])
+    other_project = create(:project, account: project.account)
+    issuance_identity = token.attributes.slice("project_id", "repository_full_name", "public_id", "token_digest")
+
+    expect { token.update!(project: other_project) }
+      .to raise_error(ActiveRecord::ReadonlyAttributeError, "project_id")
+    expect { token.update!(repository_full_name: other_project.full_name) }
+      .to raise_error(ActiveRecord::ReadonlyAttributeError, "repository_full_name")
+
+    expect(token.reload).to have_attributes(issuance_identity)
+  end
+
   # @spec PROJECT-PUBLICATION-003
   it "rejects revoked and expired credentials and rotates without restoring the old secret" do
     token = described_class.create_for!(project:, created_by: creator, name: "Harness", scopes: [ "issues" ])
@@ -75,6 +89,24 @@ RSpec.describe ProjectPublicationToken do
 
     expect { project.destroy! }.to change(described_class, :count).from(1).to(0)
     expect(described_class.exists?(token.id)).to be(false)
+  end
+
+  # @spec PROJECT-PUBLICATION-001
+  it "preserves issued token history when its creator is deleted" do
+    issuer = create(:user, account: project.account)
+    token = described_class.create_for!(project:, created_by: issuer, name: "Harness", scopes: [ "issues" ])
+
+    issuer.destroy!
+
+    expect(token.reload.created_by).to be_nil
+  end
+
+  # @spec PROJECT-PUBLICATION-001
+  it "requires creator attribution when issuing a token" do
+    token = described_class.build_for(project:, created_by: nil, name: "Harness", scopes: [ "issues" ])
+
+    expect(token).not_to be_valid
+    expect(token.errors[:created_by]).to include("can't be blank")
   end
 
   # @spec POSTGRESQL-PERSISTENCE-006 PROJECT-PUBLICATION-002

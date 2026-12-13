@@ -5,8 +5,8 @@ class CreateProjectPublicationTokens < ActiveRecord::Migration[8.1]
   def change
     create_table :project_publication_tokens do |t|
       t.references :account, null: false, foreign_key: { on_delete: :cascade }
-      t.references :project, null: false, foreign_key: { on_delete: :cascade }
-      t.references :created_by, null: false, foreign_key: { to_table: :users, on_delete: :cascade }
+      t.references :project, null: false, foreign_key: { on_delete: :cascade }, index: false
+      t.references :created_by, null: true, foreign_key: { to_table: :users, on_delete: :nullify }
       t.string :public_id, null: false, comment: "Non-secret identifier safe to show in audit history"
       t.string :token_digest, null: false, comment: "SHA-256 digest of the show-once bearer secret"
       t.string :repository_full_name, null: false, comment: "Repository authority snapshot at issuance"
@@ -58,10 +58,13 @@ class CreateProjectPublicationTokens < ActiveRecord::Migration[8.1]
         WHERE projects.id = project_publication_tokens.project_id
           AND projects.account_id = paid_current_account_id()
       )
-      AND EXISTS (
-        SELECT 1 FROM users
-        WHERE users.id = project_publication_tokens.created_by_id
-          AND users.account_id = paid_current_account_id()
+      AND (
+        project_publication_tokens.created_by_id IS NULL
+        OR EXISTS (
+          SELECT 1 FROM users
+          WHERE users.id = project_publication_tokens.created_by_id
+            AND users.account_id = paid_current_account_id()
+        )
       )
     SQL
   end

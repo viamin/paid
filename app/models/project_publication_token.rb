@@ -12,12 +12,15 @@ class ProjectPublicationToken < ApplicationRecord
 
   belongs_to :account
   belongs_to :project
-  belongs_to :created_by, class_name: "User"
+  belongs_to :created_by, class_name: "User", optional: true
+
+  attr_readonly :public_id, :token_digest, :repository_full_name, :account_id, :project_id
 
   validates :name, presence: true, length: { maximum: 120 }
   validates :public_id, :token_digest, :repository_full_name, presence: true
   validates :public_id, :token_digest, uniqueness: true
   validates :scopes, presence: true
+  validates :created_by, presence: true, on: :create
   validate :account_matches_project
   validate :creator_belongs_to_account
   validate :repository_matches_project_at_issuance, on: :create
