@@ -109,9 +109,9 @@ class PromptAssembly::Sections::SafetyRules
   # no-op'd that command and the prompt's instruction step would otherwise
   # tell the agent contradictory things (#4305, POLYGLOT-TEST-011).
   def database_unavailable?
-    !Prompts::ServiceContainerSections.has_database_container?(
+    Prompts::ServiceContainerSections.database_capability(
       project: project,
       agent_run: agent_run
-    )
+    ).unavailable?
   end
 end

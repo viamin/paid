@@ -254,10 +254,10 @@ class PromptAssembly::Sections::IssueTask
   def database_available?
     return @database_available if defined?(@database_available)
 
-    @database_available = Prompts::ServiceContainerSections.has_database_container?(
+    @database_available = !Prompts::ServiceContainerSections.database_capability(
       project: project,
       agent_run: agent_run
-    )
+    ).unavailable?
   end
 
   def lint_command

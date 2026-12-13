@@ -176,3 +176,19 @@
   than a false missing-test conclusion.
   *Code:* `EvaluateProjectReadinessJob`, `Projects::DetectRepoProfile`.
   *Test:* `spec/jobs/evaluate_project_readiness_job_spec.rb`.
+
+- [x] **POLYGLOT-TEST-014** — When prompts or quality hooks determine whether
+  database-dependent verification can run, they SHALL derive that result from
+  the run's configured service plan and persisted successful service
+  declarations, not from a Ruby or Elixir language inference. A planned service
+  before setup SHALL be reported as configured; a matching successful database
+  declaration SHALL be reported as provisioned; a planned service without that
+  evidence after setup SHALL be unavailable; and a run with no planned external
+  database SHALL remain unknown and keep repository-local backends such as
+  SQLite eligible for verification. Prompts SHALL not expose connection
+  credentials. Unavailable checks SHALL use the existing `not_executed`
+  metadata path with a concrete provisioning limitation.
+  *Code:* `app/services/prompts/service_container_sections.rb`,
+  `app/services/containers/quality_hooks.rb`.
+  *Test:* `spec/services/prompts/service_container_sections_spec.rb`,
+  `spec/services/containers/quality_hooks_spec.rb`.

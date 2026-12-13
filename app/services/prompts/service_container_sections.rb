@@ -18,6 +18,12 @@ module Prompts
     end
 
     SectionRender = Data.define(:content, :prompt_blocks)
+    DatabaseCapability = Data.define(:state) do
+      def provisioned? = state == :provisioned
+      def unavailable? = state == :unavailable
+      def configured? = state == :configured
+      def unknown? = state == :unknown
+    end
 
     RUBY_DB_SETUP_SLUG = "service_environment.setup.ruby_db"
     FRAMEWORK_DB_SETUP_SLUG = "service_environment.setup.framework_db"
@@ -31,7 +37,7 @@ module Prompts
     # the issue prompt. Used by both BuildForIssue and CreateAgentRunActivity
     # so the prompt template can carry a {{setup_database_instruction}} slot.
     def self.setup_database_instruction_for(project:, agent_run: nil)
-      has_db = has_database_container?(project: project, agent_run: agent_run)
+      has_db = database_capability(project:, agent_run:).provisioned?
       language = Prompts::LanguageCommands.detected_language(project)
       render_database_instruction(has_db: has_db, language: language, project: project)
     end
@@ -54,6 +60,30 @@ module Prompts
     def self.has_database_container?(project:, agent_run: nil)
       available_service_containers(project:, agent_run:).any? { |sc| sc.image.to_s.include?("postgres") }
     end
+
+    # @spec POLYGLOT-TEST-014
+    def self.database_capability(project:, agent_run: nil)
+      return DatabaseCapability.new(:unknown) unless project
+      return DatabaseCapability.new(planned_database_service?(project) ? :configured : :unknown) unless agent_run
+
+      return DatabaseCapability.new(:provisioned) if provisioned_database?(agent_run)
+
+      DatabaseCapability.new(planned_database_service?(project) ? :unavailable : :unknown)
+    end
+
+    def self.planned_database_service?(project)
+      project.service_containers.any? { |container| container.image.to_s.include?("postgres") }
+    end
+    private_class_method :planned_database_service?
+
+    def self.provisioned_database?(agent_run)
+      snapshot = agent_run.service_declaration_snapshot if agent_run.respond_to?(:service_declaration_snapshot)
+      return false unless snapshot.is_a?(Hash)
+      return false unless Array(snapshot["container_ids"]).map(&:to_i).sort == Array(agent_run.service_container_ids).map(&:to_i).sort
+
+      Array(snapshot["declarations"]).any? { |declaration| declaration["type"].to_s == "database" }
+    end
+    private_class_method :provisioned_database?
 
     def self.available_service_containers(project:, agent_run: nil)
       return [] unless project
@@ -145,25 +175,25 @@ module Prompts
     end
 
     def self.service_environment_section_render_for(project:, agent_run: nil, include_setup_instruction: true)
-      containers = available_service_containers(project:, agent_run:)
-      has_db = containers.any? { |sc| sc.image.include?("postgres") }
+      capability = database_capability(project:, agent_run:)
+      containers = capability.provisioned? ? available_service_containers(project:, agent_run:) : []
+      has_db = capability.provisioned?
       language = Prompts::LanguageCommands.detected_language(project)
 
       sections = []
       prompt_blocks = []
 
       if include_setup_instruction
-        database_instruction = render_database_instruction_result(
-          has_db: has_db,
-          language: language,
-          project: project
-        )
-        prompt_blocks << database_instruction.prompt_provenance
-        sections << <<~SECTION
-          # Service Environment
-
-          #{database_instruction.content}
-        SECTION
+        database_instruction = if capability.configured?
+          "   A database service is configured for this project, but setup has not confirmed it for this run. Do not assume `DATABASE_URL` is available."
+        elsif capability.unknown?
+          nil
+        else
+          render_database_instruction_result(has_db:, language:, project:)
+        end
+        prompt_blocks << database_instruction.prompt_provenance if database_instruction.respond_to?(:prompt_provenance)
+        content = database_instruction.respond_to?(:content) ? database_instruction.content : database_instruction
+        sections << "# Service Environment\n\n#{content}\n" if content.present?
       end
 
       if containers.any?
@@ -188,7 +218,7 @@ module Prompts
         sections << schema_workflow.content
       end
 
-      unless has_db
+      if capability.unavailable?
         environment_constraints = render_environment_constraints_no_db_result(project: project)
         prompt_blocks << environment_constraints.prompt_provenance
         sections << <<~SECTION
@@ -218,8 +248,12 @@ module Prompts
     private
 
     def setup_database_instruction
+      capability = database_capability
+      return "" if capability.unknown?
+      return "   A database service is configured for this project, but setup has not confirmed it for this run. Do not assume `DATABASE_URL` is available." if capability.configured?
+
       ServiceContainerSections.render_database_instruction(
-        has_db: has_database_container?,
+        has_db: capability.provisioned?,
         language: LanguageCommands.detected_language(project),
         project: project
       )
@@ -239,7 +273,7 @@ module Prompts
       services = available_services_section
       sections << services if services.present?
 
-      if has_database_container? && LanguageCommands.detected_language(project) == "ruby"
+      if database_capability.provisioned? && LanguageCommands.detected_language(project) == "ruby"
         sections << ServiceContainerSections.render_schema_workflow_ruby(project: project)
       end
 
@@ -250,7 +284,7 @@ module Prompts
     end
 
     def no_infrastructure_section
-      return "" if has_database_container?
+      return "" unless database_capability.unavailable?
 
       <<~SECTION
 
@@ -279,6 +313,8 @@ module Prompts
     end
 
     def configured_service_containers
+      return [] unless database_capability.provisioned?
+
       @configured_service_containers ||= ServiceContainerSections.available_service_containers(
         project: project,
         agent_run: current_agent_run
@@ -286,9 +322,13 @@ module Prompts
     end
 
     def has_database_container?
-      return @has_database_container unless @has_database_container.nil?
+      database_capability.provisioned?
+    end
 
-      @has_database_container = ServiceContainerSections.has_database_container?(
+    def database_capability
+      return @database_capability if defined?(@database_capability)
+
+      @database_capability = ServiceContainerSections.database_capability(
         project: project,
         agent_run: current_agent_run
       )

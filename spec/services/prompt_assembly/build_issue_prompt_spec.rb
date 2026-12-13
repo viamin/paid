@@ -1157,11 +1157,11 @@ RSpec.describe PromptAssembly::BuildIssuePrompt do
       [ OpenStruct.new(image: "postgres:16", name: "postgres", port: 5432) ]
     end
 
-    it "includes available services when service containers are configured" do
+    it "does not claim configured services are available before setup" do
       result = described_class.call(issue: issue, project: project)
 
-      expect(result.text).to include("Available Services")
-      expect(result.text).to include("DATABASE_URL")
+      expect(result.text).not_to include("Available Services")
+      expect(result.text).not_to include("DATABASE_URL")
     end
   end
 

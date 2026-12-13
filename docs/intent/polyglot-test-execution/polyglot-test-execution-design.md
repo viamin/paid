@@ -68,6 +68,22 @@ language contract and therefore cannot expose `detected_language`; it does not
 apply to persisted projects, including projects with an empty profile and no
 detected language. See POLYGLOT-TEST-003 and POLYGLOT-TEST-012.
 
+### Database verification capability
+
+Database-dependent verification is derived from the run's existing service
+plan and its provisioning evidence, not from its implementation language. A
+persisted service declaration with `type: database` is provisioned evidence;
+it authorizes database connection guidance only after setup has completed. A
+configured database service without a matching successful declaration is
+unavailable for that run. Before setup, the configured plan is reported as
+configured rather than available. A run with no planned external database is
+unknown to this capability: SQLite and other repository-local backends retain
+their normal test commands, while a project with no database is not instructed
+to provision one. Prompt and quality-hook consumers share this capability
+state, and unavailable checks are persisted as `not_executed` with the
+concrete service limitation. No capability state includes a connection URL or
+credentials.
+
 ## Agent Image Resolution
 
 `Containers::ImageResolver` translates a project's persisted language profile

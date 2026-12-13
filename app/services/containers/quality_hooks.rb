@@ -17,16 +17,17 @@ module Containers
 
     def install_quality_hooks(git_ops, agent_run) # @spec QUALITY-LOOPS-004 # @spec POLYGLOT-TEST-003 # @spec POLYGLOT-TEST-011 # @spec TDD-GUARD-009 # @spec TDD-GUARD-010
       languages = Prompts::LanguageCommands.test_languages(agent_run.project)
-      db_available = Prompts::ServiceContainerSections.has_database_container?(
+      database_capability = Prompts::ServiceContainerSections.database_capability(
         project: agent_run.project,
         agent_run: agent_run
       )
+      db_available = !database_capability.unavailable?
 
       lint_commands, test_commands = resolve_commands(languages, db_available)
       mutation_cmd = resolve_mutation_command(agent_run.project, agent_run.settings_user, languages)
       configured_mutation_cmd = mutation_cmd
       mutation_cmd = nil if ruby_db_gated?(languages, db_available)
-      record_database_skips(agent_run, languages, configured_mutation_cmd) if db_dependent_languages(languages).any? && !db_available
+      record_database_skips(agent_run, languages, configured_mutation_cmd) if db_dependent_languages(languages).any? && database_capability.unavailable?
       # RDR-056 (Strict TDD): mutation checks run after green, not during the
       # red test-review phase — a test_writing run has no implementation to
       # mutate yet, and running mutant against approved tests here would only
@@ -104,9 +105,9 @@ module Containers
     # @spec QUALITY-LOOPS-004
     def record_database_skips(agent_run, languages, mutation_command)
       checks = db_dependent_languages(languages).map do |language|
-        { "check" => "test", "language" => language, "status" => "not_executed", "reason" => "database_service_unavailable" }
+        { "check" => "test", "language" => language, "status" => "not_executed", "reason" => "database_service_provisioning_unavailable" }
       end
-      checks << { "check" => "mutation", "status" => "not_executed", "reason" => "database_service_unavailable" } if mutation_command
+      checks << { "check" => "mutation", "status" => "not_executed", "reason" => "database_service_provisioning_unavailable" } if mutation_command
       return if checks.empty?
 
       agent_run.update!(external_metadata: agent_run.external_metadata.merge("quality_checks_not_executed" => checks))
