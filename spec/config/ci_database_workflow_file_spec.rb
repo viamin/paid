@@ -233,6 +233,17 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
       end
 
       if workflow_path == ".github/workflows/ci.yml"
+        # @spec TOOLCHAIN-PIN-028
+        it "allows package installation time for a cold runner in every shard path" do
+          %w[test-shards shard-recovery].each do |job_name|
+            install_step = workflow.fetch("jobs").fetch(job_name).fetch("steps").find do |step|
+              step["name"] == "Install PostgreSQL client"
+            end
+
+            expect(install_step.fetch("run")).to include("sudo timeout 5m apt-get")
+          end
+        end
+
         # @spec POSTGRESQL-PERSISTENCE-002
         it "keeps recovered shards on the same primary and cable connection flow" do
           env = workflow.fetch("jobs").fetch("shard-recovery").fetch("env")
