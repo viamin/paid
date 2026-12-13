@@ -34,6 +34,18 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
+  it "rejects file headers that do not match the declared patch path" do
+    mismatched = patch.sub("--- a/lib/example.rb", "--- a/config/master.key")
+    redirected = patch.sub("--- a/lib/example.rb",
+      "rename from config/master.key\nrename to lib/example.rb\n--- a/lib/example.rb")
+
+    expect { submit(patch: mismatched, patch_sha256: Digest::SHA256.hexdigest(mismatched)) }
+      .not_to change(AgentRun, :count)
+    expect { submit(patch: redirected, patch_sha256: Digest::SHA256.hexdigest(redirected)) }
+      .not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
   it "rejects an operator outside the project tenant" do
     expect { submit(actor: create(:user, account: create(:account))) }.not_to change(AgentRun, :count)
   end

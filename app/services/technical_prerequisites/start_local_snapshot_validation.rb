@@ -91,21 +91,41 @@ module TechnicalPrerequisites
       attr_reader :patch, :sha256
 
       def paths
-        patch.to_s.each_line.filter_map do |line|
-          next unless line.start_with?("diff --git ")
-          parts = line.chomp.split(" ")
-          return [] unless parts.length == 4 && parts[2].start_with?("a/") && parts[3].start_with?("b/")
-          return [] unless parts[2].delete_prefix("a/") == parts[3].delete_prefix("b/")
+        sections = patch.to_s.each_line.slice_before { |line| line.start_with?("diff --git ") }.to_a
+        parsed = sections.map { |section| path_for(section) }
+        return [] if parsed.empty? || parsed.any?(&:nil?)
 
-          parts[2].delete_prefix("a/")
-        end.uniq.sort
+        parsed.uniq.sort
+      end
+
+      def path_for(section)
+        parts = section.first&.chomp&.split(" ")
+        return unless parts&.length == 4 && parts[2].start_with?("a/") && parts[3].start_with?("b/")
+
+        path = parts[2].delete_prefix("a/")
+        return unless path == parts[3].delete_prefix("b/")
+        return unless valid_headers(path).include?(file_headers(section))
+
+        path
+      end
+
+      def file_headers(section)
+        section.take_while { |line| !line.start_with?("@@") }
+          .filter_map { |line| line.chomp.split("\t", 2).first if line.start_with?("--- ", "+++ ") }
+      end
+
+      def valid_headers(path)
+        [ [ "--- a/#{path}", "+++ b/#{path}" ], [ "--- /dev/null", "+++ b/#{path}" ],
+          [ "--- a/#{path}", "+++ /dev/null" ] ]
       end
 
       def safe_paths?
         files.all? { |path| path.match?(%r{\A[\w./-]+\z}) && !path.start_with?("/") && !path.split("/").include?("..") && !FORBIDDEN_PATH.match?(path) }
       end
 
-      def safe_content? = !patch.match?(/^(?:new file mode|deleted file mode|old mode|new mode) 120000$|^GIT binary patch$/)
+      def safe_content?
+        !patch.match?(/^(?:new file mode|deleted file mode|old mode|new mode) 120000$|^GIT binary patch$|^(?:rename|copy) (?:from|to) /)
+      end
     end
   end
 end
