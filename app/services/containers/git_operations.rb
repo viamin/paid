@@ -360,11 +360,15 @@ module Containers
     def apply_unified_patch(patch)
       check = container_service.execute([ "git", "apply", "--check" ], timeout: DEFAULT_CLONE_TIMEOUT,
         stream: false, stdin_data: patch)
-      raise Error, "Local snapshot patch does not apply to the pinned parent" unless check[:exit_code] == 0
+      unless check[:exit_code] == 0
+        raise Error, "Local snapshot patch does not apply to the pinned parent: #{error_with_stderr(check)}"
+      end
 
       applied = container_service.execute([ "git", "apply" ], timeout: DEFAULT_CLONE_TIMEOUT,
         stream: false, stdin_data: patch)
-      raise Error, "Local snapshot patch could not be applied" unless applied[:exit_code] == 0
+      unless applied[:exit_code] == 0
+        raise Error, "Local snapshot patch could not be applied: #{error_with_stderr(applied)}"
+      end
 
       true
     end

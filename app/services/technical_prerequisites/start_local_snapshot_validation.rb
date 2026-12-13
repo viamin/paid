@@ -25,14 +25,15 @@ module TechnicalPrerequisites
       return failure("Select an immutable parent revision and explicit validation criterion.") unless REVISION.match?(parent_revision.to_s) && criterion.present?
       return failure("Select an enabled non-performance recipe for this project.") unless reviewed_requirement?
       return failure("The local snapshot is not a bounded, digest-verified safe patch.") unless snapshot.valid?
-      return failure("The prepared environment is not compatible with this local snapshot.") unless prepared_environment
+      environment = prepared_environment
+      return failure(prepared_environment_error) unless environment
 
       run = AgentRun.transaction do
         created = AgentRun.create!(project:, issue:, initiating_user: actor, agent_type: "internal_agent", synthetic: true,
           goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, trigger_type: "manual", status: "queued",
           base_commit_sha: parent_revision, branch_name: "local-snapshot-validation-#{SecureRandom.hex(6)}",
           custom_prompt: "Validate #{criterion}",
-          external_metadata: { RECIPE_KEY => recipe }.merge(prepared_environment))
+          external_metadata: { RECIPE_KEY => recipe }.merge(environment))
         AgentRun.where(id: created.id).update_all(mcp_server_snapshot: [], tool_sidecar_snapshot: [])
         Audit::RecordEvent.call(action: "issue.updated", actor:, subject: issue,
           metadata: { operation: "queue_local_snapshot_validation", agent_run_id: created.id,
@@ -68,8 +69,15 @@ module TechnicalPrerequisites
       selection = ReviewDependencyImages::Selection.for_local_snapshot(project:, image_id: prepared_image_id,
         parent_revision:, changed_paths: snapshot.files)
       @prepared_environment = { ReviewDependencyImages::Selection::KEY => selection }
+    rescue ReviewDependencyImages::Selection::UnavailableError => error
+      @prepared_environment_error = error.message
+      @prepared_environment = nil
     rescue ArgumentError, ActiveRecord::RecordNotFound
       @prepared_environment = nil
+    end
+
+    def prepared_environment_error
+      @prepared_environment_error || "The prepared environment is not compatible with this local snapshot."
     end
 
     def failure(message) = StartValidation::Result.new(status: :invalid, agent_run: nil, message:)

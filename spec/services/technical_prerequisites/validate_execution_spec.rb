@@ -106,6 +106,19 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
     expect(result.evidence.fetch("checkout")).to include("patch_sha256" => Digest::SHA256.hexdigest(patch))
   end
 
+  # @spec PARTIAL-CLOSEOUT-072
+  it "records an unavailable prerequisite when the prepared image cannot be provisioned" do
+    stub_compatible_host
+    stub_provisioning
+    allow(agent_run).to receive(:provision_execution_environment)
+      .and_raise(ReviewDependencyImages::Selection::UnavailableError, "Prepared image is unavailable on selected host")
+
+    result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+    expect(result.status).to eq("unavailable")
+    expect(result.evidence["error"]).to eq("Prepared image is unavailable on selected host")
+  end
+
   # @spec PARTIAL-CLOSEOUT-067
   it "does not provision a prerequisite on a replacement host when the admitted host disappears" do
     agent_run.update!(goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, synthetic: true,

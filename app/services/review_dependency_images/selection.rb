@@ -17,7 +17,8 @@ module ReviewDependencyImages
 
       selection = snapshot(project:, image_id:)
       manifest = selection.fetch("manifest")
-      raise UnavailableError, "Prepared image parent revision is incompatible" unless selection.fetch("source_revision") == parent_revision
+      raise UnavailableError, "Prepared image parent revision is incompatible" unless
+        selection.fetch("source_revision").casecmp?(parent_revision)
       raise UnavailableError, "Prepared dependency inputs changed" if (changed_paths & manifest.fetch("inputs").keys).present?
 
       selection.merge("selection_mode" => "local_snapshot")

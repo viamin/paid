@@ -48,6 +48,10 @@ module TechnicalPrerequisites
       return cancelled_result if cancelled?
 
       persist_terminal("failed", error: "Project services unavailable (#{error.class.name}); restore configured services before retrying.")
+    rescue ReviewDependencyImages::Selection::UnavailableError => error
+      return cancelled_result if cancelled?
+
+      persist_unavailable(error: error.message)
     rescue Containers::Provision::Error, Containers::GitOperations::Error,
       ExecutionRunners::Error, Containers::McpProvisioner::Error,
       AgentRuns::Verification::Error => error
@@ -348,8 +352,8 @@ module TechnicalPrerequisites
       native["exit_code"] == 0 ? "completed" : "failed"
     end
 
-    def persist_unavailable(inspection)
-      persist_terminal("unavailable", inspection: inspection.to_h, setup_action: inspection.setup_action,
+    def persist_unavailable(inspection = nil, error: nil)
+      persist_terminal("unavailable", error:, inspection: inspection&.to_h, setup_action: inspection&.setup_action,
         cleanup: { "attempted" => false, "reason" => "environment_not_provisioned" })
     end
 

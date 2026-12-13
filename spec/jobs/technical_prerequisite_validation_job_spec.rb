@@ -102,6 +102,30 @@ RSpec.describe TechnicalPrerequisiteValidationJob do
     end
   end
 
+  context "with local-snapshot admission" do
+    let(:operator) { create(:user, :owner, account: project.account) }
+    let(:requirement) { create(:pre_commit_requirement, project:, account: project.account, run_before_commit: false) }
+    let(:patch) { "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n" }
+    let(:snapshot_validation) do
+      TechnicalPrerequisites::StartLocalSnapshotValidation.call(project:, issue: create(:issue, project:), actor: operator,
+        requirement:, parent_revision: "a" * 40, patch:, patch_sha256: Digest::SHA256.hexdigest(patch),
+        criterion: "Reviewed fixture behavior").agent_run
+    end
+
+    # @spec PARTIAL-CLOSEOUT-072
+    it "refuses execution when the initiating operator loses project permission while queued" do
+      allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
+      described_class.perform_now(snapshot_validation.id)
+      expect(snapshot_validation.reload.status).to eq("queued")
+
+      operator.account_memberships.find_by!(account: project.account).update!(role: :viewer)
+      perform_validation(snapshot_validation)
+
+      expect(snapshot_validation.reload.status).to eq("failed")
+      expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
+    end
+  end
+
   # @spec PARTIAL-CLOSEOUT-067
   it "does not execute a validation cancelled while waiting for main-queue admission" do
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)

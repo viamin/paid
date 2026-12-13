@@ -526,6 +526,20 @@ RSpec.describe Containers::GitOperations do
 
       expect(git_ops.apply_unified_patch(patch)).to be(true)
     end
+
+    it "includes git output when the patch check fails" do
+      allow(container_service).to receive(:execute).and_return(failure_result)
+
+      expect { git_ops.apply_unified_patch(patch) }
+        .to raise_error(described_class::Error, /does not apply.*git failed.*error/m)
+    end
+
+    it "includes git output when applying the checked patch fails" do
+      allow(container_service).to receive(:execute).and_return(success_result, failure_result)
+
+      expect { git_ops.apply_unified_patch(patch) }
+        .to raise_error(described_class::Error, /could not be applied.*git failed.*error/m)
+    end
   end
 
   # @spec PARTIAL-CLOSEOUT-032

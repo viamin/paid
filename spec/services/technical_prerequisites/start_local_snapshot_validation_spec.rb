@@ -75,6 +75,46 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
+  it "reports why a prepared image is incompatible with the snapshot" do
+    FeatureFlags.enable!(:prepared_review_dependencies, project:)
+    build = create(:review_dependency_build, project:, status: "succeeded", source_revision: "b" * 40,
+      receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+    image = create(:agent_image, :arm64, account: project.account,
+      provenance: { "review_dependencies" => build.manifest })
+    build.update!(agent_image: image)
+
+    revision_mismatch = submit(prepared_image_id: image.id)
+    build.update!(source_revision: "a" * 40)
+    manifest_patch = patch.gsub("lib/example.rb", "Gemfile")
+    dependency_mismatch = submit(patch: manifest_patch, patch_sha256: Digest::SHA256.hexdigest(manifest_patch),
+      prepared_image_id: image.id)
+
+    expect(revision_mismatch.message).to eq("Prepared image parent revision is incompatible")
+    expect(dependency_mismatch.message).to eq("Prepared dependency inputs changed")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "accepts equivalent uppercase parent revisions for prepared images" do
+    FeatureFlags.enable!(:prepared_review_dependencies, project:)
+    build = create(:review_dependency_build, project:, status: "succeeded", source_revision: "a" * 40,
+      receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+    image = create(:agent_image, :arm64, account: project.account,
+      provenance: { "review_dependencies" => build.manifest })
+    build.update!(agent_image: image)
+
+    result = submit(parent_revision: "A" * 40, prepared_image_id: image.id)
+
+    expect(result).to be_success
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "uses the generic compatibility message when prepared dependencies are disabled" do
+    result = submit(prepared_image_id: SecureRandom.uuid)
+
+    expect(result.message).to eq("The prepared environment is not compatible with this local snapshot.")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
   it "rejects an operator outside the project tenant" do
     expect { submit(actor: create(:user, account: create(:account))) }.not_to change(AgentRun, :count)
   end
