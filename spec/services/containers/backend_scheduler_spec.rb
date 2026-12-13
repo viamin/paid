@@ -96,6 +96,16 @@ RSpec.describe Containers::BackendScheduler do
       expect(described_class.call(agent_run: agent_run, registry: registry).candidate_hosts).to eq([ "local" ])
     end
 
+    # @spec CONTAINER-RUNTIME-089
+    it "prefers account configuration over the deployment API default" do
+      create(:docker_host, account: project.account, identifier: "aws-runner-1")
+      project.account.tenant_setting!.update!(runner_preferences: { "api_runner_docker_host_identifier" => "aws-runner-1" })
+
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.requested_host).to eq("aws-runner-1")
+    end
+
     it "keeps subscription runners on the shared default" do
       subscription = project.created_by.runners.find_by!(runner_key: "claude", auth_type: "subscription")
       agent_run.update!(runner: subscription, agent_type: "claude_code")

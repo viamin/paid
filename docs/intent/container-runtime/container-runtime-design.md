@@ -32,8 +32,12 @@ matches the implementation rather than the older worktree-first design text.
 
 ### API-runner default placement
 
-`API_RUNNER_CONTAINER_HOST` optionally names a configured backend to use as the
-default for API-key-authenticated runners. Subscription runners and unbound
+Account Docker-host placement settings store an optional API-runner host in
+`TenantSetting.runner_preferences`. Owners and administrators can select an
+enabled host belonging to the account. Dispatch reads this preference from the
+database; it takes precedence over the legacy `API_RUNNER_CONTAINER_HOST`
+deployment default and does not depend on a supervisor environment reload.
+Subscription runners and unbound
 internal work retain the shared registry default. Explicit and stored preferred
 host choices take precedence. Invalid host identifiers fail configuration rather
 than silently selecting another backend.

@@ -535,7 +535,9 @@ RSpec.describe ProcessRunQueueJob do
         config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
       user.runners.where.not(id: runner.id).update_all(enabled_for_agent_runs: false)
       run = create(:agent_run, :queued, project: project, runner: nil)
-      stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
+      create(:docker_host, account: project.account, identifier: "elguapo")
+      project.account.tenant_setting!.update!(runner_preferences: { "api_runner_docker_host_identifier" => "elguapo" })
+      stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
 
       described_class.new.perform
 

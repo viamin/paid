@@ -262,7 +262,7 @@ class ProcessRunQueueJob < ApplicationJob
         # Auth-dependent placement must use the runner actually selected for
         # this attempt, including a runner resolved by an earlier reroute.
         # @spec CONTAINER-RUNTIME-089
-        if Containers.host_registry.api_key_default_host.present? && !next_run.native_queue_run?
+        if !next_run.native_queue_run? && Containers::ApiRunnerHost.for(project: next_run.project).present?
           next unless bind_queued_runner(next_run, blocked_runner_ids,
             disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
           next unless pin_api_default_runner(next_run)
@@ -1642,7 +1642,7 @@ class ProcessRunQueueJob < ApplicationJob
       selection = agent_run.container_host_selection
       next true if selection["explicit_host"].present? || selection["preferred_host"].present?
 
-      host = Containers.host_registry.api_key_default_host
+      host = Containers::ApiRunnerHost.for(project: agent_run.project)
       metadata = agent_run.external_metadata.merge(
         "runner_selection_mode" => "selected_only",
         "container_host_selection" => {

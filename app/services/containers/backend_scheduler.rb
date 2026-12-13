@@ -75,7 +75,7 @@ module Containers
     attr_reader :additional_capabilities, :agent_run, :registry, :compatibility_requirements_error
 
     def requested_host_and_source
-      if registry.api_key_default_host.present? && agent_run.container_id.present? && agent_run.container_host.present?
+      if api_runner_default_host.present? && agent_run.container_id.present? && agent_run.container_host.present?
         return [ agent_run.container_host, "existing" ]
       end
 
@@ -88,7 +88,13 @@ module Containers
       return [ preferred_host, "preferred" ] if preferred_host
 
       # @spec CONTAINER-RUNTIME-089
-      [ registry.default_host_for(auth_type: agent_run.runner&.auth_type), "default" ]
+      [ api_runner_default_host.presence || registry.default_host, "default" ]
+    end
+
+    def api_runner_default_host
+      return unless agent_run.runner&.api_key?
+
+      Containers::ApiRunnerHost.for(project: agent_run.project, registry: registry)
     end
 
     def selection_fallback_policy(selection_source)

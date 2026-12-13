@@ -1,7 +1,8 @@
 # EARS Specs: Container Runtime
 
-- [x] **CONTAINER-RUNTIME-089** — When `API_RUNNER_CONTAINER_HOST` names a
-  configured backend, queued runs using an API-key-authenticated runner SHALL
+- [x] **CONTAINER-RUNTIME-089** — When an account API-runner host preference or
+  the legacy `API_RUNNER_CONTAINER_HOST` default names a configured backend,
+  queued runs using an API-key-authenticated runner SHALL
   default to that backend after runner binding and before host admission.
   Subscription and unconfigured defaults SHALL remain unchanged. Explicit and
   stored preferred hosts SHALL take precedence. Invalid configuration SHALL
@@ -11,6 +12,11 @@
   disable host fallback; explicit or stored preferred selections SHALL retain
   their existing runner policy and preflight rerouting. Existing container
   ownership SHALL remain pinned.
+  Account owners and administrators SHALL manage the API preference through
+  account Docker-host placement settings. It SHALL persist in the database,
+  reference an enabled host belonging to that account, take precedence over
+  the deployment default, and apply to subsequent dispatch without requiring
+  an environment reload. Other runner preferences SHALL remain unchanged.
   *Code:* `Containers::HostRegistry`, `Containers::BackendScheduler`,
   `ProcessRunQueueJob`.
   *Tests:* `spec/services/containers/host_registry_spec.rb`,
