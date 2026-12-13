@@ -4,6 +4,14 @@ require "rails_helper"
 require "ostruct"
 
 RSpec.describe Activities::HandleNoOutputIssueRunActivity do
+  around do |example|
+    original_adapter = ProcessRunQueueJob.queue_adapter
+    ProcessRunQueueJob.queue_adapter = ActiveJob::Base.queue_adapter
+    example.run
+  ensure
+    ProcessRunQueueJob.queue_adapter = original_adapter
+  end
+
   def issue_comment_failure_metadata(issue_state:, marker:, error: "comment rejected")
     {
       "issue_explanation_comment_failure" => {
@@ -164,8 +172,6 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
       it "enqueues ProcessRunQueueJob" do
         issue = create(:issue, :in_progress, project: project)
         agent_run = create(:agent_run, :running, project: project, issue: issue)
-        ActiveJob::Base.queue_adapter.enqueued_jobs.clear
-
         expect { activity.execute(agent_run_id: agent_run.id, output_present: false) }
           .to have_enqueued_job(ProcessRunQueueJob)
       end
@@ -1308,8 +1314,6 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
         agent_run = create(:agent_run, :running, project: project, issue: issue,
           iterations: 0, cost_cents: 0)
         agent_run.log!("stdout", credit_error)
-        ActiveJob::Base.queue_adapter.enqueued_jobs.clear
-
         expect { activity.execute(agent_run_id: agent_run.id, output_present: true) }
           .to have_enqueued_job(ProcessRunQueueJob)
       end

@@ -4,6 +4,14 @@ require "rails_helper"
 
 # @spec PARTIAL-CLOSEOUT-067
 RSpec.describe StaleRunDetectorJob do
+  around do |example|
+    original_adapter = ProcessRunQueueJob.queue_adapter
+    ProcessRunQueueJob.queue_adapter = ActiveJob::Base.queue_adapter
+    example.run
+  ensure
+    ProcessRunQueueJob.queue_adapter = original_adapter
+  end
+
   def reserve_native(goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, age: 20.minutes)
     run = create(:agent_run, synthetic: true, agent_type: "internal_agent", goal:,
       base_commit_sha: "a" * 40, external_metadata: { "retained" => "evidence" })
@@ -17,8 +25,6 @@ RSpec.describe StaleRunDetectorJob do
       run = reserve_native(goal:)
       original = run.attributes.slice("base_commit_sha", "trigger_type", "pr_followup_count", "closeout_verification_generation")
       old_dispatch = run.external_metadata.fetch("native_queue_dispatch").fetch("id")
-      ActiveJob::Base.queue_adapter.enqueued_jobs.clear
-
       expect { described_class.perform_now }.to have_enqueued_job(ProcessRunQueueJob)
 
       expect(run.reload).to have_attributes(status: "queued", started_at: nil,
