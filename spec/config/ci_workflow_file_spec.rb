@@ -459,9 +459,9 @@ RSpec.describe CiWorkflowFile, :no_db do
       run = install_step.fetch("run")
 
       expect(run).to include("curl -fsSL --connect-timeout 10 --max-time 20")
-      expect(run).to include("sudo timeout 90s apt-get")
+      expect(run).to include("sudo timeout 5m apt-get")
       expect(run).not_to include("curl -fsSL --retry")
-      expect(run).not_to include("timeout 5m apt-get")
+      expect(run).not_to include("sudo timeout 90s apt-get")
     end
   end
 
