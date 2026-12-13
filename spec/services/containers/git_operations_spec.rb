@@ -2594,7 +2594,11 @@ RSpec.describe Containers::GitOperations do
         .with(a_string_matching(/cat > \.git\/hooks\/pre-commit/), timeout: nil, stream: false)
         .and_return(success_result)
       expect(container_service).to receive(:execute)
-        .with("chmod +x .git/hooks/pre-commit", timeout: nil, stream: false)
+        .with("chmod +x .git/hooks/pre-commit.paid-tmp", timeout: nil, stream: false)
+        .and_return(success_result)
+
+      expect(container_service).to receive(:execute)
+        .with("mv .git/hooks/pre-commit.paid-tmp .git/hooks/pre-commit", timeout: nil, stream: false)
         .and_return(success_result)
 
       expect(container_service).not_to receive(:execute)
@@ -2603,10 +2607,37 @@ RSpec.describe Containers::GitOperations do
       git_ops.install_git_hooks(lint_command: "bundle exec rubocop", test_command: "bundle exec rspec")
     end
 
+    it "refreshes an old Paid hook with the current scoped-validation policy" do # @spec QUALITY-LOOPS-013
+      allow(container_service).to receive(:execute).and_return(success_result)
+
+      git_ops.install_git_hooks(lint_command: "rubocop", test_command: [])
+
+      expect(container_service).to have_received(:execute)
+        .with(a_string_matching(/cat > \.git\/hooks\/pre-commit\.paid-tmp/), timeout: nil, stream: false)
+      expect(container_service).to have_received(:execute)
+        .with("mv .git/hooks/pre-commit.paid-tmp .git/hooks/pre-commit", timeout: nil, stream: false)
+    end
+
+    it "preserves the old hook if preparing its replacement fails" do # @spec QUALITY-LOOPS-013
+      allow(container_service).to receive(:execute).and_return(success_result)
+      allow(container_service).to receive(:execute).with("chmod +x .git/hooks/pre-commit.paid-tmp", timeout: nil, stream: false)
+        .and_return(failure_result)
+
+      expect { git_ops.install_git_hooks(lint_command: "rubocop", test_command: []) }
+        .to raise_error(Containers::GitOperations::HookRefreshError)
+
+      expect(container_service).not_to have_received(:execute)
+        .with("mv .git/hooks/pre-commit.paid-tmp .git/hooks/pre-commit", timeout: nil, stream: false)
+    end
+
     it "does not overwrite existing pre-commit hook" do
       allow(container_service).to receive(:execute)
         .with("test -f .git/hooks/pre-commit", timeout: nil, stream: false)
         .and_return(hook_exists_result)
+
+      allow(container_service).to receive(:execute)
+        .with("grep -q '^# Installed by Paid' .git/hooks/pre-commit", timeout: nil, stream: false)
+        .and_return(hook_missing_result)
 
       expect(container_service).not_to receive(:execute)
         .with(a_string_matching(/cat > \.git\/hooks/), anything)
@@ -2617,7 +2648,7 @@ RSpec.describe Containers::GitOperations do
     it "includes lint, test, and mutation commands in the pre-commit hook" do
       allow(container_service).to receive(:execute).and_return(hook_missing_result)
       allow(container_service).to receive(:execute)
-        .with(a_string_matching(/chmod/), anything)
+        .with(a_string_matching(/chmod|mv/), anything)
         .and_return(success_result)
 
       pre_commit_script = nil
@@ -2681,7 +2712,7 @@ RSpec.describe Containers::GitOperations do
     it "skips mutation checks when the project Gemfile does not declare mutant" do
       allow(container_service).to receive(:execute).and_return(hook_missing_result)
       allow(container_service).to receive(:execute)
-        .with(a_string_matching(/chmod/), anything)
+        .with(a_string_matching(/chmod|mv/), anything)
         .and_return(success_result)
 
       pre_commit_script = nil
@@ -2724,7 +2755,7 @@ RSpec.describe Containers::GitOperations do
           .with(a_string_matching(/cat > \.git\/hooks/), anything)
           .and_return(success_result)
         allow(container_service).to receive(:execute)
-          .with(a_string_matching(/chmod/), anything)
+          .with(a_string_matching(/chmod|mv/), anything)
           .and_return(success_result)
 
         expect { git_ops.install_git_hooks(lint_command: "bundle exec rubocop", test_command: "bundle exec rspec") }
@@ -2737,7 +2768,7 @@ RSpec.describe Containers::GitOperations do
           .with(a_string_matching(/cat > \.git\/hooks/), anything)
           .and_return(success_result)
         allow(container_service).to receive(:execute)
-          .with(a_string_matching(/chmod/), anything)
+          .with(a_string_matching(/chmod|mv/), anything)
           .and_return(success_result)
 
         expect { git_ops.install_git_hooks(lint_command: "ruff check .", test_command: "go test ./...") }
@@ -2750,7 +2781,7 @@ RSpec.describe Containers::GitOperations do
           .with(a_string_matching(/cat > \.git\/hooks/), anything)
           .and_return(success_result)
         allow(container_service).to receive(:execute)
-          .with(a_string_matching(/chmod/), anything)
+          .with(a_string_matching(/chmod|mv/), anything)
           .and_return(success_result)
 
         expect do

@@ -1,11 +1,27 @@
 # frozen_string_literal: true
 
-# @spec QUALITY-LOOPS-012
+# @spec QUALITY-LOOPS-013
 if ENV["AGENT_RUN_ID"].to_s != ""
   require_relative "../lib/paid/agent_test_scope"
-  Paid::AgentTestScope.check!(agent_run_id: ENV["AGENT_RUN_ID"],
-    selected_files: RSpec.configuration.files_to_run,
-    suite_files: Dir.glob(File.expand_path("**/*_spec.rb", __dir__)))
+  suite_files = Dir.glob(File.expand_path("**/*_spec.rb", __dir__))
+  check_agent_scope = lambda do |**example_counts|
+    Paid::AgentTestScope.check!(agent_run_id: ENV["AGENT_RUN_ID"],
+      selected_files: RSpec.configuration.files_to_run,
+      suite_files: suite_files, **example_counts)
+  end
+
+  # Mutant loads examples before selecting them; CLI example filters likewise
+  # need loaded examples before their execution scope can be checked.
+  unless defined?(::Mutant) || RSpec.configuration.only_failures? || !RSpec.configuration.inclusion_filter.empty?
+    check_agent_scope.call
+  end
+
+  RSpec.configure do |config|
+    config.before(:suite) do
+      check_agent_scope.call(selected_example_count: RSpec.world.example_count,
+        total_example_count: RSpec.world.all_examples.length)
+    end
+  end
 end
 
 unless defined?(SpecRunMode)

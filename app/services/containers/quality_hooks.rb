@@ -10,7 +10,7 @@ module Containers
     # with the prompt. Full-suite test commands are never installed as hooks.
     DB_DEPENDENT_TEST_LANGUAGES = Prompts::LanguageCommands::DB_DEPENDENT_TEST_LANGUAGES
 
-    def install_quality_hooks(git_ops, agent_run) # @spec QUALITY-LOOPS-012 # @spec QUALITY-LOOPS-004 # @spec POLYGLOT-TEST-003 # @spec POLYGLOT-TEST-011 # @spec TDD-GUARD-009 # @spec TDD-GUARD-010
+    def install_quality_hooks(git_ops, agent_run) # @spec QUALITY-LOOPS-013 # @spec QUALITY-LOOPS-004 # @spec POLYGLOT-TEST-003 # @spec POLYGLOT-TEST-011 # @spec TDD-GUARD-009 # @spec TDD-GUARD-010
       languages = Prompts::LanguageCommands.test_languages(agent_run.project)
       db_available = Prompts::ServiceContainerSections.has_database_container?(
         project: agent_run.project,

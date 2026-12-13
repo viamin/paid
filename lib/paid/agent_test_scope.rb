@@ -2,9 +2,13 @@
 
 module Paid
   module AgentTestScope
-    # @spec QUALITY-LOOPS-012
-    def self.check!(agent_run_id:, selected_files:, suite_files:)
+    # @spec QUALITY-LOOPS-013
+    def self.check!(agent_run_id:, selected_files:, suite_files:, selected_example_count: nil, total_example_count: nil)
       return if agent_run_id.to_s.empty? || suite_files.empty?
+
+      if selected_example_count && total_example_count
+        return if selected_example_count.zero? || selected_example_count < total_example_count
+      end
 
       selected = selected_files.map { |file| File.expand_path(file) }
       return unless (suite_files.map { |file| File.expand_path(file) } - selected).empty?

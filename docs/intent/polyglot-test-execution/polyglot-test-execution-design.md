@@ -53,7 +53,7 @@ suite. Agents scope them to affected tests or a repository-supported local TIA
 selection. No full-suite fallback is allowed in agent runs; report unavailable
 selection and leave full verification to CI. Generated hooks retain lint,
 mutation and TDD guards without automatic language-wide test execution. See
-QUALITY-LOOPS-012.
+QUALITY-LOOPS-013.
 
 ### Verification command resolution
 

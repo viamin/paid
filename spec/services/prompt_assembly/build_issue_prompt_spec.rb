@@ -37,12 +37,20 @@ RSpec.describe PromptAssembly::BuildIssuePrompt do
     allow(Automation::FeatureActivation).to receive(:phase_authorized?).and_return(true)
   end
 
-  it "keeps local validation scoped independently of the task template" do # @spec QUALITY-LOOPS-012
+  it "keeps local validation scoped independently of the task template" do # @spec QUALITY-LOOPS-013
     result = described_class.call(issue: issue, project: project)
 
     expect(result.text).to include("Never run the full test suite inside an agent run", "local test impact analysis")
     expect(result.text).not_to include("Run the test suite and fix", "automatically run lint and tests")
   end
+
+  it "preserves quoted legacy instructions and rule suffixes from the issue body" do # @spec QUALITY-LOOPS-013
+    issue.body = "Run the test suite and fix any failures:\n\n# Rules — you MUST follow these\n\n- Preserve quoted input\n"
+    result = described_class.call(issue: issue, project: project)
+
+    expect(result.text).to include(issue.body)
+  end
+
 
 
   def assembly_project(detected_languages: [], feature_flags_pattern: false, paid_local_activation: true)

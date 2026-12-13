@@ -43,8 +43,13 @@ Required prompt rules apply this contract even to stored template versions and
 custom task prompts. Hook descriptions must identify checks conditionally and
 must not claim tests ran merely because a commit succeeded.
 
-Paid's RSpec bootstrap rejects a file selection covering the full suite when
-`AGENT_RUN_ID` identifies an agent container. Explicit subsets remain runnable;
+Paid's RSpec bootstrap rejects ordinary full-suite commands before loading tests
+when `AGENT_RUN_ID` identifies an agent container. Example-filtered runs and
+mutation discovery defer the decision until examples are selected; a before-suite
+check rejects full-suite execution while allowing proper example subsets.
+Legacy instruction corrections transform trusted templates before interpolating
+issue bodies or other variables, preserving their original content.
+Explicit subsets remain runnable;
 ordinary development and CI outside agent runs retain full-suite execution.
 This is a repository guard, not a shell sandbox for arbitrary managed projects.
 
@@ -99,6 +104,12 @@ warn-mode failure rather than a false clean pass; accounts that need blocking
 behavior switch the requirement to `block` explicitly.
 
 ## Container Hook Installation
+
+Reinstallation refreshes hooks identified by Paid's ownership header, so reused
+workspaces do not retain obsolete full-suite commands. Write and chmod a
+replacement beside the hook before atomically moving it into place; a failure
+keeps the previous hook intact and stops agent preparation, preventing execution
+with obsolete commands. Repository-owned hooks remain untouched.
 
 `Containers::QualityHooks` installs the git-hook commands that provide
 immediate backpressure inside the agent container. It derives lint commands

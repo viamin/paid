@@ -27,7 +27,7 @@
   polyglot repos SHALL resolve one command per test language, with prompts
   listing each runner for focused validation and the pre-commit hook running
   each lint command in its own availability-checked block. Full-suite test
-  commands SHALL NOT be installed as automatic hooks (QUALITY-LOOPS-012).
+  commands SHALL NOT be installed as automatic hooks (QUALITY-LOOPS-013).
   *Code:* `app/services/prompts/language_commands.rb`,
   `app/services/containers/quality_hooks.rb`,
   `app/services/containers/git_operations.rb`,

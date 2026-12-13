@@ -9,12 +9,12 @@
 class PromptAssembly::Sections::SafetyRules
   include PromptAssembly::Sections::Base
 
-  # @spec QUALITY-LOOPS-012
+  # @spec QUALITY-LOOPS-013
   LOCAL_VERIFICATION_RULES = <<~RULES.strip.freeze
     - **Never run the full test suite inside an agent run**, including through a wrapper or hook. Full-suite execution belongs in CI.
     - Run focused tests for the changed behavior. Use repository-supported local test impact analysis when available, but only if it selects a proper subset. Never fall back to the full suite when selection is unavailable or broad; choose explicit affected tests and report the limitation.
     - Language test commands in this prompt identify runners: add explicit test files, packages, targets or filters before running them. Never execute an unscoped runner or a full-suite CI script.
-    - Inspect installed hooks instead of assuming they run tests. Paid-installed hooks can enforce lint, configured mutation checks and TDD write guards; they do not automatically run the test suite. Run focused tests explicitly.
+    - Inspect installed hooks instead of assuming they run tests. Paid-installed hooks can enforce lint, configured mutation checks and TDD write guards; they do not automatically run the test suite. Run focused tests explicitly. If a repository-owned hook requires the full suite, report the conflict as a blocker; do not execute or bypass that hook.
     - Record the exact validation commands, results and missing capabilities. A successful commit or skipped check is not evidence that tests passed.
   RULES
 
@@ -87,12 +87,16 @@ class PromptAssembly::Sections::SafetyRules
     \z
   /x.freeze
 
-  def self.strip_legacy_suffix(text)
-    text.to_s
+  def self.normalize_task_template(text) # @spec QUALITY-LOOPS-013
+    template = text.to_s
       .gsub("Run the test suite and fix any failures:", "Run only affected tests using a scoped form of this runner:")
       .gsub("Git pre-commit hooks will automatically run lint and tests when you commit.",
         "Inspect the installed git hooks; do not assume they run tests. Run focused tests explicitly.")
-      .sub(LEGACY_RULES_SUFFIX, "").rstrip
+    strip_legacy_suffix(template)
+  end
+
+  def self.strip_legacy_suffix(text)
+    text.to_s.sub(LEGACY_RULES_SUFFIX, "").rstrip
   end
 
   private

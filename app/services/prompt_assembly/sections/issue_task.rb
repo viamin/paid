@@ -171,20 +171,22 @@ class PromptAssembly::Sections::IssueTask
   end
 
   def render_task_template
-    return selected_prompt_version.render(variables) if selected_prompt_version
+    normalizer = PromptAssembly::Sections::SafetyRules.method(:normalize_task_template)
+    return selected_prompt_version.render(variables, &normalizer) if selected_prompt_version
 
     Prompts::Render.call(
       slug: PROMPT_SLUG,
       project: project,
       variables: variables,
-      fallback: -> { Prompts::Render.interpolate(FALLBACK_PROMPT, variables) }
+      fallback: -> { Prompts::Render.interpolate(normalizer.call(FALLBACK_PROMPT), variables) },
+      &normalizer
     )
   end
 
   # @spec PROMPT-ASSEMBLY-024
   # @spec AUTO-MERGE-009
   def task_template
-    template = PromptAssembly::Sections::SafetyRules.strip_legacy_suffix(render_task_template)
+    template = render_task_template
     guidance = []
     guidance << criterion_verification_guidance(include_heading: !criterion_verification_heading?(template)) unless criterion_verification_requirements_present?(template)
     guidance << hold_review_guidance unless hold_review_guidance_present?(template)

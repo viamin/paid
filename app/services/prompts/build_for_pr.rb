@@ -282,24 +282,19 @@ module Prompts
         test_command: test_command
       }
 
+      normalizer = PromptAssembly::Sections::SafetyRules.method(:normalize_task_template)
       content = if prompt_version.present?
-        prompt_version.render(vars)
+        prompt_version.render(vars, &normalizer)
       else
         Prompts::Render.call(
           slug: PROMPT_SLUG,
           project: project,
           variables: vars,
-          fallback: -> { Prompts::Render.interpolate(FALLBACK_PROMPT, vars) }
+          fallback: -> { Prompts::Render.interpolate(normalizer.call(FALLBACK_PROMPT), vars) },
+          &normalizer
         )
       end
-      # Strip the inline rules suffix from the rendered shell so the
-      # database-aware safety rules section can render it back with the
-      # variant that matches the actual database availability (POLYGLOT-TEST-011).
-      stripped_content = PromptAssembly::Sections::SafetyRules
-        .strip_legacy_suffix(content.to_s)
-        .rstrip
-
-      rendered = [ stripped_content, PromptAssembly::Sections::EffectiveMergeReviewPosture::TECHNICAL_BLOCKER_GUIDANCE,
+      rendered = [ content.to_s.rstrip, PromptAssembly::Sections::EffectiveMergeReviewPosture::TECHNICAL_BLOCKER_GUIDANCE,
         safety_rules_body ].compact.reject(&:empty?).join("\n\n")
 
       PromptAssembly::Section.new(

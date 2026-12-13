@@ -16,7 +16,7 @@ RSpec.describe PromptAssembly::BuildCustomPrompt do
     allow(project).to receive(:github_token).and_return(nil)
   end
 
-  it "includes the local validation boundary for custom tasks" do # @spec QUALITY-LOOPS-012
+  it "includes the local validation boundary for custom tasks" do # @spec QUALITY-LOOPS-013
     result = described_class.call(custom_prompt: "Fix the defect", project: project, agent_run: agent_run)
 
     expect(result.text).to include("Never run the full test suite inside an agent run", "Never fall back to the full suite")

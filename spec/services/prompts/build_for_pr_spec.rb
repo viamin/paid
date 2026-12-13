@@ -111,9 +111,9 @@ RSpec.describe Prompts::BuildForPr do
     allow(AgentRuns::UserSettingsResolver).to receive(:call).and_return(user_settings)
   end
 
-  it "keeps PR validation focused even with a pinned legacy template" do # @spec QUALITY-LOOPS-012
+  it "keeps PR validation focused even with a pinned legacy template" do # @spec QUALITY-LOOPS-013
     legacy = "Run the test suite and fix any failures: `bundle exec rspec`\nGit pre-commit hooks will automatically run lint and tests when you commit."
-    version = instance_double(PromptVersion, render: legacy)
+    version = PromptVersion.new(template: legacy)
     prompt = described_class.call(project: project, pr_number: 42, github_client: github_client,
       rebase_succeeded: true, prompt_version: version)
 
