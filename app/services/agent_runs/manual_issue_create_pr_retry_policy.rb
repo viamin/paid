@@ -115,7 +115,7 @@ module AgentRuns
     end
 
     def paused?(agent_run)
-      agent_run.project.paused? || agent_run.project.quality_paused? || agent_run.issue.paused?
+      agent_run.project.paused? || agent_run.project.scheduler_paused? || agent_run.project.quality_paused? || agent_run.issue.paused?
     end
 
     def cost_budget_allows_recovery?(agent_run)
