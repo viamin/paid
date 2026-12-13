@@ -61,8 +61,11 @@
   criteria but SHALL retain unrelated release, downstream-adoption, human, or
   external requirements. A changed source/intent revision SHALL require a
   fresh semantic assessment and preserve prior inventory history; a legacy
-  assessment without an inventory is incomplete for automatic or owner
-  closeout. Deterministic code validates inventory identity and completeness;
+  or provenance-mismatched assessment is incomplete for automatic or owner
+  closeout and SHALL remain eligible for a bounded inventory refresh. For an
+  unchanged intent revision, a fresh extraction with fewer criteria than any
+  recorded inventory SHALL be rejected. Deterministic code validates inventory
+  identity and completeness;
   `agent_harness` remains the semantic assessor. Inventory lookup and closure
   decisions SHALL remain scoped to the source issue and its account/project.
   *Code:* `app/services/llm/analyze_partial_closeout.rb`,

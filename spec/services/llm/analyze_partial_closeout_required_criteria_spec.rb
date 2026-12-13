@@ -205,6 +205,27 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
         expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure, /invalid fields/)
       end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "rejects a fresh extraction smaller than a recorded inventory for the same intent" do
+        historical = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+        historical.update!(reconciliation: { "assessment" => {
+          "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+          "criterion_inventory" => inventory_for(source_criteria),
+          "criteria" => response(source_criteria).fetch("criteria"), "gaps" => []
+        } })
+        latest = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+        latest.update!(reconciliation: { "assessment" => {
+          "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+          "criterion_inventory" => inventory_for(native_criteria),
+          "criteria" => [ { "criterion" => native_criteria.first, "state" => "satisfied" } ], "gaps" => []
+        } })
+        allow(Llm::Request).to receive(:call).and_return(
+          Struct.new(:output).new({ "criteria" => native_criteria }.to_json)
+        )
+
+        expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure)
+      end
     end
 
     # @spec PARTIAL-CLOSEOUT-066

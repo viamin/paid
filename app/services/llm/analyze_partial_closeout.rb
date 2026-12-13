@@ -145,9 +145,8 @@ module Llm
         "intent" => audit_evidence.intent_revision
       }
       parsed["criterion_inventory"] = expected_inventory
-      # current_inventory_for only returns inventories whose provenance already
-      # matches the current intent revision, so stamping reused inventories too
-      # keeps an unchanged follow-up snapshot inventory-complete.
+      # Both reused and freshly extracted inventories become authoritative only
+      # when the persisted snapshot binds them to the assessed intent revision.
       if expected_inventory.present?
         parsed["criterion_inventory_source_revision"] = PartialCloseouts::Assessment.intent_revision_for(agent_run.issue)
       end
@@ -258,8 +257,13 @@ module Llm
 
       criteria = payload["criteria"]
       criteria.is_a?(Array) && criteria.size <= MAX_GAPS &&
+        criteria.size >= inventory_size_floor &&
         criteria.all? { |criterion| criterion.is_a?(String) && criterion.strip.present? } &&
         criteria.uniq.size == criteria.size && (required_criterion_keys - criteria).empty?
+    end
+
+    def inventory_size_floor
+      @inventory_size_floor ||= PartialCloseouts::Assessment.inventory_size_floor_for(agent_run.issue)
     end
 
     def required_criterion_keys

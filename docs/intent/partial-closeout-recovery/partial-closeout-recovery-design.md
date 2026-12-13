@@ -1214,14 +1214,16 @@ source intent before the completion verdict, without using native successes or
 verdict states to choose its scope. A first or revised-intent verdict cannot establish
 its own inventory. Both requests share the existing bounded assessment timeout.
 An empty inventory or source intent beyond the existing evidence bound cannot
-authorize closure. Deterministic code requires every previously current identity
-to be present exactly once when evidence refreshes without an intent change. This
-prevents a successful scoped native check from erasing a release, adoption,
-human, or external obligation. An intent revision creates a fresh inventory and
-retains the older assessment as history. Inventory-less legacy assessments stay
-visible but cannot authorize closure. An optimistic malformed report may still
-request the existing bounded binding-repair audit when all required measured
-evidence is ready; this does not make the old report eligible for closure.
+authorize closure. For an unchanged intent revision, deterministic code rejects
+a fresh extraction with fewer criteria than any recorded inventory and requires
+every current identity exactly once in the verdict. This prevents a successful
+scoped native check from erasing a release, adoption, human, or external
+obligation. An intent revision creates a fresh inventory and retains the older
+assessment as history. Legacy or provenance-mismatched inventories stay visible
+but cannot authorize closure and trigger the bounded audit path to obtain a
+current inventory. An optimistic malformed report may still request the existing
+bounded binding-repair audit when all required measured evidence is ready; this
+does not make the old report eligible for closure.
 Current owner state is resolved from the project-scoped issue record, so a
 closed child cannot silently satisfy an unmet criterion. The assessment also
 records a classification (`awaiting_final_audit`, `blocked_implementation`,

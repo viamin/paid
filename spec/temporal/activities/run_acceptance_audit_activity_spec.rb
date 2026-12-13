@@ -31,6 +31,7 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
     run.update!(verification_result: { "status" => "not_run", "summary" => "report-only audit" })
     allow(Llm::AnalyzePartialCloseout).to receive(:call).and_return(
       "criterion_inventory" => [ { "id" => "works", "criterion" => "works" } ],
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
       "gaps" => [], "criteria" => [ { "criterion" => "works", "state" => "satisfied", "evidence" => [ { "label" => "spec/example_spec.rb:42" } ] } ]
     )
 
@@ -58,6 +59,7 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
       verification_result: { "status" => "passed", "summary" => "follow-up verification" })
     allow(Llm::AnalyzePartialCloseout).to receive(:call).and_return(
       "criterion_inventory" => [ { "id" => "works", "criterion" => "works" } ],
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
       "gaps" => [], "criteria" => [ { "criterion" => "works", "state" => "satisfied",
         "evidence" => [ { "label" => "spec/example_spec.rb:42" } ] } ]
     )

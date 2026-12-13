@@ -99,6 +99,16 @@ module PartialCloseouts
       []
     end
 
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.inventory_size_floor_for(issue)
+      intent_revision = intent_revision_for(issue)
+      AgentRun.where(issue:).where("reconciliation ? 'assessment'").pluck(:reconciliation).filter_map do |reconciliation|
+        assessment = reconciliation.to_h["assessment"].to_h.deep_stringify_keys
+        inventory = assessment["criterion_inventory"]
+        inventory.size if assessment["intent_revision"] == intent_revision && valid_inventory?(inventory)
+      end.max.to_i
+    end
+
     # An inventory is authoritative only after the separate source-intent
     # assessment bound it to this revision. Legacy criterion lists can remain
     # visible, but cannot seed or authorize a reduced completion assessment.

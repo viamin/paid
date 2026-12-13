@@ -6,12 +6,14 @@ RSpec.describe PartialCloseouts::SourceClosureDisposition do
   let(:issue) { create(:issue) }
 
   def assessment(criteria:, gaps: [])
+    intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue)
     {
       "gaps" => gaps,
       "criteria" => criteria,
       "criterion_inventory" => criteria.map { |entry| { "id" => entry.fetch("criterion"), "criterion" => entry.fetch("criterion") } },
+      "criterion_inventory_source_revision" => intent_revision,
       "source_revision" => Issues::CloseoutEvidence.call(issue).digest,
-      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+      "intent_revision" => intent_revision,
       "assessed_at" => Time.current.iso8601
     }
   end

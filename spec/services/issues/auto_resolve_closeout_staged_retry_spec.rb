@@ -42,6 +42,7 @@ RSpec.describe Issues::AutoResolveCloseout do
       result_commit_sha: nil, pull_request_number: nil, pull_request_url: nil)
     audit.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(audit,
       { "criterion_inventory" => [ { "id" => "planning-hold-count", "criterion" => criterion } ],
+        "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
         "criteria" => [ { "criterion" => criterion, "state" => "unmet" } ], "gaps" => [] }) })
     StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
       criterion_key: criterion, stage: "live_environment", phase: "operations", target_shape: "live_signal",
@@ -56,6 +57,7 @@ RSpec.describe Issues::AutoResolveCloseout do
       pull_request_number: nil, pull_request_url: nil)
     audit.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(audit, {
       "criterion_inventory" => [ { "id" => "planning-hold-count", "criterion" => criterion } ],
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
       "criteria" => [ { "criterion" => criterion, "state" => "satisfied",
         "evidence" => [ { "label" => "Simulated semantic comparison of measured zero to target zero" } ] } ],
       "gaps" => [], "input_coverage" => { "complete" => true, "reasons" => [] } }) })
