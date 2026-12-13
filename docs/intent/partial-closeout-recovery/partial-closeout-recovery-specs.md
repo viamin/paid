@@ -1671,6 +1671,16 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   consume the existing bounded stale-requeue budget; exhaustion SHALL terminate
   the reservation. Executing dispatches and provisioned resources SHALL remain
   owned, and an expired delivery identity SHALL NOT claim a later reservation.
+  A capacity-parked native closeout run SHALL recover only against its complete
+  reviewed execution identity: issue, source/merge target, criterion, mapping,
+  recipe version and digest, and generation. An active run for a distinct
+  reviewed criterion on the same issue or source PR SHALL NOT supersede it;
+  ordinary coding issue/PR duplicate exclusion remains unchanged. A genuine
+  same-identity collision SHALL retain an actionable native recovery
+  disposition without fabricating dispatch, execution, cleanup, or result
+  evidence. A native record with started, provisioning, dispatch, workflow, or
+  resource ownership SHALL remain parked for reconciliation rather than having
+  its ownership metadata cleared by recovery.
   Admission SHALL reserve capacity before the execution worker starts, while
   `started_at` SHALL reflect
   actual native execution. Each execution claim
@@ -1698,6 +1708,7 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/jobs/technical_prerequisite_validation_job_spec.rb`,
   `spec/services/technical_prerequisites/start_project_validation_spec.rb`,
   `spec/services/technical_prerequisites/execution_admission_spec.rb`,
+  `spec/jobs/stale_run_detector_job_spec.rb`,
   `spec/jobs/stale_run_detector_job_native_dispatch_spec.rb`,
   `spec/services/technical_prerequisites/evidence_spec.rb`,
   `spec/jobs/technical_prerequisite_validation_sweep_job_spec.rb`,
