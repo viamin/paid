@@ -181,12 +181,14 @@
   `PromptAssembly::Sections::ServiceEnvironment`.
 
 - [x] **PROMPT-ASSEMBLY-020** — When a TDD-governed `AgentRun` resolves its
-  prompt (whether from an issue, a `custom_prompt`, or a generated/materialized
-  prompt), the system SHALL include the run's effective TDD phase boundaries
+  prompt (whether from an issue, a PR follow-up, a `custom_prompt`, or a
+  generated/materialized prompt), the system SHALL include the run's effective TDD phase boundaries
   as a `required: true` section (`PromptAssembly::Sections::TddBoundaries`)
   assembled through `PromptAssembly::Build`, so the agent receives the same
   write-boundary contract that `Tdd::WriteGuard` enforces at the pre-commit
-  hook regardless of prompt source.
+  hook regardless of prompt source. Materialized PR follow-ups from either
+  builder SHALL receive this section once at execution through custom-prompt
+  assembly.
   *Code:* `PromptAssembly::Sections::TddBoundaries`, `Tdd::WriteGuard`,
   `AgentRun#effective_prompt`.
 

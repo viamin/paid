@@ -111,6 +111,27 @@ RSpec.describe Prompts::BuildForPr do
     allow(AgentRuns::UserSettingsResolver).to receive(:call).and_return(user_settings)
   end
 
+  [ "legacy_prompt_builder", "prompt_assembly" ].each do |builder|
+    %w[test_writing test_fixing refactor].each do |phase|
+      it "includes #{phase} boundaries once when executing #{builder} PR follow-ups" do # @spec PROMPT-ASSEMBLY-020
+        project.update!(tdd_mode: "non_strict")
+        run = create(:agent_run, project: project, tdd_phase: phase)
+        service = described_class.new(project: project, pr_number: 42,
+          github_client: github_client, rebase_succeeded: true,
+          agent_run: run, prompt_builder: builder)
+
+        run.update!(custom_prompt: service.build)
+
+        prompt = run.effective_prompt
+
+        expect(prompt).to include(PromptAssembly::Sections::TddBoundaries::BOUNDARIES.fetch(phase))
+        expect(prompt.scan("# TDD Boundaries").size).to eq(1)
+        sections = run.external_metadata.fetch("prompt_assembly").fetch("sections")
+        expect(sections.find { |item| item["key"] == "tdd_boundaries" }).to include("required" => true)
+      end
+    end
+  end
+
   it "asks the acceptance worker for evidence and exact-version tool resolution" do # @spec AUTO-MERGE-012
     issue = create(:issue, :pull_request, project:, github_number: 42)
     owner = create(:issue, project:)
