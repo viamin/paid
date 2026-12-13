@@ -25,6 +25,7 @@ def obsolete(entries, protected, now, min_age_days=7, versions=None):
 
 def process_references():
     references = []
+    mappings_unavailable = False
     original_uid = os.geteuid()
     original_gid = os.getegid()
     owner_uid = int(os.environ.get("SUDO_UID", os.getuid()))
@@ -43,9 +44,7 @@ def process_references():
                     try:
                         references.append((process / "maps").read_text())
                     except PermissionError:
-                        # Restricted /proc mounts can hide maps from a same-UID
-                        # process; inspect its executable and open descriptors below.
-                        pass
+                        mappings_unavailable = True
                     for link in [process / "exe", process / "cwd", *(process / "fd").iterdir()]:
                         try:
                             references.append(os.readlink(link))
@@ -59,7 +58,7 @@ def process_references():
         if original_uid == 0:
             os.seteuid(original_uid)
             os.setegid(original_gid)
-    return "\n".join(references)
+    return "\n".join(references), mappings_unavailable
 
 
 def protected_paths(home):
@@ -136,7 +135,10 @@ def prune(root, home, apply=False, min_age_days=7):
                 expected = path.lstat()
             except FileNotFoundError:
                 continue
-            references = process_references()
+            references, mappings_unavailable = process_references()
+            if mappings_unavailable:
+                print("Editor cleanup skipped; a process has unreadable memory maps")
+                return
             if path.is_symlink() or path.resolve() in protected_paths(home):
                 continue
             if not path.exists() or time.time() - path.stat().st_mtime <= min_age_days * 86400:

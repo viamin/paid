@@ -46,7 +46,7 @@ class CleanupSafetyTest(unittest.TestCase):
         return paths
 
     def run_prune(self, apply=False):
-        with patch.object(prune, "process_references", return_value=""), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(prune, "process_references", return_value=("", False)), contextlib.redirect_stdout(io.StringIO()):
             prune.prune(self.root, self.home, apply=apply)
 
     def test_numeric_versions_win_over_download_timestamp(self):
@@ -100,7 +100,8 @@ class CleanupSafetyTest(unittest.TestCase):
         os.utime(oldest, (time.time() - 20 * 86400,) * 2)
         child = subprocess.Popen(["editor-test", "30"], executable=str(binary))
         try:
-            self.assertIn(str(binary), prune.process_references())
+            references, _ = prune.process_references()
+            self.assertIn(str(binary), references)
             with contextlib.redirect_stdout(io.StringIO()):
                 prune.prune(self.root, self.home, apply=True)
             self.assertTrue(binary.exists())
@@ -174,10 +175,41 @@ class CleanupSafetyTest(unittest.TestCase):
             return original_read_text(path, *args, **kwargs)
 
         with patch.object(Path, "iterdir", entries), patch.object(Path, "read_text", read_text):
-            references = prune.process_references()
+            references, mappings_unavailable = prune.process_references()
 
         self.assertIn("worker", references)
         self.assertIn("/vscode/vscode-server/bin/retained-server", references)
+        self.assertTrue(mappings_unavailable)
+
+    def test_unreadable_maps_prevents_deletion(self):
+        oldest = self.servers()[0]
+        process = self.home / "123"
+        process.mkdir()
+        (process / "cmdline").write_bytes(b"worker")
+        (process / "exe").symlink_to("/bin/sh")
+        (process / "cwd").symlink_to(self.home)
+        (process / "fd").mkdir()
+        original_iterdir = Path.iterdir
+        original_read_text = Path.read_text
+
+        def entries(path):
+            if path == Path("/proc"):
+                return iter([process])
+            return original_iterdir(path)
+
+        def read_text(path, *args, **kwargs):
+            if path == process / "maps":
+                raise PermissionError
+            return original_read_text(path, *args, **kwargs)
+
+        with (
+            patch.object(Path, "iterdir", entries),
+            patch.object(Path, "read_text", read_text),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            prune.prune(self.root, self.home, apply=True)
+
+        self.assertTrue(oldest.exists())
 
     def test_closed_descriptor_does_not_hide_other_open_files(self):
         process = self.home / "123"
@@ -199,7 +231,8 @@ class CleanupSafetyTest(unittest.TestCase):
             return original(path)
 
         with patch.object(Path, "iterdir", entries):
-            self.assertIn("/vscode/vscode-server/bin/retained-server", prune.process_references())
+            references, _ = prune.process_references()
+            self.assertIn("/vscode/vscode-server/bin/retained-server", references)
 
     def test_privileged_inspection_matches_owner_uid_and_gid_and_restores_on_failure(self):
         changes = []
