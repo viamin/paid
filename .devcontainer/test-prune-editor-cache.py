@@ -211,6 +211,29 @@ class CleanupSafetyTest(unittest.TestCase):
 
         self.assertTrue(oldest.exists())
 
+    def test_restricted_process_descriptors_skip_cleanup_without_raising(self):
+        oldest = self.servers()[0]
+        process = self.home / "123"
+        process.mkdir()
+        (process / "cmdline").write_bytes(b"worker")
+        (process / "maps").write_text("")
+        (process / "exe").symlink_to("/bin/sh")
+        (process / "cwd").symlink_to(self.home)
+        (process / "fd").mkdir()
+        original_iterdir = Path.iterdir
+
+        def entries(path):
+            if path == Path("/proc"):
+                return iter([process])
+            if path == process / "fd":
+                raise PermissionError
+            return original_iterdir(path)
+
+        with patch.object(Path, "iterdir", entries), contextlib.redirect_stdout(io.StringIO()):
+            prune.prune(self.root, self.home, apply=True)
+
+        self.assertTrue(oldest.exists())
+
     def test_closed_descriptor_does_not_hide_other_open_files(self):
         process = self.home / "123"
         process.mkdir()
@@ -234,7 +257,7 @@ class CleanupSafetyTest(unittest.TestCase):
             references, _ = prune.process_references()
             self.assertIn("/vscode/vscode-server/bin/retained-server", references)
 
-    def test_privileged_inspection_matches_owner_uid_and_gid_and_restores_on_failure(self):
+    def test_privileged_inspection_restores_owner_uid_and_gid_on_restricted_proc(self):
         changes = []
         with (
             patch.dict(os.environ, {"SUDO_UID": "1000"}),
@@ -245,10 +268,10 @@ class CleanupSafetyTest(unittest.TestCase):
             patch.object(os, "setegid", side_effect=lambda value: changes.append(("gid", value))),
             patch.object(Path, "iterdir", return_value=iter([Path("/proc/123")])),
             patch.object(Path, "read_bytes", side_effect=PermissionError),
-            self.assertRaises(RuntimeError),
         ):
-            prune.process_references()
+            _, inspection_incomplete = prune.process_references()
         self.assertEqual(changes, [("gid", 1000), ("uid", 1000), ("uid", 0), ("gid", 0)])
+        self.assertTrue(inspection_incomplete)
 
     def test_startup_continues_after_cleanup_failure(self):
         source = SCRIPT.with_name("devcontainer.json").read_text()

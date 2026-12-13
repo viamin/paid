@@ -28,8 +28,8 @@ retaining the two newest server installations per architecture and two highest
 numeric extension versions per platform. Installed extensions, server links and
 live process command lines, executable paths, mapped files and open files remain
 protected. Unknown entries, directory symlinks and user/session data stay intact.
-If a same-UID process's memory mappings cannot be read, cleanup skips deletion
-because mapped editor assets cannot be ruled out.
+If a same-UID process's memory mappings or file descriptors cannot be read,
+cleanup skips deletion because active editor assets cannot be ruled out.
 Removal uses directory descriptors and refuses redirected cleanup roots.
 
 A nonblocking lock serializes cleanup. Startup bounds it to 15 seconds, followed

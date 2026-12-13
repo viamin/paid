@@ -25,7 +25,7 @@ def obsolete(entries, protected, now, min_age_days=7, versions=None):
 
 def process_references():
     references = []
-    mappings_unavailable = False
+    inspection_incomplete = False
     original_uid = os.geteuid()
     original_gid = os.getegid()
     owner_uid = int(os.environ.get("SUDO_UID", os.getuid()))
@@ -44,21 +44,26 @@ def process_references():
                     try:
                         references.append((process / "maps").read_text())
                     except PermissionError:
-                        mappings_unavailable = True
-                    for link in [process / "exe", process / "cwd", *(process / "fd").iterdir()]:
+                        inspection_incomplete = True
+                    links = [process / "exe", process / "cwd"]
+                    try:
+                        links.extend((process / "fd").iterdir())
+                    except PermissionError:
+                        inspection_incomplete = True
+                    for link in links:
                         try:
                             references.append(os.readlink(link))
                         except FileNotFoundError:
                             continue  # Descriptors can close during inspection.
             except (FileNotFoundError, ProcessLookupError):
                 continue
-            except PermissionError as error:
-                raise RuntimeError(f"Cannot inspect process {process.name}; refusing cleanup") from error
+            except PermissionError:
+                inspection_incomplete = True
     finally:
         if original_uid == 0:
             os.seteuid(original_uid)
             os.setegid(original_gid)
-    return "\n".join(references), mappings_unavailable
+    return "\n".join(references), inspection_incomplete
 
 
 def protected_paths(home):
@@ -135,9 +140,9 @@ def prune(root, home, apply=False, min_age_days=7):
                 expected = path.lstat()
             except FileNotFoundError:
                 continue
-            references, mappings_unavailable = process_references()
-            if mappings_unavailable:
-                print("Editor cleanup skipped; a process has unreadable memory maps")
+            references, inspection_incomplete = process_references()
+            if inspection_incomplete:
+                print("Editor cleanup skipped; a process could not be completely inspected")
                 return
             if path.is_symlink() or path.resolve() in protected_paths(home):
                 continue

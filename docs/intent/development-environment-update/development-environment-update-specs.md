@@ -7,7 +7,8 @@
   installations older than seven days, retaining the two highest numeric versions
   per extension/platform, two newest servers per architecture, installed versions,
   server links and live process references, including executable and open files.
-  When a same-UID process has unreadable memory mappings, it SHALL skip deletion.
+  When a same-UID process has unreadable memory mappings or file descriptors,
+  it SHALL skip deletion.
   It SHALL preserve unknown entries, symlinks and user data, refuse redirected
   cleanup roots, serialize execution and default to preview without `--apply`.
   Startup SHALL bound cleanup to 15 seconds plus two seconds termination grace
