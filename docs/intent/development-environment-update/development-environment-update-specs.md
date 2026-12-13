@@ -2,6 +2,19 @@
 
 > Testable claims for safe automatic development-checkout updates.
 
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-023** — When the devcontainer starts,
+  editor cleanup SHALL remove only versioned extension downloads and server
+  installations older than seven days, retaining the two highest numeric versions
+  per extension/platform, two newest servers per architecture, installed versions,
+  server links and live process references, including executable and open files.
+  It SHALL preserve unknown entries, symlinks and user data, refuse redirected
+  cleanup roots, serialize execution and default to preview without `--apply`.
+  Startup SHALL bound cleanup to 15 seconds plus two seconds termination grace
+  and continue after a visible failure. Operator age overrides SHALL preserve
+  the same version and active-use protections.
+  *Code:* `.devcontainer/prune-editor-cache.py`, `.devcontainer/devcontainer.json`.
+  *Tests:* `.devcontainer/test-prune-editor-cache.py`, `spec/config/devcontainer_file_spec.rb`.
+
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-015** — When an operator prepares an
   accepted-executor transition, Paid SHALL bind a separate clean worktree in
   the same repository, its exact accepted revision, fresh successful main-push
