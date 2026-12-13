@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
-# A bearer credential for one project's GitHub publication boundary. The
-# repository snapshot deliberately does not follow later project retargeting.
-# @spec PROJECT-PUBLICATION-001 PROJECT-PUBLICATION-002
+# A bearer credential for one project's GitHub publication boundary, bound at
+# issuance to the project's publication-target repository snapshot. The
+# snapshot deliberately does not follow later project retargeting, and
+# issuance is refused while the project targets an upstream repository where
+# Paid holds no trusted publication authority.
+# @spec PROJECT-PUBLICATION-001 PROJECT-PUBLICATION-002 PROJECT-PUBLICATION-005
 class ProjectPublicationToken < ApplicationRecord
   TOKEN_PREFIX = "paid_pub_"
   SECRET_BYTES = 32
@@ -23,6 +26,8 @@ class ProjectPublicationToken < ApplicationRecord
   validates :created_by, presence: true, on: :create
   validate :account_matches_project
   validate :creator_belongs_to_account
+  validate :expires_at_is_in_the_future, on: :create
+  validate :project_not_in_upstream_mode, on: :create
   validate :repository_matches_project_at_issuance, on: :create
   validate :scopes_are_supported
 
@@ -39,7 +44,7 @@ class ProjectPublicationToken < ApplicationRecord
         scopes: Array(scopes).map(&:to_s).uniq.sort,
         expires_at:,
         public_id: SecureRandom.uuid,
-        repository_full_name: project.full_name,
+        repository_full_name: project.pr_target_repository,
         token_digest: digest(plaintext)
       ).tap { |token| token.plaintext_token = plaintext }
     end
@@ -67,7 +72,10 @@ class ProjectPublicationToken < ApplicationRecord
   def allows?(scope) = active? && Array(scopes).include?(scope.to_s)
   def revoke! = update!(revoked_at: Time.current)
 
-  def rotate!(name: self.name, expires_at: self.expires_at)
+  # The replacement is attributed to the rotating actor so audit history can
+  # distinguish the original issuer from the operator performing the rotation.
+  # @spec PROJECT-PUBLICATION-003 PROJECT-PUBLICATION-007
+  def rotate!(name: self.name, expires_at: self.expires_at, created_by: self.created_by)
     raise ArgumentError, "expires_at must be in the future" if expires_at.present? && expires_at <= Time.current
 
     transaction do
@@ -86,8 +94,24 @@ class ProjectPublicationToken < ApplicationRecord
     errors.add(:created_by, "must belong to the same account") if created_by && created_by.account_id != account_id
   end
 
+  # @spec PROJECT-PUBLICATION-006
+  def expires_at_is_in_the_future
+    return if expires_at.blank? || expires_at > Time.current
+
+    errors.add(:expires_at, "must be in the future")
+  end
+
+  # Paid has no trusted write access to a project's upstream repository, so a
+  # publication token must never span that authority.
+  # @spec PROJECT-PUBLICATION-005
+  def project_not_in_upstream_mode
+    return unless project&.upstream_pr_target?
+
+    errors.add(:project, "cannot be issued publication tokens while PRs target the upstream repository")
+  end
+
   def repository_matches_project_at_issuance
-    errors.add(:repository_full_name, "must match the project's configured repository") if project && repository_full_name != project.full_name
+    errors.add(:repository_full_name, "must match the project's configured repository") if project && repository_full_name != project.pr_target_repository
   end
 
   def scopes_are_supported

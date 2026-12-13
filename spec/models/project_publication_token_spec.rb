@@ -7,13 +7,46 @@ RSpec.describe ProjectPublicationToken do
   let(:creator) { project.created_by }
 
   # @spec PROJECT-PUBLICATION-001 PROJECT-PUBLICATION-002
-  it "shows a scoped bearer once and persists only its digest and repository snapshot" do
+  it "shows a scoped bearer once and persists only its digest and publication-target snapshot" do
     token = described_class.create_for!(project:, created_by: creator, name: "Harness", scopes: %w[issues pull_requests])
 
     expect(token.plaintext_token).to start_with("paid_pub_")
     expect(token.token_digest).to eq(described_class.digest(token.plaintext_token))
-    expect(token.repository_full_name).to eq(project.full_name)
+    expect(token.repository_full_name).to eq(project.pr_target_repository)
     expect(described_class.resolve(token.plaintext_token)).to eq(token)
+  end
+
+  # @spec PROJECT-PUBLICATION-002
+  it "binds the snapshot to the project's publication target at issuance" do
+    token = described_class.build_for(project:, created_by: creator, name: "Harness", scopes: [ "issues" ])
+    token.repository_full_name = "attacker/repo"
+
+    expect(token).not_to be_valid
+    expect(token.errors[:repository_full_name]).to be_present
+  end
+
+  # @spec PROJECT-PUBLICATION-005
+  it "refuses issuance while the project's PRs target the upstream repository" do
+    upstream_project = create(:project, :upstream_pr_target, account: project.account)
+
+    token = described_class.build_for(project: upstream_project, created_by: upstream_project.created_by, name: "Harness", scopes: [ "issues" ])
+
+    expect(token).not_to be_valid
+    expect(token.errors[:project]).to be_present
+    expect { described_class.create_for!(project: upstream_project, created_by: upstream_project.created_by, name: "Harness", scopes: [ "issues" ]) }
+      .to raise_error(ActiveRecord::RecordInvalid)
+    expect(described_class.count).to eq(0)
+  end
+
+  # @spec PROJECT-PUBLICATION-006
+  it "refuses creation of a credential that is already expired" do
+    token = described_class.build_for(project:, created_by: creator, name: "Harness", scopes: [ "issues" ], expires_at: 1.day.ago)
+
+    expect(token).not_to be_valid
+    expect(token.errors[:expires_at]).to include("must be in the future")
+    expect { described_class.create_for!(project:, created_by: creator, name: "Harness", scopes: [ "issues" ], expires_at: 1.day.ago) }
+      .to raise_error(ActiveRecord::RecordInvalid)
+    expect(described_class.count).to eq(0)
   end
 
   # @spec PROJECT-PUBLICATION-002
@@ -40,16 +73,34 @@ RSpec.describe ProjectPublicationToken do
     expect(token.reload).to have_attributes(issuance_identity)
   end
 
-  # @spec PROJECT-PUBLICATION-003
+  # @spec PROJECT-PUBLICATION-003 PROJECT-PUBLICATION-007
   it "rejects revoked and expired credentials and rotates without restoring the old secret" do
     token = described_class.create_for!(project:, created_by: creator, name: "Harness", scopes: [ "issues" ])
-    replacement = token.rotate!
+    operator = create(:user, account: project.account)
+    replacement = token.rotate!(created_by: operator)
 
     expect(described_class.resolve(token.plaintext_token)).to be_nil
     expect(described_class.resolve(replacement.plaintext_token)).to eq(replacement)
+    expect(replacement.created_by).to eq(operator)
 
     replacement.update!(expires_at: 1.minute.ago)
     expect(described_class.resolve(replacement.plaintext_token)).to be_nil
+  end
+
+  # @spec PROJECT-PUBLICATION-007
+  it "attributes the replacement to the original issuer when no actor is given" do
+    token = described_class.create_for!(project:, created_by: creator, name: "Harness", scopes: [ "issues" ])
+
+    expect(token.rotate!.created_by).to eq(creator)
+  end
+
+  # @spec PROJECT-PUBLICATION-005
+  it "refuses rotation after the project switches to an upstream target" do
+    token = described_class.create_for!(project:, created_by: creator, name: "Harness", scopes: [ "issues" ])
+    project.update!(pr_target: "upstream", upstream_full_name: "upstream-owner/upstream-repo")
+
+    expect { token.rotate! }.to raise_error(ActiveRecord::RecordInvalid)
+    expect(token.reload).not_to be_revoked
   end
 
   # @spec PROJECT-PUBLICATION-003
