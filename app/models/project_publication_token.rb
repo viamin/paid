@@ -7,7 +7,6 @@ class ProjectPublicationToken < ApplicationRecord
   TOKEN_PREFIX = "paid_pub_"
   SECRET_BYTES = 32
   SCOPES = %w[issues pull_requests].freeze
-  LAST_USED_THROTTLE = 5.minutes
 
   attr_accessor :plaintext_token
 
@@ -44,9 +43,14 @@ class ProjectPublicationToken < ApplicationRecord
 
     def create_for!(...) = build_for(...).tap(&:save!)
 
+    # @spec POSTGRESQL-PERSISTENCE-001 PROJECT-PUBLICATION-002
     def resolve(plaintext)
-      token = active.find_by(token_digest: digest(plaintext))
-      token if token&.active?
+      return nil unless plaintext.is_a?(String) && plaintext.start_with?(TOKEN_PREFIX)
+
+      TenantContext.with_system_access do
+        token = active.find_by(token_digest: digest(plaintext))
+        token if token&.active?
+      end
     end
 
     def digest(plaintext) = Digest::SHA256.base64digest(plaintext.to_s)
@@ -57,7 +61,7 @@ class ProjectPublicationToken < ApplicationRecord
   def active? = !revoked? && !expired?
   def expired? = expires_at.present? && expires_at <= Time.current
   def revoked? = revoked_at.present?
-  def allows?(scope) = active? && scopes.include?(scope.to_s)
+  def allows?(scope) = active? && Array(scopes).include?(scope.to_s)
   def revoke! = update!(revoked_at: Time.current)
 
   def rotate!(name: self.name, expires_at: self.expires_at)
@@ -65,12 +69,6 @@ class ProjectPublicationToken < ApplicationRecord
       revoke!
       self.class.create_for!(project:, created_by:, name:, scopes:, expires_at:)
     end
-  end
-
-  def touch_last_used!
-    return if last_used_at && last_used_at > LAST_USED_THROTTLE.ago
-
-    update_columns(last_used_at: Time.current)
   end
 
   private
@@ -88,6 +86,9 @@ class ProjectPublicationToken < ApplicationRecord
   end
 
   def scopes_are_supported
+    return if scopes.blank?
+    return errors.add(:scopes, "must be an array") unless scopes.is_a?(Array)
+
     errors.add(:scopes, "must contain only publication scopes") unless scopes.all? { |scope| SCOPES.include?(scope) }
   end
 end

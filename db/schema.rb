@@ -5731,9 +5731,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_093659) do
   add_foreign_key "project_mcp_servers", "projects"
   add_foreign_key "project_memberships", "projects"
   add_foreign_key "project_memberships", "users"
-  add_foreign_key "project_publication_tokens", "accounts"
-  add_foreign_key "project_publication_tokens", "projects"
-  add_foreign_key "project_publication_tokens", "users", column: "created_by_id"
+  add_foreign_key "project_publication_tokens", "accounts", on_delete: :cascade
+  add_foreign_key "project_publication_tokens", "projects", on_delete: :cascade
+  add_foreign_key "project_publication_tokens", "users", column: "created_by_id", on_delete: :cascade
   add_foreign_key "project_service_containers", "projects", on_delete: :cascade
   add_foreign_key "project_service_containers", "service_containers", on_delete: :cascade
   add_foreign_key "project_versions", "projects"
@@ -8017,6 +8017,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_093659) do
   execute <<~SQL
     ALTER TABLE "public"."project_memberships" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."project_memberships" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
+    ALTER TABLE "public"."project_publication_tokens" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."project_publication_tokens" FORCE ROW LEVEL SECURITY;
   SQL
 
   execute <<~SQL
@@ -10340,6 +10345,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_093659) do
   WHERE ((projects.id = project_memberships.project_id) AND (projects.account_id = paid_current_account_id())))) AND (EXISTS ( SELECT 1
    FROM users
   WHERE ((users.id = project_memberships.user_id) AND (users.account_id = paid_current_account_id())))))));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."project_publication_tokens"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
+      WITH CHECK ((paid_tenant_bypass() OR (account_id = paid_current_account_id())));
   SQL
 
   execute <<~SQL
