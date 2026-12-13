@@ -17,6 +17,7 @@ RSpec.describe StaleRunDetectorJob do
       run = reserve_native(goal:)
       original = run.attributes.slice("base_commit_sha", "trigger_type", "pr_followup_count", "closeout_verification_generation")
       old_dispatch = run.external_metadata.fetch("native_queue_dispatch").fetch("id")
+      ActiveJob::Base.queue_adapter.enqueued_jobs.clear
 
       expect { described_class.perform_now }.to have_enqueued_job(ProcessRunQueueJob)
 

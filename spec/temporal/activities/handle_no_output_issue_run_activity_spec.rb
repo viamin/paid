@@ -164,6 +164,7 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
       it "enqueues ProcessRunQueueJob" do
         issue = create(:issue, :in_progress, project: project)
         agent_run = create(:agent_run, :running, project: project, issue: issue)
+        ActiveJob::Base.queue_adapter.enqueued_jobs.clear
 
         expect { activity.execute(agent_run_id: agent_run.id, output_present: false) }
           .to have_enqueued_job(ProcessRunQueueJob)
@@ -1307,6 +1308,7 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
         agent_run = create(:agent_run, :running, project: project, issue: issue,
           iterations: 0, cost_cents: 0)
         agent_run.log!("stdout", credit_error)
+        ActiveJob::Base.queue_adapter.enqueued_jobs.clear
 
         expect { activity.execute(agent_run_id: agent_run.id, output_present: true) }
           .to have_enqueued_job(ProcessRunQueueJob)
