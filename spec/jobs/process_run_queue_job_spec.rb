@@ -249,7 +249,7 @@ RSpec.describe ProcessRunQueueJob do
     [ first_run, second_run ]
   end
 
-  def build_host_registry(fallback_policy: "first_healthy")
+  def build_host_registry(fallback_policy: "first_healthy", api_key_default_host: nil)
     local_backend = instance_double(Containers::Backends::LocalDocker, identifier: "local", all_host_identifiers: [ "local" ], remote?: false, ping: true,
       backing_storage_observation: { reason: "backing_storage_probe_unconfigured" })
     elguapo_backend = instance_double(Containers::Backends::RemoteDocker, identifier: "elguapo", all_host_identifiers: [ "elguapo" ], remote?: true, ping: true,
@@ -258,6 +258,7 @@ RSpec.describe ProcessRunQueueJob do
       backing_storage_observation: { reason: "backing_storage_unsupported" })
     registry = Containers::HostRegistry::Registry.new(
       default_host: "local",
+      api_key_default_host: api_key_default_host,
       fallback_policy: fallback_policy,
       hosts: [
         Containers::HostRegistry::HostDefinition.new(identifier: "local", backend: local_backend, max_concurrent_runs: 2, fallback_enabled: true),
@@ -525,6 +526,45 @@ RSpec.describe ProcessRunQueueJob do
   end
 
   describe "#perform" do
+    # @spec CONTAINER-RUNTIME-089
+    it "selects the API host after binding a runner-agnostic queued run" do
+      project = create(:project)
+      user = project.created_by
+      runner = create(:runner, :api_key, user: user, runner_key: "opencode",
+        provider_api_key: create(:provider_api_key, user: user, api_service_type: "openrouter"),
+        config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
+      user.runners.where.not(id: runner.id).update_all(enabled_for_agent_runs: false)
+      run = create(:agent_run, :queued, project: project, runner: nil)
+      stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
+
+      described_class.new.perform
+
+      expect(run.reload.runner_id).to eq(runner.id)
+      expect(run.external_metadata["planned_container_host"]).to eq("elguapo")
+      expect(run.container_host).to be_nil
+      expect(run).to be_selected_runner_only
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "keeps API-default work on its selected runner when preflight fails" do
+      project = create(:project)
+      user = project.created_by
+      subscription = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+      runner = create(:runner, :api_key, user: user, runner_key: "opencode",
+        provider_api_key: create(:provider_api_key, user: user, api_service_type: "openrouter"),
+        config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
+      user.runners.where.not(id: [ runner.id, subscription.id ]).update_all(enabled_for_agent_runs: false)
+      create(:runner_state, :rate_limited, user: user, runner_name: runner.state_key)
+      run = create(:agent_run, :queued, project: project, runner: runner)
+      stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
+
+      described_class.new.perform
+
+      expect(run.reload.runner_id).to eq(runner.id)
+      expect(run).to be_selected_runner_only
+      expect(run.temporal_workflow_id).to be_nil
+    end
+
     it "falls back to another host with free slots when the preferred host is full" do
       project = create(:project)
       project.created_by.settings.update!(max_concurrent_runs: 20, max_parallel_agents_per_project: 20)

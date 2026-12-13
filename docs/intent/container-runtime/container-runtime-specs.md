@@ -1,5 +1,22 @@
 # EARS Specs: Container Runtime
 
+- [x] **CONTAINER-RUNTIME-089** — When `API_RUNNER_CONTAINER_HOST` names a
+  configured backend, queued runs using an API-key-authenticated runner SHALL
+  default to that backend after runner binding and before host admission.
+  Subscription and unconfigured defaults SHALL remain unchanged. Explicit and
+  stored preferred hosts SHALL take precedence. Invalid configuration SHALL
+  fail clearly; normal compatibility, execution controls, capacity and quotas
+  SHALL remain enforced, and existing running ownership SHALL NOT change.
+  Runs using the API default SHALL snapshot selected-runner-only execution and
+  disable host fallback; explicit or stored preferred selections SHALL retain
+  their existing runner policy and preflight rerouting. Existing container
+  ownership SHALL remain pinned.
+  *Code:* `Containers::HostRegistry`, `Containers::BackendScheduler`,
+  `ProcessRunQueueJob`.
+  *Tests:* `spec/services/containers/host_registry_spec.rb`,
+  `spec/services/containers/backend_scheduler_spec.rb`,
+  `spec/jobs/process_run_queue_job_spec.rb`.
+
 > Testable claims for the shipped container execution, routing, service, and
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
