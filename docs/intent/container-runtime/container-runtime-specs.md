@@ -1216,6 +1216,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   automatic retry or budget renewal, and retain sanitized primary-monitor and
   secondary-cleanup errors separately. A concurrent delete or NotFound SHALL
   be idempotent only when an independent lookup proves owned-container absence.
+  A deferral before a container creation request MAY verify cleanup without a
+  container lookup; after creation is requested, a missing container handle
+  SHALL remain unverified until ownership-bound daemon evidence resolves it.
   No incomplete image SHALL be selectable.
 - [x] **CONTAINER-RUNTIME-066** — When registering a prepared review image,
   Paid SHALL require a successful cleaned-up build and the exact published OCI
