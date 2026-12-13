@@ -33,10 +33,23 @@ RSpec.describe Paid::GoodJobWorker do
 
     it "does not mistake a legitimately long-running fully occupied worker for stalled progress" do
       monitor = described_class.new(now: -> { now }, progress_timeout: 30)
-      occupied = snapshot.merge(process: process.merge(schedulers: [ { active_threads: 1, available_threads: 0 } ]), runnable_jobs: 1)
+      occupied = snapshot.merge(process: process.merge(schedulers: [ { active_threads: 1, available_threads: 0,
+        runnable_jobs: 1, active_executions: 1 } ]), runnable_jobs: 1)
 
       expect(monitor.observe(occupied)).to be_healthy
       expect(monitor.observe(occupied, now: now + 60)).to be_healthy
+    end
+
+    it "degrades boundedly when an occupied pool has waiting work but no active execution owner" do
+      monitor = described_class.new(now: -> { now }, progress_timeout: 30)
+      unowned = snapshot.merge(process: process.merge(schedulers: [ { active_threads: 1, available_threads: 0,
+        runnable_jobs: 1, active_executions: 0 } ]), runnable_jobs: 1)
+
+      expect(monitor.observe(unowned)).to be_healthy
+      expect(monitor.observe(unowned, now: now + 31)).to have_attributes(
+        degraded?: true,
+        reason: :stalled_unowned_queue_progress
+      )
     end
 
     it "degrades boundedly when runnable work waits with an available scheduler thread" do
@@ -66,7 +79,8 @@ RSpec.describe Paid::GoodJobWorker do
 
     it "keeps mixed scheduler pools healthy when only an occupied pool has waiting work" do
       monitor = described_class.new(now: -> { now }, progress_timeout: 30)
-      occupied = { queues: "shadow_evaluation", active_threads: 1, available_threads: 0, runnable_jobs: 1 }
+      occupied = { queues: "shadow_evaluation", active_threads: 1, available_threads: 0,
+        runnable_jobs: 1, active_executions: 1 }
       mixed = snapshot.merge(process: process.merge(schedulers: [ occupied, process[:schedulers].first ]), runnable_jobs: 1)
 
       expect(monitor.observe(mixed)).to be_healthy

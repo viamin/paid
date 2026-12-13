@@ -95,7 +95,8 @@
   scheduler threads SHALL remain healthy. If the worker loses process-record
   visibility, its heartbeat becomes stale, or runnable work waits beyond the
   configured progress window while a thread in that work's eligible scheduler
-  pool is available, the worker
+  pool is available, or the pool reports occupied threads without an active
+  GoodJob execution owned by the process, the worker
   SHALL withdraw readiness and request the existing graceful GoodJob shutdown
   with the same forced-exit deadline as signal shutdown. A blocked shutdown
   SHALL not prevent the watchdog from exiting the process, and a subsequent
@@ -107,7 +108,8 @@
   and retained ownership. Progress in an unrelated pool SHALL not reset a
   stalled pool's window, and idle or occupied intervals SHALL not consume the
   next continuously waiting window. A GoodJob dispatch timestamp SHALL reset
-  the eligible pool's progress window before that execution completes.
+  the eligible pool's progress window before that execution completes. An
+  active owned execution SHALL keep a legitimately occupied pool healthy.
   *Tests:* `spec/lib/paid/good_job_worker_spec.rb`,
   `spec/lib/paid/good_job_worker_shutdown_spec.rb`,
   `spec/lib/paid/good_job_worker/health_snapshot_spec.rb`,

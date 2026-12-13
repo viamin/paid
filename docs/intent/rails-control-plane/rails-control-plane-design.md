@@ -145,7 +145,11 @@ work look stalled, and another pool's completions cannot hide a stalled pool.
 The progress window resets when the pool has no eligible waiting work or no
 available thread. When eligible work continuously waits for an available
 thread in its pool without a bounded GoodJob dispatch or completion update, or when the GoodJob process heartbeat is stale, the
-worker withdraws readiness. In development, it requests GoodJob's graceful shutdown
+worker withdraws readiness. A pool that reports occupied threads while it has
+eligible waiting work but no active GoodJob execution owned by this process is
+also non-progressing after the same bounded window. An active owned execution
+continues to distinguish a legitimate long-running job from that stale pool
+observation. In development, it requests GoodJob's graceful shutdown
 only after degradation persists across fresh observations for thirty seconds;
 a healthy observation resets confirmation and restores readiness with its original
 boot revision before recovery.
