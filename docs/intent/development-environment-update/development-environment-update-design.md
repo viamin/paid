@@ -19,6 +19,27 @@ reading GitHub changes or launching `bin/dev-update`. This leaves explicit
 operator adoption and recovery available without making automatic updates
 responsible for choosing a new known-good revision (MAIN-CI-010).
 
+## Persistent Editor Cache Retention
+
+Devcontainer startup runs `.devcontainer/prune-editor-cache.py --apply` against
+the persistent `/vscode/vscode-server` volume. Image builds cannot reclaim that
+runtime volume. Routine cleanup removes only entries older than seven days,
+retaining the two newest server installations per architecture and two highest
+numeric extension versions per platform. Installed extensions, server links and
+live process command lines, executable paths, mapped files and open files remain
+protected. Unknown entries, directory symlinks and user/session data stay intact.
+If a same-UID process's memory mappings or file descriptors cannot be read,
+cleanup skips deletion because active editor assets cannot be ruled out.
+Removal uses directory descriptors and refuses redirected cleanup roots.
+
+A nonblocking lock serializes cleanup. Startup bounds it to 15 seconds, followed
+by a two-second termination grace period; a visible warning allows startup to
+continue after failure or timeout. Partial cleanup is safe to repeat. Without
+`--apply` the command only previews. An operator may use `--min-age-days 0` for
+one-time cleanup with the same version and active-use protections. Docker images,
+workspaces and database volumes are outside this command's scope
+(DEVELOPMENT-ENVIRONMENT-UPDATE-023).
+
 ## Source Integration and Operating Adoption
 
 Source integration and operating adoption are separate outcomes. A repository

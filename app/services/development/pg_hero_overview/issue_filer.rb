@@ -391,9 +391,10 @@ module Development
           end
         elsif issue.state != "open"
           return unless repair.scanner_closed_at? && issue.body.to_s.include?(closure_marker) && members.any? { |row| reopenable?(row) }
-          write_issue(issue.number, state: "open", body: refreshed_body(repair, members, issue))
+          response = write_issue(issue.number, state: "open", body: refreshed_body(repair, members, issue))
+          retained_intent = record_reopen_intent(repair, response)
           repair.update!(resolved_at: nil, scanner_closed_at: nil, issue_last_updated_at: @now.call)
-          @client.add_comment(@project.full_name, issue.number, "Covered finding observed again; reopening.") unless @dry_run
+          @client.add_comment(@project.full_name, issue.number, "Covered finding observed again; reopening.") unless @dry_run || retained_intent
           @counts[:reopened] += 1
         else
           repair.update!(resolved_at: nil, scanner_closed_at: nil) if repair.resolved_at? || repair.scanner_closed_at?
@@ -430,6 +431,15 @@ module Development
 
       def write_issue(number, **attributes)
         @client.update_issue(@project.full_name, number, **attributes) unless @dry_run
+      end
+
+      # @spec ISSUE-REOPEN-REVIEW-006
+      def record_reopen_intent(repair, response)
+        return false unless response&.respond_to?(:id)
+
+        local = @project.issues.find_by(github_issue_id: response.id,
+          github_number: repair.github_issue_number, is_pull_request: false)
+        local && Issues::ReopenReviewEvidence.new(local).record_publication(repair:, github_issue: response)
       end
 
       def repair_body(repair, members)

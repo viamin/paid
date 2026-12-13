@@ -404,19 +404,18 @@ module Containers
 
     # Installs a pre-commit git hook inside the container.
     #
-    # The pre-commit hook runs lint + tests so the agent gets immediate
-    # feedback and can fix issues before the commit succeeds. No pre-push
-    # hook is installed because the push is a system operation that runs
-    # after the agent has exited — the agent cannot fix push-time failures.
+    # The pre-commit hook runs the supplied checks so the agent gets immediate
+    # feedback before committing. No pre-push hook is installed because the
+    # system pushes only after the agent exits.
     #
     # Checks whether the command binary is on PATH before running (via
     # `command -v`); when the binary is missing the hook prints a warning
     # and exits successfully.
-    # Existing hooks (from Husky, Lefthook, etc.) are never overwritten.
+    # Repository-owned hooks (from Husky, Lefthook, etc.) are never overwritten.
     #
     # +lint_command+ and +test_command+ accept a single command string or an
     # array of command strings — the array form lets polyglot repos run each
-    # language's suite in its own availability-checked block.
+    # language's command in its own availability-checked block.
     #
     # @param lint_command [String, Array<String>] one or more lint commands
     # @param test_command [String, Array<String>] one or more test commands

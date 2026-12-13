@@ -51,8 +51,6 @@ RSpec.describe PromptAssembly::BuildIssuePrompt do
     expect(result.text).to include(issue.body)
   end
 
-
-
   def assembly_project(detected_languages: [], feature_flags_pattern: false, paid_local_activation: true)
     OpenStruct.new(
       full_name: "owner-1/repo-1",
