@@ -116,6 +116,10 @@ RSpec.describe AgentRuns::ManualIssueCreatePrRetryPolicy do
 
     project.update!(paused: false, scheduler_paused_at: Time.current)
     expect(policy.assess(run)).to have_attributes(eligible?: false, reason: :project_or_issue_paused)
+
+    project.update!(scheduler_paused_at: nil)
+    project.account.update!(scheduler_paused_at: Time.current)
+    expect(policy.assess(run)).to have_attributes(eligible?: false, reason: :project_or_issue_paused)
   end
 
   it "refuses recovery when the current hard-stop cost budget is exhausted" do

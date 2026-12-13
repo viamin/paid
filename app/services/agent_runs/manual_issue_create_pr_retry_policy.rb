@@ -9,10 +9,32 @@ module AgentRuns
     Assessment = Data.define(:eligible?, :reason, :attempt, :existing_run)
 
     class << self
+      def recovery_candidates(project, paused_since:)
+        paused_run_ids = OrchestrationDecision.where(
+          project:, decision_type: "manual_issue_create_pr_failed_run_retry", created_at: paused_since..
+        ).where("inputs ->> 'reason' = ?", "project_or_issue_paused").select(:agent_run_id)
+
+        project.agent_runs.where(
+          status: AgentRun::FAILURE_STATUSES, trigger_type: "manual", goal: "create_pr",
+          source_pull_request_number: nil
+        ).where(id: paused_run_ids).where.not(issue_id: nil)
+      end
+
       def manual_issue_create_pr_run?(agent_run)
         agent_run.manual? && agent_run.create_pr_goal? && agent_run.issue_id.present? &&
           agent_run.source_pull_request_number.blank?
       end
+    end
+
+    def schedule(agent_run)
+      RetryableAttempts::RetryAttempt.new(
+        policy: self,
+        decision_point: "manual_issue_create_pr_failed_run_retry"
+      ).schedule(
+        attempt: agent_run,
+        job_class: RetryFailedManualIssueCreatePrJob,
+        delay: RetryFailedManualRunJob.method(:retry_delay)
+      )
     end
 
     def assess(agent_run, retry_number: next_attempt(agent_run))
@@ -115,7 +137,8 @@ module AgentRuns
     end
 
     def paused?(agent_run)
-      agent_run.project.paused? || agent_run.project.scheduler_paused? || agent_run.project.quality_paused? || agent_run.issue.paused?
+      agent_run.project.paused? || agent_run.project.scheduler_paused? || agent_run.project.quality_paused? ||
+        agent_run.project.account.scheduler_paused? || agent_run.issue.paused?
     end
 
     def cost_budget_allows_recovery?(agent_run)

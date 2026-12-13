@@ -142,8 +142,11 @@
   system SHALL create at most one queued manual successor through the shared
   locked retry mechanism, retaining source, actor, runner, and bounded lineage
   without enabling unrelated discovery. It SHALL recheck source eligibility,
-  trust, dependencies, active ownership, policy, opt-out, pauses, and the
-  current hard-stop project cost budget. Partial
+  trust, dependencies, active ownership, policy, opt-out, project and account
+  scheduler pauses, other project or issue pauses, and the current hard-stop
+  project cost budget. When a GitHub credential recovery automatically clears
+  its project scheduler pause, the system SHALL re-evaluate eligible failed
+  manual issue recovery without consuming lineage while paused. Partial
   work, changed source, active issue ownership (including a rate-limited sibling
   with any goal that can resume in place), duplicate delivery, or execution
   budget exhaustion SHALL refuse blind replacement. The final eligibility
@@ -155,10 +158,12 @@
   remain distinct inspectable decisions. A declined job enqueue SHALL record
   a refusal without reporting scheduling or consuming retry lineage.
   *Code:* `AgentRuns::ManualIssueCreatePrRetryPolicy`,
+  `GithubTokens::AutoResumeProjects`,
   `RetryableAttempts::RetryAttempt#schedule`,
   `RetryFailedManualIssueCreatePrJob`, `Activities::QueueAgentRunActivity`,
   `Issues::EnqueueEligible`, `Tools::TriggerAgentRun`.
   *Test:* `spec/services/agent_runs/manual_issue_create_pr_retry_policy_spec.rb`,
+  `spec/services/github_tokens/auto_resume_projects_spec.rb`,
   `spec/jobs/retry_failed_manual_issue_create_pr_job_spec.rb`,
   `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
   `spec/services/issues/enqueue_eligible_spec.rb`,
