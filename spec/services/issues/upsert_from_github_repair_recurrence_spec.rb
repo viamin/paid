@@ -88,6 +88,23 @@ RSpec.describe Issues::UpsertFromGithub do
   end
 
   # @spec ISSUE-REOPEN-REVIEW-006
+  it "retains intent when GitHub returns its revision as an ISO-8601 string" do
+    close_recovered_repair
+    allow(client).to receive(:update_issue) do |_, _, **attributes|
+      attributes.each { |key, value| remote.public_send("#{key}=", value) }
+      remote.updated_at += 1.second
+      remote.dup.tap { |response| response.updated_at = remote.updated_at.iso8601 }
+    end
+
+    recur
+    synchronize
+
+    expect(issue.paid_state).to eq("new")
+    expect(AccountActivityEvent.where(subject: issue).last.metadata).to include(
+      "reopen_review" => "retain_intent", "revision" => remote.updated_at.iso8601)
+  end
+
+  # @spec ISSUE-REOPEN-REVIEW-006
   it "does not reuse consumed scanner evidence for a later external reopening" do
     close_recovered_repair
     recur

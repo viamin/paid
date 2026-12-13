@@ -32,6 +32,9 @@ module Issues
     def record_publication(repair:, github_issue:)
       return false unless valid_response?(github_issue)
 
+      revision = revision_timestamp(github_issue.updated_at)&.getutc&.iso8601
+      return false unless revision
+
       issue.with_lock do
         reviewed_scope = scope(repair:, body: github_issue.body, title: github_issue.title)
         decision = current_decision(reviewed_scope)
@@ -40,11 +43,11 @@ module Issues
         publication = record("scanner_publication", reviewed_scope,
           "decision_event_id" => decision.id, "repair_id" => repair.id,
           "body_sha256" => Digest::SHA256.hexdigest(github_issue.body),
-          "revision" => github_issue.updated_at.getutc.iso8601)
+          "revision" => revision)
         if issue.paid_state == "new" && resumable?
           record("retain_intent", reviewed_scope,
             "decision_event_id" => decision.id, "publication_event_id" => publication.id,
-            "revision" => github_issue.updated_at.getutc.iso8601)
+            "revision" => revision)
         end
         true
       end
@@ -103,10 +106,17 @@ module Issues
 
     def valid_response?(response)
       return false unless %i[id number title body state updated_at].all? { |key| response.respond_to?(key) }
-      return false unless response.updated_at.respond_to?(:getutc)
       return false unless response.id == issue.github_issue_id && response.number == issue.github_number
 
       response.state == "open" && response.body.is_a?(String) && response.title.present?
+    end
+
+    def revision_timestamp(value)
+      return value if value.respond_to?(:getutc)
+
+      Time.iso8601(value) if value.is_a?(String)
+    rescue ArgumentError
+      nil
     end
 
     def resumable?
