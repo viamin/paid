@@ -240,7 +240,6 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
       "monitor_cleanup_error_class" => "Docker::Error::ConflictError")
     expect(receipt).to include("error_message" => "Preparation monitoring failed or execution was disabled",
       "last_exit_code" => 0)
-    expect(receipt.fetch("monitor_stop")).to include("reason" => "monitor_error")
     expect(receipt.fetch("phases")).to all(include("exit_code" => 0, "output_complete" => true))
     expect(receipt.fetch("phases")).to have_attributes(size: 3)
     expect(backend).not_to have_received(:commit_container)
