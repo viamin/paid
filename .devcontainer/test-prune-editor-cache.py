@@ -1,20 +1,19 @@
 """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-023: retain live and recent editor assets."""
-import importlib.util
 import contextlib
 import fcntl
+import importlib.util
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
-
 
 SCRIPT = Path(__file__).with_name("prune-editor-cache.py")
 SPEC = importlib.util.spec_from_file_location("prune", SCRIPT)
@@ -148,10 +147,37 @@ class CleanupSafetyTest(unittest.TestCase):
 
     def test_inspection_failure_aborts_without_deleting(self):
         oldest = self.servers()[0]
-        with patch.object(prune, "process_references", side_effect=RuntimeError("unreadable process")):
-            with self.assertRaises(RuntimeError):
-                prune.prune(self.root, self.home, apply=True)
+        with patch.object(prune, "process_references", side_effect=RuntimeError("unreadable process")), self.assertRaises(RuntimeError):
+            prune.prune(self.root, self.home, apply=True)
         self.assertTrue(oldest.exists())
+
+    def test_unreadable_maps_keeps_other_live_reference_checks(self):
+        process = self.home / "123"
+        process.mkdir()
+        (process / "cmdline").write_bytes(b"worker")
+        (process / "exe").symlink_to("/bin/sh")
+        (process / "cwd").symlink_to(self.home)
+        (process / "fd").mkdir()
+        open_file = process / "fd/2"
+        open_file.symlink_to("/vscode/vscode-server/bin/retained-server")
+        original_iterdir = Path.iterdir
+        original_read_text = Path.read_text
+
+        def entries(path):
+            if path == Path("/proc"):
+                return iter([process])
+            return original_iterdir(path)
+
+        def read_text(path, *args, **kwargs):
+            if path == process / "maps":
+                raise PermissionError
+            return original_read_text(path, *args, **kwargs)
+
+        with patch.object(Path, "iterdir", entries), patch.object(Path, "read_text", read_text):
+            references = prune.process_references()
+
+        self.assertIn("worker", references)
+        self.assertIn("/vscode/vscode-server/bin/retained-server", references)
 
     def test_closed_descriptor_does_not_hide_other_open_files(self):
         process = self.home / "123"
@@ -186,9 +212,9 @@ class CleanupSafetyTest(unittest.TestCase):
             patch.object(os, "setegid", side_effect=lambda value: changes.append(("gid", value))),
             patch.object(Path, "iterdir", return_value=iter([Path("/proc/123")])),
             patch.object(Path, "read_bytes", side_effect=PermissionError),
+            self.assertRaises(RuntimeError),
         ):
-            with self.assertRaises(RuntimeError):
-                prune.process_references()
+            prune.process_references()
         self.assertEqual(changes, [("gid", 1000), ("uid", 1000), ("uid", 0), ("gid", 0)])
 
     def test_startup_continues_after_cleanup_failure(self):
@@ -207,7 +233,7 @@ class CleanupSafetyTest(unittest.TestCase):
             executable.chmod(0o755)
         result = subprocess.run(
             ["/bin/sh", "-c", command], cwd=self.home,
-            env={**os.environ, "PATH": str(fake_bin)}, capture_output=True, text=True, timeout=5)
+            env={**os.environ, "PATH": str(fake_bin)}, capture_output=True, check=False, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("WARNING: editor cache cleanup incomplete", result.stdout)
         self.assertIn("startup-continued", result.stdout)

@@ -1,16 +1,15 @@
-#!/usr/bin/env python3
 """Prune old editor downloads and servers; dry-run unless --apply is supplied."""
 # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-023
 import argparse
-from collections import defaultdict
 import fcntl
 import os
-from pathlib import Path
 import pwd
 import re
 import shutil
 import stat
 import time
+from collections import defaultdict
+from pathlib import Path
 
 
 def obsolete(entries, protected, now, min_age_days=7, versions=None):
@@ -41,7 +40,12 @@ def process_references():
             try:
                 references.append((process / "cmdline").read_bytes().decode(errors="replace"))
                 if process.stat().st_uid == owner_uid:
-                    references.append((process / "maps").read_text())
+                    try:
+                        references.append((process / "maps").read_text())
+                    except PermissionError:
+                        # Restricted /proc mounts can hide maps from a same-UID
+                        # process; inspect its executable and open descriptors below.
+                        pass
                     for link in [process / "exe", process / "cwd", *(process / "fd").iterdir()]:
                         try:
                             references.append(os.readlink(link))
