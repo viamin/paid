@@ -43,7 +43,9 @@ class AgentRunsController < ApplicationController
   def resume_scheduler
     authorize current_account, :update?
     if current_account.scheduler_paused?
+      paused_since = current_account.scheduler_paused_at
       current_account.update!(scheduler_paused_at: nil)
+      AgentRuns::RearmManualIssueRecovery.call(projects: current_account.projects, paused_since:)
       ProcessRunQueueJob.perform_later
     end
     redirect_to agent_runs_path, notice: "Scheduler resumed."

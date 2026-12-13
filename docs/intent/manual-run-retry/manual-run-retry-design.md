@@ -201,7 +201,9 @@ opt-out, project, account, or issue pause, and the current hard-stop project
 cost budget. A GitHub credential pause refuses admission while the project is
 paused. When credential recovery automatically resumes the project,
 `GithubTokens::AutoResumeProjects` re-evaluates its still-failed manual issue
-implementations so the transient pause defers rather than discards recovery.
+implementations so the transient pause defers rather than discards recovery. If
+the account scheduler remains paused at that point, account scheduler resume
+performs the same re-evaluation for deferrals recorded during its pause.
 Active ownership covers every goal for the issue. A rate-limited sibling retains
 its slot while waiting to resume, even when its goal differs from `create_pr`.
 The successor claim rechecks eligibility under the existing issue row admission

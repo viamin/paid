@@ -9,15 +9,15 @@ module AgentRuns
     Assessment = Data.define(:eligible?, :reason, :attempt, :existing_run)
 
     class << self
-      def recovery_candidates(project, paused_since:)
+      def recovery_candidates(projects, paused_since:)
         paused_run_ids = OrchestrationDecision.where(
-          project:, decision_type: "manual_issue_create_pr_failed_run_retry", created_at: paused_since..
+          project_id: projects.select(:id), decision_type: "manual_issue_create_pr_failed_run_retry", created_at: paused_since..
         ).where("inputs ->> 'reason' = ?", "project_or_issue_paused").select(:agent_run_id)
 
-        project.agent_runs.where(
+        AgentRun.where(project_id: projects.select(:id),
           status: AgentRun::FAILURE_STATUSES, trigger_type: "manual", goal: "create_pr",
           source_pull_request_number: nil
-        ).where(id: paused_run_ids).where.not(issue_id: nil)
+        ).where(id: paused_run_ids).where.not(issue_id: nil).includes(project: :account, issue: :project)
       end
 
       def manual_issue_create_pr_run?(agent_run)

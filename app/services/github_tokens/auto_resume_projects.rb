@@ -19,7 +19,7 @@ module GithubTokens
         paused_since = project.scheduler_paused_at
         next unless resume_project(project)
 
-        rearm_manual_issue_recovery(project, paused_since:)
+        AgentRuns::RearmManualIssueRecovery.call(projects: Project.where(id: project.id), paused_since:)
         resumed_ids << project.id
       end
 
@@ -56,13 +56,6 @@ module GithubTokens
         error: e.message
       )
       false
-    end
-
-    def rearm_manual_issue_recovery(project, paused_since:)
-      policy = AgentRuns::ManualIssueCreatePrRetryPolicy.new
-      AgentRuns::ManualIssueCreatePrRetryPolicy.recovery_candidates(project, paused_since:).find_each do |agent_run|
-        policy.schedule(agent_run)
-      end
     end
 
     def paused_projects
