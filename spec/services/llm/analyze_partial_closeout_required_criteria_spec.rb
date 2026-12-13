@@ -226,6 +226,20 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
         expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure)
       end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "rejects a fresh extraction smaller than a recorded scope without an inventory" do
+        legacy = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+        legacy.update!(reconciliation: { "assessment" => {
+          "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+          "criteria" => response(source_criteria).fetch("criteria"), "gaps" => []
+        } })
+        allow(Llm::Request).to receive(:call).and_return(
+          Struct.new(:output).new({ "criteria" => native_criteria }.to_json)
+        )
+
+        expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure)
+      end
     end
 
     # @spec PARTIAL-CLOSEOUT-066

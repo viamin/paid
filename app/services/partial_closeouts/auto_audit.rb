@@ -171,7 +171,7 @@ module PartialCloseouts
 
     def refreshable_assessment?(assessment)
       AuditRefreshNeeded.binding_repair?(issue:, assessment:) ||
-        !Assessment.current_inventory?(assessment.assessment)
+        Assessment.provenance_mismatch?(assessment.assessment)
     end
 
     def retryable_failure?(run)

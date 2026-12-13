@@ -13,7 +13,10 @@ module PartialCloseouts
       # A current packet with a truncated residual has not repaired the
       # recorded incomplete input. It must not schedule another bounded audit.
       return false if recovery.code == :input_incomplete
-      return true unless Assessment.current_inventory?(assessment.assessment)
+      # A recorded inventory that is not bound to this intent revision cannot
+      # authorize closure, so obtain a current inventory instead. A record
+      # without any inventory keeps the refusal below.
+      return true if Assessment.provenance_mismatch?(assessment.assessment)
       return true if binding_repair?(issue:, assessment:)
       return true if recovery.recovered?
       return false unless assessment.closeout_state == "accepted_awaiting_github_closure"

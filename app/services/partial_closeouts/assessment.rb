@@ -99,23 +99,56 @@ module PartialCloseouts
       []
     end
 
+    # A fresh extraction for an unchanged intent revision may not shrink the
+    # recorded scope. The recorded scope is the recorded inventory when one
+    # exists and the distinct recorded criteria otherwise: legacy records kept
+    # their scope in `criteria` alone, and must still bound the next
+    # extraction. The bound is a size, not an identity set; identity binding
+    # belongs to the current inventory, which the verdict must reproduce
+    # exactly once per entry.
     # @spec PARTIAL-CLOSEOUT-066
     def self.inventory_size_floor_for(issue)
       intent_revision = intent_revision_for(issue)
       AgentRun.where(issue:).where("reconciliation ? 'assessment'").pluck(:reconciliation).filter_map do |reconciliation|
         assessment = reconciliation.to_h["assessment"].to_h.deep_stringify_keys
-        inventory = assessment["criterion_inventory"]
-        inventory.size if assessment["intent_revision"] == intent_revision && valid_inventory?(inventory)
+        recorded_scope_size(assessment) if assessment["intent_revision"] == intent_revision
       end.max.to_i
     end
 
+    def self.recorded_scope_size(assessment)
+      inventory = assessment["criterion_inventory"]
+      inventory_size = valid_inventory?(inventory) ? inventory.size : 0
+
+      [ inventory_size, recorded_criterion_size(assessment) ].max
+    end
+
+    def self.recorded_criterion_size(assessment)
+      Array(assessment["criteria"]).filter_map { |criterion|
+        text = criterion["criterion"].to_s.strip if criterion.is_a?(Hash)
+        text if text.present?
+      }.uniq.size
+    end
+
     # An inventory is authoritative only after the separate source-intent
-    # assessment bound it to this revision. Legacy criterion lists can remain
-    # visible, but cannot seed or authorize a reduced completion assessment.
+    # assessment bound it to this revision. A legacy criterion list can remain
+    # visible, but it is no accepted projection: it cannot seed or authorize a
+    # reduced completion assessment, and it asks the bounded audit path for a
+    # current inventory instead.
     # @spec PARTIAL-CLOSEOUT-066
     def self.current_inventory?(assessment)
       valid_inventory?(assessment["criterion_inventory"]) &&
         assessment["criterion_inventory_source_revision"] == assessment["intent_revision"]
+    end
+
+    # A recorded inventory that is not bound to this intent revision cannot be
+    # reused for it, so it asks for a bounded refresh instead. A record without
+    # any inventory keeps the existing refusal: it carries no scope to refresh
+    # from, and treating it as refreshable would let one evidence generation
+    # queue audit after audit for a record that can never gain provenance.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.provenance_mismatch?(assessment)
+      valid_inventory?(assessment["criterion_inventory"]) &&
+        assessment["criterion_inventory_source_revision"] != assessment["intent_revision"]
     end
 
     # A report-only acceptance audit has no result commit of its own. Bind its

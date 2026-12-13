@@ -1215,15 +1215,18 @@ verdict states to choose its scope. A first or revised-intent verdict cannot est
 its own inventory. Both requests share the existing bounded assessment timeout.
 An empty inventory or source intent beyond the existing evidence bound cannot
 authorize closure. For an unchanged intent revision, deterministic code rejects
-a fresh extraction with fewer criteria than any recorded inventory and requires
-every current identity exactly once in the verdict. This prevents a successful
-scoped native check from erasing a release, adoption, human, or external
-obligation. An intent revision creates a fresh inventory and retains the older
-assessment as history. Legacy or provenance-mismatched inventories stay visible
-but cannot authorize closure and trigger the bounded audit path to obtain a
-current inventory. An optimistic malformed report may still request the existing
-bounded binding-repair audit when all required measured evidence is ready; this
-does not make the old report eligible for closure.
+a fresh extraction with fewer criteria than the recorded scope — the recorded
+inventory, or the distinct recorded criteria when no inventory was recorded —
+and requires every current identity exactly once in the verdict. This prevents
+a successful scoped native check from erasing a release, adoption, human, or
+external obligation. An intent revision creates a fresh inventory and retains
+the older assessment as history. A legacy or provenance-mismatched inventory
+stays visible but is not an accepted projection: it cannot authorize automatic
+or owner closeout, and it asks the bounded audit path for a current inventory.
+A record without any inventory keeps the existing refusal, because it carries
+no scope to refresh from. An optimistic malformed report may still request the
+existing bounded binding-repair audit when all required measured evidence is
+ready; this does not make the old report eligible for closure.
 Current owner state is resolved from the project-scoped issue record, so a
 closed child cannot silently satisfy an unmet criterion. The assessment also
 records a classification (`awaiting_final_audit`, `blocked_implementation`,
