@@ -35,7 +35,6 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
       monitor_cleanup_started << true
       raise Docker::Error::ConflictError, "already deleting"
     end
-    allow(backend).to receive(:get_container).and_raise(Docker::Error::NotFoundError.new("gone"))
     allow(backend).to receive(:exec_in_container) do |_container, _command, **_options, &output|
       if await_monitor_cleanup
         Timeout.timeout(5) { monitor_cleanup_started.pop }
@@ -247,6 +246,7 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
 
   # @spec CONTAINER-RUNTIME-065
   it "finalizes a monitor-thread exception and retains its cleanup conflict" do
+    stub_const("ReviewDependencyImages::Build::MONITOR_INTERVAL_SECONDS", 0.05)
     monitor_exception_with_cleanup_conflict
 
     expect { described_class.call(build: record, backend: backend) }.not_to raise_error
@@ -256,7 +256,11 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
     expect(receipt).to include("attempt_consumed" => true, "cleanup_verified" => true,
       "monitor_error_class" => "Docker::Error::ServerError",
       "monitor_cleanup_error_class" => "Docker::Error::ConflictError")
-    expect(receipt.fetch("phases")).not_to be_empty
+    expect(receipt).to include("error_message" => "Preparation monitoring failed or execution was disabled",
+      "last_exit_code" => 0)
+    expect(receipt.fetch("phases")).to all(include("exit_code" => 0, "output_complete" => true))
+    expect(receipt.fetch("phases")).to have_attributes(size: 3)
+    expect(backend).not_to have_received(:commit_container)
   end
 
   it "verifies cleanup after a concurrent deletion conflict" do
