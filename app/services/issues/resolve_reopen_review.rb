@@ -29,9 +29,14 @@ module Issues
         return Result.new(status: :stale, message: "The issue changed after this review opened. Refresh and validate the current revision.") unless current_revision?
         return Result.new(status: :active_work, message: "An existing run must be reconciled before this reopen review can resume work.") if active_run?
 
+        metadata = { "reopen_review" => "resume_work", "reason" => reason, "revision" => revision }
+        if ProjectPolicy.new(actor, issue.project).run_agent?
+          scope = ReopenReviewEvidence.new(issue).scope
+          metadata["reopen_review_scope"] = scope if scope
+        end
         AccountActivityEvent.create!(
           account: issue.project.account, actor:, subject: issue, action: "issue.updated",
-          metadata: { "reopen_review" => "resume_work", "reason" => reason, "revision" => revision }
+          metadata:
         )
         issue.update!(paid_state: "new")
       end
