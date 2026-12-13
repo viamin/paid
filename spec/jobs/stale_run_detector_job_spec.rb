@@ -907,10 +907,13 @@ RSpec.describe StaleRunDetectorJob do
           external_metadata: { "capacity_park_reason" => "account_provisioning_rate_limit" })
 
         described_class.perform_now
+        described_class.perform_now
 
         expect(run.reload.status).to eq("rate_limited")
         expect(run.started_at).to be_present
-        expect(run.agent_run_logs.last.content).to include("ownership reconciliation")
+        expect(run.reconciliation.dig("capacity_recovery", "disposition"))
+          .to eq("ownership_reconciliation_required")
+        expect(run.agent_run_logs.where("content LIKE ?", "%ownership reconciliation%").count).to eq(1)
       end
     end
   end

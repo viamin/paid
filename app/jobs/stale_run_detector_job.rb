@@ -396,7 +396,9 @@ queue_as :within_30_seconds
       return :skip unless agent_run.status == "rate_limited"
       return :skip if agent_run.rate_limited_until.blank? || agent_run.rate_limited_until > Time.current
       if native_closeout_verification?(agent_run) && native_recovery_owns_resources?(agent_run)
-        agent_run.log!("system", "Native closeout recovery requires ownership reconciliation")
+        if record_native_recovery_ownership_disposition(agent_run)
+          agent_run.log!("system", "Native closeout recovery requires ownership reconciliation")
+        end
         log_skip(agent_run, "native_recovery_requires_ownership_reconciliation")
         return :skip
       end
@@ -478,6 +480,15 @@ queue_as :within_30_seconds
       agent_run.container_id.present? || agent_run.service_container_ids.present? ||
       agent_run.service_environment.present? || agent_run.temporal_workflow_id.present? ||
       agent_run.external_metadata.dig(TechnicalPrerequisites::ExecutionAdmission::DISPATCH_KEY).present?
+  end
+
+  def record_native_recovery_ownership_disposition(agent_run)
+    recovery = agent_run.reconciliation.to_h.fetch("capacity_recovery", {})
+    return false if recovery["disposition"] == "ownership_reconciliation_required"
+
+    agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+      "capacity_recovery" => recovery.merge("disposition" => "ownership_reconciliation_required")
+    ))
   end
 
   def recovery_supersession_message(agent_run)
