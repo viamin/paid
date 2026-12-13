@@ -109,7 +109,10 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     presented_ids = PartialCloseouts::Assessment.call(issue).criteria.filter_map { |entry| entry["criterion_id"] }
     expect(presented_ids).to be_empty
 
-    refreshed = response(native + [ release ]).merge("criterion_inventory" => inventory_for(native + [ release ]))
+    refreshed = response(native + [ release ]).merge(
+      "criterion_inventory" => inventory_for(native + [ release ]),
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue)
+    )
     expect(service.send(:valid_assessment?, refreshed)).to be(true)
 
     agent_run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(agent_run, refreshed) })
