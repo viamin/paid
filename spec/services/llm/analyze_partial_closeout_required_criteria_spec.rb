@@ -259,6 +259,11 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
         expect(result.fetch("criterion_inventory")).to eq(inventory)
         expect(Llm::Request).to have_received(:call).once
+        agent_run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(agent_run, result) })
+        snapshot = agent_run.reconciliation.fetch("assessment")
+
+        expect(PartialCloseouts::Assessment.inventory_complete?(snapshot)).to be(true)
+        expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to eq(inventory)
       end
     end
 
