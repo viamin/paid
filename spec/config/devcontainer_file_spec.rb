@@ -92,13 +92,23 @@ RSpec.describe DevcontainerFile, :no_db do
     expect(command).to include("bash .devcontainer/ensure-networks-and-qdrant.sh")
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-023
+  it "bounds editor cleanup and exercises its retention and deletion contracts" do
+    expect(devcontainer.fetch("postStartCommand")).to include(
+      "sudo -n timeout --kill-after=2s 15s python3 .devcontainer/prune-editor-cache.py --apply",
+      "WARNING: editor cache cleanup incomplete; continuing startup"
+    )
+    output, status = Open3.capture2e("python3", Rails.root.join(".devcontainer/test-prune-editor-cache.py").to_s)
+    expect(status).to be_success, output
+  end
+
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
   it "delegates managed startup and preserves executor transition ownership" do
     Dir.mktmpdir do |workspace|
       root = Pathname.new(workspace)
       prepare_startup_workspace(root)
 
-      output, status = Open3.capture2e("sh", "-c", devcontainer.fetch("postStartCommand"), chdir: workspace)
+      output, status = Open3.capture2e({ "PATH" => "#{workspace}:#{ENV.fetch("PATH")}" }, "sh", "-c", devcontainer.fetch("postStartCommand"), chdir: workspace)
       expect(status).to be_success, output
       expect(output).to eq("setup\n")
 
@@ -116,6 +126,9 @@ RSpec.describe DevcontainerFile, :no_db do
   def prepare_startup_workspace(root)
     %w[bin .devcontainer tmp/dev-worker-generations].each { |dir| root.join(dir).mkpath }
     root.join(".devcontainer/ensure-networks-and-qdrant.sh").write("")
+    # Never run real editor cleanup while testing application startup.
+    root.join("sudo").write("#!/bin/sh\nexit 0\n")
+    root.join("sudo").chmod(0o755)
     FileUtils.cp(Rails.root.join(".devcontainer/start-application.sh"), root.join(".devcontainer"))
     { "bin/setup" => "setup", "python3" => "managed-startup" }.each do |path, message|
       root.join(path).write("#!/bin/sh\necho #{message}\n")
