@@ -8,6 +8,7 @@ RSpec.describe "dashboard/_active_runs", :no_db, type: :view do
   let(:run) do
     Struct.new(
       :status,
+      :container_host,
       :project,
       :issue,
       :custom_prompt,
@@ -21,6 +22,7 @@ RSpec.describe "dashboard/_active_runs", :no_db, type: :view do
       keyword_init: true
     ).new(
       status: "running",
+      container_host: "hetzner-trial",
       project: project,
       issue: issue,
       custom_prompt: nil,
@@ -55,6 +57,8 @@ RSpec.describe "dashboard/_active_runs", :no_db, type: :view do
     row = fragment.at_css("tr#agent_run_123_dashboard_row")
 
     expect(headers).to include("Priority")
+    expect(headers).to include("Environment")
+    expect(row.css("td")[headers.index("Environment")].text.squish).to eq("hetzner-trial")
     expect(row).to be_present
     expect(row.text).to include("2 - P1")
     expect(row.text).to include("Issue #42")
@@ -74,6 +78,16 @@ RSpec.describe "dashboard/_active_runs", :no_db, type: :view do
     expect(row.text).to include("PR Creation")
     expect(row.text).to include("Review Feedback")
     expect(row.at_css(".focus-badge")).to be_present
+  end
+
+  # @spec AGENT-RUNS-INDEX-006
+  it "escapes the stored environment identifier" do
+    run.container_host = "<script>alert(1)</script>"
+
+    render partial: "dashboard/active_run_row", locals: { run: run, runner_displays: {} }
+
+    expect(Nokogiri::HTML.fragment(rendered).css("script")).to be_empty
+    expect(rendered).to include("&lt;script&gt;")
   end
 
   it "omits the focus badge when the run is general" do
