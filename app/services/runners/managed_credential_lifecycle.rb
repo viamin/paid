@@ -380,10 +380,6 @@ module Runners
         file = File.open(lockfile, File::WRONLY | File::CREAT, 0o600)
         acquired = acquire_lock_with_timeout(file, timeout)
         unless acquired
-          if runner_key.to_s == "claude"
-            file.close
-            raise CredentialBusyError, "Managed Claude credential is busy"
-          end
           Rails.logger.warn(message: "runners.managed_credential_lifecycle.lease_timeout",
             runner_key: runner_key, credential_id: credential&.id, lock_timeout_seconds: timeout)
         end
