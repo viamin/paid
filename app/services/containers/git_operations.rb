@@ -358,11 +358,11 @@ module Containers
 
     # @spec PARTIAL-CLOSEOUT-072
     def apply_unified_patch(patch)
-      check = container_service.execute([ "git", "apply", "--check", "--whitespace=error" ], timeout: DEFAULT_CLONE_TIMEOUT,
+      check = container_service.execute([ "git", "apply", "--check" ], timeout: DEFAULT_CLONE_TIMEOUT,
         stream: false, stdin_data: patch)
       raise Error, "Local snapshot patch does not apply to the pinned parent" unless check[:exit_code] == 0
 
-      applied = container_service.execute([ "git", "apply", "--whitespace=error" ], timeout: DEFAULT_CLONE_TIMEOUT,
+      applied = container_service.execute([ "git", "apply" ], timeout: DEFAULT_CLONE_TIMEOUT,
         stream: false, stdin_data: patch)
       raise Error, "Local snapshot patch could not be applied" unless applied[:exit_code] == 0
 

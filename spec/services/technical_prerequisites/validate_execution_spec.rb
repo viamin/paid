@@ -44,6 +44,20 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
     expect(agent_run).to have_received(:provision_execution_environment).with(container_host: "admitted")
   end
 
+  # @spec RAILS-CONTROL-PLANE-013
+  it "executes closeout verification without technical prerequisite metadata" do
+    agent_run.update!(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true,
+      external_metadata: { "closeout_verification" => { "criterion" => "Merged revision QA" } })
+    stub_compatible_host
+    stub_provisioning
+    stub_command_execution
+
+    result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+    expect(result).to be_success
+    expect(git_operations).to have_received(:clone_and_checkout_pinned_commit)
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-019
   it "refuses to move an admitted closeout to a different compatible host" do
     agent_run.update!(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true,

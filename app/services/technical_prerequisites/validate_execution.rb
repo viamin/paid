@@ -160,7 +160,7 @@ module TechnicalPrerequisites
 
     def local_snapshot? = recipe["source_kind"] == "local_snapshot"
 
-    def recipe = agent_run.external_metadata.fetch(RECIPE_KEY)
+    def recipe = agent_run.external_metadata.to_h[RECIPE_KEY].to_h
 
     def provision_sidecars
       execution_runner.provision_mcp_servers(

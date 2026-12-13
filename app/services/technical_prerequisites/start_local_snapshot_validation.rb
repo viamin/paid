@@ -9,7 +9,7 @@ module TechnicalPrerequisites
     MAX_PATCH_BYTES = 1.megabyte
     SHA256 = /\A[0-9a-f]{64}\z/i
     REVISION = /\A[0-9a-f]{40}\z/i
-    FORBIDDEN_PATH = %r{\A(?:\.env(?:\.|\z)|config/(?:credentials|master\.key)|[^/]+\.(?:pem|key))}i
+    FORBIDDEN_PATH = %r{(?:\A|/)\.env(?:\.|\z)|(?:\A|/)config/(?:credentials|master\.key|secrets\.yml)(?:[/\.]|\z)|\.(?:pem|key)\z}i
 
     def self.call(...) = new(...).call
 
@@ -31,7 +31,8 @@ module TechnicalPrerequisites
         created = AgentRun.create!(project:, issue:, initiating_user: actor, agent_type: "internal_agent", synthetic: true,
           goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, trigger_type: "manual", status: "queued",
           base_commit_sha: parent_revision, branch_name: "local-snapshot-validation-#{SecureRandom.hex(6)}",
-          custom_prompt: "Validate #{criterion}", external_metadata: { RECIPE_KEY => recipe })
+          custom_prompt: "Validate #{criterion}",
+          external_metadata: { RECIPE_KEY => recipe }.merge(prepared_environment))
         AgentRun.where(id: created.id).update_all(mcp_server_snapshot: [], tool_sidecar_snapshot: [])
         Audit::RecordEvent.call(action: "issue.updated", actor:, subject: issue,
           metadata: { operation: "queue_local_snapshot_validation", agent_run_id: created.id,
@@ -57,7 +58,7 @@ module TechnicalPrerequisites
       { "source_kind" => "local_snapshot", "parent_revision" => parent_revision, "patch" => patch,
         "patch_sha256" => patch_sha256.downcase, "patch_bytes" => patch.bytesize, "tested_files" => snapshot.files,
         "requirement_id" => requirement.id, "requirement_name" => requirement.name, "command" => requirement.command,
-        "native_timeout_seconds" => requirement.native_timeout_seconds, "criterion" => criterion }.merge(prepared_environment || {})
+        "native_timeout_seconds" => requirement.native_timeout_seconds, "criterion" => criterion }
     end
 
     def prepared_environment

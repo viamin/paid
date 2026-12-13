@@ -46,6 +46,35 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
+  it "rejects credential-bearing paths at any directory depth" do
+    [ "config/secrets.yml", "config/credentials/production.yml.enc", "config/production.key",
+      "secrets/service_account.pem", "config/.env" ].each do |path|
+      unsafe_patch = patch.gsub("lib/example.rb", path)
+
+      expect { submit(patch: unsafe_patch, patch_sha256: Digest::SHA256.hexdigest(unsafe_patch)) }
+        .not_to change(AgentRun, :count)
+    end
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "stores a compatible prepared image selection where provisioning can enforce it" do
+    FeatureFlags.enable!(:prepared_review_dependencies, project:)
+    build = create(:review_dependency_build, project:, status: "succeeded",
+      receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+    image = create(:agent_image, :arm64, account: project.account,
+      provenance: { "review_dependencies" => build.manifest })
+    build.update!(agent_image: image)
+
+    result = submit(prepared_image_id: image.id)
+
+    selection = result.agent_run.external_metadata.fetch(ReviewDependencyImages::Selection::KEY)
+    expect(selection).to include("agent_image_id" => image.id, "selection_mode" => "local_snapshot")
+    expect(result.agent_run.external_metadata.fetch(TechnicalPrerequisites::RECIPE_KEY))
+      .not_to have_key(ReviewDependencyImages::Selection::KEY)
+    expect(ReviewDependencyImages::Selection.current!(result.agent_run)).to eq(selection)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
   it "rejects an operator outside the project tenant" do
     expect { submit(actor: create(:user, account: create(:account))) }.not_to change(AgentRun, :count)
   end
