@@ -37,6 +37,14 @@ RSpec.describe PromptAssembly::BuildIssuePrompt do
     allow(Automation::FeatureActivation).to receive(:phase_authorized?).and_return(true)
   end
 
+  it "keeps local validation scoped independently of the task template" do # @spec QUALITY-LOOPS-012
+    result = described_class.call(issue: issue, project: project)
+
+    expect(result.text).to include("Never run the full test suite inside an agent run", "local test impact analysis")
+    expect(result.text).not_to include("Run the test suite and fix", "automatically run lint and tests")
+  end
+
+
   def assembly_project(detected_languages: [], feature_flags_pattern: false, paid_local_activation: true)
     OpenStruct.new(
       full_name: "owner-1/repo-1",

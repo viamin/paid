@@ -1,5 +1,13 @@
 # frozen_string_literal: true
 
+# @spec QUALITY-LOOPS-012
+if ENV["AGENT_RUN_ID"].to_s != ""
+  require_relative "../lib/paid/agent_test_scope"
+  Paid::AgentTestScope.check!(agent_run_id: ENV["AGENT_RUN_ID"],
+    selected_files: RSpec.configuration.files_to_run,
+    suite_files: Dir.glob(File.expand_path("**/*_spec.rb", __dir__)))
+end
+
 unless defined?(SpecRunMode)
   module SpecRunMode
     module_function

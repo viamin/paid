@@ -74,7 +74,7 @@ class PromptAssembly::Sections::IssueTask
     3. Before implementation, map every acceptance criterion to the smallest credible verification and record the plan in the PR/run evidence. Use a permanent system test for an important recurring user flow (for example provider API-key onboarding through welcome chat); use a focused unit/service test for a recurring rule or defect; use a PR-only ephemeral `.ephemeral-tests/` system/integration test for a complex one-off or non-essential flow, then remove it before merge; and use actual inspectable human or external evidence for human/external criteria. A broad green suite is not criterion coverage. Do not infer a pass from a test name, agent prose, or a skipped job. Write tests early enough to expose the failure.
     4. Make the necessary code changes
     5. Run lint and fix any violations: `{{lint_command}}`
-    6. Run the test suite and fix any failures: `{{test_command}}`
+    6. Run only affected tests using a scoped form of this runner: `{{test_command}}`
     7. Commit your changes with a descriptive message
 
     # Review-Hold Boundary
@@ -114,7 +114,7 @@ class PromptAssembly::Sections::IssueTask
     Do not rely on prose in the pull request body: Paid auto-merge honors the
     label and surfaces the pull request in the Inbox until a human removes it.
 
-    **Important:** Git pre-commit hooks will automatically run lint and tests when you commit.
+    **Important:** Inspect the installed git hooks; do not assume they run tests. Run focused tests explicitly.
     If the commit is rejected, read the error output carefully, fix the issues, and commit again.
     Keep iterating until the commit succeeds. Do not leave uncommitted changes.
   PROMPT

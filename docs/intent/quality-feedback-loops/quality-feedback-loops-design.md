@@ -28,6 +28,26 @@ backpressure goals through concrete mechanisms that already exist in the app:
 This segment records those current mechanisms so the brownfield LID surface
 tracks the software that actually runs today.
 
+## Local agent verification
+
+Agent runs use explicit affected-test selections. Repository-supported test
+impact analysis may select that subset locally, but an unavailable or unsafe
+selection must be reported; it must never fall back to a full suite inside an
+agent run. Full-suite execution belongs in CI. Agents record the exact commands,
+results and untested behavior; a missing capability is not a passing check.
+
+Generated container hooks retain lint, configured mutation checks, and TDD write
+guards, but do not install language-wide test commands. Agents run focused tests
+explicitly before committing, subject to existing red-phase and database gates.
+Required prompt rules apply this contract even to stored template versions and
+custom task prompts. Hook descriptions must identify checks conditionally and
+must not claim tests ran merely because a commit succeeded.
+
+Paid's RSpec bootstrap rejects a file selection covering the full suite when
+`AGENT_RUN_ID` identifies an agent container. Explicit subsets remain runnable;
+ordinary development and CI outside agent runs retain full-suite execution.
+This is a repository guard, not a shell sandbox for arbitrary managed projects.
+
 ## Effective Pre-Commit Requirements
 
 `PreCommitRequirement` is the account/user/project-scoped source of truth for
@@ -81,12 +101,13 @@ behavior switch the requirement to `block` explicitly.
 ## Container Hook Installation
 
 `Containers::QualityHooks` installs the git-hook commands that provide
-immediate backpressure inside the agent container. It derives the lint/test
-commands from the detected project language and resolves the mutation command
+immediate backpressure inside the agent container. It derives lint commands
+from the detected project language and resolves the mutation command
 from the effective pre-commit requirements.
 
 For DB-dependent languages such as Ruby, when no database service container is
-running the test and mutation hooks are replaced with no-ops. This avoids an
+running, focused database-dependent tests remain unavailable and mutation
+hooks are replaced with no-ops. This avoids an
 inescapable commit loop where hooks reject every commit for infrastructure the
 agent cannot provision mid-run. Each replacement is recorded on the run as a
 `not_executed` check with reason `database_service_unavailable`; it is never

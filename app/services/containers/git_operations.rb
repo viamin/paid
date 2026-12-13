@@ -1602,9 +1602,7 @@ module Containers
 
       <<~SHELL
         #!/bin/sh
-        # #{HOOK_INSTALLED_MARKER} — enforce lint + tests before commit
-        # All quality checks run here so the agent gets immediate feedback
-        # and can fix issues before the commit succeeds.
+        # #{HOOK_INSTALLED_MARKER} — enforce configured checks before commit
 
         #{pre_commit_guard}
         #{lint_section(lint_commands)}

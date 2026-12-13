@@ -9,8 +9,19 @@
 class PromptAssembly::Sections::SafetyRules
   include PromptAssembly::Sections::Base
 
+  # @spec QUALITY-LOOPS-012
+  LOCAL_VERIFICATION_RULES = <<~RULES.strip.freeze
+    - **Never run the full test suite inside an agent run**, including through a wrapper or hook. Full-suite execution belongs in CI.
+    - Run focused tests for the changed behavior. Use repository-supported local test impact analysis when available, but only if it selects a proper subset. Never fall back to the full suite when selection is unavailable or broad; choose explicit affected tests and report the limitation.
+    - Language test commands in this prompt identify runners: add explicit test files, packages, targets or filters before running them. Never execute an unscoped runner or a full-suite CI script.
+    - Inspect installed hooks instead of assuming they run tests. Paid-installed hooks can enforce lint, configured mutation checks and TDD write guards; they do not automatically run the test suite. Run focused tests explicitly.
+    - Record the exact validation commands, results and missing capabilities. A successful commit or skipped check is not evidence that tests passed.
+  RULES
+
   SAFETY_RULES = <<~RULES.strip
     # Rules — you MUST follow these
+
+    #{LOCAL_VERIFICATION_RULES}
 
     - **Lint and tests MUST pass before every commit.** Do not commit code that fails lint or tests.
     - **Never use `--no-verify`** or any flag that skips git hooks.
@@ -25,6 +36,8 @@ class PromptAssembly::Sections::SafetyRules
 
   TEST_WRITING_SAFETY_RULES = <<~RULES.strip
     # Rules — you MUST follow these
+
+    #{LOCAL_VERIFICATION_RULES}
 
     - **Lint MUST pass before every commit.** Do not bypass hooks or disable linters.
     - In this test-writing run, expected assertion failures that demonstrate missing behavior are permitted. Resolve or clearly report infrastructure, syntax, and unrelated failures; do not treat them as red-phase evidence.
@@ -48,8 +61,10 @@ class PromptAssembly::Sections::SafetyRules
   NO_DATABASE_SAFETY_RULES = <<~RULES.strip
     # Rules — you MUST follow these
 
+    #{LOCAL_VERIFICATION_RULES}
+
     - **Lint MUST pass before every commit.** Do not bypass hooks or disable linters.
-    - **Runnable tests MUST pass before every commit.** Run only the test suites you can actually execute in this environment, and fix every real failure in those. Do NOT mark skipped or infrastructure-blocked suites as passing.
+    - **Runnable tests MUST pass before every commit.** Run only focused tests you can execute in this environment, and fix every real failure in those. Do NOT mark skipped or infrastructure-blocked suites as passing.
     - **Report skipped database-dependent tests.** If the project's test command or pre-commit hook skips a database-dependent suite because no database is available in this environment, list that suite in your final answer and explain that verification was skipped, not passed.
     - **Do NOT provision or install missing services.** Do NOT attempt to install PostgreSQL, Redis, or any other infrastructure service to make an unavailable test suite run.
     - **Never use `--no-verify`** or any flag that skips git hooks.
@@ -73,7 +88,11 @@ class PromptAssembly::Sections::SafetyRules
   /x.freeze
 
   def self.strip_legacy_suffix(text)
-    text.to_s.sub(LEGACY_RULES_SUFFIX, "").rstrip
+    text.to_s
+      .gsub("Run the test suite and fix any failures:", "Run only affected tests using a scoped form of this runner:")
+      .gsub("Git pre-commit hooks will automatically run lint and tests when you commit.",
+        "Inspect the installed git hooks; do not assume they run tests. Run focused tests explicitly.")
+      .sub(LEGACY_RULES_SUFFIX, "").rstrip
   end
 
   private
