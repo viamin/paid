@@ -8,8 +8,9 @@
   stored preferred hosts SHALL take precedence. Invalid configuration SHALL
   fail clearly; normal compatibility, execution controls, capacity and quotas
   SHALL remain enforced, and existing running ownership SHALL NOT change.
-  Runs using the API default SHALL snapshot selected-runner-only execution and
-  disable host fallback; explicit or stored preferred selections SHALL retain
+  Runs using the API default SHALL snapshot selected-runner-only execution,
+  preserve that admitted runner through automatic workflow startup and resume,
+  and disable host fallback; explicit or stored preferred selections SHALL retain
   their existing runner policy and preflight rerouting. Existing container
   ownership SHALL remain pinned.
   Account owners and administrators SHALL manage the API preference through
@@ -18,10 +19,11 @@
   the deployment default, and apply to subsequent dispatch without requiring
   an environment reload. Other runner preferences SHALL remain unchanged.
   *Code:* `Containers::HostRegistry`, `Containers::BackendScheduler`,
-  `ProcessRunQueueJob`.
+  `ProcessRunQueueJob`, `Activities::CreateAgentRunActivity`.
   *Tests:* `spec/services/containers/host_registry_spec.rb`,
   `spec/services/containers/backend_scheduler_spec.rb`,
-  `spec/jobs/process_run_queue_job_spec.rb`.
+  `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/temporal/activities/create_agent_run_activity_spec.rb`.
 
 > Testable claims for the shipped container execution, routing, service, and
 > capacity model.

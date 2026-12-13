@@ -768,6 +768,23 @@ RSpec.describe Activities::CreateAgentRunActivity do
       )
     end
 
+    # @spec CONTAINER-RUNTIME-089
+    it "preserves the admitted runner when an automatic run is selected-only" do
+      codex_runner = create(:runner, user: project.created_by, runner_key: "codex")
+      queued_run = create(:agent_run, :queued, project: project, issue: issue,
+        runner: claude_runner, agent_type: "claude_code", trigger_type: "automatic",
+        goal: "review", source_pull_request_number: 42,
+        external_metadata: { "runner_selection_mode" => "selected_only" })
+      project.created_by.settings.update!(default_agent_runners_by_goal: { "review" => codex_runner.routing_key })
+
+      result = activity.execute(agent_run_id: queued_run.id)
+
+      expect(queued_run.reload.runner_id).to eq(claude_runner.id)
+      expect(result[:agent_run_id]).to eq(queued_run.id)
+      expect(queued_run.agent_type).to eq("claude_code")
+      expect(queued_run).to be_selected_runner_only
+    end
+
     # @spec TEMPORAL-ORCHESTRATION-009
     it "rejects a resumed create_pr run for an issue awaiting clarification without changing its state" do
       queued_run = create(:agent_run, :queued, project: project, issue: issue, goal: "create_pr")
