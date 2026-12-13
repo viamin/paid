@@ -48,7 +48,7 @@ class ProjectPublicationToken < ApplicationRecord
       return nil unless plaintext.is_a?(String) && plaintext.start_with?(TOKEN_PREFIX)
 
       TenantContext.with_system_access do
-        token = active.find_by(token_digest: digest(plaintext))
+        token = active.includes(:account, :project).find_by(token_digest: digest(plaintext))
         token if token&.active?
       end
     end
@@ -65,6 +65,8 @@ class ProjectPublicationToken < ApplicationRecord
   def revoke! = update!(revoked_at: Time.current)
 
   def rotate!(name: self.name, expires_at: self.expires_at)
+    raise ArgumentError, "expires_at must be in the future" if expires_at.present? && expires_at <= Time.current
+
     transaction do
       revoke!
       self.class.create_for!(project:, created_by:, name:, scopes:, expires_at:)

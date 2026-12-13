@@ -3868,7 +3868,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_093659) do
     t.datetime "created_at", null: false
     t.bigint "created_by_id", null: false
     t.datetime "expires_at"
-    t.datetime "last_used_at"
     t.string "name", null: false
     t.bigint "project_id", null: false
     t.string "public_id", null: false, comment: "Non-secret identifier safe to show in audit history"
@@ -7168,12 +7167,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_093659) do
       CREATE TRIGGER logidze_on_pre_commit_requirements BEFORE INSERT OR UPDATE ON public.pre_commit_requirements FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
-  SQL
-
   create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
       CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
+  SQL
+
+  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
   SQL
 
   create_trigger :logidze_on_project_memberships, sql_definition: <<-SQL
@@ -10351,8 +10350,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_093659) do
     CREATE POLICY "tenant_isolation" ON "public"."project_publication_tokens"
       AS PERMISSIVE
       FOR ALL
-      USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
-      WITH CHECK ((paid_tenant_bypass() OR (account_id = paid_current_account_id())));
+      USING ((paid_tenant_bypass() OR ((account_id = paid_current_account_id()) AND (EXISTS ( SELECT 1
+   FROM projects
+  WHERE ((projects.id = project_publication_tokens.project_id) AND (projects.account_id = paid_current_account_id())))) AND (EXISTS ( SELECT 1
+   FROM users
+  WHERE ((users.id = project_publication_tokens.created_by_id) AND (users.account_id = paid_current_account_id())))))))
+      WITH CHECK ((paid_tenant_bypass() OR ((account_id = paid_current_account_id()) AND (EXISTS ( SELECT 1
+   FROM projects
+  WHERE ((projects.id = project_publication_tokens.project_id) AND (projects.account_id = paid_current_account_id())))) AND (EXISTS ( SELECT 1
+   FROM users
+  WHERE ((users.id = project_publication_tokens.created_by_id) AND (users.account_id = paid_current_account_id())))))));
   SQL
 
   execute <<~SQL

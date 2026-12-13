@@ -14,7 +14,6 @@ class CreateProjectPublicationTokens < ActiveRecord::Migration[8.1]
       t.string :scopes, array: true, null: false, default: []
       t.datetime :expires_at
       t.datetime :revoked_at
-      t.datetime :last_used_at
       t.timestamps
     end
 
@@ -37,8 +36,8 @@ class CreateProjectPublicationTokens < ActiveRecord::Migration[8.1]
         ALTER TABLE project_publication_tokens FORCE ROW LEVEL SECURITY;
         CREATE POLICY tenant_isolation ON project_publication_tokens
           AS PERMISSIVE FOR ALL
-          USING (paid_tenant_bypass() OR project_publication_tokens.account_id = paid_current_account_id())
-          WITH CHECK (paid_tenant_bypass() OR project_publication_tokens.account_id = paid_current_account_id());
+          USING (paid_tenant_bypass() OR (#{tenant_condition}))
+          WITH CHECK (paid_tenant_bypass() OR (#{tenant_condition}));
       SQL
     end
   end
@@ -49,5 +48,21 @@ class CreateProjectPublicationTokens < ActiveRecord::Migration[8.1]
       execute "ALTER TABLE project_publication_tokens NO FORCE ROW LEVEL SECURITY"
       execute "ALTER TABLE project_publication_tokens DISABLE ROW LEVEL SECURITY"
     end
+  end
+
+  def tenant_condition
+    <<~SQL.squish
+      project_publication_tokens.account_id = paid_current_account_id()
+      AND EXISTS (
+        SELECT 1 FROM projects
+        WHERE projects.id = project_publication_tokens.project_id
+          AND projects.account_id = paid_current_account_id()
+      )
+      AND EXISTS (
+        SELECT 1 FROM users
+        WHERE users.id = project_publication_tokens.created_by_id
+          AND users.account_id = paid_current_account_id()
+      )
+    SQL
   end
 end

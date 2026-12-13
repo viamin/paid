@@ -10,6 +10,10 @@ RSpec.describe CreateProjectPublicationTokens, :aggregate_failures do
   it "protects publication tokens with tenant RLS and cascading ownership references" do
     expect(tenant_policy.fetch("qual")).to include("account_id = paid_current_account_id()")
     expect(tenant_policy.fetch("with_check")).to include("account_id = paid_current_account_id()")
+    expect(tenant_policy.fetch("qual")).to include("projects.id = project_publication_tokens.project_id")
+    expect(tenant_policy.fetch("with_check")).to include("projects.id = project_publication_tokens.project_id")
+    expect(tenant_policy.fetch("qual")).to include("users.id = project_publication_tokens.created_by_id")
+    expect(tenant_policy.fetch("with_check")).to include("users.id = project_publication_tokens.created_by_id")
     expect(row_security).to include("relrowsecurity" => true, "relforcerowsecurity" => true)
     expect(delete_actions).to include(
       "account_id" => :cascade,
