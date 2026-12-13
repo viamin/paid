@@ -396,6 +396,7 @@ queue_as :within_30_seconds
       return :skip unless agent_run.status == "rate_limited"
       return :skip if agent_run.rate_limited_until.blank? || agent_run.rate_limited_until > Time.current
       if native_closeout_verification?(agent_run) && native_recovery_owns_resources?(agent_run)
+        agent_run.log!("system", "Native closeout recovery requires ownership reconciliation")
         log_skip(agent_run, "native_recovery_requires_ownership_reconciliation")
         return :skip
       end
