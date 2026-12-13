@@ -1080,6 +1080,7 @@ module Activities
 
       latest_paid_agent_review = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
       if latest_paid_agent_review && completed_tdd_test_contract_review_at(project, issue, reviews)
+        reconcile_verified_tdd_review_capability_stop(project, issue, latest_paid_agent_review, pr_data:)
         sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
           head_sha: pr_head_sha(pr_data))
         issue.update!(review_goal_retry_count: 0) if issue.review_goal_retry_count.positive?
@@ -1094,6 +1095,23 @@ module Activities
         trigger.merge(tdd_review_purpose: "test_contract")
       end
       draft_trigger_payload(issue, pending_review) if pending_review.any?
+    end
+
+    # @spec TDD-PR-009
+    def reconcile_verified_tdd_review_capability_stop(project, issue, review, pr_data:)
+      head_sha = pr_head_sha(pr_data)
+      return unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/)
+
+      entry = PullRequests::TechnicalMergeBlockers.entries(issue)
+        .find { |item| item["key"] == "tdd_review_capability" && item["head_sha"] == head_sha }
+      return unless entry
+
+      run = tracked_tdd_test_contract_review_run(project, issue, review[:id])
+      return unless run&.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE
+
+      PullRequests::TechnicalMergeBlockers.resolve_observed!(issue:, actor: project.effective_owner,
+        key: entry.fetch("key"), version: entry.fetch("version"), head_sha:,
+        evidence: "Native clean test_contract review #{review[:id]} from run #{run.id} verified on the current PR head.")
     end
 
     def current_tdd_test_review_verdicts(project, issue, reviews, pr_data: nil)

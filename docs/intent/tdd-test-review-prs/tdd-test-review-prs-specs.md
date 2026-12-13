@@ -118,3 +118,17 @@
   *Test:* `spec/models/agent_run_spec.rb`,
   `spec/services/tdd/classify_test_review_feedback_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **TDD-PR-009** — When a scanner observes a clean review on the current
+  PR head that is bound by GitHub review identity to a completed
+  `test_contract` run, it SHALL resolve only the matching-version
+  `tdd_review_capability` technical blocker and SHALL audit the review/run
+  evidence. It SHALL NOT resolve that blocker for a generic clean review,
+  stale head, approval label, local-capability absence, or unrelated green CI.
+  A retained `tdd_review_capability` blocker SHALL not route by itself to a
+  `create_pr`/`no_changes` repair; eligible recovery remains a bounded
+  `test_contract` review and otherwise the owned technical wait remains visible.
+  *Code:* `app/temporal/activities/scan_paid_prs_activity.rb`,
+  `app/services/pull_requests/technical_merge_blockers.rb`.
+  *Test:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/services/pull_requests/technical_merge_blockers_spec.rb`.

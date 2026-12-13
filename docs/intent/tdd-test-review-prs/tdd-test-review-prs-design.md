@@ -58,6 +58,14 @@ and the run-scoped file boundary checks in
   The review strategy must retain that stop rather than turn its diagnostic
   into a generic coding follow-up. The normal decision audit retains its
   diagnostic; the legacy dispatch list stays empty.
+- Verified capability-stop recovery: when the scanner observes a clean,
+  current-head review that is bound to a completed `test_contract` run, it
+  resolves only the matching `tdd_review_capability` blocker version and
+  records the native review/run evidence in the resolution audit. A generic
+  clean review, a stale review, a label, or green CI cannot resolve that stop.
+  A retained capability stop is a technical wait, not generic coding work: the
+  scanner may request the bounded purpose-bound review while eligible, but it
+  never dispatches a `create_pr` repair from that stop alone.
 - Draft-round cap: test-revision follow-ups caused by a persistent rejected
   test verdict are subject to the same `max_draft_review_rounds` hard cap as
   every other automatic draft follow-up, including no-change outcomes. At the

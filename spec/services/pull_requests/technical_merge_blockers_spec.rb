@@ -213,6 +213,15 @@ RSpec.describe PullRequests::TechnicalMergeBlockers do
       expect(described_class.blocked?(issue)).to be(true)
     end
 
+    it "does not route a TDD review-capability stop into generic create-pr repair" do # @spec TDD-PR-009
+      issue.update!(technical_merge_blockers: [])
+      described_class.record!(issue:, actor:, key: "tdd_review_capability", head_sha: head,
+        reason: "Test-contract review capability was unavailable.", owner_issue_id: owner.id,
+        release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      expect(described_class.followup_evidence(issue:, head_sha: head, checks:)).to be_nil
+    end
+
     it "rejects stale head and entry versions before starting queued work" do
       snapshot = evidence
       expect(described_class.followup_current?(issue:, evidence: snapshot, head_sha: "b" * 40)).to be(false)
