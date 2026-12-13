@@ -1663,9 +1663,11 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   manifest inputs SHALL remain outside the patch, and missing capability SHALL
   be reported as a technical prerequisite without rebuilding or substitution.
   *Code:* `TechnicalPrerequisites::StartLocalSnapshotValidation`,
+  `Projects::AgentRunsController#validate_local_snapshot`,
   `TechnicalPrerequisites::ValidateExecution`, `Containers::GitOperations`,
   `ReviewDependencyImages::Selection`.
   *Test:* `spec/services/technical_prerequisites/start_local_snapshot_validation_spec.rb`,
+  `spec/requests/agent_runs_spec.rb`,
   `spec/services/technical_prerequisites/validate_execution_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-067** — Native prerequisite validations and

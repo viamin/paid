@@ -344,6 +344,7 @@ Rails.application.routes.draw do
       post :request_acceptance_audit, on: :collection
       post :request_layered_verification_audit, on: :collection
       post :validate_technical_prerequisite, on: :collection
+      post :validate_local_snapshot, on: :collection
       post :resolve_closeout, on: :collection
       post :link_prerequisite, on: :collection
       post :cancel, on: :member

@@ -1459,7 +1459,8 @@ unresolved external prerequisites keeps its gate until those states clear.
 
 An authorized project operator may submit a bounded content-addressed unified
 patch against an immutable parent revision for technical-prerequisite QA. The
-submission persists the parent, patch digest and bytes, reviewed command,
+project agent-runs boundary admits the submission and persists the parent,
+patch digest and bytes, reviewed command,
 criterion, tested paths, actor, and any selected prepared-image identity on a
 synthetic native validation run. It uses the same `ProcessRunQueueJob` admission
 and native execution job as all other technical validations; capacity deferral
