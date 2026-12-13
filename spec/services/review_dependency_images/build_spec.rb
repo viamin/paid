@@ -24,6 +24,7 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
   def monitor_exception_with_cleanup_conflict
     monitor_cleanup_started = Queue.new
     started = false
+    await_monitor_cleanup = true
     allow(backend).to receive(:start_container) { started = true }
     allow(backend).to receive(:backing_storage_observation) do
       raise Docker::Error::ServerError, "monitor unavailable" if started
@@ -36,7 +37,10 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
     end
     allow(backend).to receive(:get_container).and_raise(Docker::Error::NotFoundError.new("gone"))
     allow(backend).to receive(:exec_in_container) do |_container, _command, **_options, &output|
-      Timeout.timeout(5) { monitor_cleanup_started.pop }
+      if await_monitor_cleanup
+        Timeout.timeout(5) { monitor_cleanup_started.pop }
+        await_monitor_cleanup = false
+      end
       output.call(:stdout, "complete")
       [ "complete", "", 0 ]
     end
@@ -234,7 +238,12 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
     expect(receipt).to include("attempt_consumed" => true, "cleanup_verified" => true,
       "monitor_error_class" => "Docker::Error::ServerError",
       "monitor_cleanup_error_class" => "Docker::Error::ConflictError")
-    expect(receipt.fetch("phases")).not_to be_empty
+    expect(receipt).to include("error_message" => "Preparation monitoring failed or execution was disabled",
+      "last_exit_code" => 0)
+    expect(receipt.fetch("monitor_stop")).to include("reason" => "monitor_error")
+    expect(receipt.fetch("phases")).to all(include("exit_code" => 0, "output_complete" => true))
+    expect(receipt.fetch("phases")).to have_attributes(size: 3)
+    expect(backend).not_to have_received(:commit_container)
   end
 
   # @spec CONTAINER-RUNTIME-065
