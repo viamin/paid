@@ -21,6 +21,15 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
         "creates_application_role" => true,
         "retries_database_setup" => true
       },
+      "shard-recovery" => {
+        "runner_temp" => true,
+        "db_username" => "paid_runtime",
+        "db_password" => "paid_runtime",
+        "database_url" => "postgres://paid_runtime:paid_runtime@localhost:5432/paid_test",
+        "cable_database_url" => "postgres://paid_runtime:paid_runtime@localhost:5432/paid_test",
+        "creates_application_role" => true,
+        "retries_database_setup" => true
+      },
       "performance" => {
         "db_username" => "paid_runtime",
         "db_password" => "paid_runtime",
@@ -161,6 +170,18 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
             "command -v psql",
             "psql --version | grep -Eq '^psql \\(PostgreSQL\\) 16\\.'"
           )
+        end
+
+        if workflow_path == ".github/workflows/ci.yml"
+          # @spec TOOLCHAIN-PIN-028
+          it "bounds PostgreSQL client apt-get retries for #{job_name}" do
+            job = workflow.fetch("jobs").fetch(job_name)
+            install_step = job.fetch("steps").find { |step| step["name"] == "Install PostgreSQL client" }
+            run = install_step.fetch("run")
+
+            expect(run).to include("sudo timeout 5m apt-get")
+            expect(run).not_to include("sudo timeout 90s apt-get")
+          end
         end
 
         # A signing key that was downloaded but never verified leaves apt with
