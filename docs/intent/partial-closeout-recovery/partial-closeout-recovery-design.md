@@ -1455,6 +1455,29 @@ records sufficient evidence. Current assessments and unchanged retry
 generations do not create another audit. A notification that also records
 unresolved external prerequisites keeps its gate until those states clear.
 
+## Private local snapshot validation
+
+An authorized project operator may submit a bounded content-addressed unified
+patch against an immutable parent revision for technical-prerequisite QA. The
+submission persists the parent, patch digest and bytes, reviewed command,
+criterion, tested paths, actor, and any selected prepared-image identity on a
+synthetic native validation run. It uses the same `ProcessRunQueueJob` admission
+and native execution job as all other technical validations; capacity deferral
+therefore retains the same queued run rather than introducing polling or a
+second executor.
+
+The control plane accepts only UTF-8 patches with safe repository-relative
+paths, rejects traversals, secret-bearing paths, links, unsafe modes and binary
+changes, and rechecks the content digest after checkout. The execution
+container clones the recorded parent before applying the patch, so host source,
+index, and unrelated edits are never read or changed. Selected prepared images
+must be registered for the same project and account, have a successful immutable
+build at that parent revision, and have an exact dependency manifest whose
+inputs are unchanged by the patch. Missing capability fails as a technical
+prerequisite; it neither rebuilds nor substitutes an image. Snapshot success is
+private test evidence only and cannot close or merge the source issue or claim
+operating adoption.
+
 ### Stalled candidate evidence query
 
 The stalled-closeout SQL prefilter first limits run-recorded evidence to each

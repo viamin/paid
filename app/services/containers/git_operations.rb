@@ -356,6 +356,19 @@ module Containers
       base_commit_sha
     end
 
+    # @spec PARTIAL-CLOSEOUT-072
+    def apply_unified_patch(patch)
+      check = container_service.execute([ "git", "apply", "--check", "--whitespace=error" ], timeout: DEFAULT_CLONE_TIMEOUT,
+        stream: false, stdin_data: patch)
+      raise Error, "Local snapshot patch does not apply to the pinned parent" unless check[:exit_code] == 0
+
+      applied = container_service.execute([ "git", "apply", "--whitespace=error" ], timeout: DEFAULT_CLONE_TIMEOUT,
+        stream: false, stdin_data: patch)
+      raise Error, "Local snapshot patch could not be applied" unless applied[:exit_code] == 0
+
+      true
+    end
+
     # Restores an already-established ephemeral clone to a clean pinned commit.
     # Performance commands may modify tracked files or create ignored caches,
     # so both forms of generated state must be removed between revisions.

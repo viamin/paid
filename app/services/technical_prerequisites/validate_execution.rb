@@ -148,8 +148,19 @@ module TechnicalPrerequisites
       git_operations.clone_and_checkout_pinned_commit(
         branch_name: agent_run.branch_name, base_commit_sha: agent_run.base_commit_sha
       )
-      git_operations.head_sha
+      return git_operations.head_sha unless local_snapshot?
+
+      patch = recipe.fetch("patch")
+      expected = recipe.fetch("patch_sha256")
+      raise Containers::GitOperations::Error, "Local snapshot digest changed before execution" unless Digest::SHA256.hexdigest(patch).casecmp?(expected)
+
+      git_operations.apply_unified_patch(patch)
+      { "parent_revision" => agent_run.base_commit_sha, "patch_sha256" => expected, "tested_files" => recipe.fetch("tested_files") }
     end
+
+    def local_snapshot? = recipe["source_kind"] == "local_snapshot"
+
+    def recipe = agent_run.external_metadata.fetch(RECIPE_KEY)
 
     def provision_sidecars
       execution_runner.provision_mcp_servers(

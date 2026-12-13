@@ -1,0 +1,111 @@
+# frozen_string_literal: true
+
+require "digest"
+
+module TechnicalPrerequisites
+  # Queues a private, immutable patch for execution only in a validation container.
+  # @spec PARTIAL-CLOSEOUT-072
+  class StartLocalSnapshotValidation
+    MAX_PATCH_BYTES = 1.megabyte
+    SHA256 = /\A[0-9a-f]{64}\z/i
+    REVISION = /\A[0-9a-f]{40}\z/i
+    FORBIDDEN_PATH = %r{\A(?:\.env(?:\.|\z)|config/(?:credentials|master\.key)|[^/]+\.(?:pem|key))}i
+
+    def self.call(...) = new(...).call
+
+    def initialize(project:, issue:, actor:, requirement:, parent_revision:, patch:, patch_sha256:, criterion:, prepared_image_id: nil)
+      @project, @issue, @actor, @requirement = project, issue, actor, requirement
+      @parent_revision, @patch, @patch_sha256, @criterion = parent_revision, patch, patch_sha256, criterion
+      @prepared_image_id = prepared_image_id
+    end
+
+    def call
+      return failure("Project update permission is required.") unless ProjectPolicy.new(actor, project).update?
+      return failure("Select an issue in this project.") unless issue&.project_id == project.id
+      return failure("Select an immutable parent revision and explicit validation criterion.") unless REVISION.match?(parent_revision.to_s) && criterion.present?
+      return failure("Select an enabled non-performance recipe for this project.") unless reviewed_requirement?
+      return failure("The local snapshot is not a bounded, digest-verified safe patch.") unless snapshot.valid?
+      return failure("The prepared environment is not compatible with this local snapshot.") unless prepared_environment
+
+      run = AgentRun.transaction do
+        created = AgentRun.create!(project:, issue:, initiating_user: actor, agent_type: "internal_agent", synthetic: true,
+          goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, trigger_type: "manual", status: "queued",
+          base_commit_sha: parent_revision, branch_name: "local-snapshot-validation-#{SecureRandom.hex(6)}",
+          custom_prompt: "Validate #{criterion}", external_metadata: { RECIPE_KEY => recipe })
+        AgentRun.where(id: created.id).update_all(mcp_server_snapshot: [], tool_sidecar_snapshot: [])
+        Audit::RecordEvent.call(action: "issue.updated", actor:, subject: issue,
+          metadata: { operation: "queue_local_snapshot_validation", agent_run_id: created.id,
+            parent_revision:, patch_sha256:, criterion: })
+        created.reload
+      end
+      ProcessRunQueueJob.perform_later
+      StartValidation::Result.new(status: :queued, agent_run: run, message: "Local snapshot validation queued.")
+    end
+
+    private
+
+    attr_reader :project, :issue, :actor, :requirement, :parent_revision, :patch, :patch_sha256, :criterion, :prepared_image_id
+
+    def snapshot = @snapshot ||= Patch.new(patch:, sha256: patch_sha256)
+
+    def reviewed_requirement?
+      requirement.check_type != "performance_measurement" && requirement.command.is_a?(String) && requirement.command.present? &&
+        PreCommitRequirement.resolve(project:, user: actor).include?(requirement)
+    end
+
+    def recipe
+      { "source_kind" => "local_snapshot", "parent_revision" => parent_revision, "patch" => patch,
+        "patch_sha256" => patch_sha256.downcase, "patch_bytes" => patch.bytesize, "tested_files" => snapshot.files,
+        "requirement_id" => requirement.id, "requirement_name" => requirement.name, "command" => requirement.command,
+        "native_timeout_seconds" => requirement.native_timeout_seconds, "criterion" => criterion }.merge(prepared_environment || {})
+    end
+
+    def prepared_environment
+      return {} if prepared_image_id.blank?
+      return @prepared_environment if defined?(@prepared_environment)
+
+      selection = ReviewDependencyImages::Selection.for_local_snapshot(project:, image_id: prepared_image_id,
+        parent_revision:, changed_paths: snapshot.files)
+      @prepared_environment = { ReviewDependencyImages::Selection::KEY => selection }
+    rescue ArgumentError, ActiveRecord::RecordNotFound
+      @prepared_environment = nil
+    end
+
+    def failure(message) = StartValidation::Result.new(status: :invalid, agent_run: nil, message:)
+
+    class Patch
+      attr_reader :files
+
+      def initialize(patch:, sha256:)
+        @patch, @sha256 = patch, sha256
+        @files = paths
+      end
+
+      def valid?
+        patch.is_a?(String) && patch.encoding == Encoding::UTF_8 && patch.valid_encoding? && patch.bytesize.between?(1, MAX_PATCH_BYTES) &&
+          SHA256.match?(sha256.to_s) && Digest::SHA256.hexdigest(patch).casecmp?(sha256) && files.present? && safe_paths? && safe_content?
+      end
+
+      private
+
+      attr_reader :patch, :sha256
+
+      def paths
+        patch.to_s.each_line.filter_map do |line|
+          next unless line.start_with?("diff --git ")
+          parts = line.chomp.split(" ")
+          return [] unless parts.length == 4 && parts[2].start_with?("a/") && parts[3].start_with?("b/")
+          return [] unless parts[2].delete_prefix("a/") == parts[3].delete_prefix("b/")
+
+          parts[2].delete_prefix("a/")
+        end.uniq.sort
+      end
+
+      def safe_paths?
+        files.all? { |path| path.match?(%r{\A[\w./-]+\z}) && !path.start_with?("/") && !path.split("/").include?("..") && !FORBIDDEN_PATH.match?(path) }
+      end
+
+      def safe_content? = !patch.match?(/^(?:new file mode|deleted file mode|old mode|new mode) 120000$|^GIT binary patch$/)
+    end
+  end
+end
