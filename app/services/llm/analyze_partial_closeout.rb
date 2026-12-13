@@ -134,7 +134,8 @@ module Llm
       @attempt_id = SecureRandom.uuid
       @remaining_timeout = nil
       @expected_inventory = nil
-      @expected_inventory = extract_inventory if expected_inventory.empty?
+      @inventory_established = expected_inventory.empty?
+      @expected_inventory = extract_inventory if @inventory_established
       parsed = parse_response
       parsed = parsed.deep_stringify_keys if parsed.is_a?(Hash)
       raise assessment_failure("invalid_assessment", invalid_fields(parsed)) unless valid_assessment?(parsed)
@@ -145,6 +146,9 @@ module Llm
         "intent" => audit_evidence.intent_revision
       }
       parsed["criterion_inventory"] = expected_inventory
+      if @inventory_established
+        parsed["criterion_inventory_source_revision"] = PartialCloseouts::Assessment.intent_revision_for(agent_run.issue)
+      end
       parsed
     rescue AssessmentFailure
       raise

@@ -75,7 +75,7 @@ module PartialCloseouts
     def self.inventory_complete?(assessment)
       inventory = assessment["criterion_inventory"]
       criteria = assessment["criteria"]
-      return false unless valid_inventory?(inventory) && criteria.is_a?(Array)
+      return false unless current_inventory?(assessment) && criteria.is_a?(Array)
 
       expected = inventory.to_h { |entry| [ entry["id"], entry["criterion"] ] }
       inventory_by_criterion = inventory.to_h { |entry| [ entry["criterion"], entry["id"] ] }
@@ -92,12 +92,20 @@ module PartialCloseouts
       intent_revision = intent_revision_for(issue)
       AgentRun.where(issue:).where("reconciliation ? 'assessment'").order(id: :desc).each do |run|
         assessment = run.reconciliation.to_h["assessment"].to_h.deep_stringify_keys
-        next unless assessment["intent_revision"] == intent_revision
+        next unless assessment["intent_revision"] == intent_revision && current_inventory?(assessment)
 
-        inventory = assessment["criterion_inventory"]
-        return inventory if valid_inventory?(inventory)
+        return assessment["criterion_inventory"]
       end
       []
+    end
+
+    # An inventory is authoritative only after the separate source-intent
+    # assessment bound it to this revision. Legacy criterion lists can remain
+    # visible, but cannot seed or authorize a reduced completion assessment.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.current_inventory?(assessment)
+      valid_inventory?(assessment["criterion_inventory"]) &&
+        assessment["criterion_inventory_source_revision"] == assessment["intent_revision"]
     end
 
     # A report-only acceptance audit has no result commit of its own. Bind its

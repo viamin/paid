@@ -30,7 +30,8 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
   def persisted_assessment(keys)
     run = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
-    payload = response(keys).merge("criterion_inventory" => inventory_for(keys))
+    payload = response(keys).merge("criterion_inventory" => inventory_for(keys),
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue))
     run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, payload) })
     run
   end
@@ -176,6 +177,46 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     # @spec PARTIAL-CLOSEOUT-066
     it "rejects a first verdict that omits a non-native source criterion" do
       expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure, /invalid fields/)
+    end
+
+    context "with unchanged unstructured four-requirement source scope" do
+      let(:native_criteria) { [ "Idempotent offline migration preserves identity and provenance" ] }
+      let(:source_criteria) do
+        native_criteria + [ "Reconcile migration-window issue changes", "Cut consumers over without dual-write",
+          "Keep the rollout guard until validation" ]
+      end
+      let(:returned_criteria) { native_criteria }
+
+      before do
+        issue.update!(body: "Scope: migrate offline with provenance; reconcile the migration window; cut consumers over; retain the rollout guard.")
+      end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "rejects a one-criterion native verdict after legacy inventory loss" do
+        legacy = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+        legacy.update!(reconciliation: { "assessment" => {
+          "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+          "criterion_inventory" => inventory_for(native_criteria),
+          "criteria" => [ { "criterion" => native_criteria.first, "state" => "unknown" } ], "gaps" => []
+        } })
+
+        expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure, /invalid fields/)
+      end
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "re-establishes unchanged source scope instead of accepting a legacy native subset" do
+      legacy = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+      legacy.update!(reconciliation: { "assessment" => {
+        "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+        "criterion_inventory" => inventory_for([ native_criteria.first ]),
+        "criteria" => [ { "criterion" => native_criteria.first, "state" => "satisfied" } ], "gaps" => []
+      } })
+
+      expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure, /invalid fields/)
+      expect(Llm::Request).to have_received(:call).with(hash_including(
+        prompt: a_string_starting_with("Inventory source criteria")
+      )).once
     end
 
     # @spec PARTIAL-CLOSEOUT-066
