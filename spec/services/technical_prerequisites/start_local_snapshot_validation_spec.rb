@@ -71,6 +71,73 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a gitlink the applied snapshot would not materialize" do
+    gitlink = <<~PATCH
+      diff --git a/vendor/dependency b/vendor/dependency
+      new file mode 160000
+      index 0000000..1234567
+      --- /dev/null
+      +++ b/vendor/dependency
+      @@ -0,0 +1 @@
+      +Subproject commit 1234567890123456789012345678901234567890
+    PATCH
+
+    expect { submit(patch: gitlink, patch_sha256: Digest::SHA256.hexdigest(gitlink)) }
+      .not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a gitlink declared only by the index mode" do
+    gitlink = <<~PATCH
+      diff --git a/vendor/dependency b/vendor/dependency
+      index 1111111..2222222 160000
+      --- a/vendor/dependency
+      +++ b/vendor/dependency
+      @@ -1 +1 @@
+      -Subproject commit 1111111111111111111111111111111111111111
+      +Subproject commit 2222222222222222222222222222222222222222
+    PATCH
+
+    expect { submit(patch: gitlink, patch_sha256: Digest::SHA256.hexdigest(gitlink)) }
+      .not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a symlink the applied snapshot would not materialize" do
+    symlink = <<~PATCH
+      diff --git a/lib/example.rb b/lib/example.rb
+      new file mode 120000
+      index 0000000..1234567
+      --- /dev/null
+      +++ b/lib/example.rb
+      @@ -0,0 +1 @@
+      +/etc/passwd
+    PATCH
+
+    expect { submit(patch: symlink, patch_sha256: Digest::SHA256.hexdigest(symlink)) }
+      .not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "accepts a regular executable file the applied snapshot materializes" do
+    executable = <<~PATCH
+      diff --git a/bin/tool b/bin/tool
+      new file mode 100755
+      index 0000000..1234567
+      --- /dev/null
+      +++ b/bin/tool
+      @@ -0,0 +1 @@
+      +#!/bin/sh
+    PATCH
+
+    result = nil
+    expect { result = submit(patch: executable, patch_sha256: Digest::SHA256.hexdigest(executable)) }
+      .to change(AgentRun, :count).by(1)
+
+    expect(result).to be_success
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
   it "stores a compatible prepared image selection where provisioning can enforce it" do
     FeatureFlags.enable!(:prepared_review_dependencies, project:)
     build = create(:review_dependency_build, project:, status: "succeeded",

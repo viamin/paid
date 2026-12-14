@@ -83,6 +83,14 @@ module TechnicalPrerequisites
     def failure(message) = StartValidation::Result.new(status: :invalid, agent_run: nil, message:)
 
     class Patch
+      # Only regular-file modes are supported. Git applies a symlink (120000)
+      # or a gitlink (160000) without materializing the declared content, so
+      # the accepted paths would not describe the snapshot the command runs
+      # against.
+      REGULAR_FILE_MODES = %w[100644 100755].freeze
+      MODE_LINE = /\A(?:new file mode|deleted file mode|old mode|new mode) (\d{6})\z/
+      INDEX_MODE_LINE = /\Aindex [0-9a-f]+\.\.[0-9a-f]+(?: (\d{6}))?\z/
+
       attr_reader :files
 
       def initialize(patch:, sha256:)
@@ -147,7 +155,16 @@ module TechnicalPrerequisites
       end
 
       def safe_content?
-        !patch.match?(/^(?:new file mode|deleted file mode|old mode|new mode) 120000$|^GIT binary patch$|^(?:rename|copy) (?:from|to) /)
+        !patch.match?(/^GIT binary patch$|^(?:rename|copy) (?:from|to) /) && declared_modes.all? { |mode| REGULAR_FILE_MODES.include?(mode) }
+      end
+
+      def declared_modes
+        patch.to_s.each_line.filter_map { |line| declared_mode(line) }
+      end
+
+      def declared_mode(line)
+        match = line.chomp.match(MODE_LINE) || line.chomp.match(INDEX_MODE_LINE)
+        match && match[1]
       end
     end
   end
