@@ -929,13 +929,16 @@ RSpec.describe StaleRunDetectorJob do
           goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, source_pull_request_number: 602,
           base_commit_sha: "a" * 40, closeout_mapping_id: 152,
           closeout_criterion_key: "native_receipt", closeout_recipe_version: "v1",
-          rate_limited_until: 1.minute.ago,
+          rate_limited_until: 1.minute.ago, temporal_workflow_id: "native-closeout-152",
+          container_id: "native-closeout-container-152",
           external_metadata: { "capacity_park_reason" => "account_provisioning_rate_limit" })
 
         described_class.perform_now
         described_class.perform_now
 
-        expect(run.reload.status).to eq("rate_limited")
+        expect(run.reload).to have_attributes(status: "rate_limited",
+          temporal_workflow_id: "native-closeout-152",
+          container_id: "native-closeout-container-152")
         expect(run.started_at).to be_present
         expect(run.reconciliation.dig("capacity_recovery", "disposition"))
           .to eq("ownership_reconciliation_required")
