@@ -1406,7 +1406,7 @@ RSpec.describe Prompts::BuildForPr do
       it "reports configuration without claiming an available connection" do
         expect(prompt).to include("setup has not confirmed it")
         expect(prompt).not_to include("Available Services")
-        expect(prompt).not_to include("DATABASE_URL")
+        expect(prompt).not_to include("PostgreSQL is available via the `DATABASE_URL`")
       end
 
       it "does not present planned setup as unavailable" do
@@ -1416,7 +1416,7 @@ RSpec.describe Prompts::BuildForPr do
 
       it "does not tell a Ruby project to run db:prepare before provisioning" do
         expect(prompt).not_to include("Run `bin/rails db:prepare`")
-        expect(prompt).not_to include("DATABASE_URL")
+        expect(prompt).not_to include("PostgreSQL is available via the `DATABASE_URL`")
       end
 
       it "withholds the PostgreSQL schema workflow until provisioning succeeds" do

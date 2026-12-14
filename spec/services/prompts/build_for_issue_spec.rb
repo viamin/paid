@@ -8,7 +8,9 @@ RSpec.describe Prompts::BuildForIssue do
 
   let(:service_containers_relation) do
     running_scope = OpenStruct.new(to_a: configured_containers)
-    OpenStruct.new(running: running_scope, to_a: configured_containers)
+    OpenStruct.new(running: running_scope, to_a: configured_containers).tap do |relation|
+      relation.define_singleton_method(:any?) { to_a.any? }
+    end
   end
 
   let(:project) do
@@ -121,11 +123,11 @@ RSpec.describe Prompts::BuildForIssue do
       expect(prompt).to include("bundle exec rspec")
     end
 
-    it "drops the database-dependent test command when no database is available" do
+    it "keeps the test command eligible when no external database is configured" do
       prompt = described_class.call(issue: issue, project: project)
 
-      expect(prompt).not_to include("bundle exec rspec")
-      expect(prompt).to include("No test command configured")
+      expect(prompt).to include("bundle exec rspec")
+      expect(prompt).not_to include("No test command configured")
     end
 
     it "uses an agent run's empty service list instead of the project's configured database" do # @spec POLYGLOT-TEST-011
@@ -141,11 +143,12 @@ RSpec.describe Prompts::BuildForIssue do
       expect(prompt).to include("Report skipped database-dependent tests")
     end
 
-    it "agrees with the pre-commit hook gate on no-database runs and requires reporting skipped suite" do
+    it "does not treat a missing external service plan as a database failure" do
       prompt = described_class.call(issue: issue, project: project)
 
-      expect(prompt).to include("Report skipped database-dependent tests")
-      expect(prompt).to include("Do NOT provision or install missing services")
+      expect(prompt).to include("bundle exec rspec")
+      expect(prompt).not_to include("Report skipped database-dependent tests")
+      expect(prompt).not_to include("Do NOT provision or install missing services")
     end
 
     it "includes lint command for ruby projects" do
@@ -384,12 +387,11 @@ RSpec.describe Prompts::BuildForIssue do
         expect(prompt).to include("bundle exec rspec, then mix test")
       end
 
-      it "drops DB-dependent test commands in a polyglot project without a database" do
+      it "keeps test commands eligible in a polyglot project without an external database" do
         prompt = described_class.call(issue: issue, project: polyglot_project)
 
-        expect(prompt).not_to include("bundle exec rspec")
-        expect(prompt).not_to include("mix test")
-        expect(prompt).to include("No test command configured")
+        expect(prompt).to include("bundle exec rspec, then mix test")
+        expect(prompt).not_to include("No test command configured")
       end
 
       it "lists every language's lint command in sequence" do
@@ -468,12 +470,12 @@ RSpec.describe Prompts::BuildForIssue do
     end
 
     context "when project has no service containers" do
-      it "includes environment constraints warning" do
+      it "keeps database guidance neutral for repository-local backends" do
         prompt = described_class.call(issue: issue, project: project)
 
-        expect(prompt).to include("Environment Constraints")
-        expect(prompt).to include("Do NOT attempt to install PostgreSQL")
-        expect(prompt).to include("Do NOT run `bin/setup`")
+        expect(prompt).to include("Follow the repository's own database and service configuration")
+        expect(prompt).not_to include("Environment Constraints")
+        expect(prompt).not_to include("Do NOT attempt to install PostgreSQL")
       end
 
       it "keeps database setup guidance neutral for repository-local backends" do # @spec POLYGLOT-TEST-014
@@ -489,10 +491,10 @@ RSpec.describe Prompts::BuildForIssue do
         expect(prompt).not_to include("Available Services")
       end
 
-      it "includes guidance for running tests without a database" do
+      it "does not claim that a database is unavailable" do
         prompt = described_class.call(issue: issue, project: project)
 
-        expect(prompt).to include("run whatever subset of tests can pass without a database")
+        expect(prompt).not_to include("run whatever subset of tests can pass without a database")
       end
     end
 
@@ -501,11 +503,12 @@ RSpec.describe Prompts::BuildForIssue do
         [ OpenStruct.new(image: "postgres:16", name: "postgres", port: 5432) ]
       end
 
-      it "includes available services section" do
+      it "reports configured services without claiming they are available" do
         prompt = described_class.call(issue: issue, project: project)
 
-        expect(prompt).to include("Available Services")
-        expect(prompt).to include("DATABASE_URL")
+        expect(prompt).to include("setup has not confirmed it")
+        expect(prompt).not_to include("Available Services")
+        expect(prompt).not_to include("PostgreSQL is available via the `DATABASE_URL`")
       end
 
       it "does not include environment constraints warning" do
@@ -515,21 +518,18 @@ RSpec.describe Prompts::BuildForIssue do
         expect(prompt).not_to include("Do NOT attempt to install PostgreSQL")
       end
 
-      it "tells a Ruby project to run db:prepare" do
+      it "does not tell a Ruby project to run db:prepare before provisioning" do
         prompt = described_class.call(issue: issue, project: project)
 
-        expect(prompt).to include("Run `bin/rails db:prepare`")
-        expect(prompt).to include("DATABASE_URL")
+        expect(prompt).to include("Do not assume `DATABASE_URL` is available")
+        expect(prompt).not_to include("Run `bin/rails db:prepare`")
       end
 
-      it "tells a Ruby project to use the migration generator and never hand-edit schema.rb" do
+      it "does not show the Ruby schema workflow before provisioning" do
         prompt = described_class.call(issue: issue, project: project)
 
-        expect(prompt).to include("Database Schema Workflow")
-        expect(prompt).to include("bin/rails generate migration")
-        expect(prompt).to include("bin/rails db:migrate")
-        expect(prompt).to include("Never edit `db/schema.rb` by hand")
-        expect(prompt).to include("strong_migrations")
+        expect(prompt).not_to include("Database Schema Workflow")
+        expect(prompt).not_to include("bin/rails generate migration")
       end
 
       context "with a non-Ruby project" do
@@ -547,11 +547,12 @@ RSpec.describe Prompts::BuildForIssue do
           end
         end
 
-        it "gives language-agnostic database setup instruction" do
+      it "does not give database setup instruction before provisioning" do
           prompt = described_class.call(issue: issue, project: python_project)
 
-          expect(prompt).to include("DATABASE_URL")
-          expect(prompt).to include("Use your framework's standard command")
+        expect(prompt).to include("setup has not confirmed it")
+        expect(prompt).not_to include("PostgreSQL is available via the `DATABASE_URL`")
+        expect(prompt).not_to include("Use your framework's standard command")
           expect(prompt).not_to include("bin/rails db:prepare")
         end
 
@@ -569,13 +570,12 @@ RSpec.describe Prompts::BuildForIssue do
         [ OpenStruct.new(image: "redis:7", name: "redis", port: 6379) ]
       end
 
-      it "shows available services but still warns about missing database" do
+      it "does not claim configured Redis is available before provisioning" do
         prompt = described_class.call(issue: issue, project: project)
 
-        expect(prompt).to include("Available Services")
-        expect(prompt).to include("REDIS_URL")
-        expect(prompt).to include("Environment Constraints")
-        expect(prompt).to include("Do NOT attempt to install PostgreSQL")
+        expect(prompt).not_to include("Available Services")
+        expect(prompt).not_to include("REDIS_URL")
+        expect(prompt).not_to include("Environment Constraints")
         expect(prompt).not_to include("Run `bin/rails db:prepare`")
       end
     end
@@ -585,15 +585,15 @@ RSpec.describe Prompts::BuildForIssue do
         [ OpenStruct.new(image: "postgres:16", name: "postgres", port: 5432) ]
       end
 
-      it "renders the schema workflow section even when the setup instruction is suppressed" do
+      it "does not render database guidance when setup instruction is suppressed" do
         section = described_class.service_environment_section_for(
           project: project,
           include_setup_instruction: false
         )
 
-        expect(section).not_to include("# Service Environment")
-        expect(section).to include("Database Schema Workflow")
-        expect(section).to include("bin/rails generate migration")
+        expect(section).to be_empty
+        expect(section).not_to include("Database Schema Workflow")
+        expect(section).not_to include("bin/rails generate migration")
       end
     end
 
@@ -603,20 +603,22 @@ RSpec.describe Prompts::BuildForIssue do
         # simulates containers that were provisioned but are now stopped.
         running_scope = OpenStruct.new(to_a: [])
         all_scope = [ OpenStruct.new(image: "postgres:16", name: "postgres", port: 5432) ]
-        OpenStruct.new(running: running_scope, to_a: all_scope)
+        OpenStruct.new(running: running_scope, to_a: all_scope).tap do |relation|
+          relation.define_singleton_method(:any?) { to_a.any? }
+        end
       end
 
       it "does not expose stopped configured containers to the run" do
         prompt = described_class.call(issue: issue, project: project)
 
         expect(prompt).not_to include("Available Services")
-        expect(prompt).not_to include("DATABASE_URL")
-        expect(prompt).to include("Environment Constraints")
+        expect(prompt).not_to include("PostgreSQL is available via the `DATABASE_URL`")
+        expect(prompt).to include("setup has not confirmed it")
       end
     end
 
     context "when a project-specific service environment prompt override exists" do
-      it "renders the override through Prompts::Render" do
+      it "does not render the services override before provisioning" do
         real_project = create(:project, allowed_github_usernames: [ "viamin" ])
         service_container = create(:service_container, account: real_project.account, status: "running")
         create(:project_service_container, project: real_project, service_container: service_container)
@@ -634,8 +636,8 @@ RSpec.describe Prompts::BuildForIssue do
 
         rendered = described_class.call(issue: issue, project: real_project)
 
-        expect(rendered).to include("Custom service intro for this project only.")
-        expect(rendered).not_to include("The following services are configured for this project")
+        expect(rendered).not_to include("Custom service intro for this project only.")
+        expect(rendered).not_to include("Available Services")
       end
     end
 
@@ -1137,18 +1139,18 @@ RSpec.describe Prompts::BuildForIssue do
       [ OpenStruct.new(image: "postgres:16", name: "postgres", port: 5432) ]
     end
 
-    it "renders the schema workflow section even when the setup instruction is suppressed" do
+    it "does not render database guidance when setup instruction is suppressed" do
       section = described_class.service_environment_section_for(
         project: project,
         include_setup_instruction: false
       )
 
-      expect(section).not_to include("# Service Environment")
-      expect(section).to include("Database Schema Workflow")
-      expect(section).to include("bin/rails generate migration")
+      expect(section).to be_empty
+      expect(section).not_to include("Database Schema Workflow")
+      expect(section).not_to include("bin/rails generate migration")
     end
 
-    it "uses project-scoped prompt overrides" do
+    it "does not use service prompt overrides before provisioning" do
       real_project = create(:project)
       service_container = create(:service_container, account: real_project.account, status: "running")
       create(:project_service_container, project: real_project, service_container: service_container)
@@ -1166,8 +1168,8 @@ RSpec.describe Prompts::BuildForIssue do
 
       rendered = described_class.service_environment_section_for(project: real_project)
 
-      expect(rendered).to include("Custom service intro for static section rendering.")
-      expect(rendered).not_to include("The following services are configured for this project")
+      expect(rendered).not_to include("Custom service intro for static section rendering.")
+      expect(rendered).not_to include("Available Services")
     end
   end
 end
