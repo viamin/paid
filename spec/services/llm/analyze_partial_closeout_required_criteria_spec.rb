@@ -303,6 +303,27 @@ RSpec.describe Llm::AnalyzePartialCloseout do
         expect(PartialCloseouts::Assessment.inventory_complete?(snapshot)).to be(true)
         expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to eq(inventory)
       end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "keeps reused inventory bound to the captured intent during a source edit" do
+        persisted_assessment(source_criteria)
+        captured_intent = PartialCloseouts::Assessment.intent_revision_for(issue)
+        inventory = PartialCloseouts::Assessment.current_inventory_for(issue)
+        allow(Llm::Request).to receive(:call) do
+          issue.update!(body: "Changed while the assessment request was in flight")
+          payload = { "gaps" => [], "criteria" => inventory.map { |entry|
+            { "criterion" => entry.fetch("criterion"), "criterion_id" => entry.fetch("id"), "state" => "satisfied" }
+          } }
+          Struct.new(:output).new(payload.to_json)
+        end
+
+        result = service.call
+        snapshot = PartialCloseouts::Assessment.snapshot(agent_run, result)
+
+        expect(result.fetch("criterion_inventory_source_revision")).to eq(captured_intent)
+        expect(snapshot.fetch("intent_revision")).to eq(captured_intent)
+        expect(snapshot.fetch("intent_revision")).not_to eq(PartialCloseouts::Assessment.intent_revision_for(issue))
+      end
     end
 
     context "when source inventory cannot be established" do

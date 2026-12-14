@@ -134,6 +134,7 @@ module Llm
       @attempt_id = SecureRandom.uuid
       @remaining_timeout = nil
       @expected_inventory = nil
+      audit_evidence_payload
       @expected_inventory = extract_inventory if expected_inventory.empty?
       parsed = parse_response
       parsed = parsed.deep_stringify_keys if parsed.is_a?(Hash)
@@ -148,7 +149,7 @@ module Llm
       # Both reused and freshly extracted inventories become authoritative only
       # when the persisted snapshot binds them to the assessed intent revision.
       if expected_inventory.present?
-        parsed["criterion_inventory_source_revision"] = PartialCloseouts::Assessment.intent_revision_for(agent_run.issue)
+        parsed["criterion_inventory_source_revision"] = audit_evidence.intent_revision
       end
       parsed
     rescue AssessmentFailure
@@ -217,7 +218,7 @@ module Llm
       payload = parse_response(request_prompt: inventory_prompt, response_validator: method(:inventory_response_valid?))
       raise assessment_failure("invalid_assessment") unless valid_inventory_payload?(payload)
 
-      intent_revision = PartialCloseouts::Assessment.intent_revision_for(agent_run.issue)
+      intent_revision = audit_evidence.intent_revision
       payload.fetch("criteria").map do |criterion|
         { "id" => PartialCloseouts::Assessment.inventory_id(issue: agent_run.issue, intent_revision:, criterion:),
           "criterion" => criterion }
