@@ -413,7 +413,7 @@ module Activities
               "post_run_bookkeeping",
               runner,
               agent_run: agent_run,
-              on_cancellation: -> { execution_environment.stop_container(force: true) }
+              on_cancellation: -> { runner_result.fetch(:execution_environment).stop_container(force: true) }
             ) do
               # Evaluate pre-commit requirements against the working directory
               # before committing, so blocking failures prevent commits.
@@ -423,7 +423,8 @@ module Activities
               if agent_run.repo_cloned? && !agent_run.goal.in?(%w[enhance_issue review layered_verification_audit])
                 record_verification_result(
                   agent_run,
-                  fallback_result: runner_result[:verification_fallback_result]
+                  fallback_result: runner_result[:verification_fallback_result],
+                  execution_environment: runner_result.fetch(:execution_environment)
                 )
                 pre_commit_result = evaluate_pre_commit_requirements(agent_run)
                 if pre_commit_result[:blocking]
@@ -1758,7 +1759,7 @@ module Activities
     # Runs the agent with a specific runner.
     # Raises RunnerRateLimitError, RunnerTimeoutError, or RunnerExecutionError on failure.
     #
-    # @return [Hash] The pre-agent SHA and whether output was present
+    # @return [Hash] The pre-agent SHA, active execution environment, and whether output was present
     def run_agent_with_runner(agent_run, runner_candidate, prompt, user_settings)
       execution_environment = begin
         reconnect_container(agent_run)
@@ -1982,6 +1983,7 @@ module Activities
           pre_agent_sha: pre_agent_sha,
           output_present: output_present,
           output_chars: output_chars,
+          execution_environment: execution_environment,
           verification_fallback_result: verification_fallback_result,
           review_threads_already_addressed: review_threads_already_addressed?(stdout: stdout, stderr: stderr, prompt: prompt)
         }
@@ -3956,7 +3958,7 @@ module Activities
       agent_run.log!("system", "Auto-committed uncommitted agent changes") if committed
     end
 
-    def record_verification_result(agent_run, fallback_result:, record_missing: true)
+    def record_verification_result(agent_run, fallback_result:, record_missing: true, execution_environment: nil)
       return unless agent_run.create_pr_goal?
       # No verification_enabled? guard here: a binding Apple gate decision
       # must reach the recorder even when interactive verification is off;
@@ -3968,7 +3970,8 @@ module Activities
         agent_run: agent_run,
         repo_path: agent_run.worktree_path,
         fallback_result:,
-        record_missing:
+        record_missing:,
+        execution_environment:
       )
     end
 

@@ -4069,11 +4069,14 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       it "persists the agent-recorded verification result before auto-commit" do
+        # @spec LIVE-PREVIEW-010
         repo_path = Dir.mktmpdir("run-agent-verification-spec")
         project.update!(screenshot_settings: { "verification_enabled" => true })
         agent_run.update!(worktree_path: repo_path)
         prepare_verification_fixture(repo_path)
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
+        expect(AgentRuns::VerificationResultRecorder).to receive(:call)
+          .with(hash_including(agent_run: agent_run, execution_environment: container_service)).and_call_original
 
         activity.execute(agent_run_id: agent_run.id)
 
@@ -4151,7 +4154,8 @@ RSpec.describe Activities::RunAgentActivity do
           agent_run:,
           repo_path:,
           fallback_result:,
-          record_missing: true
+          record_missing: true,
+          execution_environment: container_service
         )
       ensure
         FileUtils.rm_rf(repo_path) if repo_path
