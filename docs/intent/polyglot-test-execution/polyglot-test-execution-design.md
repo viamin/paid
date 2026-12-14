@@ -78,8 +78,11 @@ configured database service without a matching successful declaration is
 unavailable for that run. Before setup, the configured plan is reported as
 configured rather than available. A run with no planned external database is
 unknown to this capability: SQLite and other repository-local backends retain
-their normal test commands, while a project with no database is not instructed
-to provision one. Prompt and quality-hook consumers share this capability
+their normal test and preparation commands, while a project with no database is
+not instructed to provision one. The prompt's database setup line follows the
+same capability states — empty for unknown, a pending-configuration notice for
+configured — so repository-local backends are never told a database is
+unavailable. Prompt and quality-hook consumers share this capability
 state, and unavailable checks are persisted as `not_executed` with the
 concrete service limitation. No capability state includes a connection URL or
 credentials.

@@ -82,6 +82,37 @@ RSpec.describe Prompts::ServiceContainerSections do # @spec POLYGLOT-TEST-011 # 
     end
   end
 
+  describe ".setup_database_instruction_for" do
+    let(:project) { create(:project) }
+    let(:postgres_container) do
+      create(:service_container, account: project.account, image: "postgres:16", name: "postgres", port: 5432)
+    end
+
+    it "renders no database guidance for a run without a planned external database" do # @spec POLYGLOT-TEST-014
+      agent_run = create(:agent_run, project: project)
+
+      expect(described_class.setup_database_instruction_for(project: project, agent_run: agent_run)).to eq("")
+    end
+
+    it "reports a configured database as pending instead of unavailable" do # @spec POLYGLOT-TEST-014
+      create(:project_service_container, project: project, service_container: postgres_container)
+
+      instruction = described_class.setup_database_instruction_for(project: project)
+
+      expect(instruction).to include("setup has not confirmed it")
+      expect(instruction).not_to include("no database is available")
+    end
+
+    it "keeps the concrete limitation for a planned database without provisioning evidence" do # @spec POLYGLOT-TEST-014
+      create(:project_service_container, project: project, service_container: postgres_container)
+      agent_run = create(:agent_run, project: project, service_container_ids: [])
+
+      instruction = described_class.setup_database_instruction_for(project: project, agent_run: agent_run)
+
+      expect(instruction).to include("no database is available")
+    end
+  end
+
   describe ".database_capability" do
     let(:project) { create(:project) }
     let(:postgres_container) do

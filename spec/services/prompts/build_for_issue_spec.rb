@@ -476,10 +476,11 @@ RSpec.describe Prompts::BuildForIssue do
         expect(prompt).to include("Do NOT run `bin/setup`")
       end
 
-      it "tells the agent not to run database commands" do
+      it "keeps database setup guidance neutral for repository-local backends" do # @spec POLYGLOT-TEST-014
         prompt = described_class.call(issue: issue, project: project)
 
-        expect(prompt).to include("Do NOT run `bin/setup`, `db:prepare`, or `db:migrate`")
+        expect(prompt).not_to include("Do NOT run `bin/setup`")
+        expect(prompt).not_to include("no database is available")
       end
 
       it "does not include available services section" do

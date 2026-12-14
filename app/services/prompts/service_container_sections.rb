@@ -31,6 +31,9 @@ module Prompts
     AVAILABLE_SERVICES_INTRO_SLUG = "service_environment.available_services_intro"
     SCHEMA_WORKFLOW_RUBY_SLUG = "service_environment.schema_workflow_ruby"
     ENVIRONMENT_CONSTRAINTS_NO_DB_SLUG = "service_environment.environment_constraints_no_db"
+    CONFIGURED_DB_INSTRUCTION =
+      "   A database service is configured for this project, but setup has not confirmed it for this run. " \
+      "Do not assume `DATABASE_URL` is available."
     NEUTRAL_SERVICE_ENVIRONMENT = <<~SECTION.freeze
       # Service Environment
 
@@ -41,10 +44,14 @@ module Prompts
     # line that goes between the install-deps step and the analyze step in
     # the issue prompt. Used by both BuildForIssue and CreateAgentRunActivity
     # so the prompt template can carry a {{setup_database_instruction}} slot.
+    # @spec POLYGLOT-TEST-014
     def self.setup_database_instruction_for(project:, agent_run: nil)
-      has_db = database_capability(project:, agent_run:).provisioned?
+      capability = database_capability(project:, agent_run:)
+      return "" if capability.unknown?
+      return CONFIGURED_DB_INSTRUCTION if capability.configured?
+
       language = Prompts::LanguageCommands.detected_language(project)
-      render_database_instruction(has_db: has_db, language: language, project: project)
+      render_database_instruction(has_db: capability.provisioned?, language: language, project: project)
     end
 
     # Single source of truth for "does this run actually have a database
@@ -207,7 +214,7 @@ module Prompts
 
       if include_setup_instruction && !capability.unknown?
         database_instruction = if capability.configured?
-          "   A database service is configured for this project, but setup has not confirmed it for this run. Do not assume `DATABASE_URL` is available."
+          CONFIGURED_DB_INSTRUCTION
         else
           render_database_instruction_result(has_db:, language:, project:)
         end
@@ -268,14 +275,9 @@ module Prompts
     private
 
     def setup_database_instruction
-      capability = database_capability
-      return "" if capability.unknown?
-      return "   A database service is configured for this project, but setup has not confirmed it for this run. Do not assume `DATABASE_URL` is available." if capability.configured?
-
-      ServiceContainerSections.render_database_instruction(
-        has_db: capability.provisioned?,
-        language: LanguageCommands.detected_language(project),
-        project: project
+      ServiceContainerSections.setup_database_instruction_for(
+        project: project,
+        agent_run: current_agent_run
       )
     end
 
