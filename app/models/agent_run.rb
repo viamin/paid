@@ -2005,9 +2005,13 @@ class AgentRun < ApplicationRecord
   end
 
   # @spec PARTIAL-CLOSEOUT-067
+  def native_closeout_verification?
+    synthetic? && goal == CLOSEOUT_VERIFICATION_GOAL && closeout_target_revision.blank?
+  end
+
+  # @spec PARTIAL-CLOSEOUT-067
   def native_queue_run?
-    synthetic? && (technical_prerequisite_validation_goal? ||
-      (goal == CLOSEOUT_VERIFICATION_GOAL && closeout_target_revision.blank?))
+    synthetic? && (technical_prerequisite_validation_goal? || native_closeout_verification?)
   end
 
   # @spec AUTO-PICK-QUEUE-016
