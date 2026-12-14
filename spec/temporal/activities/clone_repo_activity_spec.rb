@@ -50,6 +50,14 @@ RSpec.describe Activities::CloneRepoActivity do
       activity.execute(agent_run_id: agent_run.id)
     end
 
+    it "stops preparation if an old Paid hook cannot be safely refreshed" do # @spec QUALITY-LOOPS-013
+      allow(git_ops).to receive(:install_git_hooks).and_raise(Containers::GitOperations::HookRefreshError, "hook refresh failed")
+
+      expect { activity.execute(agent_run_id: agent_run.id) }
+        .to raise_error(Containers::GitOperations::HookRefreshError)
+      expect(git_ops).not_to have_received(:install_co_author_hook)
+    end
+
     it "installs lint-only git hooks for Ruby projects when no database container is running" do
       expect(git_ops).to receive(:install_git_hooks).with(
         lint_command: [ "bundle exec rubocop" ],
@@ -170,7 +178,7 @@ RSpec.describe Activities::CloneRepoActivity do
 
         expect(git_ops).to receive(:install_git_hooks).with(
           lint_command: [ "bundle exec rubocop" ],
-          test_command: [ "bundle exec rspec" ],
+          test_command: [],
           mutation_command: "RAILS_ENV=test bundle exec mutant run --since HEAD\\~1 --use rspec --jobs 1 --results-dir .mutant/results"
         )
 
@@ -186,7 +194,7 @@ RSpec.describe Activities::CloneRepoActivity do
       it "keeps the test hook for non-DB-dependent languages" do
         expect(git_ops).to receive(:install_git_hooks).with(
           lint_command: [ "npm run lint" ],
-          test_command: [ "npm test" ],
+          test_command: [],
           mutation_command: "true"
         )
 
@@ -363,7 +371,7 @@ RSpec.describe Activities::CloneRepoActivity do
 
           expect(git_ops).to receive(:install_git_hooks).with(
             lint_command: [ "bundle exec rubocop" ],
-            test_command: [ "bundle exec rspec" ],
+            test_command: [],
             mutation_command: "RAILS_ENV=test bundle exec mutant run --since HEAD\\~1 --use rspec --jobs 1 --results-dir .mutant/results"
           )
 

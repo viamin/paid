@@ -50,10 +50,10 @@ module Prompts
          naming, and style inconsistencies. Fix every issue you find — the goal is
          zero new review rounds for problems you could have caught yourself.
       4. Run lint and fix any violations: `{{lint_command}}`
-      5. Run the test suite and fix any failures: `{{test_command}}`
+      5. Run only affected tests using a scoped form of this runner: `{{test_command}}`
       6. Commit your changes with a descriptive message
 
-      **Important:** Git pre-commit hooks will automatically run lint and tests when you commit.
+      **Important:** Inspect the installed git hooks; do not assume they run tests. Run focused tests explicitly.
       If the commit is rejected, read the error output carefully, fix the issues, and commit again.
       Keep iterating until the commit succeeds. Do not leave uncommitted changes.
 
@@ -282,24 +282,19 @@ module Prompts
         test_command: test_command
       }
 
+      normalizer = PromptAssembly::Sections::SafetyRules.method(:normalize_task_template)
       content = if prompt_version.present?
-        prompt_version.render(vars)
+        prompt_version.render(vars, &normalizer)
       else
         Prompts::Render.call(
           slug: PROMPT_SLUG,
           project: project,
           variables: vars,
-          fallback: -> { Prompts::Render.interpolate(FALLBACK_PROMPT, vars) }
+          fallback: -> { Prompts::Render.interpolate(normalizer.call(FALLBACK_PROMPT), vars) },
+          &normalizer
         )
       end
-      # Strip the inline rules suffix from the rendered shell so the
-      # database-aware safety rules section can render it back with the
-      # variant that matches the actual database availability (POLYGLOT-TEST-011).
-      stripped_content = PromptAssembly::Sections::SafetyRules
-        .strip_legacy_suffix(content.to_s)
-        .rstrip
-
-      rendered = [ stripped_content, PromptAssembly::Sections::EffectiveMergeReviewPosture::TECHNICAL_BLOCKER_GUIDANCE,
+      rendered = [ content.to_s.rstrip, PromptAssembly::Sections::EffectiveMergeReviewPosture::TECHNICAL_BLOCKER_GUIDANCE,
         safety_rules_body ].compact.reject(&:empty?).join("\n\n")
 
       PromptAssembly::Section.new(

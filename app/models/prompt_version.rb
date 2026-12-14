@@ -46,8 +46,10 @@ class PromptVersion < ApplicationRecord
   #
   # @param vars [Hash] Variable name-value pairs to interpolate
   # @return [String] The rendered template
+  # An optional block transforms the template before variable interpolation.
   def render(vars = {})
-    Prompts::Render.interpolate(template, vars)
+    source = block_given? ? yield(template) : template
+    Prompts::Render.interpolate(source, vars)
   end
 
   def pending_review?

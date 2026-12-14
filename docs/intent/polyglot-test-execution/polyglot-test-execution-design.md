@@ -46,6 +46,15 @@ The missing product surface is the shared model RDR-046 describes:
 - multi-language test/lint command selection beyond Ruby defaults
 - runtime/image resolution for non-Ruby project combinations
 
+### Local agent validation
+
+Language test commands identify test runners, not permission to execute a whole
+suite. Agents scope them to affected tests or a repository-supported local TIA
+selection. No full-suite fallback is allowed in agent runs; report unavailable
+selection and leave full verification to CI. Generated hooks retain lint,
+mutation and TDD guards without automatic language-wide test execution. See
+QUALITY-LOOPS-013.
+
 ### Verification command resolution
 
 Prompt and hook verification commands resolve from a persisted project's
