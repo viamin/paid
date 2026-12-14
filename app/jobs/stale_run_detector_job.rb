@@ -353,7 +353,7 @@ queue_as :within_30_seconds
   # reviewed criterion has its own admission identity.
   # @spec PARTIAL-CLOSEOUT-067
   def active_sibling_exists?(agent_run)
-    return active_native_closeout_sibling_exists?(agent_run) if native_closeout_verification?(agent_run)
+    return active_native_closeout_sibling_exists?(agent_run) if agent_run.native_closeout_verification?
 
     scope = AgentRun.where(project_id: agent_run.project_id, goal: agent_run.goal,
       status: AgentRun::UNFINISHED_STATUSES).where.not(id: agent_run.id)
@@ -378,11 +378,6 @@ queue_as :within_30_seconds
       status: AgentRun::UNFINISHED_STATUSES).where.not(id: agent_run.id).exists?
   end
 
-  def native_closeout_verification?(agent_run)
-    agent_run.synthetic? && agent_run.goal == AgentRun::CLOSEOUT_VERIFICATION_GOAL &&
-      agent_run.closeout_target_revision.blank?
-  end
-
   # Re-queues a rate-limited run whose recovery window has passed, in place,
   # without minting a new run (the existing run keeps the issue's active-run
   # slot, so no superseding duplicate is created). The run has no live workflow
@@ -395,7 +390,7 @@ queue_as :within_30_seconds
       agent_run.reload
       return :skip unless agent_run.status == "rate_limited"
       return :skip if agent_run.rate_limited_until.blank? || agent_run.rate_limited_until > Time.current
-      if native_closeout_verification?(agent_run) && native_recovery_owns_resources?(agent_run)
+      if agent_run.native_closeout_verification? && native_recovery_owns_resources?(agent_run)
         if record_native_recovery_ownership_disposition(agent_run)
           agent_run.log!("system", "Native closeout recovery requires ownership reconciliation")
         end
@@ -492,13 +487,13 @@ queue_as :within_30_seconds
   end
 
   def recovery_supersession_message(agent_run)
-    return "Native closeout recovery blocked by an active run with the same criterion identity" if native_closeout_verification?(agent_run)
+    return "Native closeout recovery blocked by an active run with the same criterion identity" if agent_run.native_closeout_verification?
 
     "Superseded by another active run during recovery"
   end
 
   def recovery_supersession_disposition(agent_run)
-    return "active_native_closeout_criterion_identity" if native_closeout_verification?(agent_run)
+    return "active_native_closeout_criterion_identity" if agent_run.native_closeout_verification?
 
     "active_sibling_exists"
   end

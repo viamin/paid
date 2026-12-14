@@ -898,6 +898,32 @@ RSpec.describe StaleRunDetectorJob do
       end
 
       # @spec PARTIAL-CLOSEOUT-067
+      it "fails a capacity-parked native closeout duplicate with the same criterion identity" do
+        issue = create(:issue, :in_progress, project: project)
+        identity = {
+          project: project, issue: issue, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+          source_pull_request_number: 602, closeout_mapping_id: 152, closeout_criterion_key: "native_receipt",
+          closeout_recipe_version: "v1", closeout_verification_generation: 0
+        }
+        parked = create(:agent_run, :rate_limited, :synthetic, **identity,
+          base_commit_sha: nil, rate_limited_until: 1.minute.ago,
+          started_at: nil, completed_at: nil, duration_seconds: nil,
+          external_metadata: { "capacity_park_reason" => "account_provisioning_rate_limit" })
+        create(:agent_run, :running, :synthetic, **identity, base_commit_sha: nil)
+        allow(Rails.logger).to receive(:warn)
+
+        described_class.perform_now
+
+        expect(parked.reload).to have_attributes(status: "failed",
+          error_message: "Native closeout recovery blocked by an active run with the same criterion identity"
+        )
+        expect(Rails.logger).to have_received(:warn).with(hash_including(
+          message: "stale_run_detector.skipped_stale_run", agent_run_id: parked.id,
+          reason: "active_native_closeout_criterion_identity"
+        ))
+      end
+
+      # @spec PARTIAL-CLOSEOUT-067
       it "retains a native closeout run whose recorded ownership needs reconciliation" do
         run = create(:agent_run, :rate_limited, :synthetic, project: project,
           goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, source_pull_request_number: 602,
