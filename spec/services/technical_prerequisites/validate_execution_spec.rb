@@ -44,7 +44,7 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
     expect(agent_run).to have_received(:provision_execution_environment).with(container_host: "admitted")
   end
 
-  # @spec RAILS-CONTROL-PLANE-013
+  # @spec STAGED-CLOSEOUT-ADOPTION-011
   it "executes closeout verification without technical prerequisite metadata" do
     agent_run.update!(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true,
       external_metadata: { "closeout_verification" => { "criterion" => "Merged revision QA" } })

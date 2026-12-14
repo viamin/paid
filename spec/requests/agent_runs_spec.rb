@@ -37,6 +37,7 @@ RSpec.describe "AgentRuns" do
       expect(response).to redirect_to(project_agent_run_path(project, run))
     end
 
+    # @spec PARTIAL-CLOSEOUT-072
     it "rejects an issue outside the requested project" do
       other_project = create(:project, account: account, created_by: user)
       issue = create(:issue, project: other_project)

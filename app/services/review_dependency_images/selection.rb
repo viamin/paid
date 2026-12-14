@@ -12,6 +12,7 @@ module ReviewDependencyImages
       snapshot(project: project, image_id: image_id)
     end
 
+    # @spec PARTIAL-CLOSEOUT-072
     def self.for_local_snapshot(project:, image_id:, parent_revision:, changed_paths:)
       raise ArgumentError, "Prepared dependency pilot is disabled" unless FeatureFlags.enabled?(:prepared_review_dependencies, project: project)
 
