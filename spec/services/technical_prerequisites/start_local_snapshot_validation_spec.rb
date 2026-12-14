@@ -34,6 +34,16 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
+  it "rejects paths with components git would normalize" do
+    [ "config//secrets.yml", "config/./secrets.yml" ].each do |path|
+      normalized = patch.gsub("lib/example.rb", path)
+
+      expect { submit(patch: normalized, patch_sha256: Digest::SHA256.hexdigest(normalized)) }
+        .not_to change(AgentRun, :count)
+    end
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
   it "rejects file headers that do not match the declared patch path" do
     mismatched = patch.sub("--- a/lib/example.rb", "--- a/config/master.key")
     redirected = patch.sub("--- a/lib/example.rb",
@@ -77,6 +87,21 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
     PATCH
 
     expect { submit(patch: over_counted, patch_sha256: Digest::SHA256.hexdigest(over_counted)) }
+      .not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a hunk body without a changed line" do
+    unchanged = <<~PATCH
+      diff --git a/lib/example.rb b/lib/example.rb
+      --- a/lib/example.rb
+      +++ b/lib/example.rb
+      @@ -1,2 +1,2 @@
+       first
+       second
+    PATCH
+
+    expect { submit(patch: unchanged, patch_sha256: Digest::SHA256.hexdigest(unchanged)) }
       .not_to change(AgentRun, :count)
   end
 

@@ -128,21 +128,23 @@ module TechnicalPrerequisites
 
       def file_headers(section)
         old_lines = new_lines = 0
+        hunk_changed = nil
         headers = []
         section.each do |line|
           if (counts = hunk_counts(line))
-            return nil if old_lines.positive? || new_lines.positive?
+            return nil if old_lines.positive? || new_lines.positive? || hunk_changed == false
 
             old_lines, new_lines = counts
+            hunk_changed = false
           elsif old_lines.positive? || new_lines.positive?
-            return nil unless (remaining = counted_line(line, old_lines, new_lines))
+            return nil unless (remaining = counted_line(line, old_lines, new_lines, hunk_changed))
 
-            old_lines, new_lines = remaining
+            old_lines, new_lines, hunk_changed = remaining
           elsif line.start_with?("--- ", "+++ ")
             headers << line.chomp.split("\t", 2).first
           end
         end
-        old_lines.zero? && new_lines.zero? ? headers : nil
+        old_lines.zero? && new_lines.zero? && hunk_changed != false ? headers : nil
       end
 
       # Consumes one hunk-body line the way git does: a removal uses an old
@@ -153,8 +155,8 @@ module TechnicalPrerequisites
       # corrupt patch git rejects; such divergence would otherwise swallow
       # file headers inside the hunk body and hide their paths from the
       # admission checks. The no-newline marker consumes nothing.
-      def counted_line(line, old_lines, new_lines)
-        return [ old_lines, new_lines ] if line.start_with?("\\")
+      def counted_line(line, old_lines, new_lines, hunk_changed)
+        return [ old_lines, new_lines, hunk_changed ] if line.start_with?("\\")
 
         old_used = line.start_with?("-") || context_line?(line)
         new_used = line.start_with?("+") || context_line?(line)
@@ -162,7 +164,8 @@ module TechnicalPrerequisites
         return nil if old_used && !old_lines.positive?
         return nil if new_used && !new_lines.positive?
 
-        [ old_lines - (old_used ? 1 : 0), new_lines - (new_used ? 1 : 0) ]
+        changed = hunk_changed || line.start_with?("-", "+")
+        [ old_lines - (old_used ? 1 : 0), new_lines - (new_used ? 1 : 0), changed ]
       end
 
       def context_line?(line)
@@ -180,7 +183,10 @@ module TechnicalPrerequisites
       end
 
       def safe_paths?
-        files.all? { |path| path.match?(%r{\A[\w./-]+\z}) && !path.start_with?("/") && !path.split("/").include?("..") && !FORBIDDEN_PATH.match?(path) }
+        files.all? do |path|
+          safe_components = path.split("/", -1).none? { |part| [ "", ".", ".." ].include?(part) }
+          path.match?(%r{\A[\w./-]+\z}) && !path.start_with?("/") && safe_components && !FORBIDDEN_PATH.match?(path)
+        end
       end
 
       def safe_content?
