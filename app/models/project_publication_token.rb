@@ -76,7 +76,7 @@ class ProjectPublicationToken < ApplicationRecord
   # distinguish the original issuer from the operator performing the rotation.
   # @spec PROJECT-PUBLICATION-003 PROJECT-PUBLICATION-007
   def rotate!(name: self.name, expires_at: self.expires_at, created_by: self.created_by)
-    raise ArgumentError, "expires_at must be in the future" if expires_at.present? && expires_at <= Time.current
+    assert_rotatable!(expires_at)
 
     transaction do
       revoke!
@@ -85,6 +85,14 @@ class ProjectPublicationToken < ApplicationRecord
   end
 
   private
+
+  # Revocation is a deliberate operator decision, so rotation never restores
+  # authority the operator already withdrew; re-issuance goes through
+  # creation instead.
+  def assert_rotatable!(expires_at)
+    raise ArgumentError, "cannot rotate a revoked token" if revoked?
+    raise ArgumentError, "expires_at must be in the future" if expires_at.present? && expires_at <= Time.current
+  end
 
   def account_matches_project
     errors.add(:project, "must belong to the same account") if project && project.account_id != account_id

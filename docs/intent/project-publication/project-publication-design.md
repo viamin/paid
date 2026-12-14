@@ -36,7 +36,10 @@ request with a past expiry fails before the current secret is revoked.
 
 Rotation accepts the rotating actor and attributes the replacement credential
 to that actor, so audit history can distinguish the original issuer from the
-operator that performed the rotation.
+operator that performed the rotation. Rotation is refused for a revoked
+credential: revocation is a deliberate operator decision, so rotation never
+restores authority that was already withdrawn. Re-issuance after a revocation
+goes through creation instead.
 
 Secrets are shown only at creation or rotation. Persistent state contains a
 SHA-256 digest, a non-secret public identifier, scopes, lifecycle timestamps,
@@ -61,3 +64,4 @@ head-bound CI and protections.
 | Refuse issuance in upstream mode | Paid has no trusted write access to the upstream repository, so a token must not span that authority. | Snapshot the upstream repository and defer the policy decision to the not-yet-built endpoint. |
 | Validate future expiry on create in the model | Creation and rotation must agree that a dead-on-arrival credential is never issued. | Rely on each issuance path to pre-validate, letting the paths drift. |
 | Accept the rotating actor on rotation | Audit history must distinguish the original issuer from the operator performing the rotation. | Always inherit the original creator, conflating issuance with rotation. |
+| Refuse rotation of a revoked credential | Revocation is a deliberate operator decision; rotation must not restore withdrawn authority. | Let rotation re-issue from a revoked credential, silently reinstating access. |

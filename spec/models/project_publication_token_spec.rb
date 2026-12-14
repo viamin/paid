@@ -87,6 +87,26 @@ RSpec.describe ProjectPublicationToken do
     expect(described_class.resolve(replacement.plaintext_token)).to be_nil
   end
 
+  # @spec PROJECT-PUBLICATION-003
+  it "rejects the bearer secret once the credential is revoked" do
+    token = described_class.create_for!(project:, created_by: creator, name: "Harness", scopes: [ "issues" ])
+
+    token.revoke!
+
+    expect(described_class.resolve(token.plaintext_token)).to be_nil
+    expect(token.allows?("issues")).to be(false)
+  end
+
+  # @spec PROJECT-PUBLICATION-003
+  it "refuses to rotate a revoked credential so withdrawn authority is never restored" do
+    token = described_class.create_for!(project:, created_by: creator, name: "Harness", scopes: [ "issues" ])
+    token.revoke!
+
+    expect { token.rotate! }.to raise_error(ArgumentError, "cannot rotate a revoked token")
+    expect(described_class.count).to eq(1)
+    expect(token.reload).to be_revoked
+  end
+
   # @spec PROJECT-PUBLICATION-007
   it "attributes the replacement to the original issuer when no actor is given" do
     token = described_class.create_for!(project:, created_by: creator, name: "Harness", scopes: [ "issues" ])
@@ -120,6 +140,55 @@ RSpec.describe ProjectPublicationToken do
     expect { token.valid? }.not_to raise_error
     expect(token.errors[:scopes]).to be_present
     expect(token.allows?("issues")).to be(false)
+  end
+
+  # @spec PROJECT-PUBLICATION-001
+  it "rejects scopes outside the publication vocabulary" do
+    token = described_class.build_for(project:, created_by: creator, name: "Harness", scopes: [ "issues" ])
+    token.scopes = [ "issues", "merge" ]
+
+    expect(token).not_to be_valid
+    expect(token.errors[:scopes]).to include("must contain only publication scopes")
+  end
+
+  # @spec PROJECT-PUBLICATION-001
+  it "requires a name the stored column can hold" do
+    token = described_class.build_for(project:, created_by: creator, name: "", scopes: [ "issues" ])
+
+    expect(token).not_to be_valid
+    expect(token.errors[:name]).to include("can't be blank")
+
+    token.name = "H" * 121
+
+    expect(token).not_to be_valid
+    expect(token.errors[:name]).to include("is too long (maximum is 120 characters)")
+  end
+
+  # @spec PROJECT-PUBLICATION-002
+  it "rejects a token bound to an account other than the project's" do
+    foreign_account = TenantContext.with_system_access { create(:account) }
+    token = described_class.new(
+      account: foreign_account,
+      project:,
+      created_by: creator,
+      name: "Harness",
+      scopes: [ "issues" ],
+      public_id: SecureRandom.uuid,
+      repository_full_name: project.pr_target_repository,
+      token_digest: described_class.digest(SecureRandom.hex)
+    )
+
+    expect(token).not_to be_valid
+    expect(token.errors[:project]).to include("must belong to the same account")
+  end
+
+  # @spec PROJECT-PUBLICATION-001
+  it "rejects a creator that belongs to another account" do
+    foreign_creator = TenantContext.with_system_access { create(:user, account: create(:account)) }
+    token = described_class.build_for(project:, created_by: foreign_creator, name: "Harness", scopes: [ "issues" ])
+
+    expect(token).not_to be_valid
+    expect(token.errors[:created_by]).to include("must belong to the same account")
   end
 
   # @spec POSTGRESQL-PERSISTENCE-001 PROJECT-PUBLICATION-002
