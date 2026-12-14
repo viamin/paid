@@ -41,8 +41,12 @@ RSpec.describe Prompts::ServiceContainerSections do # @spec POLYGLOT-TEST-011 # 
       expect(described_class.has_database_container?(project: project)).to be(false)
     end
 
-    it "returns true when the agent_run lists a running postgres container" do
+    it "returns true when the agent_run has persisted provisioning evidence for a running postgres container" do
       agent_run = create(:agent_run, project: project, service_container_ids: [ postgres_container.id ])
+      agent_run.record_service_declarations!(
+        [ ExecutionRunners::ServiceDeclaration.new(name: "postgres", image: postgres_image, port: 5432, env: {}, type: :database) ],
+        container_ids: [ postgres_container.id ]
+      )
 
       expect(described_class.has_database_container?(project: project, agent_run: agent_run)).to be(true)
     end
@@ -114,6 +118,10 @@ RSpec.describe Prompts::ServiceContainerSections do # @spec POLYGLOT-TEST-011 # 
       agent_run = create(:agent_run, project:)
 
       expect(described_class.database_capability(project:, agent_run:)).to be_unknown
+      prompt = described_class.service_environment_section_for(project:, agent_run:, include_setup_instruction: false)
+      expect(prompt).to include("# Service Environment")
+      expect(prompt).to include("repository's own database and service configuration")
+      expect(prompt).not_to include("PostgreSQL")
     end
   end
 end

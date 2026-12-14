@@ -1456,6 +1456,26 @@ RSpec.describe Prompts::BuildForPr do
         expect(prompt).not_to include("Environment Constraints")
         expect(prompt).not_to include("Run `bin/rails db:prepare`")
       end
+
+      it "advertises Redis after its persisted runtime declaration confirms provisioning" do # @spec POLYGLOT-TEST-014
+        agent_run = create(:agent_run, project:, service_container_ids: [ redis_container.id ])
+        agent_run.record_service_declarations!(
+          [ ExecutionRunners::ServiceDeclaration.new(name: "redis", image: redis_container.image, port: redis_container.port, env: {}, type: :cache) ],
+          container_ids: [ redis_container.id ]
+        )
+
+        rendered = described_class.call(
+          project: project,
+          pr_number: 42,
+          github_client: github_client,
+          rebase_succeeded: true,
+          agent_run: agent_run
+        )
+
+        expect(rendered).to include("Available Services")
+        expect(rendered).to include("REDIS_URL")
+        expect(rendered).not_to include("DATABASE_URL")
+      end
     end
   end
 
