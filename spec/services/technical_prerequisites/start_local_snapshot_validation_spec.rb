@@ -60,6 +60,87 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a hunk body that does not match its declared line counts" do
+    over_counted = <<~PATCH
+      diff --git a/lib/new.rb b/lib/new.rb
+      new file mode 100644
+      --- /dev/null
+      +++ b/lib/new.rb
+      @@ -0,0 +1,3 @@
+      +a
+      +b
+      --- a/config/master.key
+      +++ b/config/master.key
+      @@ -1 +1 @@
+      -secret
+      +replaced
+    PATCH
+
+    expect { submit(patch: over_counted, patch_sha256: Digest::SHA256.hexdigest(over_counted)) }
+      .not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a new hunk header inside an incomplete hunk body" do
+    reopened = <<~PATCH
+      diff --git a/lib/example.rb b/lib/example.rb
+      --- a/lib/example.rb
+      +++ b/lib/example.rb
+      @@ -1,4 +1,4 @@
+       ctx
+      +a
+      +b
+      --- a/config/master.key
+      +++ b/config/master.key
+      @@ -1 +1 @@
+      -secret
+      +replaced
+    PATCH
+
+    expect { submit(patch: reopened, patch_sha256: Digest::SHA256.hexdigest(reopened)) }
+      .not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects traditional entries concealed by empty context lines" do
+    concealed = <<~PATCH
+      diff --git a/lib/example.rb b/lib/example.rb
+      --- a/lib/example.rb
+      +++ b/lib/example.rb
+      @@ -1,3 +1,3 @@
+       ctx
+
+      -old
+      +new
+
+      --- a/config/master.key
+      +++ b/config/master.key
+      @@ -1 +1 @@
+      -secret
+      +replaced
+    PATCH
+
+    expect { submit(patch: concealed, patch_sha256: Digest::SHA256.hexdigest(concealed)) }
+      .not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a patch truncated inside its hunk body" do
+    truncated = <<~PATCH
+      diff --git a/lib/new.rb b/lib/new.rb
+      new file mode 100644
+      --- /dev/null
+      +++ b/lib/new.rb
+      @@ -0,0 +1,5 @@
+      +a
+      +b
+    PATCH
+
+    expect { submit(patch: truncated, patch_sha256: Digest::SHA256.hexdigest(truncated)) }
+      .not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
   it "rejects credential-bearing paths at any directory depth" do
     [ "config/secrets.yml", "config/credentials/production.yml.enc", "config/production.key",
       "secrets/service_account.pem", "config/.env" ].each do |path|
@@ -119,6 +200,42 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a regular file that becomes a symlink through mode lines" do
+    retargeted = <<~PATCH
+      diff --git a/lib/example.rb b/lib/example.rb
+      old mode 100644
+      new mode 120000
+      --- a/lib/example.rb
+      +++ b/lib/example.rb
+      @@ -1 +1 @@
+      -old
+      +/etc/passwd
+    PATCH
+
+    expect { submit(patch: retargeted, patch_sha256: Digest::SHA256.hexdigest(retargeted)) }
+      .not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects binary and copy patch content" do
+    binary = patch + "GIT binary patch\nliteral 5\nzcmZQ\n"
+    copied = patch.sub("--- a/lib/example.rb", "copy from lib/origin.rb\ncopy to lib/example.rb\n--- a/lib/example.rb")
+
+    [ binary, copied ].each do |unsafe|
+      expect { submit(patch: unsafe, patch_sha256: Digest::SHA256.hexdigest(unsafe)) }
+        .not_to change(AgentRun, :count)
+    end
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects oversized patches" do
+    oversized = patch + "x" * described_class::MAX_PATCH_BYTES
+
+    expect { submit(patch: oversized, patch_sha256: Digest::SHA256.hexdigest(oversized)) }
+      .not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
   it "accepts a regular executable file the applied snapshot materializes" do
     executable = <<~PATCH
       diff --git a/bin/tool b/bin/tool
@@ -132,6 +249,46 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
 
     result = nil
     expect { result = submit(patch: executable, patch_sha256: Digest::SHA256.hexdigest(executable)) }
+      .to change(AgentRun, :count).by(1)
+
+    expect(result).to be_success
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "accepts a multi-hunk patch for the declared path" do
+    multi_hunk = <<~PATCH
+      diff --git a/lib/example.rb b/lib/example.rb
+      --- a/lib/example.rb
+      +++ b/lib/example.rb
+      @@ -1 +1 @@
+      -old
+      +new
+      @@ -3 +3 @@
+      -third
+      +changed
+    PATCH
+
+    result = nil
+    expect { result = submit(patch: multi_hunk, patch_sha256: Digest::SHA256.hexdigest(multi_hunk)) }
+      .to change(AgentRun, :count).by(1)
+
+    expect(result).to be_success
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "accepts a hunk body with a no-newline marker" do
+    no_newline = <<~'PATCH'
+      diff --git a/lib/example.rb b/lib/example.rb
+      --- a/lib/example.rb
+      +++ b/lib/example.rb
+      @@ -1 +1 @@
+      -old
+      \ No newline at end of file
+      +new
+    PATCH
+
+    result = nil
+    expect { result = submit(patch: no_newline, patch_sha256: Digest::SHA256.hexdigest(no_newline)) }
       .to change(AgentRun, :count).by(1)
 
     expect(result).to be_success

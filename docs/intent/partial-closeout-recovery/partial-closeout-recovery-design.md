@@ -1469,9 +1469,15 @@ second executor.
 
 The control plane accepts only UTF-8 patches with safe repository-relative
 paths, rejects traversals, secret-bearing paths, links, unsafe modes and binary
-changes, and rechecks the content digest after checkout. The execution
-container clones the recorded parent before applying the patch, so host source,
-index, and unrelated edits are never read or changed. Selected prepared images
+changes, and rechecks the content digest after checkout. Admission also
+verifies each hunk body against its declared line counts, counting bare empty
+lines as context the way `git apply` does, and rejects an overrunning or
+truncated body and a hunk header inside an incomplete body; such divergence
+would let a hunk swallow the file headers of a trailing traditional entry and
+hide its path from the safe-path checks, so the recorded tested paths stay
+equal to the set git would apply. The execution container clones the recorded
+parent before applying the patch, so host source, index, and unrelated edits
+are never read or changed. Selected prepared images
 must be registered for the same project and account, have a successful immutable
 build at that parent revision, and have an exact dependency manifest whose
 inputs are unchanged by the patch. Missing capability fails as a technical

@@ -128,16 +128,45 @@ module TechnicalPrerequisites
 
       def file_headers(section)
         old_lines = new_lines = 0
-        section.each_with_object([]) do |line, headers|
+        headers = []
+        section.each do |line|
           if (counts = hunk_counts(line))
+            return nil if old_lines.positive? || new_lines.positive?
+
             old_lines, new_lines = counts
           elsif old_lines.positive? || new_lines.positive?
-            old_lines -= 1 if old_lines.positive? && line.start_with?(" ", "-")
-            new_lines -= 1 if new_lines.positive? && line.start_with?(" ", "+")
+            return nil unless (remaining = counted_line(line, old_lines, new_lines))
+
+            old_lines, new_lines = remaining
           elsif line.start_with?("--- ", "+++ ")
             headers << line.chomp.split("\t", 2).first
           end
         end
+        old_lines.zero? && new_lines.zero? ? headers : nil
+      end
+
+      # Consumes one hunk-body line the way git does: a removal uses an old
+      # line, an addition a new line, and a context line (leading space or a
+      # bare empty line) uses both. A line that cannot use its counter, a line
+      # git would not recognize, a hunk header before the body completes, or a
+      # body that ends short of its declared counts each mean the section is a
+      # corrupt patch git rejects; such divergence would otherwise swallow
+      # file headers inside the hunk body and hide their paths from the
+      # admission checks. The no-newline marker consumes nothing.
+      def counted_line(line, old_lines, new_lines)
+        return [ old_lines, new_lines ] if line.start_with?("\\")
+
+        old_used = line.start_with?("-") || context_line?(line)
+        new_used = line.start_with?("+") || context_line?(line)
+        return nil unless old_used || new_used
+        return nil if old_used && !old_lines.positive?
+        return nil if new_used && !new_lines.positive?
+
+        [ old_lines - (old_used ? 1 : 0), new_lines - (new_used ? 1 : 0) ]
+      end
+
+      def context_line?(line)
+        line.start_with?(" ") || line == "\n"
       end
 
       def hunk_counts(line)

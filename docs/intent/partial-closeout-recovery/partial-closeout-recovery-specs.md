@@ -1652,7 +1652,8 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   prerequisite validation run and submit it through the ordinary shared
   scheduler. Paid SHALL reject cross-project actors or issues, digest mismatch,
   traversal, credential-bearing paths, links, binary patches, unsafe modes,
-  oversized input, and parent/patch races before execution. The isolated
+  oversized input, hunk bodies that diverge from their declared line counts,
+  and parent/patch races before execution. The isolated
   execution environment SHALL clone the parent, recheck the patch digest,
   apply the patch only there, retain the tested paths and command
   capture/cleanup result, and recheck actor authorization before execution. A
