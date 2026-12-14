@@ -4,6 +4,8 @@ require "json"
 require "open3"
 require "pathname"
 require "digest"
+require "tempfile"
+require "stringio"
 
 module AgentRuns
   # @spec LIVE-PREVIEW-005 LIVE-PREVIEW-011 LIVE-PREVIEW-013
@@ -30,13 +32,16 @@ module AgentRuns
       new(...).call
     end
 
-    def initialize(agent_run:, repo_path:, fallback_result: nil, record_missing: true, result_commit: nil, logger: Rails.logger)
+    def initialize(agent_run:, repo_path:, fallback_result: nil, record_missing: true, result_commit: nil, execution_environment: nil, logger: Rails.logger)
       @agent_run = agent_run
       @repo_path = repo_path
       @fallback_result = fallback_result
       @record_missing = record_missing
       @result_commit = result_commit
       @logger = logger
+      if execution_environment || agent_run.container_id.present?
+        @workspace = VerificationWorkspace.new(execution_environment: execution_environment, agent_run: agent_run, repo_path: repo_path)
+      end
     end
 
     def call
@@ -58,14 +63,14 @@ module AgentRuns
       persisted = build_result(apple_decision)
       return if persisted.nil?
 
-      @agent_run.with_lock do
+      recorded = @agent_run.with_lock do
         @previous_verification_result = nil
         persisted = merge_captured_log(persisted)
         @agent_run.update!(verification_result: persisted)
         persisted
       end
-    ensure
       cleanup_transient_files
+      recorded
     end
 
     private
@@ -83,7 +88,10 @@ module AgentRuns
     end
 
     def build_result(apple_decision)
-      payload = recorded_result || @fallback_result.presence
+      @receipt_run_bound = false
+      payload = recorded_result
+      @reusing_recorded_receipt = payload.nil? && @fallback_result.present? && @fallback_result == previous_verification_result
+      payload ||= @fallback_result.presence
       apple_only_result = apple_only_result?(payload)
       payload = nil if apple_only_result && !apple_decision.enforcing?
       payload = interactive_payload(payload)
@@ -160,10 +168,27 @@ module AgentRuns
     end
 
     def recorded_result
-      contents = with_safe_repo_file(result_path) { |file| file.read }
+      contents = if @workspace
+        @receipt_observation = @workspace.read(VerificationPrompt::RESULT_PATH, limit: VerificationWorkspace::MAX_BYTES)
+        @receipt_observation["content"] if @receipt_observation["state"] == "present"
+      else
+        with_safe_repo_file(result_path) { |file| file.read(VerificationWorkspace::MAX_BYTES + 1) }
+      end
+      if contents && contents.bytesize > VerificationWorkspace::MAX_BYTES
+        @receipt_observation = { "state" => "too_large" }
+        return
+      end
       return if contents.nil?
 
-      JSON.parse(contents)
+      payload = JSON.parse(contents)
+      if payload.is_a?(Hash) && payload.key?("agent_run_id")
+        unless payload["agent_run_id"].to_s == @agent_run.id.to_s
+          return { "status" => "failed", "reason" => "verification_result_run_mismatch",
+            "summary" => "Verification receipt names a different agent run." }
+        end
+        @receipt_run_bound = true
+      end
+      payload
     rescue JSON::ParserError => e
       invalid_json_result(e)
     end
@@ -176,9 +201,9 @@ module AgentRuns
       result = {
         "status" => status,
         "reported_status" => status,
-        "summary" => hash["summary"].presence || default_summary_for(status),
-        "reason" => hash["reason"].presence,
-        "details" => hash["details"].presence,
+        "summary" => redact_input_excerpt(hash["summary"].presence) || default_summary_for(status),
+        "reason" => normalized_reason(hash["reason"]),
+        "details" => redact_input_excerpt(hash["details"].presence),
         "reported_acceptance_criteria" => normalize_criteria(hash["acceptance_criteria"] || hash["reported_acceptance_criteria"]),
         "artifacts" => normalize_artifacts(hash["artifacts"]),
         "evidence" => evidence_for(hash),
@@ -191,8 +216,8 @@ module AgentRuns
     def interactive_result_fields(hash)
       recorder_log = app_log_tail
       fields = {
-        "app_url" => hash["app_url"].presence,
-        "start_command" => hash["start_command"].presence,
+        "app_url" => redact_input_excerpt(hash["app_url"].presence),
+        "start_command" => redact_input_excerpt(hash["start_command"].presence),
         "used_browser_tools" => hash["used_browser_tools"] == true,
         "browser_steps" => normalize_string_array(hash["browser_steps"]),
         "changed_surfaces" => normalize_string_array(hash["changed_surfaces"])
@@ -234,6 +259,7 @@ module AgentRuns
       coverage = coverage_for(payload["acceptance_criteria"] || payload["reported_acceptance_criteria"])
       evidence = {
         "tested_commit" => tested_commit,
+        "receipt_run_id" => receipt_run_bound? ? @agent_run.id : nil,
         "freshness" => freshness,
         "reported_artifact_assessments" => reported_artifact_assessments(payload["artifacts"]),
         "coverage" => coverage,
@@ -258,6 +284,8 @@ module AgentRuns
     end
 
     def freshness
+      return { "state" => "unbound", "reason" => "workspace_revision_unavailable" } if @workspace && git_head_sha.blank?
+
       return { "state" => "unbound", "reason" => "tested_commit_unavailable" } if tested_commit.blank?
       return { "state" => "stale", "reason" => "run_result_commit_changed" } if @agent_run.result_commit_sha.present? && tested_commit != @agent_run.result_commit_sha
       return { "state" => "stale", "reason" => "result_commit_changed" } if @result_commit.present? && git_head_sha.present? && @result_commit != git_head_sha
@@ -272,6 +300,8 @@ module AgentRuns
     end
 
     def read_git_head_sha
+      return @workspace.head if @workspace
+
       value, status = Open3.capture2e("git", "-C", @repo_path, "rev-parse", "HEAD")
       return unless status.success?
 
@@ -282,6 +312,8 @@ module AgentRuns
     end
 
     def runtime_configuration
+      return { "state" => "unavailable", "reason" => "runtime_configuration_not_observed" } if @workspace
+
       plan = Screenshots::RuntimePlan.call(project: @agent_run.project, repo_path: @repo_path)
       {
         "base_url" => plan.base_url,
@@ -425,6 +457,14 @@ module AgentRuns
       ApplicationLog.redact_and_bound(text, agent_run: @agent_run).content
     end
 
+    # Entropy heuristics treat long reason codes as secrets; scan their content
+    # without changing the codes consumed by readiness and recovery callers.
+    def normalized_reason(value)
+      return if value.blank?
+
+      Knowledge::Redaction::Redactor.call(text: truncate_input_text(value)).clean_text
+    end
+
     # Truncating on a byte boundary can split a multi-byte character. Scrub the
     # result before any string inspection so an invalid sequence cannot raise.
     def truncate_input_text(text)
@@ -467,6 +507,7 @@ module AgentRuns
       relative_path = Pathname.new(path).relative_path_from(repo_base).to_s
       digest = repository_blob_digest(revision, relative_path)
       return [ "unavailable", "repository_validation_limit_exceeded" ] if digest == :validation_limit_exceeded
+      return [ "unavailable", "repository_input_not_observed" ] if digest == :unavailable
       return [ "contradicted", "path_missing_or_inaccessible" ] if digest.blank?
 
       return [ "contradicted", "content_digest_mismatch" ] unless ActiveSupport::SecurityUtils.secure_compare(digest, expected_digest)
@@ -490,6 +531,8 @@ module AgentRuns
     end
 
     def read_repository_blob_digest(revision, relative_path)
+      return @workspace.blob_digest(revision, relative_path) if @workspace
+
       digest = Digest::SHA256.new
       status = nil
       Open3.popen2e("git", "-C", @repo_path, "show", "#{revision}:#{relative_path}") do |stdin, output, wait_thread|
@@ -573,6 +616,14 @@ module AgentRuns
 
       candidate = repo_path_candidate(path)
       return { "state" => "outside_repo", "kind" => artifact["kind"].presence || "artifact" } unless candidate
+      if @workspace
+        observed = @workspace.stat(repo_relative_path(candidate))
+        return {
+          "state" => observed["state"] == "present" ? "present_untrusted" : observed["state"],
+          "kind" => artifact["kind"].presence || "artifact",
+          "bytes" => observed["size"]
+        }.compact
+      end
       return { "state" => "missing", "kind" => artifact["kind"].presence || "artifact" } unless File.exist?(candidate)
 
       resolved_path = resolve_repo_path(candidate)
@@ -583,6 +634,8 @@ module AgentRuns
     end
 
     def repo_base
+      return Pathname.new(@repo_path).cleanpath if @workspace
+
       @repo_base ||= Pathname.new(@repo_path).realpath
     end
 
@@ -616,7 +669,13 @@ module AgentRuns
     end
 
     def observed_artifacts
-      return [] unless app_log_present?
+      if @workspace
+        observation = @workspace.stat(VerificationPrompt::APP_LOG_PATH)
+        return recorder_observed_artifacts if observation["state"] == "missing"
+        return [ observed_log_artifact(observation["state"]) ] unless observation["state"] == "present"
+        return [ observed_log_artifact("too_large") ] if observation["size"] > MAX_RETAINED_ARTIFACT_BYTES
+      end
+      return recorder_observed_artifacts unless @workspace || app_log_present?
 
       with_safe_repo_file(app_log_path) do |file|
         observed_artifacts_for(file)
@@ -634,8 +693,9 @@ module AgentRuns
 
     def retain_app_log(file)
       key = verification_log_key
-      ArtifactStorage.new.upload_io(io: file, key: key, content_type: "text/plain")
-      [ observed_log_artifact("retained", storage_key: key) ]
+      log = ApplicationLog.redact_and_bound(file.read(MAX_RETAINED_ARTIFACT_BYTES), agent_run: @agent_run)
+      ArtifactStorage.new.upload_io(io: StringIO.new(log.content), key: key, content_type: "text/plain")
+      [ observed_log_artifact("retained", storage_key: key).merge("truncated" => log.truncated) ]
     end
 
     def verification_log_key
@@ -666,6 +726,7 @@ module AgentRuns
         "agent_reported_test_executions_are_not_recorder_owned_evidence",
         "validated_inputs_do_not_prove_semantic_coverage"
       ]
+      limitations << "verification_receipt_run_identity_unavailable" if @workspace && !receipt_run_bound?
       return limitations unless interactive_verification?
 
       limitations.concat([
@@ -674,9 +735,13 @@ module AgentRuns
       ])
     end
 
+    def receipt_run_bound?
+      @receipt_run_bound || (@reusing_recorded_receipt && previous_verification_result.dig("evidence", "receipt_run_id") == @agent_run.id)
+    end
+
     def normalize_string_array(value)
       Array(value).filter_map do |entry|
-        text = truncate_input_text(entry.to_s.strip)
+        text = redact_input_excerpt(entry.to_s.strip)
         text if text.present?
       end.first(20)
     end
@@ -728,6 +793,15 @@ module AgentRuns
     end
 
     def missing_result
+      state = @receipt_observation&.fetch("state", nil)
+      if state && state != "missing"
+        return {
+          "status" => state.in?(%w[too_large inaccessible changed]) ? "failed" : "not_run",
+          "reason" => "verification_result_#{state}",
+          "summary" => "Verification receipt could not be collected (#{state})."
+        }
+      end
+
       {
         "status" => "not_run",
         "reason" => "verification_result_missing",
@@ -763,6 +837,13 @@ module AgentRuns
     end
 
     def app_log_tail
+      if @workspace
+        observation = @workspace.read(VerificationPrompt::APP_LOG_PATH, limit: LOG_TAIL_MAX_BYTES, tail: true)
+        return { content: nil, truncated: false } unless observation["state"] == "present"
+
+        return normalize_log_tail(observation["content"], max_lines: LOG_TAIL_LINES, truncated: observation["size"] > LOG_TAIL_MAX_BYTES)
+      end
+
       result = with_safe_repo_file(app_log_path) { |file| read_log_tail(file, max_lines: LOG_TAIL_LINES) }
       result.presence || { content: nil, truncated: false }
     rescue StandardError => e
@@ -797,6 +878,18 @@ module AgentRuns
     # prevents a symlink replacement between validation and consumption.
     # @spec LIVE-PREVIEW-010
     def with_safe_repo_file(path)
+      if @workspace
+        observation = @workspace.read(repo_relative_path(path), limit: MAX_RETAINED_ARTIFACT_BYTES)
+        return unless observation["state"] == "present"
+
+        return Tempfile.create("paid-verification") do |file|
+          file.binmode
+          file.write(observation["content"])
+          file.rewind
+          yield file
+        end
+      end
+
       File.open(path, File::RDONLY | File::NOFOLLOW) do |file|
         return unless file.stat.file? && path_within_repo?(descriptor_path(file))
 
@@ -846,6 +939,13 @@ module AgentRuns
     end
 
     def cleanup_transient_files
+      if @workspace
+        return if @receipt_observation && @receipt_observation["state"].in?(%w[unavailable changed])
+
+        VerificationPrompt::TRANSIENT_PATHS.each { |path| @workspace.remove(path) }
+        return
+      end
+
       [ result_path, app_log_path, app_pid_path ].each do |path|
         delete_transient_file(path)
       rescue StandardError => e
