@@ -46,6 +46,20 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
+  it "rejects traditional diff entries appended to a declared patch section" do
+    mixed_format = patch + <<~PATCH
+      --- a/config/master.key
+      +++ b/config/master.key
+      @@ -1 +1 @@
+      -secret
+      +replaced
+    PATCH
+
+    expect { submit(patch: mixed_format, patch_sha256: Digest::SHA256.hexdigest(mixed_format)) }
+      .not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
   it "rejects credential-bearing paths at any directory depth" do
     [ "config/secrets.yml", "config/credentials/production.yml.enc", "config/production.key",
       "secrets/service_account.pem", "config/.env" ].each do |path|

@@ -119,8 +119,22 @@ module TechnicalPrerequisites
       end
 
       def file_headers(section)
-        section.take_while { |line| !line.start_with?("@@") }
-          .filter_map { |line| line.chomp.split("\t", 2).first if line.start_with?("--- ", "+++ ") }
+        old_lines = new_lines = 0
+        section.each_with_object([]) do |line, headers|
+          if (counts = hunk_counts(line))
+            old_lines, new_lines = counts
+          elsif old_lines.positive? || new_lines.positive?
+            old_lines -= 1 if old_lines.positive? && line.start_with?(" ", "-")
+            new_lines -= 1 if new_lines.positive? && line.start_with?(" ", "+")
+          elsif line.start_with?("--- ", "+++ ")
+            headers << line.chomp.split("\t", 2).first
+          end
+        end
+      end
+
+      def hunk_counts(line)
+        match = line.match(/\A@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/)
+        [ (match[1] || 1).to_i, (match[2] || 1).to_i ] if match
       end
 
       def valid_headers(path)
