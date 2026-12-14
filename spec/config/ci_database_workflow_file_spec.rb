@@ -173,8 +173,11 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
         end
 
         if workflow_path == ".github/workflows/ci.yml"
+          # A cold runner can need minutes to reach the package mirror and
+          # install the client, so every apt-get attempt carries the same
+          # five-minute bound the other CI workflows use.
           # @spec TOOLCHAIN-PIN-028
-          it "bounds PostgreSQL client apt-get retries for #{job_name}" do
+          it "bounds PostgreSQL client apt-get attempts at five minutes for #{job_name}" do
             job = workflow.fetch("jobs").fetch(job_name)
             install_step = job.fetch("steps").find { |step| step["name"] == "Install PostgreSQL client" }
             run = install_step.fetch("run")
