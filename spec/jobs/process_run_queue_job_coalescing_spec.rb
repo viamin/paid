@@ -3,12 +3,16 @@
 require "rails_helper"
 
 RSpec.describe ProcessRunQueueJob, :good_job do
+  self.use_transactional_tests = false
+
   around do |example|
-    original_adapter = described_class.queue_adapter
-    described_class.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
+    original_adapter = ActiveJob::Base.queue_adapter
+    GoodJob::Job.where(job_class: described_class.name).delete_all
+    ActiveJob::Base.queue_adapter = GoodJob::Adapter.new(execution_mode: :external)
     example.run
   ensure
-    described_class.queue_adapter = original_adapter
+    ActiveJob::Base.queue_adapter = original_adapter
+    GoodJob::Job.where(job_class: described_class.name).delete_all
   end
 
   def performing_delivery

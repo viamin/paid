@@ -18,7 +18,6 @@ RSpec.describe Tools::TriggerReadinessBootstrap do
   describe "#call" do
     it "queues one confirmed bootstrap run with the current readiness gaps and normal accounting" do # @spec PROJECT-READINESS-007
       result = nil
-      allow(ProcessRunQueueJob).to receive(:perform_later).and_call_original
 
       expect {
         result = tool.call(project_id: project.id, confirmed: true)
@@ -33,7 +32,7 @@ RSpec.describe Tools::TriggerReadinessBootstrap do
         tokens_output: 0
       )
       expect(run.custom_prompt).to include("CI is required.")
-      expect(ProcessRunQueueJob).to have_received(:perform_later)
+      expect(ProcessRunQueueJob).to have_been_enqueued
     end
 
     [ [ "repository_profile_unavailable" ], [ "missing_ci", "repository_profile_unavailable" ] ].each do |kinds|
