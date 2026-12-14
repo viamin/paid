@@ -159,7 +159,14 @@ module TechnicalPrerequisites
       raise Containers::GitOperations::Error, "Local snapshot digest changed before execution" unless Digest::SHA256.hexdigest(patch).casecmp?(expected)
 
       git_operations.apply_unified_patch(patch)
+      verify_prepared_checkout(execution_environment)
       { "parent_revision" => agent_run.base_commit_sha, "patch_sha256" => expected, "tested_files" => recipe.fetch("tested_files") }
+    end
+
+    def verify_prepared_checkout(execution_environment)
+      return unless agent_run.external_metadata.key?(ReviewDependencyImages::Selection::KEY)
+
+      ReviewDependencyImages::Verify.call(run: agent_run, container_service: execution_environment)
     end
 
     def local_snapshot? = recipe["source_kind"] == "local_snapshot"
