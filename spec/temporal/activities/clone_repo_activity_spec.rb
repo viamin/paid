@@ -50,14 +50,40 @@ RSpec.describe Activities::CloneRepoActivity do
       activity.execute(agent_run_id: agent_run.id)
     end
 
-    it "installs lint-only git hooks for Ruby projects when no database container is running" do
+    it "keeps Ruby test hooks when the run plans no external database service" do # @spec POLYGLOT-TEST-014
       expect(git_ops).to receive(:install_git_hooks).with(
         lint_command: [ "bundle exec rubocop" ],
-        test_command: [],
+        test_command: [ "bundle exec rspec" ],
         mutation_command: "true"
       )
 
       activity.execute(agent_run_id: agent_run.id)
+    end
+
+    context "when a planned database service lacks provisioning evidence" do
+      before do
+        database_container = create(:service_container, :running, image: "postgres:16", account: project.account)
+        create(:project_service_container, project: project, service_container: database_container)
+      end
+
+      it "installs lint-only git hooks for Ruby projects" do # @spec QUALITY-LOOPS-004
+        expect(git_ops).to receive(:install_git_hooks).with(
+          lint_command: [ "bundle exec rubocop" ],
+          test_command: [],
+          mutation_command: "true"
+        )
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(agent_run.reload.external_metadata.fetch("quality_checks_not_executed")).to contain_exactly(
+          hash_including(
+            "check" => "test",
+            "language" => "ruby",
+            "status" => "not_executed",
+            "reason" => "database_service_provisioning_unavailable"
+          )
+        )
+      end
     end
 
     it "installs the co-author hook after artifact excludes and git hooks" do
@@ -157,12 +183,18 @@ RSpec.describe Activities::CloneRepoActivity do
       end
     end
 
-    context "when project has a running database container" do
+    context "when the run provisioned the planned database container" do
       let!(:database_container) { create(:service_container, :running, image: "postgres:16") }
 
       before do
         create(:project_service_container, project: project, service_container: database_container)
         agent_run.update!(service_container_ids: [ database_container.id ])
+        agent_run.record_service_declarations!(
+          [ ExecutionRunners::ServiceDeclaration.new(
+            name: "postgres", image: database_container.image, port: database_container.port, env: {}, type: :database
+          ) ],
+          container_ids: [ database_container.id ]
+        )
       end
 
       it "installs git hooks with both lint and test commands" do
@@ -332,10 +364,10 @@ RSpec.describe Activities::CloneRepoActivity do
         activity.execute(agent_run_id: agent_run.id)
       end
 
-      it "installs lint-only git hooks for Ruby projects when no database container is running" do
+      it "keeps Ruby test hooks when the run plans no external database service" do # @spec POLYGLOT-TEST-014
         expect(git_ops).to receive(:install_git_hooks).with(
           lint_command: [ "bundle exec rubocop" ],
-          test_command: [],
+          test_command: [ "bundle exec rspec" ],
           mutation_command: "true"
         )
 
@@ -350,12 +382,18 @@ RSpec.describe Activities::CloneRepoActivity do
         activity.execute(agent_run_id: agent_run.id)
       end
 
-      context "when project has a running database container" do
+      context "when the run provisioned the planned database container" do
         let!(:database_container) { create(:service_container, :running, image: "postgres:16") }
 
         before do
           create(:project_service_container, project: project, service_container: database_container)
           agent_run.update!(service_container_ids: [ database_container.id ])
+          agent_run.record_service_declarations!(
+            [ ExecutionRunners::ServiceDeclaration.new(
+              name: "postgres", image: database_container.image, port: database_container.port, env: {}, type: :database
+            ) ],
+            container_ids: [ database_container.id ]
+          )
         end
 
         it "installs git hooks with both lint and test commands" do

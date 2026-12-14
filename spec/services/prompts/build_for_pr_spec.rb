@@ -240,10 +240,16 @@ RSpec.describe Prompts::BuildForPr do
       expect(prompt).to include("bundle exec rubocop")
     end
 
-    it "includes language-specific test command for ruby when a database is available" do
+    it "includes language-specific test command for ruby when the run provisioned the database" do # @spec POLYGLOT-TEST-014
       pg_container = create(:service_container, account: project.account, status: "running")
       create(:project_service_container, project: project, service_container: pg_container)
       agent_run_with_db = create(:agent_run, project: project, service_container_ids: [ pg_container.id ])
+      agent_run_with_db.record_service_declarations!(
+        [ ExecutionRunners::ServiceDeclaration.new(
+          name: "postgres", image: pg_container.image, port: pg_container.port, env: {}, type: :database
+        ) ],
+        container_ids: [ pg_container.id ]
+      )
 
       configured_prompt = described_class.call(
         project: project,
@@ -256,7 +262,9 @@ RSpec.describe Prompts::BuildForPr do
       expect(configured_prompt).to include("bundle exec rspec")
     end
 
-    it "agrees with the pre-commit hook gate on no-database runs and requires reporting skipped suite" do
+    it "agrees with the pre-commit hook gate on unprovisioned database runs and requires reporting skipped suite" do # @spec POLYGLOT-TEST-014
+      pg_container = create(:service_container, account: project.account, status: "running")
+      create(:project_service_container, project: project, service_container: pg_container)
       no_db_agent_run = create(:agent_run, project: project, service_container_ids: [])
 
       no_db_prompt = described_class.call(
