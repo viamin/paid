@@ -314,6 +314,39 @@ RSpec.describe Activities::CreateAgentRunActivity do
       )
     end
 
+    %w[test_writing test_fixing refactor].each do |phase|
+      it "preserves the #{phase} phase and runner when resuming a queued run" do # @spec TEMPORAL-ORCHESTRATION-019
+        project.update!(tdd_mode: "non_strict")
+        queued_run = create(:agent_run, :queued, :automatic,
+          project: project, issue: issue, tdd_phase: phase)
+
+        result = activity.execute(agent_run_id: queued_run.id)
+
+        expect(result).to include(
+          agent_run_id: queued_run.id,
+          tdd_phase: phase,
+          runner_id: queued_run.reload.runner_id,
+          paused: false
+        )
+      end
+    end
+
+    it "does not introduce a new audit deadline for fresh startup" do # @spec TEMPORAL-ORCHESTRATION-019
+      result = activity.execute(project_id: project.id, goal: "layered_verification_audit")
+
+      expect(result).not_to have_key(:audit_timeout_seconds)
+    end
+
+    it "preserves the configured audit deadline on queued startup" do # @spec TEMPORAL-ORCHESTRATION-019
+      queued_run = create(:agent_run, :queued, :automatic,
+        project: project, goal: "layered_verification_audit",
+        external_metadata: { "layered_verification" => { "budget" => { "max_minutes" => 3 } } })
+
+      result = activity.execute(agent_run_id: queued_run.id)
+
+      expect(result[:audit_timeout_seconds]).to eq(180)
+    end
+
     it "builds the lid_planning prompt on resume when plan_docs are in external_metadata" do
       queued_run = create(:agent_run, :queued, :automatic,
         project: project,
@@ -397,7 +430,7 @@ RSpec.describe Activities::CreateAgentRunActivity do
 
     # @spec TEMPORAL-ORCHESTRATION-019
     it "resumes the original queued run after a partial setup failure" do
-      queued_run = create(:agent_run, :queued, :automatic, project: project, issue: issue)
+      queued_run = create(:agent_run, :queued, :automatic, project: project, issue: issue, tdd_phase: "refactor")
       marketplace_calls = 0
       allow(activity).to receive(:attach_marketplace_entries_for_resume).and_wrap_original do |original, **arguments|
         marketplace_calls += 1
@@ -412,7 +445,7 @@ RSpec.describe Activities::CreateAgentRunActivity do
 
       result = activity.execute(agent_run_id: queued_run.id)
 
-      expect(result[:agent_run_id]).to eq(queued_run.id)
+      expect(result).to include(agent_run_id: queued_run.id, tdd_phase: "refactor", runner_id: queued_run.reload.runner_id)
       expect(queued_run.reload).to have_attributes(status: "queued", temporal_workflow_id: queued_run.temporal_workflow_id)
       expect(queued_run.configuration_bundle).to be_present
     end
