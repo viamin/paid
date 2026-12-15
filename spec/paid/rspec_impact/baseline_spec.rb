@@ -811,7 +811,9 @@ RSpec.describe Paid::RspecImpact::Baseline do
       "splat" => "ALL = [ *OTHER ]",
       "factory block with class-body call" => "Result = Data.define(:status) { include Comparable }",
       "factory block with parameters" => "Result = Data.define(:status) { |klass| def ok? = true }",
-      "unknown factory" => "Client = Service.new(:status)"
+      "unknown factory" => "Client = Service.new(:status)",
+      "class method named like a pure method" => "NAMES = Child.join(\"a\")",
+      "class receiver conversion" => "NAME = Child.to_s"
     }.each do |description, constant|
       # @spec TEST-SUITE-035
       it "retains full scope for an unchanged constant that is not statically evaluable: #{description}" do
@@ -831,6 +833,8 @@ RSpec.describe Paid::RspecImpact::Baseline do
       "edited factory method" => [ "Result = Data.define(:status) do\n  def ok? = true\nend\n", "Result = Data.define(:status) do\n  def ok? = false\nend\n" ],
       "toggled frozen string literal" => [ "# frozen_string_literal: true\nNAME = \"worker\"\n", "# frozen_string_literal: false\nNAME = \"worker\"\n" ],
       "added shareable constant value" => [ "NAMES = [ \"worker\" ]\n", "# shareable_constant_value: literal\nNAMES = [ \"worker\" ]\n" ],
+      "moved shareable constant value" => [ "NAMES = [ \"worker\" ]\n# shareable_constant_value: literal\nOTHERS = [ \"bot\" ]\n",
+        "# shareable_constant_value: literal\nNAMES = [ \"worker\" ]\nOTHERS = [ \"bot\" ]\n" ],
       "added constant" => [ "def value = 1\n", "SETTING = 1\ndef value = 1\n" ]
     }.each do |description, (before_source, after_source)|
       # @spec TEST-SUITE-035

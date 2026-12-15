@@ -436,7 +436,8 @@ file's constant-assignment inventory: the lexical class/module namespace, the
 assignment target and the parsed content of the value expression, including
 heredoc bodies that lie outside the expression's source span. The file's
 `frozen_string_literal` and `shareable_constant_value` magic comments belong to
-the inventory because they change constant values without changing any
+the inventory, with their position among the file's constant assignments,
+because they change the constant values that follow them without changing any
 assignment. Any added, removed, moved, renamed or re-valued assignment, or a
 changed magic comment in a file with constant assignments, retains full scope,
 as does a file added or deleted while it contains constant assignments.
@@ -449,7 +450,9 @@ segment is a constant name; numeric arithmetic and
 ActiveSupport duration or byte-size methods on static operands; argument-free
 `freeze`, `dup` and pure string conversions (`strip`, `squish`, `chomp`,
 `downcase`, `upcase`, `to_s`, `to_sym`) plus `split` and `join` with static
-arguments on static receivers; and the core or library factories
+arguments, where the receiver of each of these methods is a static literal or a
+value constant named in upper case, never a class or module whose same-named
+singleton method may be project code; and the core or library factories
 `Data.define`, `Struct.new`, `Set.new`, `Regexp.new`, `Regexp.union`,
 `Regexp.escape` and `Arel.sql` with static arguments. `Data.define` and
 `Struct.new` may carry a parameterless block containing only method
@@ -843,8 +846,9 @@ the committed delta or omit a mapped consumer. Non-Markdown data under `docs/`
 executables, symlinks and unknown inputs remain conservative.
 
 An always-run reader-inventory guard keeps the audit current. It scans committed
-Ruby under `app/`, `lib/`, `config/` and `spec/` for filesystem reads, globs or
-repository-root joins naming Markdown or wildcard paths under `docs/`, and fails
+Ruby, Rake and ERB sources under `app/`, `lib/`, `config/` and `spec/` for
+filesystem reads, globs and repository-root paths (joins, globs, `/` paths and
+interpolated roots) naming Markdown or wildcard paths under `docs/`, and fails
 when a reading file is a spec outside the always-run set or is runtime
 application, library or configuration code. A new reader therefore requires a
 reviewed always-run entry, or a design change for runtime readers, before it
