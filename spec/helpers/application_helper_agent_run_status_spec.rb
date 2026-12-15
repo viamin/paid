@@ -22,8 +22,16 @@ RSpec.describe ApplicationHelper, :no_db do
 
     badge = helper.agent_run_status_badge(run.status, run: run)
 
-    expect(badge).to include("No Output", "1 review thread resolved")
+    expect(badge).to include("No Git changes", "Agent answer unknown", "1 review thread resolved")
     expect(run.status).to eq("no_output")
+  end
+
+  # @spec FOCUSED-RUN-018
+  it "separates a missing agent answer from no Git changes" do
+    run = AgentRun.new(status: "no_output", error_message: "no_changes", goal: "create_pr", source_pull_request_number: 42,
+      runners_attempted: [ { "success" => true, "execution_kind" => "main_agent" } ])
+
+    expect(helper.agent_run_status_badge(run.status, run: run)).to include("No Git changes", "No agent answer observed", "Review assessment not run")
   end
 
   # @spec FOCUSED-RUN-017

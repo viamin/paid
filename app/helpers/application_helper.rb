@@ -67,25 +67,34 @@ module ApplicationHelper
 
   def agent_run_status_badge(status, run: nil)
     styles = AGENT_RUN_STATUS_STYLES[status] || AGENT_RUN_STATUS_STYLES["queued"]
+    outcome = ReviewThreads::FollowupAssessment.outcome_for(run) if run
     badge = tag.span(
-      styles[:label],
+      outcome ? "No Git changes" : styles[:label],
       class: "inline-flex items-center rounded-md #{styles[:bg]} px-2 py-1 text-xs font-medium #{styles[:text]}"
     )
-    summary = ReviewThreads::FollowupAssessment.summary_for(run) if run
-    return badge unless summary
+    return badge unless outcome
 
-    label = case summary[:status]
+    answer_label = case outcome[:agent_answer]
+    when "recorded" then "Agent answer recorded"
+    when "missing" then "No agent answer observed"
+    else "Agent answer unknown"
+    end
+    reconciliation = outcome.fetch(:review_reconciliation)
+    label = case reconciliation[:status]
     when "resolved", "partially_resolved"
-      "#{pluralize(summary[:resolved_count], 'review thread')} resolved" +
-        (summary[:failed_count].positive? ? "; #{summary[:failed_count]} failed" : "")
+      "#{pluralize(reconciliation[:resolved_count], 'review thread')} resolved" +
+        (reconciliation[:failed_count].positive? ? "; #{reconciliation[:failed_count]} failed" : "")
     when "pending" then "Review reconciliation pending"
     when "unavailable" then "Review assessment unavailable"
     when "inconclusive" then "Review findings unresolved"
     when "authorized" then "Resolution approved"
     when "resolution_failed" then "Thread resolution failed"
+    when "not_run" then "Review assessment not run"
+    when "skipped" then "Review assessment skipped"
+    else "Review assessment status unknown"
     end
-    color = summary[:status] == "resolved" ? "text-green-700" : "text-amber-700"
-    safe_join([ badge, tag.span(label, class: "text-xs #{color}",
+    color = reconciliation[:status] == "resolved" ? "text-green-700" : "text-amber-700"
+    safe_join([ badge, tag.span(answer_label, class: "text-xs text-gray-600"), tag.span(label, class: "text-xs #{color}",
       title: "Historical review outcome; does not establish current PR readiness.") ], " ")
   end
 

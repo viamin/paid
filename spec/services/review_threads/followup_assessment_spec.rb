@@ -9,6 +9,31 @@ RSpec.describe ReviewThreads::FollowupAssessment do
   let(:other_thread) { { id: "thread_2", is_resolved: false, comments: [ { author: "viamin", body: "Fix output", path: "output.rb" } ] } }
   let(:versions) { described_class.versions_for([ thread ], project: project) }
 
+  # @spec FOCUSED-RUN-018
+  it "derives no-change presentation from persisted execution and assessment evidence" do
+    run.update!(runners_attempted: [ { "success" => true, "execution_kind" => "main_agent", "output_chars" => 12 } ])
+
+    expect(described_class.outcome_for(run)).to include(
+      git_changes: "none", agent_answer: "recorded", verification: "not_run",
+      review_reconciliation: { status: "not_run", resolved_count: 0, failed_count: 0 }
+    )
+
+    run.update!(runners_attempted: [ { "success" => true, "execution_kind" => "main_agent" } ],
+      external_metadata: { "review_thread_assessment" => { "status" => "unavailable" } })
+
+    expect(described_class.outcome_for(run)).to include(git_changes: "none", agent_answer: "missing", verification: "unavailable")
+  end
+
+  # @spec FOCUSED-RUN-018
+  it "retains skipped, inconclusive, and unrecognized verification evidence without inferring a result" do
+    %w[skipped inconclusive unexpected].each do |status|
+      run.update_columns(external_metadata: { "review_thread_assessment" => { "status" => status } })
+
+      expected = status == "unexpected" ? "unknown" : status
+      expect(described_class.outcome_for(run).fetch(:verification)).to eq(expected)
+    end
+  end
+
   # @spec LLM-ROUTING-014
   it "persists process and memory diagnostics without retaining unknown trace fields" do
     requests = [ { category: "provider_unsuccessful", exit_code: 247,
