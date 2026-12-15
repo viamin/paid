@@ -78,7 +78,8 @@ come from the selected backend; local capacity is not evidence of remote space.
 Queue capacity policy is evaluated and cached per candidate backend, lazily for
 automatic concurrency. Memory exhaustion and sampling-budget failures deny only
 that backend, including during manual fallback. Automatic-mode downgrades also
-apply only to the measured backend; a policy lookup failure uses manual limits.
+apply only to the measured backend and retain that backend's sampled memory
+ceiling; a policy lookup failure uses manual limits.
 
 Host-local user/project/memory denials exclude only work constrained to that
 saturated host. Other hosts remain eligible in the same bounded scheduler pass.

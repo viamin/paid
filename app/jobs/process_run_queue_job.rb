@@ -852,7 +852,8 @@ class ProcessRunQueueJob < ApplicationJob
 
     # Intentional host-policy limits do not invalidate another host's metrics.
     balancing_evaluations = evaluations.reject { |evaluation| evaluation[:policy_limited] }
-    if balancing_evaluations.empty? || balancing_evaluations.any? { |evaluation| !capacity_snapshot_usable_for_balancing?(evaluation[:admission]) }
+    policy_limited = balancing_evaluations.empty?
+    if policy_limited || balancing_evaluations.any? { |evaluation| !capacity_snapshot_usable_for_balancing?(evaluation[:admission]) }
       selected_host, admission, manual_decision = select_first_available_host_admission(
         agent_run: agent_run,
         user: user,
@@ -868,7 +869,7 @@ class ProcessRunQueueJob < ApplicationJob
         admission,
         manual_decision.merge(
           decision_mode: "capacity_aware_fallback",
-          fallback_reason: "snapshot_unavailable",
+          fallback_reason: policy_limited ? "policy_limited" : "snapshot_unavailable",
           auto_evaluations: placement_evaluations_payload(evaluations)
         )
       ]
@@ -951,6 +952,7 @@ class ProcessRunQueueJob < ApplicationJob
 
   def build_host_admission_evaluations(agent_run:, user:, host_selection:, mode:, docker_snapshots_by_host:,
     base_reserved_agent_memory_bytes_by_host:, started_reserved_agent_memory_bytes_by_host:, admission_snapshot:)
+    # @spec CONTAINER-RUNTIME-090
     host_selection.candidate_hosts.each_with_index.map do |candidate_host, index|
       policy = policy_decision_for(user, candidate_host)
       if policy&.capacity_blocked?
@@ -974,8 +976,8 @@ class ProcessRunQueueJob < ApplicationJob
         host_mode = UserSetting::RUN_CONCURRENCY_MODE_MANUAL
         log_capacity_policy_manual_mode(user, policy, selected_host: candidate_host) if policy
       end
-      admission_uses_auto = host_mode != UserSetting::RUN_CONCURRENCY_MODE_MANUAL && user.settings.run_concurrency_auto?
-      docker_snapshot = admission_uses_auto ? docker_snapshot_for_host(candidate_host, docker_snapshots_by_host) : nil
+      sampled_auto_candidate = user.settings.run_concurrency_auto?
+      docker_snapshot = sampled_auto_candidate ? docker_snapshot_for_host(candidate_host, docker_snapshots_by_host) : nil
       admission = run_admission_for(
         agent_run,
         user,
@@ -985,7 +987,7 @@ class ProcessRunQueueJob < ApplicationJob
           user,
           base_reserved_agent_memory_bytes_by_host,
           started_reserved_agent_memory_bytes_by_host,
-          mode: host_mode,
+          mode: sampled_auto_candidate ? UserSetting::RUN_CONCURRENCY_MODE_AUTO : host_mode,
           selected_host: candidate_host
         ),
         selected_host: candidate_host,
@@ -1220,6 +1222,7 @@ class ProcessRunQueueJob < ApplicationJob
   end
 
   def host_selection_reason(host_selection, selected_host, host_placement_decision:)
+    return "policy_fallback" if host_placement_decision[:fallback_reason] == "policy_limited"
     return "capacity_fallback" if host_placement_decision[:decision_mode] == "capacity_aware_fallback"
     return "capacity_aware" if host_placement_decision[:selected_by_capacity]
     return "fallback" if selected_host.to_s != host_selection.requested_host.to_s
