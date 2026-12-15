@@ -30,6 +30,13 @@ quarantined evidence.
 
 ## Trust Model
 
+Coding safety sections include the authenticated GitHub proxy route, bounded
+request example and both run-scoped headers. This operational guidance remains
+present for ordinary, test-writing and database-unavailable runs, independently
+of stored task templates. Agents must report denied required operations as
+blockers without treating automatic tool denials as human feedback or exposing
+credentials to diagnose access.
+
 Three trust levels, decided once per input:
 
 | Level | Meaning | Examples |
