@@ -3,6 +3,15 @@
 > Testable claims for cross-run prompt trust enforcement and quarantine.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
+- [x] **PROMPT-ASSEMBLY-033** — When a coding prompt includes required safety
+  instructions, the system SHALL provide bounded GitHub proxy access using both
+  run-identity and proxy-token headers for ordinary, test-writing and
+  database-unavailable runs. The instructions SHALL prohibit credential
+  inspection and require reporting denied required operations as blockers
+  rather than human feedback or completed work.
+  *Code:* `PromptAssembly::Sections::SafetyRules`.
+  *Test:* `spec/services/prompt_assembly/sections/safety_rules_spec.rb`.
+
 - [x] **PROMPT-ASSEMBLY-001** — When a GitHub comment's author is an
   allowlisted human collaborator, the system SHALL classify the comment as
   trusted; when the author cannot be proven trusted (missing identity or not

@@ -5,6 +5,28 @@ require "securerandom"
 
 # @spec AGENT-HARNESS-001
 RSpec.describe Runners::HarnessExecutionPlan do
+  # @spec AGENT-HARNESS-009
+  describe "OpenCode unattended container permissions", :no_db do
+    it "carries the public harness permission policy into the container environment" do
+      plan = described_class.for_runner_key(
+        runner_key: "opencode", prompt: "Inspect the repository",
+        options: { dangerous_mode: true }
+      )
+
+      expect(JSON.parse(plan.env.fetch("OPENCODE_PERMISSION"))).to eq("*" => "allow")
+    end
+
+    it "keeps text-only tools denied even when unattended mode is requested" do
+      plan = described_class.for_runner_key(
+        runner_key: "opencode", prompt: "Assess supplied evidence",
+        options: { dangerous_mode: true, tools: :none }
+      )
+
+      expect(plan.env["OPENCODE_PERMISSION"]).to be_nil
+      expect(JSON.parse(plan.preparation.file_writes.first.content).fetch("permission")).to eq("*" => "deny")
+    end
+  end
+
   # @spec AGENT-HARNESS-001
   it "preserves Codex stdin bytes without adding them to argv", :no_db do
     prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
