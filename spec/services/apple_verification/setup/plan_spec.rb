@@ -63,21 +63,4 @@ RSpec.describe AppleVerification::Setup::Plan do
         .to raise_error(AppleVerification::Setup::Plan::MissingActionError, /no_such_check/)
     end
   end
-
-  describe "#to_markdown" do
-    it "renders a Markdown plan that points operators to the canonical guide section" do
-      markdown = described_class.new(report).to_markdown
-
-      expect(markdown).to include("# Manual operator actions")
-      expect(markdown).to include("## 1. Install or upgrade Tart")
-      expect(markdown).to include("```bash")
-      expect(markdown).to include("brew install cirruslabs/cli/tart")
-      expect(markdown).to include("docs/rdrs/apple-worker-operator-guide.md#Install Tart and Softnet")
-    end
-
-    it "returns a 'no actions' message when preflight is ready" do
-      ready_report = AppleVerification::Setup::Preflight::Report.new(results: [ passed_result ])
-      expect(described_class.new(ready_report).to_markdown).to include("no manual actions")
-    end
-  end
 end

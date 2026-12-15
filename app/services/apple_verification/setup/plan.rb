@@ -103,8 +103,6 @@ module AppleVerification
         )
       }.freeze
 
-      GUIDE_PATH = "docs/rdrs/apple-worker-operator-guide.md"
-
       def self.call(...)
         new(...).call
       end
@@ -131,10 +129,6 @@ module AppleVerification
         end
       end
 
-      def to_markdown
-        call.then { |actions| render(actions) }
-      end
-
       class MissingActionError < StandardError; end
 
       private
@@ -143,30 +137,6 @@ module AppleVerification
 
       def gap_results
         Array(report.respond_to?(:gap_results) ? report.gap_results : report[:gap_results])
-      end
-
-      def render(actions)
-        return "All preflight checks passed; no manual actions required." if actions.empty?
-
-        lines = [ "# Manual operator actions", "" ]
-        actions.each do |action|
-          lines << "## #{action[:index]}. #{action[:title]}"
-          lines << ""
-          lines << "Preflight observed: `#{action[:detail]}`."
-          lines << ""
-          lines << "Run these commands:"
-          action[:commands].each do |command|
-            lines << "```bash"
-            lines << command
-            lines << "```"
-          end
-          lines << ""
-          lines << "Expected proof: #{action[:proof]}."
-          lines << ""
-          lines << "See `#{GUIDE_PATH}##{action[:guide_section]}` for full context."
-          lines << ""
-        end
-        lines.join("\n")
       end
     end
   end
