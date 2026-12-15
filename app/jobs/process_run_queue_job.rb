@@ -80,6 +80,7 @@ class ProcessRunQueueJob < ApplicationJob
       consecutive_failures = 0
       starts_count = 0
       iterations = 0
+      @capacity_policies_by_host = {}
       @blocked_hardware_contexts = Set.new
       skipped_ids = Set.new
       skipped_image_ids = Set.new
@@ -211,54 +212,6 @@ class ProcessRunQueueJob < ApplicationJob
           next
         end
 
-        # The deployment capacity policy drives two decisions: the
-        # deployment-wide hard capacity block (Docker memory exhausted) and
-        # the auto-mode downgrade. Both require a Docker snapshot round trip
-        # the first time current_capacity_policy is called. Resolve it
-        # lazily — only once an auto-mode candidate actually needs it — so
-        # pure-manual deployments (where the legacy run-count gate already
-        # bounds admission) never pay the Docker system_info + per-container
-        # stats cost on a queue pass. Once resolved, the memoized decision
-        # is reused for every remaining candidate so the deployment-wide
-        # capacity gate still applies across users.
-        policy_decision = policy_decision_for(user)
-        if policy_decision&.capacity_blocked?
-          # Docker has no measurable memory headroom for another run (see
-          # Capacity::Policy::Decision#capacity_blocked?). This is a
-          # deployment-wide signal, not a per-user one, so it takes
-          # precedence over run_admission_for's per-user/project accounting —
-          # RDR-043 prefers denying new runs over OOM-killing active ones.
-          #
-          # The deployment-wide gate itself is the cached re-check of
-          # policy_decision#capacity_blocked? at the top of every loop
-          # iteration (current_capacity_policy memoizes one snapshot per
-          # pass, so every subsequent queued run — for any user — is
-          # re-blocked here). The blocked_user_ids add below is only a
-          # per-user optimization layered on top: it short-circuits this
-          # owner's remaining queued runs so a deep backlog for a single
-          # user cannot burn the iteration budget one row at a time.
-          ExecutionAuditEvents::Lifecycle.record(
-            event_name: "execution.rejected",
-            actor_id: "process_run_queue",
-            agent_run: next_run,
-            metadata: { reason: "insufficient_docker_capacity" }
-          )
-          log_capacity_blocked(user, policy_decision)
-          blocked_user_ids.add(user.id)
-          next
-        end
-        forced_admission_mode = nil
-        if policy_decision && !policy_decision.auto_allowed && user.settings.run_concurrency_auto?
-          # Deployment policy can disable auto mode even when the user's
-          # setting remains AUTO. In that case the queue must downgrade
-          # admission to manual for this pass instead of consulting Docker.
-          # The guard on run_concurrency_auto? avoids a redundant log for
-          # users who are already in manual mode (the downgrade is a no-op
-          # for them) and keeps current_capacity_policy lazy.
-          forced_admission_mode = UserSetting::RUN_CONCURRENCY_MODE_MANUAL
-          log_capacity_policy_manual_mode(user, policy_decision)
-        end
-
         # Auth-dependent placement must use the runner actually selected for
         # this attempt, including a runner resolved by an earlier reroute.
         # @spec CONTAINER-RUNTIME-089
@@ -285,7 +238,6 @@ class ProcessRunQueueJob < ApplicationJob
           agent_run: next_run,
           user: user,
           host_selection: host_selection,
-          forced_admission_mode: forced_admission_mode,
           docker_snapshots_by_host: docker_snapshots_by_host,
           base_reserved_agent_memory_bytes_by_host: base_reserved_agent_memory_bytes_by_host,
           started_reserved_agent_memory_bytes_by_host: started_reserved_agent_memory_bytes_by_host,
@@ -857,13 +809,12 @@ class ProcessRunQueueJob < ApplicationJob
   # candidate hosts — then finalizes the infrastructure-spend check for real,
   # exactly once, against only the host that was actually chosen. See
   # #finalize_infrastructure_spend! for why this two-step split exists.
-  def select_host_admission(agent_run:, user:, host_selection:, forced_admission_mode:, docker_snapshots_by_host:,
+  def select_host_admission(agent_run:, user:, host_selection:, docker_snapshots_by_host:,
     base_reserved_agent_memory_bytes_by_host:, started_reserved_agent_memory_bytes_by_host:, admission_snapshot:)
     selected_host, admission, decision = resolve_host_admission(
       agent_run: agent_run,
       user: user,
       host_selection: host_selection,
-      forced_admission_mode: forced_admission_mode,
       docker_snapshots_by_host: docker_snapshots_by_host,
       base_reserved_agent_memory_bytes_by_host: base_reserved_agent_memory_bytes_by_host,
       started_reserved_agent_memory_bytes_by_host: started_reserved_agent_memory_bytes_by_host,
@@ -875,31 +826,33 @@ class ProcessRunQueueJob < ApplicationJob
     [ selected_host, admission, decision ]
   end
 
-  def resolve_host_admission(agent_run:, user:, host_selection:, forced_admission_mode:, docker_snapshots_by_host:,
+  def resolve_host_admission(agent_run:, user:, host_selection:, docker_snapshots_by_host:,
     base_reserved_agent_memory_bytes_by_host:, started_reserved_agent_memory_bytes_by_host:, admission_snapshot:)
     return select_first_available_host_admission(
       agent_run: agent_run,
       user: user,
       host_selection: host_selection,
-      mode: forced_admission_mode,
+      mode: nil,
       docker_snapshots_by_host: docker_snapshots_by_host,
       base_reserved_agent_memory_bytes_by_host: base_reserved_agent_memory_bytes_by_host,
       started_reserved_agent_memory_bytes_by_host: started_reserved_agent_memory_bytes_by_host,
       admission_snapshot: admission_snapshot
-    ) unless capacity_aware_host_selection?(host_selection, forced_admission_mode, user)
+    ) unless capacity_aware_host_selection?(host_selection, user)
 
     evaluations = build_host_admission_evaluations(
       agent_run: agent_run,
       user: user,
       host_selection: host_selection,
-      mode: forced_admission_mode,
+      mode: nil,
       docker_snapshots_by_host: docker_snapshots_by_host,
       base_reserved_agent_memory_bytes_by_host: base_reserved_agent_memory_bytes_by_host,
       started_reserved_agent_memory_bytes_by_host: started_reserved_agent_memory_bytes_by_host,
       admission_snapshot: admission_snapshot
     )
 
-    if evaluations.any? { |evaluation| !capacity_snapshot_usable_for_balancing?(evaluation[:admission]) }
+    # Intentional host-policy limits do not invalidate another host's metrics.
+    balancing_evaluations = evaluations.reject { |evaluation| evaluation[:policy_limited] }
+    if balancing_evaluations.empty? || balancing_evaluations.any? { |evaluation| !capacity_snapshot_usable_for_balancing?(evaluation[:admission]) }
       selected_host, admission, manual_decision = select_first_available_host_admission(
         agent_run: agent_run,
         user: user,
@@ -999,18 +952,40 @@ class ProcessRunQueueJob < ApplicationJob
   def build_host_admission_evaluations(agent_run:, user:, host_selection:, mode:, docker_snapshots_by_host:,
     base_reserved_agent_memory_bytes_by_host:, started_reserved_agent_memory_bytes_by_host:, admission_snapshot:)
     host_selection.candidate_hosts.each_with_index.map do |candidate_host, index|
-      admission_uses_auto = mode != UserSetting::RUN_CONCURRENCY_MODE_MANUAL && user.settings.run_concurrency_auto?
-      docker_snapshot = docker_snapshot_for_host(candidate_host, docker_snapshots_by_host) if admission_uses_auto
+      policy = policy_decision_for(user, candidate_host)
+      if policy&.capacity_blocked?
+        log_capacity_blocked(user, policy, selected_host: candidate_host)
+        next {
+          candidate_host: candidate_host,
+          index: index,
+          policy_limited: true,
+          admission: {
+            allowed: false, reason: "insufficient_docker_capacity",
+            selected_host: candidate_host, snapshot_available: false,
+            docker_degraded_reasons: policy.degraded_reasons,
+            available_memory_bytes: 0, host_available_slots: 0
+          }
+        }
+      end
+
+      policy_limited = user.settings.run_concurrency_auto? && !policy&.auto_allowed
+      host_mode = mode
+      if policy_limited
+        host_mode = UserSetting::RUN_CONCURRENCY_MODE_MANUAL
+        log_capacity_policy_manual_mode(user, policy, selected_host: candidate_host) if policy
+      end
+      admission_uses_auto = host_mode != UserSetting::RUN_CONCURRENCY_MODE_MANUAL && user.settings.run_concurrency_auto?
+      docker_snapshot = admission_uses_auto ? docker_snapshot_for_host(candidate_host, docker_snapshots_by_host) : nil
       admission = run_admission_for(
         agent_run,
         user,
-        mode: mode,
+        mode: host_mode,
         docker_snapshot: docker_snapshot,
         reserved_agent_memory_bytes: queue_reserved_agent_memory_bytes(
           user,
           base_reserved_agent_memory_bytes_by_host,
           started_reserved_agent_memory_bytes_by_host,
-          mode: mode,
+          mode: host_mode,
           selected_host: candidate_host
         ),
         selected_host: candidate_host,
@@ -1021,6 +996,7 @@ class ProcessRunQueueJob < ApplicationJob
       {
         candidate_host: candidate_host,
         index: index,
+        policy_limited: policy_limited,
         admission: admission
       }
     end
@@ -1077,10 +1053,9 @@ class ProcessRunQueueJob < ApplicationJob
     end
   end
 
-  def capacity_aware_host_selection?(host_selection, forced_admission_mode, user)
+  def capacity_aware_host_selection?(host_selection, user)
     host_selection.capacity_aware? &&
       !host_selection.explicit? &&
-      forced_admission_mode != UserSetting::RUN_CONCURRENCY_MODE_MANUAL &&
       user.settings.run_concurrency_auto?
   end
 
@@ -1113,20 +1088,22 @@ class ProcessRunQueueJob < ApplicationJob
     )
   end
 
-  def log_capacity_blocked(user, policy_decision)
+  def log_capacity_blocked(user, policy_decision, selected_host:)
     Rails.logger.info(
       message: "process_run_queue.capacity_blocked",
       user_id: user.id,
+      selected_host: selected_host,
       mode: policy_decision.mode,
       environment: policy_decision.environment,
       reasons: policy_decision.blocked_reasons.map(&:code)
     )
   end
 
-  def log_capacity_policy_manual_mode(user, policy_decision)
+  def log_capacity_policy_manual_mode(user, policy_decision, selected_host:)
     Rails.logger.info(
       message: "process_run_queue.capacity_policy_manual_mode",
       user_id: user.id,
+      selected_host: selected_host,
       mode: policy_decision.mode,
       environment: policy_decision.environment,
       reasons: policy_decision.blocked_reasons.map(&:code)
@@ -1548,42 +1525,24 @@ class ProcessRunQueueJob < ApplicationJob
     agent_run.save!(validate: false)
   end
 
-  # Resolves the Capacity::Policy decision for the current candidate only
-  # when it can influence the admission outcome. The first resolution
-  # performs a Docker system_info + per-container stats round trip via
-  # current_capacity_policy; to avoid paying that on every queue pass for
-  # pure-manual deployments — where the legacy tenant_max_concurrent_runs
-  # gate fully bounds admission — the snapshot is fetched lazily, the first
-  # time an auto-mode candidate is encountered. Once the decision is cached
-  # for the pass (including the nil fail-safe), every remaining candidate
-  # reuses it so the deployment-wide capacity gate still applies across
-  # users.
-  def policy_decision_for(user)
-    return current_capacity_policy if defined?(@current_capacity_policy)
+  # Manual-only passes avoid policy sampling; measured safety denials remain
+  # effective for later owners on the same backend.
+  def policy_decision_for(user, host)
+    @capacity_policies_by_host ||= {}
+    return @capacity_policies_by_host[host] if @capacity_policies_by_host.key?(host)
+    return unless user.settings.run_concurrency_auto?
 
-    current_capacity_policy if user.settings.run_concurrency_auto?
-  end
-
-  # Resolves a Capacity::Policy decision for the current process pass.
-  # The snapshot is fetched once and cached on the job instance so every
-  # queued-run candidate reuses the same decision without re-reading
-  # Docker. When the policy cannot be resolved the method returns nil
-  # and the caller falls back to legacy behavior — fail-safe default
-  # rather than fail-loud: leaving the queue running with stable manual
-  # limits is better than halting dispatch.
-  def current_capacity_policy
-    return @current_capacity_policy if defined?(@current_capacity_policy)
-
-    snapshot = Capacity::DockerSnapshot.call
-    @current_capacity_policy = Capacity::Policy.call(snapshot: snapshot, ci: ENV["CI"].present?)
+    snapshot = Capacity::DockerSnapshot.call(backend: Containers.backend_for(host))
+    @capacity_policies_by_host[host] = Capacity::Policy.call(snapshot: snapshot, ci: ENV["CI"].present?)
   rescue => e
     Rails.logger.warn(
       message: "process_run_queue.capacity_policy_unavailable",
+      selected_host: host,
       error: e.class.name,
       detail: e.message,
       reason: Capacity::BlockedReason[:policy_unknown].code
     )
-    @current_capacity_policy = nil
+    @capacity_policies_by_host[host] = nil
   end
 
   def serialize_host_placement_decision(decision)

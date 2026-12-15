@@ -1418,3 +1418,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/containers/git_operations_merge_commit_spec.rb`,
   `spec/services/containers/git_operations_spec.rb`.
   *Code:* `Containers::GitOperations#validate_staged_files!`.
+
+- [x] **CONTAINER-RUNTIME-090** — Queue dispatch SHALL evaluate and cache capacity
+  policy per candidate backend. Exhausted memory and sampling-budget failures
+  SHALL deny only that backend, including during manual fallback, while eligible
+  work on another host remains dispatchable in the same bounded pass.
+  Automatic-mode downgrades and unavailable-policy manual fallback SHALL apply
+  per backend. Manual-only passes SHALL retain lazy policy sampling; a cached
+  host-safety denial SHALL remain effective for later owners on that host.
+  Existing placement constraints and global policy limits SHALL remain enforced.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
+  *Code:* `ProcessRunQueueJob#build_host_admission_evaluations`.

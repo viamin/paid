@@ -75,6 +75,11 @@ preferred selection when supplied and the configured default otherwise. Absence
 of placement never disables hardware checks. Remote physical observations must
 come from the selected backend; local capacity is not evidence of remote space.
 
+Queue capacity policy is evaluated and cached per candidate backend, lazily for
+automatic concurrency. Memory exhaustion and sampling-budget failures deny only
+that backend, including during manual fallback. Automatic-mode downgrades also
+apply only to the measured backend; a policy lookup failure uses manual limits.
+
 Host-local user/project/memory denials exclude only work constrained to that
 saturated host. Other hosts remain eligible in the same bounded scheduler pass.
 Global policy denials may still exclude their full owner, account, or deployment
