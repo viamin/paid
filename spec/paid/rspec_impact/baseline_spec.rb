@@ -596,7 +596,21 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ])
   end
 
-  %w[docs/intent/example/settings.yml docs/api/schema.md config/settings.yml].each do |path|
+  %w[docs/rdrs/RDR-001-example.md docs/guides/operator-guide.md docs/PRODUCTION_CONFIG.md docs/api/schema.md].each do |path|
+    # @spec TEST-SUITE-057
+    it "keeps always-run readers for documentation Markdown outside intent: #{path}" do
+      api = published_client
+      write(path, "# Documentation\n")
+      git("add", "--", path)
+      git("commit", "-qm", "documentation change")
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ],
+        "known_document_inputs" => [ path ])
+    end
+  end
+
+  %w[docs/intent/example/settings.yml docs/api/openapi.yaml README.md app/views/README.md config/settings.yml].each do |path|
     # @spec TEST-SUITE-057
     it "retains full scope for unreviewed document or configuration inputs: #{path}" do
       api = published_client
@@ -731,6 +745,117 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
   end
 
+  describe "constant inventory" do
+    let(:static_constants) do
+      <<~'RUBY'
+        # frozen_string_literal: true
+
+        class Child < Parent
+          NAME = "worker"
+          LABELS = %w[alpha beta].freeze
+          LIMITS = { retries: 3, window: 5.minutes, cap: 2.megabytes }.freeze
+          SECONDS = 60 * 60
+          RANGE = (1..10)
+          PATTERN = /\Aworker-\d+\z/
+          COMBINED = Regexp.union("a", PATTERN)
+          GREETING = "hello #{NAME}"
+          ALIASED = Parent::DEFAULT
+          MEMBERS = Set.new(LABELS)
+          ORDER = Arel.sql("created_at DESC")
+          RULES = <<~TEXT.squish
+            Keep the body stable.
+          TEXT
+          WORDS = "a b".split(" ")
+          Result = Data.define(:status, :reason) do
+            def ok? = status == "ok"
+          end
+          Pair = Struct.new(:left, :right, keyword_init: true)
+
+          def value = 1
+        end
+      RUBY
+    end
+
+    def plan_for_change(path, before_source, after_source)
+      write(path, before_source)
+      git("add", "--", path)
+      git("commit", "-qm", "constant inventory baseline")
+      fixture_state[:sha] = git("rev-parse", "HEAD")
+      api = published_client
+      write(path, after_source)
+      git("add", "--", path)
+      git("commit", "-qm", "constant inventory change")
+      Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+    end
+
+    # @spec TEST-SUITE-035
+    it "keeps method-only edits eligible when every constant is unchanged and statically evaluable" do
+      plan = plan_for_change("app/a.rb", static_constants, static_constants.sub("def value = 1", "def value = 2"))
+
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
+    end
+
+    {
+      "project method call" => "TIMEOUT = Settings.claimed_timeout",
+      "block" => "BOTS = %w[a b].flat_map { |name| [ name ] }",
+      "block argument" => "BOTS = %w[a b].map(&:upcase)",
+      "source line" => "LINE = __LINE__",
+      "dynamic constant path" => "VALUE = settings::DEFAULT",
+      "conditional write" => "SETTING ||= 1",
+      "compound write" => "COUNT += 1",
+      "multiple targets" => "FIRST, SECOND = 1, 2",
+      "chained assignment" => "FIRST = SECOND = 1",
+      "dynamic interpolation" => "LABEL = \"worker-\#{Process.pid}\"",
+      "instance variable interpolation" => "LABEL = \"worker-\#@name\"",
+      "shell command" => "REVISION = `git rev-parse HEAD`",
+      "splat" => "ALL = [ *OTHER ]",
+      "factory block with class-body call" => "Result = Data.define(:status) { include Comparable }",
+      "factory block with parameters" => "Result = Data.define(:status) { |klass| def ok? = true }",
+      "unknown factory" => "Client = Service.new(:status)"
+    }.each do |description, constant|
+      # @spec TEST-SUITE-035
+      it "retains full scope for an unchanged constant that is not statically evaluable: #{description}" do
+        before_source = "class Child\n  #{constant}\n  def value = 1\nend\n"
+        plan = plan_for_change("app/a.rb", before_source, before_source.sub("def value = 1", "def value = 2"))
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+        expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+      end
+    end
+
+    {
+      "re-valued constant" => [ "SETTING = 1\n", "SETTING = 2\n" ],
+      "renamed constant" => [ "SETTING = 1\n", "OTHER_SETTING = 1\n" ],
+      "moved constant" => [ "module First\n  SETTING = 1\nend\nmodule Second; end\n", "module First; end\nmodule Second\n  SETTING = 1\nend\n" ],
+      "edited heredoc body" => [ "RULES = <<~TEXT.strip\n  first\nTEXT\n", "RULES = <<~TEXT.strip\n  second\nTEXT\n" ],
+      "edited factory method" => [ "Result = Data.define(:status) do\n  def ok? = true\nend\n", "Result = Data.define(:status) do\n  def ok? = false\nend\n" ],
+      "toggled frozen string literal" => [ "# frozen_string_literal: true\nNAME = \"worker\"\n", "# frozen_string_literal: false\nNAME = \"worker\"\n" ],
+      "added shareable constant value" => [ "NAMES = [ \"worker\" ]\n", "# shareable_constant_value: literal\nNAMES = [ \"worker\" ]\n" ],
+      "added constant" => [ "def value = 1\n", "SETTING = 1\ndef value = 1\n" ]
+    }.each do |description, (before_source, after_source)|
+      # @spec TEST-SUITE-035
+      it "retains full scope when the constant inventory changes: #{description}" do
+        plan = plan_for_change("app/a.rb", before_source, after_source)
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      end
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when a file containing constants is deleted" do
+      write("app/a.rb", "SETTING = 1\n")
+      git("add", "--", "app/a.rb")
+      git("commit", "-qm", "constant baseline")
+      fixture_state[:sha] = git("rev-parse", "HEAD")
+      api = published_client
+      git("rm", "-q", "--", "app/a.rb")
+      git("commit", "-qm", "delete constant file")
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+    end
+  end
+
   # @spec TEST-SUITE-035
   it "falls back when a mapped Ruby source cannot be safely parsed within the input budget" do
     api = published_client
@@ -747,12 +872,14 @@ RSpec.describe Paid::RspecImpact::Baseline do
   # @spec TEST-SUITE-034 TEST-SUITE-035
   it "classifies literal committed Ruby paths containing spaces, tabs or glob characters" do
     paths = [ "app/space name.rb", "app/tab\tname.rb", "app/name[abc].rb" ]
+    baseline_revision = git("rev-parse", "HEAD")
     paths.each { |path| write(path, "SETTING = 'original'\n") }
     git("add", "--", *paths)
     git("commit", "-qm", "literal Ruby paths")
+    revisions = [ baseline_revision, git("rev-parse", "HEAD") ]
 
     paths.each do |path|
-      expect(Paid::RspecImpact::RubyInputs.fallback_reason(root: root, revisions: [ git("rev-parse", "HEAD") ], paths: [ path ])).to eq("constant_defining_ruby_input"), path
+      expect(Paid::RspecImpact::RubyInputs.fallback_reason(root: root, revisions: revisions, paths: [ path ])).to eq("constant_defining_ruby_input"), path
     end
   end
 
