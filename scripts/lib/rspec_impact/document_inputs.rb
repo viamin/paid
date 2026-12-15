@@ -8,7 +8,7 @@ module Paid
       # @spec TEST-SUITE-057
       def call(root:, revisions:, paths:)
         paths.select do |path|
-          next false unless path.start_with?("docs/intent/") && path.end_with?(".md")
+          next false unless path.start_with?("docs/") && path.end_with?(".md")
 
           entries = revisions.map do |revision|
             RspecImpact.git(root, "--literal-pathspecs", "ls-tree", "-z", "-l", revision, "--", path)

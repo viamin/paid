@@ -424,21 +424,51 @@ identities leave missed-failure evidence unknown.
 Use full fallback for schema/migrations, dependencies and lockfiles,
 configuration, CI/build/collector scripts, shared test support/factories,
 JavaScript/assets/templates, passive data/document inputs outside the audited
-intent-Markdown class, and any unmapped,
+documentation-Markdown class, and any unmapped,
 invalid or unsupported path. Ruby line traces do not establish dependencies for
 native code, subprocesses, external data or file-content inspection. Preserve
 an explicitly reviewed always-run inventory for structural/source-inspection
-specs; an incomplete inventory remains a rollout blocker. Constant assignments
-can change a test without executing the defining file during that example.
-Inspect bounded, committed Ruby sources at both revisions with Prism; changes to
-files containing explicit constant assignments use full fallback, including
-removed assignments. Changes to class/module declaration identity, nesting or
+specs; an incomplete inventory remains a rollout blocker.
+
+Constant assignments can change a test without executing the defining file
+during that example: a constant's value is computed when the file loads, so an
+example that only reads it never traces the defining file. Inspect bounded,
+committed Ruby sources at both revisions with Prism and compare each changed
+file's constant-assignment inventory: the lexical class/module namespace, the
+assignment target and the parsed content of the value expression, including
+heredoc bodies that lie outside the expression's source span. The file's
+`frozen_string_literal` and `shareable_constant_value` magic comments belong to
+the inventory because they change constant values without changing any
+assignment. Any added, removed, moved, renamed or re-valued assignment, or a
+changed magic comment in a file with constant assignments, retains full scope,
+as does a file added or deleted while it contains constant assignments.
+Unchanged assignments keep the file eligible only when every value expression
+is statically evaluable, so its unchanged content yields an unchanged value.
+Statically evaluable values are literals other than source-location keywords
+such as `__LINE__`, and their interpolations from other static values; array,
+hash and range literals of static values; constant references whose every
+segment is a constant name; numeric arithmetic and
+ActiveSupport duration or byte-size methods on static operands; argument-free
+`freeze`, `dup` and pure string conversions (`strip`, `squish`, `chomp`,
+`downcase`, `upcase`, `to_s`, `to_sym`) plus `split` and `join` with static
+arguments on static receivers; and the core or library factories
+`Data.define`, `Struct.new`, `Set.new`, `Regexp.new`, `Regexp.union`,
+`Regexp.escape` and `Arel.sql` with static arguments. `Data.define` and
+`Struct.new` may carry a parameterless block containing only method
+definitions; those methods execute, and are traced, when an example calls them.
+Calls to project methods, any other block, conditional, compound or
+multiple-target constant writes, and every other expression are not statically
+evaluable and retain full scope. A constant reference is static because a
+changed referenced constant is itself a changed assignment in the delta, while
+constants defined by gems or configuration are already conservative inputs.
+
+Changes to class/module declaration identity, nesting or
 superclass, method identities or class-body calls also retain full scope: inherited behavior can change without
 executing the subclass file. Compare declaration shapes at both revisions while
 keeping method-only edits eligible. Invalid syntax or sources over 1 MiB also
-fall back. This
-per-file rule may retain full scope for an unrelated method edit in the same
-file; the raw proposal remains visible for measurement. The policy retains
+fall back. A method-only edit in a file whose constants are unchanged and
+statically evaluable remains eligible for prediction; a fallback retains the
+raw proposal for measurement. The policy retains
 script/CLI tests plus known cross-file guards for MCP tenant access, LLM routing,
 Temporal patches, source contracts and dashboard dispatch. A real five-shard
 fixture demonstrates a source-only regression missed by raw coverage prediction
@@ -557,6 +587,8 @@ job.
 | Evidence loss | Visible full fallback | Reuse incomplete maps; skip the report | Missing evidence cannot authorize a narrower verification scope. |
 | Native snapshot cost | Preload Rails frameworks before coverage during collection | Full gem snapshots; a separate tracing strategy | Retains native shared-hook handling and application counters. Dependency changes invalidate the recipe; full-shard cost still needs acceptance. |
 | Call-collection experiment | Opt-in targeted project entry events; no adoption before acceptance | Native global snapshots; targeted project line events | Entry events may reduce counter-copy and callback work while preserving coarse file dependencies. Full shard, coverage and regression evidence must justify adoption. |
+| Constant-bearing Ruby changes | Full scope only when a file's constant inventory changes or a value is not statically evaluable | Full scope for any file containing a constant; full scope only when constant source text changes | Most Paid source files declare constants, so the presence rule forced full scope for nearly every method edit. Comparing source text alone would miss values computed by edited project methods, such as a timeout read from a model method. A closed static-value grammar keeps unchanged source equivalent to an unchanged value. |
+| Documentation Markdown | Audited known input across `docs/`, with every spec reader always-run and a reader-inventory guard | Intent Markdown only; per-document consumer mapping in the policy | Documentation-only changes otherwise rerun the whole suite although only a few specs read Paid's Markdown. Always-run readers reuse the existing audit mechanism; a consumer map would add policy schema and planner logic for a small reader set. The guard turns an unreviewed new reader into a failing check rather than a silent miss. |
 
 ### Open rollout decisions
 
@@ -792,21 +824,35 @@ opt-out to mask a local fixture problem. Existing complete DATABASE_URL routing,
 transactional fixtures, callbacks, RLS roles and the aggregate coverage gate
 remain authoritative.
 
-### Audited intent-document inputs
+### Audited documentation inputs
 
-Markdown under `docs/intent/` accompanies LID-linked changes. The reviewed
-source-input audit identifies its local readers and retains their structural
-contracts in the always-run set. Empty regular UTF-8 Markdown uses the same
-audited-input path; structural contracts still validate its contents.
-The local Markdown reader in the operations
-contract catalog is covered by its existing always-run spec; config, script,
-library and Paid structural contracts also remain always-run. API schemas,
-corpus manifests and operator guides outside this namespace retain full scope.
-Declare these paths to the predictor as known
-inputs, preserving any recorded document-to-spec dependencies. This declaration
-does not remove a document from the committed delta or omit a mapped consumer.
-Other document roots, data formats, executables, symlinks and unknown inputs
-remain conservative. Source-reader changes require renewing this audit.
+Markdown under `docs/` — LID intent, RDRs, guides, runbooks and reference
+documents — is prose that Paid's application code does not read at runtime;
+application code only names some of these paths in messages and links. The
+reviewed source-input audit identifies every spec that reads or globs Paid's
+own documentation Markdown and retains it in the always-run set: the operations
+contract catalog (intent Markdown), the production configuration validator
+(`docs/PRODUCTION_CONFIG.md`), the agent-image build script contract (remote
+Docker guide), the Apple worker setup-guide request spec
+(`docs/rdrs/apple-worker-*.md`), and the config, script, library and Paid
+structural contracts. Empty regular UTF-8 Markdown uses the same audited-input
+path; structural contracts still validate its contents.
+
+Declare these paths to the predictor as known inputs, preserving any recorded
+document-to-spec dependencies. This declaration does not remove a document from
+the committed delta or omit a mapped consumer. Non-Markdown data under `docs/`
+(API schemas, pacts, corpus manifests, ledgers), Markdown outside `docs/`,
+executables, symlinks and unknown inputs remain conservative.
+
+An always-run reader-inventory guard keeps the audit current. It scans committed
+Ruby under `app/`, `lib/`, `config/` and `spec/` for filesystem reads, globs or
+repository-root joins naming Markdown or wildcard paths under `docs/`, and fails
+when a reading file is a spec outside the always-run set or is runtime
+application, library or configuration code. A new reader therefore requires a
+reviewed always-run entry, or a design change for runtime readers, before it
+merges. Script and CLI readers are exercised by their always-run contracts.
+Paths built dynamically without a `docs` literal are outside the guard's
+detection and rely on review.
 
 ### Configurable selected-PR shards
 
