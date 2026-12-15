@@ -81,6 +81,35 @@ Escalation does not cancel automatic runs already queued for the PR. The hold
 governs what work is *decided*, not what is already in flight; an in-flight run
 finishes and reports, which is information the owner wants.
 
+## Applying a delayed decision
+
+An escalation decision is not applied when it is made. The scanner decides, the
+workflow carries the decision, and the activity applies it — seconds or minutes
+later, across a poll cycle. The state the decision was made against may have
+moved in between: most often the owner unblocked the pull request, which
+cleared the escalation and granted one additional token allowance.
+
+Applying such a decision would undo the owner's action, so the activity
+revalidates before it applies. For a token-cap escalation it recomputes the
+pull request's recorded automatic-run usage and its effective limit — the
+project cap plus any allowance the owner granted — and applies the hold only
+while the recorded usage still reaches that limit. A pull request that no
+longer breaches is left alone: no phase, no label, no comment. The comment
+that is published quotes the budget the escalation was applied against, not the
+one the decision was made against.
+
+The transition runs under the pull request's row lock and is refused when the
+pull request left the phase the decision was made for. The lock is held for
+database work only; the label writes and the comment happen after it is
+released, so no remote call runs while a row is locked. A refusal preserves the
+owner's decision, the granted allowance and the recorded usage, and is
+recorded as a no-op escalation decision.
+
+The scanner, the execution quality gate and the escalation activity measure
+the same budget, and share one computation of it
+(`PullRequests::TokenBudget`): a decision made against one budget cannot be
+revalidated against another.
+
 ## Recovery paths
 
 Three owner-initiated ways in, one outcome:

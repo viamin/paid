@@ -37,6 +37,28 @@
   *Code:* `MarkEscalatedActivity#execute`.
   *Test:* `spec/temporal/activities/mark_escalated_activity_spec.rb`.
 
+## Applying a delayed escalation
+
+- [x] **PR-ESCALATION-034** — When a token-cap escalation decision is applied,
+  the system SHALL recompute the pull request's recorded automatic-run usage
+  and its effective per-PR token limit — including any owner-granted
+  allowance and the project's suspension state — and SHALL NOT restore the
+  escalated phase, the `paid-escalated` label, or publish an escalation
+  comment when the recorded usage no longer reaches that effective limit.
+  Every escalation SHALL be applied under the pull request's row lock and
+  SHALL be refused when the pull request left the phase the decision was made
+  against, so that a delayed decision cannot undo an owner action. Database
+  locks SHALL NOT be held across remote calls. A refusal SHALL preserve the
+  owner's decision, the granted allowance, and the recorded usage, and SHALL
+  record the escalation as a no-op.
+  *Code:* `MarkEscalatedActivity#apply_escalation`,
+  `MarkEscalatedActivity#token_limit_holds?`,
+  `PullRequests::TokenBudget`,
+  `ScanPaidPrsActivity#pr_auto_continue_token_limit_budget`,
+  `CheckQualityGateActivity#pr_auto_continue_token_limit_result`.
+  *Test:* `spec/temporal/activities/mark_escalated_activity_spec.rb`,
+  `spec/services/pull_requests/token_budget_spec.rb`.
+
 ## Clearing an escalation
 
 - [x] **PR-ESCALATION-005** — When an escalation is cleared by an owner-initiated

@@ -86,10 +86,12 @@ module Activities
       return if source_pull_request_number.blank?
       return if project.pr_escalation_limits_suspended?
 
-      used = pr_auto_continue_tokens_used
-      limit = source_pull_request&.pr_auto_continue_token_limit_effective_limit(project.max_pr_auto_continue_tokens) ||
-        project.max_pr_auto_continue_tokens.to_i
-      return if used < limit
+      budget = PullRequests::TokenBudget.call(
+        project: project,
+        pr_number: source_pull_request_number,
+        issue: source_pull_request
+      )
+      return unless PullRequests::TokenBudget.breached?(budget)
 
       {
         allowed: false,
@@ -100,21 +102,13 @@ module Activities
         breaches: [
           breach_hash(
             metric: "pr_auto_continue_tokens",
-            current: used,
-            threshold: limit,
+            current: budget[:used],
+            threshold: budget[:limit],
             severity: "critical"
           )
         ],
         evaluated_at: Time.current.iso8601
       }
-    end
-
-    def pr_auto_continue_tokens_used
-      AgentRun.pr_auto_continue_tokens_used(
-        project: project,
-        pr_number: source_pull_request_number,
-        issue: source_pull_request
-      )
     end
 
     def source_pull_request

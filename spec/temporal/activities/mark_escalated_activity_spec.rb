@@ -4,6 +4,19 @@ require "rails_helper"
 require "ostruct"
 
 RSpec.describe Activities::MarkEscalatedActivity do
+  # Records automatic-run token usage against the pull request, the way the
+  # scanner and the quality gate measure the PR's token budget.
+  def create_automatic_token_usage!(tokens, issue:)
+    create(:agent_run,
+      project: issue.project,
+      issue: issue,
+      goal: "create_pr",
+      trigger_type: "automatic",
+      source_pull_request_number: issue.github_number,
+      tokens_input: tokens,
+      status: "completed")
+  end
+
   def create_operational_failures!(issue, count: 3)
     # The operational-failure re-validation gate now keys off the persisted
     # scan-confirmation count (downtime-immune), not a wall-clock window.
@@ -314,6 +327,8 @@ RSpec.describe Activities::MarkEscalatedActivity do
 
       # @spec FOCUSED-RUN-007
       it "stores PR token-limit escalations separately" do
+        create_automatic_token_usage!(50_000_000, issue:)
+
         activity.execute(
           issue_id: issue.id,
           reason_key: "pr_auto_continue_token_limit",
@@ -667,6 +682,8 @@ RSpec.describe Activities::MarkEscalatedActivity do
       end
 
       it "adds token-cap-specific recovery guidance for PR token-limit escalations" do
+        create_automatic_token_usage!(50_000_000, issue:)
+
         activity.execute(
           issue_id: issue.id,
           reason_key: "pr_auto_continue_token_limit",
@@ -738,6 +755,101 @@ RSpec.describe Activities::MarkEscalatedActivity do
         expect(decision.decision_type).to eq("escalate")
         expect(decision.context["decision_status"]).to eq("noop")
         expect(decision.inputs).to include("reason" => reason)
+      end
+
+      # @spec PR-ESCALATION-034
+      context "when a token-limit escalation decision is delayed" do
+        let(:issue) do
+          create(:issue, :pull_request,
+            pr_review_phase: "escalated",
+            pr_escalation_reason: Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT)
+        end
+
+        let(:stale_reason) { "PR auto-continue token limit reached (137040806/100000000 recorded tokens)" }
+
+        before do
+          issue.project.update!(max_pr_auto_continue_tokens: 100_000_000)
+        end
+
+        it "does not restore the escalation after an owner unblock granted a bounded allowance", :aggregate_failures do
+          create_automatic_token_usage!(137_040_806, issue:)
+          expect(PullRequests::Unblock.call(pull_request: issue)).to be_success
+
+          result = activity.execute(
+            issue_id: issue.id,
+            reason_key: Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT,
+            reason: stale_reason
+          )
+
+          expect(result).to eq(updated: false)
+          expect(issue.reload.pr_review_phase).to eq("ready")
+          expect(issue.pr_escalation_reason).to be_nil
+          expect(issue.pr_auto_continue_token_limit_override_usage).to eq(137_040_806)
+          expect(issue.pr_auto_continue_token_limit_override_allowance).to eq(100_000_000)
+          expect(AgentRun.pr_auto_continue_tokens_used(project: issue.project,
+            issue: issue, pr_number: issue.github_number)).to eq(137_040_806)
+          expect(github_client).not_to have_received(:add_labels_to_issue)
+          expect(github_client).not_to have_received(:add_comment)
+
+          decision = OrchestrationDecision.where(actor: "mark_escalated").last
+          expect(decision.decision_type).to eq("escalate")
+          expect(decision.context["decision_status"]).to eq("noop")
+        end
+
+        it "escalates again when new usage exhausts the owner-granted allowance" do
+          create_automatic_token_usage!(137_040_806, issue:)
+          expect(PullRequests::Unblock.call(pull_request: issue)).to be_success
+          create_automatic_token_usage!(100_000_000, issue:)
+
+          result = activity.execute(
+            issue_id: issue.id,
+            reason_key: Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT,
+            reason: stale_reason
+          )
+
+          expect(result).to eq(updated: true)
+          expect(issue.reload.pr_review_phase).to eq("escalated")
+          expect(issue.pr_escalation_reason).to eq("pr_auto_continue_token_limit")
+          expect(github_client).to have_received(:add_labels_to_issue)
+            .with(issue.project.full_name, issue.github_number, [ described_class::PAID_ESCALATED_LABEL ])
+          expect(github_client).to have_received(:add_comment)
+            .with(anything, anything, a_string_including("237040806/237040806"))
+        end
+
+        it "does not apply the escalation when the recorded usage no longer reaches the limit" do
+          create_automatic_token_usage!(50_000_000, issue:)
+          issue.update!(pr_review_phase: "ready", pr_escalation_reason: nil)
+
+          result = activity.execute(
+            issue_id: issue.id,
+            reason_key: Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT,
+            reason: stale_reason
+          )
+
+          expect(result).to eq(updated: false)
+          expect(issue.reload.pr_review_phase).to eq("ready")
+          expect(github_client).not_to have_received(:add_labels_to_issue)
+          expect(github_client).not_to have_received(:add_comment)
+        end
+
+        it "does not restore the hold when the pull request changed after the decision was made" do
+          create_automatic_token_usage!(137_040_806, issue:)
+          allow(Projects::EnsureStandardLabels).to receive(:call) do
+            issue.update!(pr_review_phase: "ready", pr_escalation_reason: nil)
+            ensure_labels_result
+          end
+
+          result = activity.execute(
+            issue_id: issue.id,
+            reason_key: Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT,
+            reason: stale_reason
+          )
+
+          expect(result).to eq(updated: false)
+          expect(issue.reload.pr_review_phase).to eq("ready")
+          expect(github_client).not_to have_received(:add_labels_to_issue)
+          expect(github_client).not_to have_received(:add_comment)
+        end
       end
     end
 
