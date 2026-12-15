@@ -78,3 +78,11 @@
   `spec/services/apple_verification/setup/smoke_attempt_factory_spec.rb`
   *Code:* `bin/apple-worker-setup`,
   `AppleVerification::Setup::SmokeAttemptFactory`
+- [x] **APPLE-SETUP-008** — When preflight evaluates a host checkout that
+  contains only the control-plane guest protocol and client, the system SHALL
+  report a `guest_executor_deployment` gap and SHALL not report the worker
+  ready or register it. The gap SHALL name the missing deployable,
+  versioned executor and require immutable image facts before a later
+  preflight can establish readiness.
+  *Tests:* `spec/services/apple_verification/setup/preflight_spec.rb`
+  *Code:* `AppleVerification::Setup::Preflight#check_guest_executor_deployment`

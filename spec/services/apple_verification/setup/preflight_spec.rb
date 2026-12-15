@@ -99,7 +99,22 @@ RSpec.describe AppleVerification::Setup::Preflight do
       expect(report.results).to all(be_a(AppleVerification::Setup::Preflight::Result))
       expect(report.results.map(&:id)).to include(:virtualization_permission, :tart_binary, :softnet,
         :approved_image, :xcode_toolchain, :simulator_runtimes, :guest_gui_account,
-        :host_service_authentication, :proxy_enforcement, :capacity)
+        :guest_executor_deployment, :host_service_authentication, :proxy_enforcement, :capacity)
+    end
+
+    # @spec APPLE-SETUP-008
+    it "does not report a deployable executor as ready when this checkout ships only the protocol client" do
+      report = described_class.call(
+        shell:,
+        approved_image_digests: [ approved_image_digest ],
+        host_url: "https://macos-worker.example/lifecycle",
+        host_token: "host-token"
+      )
+
+      check = report.results.find { |result| result.id == :guest_executor_deployment }
+      expect(check.status).to eq(:gap)
+      expect(check.detail).to include("no deployable versioned guest-executor")
+      expect(report).to be_gapped
     end
 
     it "records a gap and the exact fix-it command when virtualization permission is missing" do
@@ -374,7 +389,7 @@ RSpec.describe AppleVerification::Setup::Preflight do
       expect(check.detail).to include("300 GiB")
     end
 
-    it "marks the report ready when every check passes" do
+    it "keeps the report gapped until a deployable executor exists" do
       report = described_class.call(
         shell:,
         approved_image_digests: [ approved_image_digest ],
@@ -382,8 +397,8 @@ RSpec.describe AppleVerification::Setup::Preflight do
         host_token: "host-token"
       )
 
-      expect(report.status).to eq(:ready)
-      expect(report.ready?).to be(true)
+      expect(report.status).to eq(:gap)
+      expect(report.ready?).to be(false)
     end
 
     it "prefers the host service readiness memory.free_percent over a local vm_stat parse" do

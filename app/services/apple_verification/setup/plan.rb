@@ -70,33 +70,35 @@ module AppleVerification
           proof: "id paidguest must exist with no admin group and no iCloud-linked system account",
           guide_section: "Create the guest GUI account"
         ),
+        guest_executor_deployment: Action.new(
+          id: :guest_executor_deployment,
+          title: "Supply the missing guest-executor deployment",
+          commands: [],
+          proof: "a reviewed, versioned executor implementation and immutable image facts are available for independent preflight verification",
+          guide_section: "Deployment status"
+        ),
         host_service_authentication: Action.new(
           id: :host_service_authentication,
-          title: "Register the trusted macOS host service",
-          commands: [
-            "sudo cp config/com.paid.macos-host.plist /Library/LaunchDaemons/",
-            "sudo launchctl load /Library/LaunchDaemons/com.paid.macos-host.plist",
-            "bin/paid host-service rotate-token > /etc/paid/host-token"
-          ],
-          proof: "APPLE_VERIFICATION_HOST_URL readiness probe returns cpu/memory/disk keys",
-          guide_section: "Register the host service"
+          title: "Supply the missing trusted macOS host-service deployment",
+          commands: [],
+          proof: "a reviewed service-manager package exposes authenticated HostService v1 readiness without host command, path, or mount inputs",
+          guide_section: "Deployment status"
         ),
         proxy_enforcement: Action.new(
           id: :proxy_enforcement,
-          title: "Wire the Paid-controlled egress proxy",
-          commands: [ "bin/paid host-service set network.proxy-relay paid-egress" ],
-          proof: "readiness payload must include network.proxy_relay=paid-egress",
-          guide_section: "Configure proxy enforcement"
+          title: "Verify proxy policy after the host service is deployed",
+          commands: [],
+          proof: "the deployed service's readiness payload includes network.proxy_relay=paid-egress",
+          guide_section: "Deployment status"
         ),
         capacity: Action.new(
           id: :capacity,
           title: "Recover host capacity",
           commands: [
             "df -g /",
-            "bin/paid apple-worker reconcile --destroy-orphans",
             "vm_stat | awk '/free/ {print $3}'"
           ],
-          proof: "must report ≥ 60 GiB free disk, ≤ 1 active Apple VM, and ≥ 25% free host memory",
+          proof: "must report ≥ 60 GiB free disk and ≥ 25% free host memory; only the deployed ownership-aware reconciler may clean Paid-owned terminal VMs",
           guide_section: "Cleanup and quarantine"
         )
       }.freeze

@@ -107,6 +107,7 @@ module AppleVerification
           :check_xcode_toolchain,
           :check_simulator_runtimes,
           :check_guest_gui_account,
+          :check_guest_executor_deployment,
           :check_host_service_authentication,
           :check_proxy_enforcement,
           :check_capacity
@@ -116,7 +117,7 @@ module AppleVerification
       Result::IDS = %i[
         virtualization_permission tart_binary softnet approved_image
         xcode_toolchain simulator_runtimes guest_gui_account
-        host_service_authentication proxy_enforcement capacity
+        guest_executor_deployment host_service_authentication proxy_enforcement capacity
       ].freeze
 
       def check_virtualization_permission
@@ -227,6 +228,16 @@ module AppleVerification
         else
           pass(:guest_gui_account, "guest account candidates: #{candidates.uniq.join(', ')}")
         end
+      end
+
+      # The control plane owns only the closed guest protocol and HTTPS client.
+      # Do not emulate an executor: that would turn unavailable deployment into
+      # a misleading readiness claim.
+      # @spec APPLE-SETUP-008
+      def check_guest_executor_deployment
+        gap(:guest_executor_deployment,
+          "no deployable versioned guest-executor implementation is shipped with this checkout",
+          "Do not register or enable this worker. Deploy a reviewed executor that implements GuestProtocol v#{AppleVerification::GuestProtocol::VERSION}, publish its immutable image facts, then re-run preflight.")
       end
 
       def check_host_service_authentication
