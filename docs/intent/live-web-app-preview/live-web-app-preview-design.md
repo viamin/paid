@@ -67,7 +67,8 @@ New receipts name their agent run; an explicit mismatch is rejected. Legacy
 receipts remain reported evidence with an unbound-run limitation. Missing
 container revision or runtime-configuration observations stay unavailable
 rather than inheriting worker-side assumptions.
-Transient files are removed only after persistence succeeds. Retained log
+Transient files are removed after persistence succeeds or recording finds no
+result to persist; a failed persistence retains the receipt for retry. Retained log
 artifacts are redacted and bounded, and keep their original revision when
 post-push recording reuses them after transient cleanup.
 Receipt run identity survives fallback recording as recorder-owned evidence;

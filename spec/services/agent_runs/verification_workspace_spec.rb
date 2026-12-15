@@ -34,6 +34,18 @@ RSpec.describe AgentRuns::VerificationWorkspace do # @spec LIVE-PREVIEW-010
     expect(environment).to have_received(:execute).once
   end
 
+  it "distinguishes an absent committed path from an unavailable revision" do
+    [ [ "init", "--quiet" ], [ "-c", "user.email=test@example.test", "-c", "user.name=Test",
+      "commit", "--allow-empty", "--quiet", "-m", "Fixture" ] ].each do |arguments|
+      _output, error, status = Open3.capture3("git", "-C", repo_path, *arguments)
+      raise error unless status.success?
+    end
+    revision = Open3.capture3("git", "-C", repo_path, "rev-parse", "HEAD").first.strip
+
+    expect(workspace.blob_digest(revision, "missing.txt")).to be_nil
+    expect(workspace.blob_digest("a" * 40, "missing.txt")).to eq(:unavailable)
+  end
+
   it "scopes Git trust to the workspace and disables all network fetching" do
     output = File.join(repo_path, "git-environment.json")
     stub_git(<<~PYTHON)
@@ -49,6 +61,15 @@ RSpec.describe AgentRuns::VerificationWorkspace do # @spec LIVE-PREVIEW-010
     expect(environment.fetch("policy")).to include("GIT_NO_LAZY_FETCH" => "1", "GIT_ALLOW_PROTOCOL" => "")
     expect(environment.fetch("arguments")).to include("safe.directory=#{repo_path}")
     expect(environment.fetch("arguments")).not_to include("safe.directory=*")
+  end
+
+  it "bounds a stalled missing-path check by the same Git deadline" do
+    stub_git("import sys, time\nif 'show' in sys.argv: sys.exit(1)\ntime.sleep(2)")
+    stub_const("#{described_class}::SCRIPT", described_class::SCRIPT.sub("GIT_TIMEOUT = 10", "GIT_TIMEOUT = 0.1"))
+
+    expect(workspace.blob_digest("a" * 40, "missing.txt")).to eq(:unavailable)
+    expect(workspace.blob_digest("a" * 40, "another.txt")).to eq(:unavailable)
+    expect(environment).to have_received(:execute).once
   end
 
   it "reads a bounded receipt through the execution environment" do

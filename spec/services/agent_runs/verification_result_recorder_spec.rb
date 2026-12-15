@@ -150,6 +150,18 @@ RSpec.describe AgentRuns::VerificationResultRecorder do
       expect(File).to exist(File.join(remote_path, AgentRuns::VerificationPrompt::RESULT_PATH))
     end
 
+    it "cleans transient logs and PID files when there is no result to persist" do
+      transient_paths = AgentRuns::VerificationPrompt::TRANSIENT_PATHS - [ AgentRuns::VerificationPrompt::RESULT_PATH ]
+      transient_paths.each { |path| File.write(File.join(remote_path, path), "temporary data") }
+
+      result = described_class.call(agent_run: agent_run, repo_path: repo_path,
+        execution_environment: environment, record_missing: false)
+
+      expect(result).to be_nil
+      transient_paths.each { |path| expect(File).not_to exist(File.join(remote_path, path)) }
+      expect(agent_run.reload.verification_result).to eq({})
+    end
+
     it "rejects malformed, oversized and symlinked receipts" do
       remote_receipt('{"status":')
       expect(record_remote).to include("status" => "failed", "reason" => "invalid_verification_result_json")
@@ -192,6 +204,22 @@ RSpec.describe AgentRuns::VerificationResultRecorder do
       remote_receipt(JSON.generate(agent_run_id: agent_run.id + 1, status: "passed"))
 
       expect(record_remote).to include("status" => "failed", "reason" => "verification_result_run_mismatch")
+    end
+
+    it "contradicts a container receipt citing a path absent at the reviewed revision" do
+      revision = commit_remote_input
+      remote_receipt(JSON.generate(status: "passed", acceptance_criteria: [
+        { id: "AC-remote", status: "passed", verification: {
+          kind: "unit_or_service_test", rationale: "Inspected the cited input.", inputs: [
+            { type: "repository_file", path: "missing.txt", revision: revision, digest: "0" * 64 }
+          ]
+        } }
+      ]))
+
+      receipt = record_remote.dig("evidence", "coverage").first.fetch("input_receipt")
+
+      expect(receipt).to include("state" => "contradicted")
+      expect(receipt.fetch("references").first).to include("verdict_reason" => "path_missing_or_inaccessible")
     end
 
     it "retains receipt identity on post-push fallback without binding a new legacy receipt" do

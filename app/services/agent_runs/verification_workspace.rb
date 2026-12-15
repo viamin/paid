@@ -24,9 +24,9 @@ module AgentRuns
       try:
           root_fd = os.open(root, directory)
           if action in ("head", "digest"):
-              command = ["/usr/bin/git", "--no-pager", "-c", "core.fsmonitor=false",
+              git_command = ["/usr/bin/git", "--no-pager", "-c", "core.fsmonitor=false",
                          "-c", "safe.directory=" + root, "-C", root]
-              command += ["rev-parse", "--verify", "HEAD"] if action == "head" else ["show", path]
+              command = git_command + (["rev-parse", "--verify", "HEAD"] if action == "head" else ["show", path])
               git_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
               git_env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null",
                              GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
@@ -56,6 +56,17 @@ module AgentRuns
                           output = digest.hexdigest().encode() if total <= limit else b""
                       if process.returncode == 0:
                           result = {"state": "present", "value": output.decode().strip()}
+                      elif action == "digest":
+                          revision, relative_path = path.split(":", 1)
+                          remaining = deadline - time.monotonic()
+                          if remaining <= 0:
+                              raise subprocess.TimeoutExpired(command, GIT_TIMEOUT)
+                          listing = subprocess.run(git_command + ["ls-tree", "--format=%(objecttype)", revision,
+                                                   "--", ":(literal)" + relative_path],
+                                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                                   env=git_env, timeout=remaining)
+                          if listing.returncode == 0 and not listing.stdout:
+                              result = {"state": "missing"}
                   except subprocess.TimeoutExpired:
                       process.kill()
                       process.wait()
@@ -131,7 +142,10 @@ module AgentRuns
     def blob_digest(revision, path)
       return :unavailable unless revision.match?(/\A[0-9a-f]{40}\z/i)
 
-      value = git_observation("digest", "#{revision}:#{path}", limit: MAX_BLOB_BYTES)["value"].to_s
+      observation = git_observation("digest", "#{revision}:#{path}", limit: MAX_BLOB_BYTES)
+      return if observation["state"] == "missing"
+
+      value = observation["value"].to_s
       value.match?(/\A[0-9a-f]{64}\z/) ? value : :unavailable
     end
 

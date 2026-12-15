@@ -61,7 +61,10 @@ module AgentRuns
       return if @repo_path.blank?
 
       persisted = build_result(apple_decision)
-      return if persisted.nil?
+      if persisted.nil?
+        cleanup_transient_files
+        return
+      end
 
       recorded = @agent_run.with_lock do
         @previous_verification_result = nil
