@@ -96,10 +96,10 @@ gem "aws-sdk-s3", require: false
 # and viamin/agent-harness#590 release. Includes merged Claude limit
 # classification (#595), MiniMax/GLM diagnostics (#597/#601), and Codex
 # stdin transport (#600) without CLI pin changes.
-# OpenCode unattended external-sandbox permissions: viamin/agent-harness#629.
+# Combined Claude native renewal (#630) and unattended OpenCode permissions (#629).
 # Native Claude token-request correction: viamin/agent-harness#630.
 gem "agent-harness", "0.46.3", git: "https://github.com/viamin/agent-harness.git",
-  ref: "968e0a44314b0f010f0197e6b588bb998490bbd8"
+  ref: "cbac779657ce3854885decf54a9fc26c5a7c70cb"
 
 
 # Runtime model registry for canonical model metadata, pricing, and capabilities.
