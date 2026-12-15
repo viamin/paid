@@ -32,7 +32,7 @@ RSpec.describe AppleVerification::Setup::Plan do
       expect(action[:guide_section]).to eq("Install Tart and Softnet")
     end
 
-    it "renders the capacity action with disk, VM reconciliation, and host-memory verification commands" do
+    it "does not suggest broad VM cleanup before an ownership-aware reconciler is deployed" do
       capacity_gap = AppleVerification::Setup::Preflight::Result.new(
         id: :capacity, status: :gap, detail: "free host memory 10% < operator minimum 25%",
         fix: "stop other workloads"
@@ -42,8 +42,8 @@ RSpec.describe AppleVerification::Setup::Plan do
       action = described_class.new(capacity_report).call.first
 
       expect(action[:commands]).to include("df -g /")
-      expect(action[:commands]).to include("bin/paid apple-worker reconcile --destroy-orphans")
       expect(action[:commands]).to include("vm_stat | awk '/free/ {print $3}'")
+      expect(action[:commands]).not_to include(match(/reconcile|destroy|prune/))
       expect(action[:proof]).to include("60 GiB")
       expect(action[:proof]).to include("25% free host memory")
     end
