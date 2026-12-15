@@ -3,7 +3,7 @@
 module OutcomeFeedbacks
   # @spec OUTCOME-FEEDBACK-001 OUTCOME-FEEDBACK-002 OUTCOME-FEEDBACK-011
   class Withdraw
-    class NotAuthorizedError < StandardError; end
+    class NotAuthorizedError < Pundit::NotAuthorizedError; end
 
     def self.call(...) = new(...).call
 
@@ -15,7 +15,7 @@ module OutcomeFeedbacks
     def call
       raise NotAuthorizedError, "Only the feedback author may withdraw it" unless feedback.author_id == actor.id
 
-      OutcomeFeedback.transaction do
+      feedback.author.with_lock do
         feedback.lock!
         return feedback if feedback.withdrawn?
 

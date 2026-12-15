@@ -13,10 +13,19 @@ module Tools
     end
 
     def self.input_schema
-      { type: "object", properties: { public_id: { type: "string", format: "uuid" } }, required: [ "public_id" ] }
+      {
+        type: "object",
+        properties: {
+          public_id: { type: "string", format: "uuid" },
+          confirmed: { type: "boolean", description: "Must be true to execute this write operation" }
+        },
+        required: %w[public_id confirmed]
+      }
     end
 
-    def perform(public_id:)
+    def perform(public_id:, confirmed: false)
+      raise ArgumentError, "Confirmation required: set confirmed=true to withdraw outcome feedback" unless confirmed
+
       feedback = feedback_for(public_id)
       OutcomeFeedbacks::Withdraw.call(feedback:, actor: user).slice("public_id", "state", "withdrawn_at")
     end

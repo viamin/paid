@@ -15,6 +15,8 @@ class OutcomeFeedback < ApplicationRecord
 
   validates :target_kind, inclusion: { in: TARGET_KINDS }
   validates :target_key, :submitted_at, presence: true
+  validates :target_key, :criterion_key, :criterion_revision, :implementation_revision, :acceptance_revision,
+    length: { maximum: 255, allow_nil: true }
   validates :vote, inclusion: { in: VOTES }
   validates :state, inclusion: { in: STATES }
   validates :generation, numericality: { only_integer: true, greater_than: 0 }

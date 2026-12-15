@@ -20,12 +20,15 @@ module Tools
           target_kind: { type: "string", enum: OutcomeFeedback::TARGET_KINDS }, feature_intent_id: { type: "integer" },
           criterion_key: { type: "string" }, criterion_revision: { type: "string" },
           implementation_revision: { type: "string" }, acceptance_revision: { type: "string" },
-          expected_behavior: { type: "string" }, observed_behavior: { type: "string" }
-        }, required: %w[project_id vote target_kind]
+          expected_behavior: { type: "string" }, observed_behavior: { type: "string" },
+          confirmed: { type: "boolean", description: "Must be true to execute this write operation" }
+        }, required: %w[project_id vote target_kind confirmed]
       }
     end
 
-    def perform(project_id:, vote:, target_kind:, feature_intent_id: nil, **attributes)
+    def perform(project_id:, vote:, target_kind:, confirmed: false, feature_intent_id: nil, **attributes)
+      raise ArgumentError, "Confirmation required: set confirmed=true to record outcome feedback" unless confirmed
+
       project = project_for(project_id)
       feedback = OutcomeFeedbacks::Record.call(
         account: user.account, project:, author: user, vote:, target_kind:, feature_intent: feature_intent_for(project, feature_intent_id), **attributes

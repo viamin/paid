@@ -51,6 +51,32 @@ RSpec.describe OutcomeFeedbacks::Record do
     expect(project.outcome_feedback.where(state: "withdrawn").count).to eq(2)
   end
 
+  # @spec OUTCOME-FEEDBACK-001 OUTCOME-FEEDBACK-002
+  it "locks the author before feedback during a concurrent withdrawal" do
+    feedback = described_class.call(account:, project:, author:, vote: "negative", target_kind: "project")
+    connection_id = Queue.new
+    withdrawal = nil
+
+    author.with_lock do
+      withdrawal = Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do |connection|
+          TenantContext.with(account) do
+            connection_id << connection.raw_connection.backend_pid
+            OutcomeFeedbacks::Withdraw.call(feedback: OutcomeFeedback.find(feedback.id), actor: User.find(author.id))
+          end
+        end
+      end
+
+      wait_for_database_lock(connection_id.pop)
+      expect { feedback.reload.lock!("FOR UPDATE NOWAIT") }.not_to raise_error
+    end
+
+    result = Timeout.timeout(10) { withdrawal.value }
+    expect(result).to be_withdrawn
+  ensure
+    withdrawal&.kill&.join if withdrawal&.alive?
+  end
+
   private
 
   def submit_concurrently(votes)
@@ -76,5 +102,20 @@ RSpec.describe OutcomeFeedbacks::Record do
     end
   ensure
     threads&.each { |thread| thread.kill.join if thread.alive? }
+  end
+
+  def wait_for_database_lock(connection_id)
+    Timeout.timeout(10) do
+      loop do
+        waiting = ActiveRecord::Base.connection.select_value(<<~SQL.squish)
+          SELECT wait_event_type = 'Lock'
+          FROM pg_stat_activity
+          WHERE pid = #{Integer(connection_id)}
+        SQL
+        break if waiting
+
+        Thread.pass
+      end
+    end
   end
 end
