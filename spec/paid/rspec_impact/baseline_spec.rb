@@ -750,6 +750,10 @@ RSpec.describe Paid::RspecImpact::Baseline do
       <<~'RUBY'
         # frozen_string_literal: true
 
+        module Parent
+          DEFAULT = "default"
+        end
+
         class Child < Parent
           NAME = "worker"
           LABELS = %w[alpha beta].freeze
@@ -759,7 +763,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
           PATTERN = /\Aworker-\d+\z/
           COMBINED = Regexp.union("a", PATTERN)
           GREETING = "hello #{NAME}"
-          ALIASED = Parent::DEFAULT
+          ALIASED = ::Parent::DEFAULT
           MEMBERS = Set.new(LABELS)
           ORDER = Arel.sql("created_at DESC")
           RULES = <<~TEXT.squish
@@ -793,6 +797,24 @@ RSpec.describe Paid::RspecImpact::Baseline do
       plan = plan_for_change("app/a.rb", static_constants, static_constants.sub("def value = 1", "def value = 2"))
 
       expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when unchanged constants depend on a project-computed constant" do
+      write("app/a.rb", "class Helper\n  VALUE = Parent::DEFAULT\n  LABEL = Parent::DEFAULT.to_s\n  def self.compute = 1\nend\n")
+      write("app/b.rb", "class Parent\n  DEFAULT = Helper.compute\nend\n")
+      git("add", "--", "app/a.rb", "app/b.rb")
+      git("commit", "-qm", "cross-file constant baseline")
+      fixture_state[:sha] = git("rev-parse", "HEAD")
+      api = published_client
+      write("app/a.rb", "class Helper\n  VALUE = Parent::DEFAULT\n  LABEL = Parent::DEFAULT.to_s\n  def self.compute = 2\nend\n")
+      git("add", "--", "app/a.rb")
+      git("commit", "-qm", "change constant helper")
+
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort,
+        "reasons" => [ "constant_defining_ruby_input" ])
     end
 
     {
