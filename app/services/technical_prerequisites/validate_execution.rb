@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "digest"
+
 module TechnicalPrerequisites
   # Runs a bounded prerequisite check in an AgentRun's isolated execution
   # environment. This is deliberately not a host diagnostic: placement is

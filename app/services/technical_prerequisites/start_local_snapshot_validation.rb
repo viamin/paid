@@ -55,10 +55,15 @@ module TechnicalPrerequisites
     # Admission resolves the pinned revision through the project's repository
     # credential so a well-formed SHA from another repository is rejected
     # before a run is created; execution still fetches and rechecks the pinned
-    # commit itself.
+    # commit itself. A project without a usable credential cannot resolve any
+    # revision, so it is refused the same way an unknown revision is.
     # @spec PARTIAL-CLOSEOUT-072
     def parent_revision_resolves?
-      project.client.commit(project.full_name, parent_revision).sha.to_s.casecmp?(parent_revision)
+      client = project.client
+      return false unless client
+
+      resolved = client.commit(project.full_name, parent_revision.to_s.downcase).sha.to_s
+      resolved.casecmp?(parent_revision.to_s)
     rescue GithubClient::Error, Faraday::Error
       false
     end

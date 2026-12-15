@@ -407,4 +407,44 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
     expect(result).not_to be_success
     expect(result.message).to eq("The parent revision is not available in this project's repository.")
   end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a parent revision that resolves to a different commit" do
+    allow(project.client).to receive(:commit).and_return(OpenStruct.new(sha: "b" * 40))
+
+    result = nil
+    expect { result = submit }.not_to change(AgentRun, :count)
+
+    expect(result).not_to be_success
+    expect(result.message).to eq("The parent revision is not available in this project's repository.")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "resolves an uppercase parent revision through the repository revision" do
+    expect(project.client).to receive(:commit).with(project.full_name, "a" * 40).and_return(OpenStruct.new(sha: "a" * 40))
+
+    result = submit(parent_revision: "A" * 40)
+
+    expect(result).to be_success
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a parent revision when the project credential cannot be minted" do
+    account = create(:account)
+    installation = create(:github_installation, account:)
+    suspended_project = create(:project, :with_github_installation, account:, github_installation: installation)
+    owner = create(:user, :owner, account:)
+    requirement = create(:pre_commit_requirement, project: suspended_project, account:, run_before_commit: false)
+    installation.update!(suspended_at: Time.current)
+
+    result = nil
+    expect {
+      result = submit(project: suspended_project, actor: owner, requirement:,
+        issue: create(:issue, project: suspended_project))
+    }.not_to change(AgentRun, :count)
+
+    expect(suspended_project.client).to be_nil
+    expect(result).not_to be_success
+    expect(result.message).to eq("The parent revision is not available in this project's repository.")
+  end
 end
