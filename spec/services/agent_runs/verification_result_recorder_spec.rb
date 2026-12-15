@@ -247,6 +247,25 @@ RSpec.describe AgentRuns::VerificationResultRecorder do
       expect(record_remote.dig("evidence", "limitations")).to include("verification_receipt_run_identity_unavailable")
     end
 
+    it "preserves retained artifact evidence when post-push workspace transport is unavailable" do
+      revision = commit_remote_input
+      storage = instance_double(ArtifactStorage, upload_io: "https://artifacts.test/verification.log")
+      allow(ArtifactStorage).to receive_messages(configured?: true, new: storage)
+      remote_receipt(JSON.generate(artifact_receipt_payload(path: AgentRuns::VerificationPrompt::APP_LOG_PATH)))
+      File.write(File.join(remote_path, AgentRuns::VerificationPrompt::APP_LOG_PATH), "request completed\n")
+      first = record_remote
+      retained = first.dig("evidence", "observed_artifacts").sole
+      allow(environment).to receive(:execute).and_raise(IOError, "connection unavailable")
+
+      rebound = described_class.call(agent_run: agent_run, repo_path: repo_path,
+        execution_environment: environment, fallback_result: first, record_missing: false,
+        result_commit: "b" * 40)
+
+      expect(retained).to include("state" => "retained", "tested_commit" => revision, "storage_key" => be_present)
+      expect(rebound.dig("evidence", "observed_artifacts")).to eq([ retained ])
+      expect(input_receipt_for(rebound)).to include("state" => "stale")
+    end
+
     it "does not attribute an unrelated fallback to an earlier bound receipt" do
       remote_receipt(JSON.generate(agent_run_id: agent_run.id, status: "skipped"))
       record_remote

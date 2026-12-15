@@ -696,7 +696,7 @@ module AgentRuns
     def observed_artifacts
       if @workspace
         observation = @workspace.stat(VerificationPrompt::APP_LOG_PATH)
-        return recorder_observed_artifacts if observation["state"] == "missing"
+        return recorder_observed_artifacts if observation["state"].in?(%w[missing unavailable])
         return [ observed_log_artifact(observation["state"]) ] unless observation["state"] == "present"
         return [ observed_log_artifact("too_large") ] if observation["size"] > MAX_RETAINED_ARTIFACT_BYTES
       end
