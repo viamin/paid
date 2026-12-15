@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "set"
 require_relative "../rspec_impact"
 
 module Paid
@@ -45,18 +46,22 @@ module Paid
       end
 
       def constant_inventory(result)
-        assignments = []
+        assignment_nodes = []
         offsets = []
         nodes = [ [ result.value, [], false ] ]
         until nodes.empty?
           node, namespace, conditional = nodes.pop
           namespace = namespace + [ [ node.type, namespace_name(node) ] ] if namespace_node?(node)
           if ASSIGNMENTS.include?(node.type)
-            assignments << constant_assignment(node, namespace, conditional:)
+            assignment_nodes << [ node, namespace, conditional ]
             offsets << node.location.start_offset
           end
           conditional ||= CONDITIONAL_NODES.include?(node.type)
           node.compact_child_nodes.reverse_each { |child| nodes << [ child, namespace, conditional ] }
+        end
+        local_constants = assignment_nodes.filter_map { |node, namespace, _| assigned_constant(node, namespace) }.to_set
+        assignments = assignment_nodes.map do |node, namespace, conditional|
+          constant_assignment(node, namespace, conditional:, local_constants:)
         end
         # A magic comment governs the constants after it, so its position among them is part of the inventory.
         magic = result.magic_comments.filter_map do |comment|
@@ -68,14 +73,15 @@ module Paid
         { assignments:, magic_comments: magic }
       end
 
-      def constant_assignment(node, namespace, conditional:)
+      def constant_assignment(node, namespace, conditional:, local_constants:)
         static = !conditional
         case node.type
         when :constant_write_node
-          { namespace: namespace, target: node.name.to_s, value: fingerprint(node.value), static: static && static?(node.value) }
+          { namespace: namespace, target: node.name.to_s, value: fingerprint(node.value),
+            static: static && static?(node.value, local_constants, namespace) }
         when :constant_path_write_node
           { namespace: namespace, target: node.target.slice, value: fingerprint(node.value),
-            static: static && constant_path?(node.target) && static?(node.value) }
+            static: static && constant_path?(node.target) && static?(node.value, local_constants, namespace) }
         else
           { namespace: namespace, target: node.slice, value: fingerprint(node), static: false }
         end
@@ -97,38 +103,43 @@ module Paid
         end
       end
 
-      def static?(node)
+      def static?(node, local_constants = [], namespace = [])
         return true if node.nil?
 
         case node.type
         when *LITERALS then true
-        when *INTERPOLATIONS then node.parts.all? { |part| static_part?(part) }
-        when :array_node then node.elements.all? { |element| static?(element) }
+        when *INTERPOLATIONS then node.parts.all? { |part| static_part?(part, local_constants, namespace) }
+        when :array_node then node.elements.all? { |element| static?(element, local_constants, namespace) }
         when :hash_node, :keyword_hash_node
-          node.elements.all? { |element| element.type == :assoc_node && static?(element.key) && static?(element.value) }
-        when :range_node then static?(node.left) && static?(node.right)
-        when :constant_read_node, :constant_path_node then constant_path?(node)
-        when :parentheses_node then static?(node.body)
-        when :statements_node then node.body.all? { |statement| static?(statement) }
-        when :call_node then static_call?(node)
+          node.elements.all? do |element|
+            element.type == :assoc_node && static?(element.key, local_constants, namespace) &&
+              static?(element.value, local_constants, namespace)
+          end
+        when :range_node
+          static?(node.left, local_constants, namespace) && static?(node.right, local_constants, namespace)
+        when :constant_read_node, :constant_path_node then local_constant?(node, local_constants, namespace)
+        when :parentheses_node then static?(node.body, local_constants, namespace)
+        when :statements_node then node.body.all? { |statement| static?(statement, local_constants, namespace) }
+        when :call_node then static_call?(node, local_constants, namespace)
         else false
         end
       end
 
-      def static_part?(part)
-        part.type == :string_node || (part.type == :embedded_statements_node && static?(part.statements))
+      def static_part?(part, local_constants, namespace)
+        part.type == :string_node ||
+          (part.type == :embedded_statements_node && static?(part.statements, local_constants, namespace))
       end
 
-      def static_call?(node)
+      def static_call?(node, local_constants, namespace)
         arguments = node.arguments&.arguments || []
-        return false unless node.receiver && arguments.all? { |argument| static?(argument) }
+        return false unless node.receiver && arguments.all? { |argument| static?(argument, local_constants, namespace) }
 
         factory = node.receiver.type == :constant_read_node ? node.receiver.name : nil
         if node.block
           return BLOCK_FACTORIES.fetch(factory, []).include?(node.name) && definition_block?(node.block)
         end
         return true if FACTORIES.fetch(factory, []).include?(node.name)
-        return false unless value_receiver?(node.receiver)
+        return false unless value_receiver?(node.receiver, local_constants, namespace)
 
         (UNARY_METHODS.include?(node.name) && arguments.empty?) ||
           (ARGUMENT_METHODS.include?(node.name) && arguments.size <= 1) ||
@@ -137,12 +148,35 @@ module Paid
 
       # Value methods may run on literals and value constants, never on classes or
       # modules, whose same-named singleton methods may be project code.
-      def value_receiver?(node)
+      def value_receiver?(node, local_constants, namespace)
         case node.type
-        when :constant_read_node then node.name.to_s.match?(VALUE_CONSTANT)
-        when :constant_path_node then node.name.to_s.match?(VALUE_CONSTANT) && constant_path?(node)
-        else static?(node)
+        when :constant_read_node, :constant_path_node
+          node.name.to_s.match?(VALUE_CONSTANT) && local_constant?(node, local_constants, namespace)
+        else static?(node, local_constants, namespace)
         end
+      end
+
+      def assigned_constant(node, namespace)
+        target = case node.type
+        when :constant_write_node then node.name.to_s
+        when :constant_path_write_node then node.target.slice
+        end
+        qualify_constant(target, namespace) if target
+      end
+
+      def local_constant?(node, local_constants, namespace)
+        target = node.type == :constant_read_node ? node.name.to_s : node.slice
+        local_constants.include?(qualify_constant(target, namespace))
+      end
+
+      def qualify_constant(target, namespace)
+        return target.delete_prefix("::") if target.start_with?("::")
+
+        [ *namespace_segments(namespace), target ].join("::")
+      end
+
+      def namespace_segments(namespace)
+        namespace.flat_map { |_type, name| name.delete_prefix("::").split("::") }
       end
 
       def definition_block?(block)
