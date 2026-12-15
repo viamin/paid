@@ -71,5 +71,22 @@ RSpec.describe AppleVerification::Setup::Report do
       markdown = described_class.new(preflight:, plan:).render
       expect(markdown).to include("docs/rdrs/apple-worker-operator-guide.md")
     end
+
+    it "renders a no-local-command sentence instead of an empty command section when an action has no commands" do
+      undeployed_plan = [
+        {
+          index: 1, id: :guest_executor_deployment, title: "Supply the missing guest-executor deployment",
+          detail: "no deployable versioned guest-executor implementation is shipped with this checkout",
+          commands: [],
+          proof: "a reviewed, versioned executor implementation and immutable image facts are available for independent preflight verification",
+          guide_section: "Deployment status"
+        }
+      ]
+
+      markdown = described_class.new(preflight:, plan: undeployed_plan).render
+
+      expect(markdown).to include("No local command is available because the required deployment is not shipped.")
+      expect(markdown).not_to include("```bash")
+    end
   end
 end

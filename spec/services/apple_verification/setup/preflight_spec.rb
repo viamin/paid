@@ -295,6 +295,23 @@ RSpec.describe AppleVerification::Setup::Preflight do
       expect(check.status).to eq(:gap)
       expect(check.fix).to include("APPLE_VERIFICATION_HOST_URL")
       expect(check.fix).to include("APPLE_VERIFICATION_HOST_TOKEN")
+      expect(check.fix).not_to include("launchd", "/etc/paid/host-token")
+    end
+
+    it "records a gap when the readiness payload is missing capacity keys" do
+      stub_host_service(readiness: { "network" => { "proxy_relay" => "paid-egress" } })
+
+      report = described_class.call(
+        shell:,
+        approved_image_digests: [],
+        host_url: "https://macos-worker.example/lifecycle",
+        host_token: "host-token"
+      )
+
+      check = report.results.find { |result| result.id == :host_service_authentication }
+      expect(check.status).to eq(:gap)
+      expect(check.fix).to include("reviewed service-manager package")
+      expect(check.fix).not_to include("launchctl")
     end
 
     it "records a gap when host service authentication is rejected" do
@@ -313,7 +330,8 @@ RSpec.describe AppleVerification::Setup::Preflight do
 
       check = report.results.find { |result| result.id == :host_service_authentication }
       expect(check.status).to eq(:gap)
-      expect(check.fix).to include("rotate-token")
+      expect(check.fix).to include("Rotate the credential by replacing its secret reference")
+      expect(check.fix).not_to include("bin/paid")
     end
 
     it "records a gap when the host service does not declare the Paid-controlled proxy relay" do
@@ -387,6 +405,22 @@ RSpec.describe AppleVerification::Setup::Preflight do
       check = report.results.find { |result| result.id == :capacity }
       expect(check.status).to eq(:pass)
       expect(check.detail).to include("300 GiB")
+    end
+
+    it "records a gap with a reconciler-only fix when active VMs exceed the operator maximum" do
+      command_responses[[ "tart", "list" ]] = [ "paid-vm-1\npaid-vm-2\n", "", status(0) ]
+
+      report = described_class.call(
+        shell:,
+        approved_image_digests: [],
+        host_url: "https://macos-worker.example/lifecycle",
+        host_token: "host-token"
+      )
+
+      check = report.results.find { |result| result.id == :capacity }
+      expect(check.status).to eq(:gap)
+      expect(check.fix).to include("ownership-aware reconciler")
+      expect(check.fix).not_to include("bin/paid")
     end
 
     it "keeps the report gapped until a deployable executor exists" do
