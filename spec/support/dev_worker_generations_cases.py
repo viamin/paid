@@ -23,6 +23,9 @@ class GenerationCases(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.manager = Generations(self.root, readiness=self.root / 'ready')
         self.manager.environment['RAILS_ENV'] = 'development'
+        automatic = patch('dev_worker_generations.automatic_snapshots_enabled', return_value=False)
+        automatic.start()
+        self.addCleanup(automatic.stop)
         adoption = patch.object(self.manager, 'adopt_jobs', return_value=True)
         adoption.start()
         self.addCleanup(adoption.stop)
@@ -788,7 +791,8 @@ class GenerationCases(unittest.TestCase):
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
     def test_snapshot_ownership_never_reopens_primary_fences_via_ordinary_maintenance(self):
-        self.manager.save({'phase': 'active', 'target': 'a' * 40, 'local_snapshot': True})
+        self.manager.save({'phase': 'active', 'target': 'a' * 40, 'local_snapshot': True,
+                 'good_job_adoption': {'status': 'adopted', 'target': 'a' * 40}})
         with patch.object(self.manager, 'drain') as drain:
             with self.assertRaisesRegex(HandoffError, 'coordinated source integration'):
                 self.manager.run('drained')
@@ -923,6 +927,8 @@ class GenerationCases(unittest.TestCase):
         def git(*arguments):
             if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
                 return 'main'
+            if arguments == ('rev-parse', 'HEAD'):
+                return 'a' * 40
             if arguments[0] == 'diff':
                 return ''
             raise AssertionError(arguments)
@@ -934,8 +940,75 @@ class GenerationCases(unittest.TestCase):
                 patch.object(self.manager, 'check_headroom'), patch.object(self.manager, 'check_database_headroom'), \
                 patch.object(self.manager, 'resume_snapshot', return_value=2):
             handoff.return_value.snapshot.return_value = old
+            capture.return_value.inputs.return_value = ('signature', {})
             capture.return_value.capture.return_value = {'revision': 'a' * 40}
             self.assertEqual(self.manager.prepare_snapshot(None, local_only=True), 2)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024
+    def test_initial_incompatible_snapshot_defers_before_capture_and_commit_hooks(self):
+        fixture = self.fixture()
+        old = fixture.handoff.snapshot(fixture.old)
+        def git(*arguments):
+            if arguments == ('rev-parse', '--abbrev-ref', 'HEAD'):
+                return 'main'
+            if arguments == ('rev-parse', 'HEAD'):
+                return 'a' * 40
+            if arguments[0] == 'diff':
+                return ''
+            raise AssertionError(arguments)
+        with patch.object(self.manager, 'git', side_effect=git), \
+                patch('dev_worker_generations.Handoff') as handoff, \
+                patch('dev_worker_generations.cohort_check'), \
+                patch('dev_worker_generations.SourceSnapshot') as capture, \
+                patch.object(self.manager, 'primary_can_retire', return_value=True), \
+                patch.object(self.manager, 'start') as start:
+            handoff.return_value.snapshot.return_value = old
+            capture.return_value.inputs.return_value = ('signature', {'app/temporal/workflows/pending.rb': None})
+            with self.assertRaisesRegex(HandoffError, 'already-adopted'):
+                self.manager.prepare_snapshot(None, local_only=True)
+            capture.return_value.capture.assert_not_called()
+            start.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024
+    def test_new_requests_finish_existing_goodjob_adoption_before_capturing(self):
+        for mode in ('auto', 'snapshot'):
+            with self.subTest(mode=mode):
+                state = {'phase': 'active', 'local_snapshot': True, 'target': 'a' * 40,
+                         'new_readiness': str(self.root / 'ready'),
+                         'good_job_adoption': {'status': 'legacy_worker'}}
+                self.manager.save(state)
+                with patch.object(self.manager, 'controller') as controller, \
+                        patch('dev_worker_generations.source_check'), \
+                        patch.object(self.manager, 'adopt_jobs', return_value=False) as adopt, \
+                        patch.object(self.manager, 'prepare_snapshot') as capture:
+                    controller.return_value.snapshot.return_value = {'agent': {}, 'poll': {}}
+                    self.assertEqual(self.manager.run(mode), 2)
+                    adopt.assert_called_once_with(state)
+                    capture.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024
+    def test_goodjob_adoption_for_another_target_is_still_pending(self):
+        state = {'phase': 'active', 'local_snapshot': True, 'target': 'a' * 40,
+                 'new_readiness': str(self.root / 'ready'),
+                 'good_job_adoption': {'status': 'adopted', 'target': 'b' * 40}}
+        self.manager.save(state)
+        with patch.object(self.manager, 'controller') as controller, \
+                patch('dev_worker_generations.source_check'), \
+                patch.object(self.manager, 'adopt_jobs', return_value=False) as adopt, \
+                patch.object(self.manager, 'prepare_snapshot') as capture:
+            controller.return_value.snapshot.return_value = {'agent': {}, 'poll': {}}
+            self.assertEqual(self.manager.run('snapshot'), 2)
+            adopt.assert_called_once_with(state)
+            capture.assert_not_called()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+    def test_new_pinned_target_cannot_claim_success_while_old_goodjob_adoption_is_pending(self):
+        self.manager.save({'phase': 'active', 'local_snapshot': True, 'target': 'a' * 40,
+                           'good_job_adoption': {'status': 'legacy_worker'}})
+        with patch.object(self.manager, 'prepare_snapshot') as capture:
+            with self.assertRaisesRegex(HandoffError, 'existing GoodJob adoption'):
+                self.manager.run('snapshot', revision='b' * 40)
+            capture.assert_not_called()
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
     def test_unchanged_snapshot_discards_the_unrecorded_generation(self):
@@ -973,7 +1046,8 @@ class GenerationCases(unittest.TestCase):
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def test_pinned_snapshot_routes_only_explicit_requests_and_preserves_pending_target(self):
-        state = {'phase': 'active', 'target': 'a' * 40, 'local_snapshot': True}
+        state = {'phase': 'active', 'target': 'a' * 40, 'local_snapshot': True,
+                 'good_job_adoption': {'status': 'adopted', 'target': 'a' * 40}}
         self.manager.save(state)
         with patch.object(self.manager, 'prepare_snapshot', return_value=0) as prepare:
             self.assertEqual(self.manager.run('snapshot', revision='c' * 40), 0)
