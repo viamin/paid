@@ -8,13 +8,17 @@ module Paid
     module DocumentReaders
       SCANNED_ROOTS = %w[app lib config spec].freeze
       RUNTIME_ROOTS = %w[app/ lib/ config/].freeze
+      SCANNED_EXTENSIONS = "{rb,rake,erb}"
       STRING_LITERAL = /["']([^"'\n]*)["']/
       MAX_ARGUMENT_BYTES = 2_000
+      # A literal that starts a repository-relative docs path.
+      DOCS_LITERAL = %r{["'](?:\#\{Rails\.root\}/|\./|(?:\.\./)+)?docs[/"']}
       READ_CALL = %r{
-        Rails\.root\.join\(\s*["']docs[/"']
+        Rails\.root\.(?:join|glob)\(\s*#{DOCS_LITERAL}
+        | Rails\.root\s*/\s*#{DOCS_LITERAL}
         | (?:File\.(?:read|readlines|foreach|open|binread)|IO\.(?:read|readlines)|Pathname(?:\.new)?
-           |Dir\.(?:glob|children|each_child|entries)|Dir)\s*[(\[]\s*["'](?:\./)?docs[/"']
-        | File\.expand_path\(\s*["'](?:\.\./)+docs[/"']
+           |Dir\.(?:glob|children|each_child|entries)|Dir)\s*[(\[]\s*#{DOCS_LITERAL}
+        | File\.(?:join|expand_path)\(\s*(?:(?:Rails\.root|__dir__)\s*,\s*)?(?:["']\.\.(?:/\.\.)*/?["']\s*,\s*)*#{DOCS_LITERAL}
       }x
       DATA_EXTENSION = /\.(?:ya?ml|json|jsonl|csv|txt|sql)\z/
 
@@ -22,7 +26,7 @@ module Paid
 
       # @spec TEST-SUITE-057
       def offenders(root:, policy:)
-        files = SCANNED_ROOTS.flat_map { |directory| Dir.glob(File.join(root, directory, "**", "*.rb")) }
+        files = SCANNED_ROOTS.flat_map { |directory| Dir.glob(File.join(root, directory, "**", "*.#{SCANNED_EXTENSIONS}")) }
         relative = files.map { |path| path.delete_prefix("#{root}/") }.sort
         readers = relative.select { |path| markdown_reader?(File.read(File.join(root, path))) }
         reviewed = policy.always_run(readers.select { |path| path.start_with?("spec/") })
@@ -34,8 +38,9 @@ module Paid
       def markdown_reader?(source)
         source.to_enum(:scan, READ_CALL).any? do
           call = Regexp.last_match
-          opening = call.begin(0) + call[0].index(/[(\[]/)
-          literals = arguments(source, opening).scan(STRING_LITERAL).flatten
+          bracket = call[0].index(/[(\[]/)
+          text = bracket ? arguments(source, call.begin(0) + bracket) : source[call.begin(0)...(source.index("\n", call.begin(0)) || source.size)]
+          literals = text.scan(STRING_LITERAL).flatten
           literals.any? { |literal| literal.end_with?(".md") || literal.include?("*") } ||
             literals.none? { |literal| literal.match?(DATA_EXTENSION) }
         end

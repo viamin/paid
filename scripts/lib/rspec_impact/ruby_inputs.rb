@@ -21,6 +21,7 @@ module Paid
       ARGUMENT_METHODS = %i[split join].freeze
       NUMERIC_OPERATORS = %i[+ - * / % **].freeze
       IGNORED_FIELDS = %i[node_id location].freeze
+      VALUE_CONSTANT = /\A[A-Z][A-Z0-9_]*\z/
 
       module_function
 
@@ -44,16 +45,23 @@ module Paid
 
       def constant_inventory(result)
         assignments = []
+        offsets = []
         nodes = [ [ result.value, [] ] ]
         until nodes.empty?
           node, namespace = nodes.pop
           namespace = namespace + [ [ node.type, namespace_name(node) ] ] if namespace_node?(node)
-          assignments << constant_assignment(node, namespace) if ASSIGNMENTS.include?(node.type)
+          if ASSIGNMENTS.include?(node.type)
+            assignments << constant_assignment(node, namespace)
+            offsets << node.location.start_offset
+          end
           node.compact_child_nodes.reverse_each { |child| nodes << [ child, namespace ] }
         end
+        # A magic comment governs the constants after it, so its position among them is part of the inventory.
         magic = result.magic_comments.filter_map do |comment|
           key = comment.key.downcase.tr("-", "_")
-          [ key, comment.value.downcase ] if CONSTANT_MAGIC_COMMENTS.include?(key)
+          next unless CONSTANT_MAGIC_COMMENTS.include?(key)
+
+          [ key, comment.value.downcase, offsets.count { |offset| offset < comment.key_loc.start_offset } ]
         end
         { assignments: assignments.sort_by(&:inspect), magic_comments: magic }
       end
@@ -117,11 +125,21 @@ module Paid
           return BLOCK_FACTORIES.fetch(factory, []).include?(node.name) && definition_block?(node.block)
         end
         return true if FACTORIES.fetch(factory, []).include?(node.name)
-        return false unless static?(node.receiver)
+        return false unless value_receiver?(node.receiver)
 
         (UNARY_METHODS.include?(node.name) && arguments.empty?) ||
           (ARGUMENT_METHODS.include?(node.name) && arguments.size <= 1) ||
           (NUMERIC_OPERATORS.include?(node.name) && arguments.size == 1)
+      end
+
+      # Value methods may run on literals and value constants, never on classes or
+      # modules, whose same-named singleton methods may be project code.
+      def value_receiver?(node)
+        case node.type
+        when :constant_read_node then node.name.to_s.match?(VALUE_CONSTANT)
+        when :constant_path_node then node.name.to_s.match?(VALUE_CONSTANT) && constant_path?(node)
+        else static?(node)
+        end
       end
 
       def definition_block?(block)

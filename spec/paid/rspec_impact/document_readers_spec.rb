@@ -40,7 +40,11 @@ RSpec.describe Paid::RspecImpact::DocumentReaders, :no_db do
       "glob" => 'Dir.glob(Rails.root.join("docs/rdrs/apple-worker-*.md"))',
       "relative read" => 'File.read("docs/PRODUCTION_CONFIG.md")',
       "relative directory glob" => 'Dir["docs/**/*"]',
-      "expanded relative path" => 'File.read(File.expand_path("../../docs/guide.md", __dir__))'
+      "expanded relative path" => 'File.read(File.expand_path("../../docs/guide.md", __dir__))',
+      "repository-root glob" => 'Rails.root.glob("docs/rdrs/*.md")',
+      "pathname division" => '(Rails.root / "docs/guide.md").read',
+      "joined repository root" => 'File.read(File.join(Rails.root, "docs", "guide.md"))',
+      "interpolated repository root" => 'File.read("#{Rails.root}/docs/guide.md")'
     }.each do |description, source|
       # @spec TEST-SUITE-057
       it "reports an unreviewed spec reader: #{description}" do
@@ -55,8 +59,11 @@ RSpec.describe Paid::RspecImpact::DocumentReaders, :no_db do
       write("app/services/guide.rb", "Rails.root.join(\"docs/guide.md\").read\n")
       write("lib/tasks/guide.rb", "File.read(\"docs/guide.md\")\n")
       write("config/initializers/guide.rb", "Dir.glob(\"docs/*.md\")\n")
+      write("lib/tasks/guide.rake", "File.read(\"docs/guide.md\")\n")
+      write("app/views/guides/show.html.erb", "<%= Rails.root.join(\"docs/guide.md\").read %>\n")
 
-      expect(offenders).to eq([ "app/services/guide.rb", "config/initializers/guide.rb", "lib/tasks/guide.rb" ])
+      expect(offenders).to eq([ "app/services/guide.rb", "app/views/guides/show.html.erb", "config/initializers/guide.rb",
+        "lib/tasks/guide.rake", "lib/tasks/guide.rb" ])
     end
 
     # @spec TEST-SUITE-057
