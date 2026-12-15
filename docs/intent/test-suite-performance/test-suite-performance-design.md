@@ -419,11 +419,14 @@ identities leave missed-failure evidence unknown.
 
 ### Conservative input policy
 
-Use full fallback for schema/migrations, dependencies and lockfiles,
-configuration, CI/build/collector scripts, shared test support/factories,
-JavaScript/assets/templates, passive data/document inputs outside the audited
-documentation-Markdown class, and any unmapped,
-invalid or unsupported path. Ruby line traces do not establish dependencies for
+Use full fallback for schema/migrations, Ruby dependencies and lockfiles,
+configuration other than the routing inputs, CI/build/collector scripts, the
+workflows that define or produce RSpec verification, factories and other test
+files outside `spec/support/`, JavaScript and stylesheet sources, passive
+data/document inputs outside the audited non-code inputs, and any unmapped,
+invalid or unsupported path. Application ERB templates and Ruby test support
+are mapped inputs, and routing inputs select a fixed consumer set; each is
+described below. Ruby line traces do not establish dependencies for
 native code, subprocesses, external data or file-content inspection. Preserve
 an explicitly reviewed always-run inventory for structural/source-inspection
 specs; an incomplete inventory remains a rollout blocker.
@@ -469,7 +472,11 @@ changing either assignment.
 
 Changes to class/module declaration identity, nesting or
 superclass, method identities or class-body calls also retain full scope: inherited behavior can change without
-executing the subclass file. Compare declaration shapes at both revisions while
+executing the subclass file. Calls outside any method body at the top level of
+a file — requires, load hooks, `RSpec.configure`, shared example and matcher
+registrations — also run only at load time, so a changed top-level call retains
+full scope for every changed Ruby input except spec files, which always run
+themselves when changed. Compare declaration shapes at both revisions while
 keeping method-only edits eligible. Invalid syntax or sources over 1 MiB also
 fall back. A method-only edit in a file whose constants are unchanged and
 statically evaluable remains eligible for prediction; a fallback retains the
@@ -482,6 +489,47 @@ claiming the repository-wide inventory audit is complete. Mapped Ruby source
 changes can produce a shadow proposal, while the full run checks its omissions.
 Policy fallbacks retain both the raw proposal and the effective full plan so
 reports do not misstate potential selection as an authorized reduction.
+
+### Mapped templates and test support
+
+Rails compiles each ERB template into a method whose instruction sequence names
+the template file, so project-call collection records a template in the
+dependencies of every example that renders it, exactly as it records a Ruby
+method. A changed ERB template under `app/` is therefore an ordinary mapped
+input: prediction selects the specs that rendered it at the baseline, and a
+new, renamed or never-rendered template has no recorded dependency and falls
+back as an unknown input. Templates rendered by model callbacks, such as Turbo
+broadcast partials, appear in nearly every example's dependencies and select
+nearly the whole suite; that breadth is recorded execution, not a policy
+choice.
+
+Ruby files under `spec/support/` are recorded the same way: helper methods,
+hooks and shared-example bodies execute as traced calls and blocks within
+examples. They are eligible on the same terms as application and library Ruby,
+including the constant, declaration and top-level-call comparisons above, so a
+helper-method edit selects the examples that called it while a changed hook
+registration, shared-example registration or `RSpec.configure` setting retains
+full scope. Factories, fixtures and other test files remain conservative:
+factory definitions are evaluated through a DSL whose attribute blocks are not
+attributable to the factory file's changed definition.
+
+### Routing inputs
+
+`config/routes.rb` and drawn route files under `config/routes/` run once while
+the application boots, so no example records them. A changed routing input is
+declared to the predictor as a known input, excluded from the Ruby constant and
+declaration analysis, and selects a fixed consumer set in addition to the
+prediction and the always-run policy: every spec under `spec/requests/`,
+`spec/routing/`, `spec/controllers/`, `spec/mailers/`, `spec/views/` and
+`spec/helpers/`, plus every spec whose baseline dependencies include a
+committed Ruby file under `app/`, `lib/` or `config/` that references
+`url_helpers` or `Rails.application.routes` at the candidate. Request and
+controller specs exercise route recognition, ordering, constraints and mounted
+engines and render the views and partials whose path helpers a route change
+can break; the url-helper consumers cover routes used by services, jobs and
+models to build links. A renamed path helper used only by a template that no
+web spec renders is outside this set, and the full run on the default branch
+is its backstop.
 
 ### Evidence and promotion
 
@@ -593,6 +641,9 @@ job.
 | Native snapshot cost | Preload Rails frameworks before coverage during collection | Full gem snapshots; a separate tracing strategy | Retains native shared-hook handling and application counters. Dependency changes invalidate the recipe; full-shard cost still needs acceptance. |
 | Call-collection experiment | Opt-in targeted project entry events; no adoption before acceptance | Native global snapshots; targeted project line events | Entry events may reduce counter-copy and callback work while preserving coarse file dependencies. Full shard, coverage and regression evidence must justify adoption. |
 | Constant-bearing Ruby changes | Full scope only when a file's constant inventory changes or a value is not statically evaluable | Full scope for any file containing a constant; full scope only when constant source text changes | Most Paid source files declare constants, so the presence rule forced full scope for nearly every method edit. Comparing source text alone would miss values computed by edited project methods, such as a timeout read from a model method. A closed static-value grammar keeps unchanged source equivalent to an unchanged value. |
+| ERB templates and test support | Mapped inputs through project-call collection | Conservative fallback for every template and support change | Collection already records compiled templates and support helpers per example, so prediction can select their consumers; unmapped or new files still fall back as unknown inputs. |
+| Routing inputs | Fixed consumer set: web spec directories plus specs depending on url-helper users | Full fallback; boot both revisions and compare route tables | Routes are drawn at boot and never traced. The fixed set covers route recognition and link building at roughly a third of the suite; a route-table comparison would be narrower but adds two application boots and route-diff logic to every routing change. |
+| Development container, non-verification workflows and JavaScript manifests | Audited known inputs with always-run readers | Full fallback | They do not change how the RSpec shards execute: shards run outside the development container, the excluded workflows define or produce RSpec verification, and every shard installs and builds JavaScript and stylesheets regardless of selection. |
 | Documentation Markdown | Audited known input across `docs/`, with every spec reader always-run and a reader-inventory guard | Intent Markdown only; per-document consumer mapping in the policy | Documentation-only changes otherwise rerun the whole suite although only a few specs read Paid's Markdown. Always-run readers reuse the existing audit mechanism; a consumer map would add policy schema and planner logic for a small reader set. The guard turns an unreviewed new reader into a failing check rather than a silent miss. |
 
 ### Open rollout decisions
@@ -829,7 +880,7 @@ opt-out to mask a local fixture problem. Existing complete DATABASE_URL routing,
 transactional fixtures, callbacks, RLS roles and the aggregate coverage gate
 remain authoritative.
 
-### Audited documentation inputs
+### Audited non-code inputs
 
 Markdown under `docs/` — LID intent, RDRs, guides, runbooks and reference
 documents — is prose that Paid's application code does not read at runtime;
@@ -859,6 +910,31 @@ reviewed always-run entry, or a design change for runtime readers, before it
 merges. Script and CLI readers are exercised by their always-run contracts.
 Paths built dynamically without a `docs` literal are outside the guard's
 detection and rely on review.
+
+The same audited-input path covers committed regular files (mode `100644` or
+`100755`, at most 1 MiB) in three further classes that do not change how RSpec
+shards execute:
+
+- Development-container files under `.devcontainer/`. CI runs the shards on
+  hosted runners, not in the development container.
+- Workflow files under `.github/workflows/` other than the policy's required
+  verification workflows, the baseline-publication workflow
+  (`test-impact-baseline.yml`) and any workflow a required workflow calls
+  through a local `uses:` reference. Those excluded workflows define, produce
+  or publish RSpec verification and evidence and remain conservative, as do
+  composite actions and the test-impact policy.
+- The JavaScript package manifest and lockfile (`package.json`, `yarn.lock`).
+  Every RSpec shard installs dependencies and builds JavaScript and stylesheets
+  before running examples, whatever its selection, so a broken dependency fails
+  every shard; specs that execute Node are always-run library contracts.
+
+Their spec readers — configuration contracts for workflows, the development
+container and toolchain pins — are always-run. The reader-inventory guard
+covers these paths with the same rules, treating any read of them, not only
+Markdown, as a read. It also covers reads of template source under
+`app/views/` and `app/components/`: a spec that inspects template text rather
+than rendering it records no dependency on the template, so it must be
+always-run now that templates are mapped inputs.
 
 ### Configurable selected-PR shards
 
