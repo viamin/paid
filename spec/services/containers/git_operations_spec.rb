@@ -1835,6 +1835,14 @@ RSpec.describe Containers::GitOperations do
       end
     end
 
+    %w[tmp/paid-agent-verification.json tmp/paid-agent-verification-app.log tmp/paid-agent-verification-app.pid].each do |path|
+      it "rejects a force-staged verification transient #{path}" do # @spec LIVE-PREVIEW-010
+        stub_auto_commit_prerequisites(staged_stdout: "#{path}\0")
+
+        expect { git_ops.commit_uncommitted_changes }.to raise_error(described_class::Error, /forbidden artifact/)
+      end
+    end
+
     it "rejects commits with forbidden artifact directories" do
       status_result = Containers::Provision::Result.success(stdout: "M  file.rb\n", stderr: "", exit_code: 0)
       allow(container_service).to receive(:execute)
@@ -2527,6 +2535,25 @@ RSpec.describe Containers::GitOperations do
       expect(script).to include(".codex/")
     end
 
+    it "upgrades legacy excludes and keeps verification transients out of Git idempotently" do # @spec LIVE-PREVIEW-010
+      Dir.mktmpdir("verification-excludes") do |path|
+        Open3.capture3("git", "init", "--quiet", path)
+        exclude = File.join(path, ".git/info/exclude")
+        File.write(exclude, "# -- Container artifact excludes (added by Paid) --\n")
+        allow(container_service).to receive(:execute) do |command, **_options|
+          stdout, stderr, status = Open3.capture3("sh", stdin_data: command, chdir: path)
+          Containers::Provision::Result.new(success: status.success?, data: { stdout: stdout, stderr: stderr })
+        end
+
+        2.times { git_ops.install_artifact_excludes }
+        paths = AgentRuns::VerificationPrompt::TRANSIENT_PATHS
+        ignored, = Open3.capture3("git", "-C", path, "check-ignore", "--no-index", *paths, "tmp/customer.json")
+
+        expect(ignored.lines.map(&:chomp)).to match_array(paths)
+        expect(File.read(exclude).scan(described_class::CONTAINER_ARTIFACT_EXCLUDES_MARKER).size).to eq(1)
+      end
+    end
+
     it "guards with grep to prevent duplicate entries on retry" do
       script = nil
       allow(container_service).to receive(:execute) { |cmd, **|
@@ -2537,7 +2564,7 @@ RSpec.describe Containers::GitOperations do
       git_ops.install_artifact_excludes
 
       expect(script).to include("grep -qF")
-      expect(script).to include("# -- Container artifact excludes (added by Paid) --")
+      expect(script).to include(described_class::CONTAINER_ARTIFACT_EXCLUDES_MARKER)
     end
 
     it "logs a warning when the script returns a failure result" do
