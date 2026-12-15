@@ -447,23 +447,27 @@ Unchanged assignments keep the file eligible only when every value expression
 is statically evaluable, so its unchanged content yields an unchanged value.
 Statically evaluable values are literals other than source-location keywords
 such as `__LINE__`, and their interpolations from other static values; array,
-hash and range literals of static values; constant references whose every
-segment is a constant name; numeric arithmetic and
+hash and range literals of static values; lexically direct or absolute
+references to constants assigned in the same file, whose every segment is a
+constant name; numeric arithmetic and
 ActiveSupport duration or byte-size methods on static operands; argument-free
 `freeze`, `dup` and pure string conversions (`strip`, `squish`, `chomp`,
 `downcase`, `upcase`, `to_s`, `to_sym`) plus `split` and `join` with static
 arguments, where the receiver of each of these methods is a static literal or a
-value constant named in upper case, never a class or module whose same-named
-singleton method may be project code; and the core or library factories
+lexically direct or absolute same-file value constant named in upper case,
+never a class or module whose same-named singleton method may be project code;
+and the core or library factories
 `Data.define`, `Struct.new`, `Set.new`, `Regexp.new`, `Regexp.union`,
 `Regexp.escape` and `Arel.sql` with static arguments. `Data.define` and
 `Struct.new` may carry a parameterless block containing only method
 definitions; those methods execute, and are traced, when an example calls them.
 Calls to project methods, any other block, conditional, compound or
 multiple-target constant writes, and every other expression are not statically
-evaluable and retain full scope. A constant reference is static because a
-changed referenced constant is itself a changed assignment in the delta, while
-constants defined by gems or configuration are already conservative inputs.
+evaluable and retain full scope. Same-file references are safe because every
+referenced assignment is part of the inspected inventory. A cross-file
+reference retains full scope: an unchanged file may compute the referenced
+constant through project code whose body changes in the inspected file without
+changing either assignment.
 
 Changes to class/module declaration identity, nesting or
 superclass, method identities or class-body calls also retain full scope: inherited behavior can change without
