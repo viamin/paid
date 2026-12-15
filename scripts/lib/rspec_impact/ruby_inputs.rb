@@ -20,6 +20,7 @@ module Paid
         byte bytes kilobyte kilobytes megabyte megabytes gigabyte gigabytes].freeze
       ARGUMENT_METHODS = %i[split join].freeze
       NUMERIC_OPERATORS = %i[+ - * / % **].freeze
+      CONDITIONAL_NODES = %i[if_node unless_node case_node when_node in_node while_node until_node for_node rescue_node].freeze
       IGNORED_FIELDS = %i[node_id location].freeze
       VALUE_CONSTANT = /\A[A-Z][A-Z0-9_]*\z/
 
@@ -46,15 +47,16 @@ module Paid
       def constant_inventory(result)
         assignments = []
         offsets = []
-        nodes = [ [ result.value, [] ] ]
+        nodes = [ [ result.value, [], false ] ]
         until nodes.empty?
-          node, namespace = nodes.pop
+          node, namespace, conditional = nodes.pop
           namespace = namespace + [ [ node.type, namespace_name(node) ] ] if namespace_node?(node)
           if ASSIGNMENTS.include?(node.type)
-            assignments << constant_assignment(node, namespace)
+            assignments << constant_assignment(node, namespace, conditional:)
             offsets << node.location.start_offset
           end
-          node.compact_child_nodes.reverse_each { |child| nodes << [ child, namespace ] }
+          conditional ||= CONDITIONAL_NODES.include?(node.type)
+          node.compact_child_nodes.reverse_each { |child| nodes << [ child, namespace, conditional ] }
         end
         # A magic comment governs the constants after it, so its position among them is part of the inventory.
         magic = result.magic_comments.filter_map do |comment|
@@ -63,16 +65,17 @@ module Paid
 
           [ key, comment.value.downcase, offsets.count { |offset| offset < comment.key_loc.start_offset } ]
         end
-        { assignments: assignments.sort_by(&:inspect), magic_comments: magic }
+        { assignments:, magic_comments: magic }
       end
 
-      def constant_assignment(node, namespace)
+      def constant_assignment(node, namespace, conditional:)
+        static = !conditional
         case node.type
         when :constant_write_node
-          { namespace: namespace, target: node.name.to_s, value: fingerprint(node.value), static: static?(node.value) }
+          { namespace: namespace, target: node.name.to_s, value: fingerprint(node.value), static: static && static?(node.value) }
         when :constant_path_write_node
           { namespace: namespace, target: node.target.slice, value: fingerprint(node.value),
-            static: constant_path?(node.target) && static?(node.value) }
+            static: static && constant_path?(node.target) && static?(node.value) }
         else
           { namespace: namespace, target: node.slice, value: fingerprint(node), static: false }
         end
