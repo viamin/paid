@@ -67,10 +67,11 @@ New receipts name their agent run; an explicit mismatch is rejected. Legacy
 receipts remain reported evidence with an unbound-run limitation. Missing
 container revision or runtime-configuration observations stay unavailable
 rather than inheriting worker-side assumptions.
-Transient files are removed after persistence succeeds or recording finds no
-result to persist; a failed persistence retains the receipt for retry. Retained log
-artifacts are redacted and bounded, and keep their original revision when
-post-push recording reuses them after transient cleanup.
+Transient files are removed once the recording finished, including recordings
+that persist nothing and recordings that fail before persisting. Only a
+persistence failure that observed a receipt retains that receipt for retry.
+Retained log artifacts are redacted and bounded, and keep their original
+revision when post-push recording reuses them after transient cleanup.
 Receipt run identity survives fallback recording as recorder-owned evidence;
 it does not bind a newly supplied legacy receipt. Git observations disable
 network fetching and enforce their deadline while reading, including stalled

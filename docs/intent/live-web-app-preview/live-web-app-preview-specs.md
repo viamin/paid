@@ -75,10 +75,10 @@
   new legacy receipt. Git observations SHALL stop within their own deadline
   and SHALL NOT initiate network fetches. Verification transient paths SHALL
   remain excluded from agent commits even when evidence cleanup is unavailable.
-  A recording with no result to persist SHALL still remove transient files;
-  a persistence failure SHALL preserve the receipt for retry. An absent path
-  at an observed repository revision SHALL be contradicted, while a failed
-  repository observation SHALL remain unavailable.
+  A recording that persists nothing SHALL still remove transient files; only a
+  persistence failure that observed a receipt SHALL preserve it for retry. An
+  absent path at an observed repository revision SHALL be contradicted, while a
+  failed repository observation SHALL remain unavailable.
   *Code:* `app/services/agent_runs/verification_result_recorder.rb`,
   `app/services/agent_runs/verification_workspace.rb`,
   `app/services/containers/git_operations.rb`.

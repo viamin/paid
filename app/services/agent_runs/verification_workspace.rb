@@ -61,7 +61,7 @@ module AgentRuns
                           remaining = deadline - time.monotonic()
                           if remaining <= 0:
                               raise subprocess.TimeoutExpired(command, GIT_TIMEOUT)
-                          listing = subprocess.run(git_command + ["ls-tree", "--format=%(objecttype)", revision,
+                          listing = subprocess.run(git_command + ["ls-tree", "--name-only", revision,
                                                    "--", ":(literal)" + relative_path],
                                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                                    env=git_env, timeout=remaining)

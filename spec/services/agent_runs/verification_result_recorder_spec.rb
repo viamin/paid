@@ -162,6 +162,18 @@ RSpec.describe AgentRuns::VerificationResultRecorder do
       expect(agent_run.reload.verification_result).to eq({})
     end
 
+    it "cleans transient files when a failed persistence has no receipt to preserve" do
+      transient_paths = AgentRuns::VerificationPrompt::TRANSIENT_PATHS - [ AgentRuns::VerificationPrompt::RESULT_PATH ]
+      transient_paths.each { |path| File.write(File.join(remote_path, path), "temporary data") }
+      allow(agent_run).to receive(:update!).and_raise(ActiveRecord::RecordNotSaved, "write failed")
+
+      expect {
+        described_class.call(agent_run: agent_run, repo_path: repo_path, execution_environment: environment,
+          fallback_result: { "status" => "skipped" }, record_missing: false)
+      }.to raise_error(ActiveRecord::RecordNotSaved)
+      transient_paths.each { |path| expect(File).not_to exist(File.join(remote_path, path)) }
+    end
+
     it "rejects malformed, oversized and symlinked receipts" do
       remote_receipt('{"status":')
       expect(record_remote).to include("status" => "failed", "reason" => "invalid_verification_result_json")
@@ -411,6 +423,18 @@ RSpec.describe AgentRuns::VerificationResultRecorder do
       "browser_steps" => [ "Opened settings", "Saved the form" ],
       "app_log_tail" => "line 1\nline 2\n", "app_log_truncated" => false
     )
+    expect(File).not_to exist(result_path)
+    expect(File).not_to exist(log_path)
+  end
+
+  it "removes transient files when the run records no evidence" do
+    review_run = create(:agent_run, :existing_pr, project: project, goal: "review")
+    File.write(result_path, JSON.generate(status: "passed"))
+    File.write(log_path, "boot\n")
+
+    described_class.call(agent_run: review_run, repo_path:)
+
+    expect(review_run.reload.verification_result).to eq({})
     expect(File).not_to exist(result_path)
     expect(File).not_to exist(log_path)
   end

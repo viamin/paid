@@ -39,6 +39,8 @@ module AgentRuns
       @record_missing = record_missing
       @result_commit = result_commit
       @logger = logger
+      @persistence_failed = false
+      @receipt_observed = false
       if execution_environment || agent_run.container_id.present?
         @workspace = VerificationWorkspace.new(execution_environment: execution_environment, agent_run: agent_run, repo_path: repo_path)
       end
@@ -61,22 +63,41 @@ module AgentRuns
       return if @repo_path.blank?
 
       persisted = build_result(apple_decision)
-      if persisted.nil?
-        cleanup_transient_files
-        return
-      end
+      return if persisted.nil?
 
-      recorded = @agent_run.with_lock do
+      persist_result(persisted)
+    ensure
+      # Transient files are removed once the recording finished, including the
+      # recordings that persist nothing. A failed persistence keeps the receipt
+      # so a later recording can retry with it.
+      cleanup_transient_files unless preserve_receipt_for_retry?
+    end
+
+    private
+
+    # A failed write leaves the receipt in place for a retry. Every other
+    # outcome — including a recording that found nothing to persist — removes
+    # the transient files.
+    def persist_result(persisted)
+      @agent_run.with_lock do
         @previous_verification_result = nil
         persisted = merge_captured_log(persisted)
         @agent_run.update!(verification_result: persisted)
         persisted
       end
-      cleanup_transient_files
-      recorded
+    rescue StandardError
+      @persistence_failed = true
+      raise
     end
 
-    private
+    def preserve_receipt_for_retry?
+      @persistence_failed && receipt_observed?
+    end
+
+    # A receipt exists in the workspace only when the recorder read it.
+    def receipt_observed?
+      @receipt_observed
+    end
 
     def evidence_recording_applicable?(apple_decision)
       interactive_verification? || issue_implementation? || apple_decision.enforcing?
@@ -183,6 +204,7 @@ module AgentRuns
       end
       return if contents.nil?
 
+      @receipt_observed = true
       payload = JSON.parse(contents)
       if payload.is_a?(Hash) && payload.key?("agent_run_id")
         unless payload["agent_run_id"].to_s == @agent_run.id.to_s
@@ -948,6 +970,10 @@ module AgentRuns
         VerificationPrompt::TRANSIENT_PATHS.each { |path| @workspace.remove(path) }
         return
       end
+
+      # Without a checkout there is no directory to clean, and a relative
+      # path would resolve against the process working directory.
+      return if @repo_path.blank?
 
       [ result_path, app_log_path, app_pid_path ].each do |path|
         delete_transient_file(path)
