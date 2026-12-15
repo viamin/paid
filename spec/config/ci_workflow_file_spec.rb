@@ -297,7 +297,14 @@ RSpec.describe CiWorkflowFile, :no_db do
       "POSTGRES_USER" => "postgres",
       "POSTGRES_PASSWORD" => "postgres"
     )
-    expect(postgres.fetch("options")).to include(
+    expect(docker_step).to include("run" => "docker info")
+  end
+
+  # @spec TEST-SUITE-003
+  it "polls PostgreSQL health quickly only during startup" do
+    options = workflow.fetch("jobs").fetch("test-shards").fetch("services").fetch("postgres").fetch("options")
+
+    expect(options).to include(
       '--health-cmd="pg_isready -h localhost -U postgres"',
       "--health-interval=10s",
       "--health-start-period=30s",
@@ -305,7 +312,6 @@ RSpec.describe CiWorkflowFile, :no_db do
       "--health-timeout=5s",
       "--health-retries=5"
     )
-    expect(docker_step).to include("run" => "docker info")
   end
 
   it "provisions CI prerequisites before schema setup" do
