@@ -420,7 +420,10 @@ secret-looking paths, symlink edits, oversized captures, unresolved conflicts
 and source races defer before worker admission. Snapshots include untracked
 database source such as migrations; pinned accepted-source transitions fingerprint
 those files without applying them to the target. Snapshots and their commit IDs
-remain local and retained for recovery. An automatic upstream request requires normal integration first when its
+remain local and retained for recovery after admission. Failed unadmitted
+captures remove only their own private branch and worktree, including failed
+checkout hooks; primary source and pre-existing snapshots remain untouched.
+An automatic upstream request requires normal integration first when its
 revision is absent from the primary checkout. Explicit snapshot requests freeze
 only the local tree, including when main is behind, without claiming upstream
 adoption.
@@ -440,9 +443,49 @@ Only existing compatible-path changes may overlap; other changes defer to
 maintenance. Reuse the shared-pool handoff and rollback protocol. A completed
 local snapshot handoff does not merge its commit into main or restart web and
 GoodJob, and never invokes setup or database pruning. Changes to the primary
-workspace during an admitted handoff remain for the next snapshot. Ordinary
-upstream update requests must defer while an active local snapshot owns worker
-source, preserving the snapshot until an explicit update or maintenance choice.
+workspace during an admitted handoff remain for the next snapshot. Upstream update requests require upstream integration before snapshotting an active
+local generation. They preserve the snapshot when the upstream revision is absent.
+
+### Automatic local adoption
+
+Local development operators can opt in with `bin/dev-local-updates --enable`.
+The repository-local Git setting `paid.autoLocalSnapshots` defaults to false and
+stays outside versioned source. `--disable` prevents
+new automatic snapshots; it does not interrupt an admitted handoff. `--status`
+reports the setting and last observed update result. The primary development
+supervisor runs `bin/dev-local-updates --watch`; an existing environment can
+start that watcher independently without restarting its services.
+
+With this opt-in, normal automatic upstream updates may enter the existing
+snapshot controller after upstream integration. The watcher also detects local
+HEAD, index and source-content changes through the bounded snapshot input
+fingerprint, coalescing edits until ten seconds of quiet. It invokes the same
+snapshot updater without fetching or claiming adoption of absent upstream code.
+Known incompatible initial baselines defer before capture or commit hooks, and
+compatibility is checked again against the captured commit. Only development on
+main is eligible. Executor pins, ambiguous input, source races, incompatible
+baselines and pending maintenance remain deferred. No
+setting authorizes dependency setup, migration, forced retirement or widened
+budgets. Pending handoffs and incomplete GoodJob adoption retain their target
+and resume before a newer capture, including requests from post-merge updates.
+A new pinned revision cannot claim success while an older adoption is pending.
+
+One watcher per workspace serializes observations, while the existing generation
+lock serializes all actual handoffs, including post-merge requests. The watcher
+records disabled, waiting, adopting, pending, deferred and verified states in
+private operational metadata. Successful unchanged source is suppressed across
+watcher restarts; failed inputs are retried at most every five minutes and
+pending handoffs every thirty seconds. Edits during an update remain eligible
+for the next quiet capture. Disabling the setting or stopping the watcher never
+cancels an update or its admitted owners. Verification requires the active
+controller journal's full-workspace snapshot signature and revision, a clean
+snapshot checkout and matching completed GoodJob adoption. An attempted
+fingerprint, updater exit, rollback to another source or partial pinned commit
+cannot establish full-workspace adoption. Cached observations are rechecked
+against native state before suppressing an update. Status reports whether the
+watcher holds its workspace lock separately from its last adoption observation.
+Malformed observation metadata defers automatic updates while leaving the
+operator able to disable the setting.
 
 Trusted worker adoption retains the primary deployment identity as its evidence
 context. For an active local snapshot, resolve worker identity only when the

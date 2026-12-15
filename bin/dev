@@ -222,7 +222,7 @@ DEV_SUPERVISOR_MONITOR_PID=$!
 dev_supervisor_log_line "$(dev_supervisor_overmind_log)" \
   "started overmind monitor pid=${DEV_SUPERVISOR_MONITOR_PID}"
 
-if dev_supervisor_run_overmind overmind start --timeout "$job_supervisor_timeout" --can-die "jobs,worker_poll,worker_agent${OVERMIND_CAN_DIE:+,$OVERMIND_CAN_DIE}" -f Procfile.dev -F "$(dev_supervisor_tmux_config)" "$@" \
+if dev_supervisor_run_overmind overmind start --timeout "$job_supervisor_timeout" --can-die "jobs,worker_poll,worker_agent,local_updates${OVERMIND_CAN_DIE:+,$OVERMIND_CAN_DIE}" -f Procfile.dev -F "$(dev_supervisor_tmux_config)" "$@" \
   > >(tee -a "$(dev_supervisor_overmind_log)") \
   2> >(tee -a "$(dev_supervisor_overmind_log)" >&2); then
   :
