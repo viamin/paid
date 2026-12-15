@@ -236,3 +236,56 @@ gates from this adapter (#5280, #5262 and #5208).
 - **The full cross-flow renewal-coverage matrix, including non-subscription
   credential flows, lives in**
   [`oauth-renewal-coverage-audit-2026-12-01.md`](oauth-renewal-coverage-audit-2026-12-01.md).
+
+## Managed Claude renewal
+
+Managed native Claude credentials use the canonical record's refresh grant,
+including after access-token expiry. Renewal invokes the public harness exchange
+in a private child process and config directory, with a finite deadline. Provider
+I/O holds no database row lock and never changes the Rails process environment.
+A validated native rotation committed before an exchange deadline is observed
+is persisted without replaying the provider call. Caller cancellation, including
+the activity drain's `Interrupt`, propagates after that bounded write. The write
+defers asynchronous cancellation until persistence finishes. Persistence rechecks
+the record generation
+and revocation under a short lock;
+a reconnect or revoke wins over an older exchange. Failed exchanges retain the
+canonical state and never substitute host credentials or API keys.
+Successful renewal preserves Runner Login origin through the shared lifecycle
+metadata projection before recording the new server-refresh source. This keeps
+credential-management visibility independent of login-session retention.
+
+Keep-warm runs every five minutes against a ten-minute renewal window, for
+managed records and host-forwarded credentials. Unreadable records retain their
+stored state and do not prevent renewal of healthy records. Deleted accounts are
+skipped. Native credentials are seeded into warm containers only after run claim.
+Execution and native-file harvest share a per-credential lease;
+only the selected record and generation may receive a runtime rotation. A lease
+timeout fails closed. Provisioning unit tests isolate the external lease store;
+Redis integration tests verify contention, renewal and token-checked release
+against a dedicated Redis service in normal, recovery and profiling jobs.
+Long-lived tokens have no OAuth renewal operation.
+Refresh extends unattended access only while the provider accepts the grant;
+revocation, reconsent and usage limits still require their normal handling.
+
+The private exchange child returns only bounded, allowlisted error category,
+code, retryability and retry-after fields from the public harness contract.
+Provider response text and native exception messages remain discarded. Unknown
+metadata and legacy untyped failures remain unavailable, without a re-login claim.
+
+Non-retryable harness authentication errors with the allowlisted codes
+`invalid_refresh_token`, `refresh_token_reused`, `refresh_token_revoked` or
+`refresh_token_expired` require reconnection. The lifecycle records only the
+bounded code, tied to the unchanged canonical generation; maintenance skips that
+generation and provisioning reports reconnect rather than a temporary outage.
+This does not alter the stored token, expiry or revocation state, and a newer
+canonical generation cannot inherit an older failure. Unclassified, transport
+and throttling errors retain the grant and report renewal as unavailable; they
+do not establish revocation or require a new login. Paid never classifies vendor
+text.
+
+Unselected Claude material is optional for another runner's provisioning. It
+must not trigger renewal or wait on a busy Claude execution lease. A later
+explicit Claude execution resolves and leases managed native auth at that point.
+Recorded host-forwarded sources and explicit environment-token sources keep their
+original binding; they are never harvested into a newly discovered managed row.

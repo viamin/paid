@@ -2,11 +2,17 @@
 
 require "rails_helper"
 require "timeout"
+require "open3"
 
 RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005
   let(:account) { create(:account) }
   let(:user) { create(:user, account: account) }
   let(:valid_codex_auth) { file_fixture("codex_auth_valid.json").read }
+  let(:managed_auth_redis) { instance_double(Redis, set: true, eval: 1) }
+
+  before do
+    allow(described_class).to receive(:managed_auth_redis).and_return(managed_auth_redis)
+  end
 
   def create_credential(runner_key:, token:, expires_at: nil, revoked_at: nil, metadata: {})
     create(:runner_credential, account: account, created_by: user, runner_key: runner_key,
@@ -24,6 +30,52 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   def create_omp_credential(account:, fixture:)
     create(:runner_credential, account: account, created_by: create(:user, account: account), runner_key: "omp",
       auth_kind: "oauth_token", token: file_fixture(fixture).read, expires_at: 1.minute.from_now)
+  end
+
+  def shared_credential_lease_redis
+    Class.new do
+      def initialize
+        @claims = {}
+      end
+
+      def set(key, value, nx:, ex:)
+        return false if nx && @claims.key?(key)
+
+        @claims[key] = value
+        true
+      end
+
+      def eval(script, keys:, argv:)
+        key, token = keys.first, argv.first
+        return 0 unless @claims[key] == token
+        return 1 if script == Runners::ManagedCredentialLifecycle::SharedManagedAuthLease::CHECK_SCRIPT
+        return 1 if script == Runners::ManagedCredentialLifecycle::SharedManagedAuthLease::RENEW_SCRIPT
+
+        @claims.delete(key)
+        1
+      end
+    end.new
+  end
+
+  # A shared-lease Redis double whose first renewal keeps the claim and whose
+  # next renewal returns 0 (the TTL expired or another worker took the key).
+  # CHECK then reports loss so the owning operation fails closed mid-execution.
+  def redis_lost_after_first_renewal(renewed_once:, lease_lost:)
+    renewals = 0
+    lost = false
+    instance_double(Redis, set: true).tap do |redis|
+      allow(redis).to receive(:eval) do |script, **|
+        next 1 if script == described_class::SharedManagedAuthLease::RELEASE_SCRIPT
+        next(lost ? 0 : 1) if script == described_class::SharedManagedAuthLease::CHECK_SCRIPT
+
+        renewals += 1
+        next(renewed_once << true) && 1 if renewals == 1
+
+        lost = true
+        lease_lost << true if renewals == 2
+        0
+      end
+    end
   end
 
   def stub_blocking_omp_exchange(first_started:, second_started:, release:)
@@ -121,8 +173,146 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(described_class.rotating?("codex")).to be(true)
       expect(described_class.rotating?("opencode")).to be(true)
       expect(described_class.rotating?("omp")).to be(true)
-      expect(described_class.rotating?("claude")).to be(false)
+      expect(described_class.rotating?("claude")).to be(true)
       expect(described_class.rotating?("gemini")).to be(false)
+    end
+  end
+
+  describe "managed Claude rotation" do # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    let(:native) do
+      JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",
+        "expiresAt" => 1.minute.ago.iso8601 })
+    end
+    let(:credential) { create_credential(runner_key: "claude", token: native, expires_at: 1.minute.ago) }
+    let(:rotation) do
+      Base64.strict_encode64(JSON.generate("claudeAiOauth" => { "accessToken" => "new-access",
+        "refreshToken" => "new-refresh", "expiresAt" => 8.hours.from_now.iso8601 }))
+    end
+
+    before do
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+    end
+
+    it "selects a recoverable expired native record" do
+      expect(described_class.readiness(credential, runner_key: "claude")).to eq(:refreshable)
+      expect(described_class.credential_for(account:, runner_key: "claude")).to eq(credential)
+    end
+
+    it "does not advertise malformed refresh values as recoverable" do
+      payload = JSON.parse(native)
+      payload.fetch("claudeAiOauth")["refreshToken"] = 123
+      credential.update!(token: JSON.generate(payload))
+      expect(described_class.readiness(credential, runner_key: "claude")).to eq(:missing_refresh_material)
+      expect(described_class.credential_for(account:, runner_key: "claude")).to be_nil
+    end
+
+    it "persists a valid native rotation for the materialized generation" do
+      result = described_class.persist_rotation!(credential, runner_key: "claude", raw: rotation,
+        expected_updated_at: credential.updated_at)
+      expect(result).to be_performed
+      expect(ClaudeCredentials::Secret.parse(credential.reload.token).refresh_token).to eq("new-refresh")
+    end
+
+    it "preserves a newer login over a stale native harvest" do
+      generation = credential.updated_at
+      credential.update!(token: "new-login")
+      result = described_class.persist_rotation!(credential, runner_key: "claude", raw: rotation,
+        expected_updated_at: generation)
+      expect(result.reason).to eq("materialization_stale")
+      expect(credential.reload.token).to eq("new-login")
+    end
+
+    it "does not harvest without a bound materialization generation" do
+      expect(described_class.persist_rotation!(credential, runner_key: "claude", raw: rotation).reason)
+        .to eq("materialization_stale")
+      expect(credential.reload.token).to eq(native)
+    end
+
+    it "bounds untrusted native-file harvest output" do
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "native.json")
+        File.write(path, "x" * (1024 * 1024 + 1))
+        command = described_class.rotation_read_command("claude")
+        command[-1] = command.last.sub("/home/agent/.claude/.credentials.json", path)
+        stdout, _stderr, status = Open3.capture3(*command)
+        expect(status).not_to be_success
+        expect(stdout).to eq("")
+      end
+    end
+
+    it "never yields when another worker holds the shared credential lease" do
+      allow(described_class).to receive(:managed_auth_redis).and_return(shared_credential_lease_redis)
+
+      described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) do
+        expect do
+          described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) do
+            raise "executed without ownership"
+          end
+        end.to raise_error(described_class::CredentialBusyError)
+      end
+
+      expect(described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) { :released })
+        .to eq(:released)
+    end
+
+    it "makes shared lease loss observable before rotation persistence" do
+      renewal_attempted = Queue.new
+      redis = instance_double(Redis, set: true)
+      allow(redis).to receive(:eval) do |script, **|
+        next 1 if script == described_class::SharedManagedAuthLease::RELEASE_SCRIPT
+        next 0 if script == described_class::SharedManagedAuthLease::CHECK_SCRIPT
+
+        renewal_attempted << true
+        0
+      end
+      allow(described_class).to receive(:managed_auth_redis).and_return(redis)
+      stub_const("#{described_class}::CLAUDE_LEASE_RENEW_INTERVAL_SECONDS", 0)
+
+      expect do
+        described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) do |lease|
+          renewal_attempted.pop
+          lease.ensure_owned!
+          raise "rotation persisted without ownership"
+        end
+      end.to raise_error(described_class::CredentialLeaseLostError)
+    end
+
+    # A lease that is healthy when execution starts but lost mid-flight (the
+    # renewal thread's RENEW returns 0 after the first success) must abort the
+    # owning operation before it harvests or persists a rotation under the stale
+    # claim, since another worker may already hold the credential by then.
+    it "aborts a long-running operation when renewal is lost mid-execution" do
+      renewed_once = Queue.new
+      lease_lost = Queue.new
+      allow(described_class).to receive(:managed_auth_redis)
+        .and_return(redis_lost_after_first_renewal(renewed_once:, lease_lost:))
+      stub_const("#{described_class}::CLAUDE_LEASE_RENEW_INTERVAL_SECONDS", 0)
+
+      expect do
+        described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) do |lease|
+          renewed_once.pop
+          lease_lost.pop
+          lease.ensure_owned!
+          described_class.persist_rotation!(credential, runner_key: "claude", raw: rotation,
+            expected_updated_at: credential.updated_at)
+        end
+      end.to raise_error(described_class::CredentialLeaseLostError)
+
+      expect(ClaudeCredentials::Secret.parse(credential.reload.token).oauth_token).to eq("access")
+    end
+
+    it "leaves ownership verification to a transferred lease receiver" do
+      redis = instance_double(Redis, set: true, eval: 1)
+      allow(described_class).to receive(:managed_auth_redis).and_return(redis)
+
+      described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) do |lease|
+        lease.transfer!
+        lease.release!
+      end
+
+      expect(redis).not_to have_received(:eval).with(
+        described_class::SharedManagedAuthLease::CHECK_SCRIPT, anything
+      )
     end
   end
 
@@ -169,11 +359,11 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(outcome).to eq(:not_needed)
     end
 
-    it "does not touch non-rotating runners" do
+    it "does not refresh opaque tokens without an expiry" do
       credential = create_credential(runner_key: "claude", token: "opaque")
       outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "claude", provision: true)
 
-      expect(outcome).to eq(:not_rotating)
+      expect(outcome).to eq(:not_needed)
     end
 
     it "serializes OMP exchanges across different credentials" do
@@ -416,7 +606,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
 
     it "returns an unsupported result for non-rotating runners" do
       allow(backend).to receive(:exec_in_container)
-      result = described_class.harvest(credential: credential, runner_key: "claude",
+      result = described_class.harvest(credential: credential, runner_key: "gemini",
         backend: backend, container: container)
 
       expect(result.supported?).to be(false)
