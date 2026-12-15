@@ -109,6 +109,47 @@ RSpec.describe TenantSetting do
   end
 
   describe "defaults" do
+    # @spec CONTAINER-RUNTIME-089
+    it "normalizes an API host preference without losing other runner settings" do
+      account = create(:account)
+      create(:docker_host, account: account, identifier: "remote")
+      setting = create(:tenant_setting, account: account,
+        runner_preferences: { "model_preferences" => { "claude" => "sonnet" } })
+
+      setting.update!(api_runner_docker_host_identifier: " remote ")
+
+      expect(setting.reload.api_runner_docker_host_identifier).to eq("remote")
+      expect(setting.runner_preferences.dig("model_preferences", "claude")).to eq("sonnet")
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "rejects disabled and foreign API hosts" do
+      account = create(:account)
+      create(:docker_host, account: account, identifier: "disabled", enabled: false)
+      create(:docker_host, identifier: "foreign")
+      setting = build(:tenant_setting, account: account)
+
+      %w[disabled foreign missing].each do |identifier|
+        setting.api_runner_docker_host_identifier = identifier
+
+        expect(setting).not_to be_valid
+        expect(setting.errors[:api_runner_docker_host_identifier]).to include("must reference an enabled Docker host")
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "clears the API preference when its host is disabled without losing other preferences" do
+      account = create(:account)
+      host = create(:docker_host, account: account, identifier: "remote")
+      setting = create(:tenant_setting, account: account,
+        runner_preferences: { "api_runner_docker_host_identifier" => "remote", "model_preferences" => { "claude" => "sonnet" } })
+
+      host.disable!
+
+      expect(setting.reload.api_runner_docker_host_identifier).to be_nil
+      expect(setting.runner_preferences.dig("model_preferences", "claude")).to eq("sonnet")
+    end
+
     it "has sensible defaults" do
       setting = described_class.new(account: create(:account))
       expect(setting.max_concurrent_runs).to eq(10)

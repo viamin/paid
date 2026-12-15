@@ -535,7 +535,9 @@ RSpec.describe ProcessRunQueueJob do
         config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
       user.runners.where.not(id: runner.id).update_all(enabled_for_agent_runs: false)
       run = create(:agent_run, :queued, project: project, runner: nil)
-      stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
+      create(:docker_host, account: project.account, identifier: "elguapo")
+      project.account.tenant_setting!.update!(runner_preferences: { "api_runner_docker_host_identifier" => "elguapo" })
+      stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
 
       described_class.new.perform
 
@@ -2919,9 +2921,90 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     context "with Capacity::Policy gating" do
+      # @spec CONTAINER-RUNTIME-090
+      %w[memory sampling].each do |failure|
+        %w[local elguapo].each do |blocked_host|
+          context "with #{blocked_host} #{failure} policy failure" do
+            let(:project) { create(:project) }
+            let(:blocked) { create_host_selected_run(project: project, host: blocked_host, created_at: 2.minutes.ago) }
+            let(:healthy_host) { blocked_host == "local" ? "elguapo" : "local" }
+            let(:eligible) { create_host_selected_run(project: project, host: healthy_host, created_at: 1.minute.ago) }
+
+            before do
+              stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
+              project.created_by.settings.update!(run_concurrency_mode: "auto",
+                max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
+              blocked
+              eligible
+              denied_policy = failure == "memory" ? capacity_blocked_decision : sampling_budget_blocked_decision
+              healthy_policy = local_auto_decision
+              allow(Capacity::DockerSnapshot).to receive(:call) { |backend:| backend.identifier }
+              allow(Capacity::Policy).to receive(:call) do |snapshot:, ci:|
+                snapshot == blocked_host ? denied_policy : healthy_policy
+              end
+              allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+                auto_mode_snapshot.merge(effective_agent_budget_bytes: 16.gigabytes)
+              )
+            end
+
+            it "dispatches only the healthy host and caches each policy" do
+              described_class.new.perform
+
+              expect(blocked.reload.temporal_workflow_id).to be_nil
+              expect(eligible.reload.temporal_workflow_id).to be_present
+              event = ExecutionAuditEvent.for_agent_run(blocked).by_event_name("execution.rejected").last
+              expect(event.backend).to eq(blocked_host)
+              expect(event.metadata).to include("reason" => "insufficient_docker_capacity")
+              expect(Capacity::DockerSnapshot).to have_received(:call).with(backend: Containers.backend_for(blocked_host)).once
+              expect(Capacity::DockerSnapshot).to have_received(:call).with(backend: Containers.backend_for(healthy_host)).once
+            end
+          end
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-090
+      %w[first_healthy capacity_aware].each do |fallback|
+        it "preserves a hard host-policy denial during #{fallback} fallback" do
+          stub_multi_host_registry(build_host_registry(fallback_policy: fallback))
+          project = create(:project)
+          project.created_by.settings.update!(run_concurrency_mode: "auto",
+            max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
+          queued = create_preferred_host_run(project: project, host: "local", fallback: fallback)
+          denied_policy = sampling_budget_blocked_decision
+          healthy_policy = local_auto_decision
+          allow(Capacity::DockerSnapshot).to receive(:call) { |backend:| backend.identifier }
+          allow(Capacity::Policy).to receive(:call) do |snapshot:, ci:|
+            snapshot == "local" ? denied_policy : healthy_policy
+          end
+          allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+            auto_mode_snapshot.merge(effective_agent_budget_bytes: 16.gigabytes)
+          )
+
+          described_class.new.perform
+
+          expect(queued.reload.temporal_workflow_id).to be_present
+          expect(queued.external_metadata["planned_container_host"]).not_to eq("local")
+          expect(Capacity::DockerSnapshot).to have_received(:call).with(backend: Containers.backend_for("local")).once
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-090
+      it "keeps all-host policy exhaustion blocked during capacity-aware manual fallback" do
+        stub_multi_host_registry(build_host_registry(fallback_policy: "capacity_aware"))
+        project = create(:project)
+        project.created_by.settings.update!(run_concurrency_mode: "auto")
+        queued = create_preferred_host_run(project: project, host: "local", fallback: "capacity_aware")
+        stub_policy_decision(capacity_blocked_decision)
+        expect(temporal_client).not_to receive(:start_workflow)
+
+        described_class.new.perform
+
+        expect(queued.reload.temporal_workflow_id).to be_nil
+      end
+
       it "skips the Docker snapshot round trip for manual-only deployments" do
         # Resolving the deployment capacity policy requires a Docker system_info
-        # + per-container stats round trip via current_capacity_policy. For
+        # + per-container stats round trip via policy_decision_for. For
         # pure-manual deployments the legacy run-count gate already bounds
         # admission, so the policy must stay lazy and never invoke
         # DockerSnapshot.call or Capacity::Policy.call on a pass with no

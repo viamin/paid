@@ -3169,14 +3169,7 @@ module Containers
       tmpfs = {}
       tmpfs[HEARTBEAT_MOUNT_POINT] = "size=#{1024 * 1024},mode=0777" unless heartbeat_dir_host
 
-      # /tmp must be `exec` because agent containers default Bundler to
-      # /tmp/bundle and the coding/review/rebase flows all run `bundle install`
-      # early in execution. Bundler builds native gem extensions in
-      # the gem path; mkmf's try_link verifies the produced binary with
-      # File.executable?, which returns false on a noexec mount — producing
-      # a misleading "compiler failed to generate an executable file" error
-      # (e.g. bigdecimal extconf) even though the toolchain is fully present.
-      # Docker's default tmpfs flags include noexec, so it must be overridden.
+      # Native build probes execute temporary binaries, so /tmp needs exec.
       # /home/agent/.cache needs exec because some providers (e.g. GitHub Copilot)
       # download native Node.js addons (pty.node) into ~/.cache/copilot/pkg/ at
       # runtime; dlopen() requires mmap(PROT_EXEC), which fails on a noexec mount.
@@ -3405,9 +3398,15 @@ module Containers
       agent_run&.external_metadata.to_h[ReviewDependencyImages::Selection::KEY].present?
     end
 
+    def read_only_workspace?
+      agent_run&.maintenance_goal? || agent_run&.layered_verification_audit_goal?
+    end
+
+    # @spec CONTAINER-RUNTIME-088
     def environment_variables
       proxy_base = proxy_base_url
-      bundle_path = prepared_review_dependencies? ? ReviewDependencyImages::Manifest::BUNDLE_PATH : "/tmp/bundle"
+      dependency_path = read_only_workspace? ? "/tmp/.bundle" : File.join(options[:workspace_mount], ".bundle")
+      bundle_path = prepared_review_dependencies? ? ReviewDependencyImages::Manifest::BUNDLE_PATH : File.join(dependency_path, "gems")
 
       env = [
         "PAID_PROXY_URL=#{proxy_base}",
@@ -3418,6 +3417,7 @@ module Containers
         "CLAUDE_CONFIG_DIR=/home/agent/.claude",
         "BUNDLE_PATH=#{bundle_path}",
         "BUNDLE_APP_CONFIG=/tmp/bundle-config",
+        "CARGO_HOME=#{File.join(dependency_path, 'cargo')}",
         "YARN_CACHE_FOLDER=/workspace/.yarn-cache"
       ]
 
@@ -3572,8 +3572,13 @@ module Containers
       ServiceContainer.where(id: ids).map { |service| ServiceRuntimeNaming.runtime_name(service) }
     end
 
+    # @spec CONTAINER-RUNTIME-088
     def exec_environment(env)
       values = environment_variables.to_h { |value| value.split("=", 2) }
+      unless read_only_workspace?
+        configured = Array(container.info.dig("Config", "Env")).to_h { |value| value.split("=", 2) }
+        values.merge!(configured.slice("BUNDLE_PATH", "CARGO_HOME"))
+      end
       values.merge!(env.transform_keys(&:to_s))
       values.map { |key, value| "#{key}=#{value}" }
     end

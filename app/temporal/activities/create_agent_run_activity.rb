@@ -75,7 +75,8 @@ module Activities
         # cannot retroactively alter the run's review behavior.
         review_depth_snapshot: project.effective_review_depth,
         prompt_version: prompt_version,
-        external_metadata: build_external_metadata(plan_docs: plan_docs),
+        external_metadata: build_external_metadata(plan_docs: plan_docs, container_host: input[:container_host]),
+        container_host: nil,
         status: "queued",
         temporal_workflow_id: input[:workflow_id] || AgentRun::CLAIMED_SENTINEL
       }
@@ -338,11 +339,31 @@ module Activities
     # setup steps are all idempotent when re-run against the same run.
     def find_or_create_agent_run(attrs)
       workflow_id = attrs[:temporal_workflow_id]
-      return AgentRun.create!(**attrs) if workflow_id.blank? || workflow_id == AgentRun::CLAIMED_SENTINEL
+      if workflow_id.blank? || workflow_id == AgentRun::CLAIMED_SENTINEL
+        validate_planned_host!(attrs)
+        return AgentRun.create!(**attrs)
+      end
 
       AgentRun.find_or_create_by!(temporal_workflow_id: workflow_id) do |run|
+        validate_planned_host!(attrs)
         run.assign_attributes(attrs)
       end
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    def validate_planned_host!(attrs)
+      container_host = attrs[:external_metadata]["planned_container_host"]
+      return if container_host.blank? || NON_CONTAINER_GOALS.include?(attrs[:goal])
+
+      project = attrs.fetch(:project)
+      runner = AgentRuns::RunnerResolver.selected_runner(project: project, runner_id: attrs[:runner_id])
+      unless runner
+        raise Containers::ResolveHostForRun::InvalidDockerHostSelectionError,
+          "A resolved runner is required to validate the planned Docker host."
+      end
+
+      Containers::ResolveHostForRun.call(project: project, account: project.account, runner: runner,
+        requested_container_host: container_host)
     end
 
     def resolve_runner_selection(project:, requested_agent_type:, requested_runner_id:, goal:, respect_requested: true,
@@ -358,10 +379,10 @@ module Activities
       )
     end
 
-    def build_external_metadata(plan_docs:)
-      return {} if plan_docs.empty?
-
-      { "plan_docs" => plan_docs }
+    def build_external_metadata(plan_docs:, container_host:)
+      metadata = plan_docs.empty? ? {} : { "plan_docs" => plan_docs }
+      metadata["planned_container_host"] = container_host if container_host.present?
+      metadata
     end
 
     def normalize_plan_docs(raw_docs)
@@ -459,7 +480,7 @@ module Activities
     end
 
     def refresh_automatic_run_runner!(agent_run)
-      return [ agent_run.runner_id, agent_run.agent_type ] unless agent_run.automatic?
+      return [ agent_run.runner_id, agent_run.agent_type ] if !agent_run.automatic? || agent_run.selected_runner_only?
 
       resolve_runner_selection(
         project: agent_run.project,
