@@ -6,6 +6,16 @@ module PullRequests
   # this queues no run — clearing the hold returns the PR to the scan, which
   # picks the work on its next pass.
   #
+  # The clearing lands on the phase the live provider pull request shows: a
+  # draft returns to the automation-managed `restarted` path, everything else
+  # to `ready`. The draft state is resolved from the provider before the one
+  # clearing, because a PR that was already draft when its escalation was
+  # dismissed has no draft-conversion event for the scan's ready-phase
+  # restart to consume — a ready phase written for a live draft rescans
+  # forever without dispatching work. A live record that cannot be fetched
+  # refuses the unblock and preserves the escalation rather than guessing a
+  # phase; the owner can retry.
+  #
   # For a `pr_auto_continue_token_limit` escalation, +Issue#clear_escalation!+
   # snapshots the current recorded spend and grants one additional allowance
   # equal to the current project cap. Because this
@@ -16,6 +26,7 @@ module PullRequests
   # and the escalation reason survive as an audit trail.
   #
   # @spec PR-ESCALATION-014 @spec PR-ESCALATION-015 @spec PR-ESCALATION-016
+  # @spec PR-ESCALATION-034
   class Unblock
     ESCALATED_LABEL = Issue::ESCALATED_LABEL
 
@@ -25,13 +36,15 @@ module PullRequests
 
     def self.call(...) = new(...).call
 
-    def initialize(pull_request:, actor: nil, draft: false)
+    def initialize(pull_request:, actor: nil)
       @pull_request = pull_request
       @actor = actor
-      @draft = draft
     end
 
     def call
+      draft = live_draft_state
+      return failure(:draft_state_unavailable) if draft.nil?
+
       error = nil
       prior_escalation_reason = nil
       token_limit_allowance_granted = false
@@ -54,16 +67,64 @@ module PullRequests
       return failure(error) if error
 
       record_audit_trail(prior_escalation_reason: prior_escalation_reason,
-        token_limit_allowance_granted: token_limit_allowance_granted)
+        token_limit_allowance_granted: token_limit_allowance_granted,
+        draft: draft)
       remove_escalated_label
       Result.new(success: true, error: nil, pull_request: pull_request)
     end
 
     private
 
-    attr_reader :pull_request, :actor, :draft
+    attr_reader :pull_request, :actor
 
-    def record_audit_trail(prior_escalation_reason:, token_limit_allowance_granted:)
+    # The provider record is the only authority on the PR's draft state — the
+    # same live read the scan uses, fetched before the row lock like every
+    # provider call. A failed or empty read fails the unblock closed: no
+    # invented phase, no counters reset, no label removal.
+    # @spec PR-ESCALATION-034
+    def live_draft_state
+      pr_data = live_pr_client&.pull_request(live_pr_repo, pull_request.github_number)
+      if pr_data.nil?
+        log_draft_state_unavailable
+        return nil
+      end
+
+      pr_data.draft == true
+    rescue GithubClient::Error, Faraday::Error => e
+      log_draft_state_unavailable(error: e)
+      nil
+    end
+
+    # Mirrors the scanner's PR fetch repository choice: an upstream-sourced
+    # PR lives in the upstream repository, not the project's own.
+    def live_pr_repo
+      project = pull_request.project
+      if pull_request.source == Issue::UPSTREAM_PULL_REQUEST_SOURCE
+        project.upstream_full_name
+      else
+        project.full_name
+      end
+    end
+
+    def live_pr_client
+      project = pull_request.project
+      return project.git_push_fallback_client || project.client if pull_request.source == Issue::UPSTREAM_PULL_REQUEST_SOURCE
+
+      project.client
+    end
+
+    def log_draft_state_unavailable(error: nil)
+      Rails.logger.warn({
+        message: "pr_escalation.draft_state_unavailable",
+        issue_id: pull_request.id,
+        pr_number: pull_request.github_number,
+        project_id: pull_request.project_id,
+        error_class: error&.class&.name,
+        error: error&.message
+      }.compact)
+    end
+
+    def record_audit_trail(prior_escalation_reason:, token_limit_allowance_granted:, draft:)
       OrchestrationDecision.record(
         project: pull_request.project,
         issue: pull_request,

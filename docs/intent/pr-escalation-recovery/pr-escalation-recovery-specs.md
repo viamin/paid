@@ -217,6 +217,26 @@
   *Code:* `Projects::AgentRunsController#unblock_flash`.
   *Test:* `spec/requests/agent_runs_spec.rb`.
 
+- [x] **PR-ESCALATION-034** — When an authorized user unblocks an escalated
+  pull request, the system SHALL resolve the pull request's live provider
+  draft state before applying the single escalation clearing operation, and
+  SHALL clear with that resolved state: the automation-managed `restarted`
+  path for a confirmed draft pull request and `ready` for a confirmed
+  non-draft one, so the next ordinary scan works an unblocked draft without
+  requiring a new draft-conversion event. The resolution SHALL NOT mark the
+  pull request ready on the provider, approve, or merge. If the live pull
+  request record cannot be fetched, the system SHALL refuse the unblock and
+  preserve the escalated phase, escalation reason, counters, reset markers,
+  token allowance, and `paid-escalated` label rather than inventing a ready
+  phase or a trusted draft-conversion event. A repeated unblock SHALL NOT
+  reapply the clearing, reset counters, or grant an additional token
+  allowance.
+  *Code:* `PullRequests::Unblock`,
+  `Projects::AgentRunsController#unblock_escalation`.
+  *Test:* `spec/services/pull_requests/unblock_spec.rb`,
+  `spec/requests/agent_runs_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
 ## Escalating an unanswered approval gate
 
 The four agent-failure reasons above denote Paid failing. An

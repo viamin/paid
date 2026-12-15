@@ -2838,8 +2838,18 @@ RSpec.describe "AgentRuns" do
           .to_return(status: 200, body: "[]", headers: { "Content-Type" => "application/json" })
       end
 
+      def stub_live_pr_fetch(draft:)
+        stub_request(:get, %r{https://api\.github\.com/repos/.+/pulls/88})
+          .to_return(status: 200,
+            body: JSON.dump("number" => 88, "state" => "open", "draft" => draft,
+              "head" => { "sha" => "abc123" }, "base" => { "sha" => "base123" }),
+            headers: { "Content-Type" => "application/json" })
+      end
+
       # @spec PR-ESCALATION-014
       it "clears the escalation without enqueueing a run" do
+        stub_live_pr_fetch(draft: false)
+
         expect {
           post unblock_escalation_project_agent_runs_path(project), params: { pull_request_id: escalated_pr.id }
         }.not_to change(AgentRun, :count)
@@ -2852,8 +2862,39 @@ RSpec.describe "AgentRuns" do
         expect(flash[:notice]).to include("unblocked")
       end
 
+      # @spec PR-ESCALATION-034
+      it "returns an already-draft pull request to the restarted phase" do
+        stub_live_pr_fetch(draft: true)
+
+        expect {
+          post unblock_escalation_project_agent_runs_path(project), params: { pull_request_id: escalated_pr.id }
+        }.not_to change(AgentRun, :count)
+
+        escalated_pr.reload
+        expect(escalated_pr.pr_review_phase).to eq("restarted")
+        expect(escalated_pr.pr_escalation_reason).to be_nil
+        expect(escalated_pr.draft_review_count).to eq(0)
+        expect(flash[:notice]).to include("unblocked")
+      end
+
+      # @spec PR-ESCALATION-034
+      it "refuses the unblock when the live draft state cannot be resolved" do
+        stub_request(:get, %r{https://api\.github\.com/repos/.+/pulls/88})
+          .to_return(status: 502, body: "{}", headers: { "Content-Type" => "application/json" })
+
+        post unblock_escalation_project_agent_runs_path(project), params: { pull_request_id: escalated_pr.id }
+
+        escalated_pr.reload
+        expect(escalated_pr.pr_review_phase).to eq("escalated")
+        expect(escalated_pr.pr_escalation_reason).to eq(Issue::PR_ESCALATION_REASON_FAILURE_STREAK)
+        expect(escalated_pr.draft_review_count).to eq(12)
+        expect(flash[:alert]).to include("#{project.full_name}#88")
+        expect(flash[:alert]).to include("draft state")
+      end
+
       # @spec PR-ESCALATION-015
       it "refuses to unblock a closed pull request" do
+        stub_live_pr_fetch(draft: false)
         escalated_pr.update!(github_state: "closed")
 
         post unblock_escalation_project_agent_runs_path(project), params: { pull_request_id: escalated_pr.id }
@@ -2866,6 +2907,8 @@ RSpec.describe "AgentRuns" do
 
       # @spec PR-ESCALATION-022
       it "names the project in the unblock confirmation" do
+        stub_live_pr_fetch(draft: false)
+
         post unblock_escalation_project_agent_runs_path(project), params: { pull_request_id: escalated_pr.id }
 
         expect(flash[:notice]).to include("#{project.full_name}#88")
@@ -2873,6 +2916,7 @@ RSpec.describe "AgentRuns" do
 
       # @spec PR-ESCALATION-022 @spec PR-ESCALATION-023
       it "names the project and where to release the pause when the pull request stays operator-paused" do
+        stub_live_pr_fetch(draft: false)
         escalated_pr.update!(auto_continue_paused: true)
 
         post unblock_escalation_project_agent_runs_path(project), params: { pull_request_id: escalated_pr.id }
@@ -2884,6 +2928,7 @@ RSpec.describe "AgentRuns" do
 
       # @spec PR-ESCALATION-022
       it "names the project when refusing the unblock" do
+        stub_live_pr_fetch(draft: false)
         escalated_pr.update!(github_state: "closed")
 
         post unblock_escalation_project_agent_runs_path(project), params: { pull_request_id: escalated_pr.id }
@@ -2893,6 +2938,8 @@ RSpec.describe "AgentRuns" do
 
       # @spec OPERATOR-INBOX-002C
       it "redirects back to the inbox when return_to points there" do
+        stub_live_pr_fetch(draft: false)
+
         post unblock_escalation_project_agent_runs_path(project),
           params: {
             pull_request_id: escalated_pr.id,
@@ -2904,6 +2951,8 @@ RSpec.describe "AgentRuns" do
 
       # @spec OPERATOR-INBOX-002C
       it "ignores an external return_to and falls back to the dashboard" do
+        stub_live_pr_fetch(draft: false)
+
         post unblock_escalation_project_agent_runs_path(project),
           params: { pull_request_id: escalated_pr.id, return_to: "https://evil.example.com" }
 

@@ -515,7 +515,7 @@ module Projects
     end
 
     # @spec PR-ESCALATION-014 @spec PR-ESCALATION-015 @spec PR-ESCALATION-017
-    # @spec OPERATOR-INBOX-002C
+    # @spec PR-ESCALATION-034 @spec OPERATOR-INBOX-002C
     def unblock_escalation
       authorize @project, :run_agent?
 
@@ -1282,7 +1282,7 @@ module Projects
     # operator pause that still holds it has to be named along with the page
     # that can release it — the control does not exist on the dashboard.
     #
-    # @spec PR-ESCALATION-022 @spec PR-ESCALATION-023
+    # @spec PR-ESCALATION-022 @spec PR-ESCALATION-023 @spec PR-ESCALATION-034
     def unblock_flash(result, pull_request)
       pr_ref = "#{@project.full_name}##{pull_request.github_number}"
 
@@ -1295,6 +1295,8 @@ module Projects
       case result.error
       when :not_open
         { alert: "PR #{pr_ref} is no longer open." }
+      when :draft_state_unavailable
+        { alert: "PR #{pr_ref} could not be unblocked: its live GitHub draft state is unavailable. Try again." }
       else
         { alert: "PR #{pr_ref} is not blocked." }
       end

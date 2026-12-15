@@ -39,4 +39,45 @@ RSpec.describe Tools::UpdateIssueControlState do
 
     expect { call(action: "pause") }.to raise_error(ArgumentError, /ignored label mode/)
   end
+
+  describe "dismiss_escalation" do
+    let(:issue) do
+      create(:issue, :pull_request, project:, pr_review_phase: "escalated",
+        pr_escalation_reason: Issue::PR_ESCALATION_REASON_FAILURE_STREAK,
+        labels: [ "paid-escalated" ])
+    end
+
+    def stub_live_pr_fetch(draft:)
+      stub_request(:get, %r{https://api\.github\.com/repos/.+/pulls/\d+})
+        .to_return(status: 200,
+          body: JSON.dump("number" => issue.github_number, "state" => "open", "draft" => draft,
+            "head" => { "sha" => "abc123" }, "base" => { "sha" => "base123" }),
+          headers: { "Content-Type" => "application/json" })
+    end
+
+    before do
+      stub_request(:delete, %r{https://api\.github\.com/repos/.+/issues/\d+/labels/paid-escalated})
+        .to_return(status: 200, body: "[]", headers: { "Content-Type" => "application/json" })
+    end
+
+    it "returns a live-draft pull request to the restarted phase" do # @spec PR-ESCALATION-034
+      stub_live_pr_fetch(draft: true)
+
+      call(action: "dismiss_escalation")
+
+      expect(issue.reload.pr_review_phase).to eq("restarted")
+      expect(issue.reload.pr_escalation_reason).to be_nil
+    end
+
+    it "surfaces an unavailable draft state as a refused dismissal" do # @spec PR-ESCALATION-034
+      stub_request(:get, %r{https://api\.github\.com/repos/.+/pulls/\d+})
+        .to_return(status: 502, body: "{}", headers: { "Content-Type" => "application/json" })
+
+      expect { call(action: "dismiss_escalation") }
+        .to raise_error(ArgumentError, /draft_state_unavailable/)
+
+      expect(issue.reload.pr_review_phase).to eq("escalated")
+      expect(issue.reload.pr_escalation_reason).to eq(Issue::PR_ESCALATION_REASON_FAILURE_STREAK)
+    end
+  end
 end

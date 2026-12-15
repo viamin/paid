@@ -106,7 +106,17 @@ Three owner-initiated ways in, one outcome:
    from a prior cycle is not an authorization.
 3. **Unblock from the dashboard.** Applies the same clearing immediately,
    without waiting for a scan cycle, and removes `paid-escalated` on GitHub so
-   the PR does not re-sync as escalated.
+   the PR does not re-sync as escalated. The scan paths learn the PR's draft
+   state from the live record they already fetched; Unblock has no such
+   record, so it fetches the live pull request before clearing and clears
+   into the phase that record shows — `restarted` for a draft, `ready`
+   otherwise. A PR that was already draft when its escalation was dismissed
+   has no draft-conversion event for the scan's ready-phase restart to
+   consume, so a ready phase written for a live draft parks the PR outside
+   every recovery path: the scan rescans it forever and dispatches nothing.
+   When the live record cannot be fetched, the unblock is refused and the
+   escalation preserved — an invented phase costs a silent stall, a refused
+   unblock costs one retry.
 
 All three converge on one clearing operation so they cannot drift apart.
 
@@ -169,7 +179,10 @@ failure-budget semantics — there were no failed attempts to reset.
 
 Clearing an owner-initiated escalation clears everything the escalation counted:
 
-- `pr_review_phase` → `restarted` when the PR is a draft, `ready` otherwise
+- `pr_review_phase` → `restarted` when the PR is a draft, `ready` otherwise.
+  The draft state is the live provider record at clearing time: the scan
+  paths read it from the PR they already fetched, and Unblock fetches the PR
+  before clearing (PR-ESCALATION-034)
 - `pr_escalation_reason` → `nil`
 - `paid-escalated` removed from the local labels array and from GitHub
 - `draft_review_count`, `pr_followup_count`, `review_goal_retry_count`,
@@ -216,6 +229,18 @@ scans can grant that authority once only.
 
 The clearing is applied under a row lock on the issue, so two owners clicking
 Unblock at the same moment produce one clearing.
+
+Unblock's live draft lookup runs before the row lock, like every provider
+call; the open and still-escalated guards then apply the one clearing under
+the lock with the fetched phase, so the owner counter reset and any
+token-limit allowance are granted exactly once. A PR that becomes non-draft
+in the window between fetch and lock is reconciled by the scan's ordinary
+ready detection. A PR converted to draft inside that window, or between the
+clearing and the first scan that stamps its ready cycle, joins the ready rows
+without a cycle observation — the population PR-ESCALATION-033 already fails
+closed on. That exposure is seconds wide and requires an owner converting
+the PR while another owner unblocks it; it is distinct from the unblock
+itself inventing a phase, which stalled every live draft.
 
 An Unblock on a PR that closed or merged between page render and click is
 refused and the row refreshed, rather than resetting counters on a PR nobody
@@ -266,6 +291,7 @@ the Inbox scopes results to the operator's authorized projects.
 | Operational auto-dismissal | Releases the hold, leaves counters | Apply the full reset like the owner-initiated paths | The full reset is justified by owner attention, which auto-dismissal does not involve. Recovering infrastructure should return the PR to work, not grant it a fresh failure budget. |
 | Token-cap override on clearing | Snapshot usage and grant one additional allowance equal to the then-current project cap | Zero the token usage; raise the project cap; standing waiver | Token spend is real and already incurred; it cannot be un-spent. A snapshot makes the owner's authority explicit, visible, PR-scoped, and bounded; a timestamp-only legacy record is not a new approval. |
 | What Unblock enqueues | Nothing; the scan picks the work | Enqueue a `create_pr` follow-up immediately | What a stopped PR needs next is a semantic judgment the scan already makes from live PR state. A button that hardcodes `create_pr` queues the wrong run for a PR stopped on a review-goal retry limit. Costs one poll cycle. |
+| Unblock draft resolution | Fetch the live provider PR before the single clearing; refuse the unblock when the fetch fails | Default the phase to ready; trust a locally cached draft flag; clear first and correct the phase afterwards | The phase decides which automation owns the PR next, so it must match the provider's draft state at clear time. A ready default stalls every live draft (no conversion event exists to restart it), a cached flag can be stale, and a later correction would re-run the clearing — resetting counters a second time and granting a second token allowance. A refused unblock is honest and retryable; label removal stays best-effort either way. |
 | Approval-wait origin | First scan observation of blocked-only-on-approval (`awaiting_approval_since`) | PR creation time; the last green CI run | The wait is a property of the approval gate, not of the PR. Creation time counts review time the owner was never asked to answer for; the gate can also open and close as other blockers appear, so the stamp resets when they do. |
 | Approval-wait ceiling | Per-project hours (`pr_approval_escalation_hours`, default 24, 0 disables) | A fixed constant; scan-confirmation counts | How long an owner should take is a team property. The failure detectors need scan confirmations because their signal can be a scan artifact; an unanswered approval cannot be. |
 | Queued runs at escalation | Left alone | Cancel them, as the operator pause does | The hold governs what work is decided next, not what is already running. A run in flight finishes and reports, which is information the owner wants before deciding. |

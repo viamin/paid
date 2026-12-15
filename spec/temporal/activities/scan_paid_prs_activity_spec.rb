@@ -9828,6 +9828,40 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
     # --- Restarted phase (draft conversion detection) ---
 
+    context "when an owner unblocks an escalated PR that was already draft" do
+      let!(:pr_issue) do
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation", "paid-escalated" ],
+          pr_review_phase: "escalated",
+          pr_escalation_reason: Issue::PR_ESCALATION_REASON_FAILURE_STREAK,
+          pr_escalation_started_at: 3.hours.ago,
+          pr_escalation_head_sha: "older-head-sha",
+          draft_review_count: 5,
+          pr_followup_count: 3)
+      end
+
+      before do
+        stub_github_for_pr(draft: true,
+          checks: [ { name: "rspec", conclusion: "failure" } ])
+      end
+
+      # @spec PR-ESCALATION-034
+      it "works the restarted draft on the next ordinary scan without a conversion event" do
+        expect { PullRequests::Unblock.call(pull_request: pr_issue) }.not_to change(AgentRun, :count)
+        expect(pr_issue.reload.pr_review_phase).to eq("restarted")
+        expect(pr_issue.reload.draft_review_count).to eq(0)
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).size).to eq(1)
+        trigger = automation_scan_results(result).first
+        expect(trigger[:phase]).to eq("restarted")
+        expect(trigger[:triggers].map { |entry| entry[:type] }).to eq([ "ci_failure" ])
+        expect(trigger[:current_draft_review_count]).to eq(0)
+      end
+    end
+
     context "when an escalated PR is converted back to draft on GitHub" do
       let!(:pr_issue) do
         create(:issue, :pull_request,
