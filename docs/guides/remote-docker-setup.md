@@ -453,3 +453,4 @@ Confirm all of these before enabling production traffic:
 - [Agent system overview](../AGENT_SYSTEM.md)
 - [Remote container execution RDR](../rdrs/RDR-019-remote-container-execution.md)
 - [Docker Engine TLS setup](https://docs.docker.com/engine/security/https/)
+- [Claude subscription runners on remote Docker](claude-subscription-remote-docker.md) — managed credentials and subscription auth
