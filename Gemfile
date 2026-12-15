@@ -93,8 +93,11 @@ gem "aws-sdk-s3", require: false
 # correction (#560). 0.46.3 contains the bare-caller-watchdog commit/deadline
 # correction (viamin/agent-harness#563).
 # Temporary CLI text corrections; remove after viamin/agent-harness#585
-# and viamin/agent-harness#590 release. Includes the accepted Claude refresh
-# contract (#603), native token request (#630), and operating transport fixes (#595/#597/#600/#601).
+# and viamin/agent-harness#590 release. Includes merged Claude limit
+# classification (#595), MiniMax/GLM diagnostics (#597/#601), and Codex
+# stdin transport (#600) without CLI pin changes.
+# OpenCode unattended external-sandbox permissions: viamin/agent-harness#629.
+# Native Claude token-request correction: viamin/agent-harness#630.
 gem "agent-harness", "0.46.3", git: "https://github.com/viamin/agent-harness.git",
   ref: "968e0a44314b0f010f0197e6b588bb998490bbd8"
 

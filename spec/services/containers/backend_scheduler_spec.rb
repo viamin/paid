@@ -8,9 +8,11 @@ RSpec.describe Containers::BackendScheduler do
   let(:local_backend) { instance_double(Containers::Backends::LocalDocker, identifier: "local") }
   let(:elguapo_backend) { instance_double(Containers::Backends::RemoteDocker, identifier: "elguapo") }
   let(:aws_backend) { instance_double(Containers::Backends::RemoteDocker, identifier: "aws-runner-1") }
+  let(:api_key_default_host) { nil }
   let(:registry) do
     Containers::HostRegistry::Registry.new(
       default_host: "local",
+      api_key_default_host: api_key_default_host,
       fallback_policy: "first_healthy",
       hosts: [
         Containers::HostRegistry::HostDefinition.new(identifier: "local", backend: local_backend, max_concurrent_runs: 2, fallback_enabled: true),
@@ -69,6 +71,46 @@ RSpec.describe Containers::BackendScheduler do
 
     expect(result.selection_source).to eq("explicit")
     expect(result.candidate_hosts).to eq([ "elguapo" ])
+  end
+
+  # @spec CONTAINER-RUNTIME-089
+  context "with an API-runner default host" do
+    let(:api_key_default_host) { "elguapo" }
+    let(:runner) do
+      create(:runner, :api_key, user: project.created_by, runner_key: "opencode",
+        provider_api_key: create(:provider_api_key, user: project.created_by, api_service_type: "openrouter"),
+        config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
+    end
+    let(:agent_run) { create(:agent_run, :queued, project: project, runner: runner) }
+
+    it "uses API authentication rather than the provider name for default placement" do
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.requested_host).to eq("elguapo")
+      expect(result.candidate_hosts.first).to eq("elguapo")
+    end
+
+    it "preserves an explicit local selection" do
+      agent_run.update!(external_metadata: { "container_host_selection" => { "explicit_host" => "local" } })
+
+      expect(described_class.call(agent_run: agent_run, registry: registry).candidate_hosts).to eq([ "local" ])
+    end
+
+    it "keeps subscription runners on the shared default" do
+      subscription = project.created_by.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+      agent_run.update!(runner: subscription, agent_type: "claude_code")
+
+      expect(described_class.call(agent_run: agent_run, registry: registry).requested_host).to eq("local")
+    end
+
+    it "preserves existing container ownership without host fallback" do
+      agent_run.update!(container_id: "existing-container", container_host: "local")
+
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.selection_source).to eq("existing")
+      expect(result.candidate_hosts).to eq([ "local" ])
+    end
   end
 
   it "falls back to the next compatible host for preferred host placement" do

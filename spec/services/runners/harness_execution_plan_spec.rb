@@ -5,6 +5,28 @@ require "securerandom"
 
 # @spec AGENT-HARNESS-001
 RSpec.describe Runners::HarnessExecutionPlan do
+  # @spec AGENT-HARNESS-009
+  describe "OpenCode unattended container permissions", :no_db do
+    it "carries the public harness permission policy into the container environment" do
+      plan = described_class.for_runner_key(
+        runner_key: "opencode", prompt: "Inspect the repository",
+        options: { dangerous_mode: true }
+      )
+
+      expect(JSON.parse(plan.env.fetch("OPENCODE_PERMISSION"))).to eq("*" => "allow")
+    end
+
+    it "keeps text-only tools denied even when unattended mode is requested" do
+      plan = described_class.for_runner_key(
+        runner_key: "opencode", prompt: "Assess supplied evidence",
+        options: { dangerous_mode: true, tools: :none }
+      )
+
+      expect(plan.env["OPENCODE_PERMISSION"]).to be_nil
+      expect(JSON.parse(plan.preparation.file_writes.first.content).fetch("permission")).to eq("*" => "deny")
+    end
+  end
+
   # @spec AGENT-HARNESS-001
   it "preserves Codex stdin bytes without adding them to argv", :no_db do
     prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
@@ -213,6 +235,21 @@ RSpec.describe Runners::HarnessExecutionPlan do
         "GEMINI_API_KEY" => nil,
         "GEMINI_CLI_CUSTOM_HEADERS" => nil
       )
+    end
+
+    it "keeps the ordinary external-directory allowlist when the run does not request unattended execution" do
+      runner = create_opencode_runner(
+        api_provider: "openrouter",
+        model: "moonshotai/kimi-k2-0905",
+        api_service_type: "openrouter",
+        api_key: "sk-openrouter-secret"
+      )
+
+      plan = described_class.call(runner: runner, prompt: "ping")
+
+      config = JSON.parse(plan.preparation.file_writes.first.content)
+      expect(config.dig("permission", "external_directory")).to include("/tmp/**" => "allow")
+      expect(plan.env).not_to have_key("OPENCODE_PERMISSION")
     end
 
     it "writes opencode.json with runner as record, not string" do

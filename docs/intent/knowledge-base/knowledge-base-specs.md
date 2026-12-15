@@ -546,6 +546,11 @@
   *Code:* `app/services/knowledge/context_bundle/build.rb`.
   *Test:* `spec/services/knowledge/context_bundle/build_spec.rb`.
 
+- [x] **KNOWLEDGE-DASHBOARD-003** — When the account knowledge dashboard
+  calculates usage by artifact type, goal and lane, it SHALL reuse one grouped
+  usage aggregate while preserving account isolation and exact totals.
+  *Test:* `spec/services/knowledge/dashboard_stats_spec.rb`.
+
 - [x] **KNOWLEDGE-DASHBOARD-001** — When the Dashboard renders Knowledge
   Runner Health, it SHALL retain both Embedding and Decision Drafting sections
   and report configuration readiness separately from operational health. A

@@ -95,7 +95,8 @@
   scheduler threads SHALL remain healthy. If the worker loses process-record
   visibility, its heartbeat becomes stale, or runnable work waits beyond the
   configured progress window while a thread in that work's eligible scheduler
-  pool is available, the worker
+  pool is available, or the pool reports occupied threads without an active
+  GoodJob execution owned by the process, the worker
   SHALL withdraw readiness and request the existing graceful GoodJob shutdown
   with the same forced-exit deadline as signal shutdown. A blocked shutdown
   SHALL not prevent the watchdog from exiting the process, and a subsequent
@@ -107,7 +108,8 @@
   and retained ownership. Progress in an unrelated pool SHALL not reset a
   stalled pool's window, and idle or occupied intervals SHALL not consume the
   next continuously waiting window. A GoodJob dispatch timestamp SHALL reset
-  the eligible pool's progress window before that execution completes.
+  the eligible pool's progress window before that execution completes. An
+  active owned execution SHALL keep a legitimately occupied pool healthy.
   *Tests:* `spec/lib/paid/good_job_worker_spec.rb`,
   `spec/lib/paid/good_job_worker_shutdown_spec.rb`,
   `spec/lib/paid/good_job_worker/health_snapshot_spec.rb`,
@@ -300,6 +302,8 @@ failures when no tmux socket responds.
   per assessed repair with explicit member identities and evidence. Recovery
   SHALL adopt marked open or closed work even when observation rows already
   exist, preserve established ownership, and never duplicate an ambiguous write.
+  Adopting closed work SHALL NOT itself reopen it: recurrence may reopen only
+  a persisted scanner-owned closure, preserving manual or external closure.
   Embedded query text SHALL be literal-filtered and contain no credentials.
   *Tests:* `spec/services/development/pg_hero_overview/issue_filer_spec.rb`.
   *Design:* `rails-control-plane-design.md`, Repair assessment and ownership.
@@ -332,6 +336,40 @@ failures when no tmux socket responds.
   `spec/services/development/pg_hero_overview/issue_filer_spec.rb`.
   *Design:* `rails-control-plane-design.md`, Development PgHero Overview
   finding issues.
+
+- [x] **RAILS-CONTROL-PLANE-043** — When a collected PgHero slow-query warning
+  becomes absent, the scanner SHALL keep its managed repair open until it records
+  two fresh below-threshold samples for the same query hash, each meeting the
+  configured call minimum and separated by at least the 45-minute slow-query
+  confirmation window, which sits below the hourly scan cadence so cron drift
+  between consecutive runs cannot drop a confirmation. A retained reread,
+  low call count, no traffic, history expiry, missing query shape, telemetry or
+  counter reset, unavailable category, or incomplete collection SHALL NOT count
+  as recovery evidence. The scanner SHALL require the same confirmation-window
+  spacing and call-count-advancing evidence before reopening a scanner-recorded
+  managed slow-query repair, and SHALL retain manually or externally closed work
+  unchanged. A
+  query-shape replacement SHALL require explicit representative-execution or
+  acceptance evidence: a repair plan SHALL record its declared acceptance
+  requirement, a pending requirement SHALL keep the managed owner open with the
+  outstanding requirement visible in its issue body, and acceptance SHALL be
+  recorded only through the explicit manual entry point, never inferred from
+  issue state. The scanner SHALL close a shared repair only when all members meet
+  their resolution evidence and recorded explicit acceptance requirements; its
+  closure write SHALL refresh generated member status and evidence while
+  preserving authored text and ownership markers. If that remote close succeeds
+  but its local checkpoint fails, a retry SHALL recover scanner-closure ownership
+  from the repair-bound marker written with the close, without claiming external
+  closures that lack that marker. It SHALL recover before branching on current
+  activity, including immediate recurrence, and SHALL retain the first fresh
+  recurrence sample through the existing two-confirmation gate without letting
+  publication-only retries manufacture confirmations.
+  A failed local reopen checkpoint SHALL NOT authorize reopening a subsequently
+  closed issue whose remote body no longer carries the matching closure marker.
+  *Tests:* `spec/services/development/pg_hero_overview/issue_filer_spec.rb`,
+  `spec/services/development/pg_hero_overview/plan_repairs_spec.rb`,
+  `spec/lib/tasks/development_pghero_rake_spec.rb`.
+  *Design:* `rails-control-plane-design.md`, Repair assessment and ownership.
 
 - [x] **RAILS-CONTROL-PLANE-007** — When multiple hosts run the GoodJob cron
   scheduler, the system SHALL prevent duplicate scheduled jobs by stamping

@@ -98,6 +98,22 @@ The ordinary review, acceptance and merge gates retain their authority. The
 owns preparation, invalidation and selection; the review-goal design owns
 truthful review outcomes when capability is unavailable.
 
+## Proposed: Coordinated upgrades
+
+A proposed opt-in upgrade capability would keep Paid itself and managed projects'
+dependencies, language runtimes, build images and configured service containers
+current through the same lifecycle. Routine and security updates would have
+independent, progressively delegated policies. Full security automation would
+cover verified runtime adoption as well as source integration, without waiving
+repository protections, tenant isolation or data recovery requirements.
+
+Source acceptance and operating adoption remain separate facts. Shared services
+require authority for their complete consumer scope, and Paid cannot infer
+operating success from a version edit or a merged PR. This proposal extends
+merge and deployment delegation only after explicit owner acceptance; current
+policies remain in force. See [RDR-087](rdrs/RDR-087-coordinated-dependency-and-service-upgrades.md)
+and the [proposed upgrade design](intent/coordinated-upgrades/coordinated-upgrades-design.md).
+
 ## Approach: Human Final Say
 
 Every code change goes through a pull request. By default a human merges each

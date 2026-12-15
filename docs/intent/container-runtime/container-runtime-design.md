@@ -30,6 +30,28 @@ matches the implementation rather than the older worktree-first design text.
 
 ## Runtime Contract
 
+### API-runner default placement
+
+`API_RUNNER_CONTAINER_HOST` optionally names a configured backend to use as the
+default for API-key-authenticated runners. Subscription runners and unbound
+internal work retain the shared registry default. Explicit and stored preferred
+host choices take precedence. Invalid host identifiers fail configuration rather
+than silently selecting another backend.
+
+When this setting is enabled, queue dispatch resolves an unbound coding runner
+before selecting a host and evaluating host-scoped admission. Execution controls
+still precede runner binding. Where fallback is allowed, preflight rerouting
+re-enters placement with the newly resolved runner; provider names do not
+determine authentication type.
+Existing running ownership is unchanged, and compatibility, capacity, fallback,
+rate, spend and quota checks remain authoritative.
+
+Runs using this API default snapshot the chosen runner as selected-only and the
+host as a stored preference with fallback disabled. This keeps subscription auth
+out of remote provisioning and prevents execution fallback to a subscription
+runner. Other runs retain their existing fallback policy. A known existing
+container stays on its recorded host without fallback.
+
 ### Hardware concurrency and policy quotas
 
 [RDR-083](../../rdrs/RDR-083-host-scoped-hardware-concurrency.md) separates

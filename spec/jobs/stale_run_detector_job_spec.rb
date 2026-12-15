@@ -870,6 +870,80 @@ RSpec.describe StaleRunDetectorJob do
         expect(rate_limited.reload.status).to eq("failed")
         expect(rate_limited.error_message).to include("Superseded by another active run")
       end
+
+      # @spec PARTIAL-CLOSEOUT-067
+      it "recovers a capacity-parked native closeout criterion beside another active criterion" do
+        issue = create(:issue, :in_progress, project: project)
+        parked = create(:agent_run, :rate_limited, :synthetic, project: project, issue: issue,
+          goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, source_pull_request_number: 602,
+          base_commit_sha: "a" * 40, closeout_mapping_id: 152,
+          closeout_criterion_key: "native_receipt", closeout_recipe_version: "v1",
+          closeout_verification_generation: 0, rate_limited_until: 1.minute.ago,
+          started_at: nil, completed_at: nil, duration_seconds: nil,
+          stale_requeue_count: AgentRun::MAX_RATE_LIMITED_REQUEUES,
+          external_metadata: { "capacity_park_reason" => "account_provisioning_rate_limit" })
+        sibling = create(:agent_run, :running, :synthetic, project: project, issue: issue,
+          goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, source_pull_request_number: 602,
+          base_commit_sha: "a" * 40, closeout_mapping_id: 154,
+          closeout_criterion_key: "independent_native_receipt", closeout_recipe_version: "v1",
+          closeout_verification_generation: 0)
+
+        described_class.perform_now
+
+        expect(parked.reload).to have_attributes(status: "queued", started_at: nil,
+          closeout_mapping_id: 152, closeout_criterion_key: "native_receipt",
+          closeout_verification_generation: 0, stale_requeue_count: AgentRun::MAX_RATE_LIMITED_REQUEUES)
+        expect(parked.external_metadata).not_to have_key("capacity_park_reason")
+        expect(sibling.reload.status).to eq("running")
+      end
+
+      # @spec PARTIAL-CLOSEOUT-067
+      it "fails a capacity-parked native closeout duplicate with the same criterion identity" do
+        issue = create(:issue, :in_progress, project: project)
+        identity = {
+          project: project, issue: issue, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+          source_pull_request_number: 602, closeout_mapping_id: 152, closeout_criterion_key: "native_receipt",
+          closeout_recipe_version: "v1", closeout_verification_generation: 0
+        }
+        parked = create(:agent_run, :rate_limited, :synthetic, **identity,
+          base_commit_sha: nil, rate_limited_until: 1.minute.ago,
+          started_at: nil, completed_at: nil, duration_seconds: nil,
+          external_metadata: { "capacity_park_reason" => "account_provisioning_rate_limit" })
+        create(:agent_run, :running, :synthetic, **identity, base_commit_sha: nil)
+        allow(Rails.logger).to receive(:warn)
+
+        described_class.perform_now
+
+        expect(parked.reload).to have_attributes(status: "failed",
+          error_message: "Native closeout recovery blocked by an active run with the same criterion identity"
+        )
+        expect(Rails.logger).to have_received(:warn).with(hash_including(
+          message: "stale_run_detector.skipped_stale_run", agent_run_id: parked.id,
+          reason: "active_native_closeout_criterion_identity"
+        ))
+      end
+
+      # @spec PARTIAL-CLOSEOUT-067
+      it "retains a native closeout run whose recorded ownership needs reconciliation" do
+        run = create(:agent_run, :rate_limited, :synthetic, project: project,
+          goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, source_pull_request_number: 602,
+          base_commit_sha: "a" * 40, closeout_mapping_id: 152,
+          closeout_criterion_key: "native_receipt", closeout_recipe_version: "v1",
+          rate_limited_until: 1.minute.ago, temporal_workflow_id: "native-closeout-152",
+          container_id: "native-closeout-container-152",
+          external_metadata: { "capacity_park_reason" => "account_provisioning_rate_limit" })
+
+        described_class.perform_now
+        described_class.perform_now
+
+        expect(run.reload).to have_attributes(status: "rate_limited",
+          temporal_workflow_id: "native-closeout-152",
+          container_id: "native-closeout-container-152")
+        expect(run.started_at).to be_present
+        expect(run.reconciliation.dig("capacity_recovery", "disposition"))
+          .to eq("ownership_reconciliation_required")
+        expect(run.agent_run_logs.where("content LIKE ?", "%ownership reconciliation%").count).to eq(1)
+      end
     end
   end
 end

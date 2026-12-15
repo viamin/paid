@@ -67,8 +67,16 @@ module FacetConfidence
       def applicable_occurrences(notification)
         PartialCloseouts::PrerequisiteOccurrences.for(notification).select do |occurrence|
           occurrence["kind"] != "external" && occurrence["workflow"] == InboxEscalation::WORKFLOW &&
-            occurrence["source_issue_number"].to_i == evaluation.issue.github_number
+            occurrence["source_issue_number"].to_i == evaluation.issue.github_number && collection_occurrence?(occurrence)
         end
+      end
+
+      # Collection evaluations bind one durable occurrence identity. The
+      # notification carrying it may legitimately move during reassessment,
+      # but a second child with a separate occurrence for the same parent and
+      # revision must remain untouched.
+      def collection_occurrence?(occurrence)
+        evaluation.collection_issue_id.nil? || occurrence["identity"] == evaluation.collection_prerequisite_identity
       end
 
       def record(notification, occurrence)

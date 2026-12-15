@@ -390,6 +390,12 @@
   terminal run before it starts agent work. Retried setup SHALL retain the original run and
   workflow identity, tolerate already-persisted idempotent side effects, and
   remain bounded by the existing activity deadline and retry policy (#5356).
+  The resumed startup result SHALL preserve the persisted TDD phase and runner
+  identity, so eligible successful `test_fixing` runs, including no-change
+  results, reach the existing bounded refactor transition. Returning to test
+  review, cancellation and follow-up admission SHALL retain their existing gates.
+  Shared result construction SHALL preserve existing goal-specific deadline
+  contracts, including the queued verification-audit budget.
   Post-start provisioning bookkeeping SHALL preserve resume ownership and
   terminal evidence persisted after the scheduler loaded the run.
   *Tests:* `spec/temporal/activities/create_agent_run_activity_spec.rb`,

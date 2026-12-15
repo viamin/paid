@@ -1,5 +1,26 @@
 # EARS Specs: Quality Feedback Loops
 
+- [x] **QUALITY-LOOPS-013** — During local agent execution, required issue, PR
+  and custom-task prompt rules SHALL require focused tests or a locally supported
+  impact-selected subset, prohibit full-suite execution and full-suite fallback,
+  and require attributable results and missing-capability reporting. Generated
+  language hooks SHALL NOT run whole test suites and SHALL retain lint, mutation
+  and TDD guards. Reinstallation SHALL atomically refresh Paid-owned hooks while
+  preserving repository-owned hooks and the prior hook on preparation failure.
+  A failed Paid-owned refresh SHALL stop agent preparation instead of executing
+  with the obsolete hook.
+  Hook guidance SHALL NOT claim tests ran automatically. Paid
+  RSpec SHALL reject full-suite execution when `AGENT_RUN_ID` is present, while
+  permitting explicit file or example subsets, mutation discovery and non-agent
+  full-suite execution. Legacy wording corrections SHALL apply to trusted
+  templates before interpolation and SHALL preserve supplied variable content.
+  *Code:* `PromptAssembly::Sections::SafetyRules`, `Containers::QualityHooks`,
+  `Paid::AgentTestScope`.
+  *Test:* `spec/services/containers/git_operations_spec.rb`,
+  `spec/services/containers/quality_hooks_spec.rb`,
+  `spec/paid/agent_test_scope_spec.rb`,
+  `spec/services/prompt_assembly/sections/safety_rules_local_verification_spec.rb`.
+
 - [x] **QUALITY-LOOPS-011** — After a review-goal agent returns, Paid SHALL
   retain change detection and normal review completion without running coding
   pre-commit requirements or automatically committing workspace changes.
@@ -58,8 +79,9 @@
   Elixir/Phoenix) has no running database service container, the installed
   container quality hooks SHALL replace that language's test and mutation
   commands with no-ops so commits are not trapped behind infrastructure-dependent
-  hook failures. Non-DB languages keep their test hooks; in a polyglot repo only
-  the DB-dependent languages are gated. The same database-availability signal
+  hook failures. Automatic full-suite hooks remain disabled for all languages
+  (QUALITY-LOOPS-013); in a polyglot repo only DB-dependent focused verification
+  is gated. The same database-availability signal
   SHALL drive prompt construction (issue/PR instructions, safety rules, and
   test-command resolution) so the prompt and the pre-commit hook do not tell
   the agent contradictory things about whether database-dependent verification

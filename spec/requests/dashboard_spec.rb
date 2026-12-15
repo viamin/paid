@@ -241,7 +241,7 @@ RSpec.describe "Dashboard" do
       end
 
       it "shows the run phase breakdown section via metrics frame" do
-        get dashboard_metrics_path(time_range: "cumulative")
+        get dashboard_metrics_path(time_range: "cumulative"), headers: { "Turbo-Frame" => "dashboard-metrics" }
 
         expect(response.body).to include("Run Phase Breakdown")
         expect(response.body).to include("Average End-to-End Composition")
@@ -252,7 +252,7 @@ RSpec.describe "Dashboard" do
         create(:agent_run, :completed, project: project, created_at: 1.day.ago)
         create(:agent_run, :failed, project: project, created_at: 1.day.ago)
 
-        get dashboard_metrics_path(time_range: "cumulative")
+        get dashboard_metrics_path(time_range: "cumulative"), headers: { "Turbo-Frame" => "dashboard-metrics" }
 
         doc = Nokogiri::HTML(response.body)
         chart = doc.at_css("div#daily-runs-chart")
@@ -349,7 +349,7 @@ RSpec.describe "Dashboard" do
       it "renders the recent activity frame with the activity stream" do
         create(:agent_run, project: project, status: "completed", completed_at: 1.minute.ago, duration_seconds: 42)
 
-        get dashboard_recent_activity_path
+        get dashboard_recent_activity_path, headers: { "Turbo-Frame" => "dashboard-recent-activity" }
 
         doc = Nokogiri::HTML(response.body)
         expect(doc.at_css("turbo-frame#dashboard-recent-activity #activity-stream")).to be_present
@@ -360,7 +360,7 @@ RSpec.describe "Dashboard" do
         reason = "This issue is no longer eligible for automatic work. It will be queued again when it becomes eligible."
         create(:agent_run, :cancelled, project: project, completed_at: 1.minute.ago, error_message: reason)
 
-        get dashboard_recent_activity_path
+        get dashboard_recent_activity_path, headers: { "Turbo-Frame" => "dashboard-recent-activity" }
 
         expect(response.body).to include(reason)
         expect(response.body).not_to match(/RDR-\d{3}/)
@@ -401,7 +401,7 @@ RSpec.describe "Dashboard" do
           )
         ])
 
-        get dashboard_auth_health_path
+        get dashboard_auth_health_path, headers: { "Turbo-Frame" => "dashboard-auth-health" }
 
         doc = Nokogiri::HTML(response.body)
         frame = doc.at_css("turbo-frame#dashboard-auth-health")
@@ -427,7 +427,7 @@ RSpec.describe "Dashboard" do
           )
         ])
 
-        get dashboard_auth_health_path
+        get dashboard_auth_health_path, headers: { "Turbo-Frame" => "dashboard-auth-health" }
 
         document = Nokogiri::HTML(response.body)
         review_link = document.at_css(%([data-testid='dashboard-auth-health-banner'] a[href="#{runners_path}"]))
@@ -490,7 +490,7 @@ RSpec.describe "Dashboard" do
         create(:agent_run, :queued, project: owned_project, issue: visible_issue, created_at: 2.minutes.ago)
         create(:agent_run, :queued, :manual, project: hidden_project, created_at: 1.minute.ago)
 
-        get dashboard_queue_preview_path
+        get dashboard_queue_preview_path, headers: { "Turbo-Frame" => "dashboard-queue-preview" }
         doc = Nokogiri::HTML(response.body)
         queue_section = doc.at_xpath("//h3[normalize-space(text())='Upcoming Queue']/ancestor::div[contains(@class, 'rounded-lg')][1]")
 
@@ -511,7 +511,7 @@ RSpec.describe "Dashboard" do
         issue = create(:issue, project: project, github_number: 91, title: "Cancel from the queue")
         run = create(:agent_run, :queued, project: project, issue: issue, created_at: 2.minutes.ago)
 
-        get dashboard_queue_preview_path
+        get dashboard_queue_preview_path, headers: { "Turbo-Frame" => "dashboard-queue-preview" }
 
         document = Nokogiri::HTML(response.body)
         queue_section = document.at_xpath("//h3[normalize-space(text())='Upcoming Queue']/ancestor::div[contains(@class, 'rounded-lg')][1]")
@@ -530,7 +530,7 @@ RSpec.describe "Dashboard" do
         issue = create(:issue, project: project, github_number: 92, title: "Navigate from the queue")
         run = create(:agent_run, :queued, project: project, issue: issue, created_at: 2.minutes.ago)
 
-        get dashboard_queue_preview_path
+        get dashboard_queue_preview_path, headers: { "Turbo-Frame" => "dashboard-queue-preview" }
 
         document = Nokogiri::HTML(response.body)
         queue_section = document.at_xpath("//h3[normalize-space(text())='Upcoming Queue']/ancestor::div[contains(@class, 'rounded-lg')][1]")
@@ -548,7 +548,7 @@ RSpec.describe "Dashboard" do
         viewer_project = create(:project, account: account, created_by: viewer, owner: "viewer-octo", repo: "queue")
         run = create(:agent_run, :queued, project: viewer_project, created_at: 2.minutes.ago)
 
-        get dashboard_queue_preview_path
+        get dashboard_queue_preview_path, headers: { "Turbo-Frame" => "dashboard-queue-preview" }
 
         document = Nokogiri::HTML(response.body)
         queue_section = document.at_xpath("//h3[normalize-space(text())='Upcoming Queue']/ancestor::div[contains(@class, 'rounded-lg')][1]")
@@ -565,7 +565,7 @@ RSpec.describe "Dashboard" do
 
         create(:agent_run, :queued, :manual, project: orphaned_project)
 
-        get dashboard_queue_preview_path
+        get dashboard_queue_preview_path, headers: { "Turbo-Frame" => "dashboard-queue-preview" }
 
         expect(response.body).to include("fallback-owner/orphaned-repo")
       end
@@ -574,7 +574,7 @@ RSpec.describe "Dashboard" do
         create(:agent_run, project: project, status: "running", started_at: 5.minutes.ago)
         create(:agent_run, project: project, status: "completed", completed_at: 1.minute.ago, duration_seconds: 42)
 
-        get dashboard_recent_activity_path
+        get dashboard_recent_activity_path, headers: { "Turbo-Frame" => "dashboard-recent-activity" }
 
         expect(response.body).to include(project.full_name)
         expect(response.body).to include("42s")
@@ -599,7 +599,7 @@ RSpec.describe "Dashboard" do
         create(:knowledge_run, :completed, project: project, operation_type: "embedding", final_runner: "openai")
         create(:knowledge_run, :failed, :decision_drafting, project: project, runner_attempts: [ { "runner" => "claude" } ])
 
-        get dashboard_knowledge_stats_path
+        get dashboard_knowledge_stats_path, headers: { "Turbo-Frame" => "dashboard-knowledge-stats" }
 
         expect(response.body).to include("Runner Health")
         expect(response.body).to include("Unavailable")
@@ -612,7 +612,7 @@ RSpec.describe "Dashboard" do
         create(:runner_state, :rate_limited, user: user, runner_name: user.settings.kb_embedding_runner)
         create(:runner_state, :circuit_open, user: user, runner_name: user.settings.kb_chat_runner)
 
-        get dashboard_knowledge_stats_path
+        get dashboard_knowledge_stats_path, headers: { "Turbo-Frame" => "dashboard-knowledge-stats" }
 
         expect(response.body).to include("Knowledge capabilities are unavailable because no configured runner is both ready and operational.")
         expect(response.body).not_to include("Knowledge capabilities are degraded while one runner group remains available.")
@@ -758,7 +758,7 @@ RSpec.describe "Dashboard" do
 
         get dashboard_path
         shell = response.body
-        get dashboard_queue_preview_path
+        get dashboard_queue_preview_path, headers: { "Turbo-Frame" => "dashboard-queue-preview" }
 
         body = response.body
         expect(shell.index("Quality-paused projects")).to be < shell.index(%(id="dashboard-queue-preview"))
@@ -776,7 +776,7 @@ RSpec.describe "Dashboard" do
         get dashboard_path
         expect(response.body).to include("Quality-paused projects")
 
-        get dashboard_queue_preview_path
+        get dashboard_queue_preview_path, headers: { "Turbo-Frame" => "dashboard-queue-preview" }
         expect(response.body).to include("No queued runs for your projects.")
       end
 
@@ -827,7 +827,7 @@ RSpec.describe "Dashboard" do
           title: "Ship the thing",
           github_updated_at: 3.minutes.ago)
 
-        get dashboard_recent_activity_path
+        get dashboard_recent_activity_path, headers: { "Turbo-Frame" => "dashboard-recent-activity" }
 
         expect(response.body).to include("PR ##{merged_pr.github_number}")
         expect(response.body).to include("Ship the thing")
@@ -843,7 +843,7 @@ RSpec.describe "Dashboard" do
           metadata: { resumed_by_user_email: "operator@example.com" },
           created_at: 5.minutes.ago)
 
-        get dashboard_recent_activity_path
+        get dashboard_recent_activity_path, headers: { "Turbo-Frame" => "dashboard-recent-activity" }
 
         expect(response.body).to include("Automatic work paused by quality gate")
         expect(response.body).to include("32.0% below 50.0%")
@@ -892,7 +892,7 @@ RSpec.describe "Dashboard" do
     before { sign_in user }
 
     it "returns metrics partial within a turbo frame" do
-      get dashboard_metrics_path(time_range: "7d")
+      get dashboard_metrics_path(time_range: "7d"), headers: { "Turbo-Frame" => "dashboard-metrics" }
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("dashboard-metrics")
@@ -903,7 +903,7 @@ RSpec.describe "Dashboard" do
       project = create(:project, account: account, total_cost_cents: 1_234_567_890)
       create(:agent_run, :completed, project: project, cost_cents: 1_234_567_890, tokens_input: 1)
 
-      get dashboard_metrics_path(time_range: "7d")
+      get dashboard_metrics_path(time_range: "7d"), headers: { "Turbo-Frame" => "dashboard-metrics" }
 
       expect(response.body.scan("$12,345,678.90").length).to eq(4)
       expect(response.body).not_to include("$12345678.90")
@@ -914,7 +914,7 @@ RSpec.describe "Dashboard" do
       create(:agent_run, :completed, project: project, created_at: 1.day.ago)
       create(:agent_run, :failed, project: project, created_at: 1.day.ago)
 
-      get dashboard_metrics_path(time_range: "7d")
+      get dashboard_metrics_path(time_range: "7d"), headers: { "Turbo-Frame" => "dashboard-metrics" }
 
       doc = Nokogiri::HTML(response.body)
       chart = doc.at_css("div#daily-runs-chart")
@@ -928,7 +928,7 @@ RSpec.describe "Dashboard" do
       project = create(:project, account: account)
       create(:agent_run, :completed, project: project, created_at: 1.day.ago)
 
-      get dashboard_metrics_path(time_range: "7d")
+      get dashboard_metrics_path(time_range: "7d"), headers: { "Turbo-Frame" => "dashboard-metrics" }
 
       doc = Nokogiri::HTML(response.body)
       chart = doc.at_css("div#daily-runs-chart[data-controller~='chartkick']")
@@ -944,7 +944,7 @@ RSpec.describe "Dashboard" do
     end
 
     it "defaults to cumulative when time_range is invalid" do
-      get dashboard_metrics_path(time_range: "invalid")
+      get dashboard_metrics_path(time_range: "invalid"), headers: { "Turbo-Frame" => "dashboard-metrics" }
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("dashboard-metrics")
@@ -958,7 +958,7 @@ RSpec.describe "Dashboard" do
     before { sign_in user }
 
     it "returns performance partial within a turbo frame" do
-      get dashboard_performance_path(status: "all", goal: "all")
+      get dashboard_performance_path(status: "all", goal: "all"), headers: { "Turbo-Frame" => "dashboard-performance" }
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("dashboard-performance")
@@ -966,14 +966,14 @@ RSpec.describe "Dashboard" do
     end
 
     it "accepts status and goal filters" do
-      get dashboard_performance_path(status: "completed", goal: "create_pr")
+      get dashboard_performance_path(status: "completed", goal: "create_pr"), headers: { "Turbo-Frame" => "dashboard-performance" }
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("dashboard-performance")
     end
 
     it "defaults invalid filters to all" do
-      get dashboard_performance_path(status: "invalid", goal: "invalid")
+      get dashboard_performance_path(status: "invalid", goal: "invalid"), headers: { "Turbo-Frame" => "dashboard-performance" }
 
       expect(response).to have_http_status(:ok)
     end
@@ -986,7 +986,7 @@ RSpec.describe "Dashboard" do
     before { sign_in user }
 
     it "returns knowledge stats partial within a turbo frame" do
-      get dashboard_knowledge_stats_path
+      get dashboard_knowledge_stats_path, headers: { "Turbo-Frame" => "dashboard-knowledge-stats" }
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("dashboard-knowledge-stats")
@@ -1004,7 +1004,7 @@ RSpec.describe "Dashboard" do
     it "returns the eligibility breakdown partial within a turbo frame" do
       create(:issue, project: project, github_state: "open", paid_state: "new")
 
-      get dashboard_eligibility_breakdown_path
+      get dashboard_eligibility_breakdown_path, headers: { "Turbo-Frame" => "dashboard-eligibility-breakdown" }
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("dashboard-eligibility-breakdown")
@@ -1018,7 +1018,7 @@ RSpec.describe "Dashboard" do
       create(:issue, project: project, github_state: "open", paid_state: "new")
       create(:issue, project: second_project, github_state: "open", paid_state: "new")
 
-      queries = capture_queries { get dashboard_eligibility_breakdown_path }
+      queries = capture_queries { get dashboard_eligibility_breakdown_path, headers: { "Turbo-Frame" => "dashboard-eligibility-breakdown" } }
 
       cycle_edge_queries = queries.count do |sql|
         sql.include?('SELECT "issue_dependencies"."id", "issue_dependencies"."issue_id", ' \
@@ -1030,7 +1030,7 @@ RSpec.describe "Dashboard" do
     it "links the needs-input count to the dashboard queue" do
       create(:issue, :needs_input, project: project, needs_input_questions: [ "What should happen?" ])
 
-      get dashboard_eligibility_breakdown_path
+      get dashboard_eligibility_breakdown_path, headers: { "Turbo-Frame" => "dashboard-eligibility-breakdown" }
 
       document = Nokogiri::HTML(response.body)
       link = document.at_css(%(a[href="#{inbox_path(project_id: project.id, kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND)}"]))
@@ -1048,7 +1048,7 @@ RSpec.describe "Dashboard" do
       create(:issue_dependency, issue: dependent, depends_on_issue: blocker)
       create(:issue_dependency, issue: dependent, depends_on_issue: second_blocker)
 
-      get dashboard_eligibility_breakdown_path
+      get dashboard_eligibility_breakdown_path, headers: { "Turbo-Frame" => "dashboard-eligibility-breakdown" }
 
       document = Nokogiri::HTML(response.body)
       held_issue = document.at_css("[data-testid='held-issue-#{dependent.id}']")
@@ -1069,7 +1069,7 @@ RSpec.describe "Dashboard" do
       amendment = create(:design_amendment, project: project)
       create(:design_amendment_pause, design_amendment: amendment, issue: issue)
 
-      get dashboard_eligibility_breakdown_path
+      get dashboard_eligibility_breakdown_path, headers: { "Turbo-Frame" => "dashboard-eligibility-breakdown" }
 
       held_issue = Nokogiri::HTML(response.body).at_css("[data-testid='held-issue-#{issue.id}']")
       feature_intents.each do |feature_intent|
@@ -1097,7 +1097,7 @@ RSpec.describe "Dashboard" do
           reconciliation: { "no_progress" => revisions })
       end
 
-      get dashboard_eligibility_breakdown_path
+      get dashboard_eligibility_breakdown_path, headers: { "Turbo-Frame" => "dashboard-eligibility-breakdown" }
 
       diagnostic = Nokogiri::HTML(response.body).at_css("[data-testid='held-diagnostic-#{issue.id}']")
       expect(diagnostic.text).to include("Held reason: repeated_no_progress_create_pr")
@@ -1109,7 +1109,7 @@ RSpec.describe "Dashboard" do
     it "explains eligible work that has not reached the scheduler queue" do
       create(:issue, project: project, github_state: "open", paid_state: "new")
 
-      get dashboard_eligibility_breakdown_path
+      get dashboard_eligibility_breakdown_path, headers: { "Turbo-Frame" => "dashboard-eligibility-breakdown" }
 
       expect(response.body).to include("eligible but not queued")
       expect(Nokogiri::HTML(response.body).css("span").count { |span| span.text.strip == "1 eligible but not queued" }).to eq(1)
@@ -1121,7 +1121,7 @@ RSpec.describe "Dashboard" do
       create(:agent_run, :paused, project: project, issue: paused_issue)
       create(:agent_run, :queued, :with_custom_prompt, project: project)
 
-      get dashboard_eligibility_breakdown_path
+      get dashboard_eligibility_breakdown_path, headers: { "Turbo-Frame" => "dashboard-eligibility-breakdown" }
 
       expect(response.body).to include("1 paused run")
       expect(response.body).not_to include("1 queued run")
@@ -1134,7 +1134,7 @@ RSpec.describe "Dashboard" do
       create(:agent_run, :paused, project: project, issue: paused_issue)
       create(:agent_run, :running, project: project, issue: active_issue)
 
-      get dashboard_eligibility_breakdown_path
+      get dashboard_eligibility_breakdown_path, headers: { "Turbo-Frame" => "dashboard-eligibility-breakdown" }
 
       expect(response.body).to include("1 paused run")
       expect(response.body).not_to include("Active work; no waiting backlog")
@@ -1144,7 +1144,7 @@ RSpec.describe "Dashboard" do
     it "reports unknown coverage when the diagnostic query is unavailable" do
       allow(Dashboard::EligibilityBreakdown).to receive(:call).and_raise(ActiveRecord::ConnectionNotEstablished)
 
-      get dashboard_eligibility_breakdown_path
+      get dashboard_eligibility_breakdown_path, headers: { "Turbo-Frame" => "dashboard-eligibility-breakdown" }
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("Queue diagnosis unavailable")
@@ -1154,7 +1154,7 @@ RSpec.describe "Dashboard" do
     it "does not represent unexpected Active Record errors as unavailable coverage" do
       allow(Dashboard::EligibilityBreakdown).to receive(:call).and_raise(ActiveRecord::RecordNotFound)
 
-      get dashboard_eligibility_breakdown_path
+      get dashboard_eligibility_breakdown_path, headers: { "Turbo-Frame" => "dashboard-eligibility-breakdown" }
 
       expect(response).to have_http_status(:not_found)
     end
@@ -1270,7 +1270,7 @@ RSpec.describe "Dashboard" do
     it "returns the orchestration decision metrics partial within a turbo frame" do
       create_decision_metric(project: project, created_at: Time.current)
 
-      get dashboard_decision_metrics_path(time_range: "cumulative")
+      get dashboard_decision_metrics_path(time_range: "cumulative"), headers: { "Turbo-Frame" => "dashboard-decision-metrics" }
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("dashboard-decision-metrics")
@@ -1282,7 +1282,7 @@ RSpec.describe "Dashboard" do
     end
 
     it "shows an empty state when no orchestration decisions exist" do
-      get dashboard_decision_metrics_path(time_range: "cumulative")
+      get dashboard_decision_metrics_path(time_range: "cumulative"), headers: { "Turbo-Frame" => "dashboard-decision-metrics" }
 
       expect(response.body).to include("No orchestration decisions yet")
       expect(response.body).to include("Decision metrics will appear after workflows, retries, and agent selection paths emit orchestration events.")
@@ -1291,7 +1291,7 @@ RSpec.describe "Dashboard" do
     it "shows a low-data message when the sample is too small for stable comparisons" do
       create_decision_metric(project: project, created_at: 1.day.ago)
 
-      get dashboard_decision_metrics_path(time_range: "7d")
+      get dashboard_decision_metrics_path(time_range: "7d"), headers: { "Turbo-Frame" => "dashboard-decision-metrics" }
 
       expect(response.body).to include("Treat trend and context comparisons as directional until more data arrives.")
       expect(response.body).to include("Only 1 orchestration decision across 1 project match this window.")
@@ -1304,7 +1304,7 @@ RSpec.describe "Dashboard" do
       create_external_decision_metric(created_at: 1.day.ago)
       create_out_of_window_decision_metric(project: project, created_at: 45.days.ago)
 
-      get dashboard_decision_metrics_path(time_range: "7d")
+      get dashboard_decision_metrics_path(time_range: "7d"), headers: { "Turbo-Frame" => "dashboard-decision-metrics" }
 
       document = Nokogiri::HTML(response.body)
       actor_headers = document.css("table thead th").map { |header| header.text.squish }
@@ -1324,7 +1324,7 @@ RSpec.describe "Dashboard" do
       create_decision_metric(project: project, created_at: 2.days.ago)
       create_decision_metric(project: project, created_at: 1.day.ago, decision_status: "failed", agent_run_traits: [ :failed ])
 
-      get dashboard_decision_metrics_path(time_range: "7d")
+      get dashboard_decision_metrics_path(time_range: "7d"), headers: { "Turbo-Frame" => "dashboard-decision-metrics" }
 
       doc = Nokogiri::HTML(response.body)
       chart = doc.at_css("div#decision-volume-chart[data-controller~='chartkick']")
@@ -1361,7 +1361,7 @@ RSpec.describe "Dashboard" do
     it "renders the cycle time chart with Chartkick Stimulus wiring" do
       allow(Dashboard::PrCycleTimeSeries).to receive(:call).and_return(pr_cycle_time_data)
 
-      get dashboard_pr_cycle_time_path(time_range: "7d")
+      get dashboard_pr_cycle_time_path(time_range: "7d"), headers: { "Turbo-Frame" => "dashboard-pr-cycle-time" }
 
       doc = Nokogiri::HTML(response.body)
       chart = doc.at_css("div#pr-cycle-time-chart[data-controller~='chartkick']")
@@ -1382,7 +1382,7 @@ RSpec.describe "Dashboard" do
     before { sign_in user }
 
     it "returns queue health partial within a turbo frame" do
-      get dashboard_queue_health_path
+      get dashboard_queue_health_path, headers: { "Turbo-Frame" => "dashboard-queue-health" }
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("dashboard-queue-health")
@@ -1397,7 +1397,7 @@ RSpec.describe "Dashboard" do
       )
       allow(Scaling::QueueMonitor).to receive(:cached_for_account).with(account).and_return(queue_health)
 
-      get dashboard_queue_health_path
+      get dashboard_queue_health_path, headers: { "Turbo-Frame" => "dashboard-queue-health" }
 
       expect(Scaling::QueueMonitor).to have_received(:cached_for_account).with(account)
     end
@@ -1413,7 +1413,7 @@ RSpec.describe "Dashboard" do
       runner = user.runners.find_by!(runner_key: Runner.default_runner_key, auth_type: "subscription")
       create(:runner_state, :rate_limited, user: user, runner_name: runner.state_key)
 
-      get dashboard_runner_health_path
+      get dashboard_runner_health_path, headers: { "Turbo-Frame" => "dashboard-runner-health" }
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("dashboard-runner-health")
@@ -1439,7 +1439,7 @@ RSpec.describe "Dashboard" do
         )
       end
 
-      get dashboard_runner_health_path
+      get dashboard_runner_health_path, headers: { "Turbo-Frame" => "dashboard-runner-health" }
 
       expect(response.body).to include("2 runners are recovering in half-open mode.")
     end
@@ -1461,7 +1461,7 @@ RSpec.describe "Dashboard" do
       )
       create(:runner_state, user: user, runner_name: "#{runner.state_key}:#{free_model.model_id}", rate_limited_until: 10.minutes.from_now)
 
-      get dashboard_runner_health_path
+      get dashboard_runner_health_path, headers: { "Turbo-Frame" => "dashboard-runner-health" }
 
       expect(response.body).to include("1 of 2 free models available")
       expect(response.body).to include("Add OpenRouter credits")
@@ -1475,7 +1475,7 @@ RSpec.describe "Dashboard" do
     before { sign_in user }
 
     it "returns github credential health partial within a turbo frame" do
-      get dashboard_github_health_path
+      get dashboard_github_health_path, headers: { "Turbo-Frame" => "dashboard-github-health" }
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("dashboard-github-health")
@@ -1494,7 +1494,7 @@ RSpec.describe "Dashboard" do
         rate_limit_observed_at: 1.minute.ago
       )
 
-      get dashboard_github_health_path
+      get dashboard_github_health_path, headers: { "Turbo-Frame" => "dashboard-github-health" }
 
       expect(response.body).to include("my-org")
       expect(response.body).to include("App")
@@ -1512,7 +1512,7 @@ RSpec.describe "Dashboard" do
     it "renders the queue preview inside the dashboard frame" do
       create(:agent_run, :queued, project: project)
 
-      get dashboard_queue_preview_path
+      get dashboard_queue_preview_path, headers: { "Turbo-Frame" => "dashboard-queue-preview" }
 
       expect(response).to have_http_status(:ok)
 

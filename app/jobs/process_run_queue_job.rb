@@ -8,6 +8,10 @@ class ProcessRunQueueJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
   queue_as :within_30_seconds
+  # Queue immediately after a caller persists work so the shared scheduler is
+  # not held until an outer request or job transaction commits.
+  # @spec PARTIAL-CLOSEOUT-067
+  self.enqueue_after_transaction_commit = false
   # @spec RAILS-CONTROL-PLANE-044
   queue_with_priority(-10)
 
@@ -255,6 +259,15 @@ class ProcessRunQueueJob < ApplicationJob
           log_capacity_policy_manual_mode(user, policy_decision)
         end
 
+        # Auth-dependent placement must use the runner actually selected for
+        # this attempt, including a runner resolved by an earlier reroute.
+        # @spec CONTAINER-RUNTIME-089
+        if Containers.host_registry.api_key_default_host.present? && !next_run.native_queue_run?
+          next unless bind_queued_runner(next_run, blocked_runner_ids,
+            disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
+          next unless pin_api_default_runner(next_run)
+        end
+
         host_selection = queue_host_selection(next_run)
         unless host_selection.candidate_hosts.any?
           if host_selection.requirements_error.present?
@@ -374,25 +387,8 @@ class ProcessRunQueueJob < ApplicationJob
         # alternative configured for the same context (agent runs only consider
         # agent-run-enabled runners). Weighting/preference is a soft preference
         # — availability is a hard filter that never blocks work from running.
-        if next_run.runner_unbound?
-          bound_runner = AgentRuns::BindRunner.call(
-            agent_run: next_run,
-            exclude_runner_ids: blocked_runner_ids,
-            disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids]
-          )
-          unless bound_runner
-            # @spec RUNNER-SCHED-008: when all eligible runners are blocked by
-            # time-window restrictions, park the run until the earliest window
-            # opens so StaleRunDetectorJob recovers it automatically.
-            park_until = Runners::TimeWindowPark.call(next_run, exclude_runner_ids: blocked_runner_ids)
-            if park_until
-              park_run_for_time_window(next_run, park_until)
-            else
-              log_no_runnable_runner(next_run)
-            end
-            next
-          end
-        end
+        next unless bind_queued_runner(next_run, blocked_runner_ids,
+          disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
 
         if next_run.runner_id && blocked_runner_ids.include?(next_run.runner_id)
           # Runner already failed preflight earlier this pass — reroute to a
@@ -1618,6 +1614,44 @@ class ProcessRunQueueJob < ApplicationJob
     end
     accounting[:started_reserved][host] += admission[:estimated_memory_per_run_bytes].to_i
     accounting[:snapshot].record_started_run(agent_run, host:, started_at: agent_run.provisioning_started_at || Time.current)
+  end
+
+  # @spec CONTAINER-RUNTIME-089
+  def bind_queued_runner(agent_run, blocked_runner_ids, disabled_runner_ids:)
+    return true unless agent_run.runner_unbound?
+
+    runner = AgentRuns::BindRunner.call(agent_run: agent_run,
+      exclude_runner_ids: blocked_runner_ids, disabled_runner_ids: disabled_runner_ids)
+    return true if runner
+
+    park_until = Runners::TimeWindowPark.call(agent_run, exclude_runner_ids: blocked_runner_ids)
+    if park_until
+      park_run_for_time_window(agent_run, park_until)
+    else
+      log_no_runnable_runner(agent_run)
+    end
+    false
+  end
+
+  # @spec CONTAINER-RUNTIME-089
+  def pin_api_default_runner(agent_run)
+    agent_run.with_lock do
+      next false unless agent_run.queued? && !agent_run.claimed?
+      next true if agent_run.container_id.present? || agent_run.runner&.auth_type != "api_key"
+
+      selection = agent_run.container_host_selection
+      next true if selection["explicit_host"].present? || selection["preferred_host"].present?
+
+      host = Containers.host_registry.api_key_default_host
+      metadata = agent_run.external_metadata.merge(
+        "runner_selection_mode" => "selected_only",
+        "container_host_selection" => {
+          "preferred_host" => host, "fallback" => "disabled", "source" => "api_runner_default"
+        }
+      )
+      agent_run.update!(external_metadata: metadata)
+      true
+    end
   end
 
   def queue_host_selection(agent_run)
