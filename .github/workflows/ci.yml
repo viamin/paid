@@ -306,9 +306,9 @@ jobs:
         options: >-
           --shm-size=512m
           --health-cmd="pg_isready -U postgres"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=30
     env:
       BUNDLE_FROZEN: "true"
       RAILS_ENV: test
@@ -465,9 +465,9 @@ jobs:
         options: >-
           --shm-size=512m
           --health-cmd="pg_isready -U postgres"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=30
       qdrant:
         image: qdrant/qdrant:v1.13.2
         ports:
@@ -886,9 +886,9 @@ jobs:
         options: >-
           --shm-size=512m
           --health-cmd="pg_isready -U postgres"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=30
       qdrant:
         image: qdrant/qdrant:v1.13.2
         ports:
@@ -1448,9 +1448,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd="pg_isready -U postgres"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=30
 
     env:
       BUNDLE_FROZEN: "true"
@@ -1613,9 +1613,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd="pg_isready -U postgres"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=30
 
     env:
       BUNDLE_FROZEN: "true"
@@ -1816,9 +1816,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd="pg_isready -U postgres"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=30
 
     env:
       BUNDLE_FROZEN: "true"
@@ -1954,9 +1954,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd="pg_isready -U postgres"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=30
       qdrant:
         image: qdrant/qdrant:v1.13.2
         ports:
