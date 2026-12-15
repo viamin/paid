@@ -2974,8 +2974,7 @@ RSpec.describe ProcessRunQueueJob do
               max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
             if fallback == "capacity_aware"
               project.created_by.settings.update!(max_concurrent_runs: 1)
-              create(:agent_run, :running, project: project, container_host: "elguapo")
-              create(:agent_run, :running, project: project, container_host: "aws-runner-1")
+              create_host_saturation_runs("elguapo" => 1, "aws-runner-1" => 1)
             end
             queued
             denied_policy = sampling_budget_blocked_decision
