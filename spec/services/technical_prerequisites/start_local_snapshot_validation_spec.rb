@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "ostruct"
 
 RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   let(:project) { create(:project) }
@@ -8,6 +9,10 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   let(:actor) { create(:user, :owner, account: project.account) }
   let(:requirement) { create(:pre_commit_requirement, project:, account: project.account, run_before_commit: false) }
   let(:patch) { "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n" }
+
+  before do
+    allow(project.client).to receive(:commit).and_return(OpenStruct.new(sha: "a" * 40))
+  end
 
   def submit(**overrides)
     described_class.call(**{ project:, issue:, actor:, requirement:, parent_revision: "a" * 40,
@@ -380,5 +385,26 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   # @spec PARTIAL-CLOSEOUT-072
   it "rejects an operator outside the project tenant" do
     expect { submit(actor: create(:user, account: create(:account))) }.not_to change(AgentRun, :count)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a parent revision that does not resolve in this project's repository" do
+    allow(project.client).to receive(:commit).and_raise(GithubClient::NotFoundError)
+
+    result = nil
+    expect { result = submit(parent_revision: "b" * 40) }.not_to change(AgentRun, :count)
+
+    expect(result).not_to be_success
+    expect(result.message).to eq("The parent revision is not available in this project's repository.")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a parent revision when repository resolution is unavailable" do
+    allow(project.client).to receive(:commit).and_raise(GithubClient::Error, "upstream unavailable")
+
+    result = submit
+
+    expect(result).not_to be_success
+    expect(result.message).to eq("The parent revision is not available in this project's repository.")
   end
 end

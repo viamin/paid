@@ -1473,7 +1473,11 @@ patch against an immutable parent revision for technical-prerequisite QA. The
 project agent-runs boundary admits the submission and persists the parent,
 patch digest and bytes, reviewed command,
 criterion, tested paths, actor, and any selected prepared-image identity on a
-synthetic native validation run. It uses the same `ProcessRunQueueJob` admission
+synthetic native validation run. Admission resolves the submitted parent
+revision through the project's repository credential, so a well-formed SHA
+that does not exist in this project's repository is rejected before a run is
+created; execution still fetches and rechecks the pinned commit itself. It
+uses the same `ProcessRunQueueJob` admission
 and native execution job as all other technical validations; capacity deferral
 therefore retains the same queued run rather than introducing polling or a
 second executor.

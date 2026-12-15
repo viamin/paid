@@ -1650,7 +1650,9 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   with a recorded immutable parent revision, digest, reviewed command, and
   criterion, Paid SHALL retain those identities on one synthetic technical-
   prerequisite validation run and submit it through the ordinary shared
-  scheduler. Paid SHALL reject cross-project actors or issues, digest mismatch,
+  scheduler. Paid SHALL reject cross-project actors or issues, parent
+  revisions that do not resolve through the project's repository credential,
+  digest mismatch,
   traversal, credential-bearing paths, links, binary patches, unsafe modes,
   oversized input, hunk bodies that diverge from their declared line counts,
   and parent/patch races before execution. The isolated

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "ostruct"
 
 RSpec.describe TechnicalPrerequisiteValidationJob do
   include NativeQueueSpecHelpers
@@ -110,6 +111,10 @@ RSpec.describe TechnicalPrerequisiteValidationJob do
       TechnicalPrerequisites::StartLocalSnapshotValidation.call(project:, issue: create(:issue, project:), actor: operator,
         requirement:, parent_revision: "a" * 40, patch:, patch_sha256: Digest::SHA256.hexdigest(patch),
         criterion: "Reviewed fixture behavior").agent_run
+    end
+
+    before do
+      allow(project.client).to receive(:commit).and_return(OpenStruct.new(sha: "a" * 40))
     end
 
     # @spec PARTIAL-CLOSEOUT-072

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "ostruct"
 
 RSpec.describe "AgentRuns" do
   # @spec TEST-SUITE-017
@@ -12,7 +13,13 @@ RSpec.describe "AgentRuns" do
   end
 
   describe "POST /projects/:project_id/agent_runs/validate_local_snapshot" do
-    before { sign_in user }
+    let(:github_client) { instance_double(GithubClient) }
+
+    before do
+      sign_in user
+      allow(GithubClient).to receive(:new).and_return(github_client)
+      allow(github_client).to receive(:commit).and_return(OpenStruct.new(sha: "a" * 40))
+    end
 
     # @spec PARTIAL-CLOSEOUT-072
     it "queues an authorized local snapshot validation" do
@@ -35,6 +42,28 @@ RSpec.describe "AgentRuns" do
       expect(run).to have_attributes(project: project, issue: issue, status: "queued",
         goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, synthetic: true)
       expect(response).to redirect_to(project_agent_run_path(project, run))
+    end
+
+    # @spec PARTIAL-CLOSEOUT-072
+    it "rejects a parent revision that does not resolve in the project's repository" do
+      issue = create(:issue, project: project)
+      requirement = create(:pre_commit_requirement, project: project, account: account, run_before_commit: false)
+      patch = "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n"
+      allow(github_client).to receive(:commit).and_raise(GithubClient::NotFoundError)
+
+      expect {
+        post validate_local_snapshot_project_agent_runs_path(project), params: {
+          issue_id: issue.id,
+          requirement_id: requirement.id,
+          parent_revision: "b" * 40,
+          patch: patch,
+          patch_sha256: Digest::SHA256.hexdigest(patch),
+          criterion: "Private repair QA"
+        }
+      }.not_to change(AgentRun, :count)
+
+      expect(response).to redirect_to(dashboard_path)
+      expect(flash[:alert]).to eq("The parent revision is not available in this project's repository.")
     end
 
     # @spec PARTIAL-CLOSEOUT-072

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest"
+require "faraday"
 
 module TechnicalPrerequisites
   # Queues a private, immutable patch for execution only in a validation container.
@@ -23,6 +24,7 @@ module TechnicalPrerequisites
       return failure("Project update permission is required.") unless ProjectPolicy.new(actor, project).update?
       return failure("Select an issue in this project.") unless issue&.project_id == project.id
       return failure("Select an immutable parent revision and explicit validation criterion.") unless REVISION.match?(parent_revision.to_s) && criterion.present?
+      return failure("The parent revision is not available in this project's repository.") unless parent_revision_resolves?
       return failure("Select an enabled non-performance recipe for this project.") unless reviewed_requirement?
       return failure("The local snapshot is not a bounded, digest-verified safe patch.") unless snapshot.valid?
       environment = prepared_environment
@@ -49,6 +51,17 @@ module TechnicalPrerequisites
     attr_reader :project, :issue, :actor, :requirement, :parent_revision, :patch, :patch_sha256, :criterion, :prepared_image_id
 
     def snapshot = @snapshot ||= Patch.new(patch:, sha256: patch_sha256)
+
+    # Admission resolves the pinned revision through the project's repository
+    # credential so a well-formed SHA from another repository is rejected
+    # before a run is created; execution still fetches and rechecks the pinned
+    # commit itself.
+    # @spec PARTIAL-CLOSEOUT-072
+    def parent_revision_resolves?
+      project.client.commit(project.full_name, parent_revision).sha.to_s.casecmp?(parent_revision)
+    rescue GithubClient::Error, Faraday::Error
+      false
+    end
 
     def reviewed_requirement?
       requirement.check_type != "performance_measurement" && requirement.command.is_a?(String) && requirement.command.present? &&
