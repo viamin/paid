@@ -2964,32 +2964,43 @@ RSpec.describe ProcessRunQueueJob do
 
       # @spec CONTAINER-RUNTIME-090
       %w[first_healthy capacity_aware].each do |fallback|
-        it "preserves a hard host-policy denial during #{fallback} fallback" do
-          stub_multi_host_registry(build_host_registry(fallback_policy: fallback))
-          project = create(:project)
-          project.created_by.settings.update!(run_concurrency_mode: "auto",
-            max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
-          queued = create_preferred_host_run(project: project, host: "local", fallback: fallback)
-          denied_policy = sampling_budget_blocked_decision
-          healthy_policy = local_auto_decision
-          allow(Capacity::DockerSnapshot).to receive(:call) { |backend:| backend.identifier }
-          allow(Capacity::Policy).to receive(:call) do |snapshot:, ci:|
-            snapshot == "local" ? denied_policy : healthy_policy
+        context "with #{fallback} host-policy fallback" do
+          let(:project) { create(:project) }
+          let(:queued) { create_preferred_host_run(project: project, host: "local", fallback: fallback) }
+
+          before do
+            stub_multi_host_registry(build_host_registry(fallback_policy: fallback))
+            project.created_by.settings.update!(run_concurrency_mode: "auto",
+              max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
+            if fallback == "capacity_aware"
+              project.created_by.settings.update!(max_concurrent_runs: 1)
+              create(:agent_run, :running, project: project, container_host: "elguapo")
+              create(:agent_run, :running, project: project, container_host: "aws-runner-1")
+            end
+            queued
+            denied_policy = sampling_budget_blocked_decision
+            healthy_policy = local_auto_decision
+            allow(Capacity::DockerSnapshot).to receive(:call) { |backend:| backend.identifier }
+            allow(Capacity::Policy).to receive(:call) do |snapshot:, ci:|
+              snapshot == "local" ? denied_policy : healthy_policy
+            end
+            allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+              auto_mode_snapshot.merge(effective_agent_budget_bytes: 16.gigabytes)
+            )
           end
-          allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
-            auto_mode_snapshot.merge(effective_agent_budget_bytes: 16.gigabytes)
-          )
 
-          described_class.new.perform
+          it "preserves a hard host-policy denial during #{fallback} fallback" do
+            described_class.new.perform
 
-          expect(queued.reload.temporal_workflow_id).to be_present
-          expect(queued.external_metadata["planned_container_host"]).not_to eq("local")
-          expect(Capacity::DockerSnapshot).to have_received(:call).with(backend: Containers.backend_for("local")).once
+            expect(queued.reload.temporal_workflow_id).to be_present
+            expect(queued.external_metadata["planned_container_host"]).not_to eq("local")
+            expect(Capacity::DockerSnapshot).to have_received(:call).with(backend: Containers.backend_for("local")).once
+          end
         end
       end
 
       # @spec CONTAINER-RUNTIME-090
-      it "keeps all-host policy exhaustion blocked during capacity-aware manual fallback" do
+      it "keeps all-host policy exhaustion blocked with capacity-aware placement" do
         stub_multi_host_registry(build_host_registry(fallback_policy: "capacity_aware"))
         project = create(:project)
         project.created_by.settings.update!(run_concurrency_mode: "auto")
@@ -3000,6 +3011,23 @@ RSpec.describe ProcessRunQueueJob do
         described_class.new.perform
 
         expect(queued.reload.temporal_workflow_id).to be_nil
+      end
+
+      # @spec CONTAINER-RUNTIME-090
+      it "retains a cached host-safety denial for a later manual owner" do
+        stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
+        auto_project = create(:project)
+        auto_project.created_by.settings.update!(run_concurrency_mode: "auto")
+        auto_run = create_host_selected_run(project: auto_project, host: "local", created_at: 2.minutes.ago)
+        manual_run = create_host_selected_run(project: create(:project), host: "local", created_at: 1.minute.ago)
+        stub_policy_decision(capacity_blocked_decision)
+        expect(temporal_client).not_to receive(:start_workflow)
+
+        described_class.new.perform
+
+        expect(auto_run.reload.temporal_workflow_id).to be_nil
+        expect(manual_run.reload.temporal_workflow_id).to be_nil
+        expect(Capacity::DockerSnapshot).to have_received(:call).with(backend: Containers.backend_for("local")).once
       end
 
       it "skips the Docker snapshot round trip for manual-only deployments" do

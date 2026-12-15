@@ -850,7 +850,7 @@ class ProcessRunQueueJob < ApplicationJob
       admission_snapshot: admission_snapshot
     )
 
-    if evaluations.any? { |evaluation| !capacity_snapshot_usable_for_balancing?(evaluation[:admission]) }
+    if evaluations.any? { |evaluation| !evaluation[:policy_blocked] && !capacity_snapshot_usable_for_balancing?(evaluation[:admission]) }
       selected_host, admission, manual_decision = select_first_available_host_admission(
         agent_run: agent_run,
         user: user,
@@ -956,9 +956,12 @@ class ProcessRunQueueJob < ApplicationJob
         next {
           candidate_host: candidate_host,
           index: index,
+          policy_blocked: true,
           admission: {
             allowed: false, reason: "insufficient_docker_capacity",
             selected_host: candidate_host, snapshot_available: false,
+            docker_degraded_reasons: policy.degraded_reasons,
+            docker_reason: policy.blocked_reasons.first&.code,
             available_memory_bytes: 0, host_available_slots: 0
           }
         }
@@ -970,7 +973,7 @@ class ProcessRunQueueJob < ApplicationJob
         log_capacity_policy_manual_mode(user, policy, selected_host: candidate_host) if policy
       end
       admission_uses_auto = host_mode != UserSetting::RUN_CONCURRENCY_MODE_MANUAL && user.settings.run_concurrency_auto?
-      docker_snapshot = docker_snapshot_for_host(candidate_host, docker_snapshots_by_host) if admission_uses_auto
+      docker_snapshot = admission_uses_auto ? docker_snapshot_for_host(candidate_host, docker_snapshots_by_host) : nil
       admission = run_admission_for(
         agent_run,
         user,
