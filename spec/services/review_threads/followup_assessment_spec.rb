@@ -34,6 +34,22 @@ RSpec.describe ReviewThreads::FollowupAssessment do
     end
   end
 
+  # @spec FOCUSED-RUN-018
+  it "counts output preserved by a timed-out main-agent attempt as a recorded answer" do
+    run.update!(runners_attempted: [
+      { "success" => false, "error_type" => "timeout", "execution_kind" => "main_agent", "output_chars" => 400 },
+      { "success" => true, "execution_kind" => "main_agent" }
+    ])
+
+    expect(described_class.outcome_for(run).fetch(:agent_answer)).to eq("recorded")
+
+    run.update!(runners_attempted: [ { "success" => false, "error_type" => "timeout", "execution_kind" => "main_agent" } ])
+    expect(described_class.outcome_for(run).fetch(:agent_answer)).to eq("missing")
+
+    run.update!(runners_attempted: [])
+    expect(described_class.outcome_for(run).fetch(:agent_answer)).to eq("unknown")
+  end
+
   # @spec LLM-ROUTING-014
   it "persists process and memory diagnostics without retaining unknown trace fields" do
     requests = [ { category: "provider_unsuccessful", exit_code: 247,

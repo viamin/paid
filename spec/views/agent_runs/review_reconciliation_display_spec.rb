@@ -17,7 +17,7 @@ RSpec.describe "Review reconciliation display", type: :view do
     render partial: "agent_runs/detail", locals: { agent_run: run, quality_metrics: [] }
 
     fragment = Nokogiri::HTML.fragment(rendered)
-    expect(fragment.text).to include("No Git changes", "Agent answer unknown", "1 review thread resolved")
+    expect(fragment.text).to include("No Output", "No Git changes", "Agent answer unknown", "1 review thread resolved")
     expect(fragment.css("h2").map(&:text)).not_to include("Error")
     expect(fragment.at_css("[data-agent-run-status]")["data-agent-run-status"]).to eq("no_output")
   end
@@ -26,7 +26,7 @@ RSpec.describe "Review reconciliation display", type: :view do
   it "shows the same outcome in dashboard activity" do
     render partial: "dashboard/activity_stream", locals: { activity_items: [ run ] }
 
-    expect(rendered).to include("No Git changes", "1 review thread resolved", "No Git changes.")
+    expect(rendered).to include("No Output", "No Git changes", "1 review thread resolved", "No Git changes.")
     expect(rendered).not_to include("no_changes")
   end
 end

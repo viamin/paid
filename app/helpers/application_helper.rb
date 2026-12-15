@@ -69,7 +69,7 @@ module ApplicationHelper
     styles = AGENT_RUN_STATUS_STYLES[status] || AGENT_RUN_STATUS_STYLES["queued"]
     outcome = ReviewThreads::FollowupAssessment.outcome_for(run) if run
     badge = tag.span(
-      outcome ? "No Git changes" : styles[:label],
+      outcome ? "#{styles[:label]} · No Git changes" : styles[:label],
       class: "inline-flex items-center rounded-md #{styles[:bg]} px-2 py-1 text-xs font-medium #{styles[:text]}"
     )
     return badge unless outcome

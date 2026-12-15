@@ -113,7 +113,7 @@ module ReviewThreads
 
     def agent_answer_for(run)
       attempts = Array(run.runners_attempted).select do |attempt|
-        attempt["success"] && (attempt["execution_kind"].blank? || attempt["execution_kind"] == AgentRun::MAIN_AGENT_EXECUTION_KIND)
+        attempt["execution_kind"].blank? || attempt["execution_kind"] == AgentRun::MAIN_AGENT_EXECUTION_KIND
       end
       return "unknown" if attempts.empty?
 
