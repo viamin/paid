@@ -237,6 +237,21 @@ RSpec.describe Runners::HarnessExecutionPlan do
       )
     end
 
+    it "keeps the ordinary external-directory allowlist when the run does not request unattended execution" do
+      runner = create_opencode_runner(
+        api_provider: "openrouter",
+        model: "moonshotai/kimi-k2-0905",
+        api_service_type: "openrouter",
+        api_key: "sk-openrouter-secret"
+      )
+
+      plan = described_class.call(runner: runner, prompt: "ping")
+
+      config = JSON.parse(plan.preparation.file_writes.first.content)
+      expect(config.dig("permission", "external_directory")).to include("/tmp/**" => "allow")
+      expect(plan.env).not_to have_key("OPENCODE_PERMISSION")
+    end
+
     it "writes opencode.json with runner as record, not string" do
       user = create(
         :user,

@@ -1116,6 +1116,7 @@ RSpec.describe Activities::RunAgentActivity do
     end
 
     context "with a direct-outbound OpenCode runner" do
+      # @spec AGENT-HARNESS-009
       it "builds the command through agent-harness runtime preparation" do
         opencode_context = build_opencode_context(user)
         command = activity.send(:build_command, opencode_context, "ping")
@@ -1127,7 +1128,12 @@ RSpec.describe Activities::RunAgentActivity do
         expect(preparation.file_writes.first.path).to eq("~/.config/opencode/opencode.json")
         config = JSON.parse(preparation.file_writes.first.content)
         expect(config["model"]).to eq("openrouter/moonshotai/kimi-k2-0905")
-        expect(config.dig("permission", "external_directory")).to include("/tmp/**" => "allow")
+        # Unattended runs inside the container sandbox approve every tool, so a
+        # write outside the working directory no longer stalls on an approval
+        # request the run cannot answer.
+        expect(config["permission"]).to eq("*" => "allow")
+        expect(config.dig("permission", "external_directory")).to be_nil
+        expect(JSON.parse(env.fetch("OPENCODE_PERMISSION"))).to eq(config["permission"])
       end
 
       it "preserves multi-line prompts when wrapping the harness runtime command" do
