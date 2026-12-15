@@ -43,15 +43,15 @@ Confirm:
 - If using Tailscale, both the Paid host and remote host have stable Tailscale IPs and can reach each other
 - In `CONTAINER_BACKEND=multi` setups, each remote host can set its own callback URL through `PAID_PROXY_EXTERNAL_URL_<HOST>`
 
-The readiness layer checks the proxy callback URL's configuration only. A missing or malformed `PAID_PROXY_EXTERNAL_URL` (or its per-host override) is rejected with `remote_proxy_unreachable` before provisioning. A well-formed URL that the remote host cannot reach still passes readiness and fails at runtime, when the container calls back into the proxy.
+The readiness layer checks the proxy callback URL's configuration only. A missing or malformed `PAID_PROXY_EXTERNAL_URL` (or its per-host override) fails the run at provisioning time with a proxy URL configuration error; the `remote_proxy_unreachable` reason applies to API-key/proxy auth sources, not to Claude subscription runs. A well-formed URL that the remote host cannot reach still passes readiness and fails at runtime, when the container calls back into the proxy.
 
 ## mTLS and paid_internal network
 
-The remote Docker connection uses client-certificate authentication (mTLS). The control plane's client certificate and CA bundle must match what the remote daemon expects.
+The remote Docker connection uses client-certificate authentication (mTLS). The control plane's client certificate must be signed by the CA the remote daemon trusts (the daemon's own `--tlscacert`); `REMOTE_DOCKER_CA` is a separate trust anchor, described below.
 
 - `REMOTE_DOCKER_CERT`: client certificate (PEM)
 - `REMOTE_DOCKER_KEY`: client private key (PEM)
-- `REMOTE_DOCKER_CA`: CA bundle the daemon uses to verify the client (PEM)
+- `REMOTE_DOCKER_CA`: CA bundle the control plane uses to verify the remote daemon's server certificate (PEM)
 
 These are configured during Remote Docker Setup and do not change per credential type. Subscription auth uses the same mTLS connection; no additional certificate setup is needed.
 
@@ -96,15 +96,13 @@ Symptom: runs are rejected and diagnostics show `credential_refresh_failed`.
 
 **Fix:** Verify the credential in **Operations → Runner Logins** and check the OAuth status. If the credential is marked as expired or failed, start a fresh login to replace it.
 
-### Remote proxy unreachable
+### Proxy callback failures
 
-Symptom: runs are rejected before provisioning with `remote_proxy_unreachable`.
+Symptom: the run fails at provisioning with a proxy URL configuration error, or the container starts and then cannot reach the proxy.
 
-**Cause:** The configured proxy callback URL is missing or malformed. The readiness check resolves that URL on the control plane, so this rejection means the URL is unusable — it does not prove the remote host was unable to reach it.
+**Cause:** The proxy callback URL is missing, malformed, or unreachable from the remote host. A missing or malformed `PAID_PROXY_EXTERNAL_URL` (or its per-host override) fails the run at provisioning time, when the run's egress destinations are resolved. A well-formed URL that the remote host cannot reach starts the run, which then fails at runtime when the container calls back into the proxy. Neither failure is the `remote_proxy_unreachable` rejection: that reason applies to API-key/proxy auth sources (currently Codex) on a Docker host whose `paid_agent` network check is not ready, and Claude subscription runs never produce it.
 
-**Fix:** Verify `PAID_PROXY_EXTERNAL_URL` (or `PAID_PROXY_EXTERNAL_URL_<HOST>`) is set, that it includes a scheme and host, that its port is between 1 and 65535, and that it points at the Paid control-plane host's reachable IP (usually Tailscale).
-
-If the URL is valid but the remote host still cannot reach it, readiness passes and the run fails at runtime when the container calls back into the proxy. Check the remote host's firewall and routing to that address.
+**Fix:** Verify `PAID_PROXY_EXTERNAL_URL` (or `PAID_PROXY_EXTERNAL_URL_<HOST>`) is set, that it includes a scheme and host, that its port is between 1 and 65535, and that it points at the Paid control-plane host's reachable IP (usually Tailscale). If the URL is valid but the remote host still cannot reach it, check the remote host's firewall and routing to that address.
 
 ## Related documentation
 
