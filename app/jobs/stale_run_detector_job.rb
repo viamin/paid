@@ -347,12 +347,14 @@ queue_as :within_30_seconds
     AgentRun.rate_limited_due
   end
 
-  # True when another unfinished run, including parked recovery, holds either of
-  # this run's unique slots. Mirrors both idx_agent_runs_unique_active_issue and
-  # idx_agent_runs_unique_active_pr — a run can carry both an issue_id and a
-  # source_pull_request_number, so check each present slot independently rather
-  # than only the first.
+  # True when another unfinished run holds this run's execution identity.
+  # Ordinary goals mirror the active issue/PR indexes. Native closeout
+  # verification is deliberately excluded from those indexes because each
+  # reviewed criterion has its own admission identity.
+  # @spec PARTIAL-CLOSEOUT-067
   def active_sibling_exists?(agent_run)
+    return active_native_closeout_sibling_exists?(agent_run) if agent_run.native_closeout_verification?
+
     scope = AgentRun.where(project_id: agent_run.project_id, goal: agent_run.goal,
       status: AgentRun::UNFINISHED_STATUSES).where.not(id: agent_run.id)
     return true if agent_run.issue_id && scope.where(issue_id: agent_run.issue_id).exists?
@@ -360,6 +362,20 @@ queue_as :within_30_seconds
       scope.where(source_pull_request_number: agent_run.source_pull_request_number).exists?
 
     false
+  end
+
+  def active_native_closeout_sibling_exists?(agent_run)
+    AgentRun.where(project_id: agent_run.project_id, issue_id: agent_run.issue_id,
+      goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+      source_pull_request_number: agent_run.source_pull_request_number,
+      base_commit_sha: agent_run.base_commit_sha,
+      closeout_mapping_id: agent_run.closeout_mapping_id,
+      closeout_criterion_key: agent_run.closeout_criterion_key,
+      closeout_recipe_version: agent_run.closeout_recipe_version,
+      closeout_recipe_digest: agent_run.closeout_recipe_digest,
+      closeout_target_revision: agent_run.closeout_target_revision,
+      closeout_verification_generation: agent_run.closeout_verification_generation,
+      status: AgentRun::UNFINISHED_STATUSES).where.not(id: agent_run.id).exists?
   end
 
   # Re-queues a rate-limited run whose recovery window has passed, in place,
@@ -374,6 +390,14 @@ queue_as :within_30_seconds
       agent_run.reload
       return :skip unless agent_run.status == "rate_limited"
       return :skip if agent_run.rate_limited_until.blank? || agent_run.rate_limited_until > Time.current
+      if agent_run.native_closeout_verification? && native_recovery_owns_resources?(agent_run)
+        if record_native_recovery_ownership_disposition(agent_run)
+          agent_run.log!("system", "Native closeout recovery requires ownership reconciliation")
+        end
+        log_skip(agent_run, "native_recovery_requires_ownership_reconciliation")
+        return :skip
+      end
+
       capacity_parked = capacity_parked_run?(agent_run)
 
       if !capacity_parked && agent_run.stale_requeue_count >= AgentRun::MAX_RATE_LIMITED_REQUEUES
@@ -395,19 +419,16 @@ queue_as :within_30_seconds
         return :exhausted
       end
 
-      # If another active run already owns this issue/PR slot
-      # (idx_agent_runs_unique_active_*), re-queuing would violate the unique
-      # index. Leave this run terminally failed; the active sibling carries the
-      # work. Check before updating — a constraint violation here would abort the
-      # surrounding with_lock transaction and prevent in-place recovery.
+      # A genuine duplicate retains the active work's identity. Distinct native
+      # closeout criteria do not share the ordinary coding issue/PR slots.
       if active_sibling_exists?(agent_run)
         agent_run.update!(
           status: "failed",
           completed_at: Time.current,
-          error_message: "Superseded by another active run during recovery".truncate(500),
+          error_message: recovery_supersession_message(agent_run).truncate(500),
           duration_seconds: agent_run.duration
         )
-        log_skip(agent_run, "active_sibling_exists")
+        log_skip(agent_run, recovery_supersession_disposition(agent_run))
         return :skip
       end
 
@@ -447,6 +468,34 @@ queue_as :within_30_seconds
 
   def capacity_parked_run?(agent_run)
     agent_run.external_metadata["capacity_park_reason"].present?
+  end
+
+  def native_recovery_owns_resources?(agent_run)
+    agent_run.started_at.present? || agent_run.provisioning_started_at.present? ||
+      agent_run.container_id.present? || agent_run.service_container_ids.present? ||
+      agent_run.service_environment.present? || agent_run.temporal_workflow_id.present? ||
+      agent_run.external_metadata.dig(TechnicalPrerequisites::ExecutionAdmission::DISPATCH_KEY).present?
+  end
+
+  def record_native_recovery_ownership_disposition(agent_run)
+    recovery = agent_run.reconciliation.to_h.fetch("capacity_recovery", {})
+    return false if recovery["disposition"] == "ownership_reconciliation_required"
+
+    agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+      "capacity_recovery" => recovery.merge("disposition" => "ownership_reconciliation_required")
+    ))
+  end
+
+  def recovery_supersession_message(agent_run)
+    return "Native closeout recovery blocked by an active run with the same criterion identity" if agent_run.native_closeout_verification?
+
+    "Superseded by another active run during recovery"
+  end
+
+  def recovery_supersession_disposition(agent_run)
+    return "active_native_closeout_criterion_identity" if agent_run.native_closeout_verification?
+
+    "active_sibling_exists"
   end
 
   # Attempts to unclaim a stale claimed queued run.

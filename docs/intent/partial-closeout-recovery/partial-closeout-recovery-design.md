@@ -50,6 +50,16 @@ same run queued with an inspectable reason; a bounded periodic sweep redelivers
 queued validations without creating a new attempt. Every claim rechecks human
 authorization and existing performance-pause policy. Execution remains pinned
 to the admitted host and fails closed if that host becomes incompatible.
+Capacity recovery preserves this same native identity. The ordinary active-run
+issue and PR indexes intentionally exclude `closeout_verification`; therefore
+stale recovery compares a native closeout sibling only by its reviewed mapping,
+criterion, source/target, recipe version and digest, and generation. A distinct
+criterion for the same issue or PR is not a successor. A same-identity active
+delivery remains a genuine duplicate and receives an actionable disposition;
+recovery does not invent dispatch, execution, cleanup, or result provenance.
+If the parked native row retains started, provisioning, dispatch, workflow, or
+resource ownership, recovery leaves it parked for reconciliation rather than
+clearing metadata or claiming that cleanup occurred.
 An authorized project operator may also queue a reviewed non-performance check
 for an explicit immutable revision and project issue, without an implementation
 run. This admission records project-revision provenance and the operator's

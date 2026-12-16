@@ -1022,7 +1022,7 @@ module Activities
       review_state = effective_tdd_review_state_for_current_revision(project, issue)
 
       if review_state == "approved" &&
-          tdd_implementation_started_for_current_revision?(project, issue)
+          tdd_implementation_completed_for_current_revision?(project, issue)
         return :not_applicable
       end
 
@@ -1097,7 +1097,7 @@ module Activities
       draft_trigger_payload(issue, pending_review) if pending_review.any?
     end
 
-    # @spec TDD-PR-009
+    # @spec TDD-PR-010
     def reconcile_verified_tdd_review_capability_stop(project, issue, review, pr_data:)
       head_sha = pr_head_sha(pr_data)
       return unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/)
@@ -1219,31 +1219,58 @@ module Activities
         .first
     end
 
-    def tdd_implementation_started_for_current_revision?(project, issue)
+    # @spec TDD-PR-009
+    def tdd_implementation_completed_for_current_revision?(project, issue)
       approved_at = tdd_tests_approved_at(project, issue)
       return false unless approved_at
 
+      revision = latest_completed_tdd_test_revision_run(project, issue)
+      approval = tdd_approval_snapshot(approved_at, revision)
+      boundary = [ approved_at, revision&.completed_at ].compact.max
       pr_run_history_scope(project, issue)
-        .where(goal: "create_pr", source_pull_request_number: issue.github_number, tdd_phase: "test_fixing")
-        .where.not(status: "retried")
-        .where(created_at: approved_at..)
+        .where(goal: "create_pr", source_pull_request_number: issue.github_number, tdd_phase: %w[test_fixing refactor],
+          tdd_returned_to_test_review: false)
+        .completed
+        .where.not(result_commit_sha: [ nil, "" ])
+        .where("created_at > ?", boundary)
+        .where("external_metadata -> 'tdd_approval' IS NULL OR external_metadata -> 'tdd_approval' = ?::jsonb",
+          approval.to_json)
         .exists?
+    end
+
+    def tdd_approval_snapshot(approved_at, revision) # @spec TDD-PR-009
+      { approved_at: approved_at.utc.iso8601(6),
+        test_revision_sha: revision&.result_commit_sha }.compact
     end
 
     def tdd_tests_approved_at(project, issue)
       return issue.tdd_review_approved_at if issue.local_control_state?
 
-      latest_label_applied_at(project, issue, TDD_TESTS_APPROVED_LABEL)
+      newest_label_applied_at(project, issue, TDD_TESTS_APPROVED_LABEL)
+    end
+
+    def newest_label_applied_at(project, issue, label)
+      label_applied_at(project, issue, label, cache_scope: :newest_event_page) do
+        project.client.recent_issue_events(project.full_name, issue.github_number)
+      end
     end
 
     def latest_label_applied_at(project, issue, label)
-      cache_key = [ project.id, issue.github_number, label ]
+      historical = label_applied_at(project, issue, label, cache_scope: :history_window) do
+        Automation::LabelPolicy.label_events_for(project, issue)
+      end
+      return historical unless label == TDD_TESTS_APPROVED_LABEL
+
+      # Missing recent evidence cannot erase a known verdict; a newer approval
+      # must also supersede an older verdict found in the history window.
+      [ historical, newest_label_applied_at(project, issue, label) ].compact.max
+    end
+
+    def label_applied_at(project, issue, label, cache_scope:)
+      cache_key = [ project.id, issue.github_number, label, cache_scope ]
       return @label_applied_at_cache[cache_key] if @label_applied_at_cache.key?(cache_key)
 
-      # label_events_for shares the bounded TTL cache with the label-trust
-      # replays, so this pass costs at most one issue-events API call per
-      # record across every label question asked about it.
-      events = Automation::LabelPolicy.label_events_for(project, issue)
+      events = yield
       @label_applied_at_cache[cache_key] = Array(events)
         .select { |event| event.event == "labeled" && Automation::LabelPolicy.event_label_name(event) == label }
         .filter_map(&:created_at)
@@ -1414,7 +1441,13 @@ module Activities
     end
 
     def tdd_followup_trigger(issue, type:, details:, feedback: nil)
+      approval = if type == "tdd_tests_approved"
+        approved_at = tdd_tests_approved_at(issue.project, issue)
+        revision = latest_completed_tdd_test_revision_run(issue.project, issue)
+        tdd_approval_snapshot(approved_at, revision) if approved_at
+      end
       trigger = { type: type, details: details, feedback: feedback }.compact
+      trigger[:evidence] = { tdd_approval: approval } if approval
       log_triggers(issue.project, issue, [ trigger ])
 
       {

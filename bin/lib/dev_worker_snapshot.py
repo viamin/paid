@@ -2,6 +2,7 @@
 
 @spec DEVELOPMENT-ENVIRONMENT-UPDATE-010
 """
+from contextlib import contextmanager
 import hashlib
 import os
 import re
@@ -28,7 +29,7 @@ class SourceSnapshot:
                                 capture_output=True, timeout=120, check=False)
         if result.returncode:
             raise HandoffError('local snapshot Git operation failed: ' + args[0] +
-                               '; retained checkout: ' + str(cwd or self.root))
+                               '; checkout: ' + str(cwd or self.root))
         return result.stdout
 
     def inputs(self):
@@ -86,27 +87,27 @@ class SourceSnapshot:
         files = {name: value for name, value in files.items() if name not in excluded}
         revision = self.git('rev-parse', 'HEAD').decode().strip()
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.git('worktree', 'add', '-b', 'paid/local-snapshot/' + uuid.uuid4().hex, str(destination), revision)
-        for name, value in files.items():
-            target = destination / name
-            if any(part.is_symlink() for part in [target, *target.parents] if part != destination and destination in part.parents):
-                raise HandoffError('snapshot destination crosses a symlink')
-            if value is None:
-                target.unlink(missing_ok=True)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(value[1])
-                target.chmod(value[0])
-        if files:
-            self.git('add', '--', *files, cwd=destination)
-            self.git('commit', '-m', 'chore(dev): freeze local worker source', cwd=destination)
-        if self.inputs()[0] != before or self.deployment_identity() != primary_identity:
-            raise HandoffError('primary source changed during snapshot capture')
-        if self.git('status', '--porcelain', '--untracked-files=normal', cwd=destination):
-            raise HandoffError('snapshot hooks left a changed source tree')
-        return {'revision': self.git('rev-parse', 'HEAD', cwd=destination).decode().strip(),
-                'primary_revision': revision, 'primary_signature': before,
-                'primary_deployment_revision': primary_identity, 'files': list(files), 'excluded_operational_notes': excluded}
+        with self.capture_worktree(destination, revision):
+            for name, value in files.items():
+                target = destination / name
+                if any(part.is_symlink() for part in [target, *target.parents] if part != destination and destination in part.parents):
+                    raise HandoffError('snapshot destination crosses a symlink')
+                if value is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(value[1])
+                    target.chmod(value[0])
+            if files:
+                self.git('add', '--', *files, cwd=destination)
+                self.git('commit', '-m', 'chore(dev): freeze local worker source', cwd=destination)
+            if self.inputs()[0] != before or self.deployment_identity() != primary_identity:
+                raise HandoffError('primary source changed during snapshot capture')
+            if self.git('status', '--porcelain', '--untracked-files=normal', cwd=destination):
+                raise HandoffError('snapshot hooks left a changed source tree')
+            return {'revision': self.git('rev-parse', 'HEAD', cwd=destination).decode().strip(),
+                    'primary_revision': revision, 'primary_signature': before,
+                    'primary_deployment_revision': primary_identity, 'files': list(files), 'excluded_operational_notes': excluded}
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
     def capture_commit(self, destination, revision):
@@ -120,8 +121,7 @@ class SourceSnapshot:
         primary_revision = self.git('rev-parse', 'HEAD').decode().strip()
         destination = Path(destination)
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.git('worktree', 'add', '-b', 'paid/local-snapshot/' + uuid.uuid4().hex, str(destination), revision)
-        try:
+        with self.capture_worktree(destination, revision):
             if self.inputs()[0] != before or self.deployment_identity() != primary_identity:
                 raise HandoffError('primary source changed during snapshot capture')
             if self.git('rev-parse', 'HEAD', cwd=destination).decode().strip() != revision or self.git('status', '--porcelain', '--untracked-files=normal', cwd=destination):
@@ -130,8 +130,17 @@ class SourceSnapshot:
                     'primary_revision': primary_revision, 'primary_signature': before,
                     'primary_deployment_revision': None, 'observed_primary_deployment_revision': primary_identity,
                     'files': [], 'excluded_primary_changes': list(files)}
+
+    @contextmanager
+    def capture_worktree(self, destination, revision):
+        branch = 'paid/local-snapshot/' + uuid.uuid4().hex
+        try:
+            self.git('worktree', 'add', '-b', branch, str(destination), revision)
+            yield
         except Exception:
-            self.discard(destination, force=True)
+            # Only this capture's branch is disposable, including failed checkout hooks.
+            if destination.exists() and self.git('branch', '--show-current', cwd=destination).decode().strip() == branch:
+                self.discard(destination, force=True)
             raise
 
     def discard(self, destination, force=False):

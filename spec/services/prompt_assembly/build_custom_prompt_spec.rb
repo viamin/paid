@@ -16,6 +16,12 @@ RSpec.describe PromptAssembly::BuildCustomPrompt do
     allow(project).to receive(:github_token).and_return(nil)
   end
 
+  it "includes the local validation boundary for custom tasks" do # @spec QUALITY-LOOPS-013
+    result = described_class.call(custom_prompt: "Fix the defect", project: project, agent_run: agent_run)
+
+    expect(result.text).to include("Never run the full test suite inside an agent run", "Never fall back to the full suite")
+  end
+
   describe ".call" do
     it "returns a PromptAssembly::Result" do
       result = described_class.call(custom_prompt: "Do the thing", project: project, agent_run: agent_run)
@@ -114,8 +120,7 @@ RSpec.describe PromptAssembly::BuildCustomPrompt do
     end
 
     it "omits the effective merge and review posture for non-create-PR custom prompts" do
-      review_run = agent_run.dup
-      review_run.goal = "review"
+      review_run = create(:agent_run, project: project, goal: "review", source_pull_request_number: 42)
 
       result = described_class.call(custom_prompt: "Review the change", project: project, agent_run: review_run)
 

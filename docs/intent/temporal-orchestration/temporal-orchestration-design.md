@@ -317,6 +317,13 @@ path continues to run via `ensure` (#4196).
 
 ## Queued-run resume diagnostics
 
+Fresh and resumed startup share one result builder, including the persisted
+TDD phase and runner identity; queued verification audits retain their existing
+deadline field. This lets the existing workflow advance eligible
+implementation runs to refactoring even when verification requires no commit.
+Existing histories replay their recorded activity results; restored fields affect
+new startup completions without changing the workflow definition.
+
 Queued runs are resumed inside the existing `CreateAgentRun` activity before
 any coding, container, or provider-runner activity is scheduled. The activity
 keeps its existing 30-second start-to-close deadline and native retry policy.

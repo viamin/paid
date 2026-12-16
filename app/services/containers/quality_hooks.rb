@@ -6,40 +6,35 @@ module Containers
   module QualityHooks
     extend ActiveSupport::Concern
 
-    # Languages whose test suites require a running database service container.
-    # Ruby (Rails/ActiveRecord) and Elixir (Phoenix/Ecto) both fail
-    # unconditionally without PostgreSQL, which would trap the agent in a
-    # commit loop. Their test hooks are no-op'd when no DB container is running.
-    # Mirrors {Prompts::LanguageCommands::DB_DEPENDENT_TEST_LANGUAGES} so the
-    # pre-commit hook and the prompt agree on which suites are runnable
-    # (POLYGLOT-TEST-011).
+    # Keep database-gated focused verification and mutation checks aligned
+    # with the prompt. Full-suite test commands are never installed as hooks.
     DB_DEPENDENT_TEST_LANGUAGES = Prompts::LanguageCommands::DB_DEPENDENT_TEST_LANGUAGES
 
-    def install_quality_hooks(git_ops, agent_run) # @spec QUALITY-LOOPS-004 # @spec POLYGLOT-TEST-003 # @spec POLYGLOT-TEST-011 # @spec TDD-GUARD-009 # @spec TDD-GUARD-010
+    def install_quality_hooks(git_ops, agent_run) # @spec QUALITY-LOOPS-013 # @spec QUALITY-LOOPS-004 # @spec POLYGLOT-TEST-003 # @spec POLYGLOT-TEST-011 # @spec TDD-GUARD-009 # @spec TDD-GUARD-010
       languages = Prompts::LanguageCommands.test_languages(agent_run.project)
-      db_available = Prompts::ServiceContainerSections.has_database_container?(
+      database_capability = Prompts::ServiceContainerSections.database_capability(
         project: agent_run.project,
         agent_run: agent_run
       )
+      db_available = !database_capability.unavailable?
 
-      lint_commands, test_commands = resolve_commands(languages, db_available)
+      lint_commands = languages.filter_map { |language| Prompts::LanguageCommands::LANGUAGE_LINT_COMMANDS[language] }
       mutation_cmd = resolve_mutation_command(agent_run.project, agent_run.settings_user, languages)
       configured_mutation_cmd = mutation_cmd
       mutation_cmd = nil if ruby_db_gated?(languages, db_available)
-      record_database_skips(agent_run, languages, configured_mutation_cmd) if db_dependent_languages(languages).any? && !db_available
+      record_database_skips(agent_run, languages, configured_mutation_cmd) if db_dependent_languages(languages).any? && database_capability.unavailable?
       # RDR-056 (Strict TDD): mutation checks run after green, not during the
       # red test-review phase — a test_writing run has no implementation to
       # mutate yet, and running mutant against approved tests here would only
       # produce noise before a human/agent has reviewed the tests themselves.
       mutation_cmd = nil if agent_run.tdd_test_writing_phase?
 
-      return unless lint_commands.any? || test_commands.any? || mutation_cmd
+      return unless lint_commands.any? || mutation_cmd
       install_args = {
         lint_command: lint_commands,
-        test_command: test_commands,
+        test_command: [],
         mutation_command: mutation_cmd || "true"
       }
-      install_args[:test_failure_behavior] = :permit if test_writing_phase?(agent_run)
       pre_commit_guard = tdd_write_guard_script(agent_run)
       install_args[:pre_commit_guard] = pre_commit_guard if pre_commit_guard.present?
 
@@ -55,10 +50,6 @@ module Containers
       MutantResultsReader.with_results_dir(requirement.command)
     end
 
-    def test_writing_phase?(agent_run)
-      agent_run.tdd_test_writing_phase?
-    end
-
     def resolve_scheduled_mutation_command(project, user, languages)
       return unless Array(languages).include?("ruby")
 
@@ -70,30 +61,11 @@ module Containers
 
     private
 
-    # Resolves per-language lint and test commands for a polyglot language set.
-    # Lint always runs; test commands for DB-dependent languages are dropped
-    # when no database container is available so commits are not trapped behind
-    # infrastructure-dependent failures.
-    def resolve_commands(languages, db_available)
-      lint_commands = []
-      test_commands = []
-
-      languages.each do |language|
-        lint_commands << Prompts::LanguageCommands::LANGUAGE_LINT_COMMANDS[language]
-        next if db_dependent_test_language?(language) && !db_available
-
-        test_commands << Prompts::LanguageCommands::LANGUAGE_TEST_COMMANDS[language]
-      end
-
-      [ lint_commands.compact, test_commands.compact ]
-    end
-
     def db_dependent_test_language?(language)
       DB_DEPENDENT_TEST_LANGUAGES.include?(language)
     end
 
-    # Mutation testing is Ruby-only and DB-dependent; skip it when Ruby's test
-    # hook is itself gated out by a missing database container.
+    # Mutation testing is Ruby-only and requires a database service.
     def ruby_db_gated?(languages, db_available)
       languages.include?("ruby") && db_dependent_test_language?("ruby") && !db_available
     end
@@ -104,9 +76,9 @@ module Containers
     # @spec QUALITY-LOOPS-004
     def record_database_skips(agent_run, languages, mutation_command)
       checks = db_dependent_languages(languages).map do |language|
-        { "check" => "test", "language" => language, "status" => "not_executed", "reason" => "database_service_unavailable" }
+        { "check" => "test", "language" => language, "status" => "not_executed", "reason" => "database_service_provisioning_unavailable" }
       end
-      checks << { "check" => "mutation", "status" => "not_executed", "reason" => "database_service_unavailable" } if mutation_command
+      checks << { "check" => "mutation", "status" => "not_executed", "reason" => "database_service_provisioning_unavailable" } if mutation_command
       return if checks.empty?
 
       agent_run.update!(external_metadata: agent_run.external_metadata.merge("quality_checks_not_executed" => checks))
