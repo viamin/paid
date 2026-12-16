@@ -783,6 +783,10 @@ module Projects
         redirect_to project_agent_run_path(@project, @agent_run), alert: "This run is not waiting for source-closure recovery."
         return
       end
+      if result.unavailable?
+        redirect_to project_agent_run_path(@project, @agent_run), alert: result.reason
+        return
+      end
       if result.enqueue_failed?
         redirect_to project_agent_run_path(@project, @agent_run), alert: "Source-closure recovery could not be queued. Please try again."
         return

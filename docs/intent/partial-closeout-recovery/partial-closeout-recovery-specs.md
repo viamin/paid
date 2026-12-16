@@ -528,6 +528,24 @@
   `spec/requests/projects/source_closure_recovery_spec.rb`.
   *Tool test:* `spec/mcp/tools/retry_source_closure_spec.rb`.
 
+- [x] **PARTIAL-CLOSEOUT-072** — When a source-closure recovery record is
+  rendered or inspected, Paid SHALL distinguish a scheduled automatic retry,
+  an active claim, a blocked or exhausted record, a branch/head mismatch, an
+  unscheduled legacy record, and an authoritatively completed run lifecycle.
+  A missing `next_retry_at` or `stop_reason` SHALL NOT prove completion. The
+  web detail and `get_agent_run` SHALL show preserved-work status, automatic and
+  operator allowance remaining, whether automation will retry, and only the
+  currently supported next action. A confirmed retry request SHALL recheck
+  current admission before queueing, SHALL refuse a spent allowance or active
+  claim with actionable guidance, and SHALL state that an accepted queue request
+  is not an admission or completed recovery.
+  *Code:* `app/services/partial_closeouts/source_closure_recovery_status.rb`,
+  `app/services/partial_closeouts/request_source_closure_recovery.rb`,
+  `app/views/agent_runs/_detail.html.erb`, `app/mcp/tools/get_agent_run.rb`.
+  *Test:* `spec/services/partial_closeouts/source_closure_recovery_status_spec.rb`,
+  `spec/services/partial_closeouts/request_source_closure_recovery_spec.rb`,
+  `spec/requests/projects/source_closure_recovery_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-031** — When Paid assesses closeout for an agent
   run, it SHALL use that run's effective configured runner, policy-permitted
   tier model, and configured credentials through `agent_harness`,

@@ -44,14 +44,14 @@ module PartialCloseouts
     end
 
     def claim!
-      agent_run.with_lock do
+      claimed = agent_run.with_lock do
         agent_run.reload
-        return false unless agent_run.waiting_recovery? && claim_available?
-        return false if @expected_recovery_attempt && state.fetch("recovery_attempt", 0).to_i != @expected_recovery_attempt
-        return stop!(budget_exhausted_reason) unless budget_available?
+        next false unless agent_run.waiting_recovery? && claim_available?
+        next false if @expected_recovery_attempt && state.fetch("recovery_attempt", 0).to_i != @expected_recovery_attempt
+        next stop!(budget_exhausted_reason) unless budget_available?
 
         admission = SourceClosureRecoveryAdmission.call(agent_run:, operator: @operator, operator_claim: operator_claim?)
-        return stop!(admission.reason) unless admission.allowed
+        next stop!(admission.reason) unless admission.allowed
 
         agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => state.merge(
           "claimed_at" => now.iso8601,
@@ -63,6 +63,7 @@ module PartialCloseouts
         )))
         true
       end
+      claimed
     end
 
     def record_assessment_request!
@@ -79,13 +80,14 @@ module PartialCloseouts
     end
 
     def release_claim!
-      agent_run.with_lock do
+      released = agent_run.with_lock do
         agent_run.reload
         return false unless state["recovery_attempt"].to_i == @attempts.to_i
 
         agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => state.merge("claimed_at" => nil)))
         true
       end
+      released
     end
 
     private

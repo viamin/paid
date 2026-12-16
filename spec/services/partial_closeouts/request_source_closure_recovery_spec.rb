@@ -5,8 +5,9 @@ require "rails_helper"
 RSpec.describe PartialCloseouts::RequestSourceClosureRecovery do
   let(:account) { create(:account) }
   let(:user) { create(:user, account:) }
-  let(:project) { create(:project, account:) }
-  let(:run) { create(:agent_run, project:, status: "waiting_recovery", branch_name: "paid/source-closure", result_commit_sha: "a" * 40) }
+  let(:project) { create(:project, account:, created_by: user) }
+  let(:issue) { create(:issue, project:) }
+  let(:run) { create(:agent_run, project:, issue:, status: "waiting_recovery", branch_name: "paid/source-closure", result_commit_sha: "a" * 40) }
 
   # @spec PARTIAL-CLOSEOUT-065
   it "records the accepted request with pinned source identity and queue provenance" do
@@ -63,5 +64,18 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery do
     expect(result).to be_not_waiting
     expect(SourceClosureRecoveryJob).not_to have_been_enqueued
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "refuses a spent operator allowance before queueing a request" do
+    run.update!(reconciliation: { "source_closure_recovery" => {
+      "failure_category" => "branch_mismatch", "operator_recovery_attempt" => 1
+    } })
+
+    result = described_class.call(agent_run: run, actor: user, boundary: "ui")
+
+    expect(result).to be_unavailable
+    expect(result.reason).to include("operator recovery allowance is exhausted")
+    expect(SourceClosureRecoveryJob).not_to have_been_enqueued
   end
 end

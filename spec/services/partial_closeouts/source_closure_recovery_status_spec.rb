@@ -1,0 +1,53 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe PartialCloseouts::SourceClosureRecoveryStatus do
+  let(:account) { create(:account) }
+  let(:operator) { create(:user, :member, account:) }
+  let(:project) { create(:project, account:, created_by: operator) }
+  let(:run) { create(:agent_run, project:, issue: create(:issue, project:), status: "waiting_recovery", branch_name: "paid/source", result_commit_sha: "a" * 40) }
+
+  def status_for(recovery = nil, actor: operator, **attributes)
+    recovery ||= attributes
+    run.update!(reconciliation: { "source_closure_recovery" => recovery })
+    described_class.for(agent_run: run.reload, actor:)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "distinguishes a scheduled retry, an active claim, blocked recovery, and completed recovery" do
+    scheduled = status_for({ "next_retry_at" => 10.minutes.from_now.iso8601 })
+    claimed = status_for({ "claimed_at" => Time.current.iso8601 })
+    blocked = status_for({ "stop_reason" => "automatic_recovery_budget_exhausted" })
+    run.update!(status: "completed")
+    completed = described_class.for(agent_run: run.reload, actor: operator)
+
+    expect(scheduled).to have_attributes(state: "scheduled", automatic_retry: true, action: "wait")
+    expect(claimed).to have_attributes(state: "claimed", automatic_retry: false, action: "wait")
+    expect(blocked).to have_attributes(state: "blocked", automatic_retry: false, action: "request_operator_recovery")
+    expect(completed).to have_attributes(state: "completed", automatic_retry: false, action: "none")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "keeps a branch mismatch and legacy partial metadata waiting rather than inferring completion" do
+    mismatch = status_for({ "failure_category" => "branch_mismatch", "next_retry_at" => nil, "stop_reason" => nil })
+    legacy = status_for({ "failure_category" => "timeout", "next_retry_at" => nil, "stop_reason" => nil })
+
+    expect(mismatch).to have_attributes(state: "branch_mismatch", automatic_retry: false, action: "request_operator_recovery")
+    expect(legacy).to have_attributes(state: "waiting", automatic_retry: false, action: "request_operator_recovery")
+    expect(legacy.guidance).to include("No automatic retry is scheduled")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "reports spent and remaining automatic and operator allowances without renewing either" do
+    available = status_for({ "automatic_recovery_attempt" => 3, "operator_recovery_attempt" => 0,
+      "stop_reason" => "automatic_recovery_budget_exhausted" })
+    spent = status_for({ "automatic_recovery_attempt" => 3, "operator_recovery_attempt" => 1,
+      "stop_reason" => "automatic_recovery_budget_exhausted" })
+
+    expect(available).to have_attributes(automatic_attempts: 3, automatic_remaining: 0,
+      operator_attempts: 0, operator_remaining: 1, action: "request_operator_recovery")
+    expect(spent).to have_attributes(operator_remaining: 0, action: "none")
+    expect(spent.guidance).to include("operator recovery allowance is exhausted")
+  end
+end

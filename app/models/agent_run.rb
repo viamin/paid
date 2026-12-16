@@ -357,6 +357,7 @@ class AgentRun < ApplicationRecord
   after_commit :record_dispatch_circuit_breaker_outcome, on: :update, if: :real_run_just_finished?
   after_commit :close_finished_continuation_request, on: :update, if: :continuation_run_just_finished?
   after_commit :enqueue_project_readiness_evaluation, on: :update, if: :project_readiness_refresh_needed?
+  after_commit :reconcile_source_closure_recovery_inbox, on: :update, if: :source_closure_recovery_visibility_changed?
   after_commit :enqueue_partial_closeout_projection, on: [ :create, :update, :destroy ],
     if: :partial_closeout_projection_input_changed?
 
@@ -4683,6 +4684,17 @@ class AgentRun < ApplicationRecord
 
   def enqueue_resource_profile_refresh
     AgentRunResourceProfileRefreshJob.perform_later(id) if resource_profile_runner_key.present?
+  end
+
+  def source_closure_recovery_visibility_changed?
+    return false unless saved_change_to_status? || saved_change_to_reconciliation?
+
+    reconciliation.to_h.key?(PartialCloseouts::SourceClosureRecovery::KEY) ||
+      reconciliation_before_last_save.to_h.key?(PartialCloseouts::SourceClosureRecovery::KEY)
+  end
+
+  def reconcile_source_closure_recovery_inbox
+    PartialCloseouts::SourceClosureRecoveryInbox.reconcile!(agent_run: self)
   end
 
   def enqueue_partial_closeout_projection

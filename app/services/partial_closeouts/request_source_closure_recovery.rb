@@ -3,11 +3,12 @@
 module PartialCloseouts
   # Queues a recovery request once and records its acceptance without claiming work.
   class RequestSourceClosureRecovery
-    Result = Data.define(:status, :event) do
+    Result = Data.define(:status, :event, :reason) do
       def queued? = status == :queued
       def queued_without_audit? = status == :queued_without_audit
       def enqueue_failed? = status == :enqueue_failed
       def not_waiting? = status == :not_waiting
+      def unavailable? = status == :unavailable
     end
 
     def self.call(...) = new(...).call
@@ -21,10 +22,12 @@ module PartialCloseouts
     # @spec PARTIAL-CLOSEOUT-065
     def call
       agent_run.with_lock do
-        return Result.new(status: :not_waiting, event: nil) unless agent_run.waiting_recovery?
+        return Result.new(status: :not_waiting, event: nil, reason: nil) unless agent_run.waiting_recovery?
+        status = SourceClosureRecoveryStatus.for(agent_run:, actor:)
+        return Result.new(status: :unavailable, event: nil, reason: status.guidance) unless status.request_operator_recovery?
 
         job = SourceClosureRecoveryJob.perform_later(agent_run.id, operator_id: actor.id)
-        return Result.new(status: :enqueue_failed, event: nil) unless job && job.successfully_enqueued?
+        return Result.new(status: :enqueue_failed, event: nil, reason: nil) unless job && job.successfully_enqueued?
 
         record_accepted_request(job)
       end
@@ -36,11 +39,11 @@ module PartialCloseouts
 
     def record_accepted_request(job)
       event = AccountActivityEvent.transaction(requires_new: true) { record_event(job) }
-      Result.new(status: :queued, event:)
+      Result.new(status: :queued, event:, reason: nil)
     rescue ActiveRecord::ActiveRecordError => error
       Rails.logger.error(message: "source_closure_recovery.audit_record_failed", agent_run_id: agent_run.id,
         actor_id: actor.id, boundary:, error_class: error.class.name, error_message: error.message)
-      Result.new(status: :queued_without_audit, event: nil)
+      Result.new(status: :queued_without_audit, event: nil, reason: nil)
     end
 
     def record_event(job)

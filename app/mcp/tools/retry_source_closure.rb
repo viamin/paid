@@ -33,13 +33,16 @@ module Tools
 
       result = PartialCloseouts::RequestSourceClosureRecovery.call(agent_run: run, actor: user, boundary: "mcp")
       raise ArgumentError, "This run is not waiting for source-closure recovery" if result.not_waiting?
+      raise ArgumentError, result.reason if result.unavailable?
       raise ArgumentError, "Source-closure recovery could not be queued. Please try again." if result.enqueue_failed?
 
       {
         agent_run_id: run.id,
         status: run.status,
         request_status: result.status,
-        queued: true,
+        queued: result.queued? || result.queued_without_audit?,
+        admitted: false,
+        message: "Recovery request queued; admission and execution remain pending.",
         audit_persisted: result.queued?
       }
     end

@@ -266,6 +266,27 @@ but the audit write fails, the boundary reports that specific partial outcome
 without retrying or representing it as a claim, started recovery, or completed
 recovery.
 
+### Recovery visibility
+
+The original run is the authoritative recovery subject. Its bounded recovery
+projection distinguishes a scheduled automatic retry, an actively claimed
+assessment, a blocked or exhausted record, a branch/head mismatch, a waiting
+legacy record with incomplete metadata, and a completed run lifecycle. An
+absent retry timestamp is never completion evidence. The projection reports
+the preserved branch and revision, automatic and operator allowances, whether
+automation will retry, and only the next action currently permitted by the
+same authorization and admission boundaries. A queued operator request remains
+a request until the job has claimed it; it neither renews authority nor proves
+admission or completion.
+
+Unscheduled, unresolved source-closure records reuse the existing blocking
+notification and `action_required` Inbox lane, keyed to the original run. The
+notification retains the branch/revision and technical release condition,
+deduplicates repeated observation, updates when the stop changes, and resolves
+when a retry is scheduled, claimed, or the run lifecycle completes. This is a
+technical blocker, not a human-review hold: a human-only decision is created
+only when a separate owner decision or authority is genuinely required.
+
 Closeout assessment uses the run's effective configured runner through
 `Llm::Request` and `agent_harness`, with its tier model resolved through
 the existing runner model policy and its credentials in the isolated execution
