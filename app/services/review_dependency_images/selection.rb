@@ -18,11 +18,17 @@ module ReviewDependencyImages
 
       selection = snapshot(project:, image_id:)
       manifest = selection.fetch("manifest")
-      raise UnavailableError, "Prepared image parent revision is incompatible" unless
-        selection.fetch("source_revision").casecmp?(parent_revision)
       raise UnavailableError, "Prepared dependency inputs changed" if (changed_paths & manifest.fetch("inputs").keys).present?
+      client = project.client
+      raise UnavailableError, "Prepared dependency inputs are unavailable for the snapshot parent" unless client
+
+      parent_inputs = Requirements.inputs(project:, revision: parent_revision.downcase, client:)
+      raise UnavailableError, "Prepared dependency inputs do not match the snapshot parent" unless
+        parent_inputs == manifest.fetch("inputs")
 
       selection.merge("selection_mode" => "local_snapshot")
+    rescue GithubClient::Error
+      raise UnavailableError, "Prepared dependency inputs are unavailable for the snapshot parent"
     end
 
     def self.for_automatic_review(project:, image_id:)

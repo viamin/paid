@@ -1662,8 +1662,8 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   local-snapshot pass SHALL remain private validation evidence and SHALL NOT
   close an issue, publish source, or establish merged or operating adoption.
   A selected prepared environment SHALL be a registered immutable image with a
-  successful project dependency build at the same parent revision; its exact
-  manifest inputs SHALL remain outside the patch, and missing capability SHALL
+  successful project dependency build whose exact manifest inputs match the
+  submitted parent revision and remain outside the patch; missing capability SHALL
   be reported as a technical prerequisite without rebuilding or substitution.
   *Code:* `TechnicalPrerequisites::StartLocalSnapshotValidation`,
   `Projects::AgentRunsController#validate_local_snapshot`,

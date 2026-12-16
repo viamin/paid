@@ -4,19 +4,48 @@ require "rails_helper"
 require "ostruct"
 
 RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
-  let(:project) { create(:project) }
+  let(:project) { create(:project, owner: "viamin", repo: "paid") }
   let(:issue) { create(:issue, project:) }
   let(:actor) { create(:user, :owner, account: project.account) }
   let(:requirement) { create(:pre_commit_requirement, project:, account: project.account, run_before_commit: false) }
   let(:patch) { "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n" }
+  let(:dependency_contents) { { "Gemfile" => "source 'https://rubygems.org'\n", "Gemfile.lock" => "" } }
 
   before do
     allow(project.client).to receive(:commit).and_return(OpenStruct.new(sha: "a" * 40))
+    allow(project.client).to receive(:contents).with(project.full_name, path: "vendor", ref: anything).and_return([])
+    allow(project.client).to receive(:file_content) do |_repository, path:, ref:|
+      raise GithubClient::NotFoundError if path == "bin/install-temporal-build-tools"
+
+      dependency_contents.fetch(path)
+    end
+    stub_request(:get, %r{\Ahttps://api.github.com/repos/viamin/paid/contents/}).to_return do |request|
+      path = request.uri.path.delete_prefix("/repos/viamin/paid/contents/")
+      if path == "vendor"
+        { status: 200, body: "[]", headers: { "Content-Type" => "application/json" } }
+      elsif path == "bin/install-temporal-build-tools"
+        { status: 404, body: "{}", headers: { "Content-Type" => "application/json" } }
+      else
+        content = Base64.strict_encode64(dependency_contents.fetch(path))
+        { status: 200, body: { content: }.to_json, headers: { "Content-Type" => "application/json" } }
+      end
+    end
   end
 
   def submit(**overrides)
     described_class.call(**{ project:, issue:, actor:, requirement:, parent_revision: "a" * 40,
       patch:, patch_sha256: Digest::SHA256.hexdigest(patch), criterion: "Private repair QA" }.merge(overrides))
+  end
+
+  def prepared_image(source_revision: "a" * 40)
+    inputs = dependency_contents.transform_values { |content| Digest::SHA256.hexdigest(content) }
+    manifest = attributes_for(:review_dependency_build, project:).fetch(:manifest).merge("inputs" => inputs)
+    build = create(:review_dependency_build, project:, status: "succeeded", source_revision:, manifest:,
+      receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+    image = create(:agent_image, :arm64, account: project.account,
+      provenance: { "review_dependencies" => build.manifest })
+    build.update!(agent_image: image)
+    image
   end
 
   # @spec PARTIAL-CLOSEOUT-072
@@ -327,11 +356,7 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   # @spec PARTIAL-CLOSEOUT-072
   it "stores a compatible prepared image selection where provisioning can enforce it" do
     FeatureFlags.enable!(:prepared_review_dependencies, project:)
-    build = create(:review_dependency_build, project:, status: "succeeded",
-      receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
-    image = create(:agent_image, :arm64, account: project.account,
-      provenance: { "review_dependencies" => build.manifest })
-    build.update!(agent_image: image)
+    image = prepared_image
 
     result = submit(prepared_image_id: image.id)
 
@@ -343,32 +368,41 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
-  it "reports why a prepared image is incompatible with the snapshot" do
+  it "accepts a cross-revision prepared image when dependency inputs match" do
     FeatureFlags.enable!(:prepared_review_dependencies, project:)
-    build = create(:review_dependency_build, project:, status: "succeeded", source_revision: "b" * 40,
-      receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
-    image = create(:agent_image, :arm64, account: project.account,
-      provenance: { "review_dependencies" => build.manifest })
-    build.update!(agent_image: image)
+    image = prepared_image(source_revision: "b" * 40)
 
-    revision_mismatch = submit(prepared_image_id: image.id)
-    build.update!(source_revision: "a" * 40)
+    result = submit(prepared_image_id: image.id)
+
+    expect(result).to be_success
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a prepared image when parent dependency inputs changed" do
+    FeatureFlags.enable!(:prepared_review_dependencies, project:)
+    image = prepared_image(source_revision: "b" * 40)
+    dependency_contents["Gemfile"] = "source 'https://example.test'\n"
+
+    result = submit(prepared_image_id: image.id)
+
+    expect(result.message).to eq("Prepared dependency inputs do not match the snapshot parent")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "rejects a prepared image when the patch changes dependency inputs" do
+    FeatureFlags.enable!(:prepared_review_dependencies, project:)
+    image = prepared_image
     manifest_patch = patch.gsub("lib/example.rb", "Gemfile")
-    dependency_mismatch = submit(patch: manifest_patch, patch_sha256: Digest::SHA256.hexdigest(manifest_patch),
+    result = submit(patch: manifest_patch, patch_sha256: Digest::SHA256.hexdigest(manifest_patch),
       prepared_image_id: image.id)
 
-    expect(revision_mismatch.message).to eq("Prepared image parent revision is incompatible")
-    expect(dependency_mismatch.message).to eq("Prepared dependency inputs changed")
+    expect(result.message).to eq("Prepared dependency inputs changed")
   end
 
   # @spec PARTIAL-CLOSEOUT-072
   it "accepts equivalent uppercase parent revisions for prepared images" do
     FeatureFlags.enable!(:prepared_review_dependencies, project:)
-    build = create(:review_dependency_build, project:, status: "succeeded", source_revision: "a" * 40,
-      receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
-    image = create(:agent_image, :arm64, account: project.account,
-      provenance: { "review_dependencies" => build.manifest })
-    build.update!(agent_image: image)
+    image = prepared_image
 
     result = submit(parent_revision: "A" * 40, prepared_image_id: image.id)
 

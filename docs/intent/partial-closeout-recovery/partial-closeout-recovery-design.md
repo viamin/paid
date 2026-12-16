@@ -1494,8 +1494,8 @@ equal to the set git would apply. The execution container clones the recorded
 parent before applying the patch, so host source, index, and unrelated edits
 are never read or changed. Selected prepared images
 must be registered for the same project and account, have a successful immutable
-build at that parent revision, and have an exact dependency manifest whose
-inputs are unchanged by the patch. Missing capability fails as a technical
+build whose exact dependency-manifest inputs match the submitted parent, and
+have those inputs unchanged by the patch. Missing capability fails as a technical
 prerequisite; it neither rebuilds nor substitutes an image. Snapshot success is
 private test evidence only and cannot close or merge the source issue or claim
 operating adoption.
