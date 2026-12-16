@@ -1207,41 +1207,45 @@ module Activities
       return false unless approved_at
 
       revision = latest_completed_tdd_test_revision_run(project, issue)
+      approval = tdd_approval_snapshot(approved_at, revision)
       boundary = [ approved_at, revision&.completed_at ].compact.max
       pr_run_history_scope(project, issue)
         .where(goal: "create_pr", source_pull_request_number: issue.github_number, tdd_phase: %w[test_fixing refactor])
         .completed
         .where("created_at > ?", boundary)
         .where("external_metadata -> 'tdd_approval' IS NULL OR external_metadata -> 'tdd_approval' = ?::jsonb",
-          tdd_approval_snapshot(issue).to_json)
+          approval.to_json)
         .exists?
     end
 
-    def tdd_approval_snapshot(issue) # @spec TDD-PR-009
-      approved_at = tdd_tests_approved_at(issue.project, issue)
-      return unless approved_at
-
+    def tdd_approval_snapshot(approved_at, revision) # @spec TDD-PR-009
       { approved_at: approved_at.utc.iso8601(6),
-        test_revision_sha: latest_completed_tdd_test_revision_run(issue.project, issue)&.result_commit_sha }.compact
+        test_revision_sha: revision&.result_commit_sha }.compact
     end
 
     def tdd_tests_approved_at(project, issue)
       return issue.tdd_review_approved_at if issue.local_control_state?
 
-      latest_label_applied_at(project, issue, TDD_TESTS_APPROVED_LABEL)
+      newest_label_applied_at(project, issue, TDD_TESTS_APPROVED_LABEL)
+    end
+
+    def newest_label_applied_at(project, issue, label)
+      label_applied_at(project, issue, label, cache_scope: :newest_event_page) do
+        project.client.recent_issue_events(project.full_name, issue.github_number)
+      end
     end
 
     def latest_label_applied_at(project, issue, label)
-      cache_key = [ project.id, issue.github_number, label ]
-      return @label_applied_at_cache[cache_key] if @label_applied_at_cache.key?(cache_key)
-
-      # Approval consumption needs the newest event window; missing evidence
-      # permits another attempt. Memoize both known and unknown times per scan.
-      events = if label == TDD_TESTS_APPROVED_LABEL
-        project.client.recent_issue_events(project.full_name, issue.github_number)
-      else
+      label_applied_at(project, issue, label, cache_scope: :history_window) do
         Automation::LabelPolicy.label_events_for(project, issue)
       end
+    end
+
+    def label_applied_at(project, issue, label, cache_scope:)
+      cache_key = [ project.id, issue.github_number, label, cache_scope ]
+      return @label_applied_at_cache[cache_key] if @label_applied_at_cache.key?(cache_key)
+
+      events = yield
       @label_applied_at_cache[cache_key] = Array(events)
         .select { |event| event.event == "labeled" && Automation::LabelPolicy.event_label_name(event) == label }
         .filter_map(&:created_at)
@@ -1412,10 +1416,13 @@ module Activities
     end
 
     def tdd_followup_trigger(issue, type:, details:, feedback: nil)
-      trigger = { type: type, details: details, feedback: feedback }.compact
-      if type == "tdd_tests_approved" && (approval = tdd_approval_snapshot(issue))
-        trigger[:evidence] = { tdd_approval: approval }
+      approval = if type == "tdd_tests_approved"
+        approved_at = tdd_tests_approved_at(issue.project, issue)
+        revision = latest_completed_tdd_test_revision_run(issue.project, issue)
+        tdd_approval_snapshot(approved_at, revision) if approved_at
       end
+      trigger = { type: type, details: details, feedback: feedback }.compact
+      trigger[:evidence] = { tdd_approval: approval } if approval
       log_triggers(issue.project, issue, [ trigger ])
 
       {

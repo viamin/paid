@@ -13752,6 +13752,19 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(pull_request.reload.tdd_review_head_sha).to eq("approved-head")
     end
 
+    it "does not treat an approval outside the newest event page as current for newer tests" do # @spec TDD-PR-009
+      project.update!(tdd_mode: "strict")
+      pull_request.update!(labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ])
+      stub_strict_tdd_label_verdict(head_sha: "current-head", completed_at: 30.minutes.ago, applied_at: 1.hour.ago)
+      allow(github_client).to receive(:recent_issue_events).with(project.full_name, 42).and_return([])
+      stub_github_for_pr(draft: true, reviews: [], checks: [ { name: "rspec", conclusion: "success" } ], head_sha: "current-head")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result)).to be_empty
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+    end
+
     it "starts implementation after an approved test verdict even when draft rounds are exhausted" do # @spec TDD-PR-007
       project.update!(tdd_mode: "strict", max_draft_review_rounds: 10)
       pull_request.update!(
