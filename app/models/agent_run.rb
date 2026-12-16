@@ -4373,7 +4373,7 @@ class AgentRun < ApplicationRecord
   # falls back to the planned admission host — to avoid probing the local
   # backend and leaking a remote volume when a worker died mid-provision.
   def cleanup_orphaned_workspace_volume
-    return if worktree_path.present? # bind-mount runs don't use named volumes
+    return if ExecutionRunners::WorkspaceStrategy.from_agent_run(self).bind_mount?
 
     ExecutionRunners.resolve_for(self)
       .cleanup_workspace_reference(agent_run: self, host: workspace_volume_host)

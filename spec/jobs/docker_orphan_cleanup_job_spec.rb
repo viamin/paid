@@ -16,6 +16,7 @@ RSpec.describe DockerOrphanCleanupJob do
       Containers::Backends::Base,
       identifier: identifier,
       remote?: remote,
+      owns_host?: false,
       all_host_identifiers: [ identifier ],
       list_containers: [],
       list_preview_containers: [],
@@ -92,6 +93,29 @@ RSpec.describe DockerOrphanCleanupJob do
     allow(target_backend).to receive(:list_containers).with(all: true, filters: standalone_text_filter).and_return([])
     allow(target_backend).to receive(:list_containers).with(all: true, filters: service_filter).and_return(service)
     allow(target_backend).to receive_messages(list_preview_containers: preview, list_volumes: volumes)
+  end
+
+  def stub_remote_volume_transport(runs)
+    remote_connection = Docker::Connection.allocate
+    default_connection = Docker::Connection.allocate
+    allow(Docker::Connection).to receive(:new).and_return(remote_connection)
+    allow(Docker).to receive(:connection).and_return(default_connection)
+    allow(default_connection).to receive(:delete)
+    allow(remote_connection).to receive(:delete)
+    allow(remote_connection).to receive(:get) do |path, *_arguments|
+      case path
+      when "/containers/json" then "[]"
+      when "/volumes"
+        { "Volumes" => runs.map { |run| { "Name" => "paid-workspace-#{run.id}" } } }.to_json
+      else raise "Unexpected Docker read: #{path}"
+      end
+    end
+    remote_backend = Containers::Backends::RemoteDocker.new(
+      host: "worker-1.internal", identifier: "worker-1",
+      tls_config: { client_cert: "/test/cert.pem", client_key: "/test/key.pem", ssl_ca_file: "/test/ca.pem" }
+    )
+    allow(Containers).to receive(:all_backends).and_return([ remote_backend ])
+    [ remote_connection, default_connection ]
   end
 
   describe "#perform" do
@@ -590,6 +614,124 @@ RSpec.describe DockerOrphanCleanupJob do
       before do
         stub_no_containers
         stub_collector_containers
+      end
+
+      # @spec CONTAINER-RUNTIME-091
+      context "with recoverable remote workspaces" do
+        let(:remote_backend) { build_backend(identifier: "worker-1", remote: true) }
+
+        before do
+          allow(Containers).to receive(:all_backends).and_return([ remote_backend ])
+          stub_backend_resources(remote_backend)
+        end
+
+        %w[queued running paused waiting_recovery rate_limited].each do |status|
+          it "protects a #{status} owner after container references were cleared" do
+            run = create(:agent_run, status: status, container_host: nil, worktree_path: "/workspace",
+              external_metadata: { "planned_container_host" => "worker-1" })
+            volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+            allow(remote_backend).to receive(:list_volumes).and_return([ volume ])
+
+            job.perform
+
+            expect(remote_backend).not_to have_received(:delete_volume)
+          end
+        end
+
+        it "preserves an unfinished owner whose placement is unknown" do
+          run = create(:agent_run, status: "waiting_recovery", container_host: nil)
+          volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+          allow(remote_backend).to receive(:list_volumes).and_return([ volume ])
+
+          job.perform
+
+          expect(remote_backend).not_to have_received(:delete_volume)
+        end
+
+        it "preserves retained evidence using the planned host" do
+          run = create(:agent_run, :failed, container_host: nil, container_retained_until: 1.hour.from_now,
+            external_metadata: { "planned_container_host" => "worker-1" })
+          volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+          allow(remote_backend).to receive(:list_volumes).and_return([ volume ])
+
+          job.perform
+
+          expect(remote_backend).not_to have_received(:delete_volume)
+        end
+
+        it "recognizes an owning backend alias" do
+          run = create(:agent_run, status: "waiting_recovery", container_host: "worker-alias")
+          volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+          allow(remote_backend).to receive_messages(all_host_identifiers: %w[worker-1 worker-alias], list_volumes: [ volume ])
+
+          job.perform
+
+          expect(remote_backend).not_to have_received(:delete_volume)
+        end
+
+        it "uses recorded ownership ahead of stale planned placement" do
+          run = create(:agent_run, status: "waiting_recovery", container_host: "worker-1",
+            external_metadata: { "planned_container_host" => "local" })
+          volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+          allow(remote_backend).to receive(:list_volumes).and_return([ volume ])
+
+          job.perform
+
+          expect(remote_backend).not_to have_received(:delete_volume)
+        end
+
+        it "preserves an owner using the backend's legacy host identity" do
+          run = create(:agent_run, status: "waiting_recovery", container_host: "legacy-worker")
+          volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+          allow(remote_backend).to receive_messages(owns_host?: true, list_volumes: [ volume ])
+
+          job.perform
+
+          expect(remote_backend).not_to have_received(:delete_volume)
+        end
+
+        it "cleans an unowned remote copy when the current owner is on another backend" do
+          run = create(:agent_run, status: "running", container_host: "local",
+            external_metadata: { "planned_container_host" => "worker-1" })
+          volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+          allow(remote_backend).to receive(:list_volumes).and_return([ volume ])
+
+          job.perform
+
+          expect(remote_backend).to have_received(:delete_volume).with(volume).once
+        end
+
+        it "rechecks an owner that enters recovery after volume inventory" do
+          first = create(:agent_run, :completed, container_host: "worker-1")
+          second = create(:agent_run, :failed, container_host: "worker-1")
+          first_volume = instance_double(Docker::Volume, id: "paid-workspace-#{first.id}")
+          second_volume = instance_double(Docker::Volume, id: "paid-workspace-#{second.id}")
+          allow(remote_backend).to receive(:list_volumes).and_return([ first_volume, second_volume ])
+          allow(remote_backend).to receive(:delete_volume).with(first_volume) do
+            second.update!(status: "waiting_recovery", completed_at: nil)
+          end
+
+          job.perform
+
+          expect(remote_backend).to have_received(:delete_volume).with(first_volume).once
+          expect(remote_backend).not_to have_received(:delete_volume).with(second_volume)
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-091
+      it "deletes only the terminal workspace through the real remote adapter and volume handle" do
+        terminal = create(:agent_run, :completed, container_host: "worker-1")
+        recovery = create(:agent_run, status: "waiting_recovery", container_host: nil,
+          external_metadata: { "planned_container_host" => "worker-1" })
+        remote_connection, default_connection = stub_remote_volume_transport([ terminal, recovery ])
+        allow(Rails.logger).to receive(:info).and_call_original
+
+        job.perform
+
+        expect(remote_connection).to have_received(:delete).with("/volumes/paid-workspace-#{terminal.id}").once
+        expect(remote_connection).not_to have_received(:delete).with("/volumes/paid-workspace-#{recovery.id}")
+        expect(default_connection).not_to have_received(:delete)
+        expect(Rails.logger).to have_received(:info).with(hash_including(volumes_removed: 1, volumes_active: 1))
       end
 
       it "returns a complete empty summary when no paid volumes exist" do

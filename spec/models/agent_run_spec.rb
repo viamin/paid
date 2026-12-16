@@ -7387,6 +7387,22 @@ RSpec.describe AgentRun do
         expect(backend).to have_received(:delete_volume).with(volume)
       end
 
+      it "cleans a named volume with the persisted container mount path" do # @spec CONTAINER-RUNTIME-091
+        agent_run.update_columns(worktree_path: "/workspace")
+        allow(Containers).to receive(:backend_for).with("remote").and_return(backend)
+        allow(backend).to receive(:get_volume).and_return(volume)
+        expect(backend).to receive(:delete_volume).with(volume)
+
+        agent_run.send(:cleanup_orphaned_workspace_volume)
+      end
+
+      it "preserves a host bind mount" do # @spec CONTAINER-RUNTIME-091
+        agent_run.update_columns(worktree_path: "/tmp/worktree")
+        expect(ExecutionRunners).not_to receive(:resolve_for)
+
+        agent_run.send(:cleanup_orphaned_workspace_volume)
+      end
+
       it "falls back to the planned host when container_host is blank" do
         agent_run.update_columns(
           container_host: nil,
