@@ -32,7 +32,8 @@ module Paid
         paths.select { |path| path.end_with?(".rb") }.each do |path|
           parsed = revisions.map { |sha| parse(bounded_source(root, sha, path)) }
           return "constant_defining_ruby_input" if constant_fallback?(parsed)
-          return "ruby_binding_changed" if parsed.map { |result| binding_signature(result&.value) }.uniq.size > 1
+          top_level = !path.end_with?("_spec.rb")
+          return "ruby_binding_changed" if parsed.map { |result| binding_signature(result&.value, top_level_calls: top_level) }.uniq.size > 1
         end
         nil
       end
@@ -207,7 +208,8 @@ module Paid
         RspecImpact.git(root, "show", "#{sha}:#{path}")
       end
 
-      def binding_signature(syntax)
+      # Changed spec files run themselves, so only other inputs record top-level load-time calls.
+      def binding_signature(syntax, top_level_calls: false)
         signature = []
         nodes = syntax ? [ [ syntax, [], false ] ] : []
         until nodes.empty?
@@ -218,7 +220,7 @@ module Paid
           elsif node.type == :def_node
             signature << [ namespace, :method, node.name, node.receiver&.slice, node.parameters&.slice ]
             in_method = true
-          elsif node.type == :call_node && namespace.any? && !in_method
+          elsif node.type == :call_node && (namespace.any? || top_level_calls) && !in_method
             signature << [ namespace, :class_body_call, node.slice ]
           end
           node.compact_child_nodes.reverse_each { |child| nodes << [ child, namespace, in_method ] }
