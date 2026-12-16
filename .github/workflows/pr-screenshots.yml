@@ -138,6 +138,9 @@ jobs:
         # exceeded" once its anonymous per-IP data quota was exhausted, while
         # sibling Docker Hub pulls on the same runners kept succeeding.
         image: postgres:16.15
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

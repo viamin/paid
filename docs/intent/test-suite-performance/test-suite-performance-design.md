@@ -5,6 +5,18 @@ prefix: TEST-SUITE
 
 # Design: Test Suite Performance
 
+## CI service pull authentication
+
+GitHub Actions service containers keep their canonical image sources and version
+pins. When repository Actions secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
+are configured, Docker Hub services use the pair through the runner's native
+`services.<name>.credentials` interface. Use a dedicated read-only pull token;
+these references do not belong in job, step or service environment variables.
+Missing secrets preserve the runner's anonymous-pull behavior, including forks
+that do not receive repository secrets. Credential setup and a successful hosted
+bootstrap/test run remain separate from static wiring validation. Registry login
+or quota failures remain failed setup, never passing application-test evidence.
+
 ## Purpose
 
 Paid's non-system suite contains tens of thousands of examples. Repeated fixture
