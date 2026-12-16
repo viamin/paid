@@ -652,6 +652,31 @@ RSpec.describe "AgentRuns" do
         expect(flash[:notice]).to include("resumed")
       end
 
+      # @spec MANUAL-RUN-RETRY-010
+      it "re-arms manual issue recovery deferred while token recovery and the account scheduler were paused" do
+        allow(ProjectWorkflowManager).to receive(:start_polling)
+        account.update!(scheduler_paused_at: 1.hour.ago)
+        recovery_project = create(:project, account:, github_token:, created_by: user,
+          scheduler_paused_at: 30.minutes.ago,
+          scheduler_pause_reason: "GitHub token '#{github_token.name}' failed validation: Bad credentials"
+        )
+        issue = create(:issue, project: recovery_project, paid_state: "failed", github_state: "open")
+        run = create(:agent_run, :failed, project: recovery_project, issue:, goal: "create_pr", trigger_type: "manual", auto_pick: false)
+
+        expect {
+          AgentRuns::ManualIssueCreatePrRetryPolicy.new.schedule(run)
+        }.not_to have_enqueued_job(RetryFailedManualIssueCreatePrJob)
+
+        expect {
+          expect(GithubTokens::AutoResumeProjects.call(github_token: github_token.reload)).to eq([ recovery_project.id ])
+        }.not_to have_enqueued_job(RetryFailedManualIssueCreatePrJob)
+        expect(OrchestrationDecision.order(:id).last.inputs.fetch("reason")).to eq("project_or_issue_paused")
+
+        expect {
+          post resume_scheduler_agent_runs_path
+        }.to have_enqueued_job(RetryFailedManualIssueCreatePrJob).with(run.id, 1)
+      end
+
       it "is a no-op when the scheduler is not paused" do
         expect {
           post resume_scheduler_agent_runs_path
