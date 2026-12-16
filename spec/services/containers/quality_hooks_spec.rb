@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUALITY-LOOPS-004 # @spec POLYGLOT-TEST-003 # @spec POLYGLOT-TEST-011
+RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUALITY-LOOPS-004 # @spec QUALITY-LOOPS-012 # @spec POLYGLOT-TEST-003 # @spec POLYGLOT-TEST-011 # @spec POLYGLOT-TEST-014
   subject(:host) { host_class.new }
 
   let(:host_class) do
@@ -27,9 +27,9 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
   # Stub the centralized database-availability check the same way the
   # prompts do (#4305, POLYGLOT-TEST-011) so this unit-level spec stays
   # scoped to the hook behavior, not to live service-container provisioning.
-  def stub_database_availability(value)
-    allow(Prompts::ServiceContainerSections).to receive(:has_database_container?)
-      .and_return(value)
+  def stub_database_capability(state)
+    allow(Prompts::ServiceContainerSections).to receive(:database_capability)
+      .and_return(Prompts::ServiceContainerSections::DatabaseCapability.new(state))
   end
 
   describe "#install_quality_hooks" do
@@ -38,7 +38,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
     it "does not install inherited Ruby hooks for a Godot project" do # @spec POLYGLOT-TEST-012
       allow(project).to receive(:detected_language).and_return("gdscript")
-      stub_database_availability(false)
+      stub_database_capability(:unavailable)
 
       host.install_quality_hooks(git_ops, agent_run)
 
@@ -47,7 +47,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
     it "disables DB-dependent test and mutation hooks when no database container is running" do
       allow(project).to receive(:detected_language).and_return("ruby")
-      stub_database_availability(false)
+      stub_database_capability(:unavailable)
       create(
         :pre_commit_requirement,
         :mutation_test,
@@ -64,14 +64,14 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
         mutation_command: "true"
       )
       expect(agent_run.reload.external_metadata.fetch("quality_checks_not_executed")).to contain_exactly(
-        hash_including("check" => "test", "reason" => "database_service_unavailable", "status" => "not_executed"),
-        hash_including("check" => "mutation", "reason" => "database_service_unavailable", "status" => "not_executed")
+        hash_including("check" => "test", "reason" => "database_service_provisioning_unavailable", "status" => "not_executed"),
+        hash_including("check" => "mutation", "reason" => "database_service_provisioning_unavailable", "status" => "not_executed")
       )
     end
 
     it "keeps mutation hooks without automatically running the full test suite" do
       allow(project).to receive(:detected_language).and_return("ruby")
-      stub_database_availability(true)
+      stub_database_capability(:provisioned)
       create(
         :pre_commit_requirement,
         :mutation_test,
@@ -91,7 +91,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
     it "does not install full-suite test hooks for non-DB languages" do
       allow(project).to receive(:detected_language).and_return("go")
-      stub_database_availability(false)
+      stub_database_capability(:unavailable)
       host.install_quality_hooks(git_ops, agent_run)
 
       expect(git_ops).to have_received(:install_git_hooks).with(
@@ -101,9 +101,23 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
       )
     end
 
+    it "keeps SQLite verification eligible without installing full-suite hooks" do # @spec QUALITY-LOOPS-012
+      allow(project).to receive(:detected_language).and_return("ruby")
+      stub_database_capability(:unknown)
+
+      host.install_quality_hooks(git_ops, agent_run)
+
+      expect(git_ops).to have_received(:install_git_hooks).with(
+        lint_command: [ "bundle exec rubocop" ],
+        test_command: [],
+        mutation_command: "true"
+      )
+      expect(agent_run.reload.external_metadata).not_to have_key("quality_checks_not_executed")
+    end
+
     it "gates Elixir/Phoenix test hooks the same as Ruby when no database is running" do
       allow(project).to receive(:detected_language).and_return("elixir")
-      stub_database_availability(false)
+      stub_database_capability(:unavailable)
       host.install_quality_hooks(git_ops, agent_run)
 
       expect(git_ops).to have_received(:install_git_hooks).with(
@@ -112,13 +126,13 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
         mutation_command: "true"
       )
       expect(agent_run.reload.external_metadata.fetch("quality_checks_not_executed")).to contain_exactly(
-        hash_including("check" => "test", "language" => "elixir", "reason" => "database_service_unavailable", "status" => "not_executed")
+        hash_including("check" => "test", "language" => "elixir", "reason" => "database_service_provisioning_unavailable", "status" => "not_executed")
       )
     end
 
     it "keeps polyglot lint and mutation checks without full-suite test commands" do
       project.update!(repo_profile: { "test_languages" => [ "ruby", "elixir" ] })
-      stub_database_availability(true)
+      stub_database_capability(:provisioned)
       create(
         :pre_commit_requirement,
         :mutation_test,
@@ -138,7 +152,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
     it "gates only DB-dependent languages for a polyglot repo without a database" do
       project.update!(repo_profile: { "test_languages" => [ "ruby", "go" ] })
-      stub_database_availability(false)
+      stub_database_capability(:unavailable)
       host.install_quality_hooks(git_ops, agent_run)
 
       expect(git_ops).to have_received(:install_git_hooks).with(
@@ -150,7 +164,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
     it "omits full-suite test commands for polyglot repos" do # @spec POLYGLOT-TEST-003
       project.update!(repo_profile: { "test_languages" => %w[elixir javascript] })
-      stub_database_availability(false)
+      stub_database_capability(:unavailable)
 
       host.install_quality_hooks(git_ops, agent_run)
 
@@ -164,7 +178,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
     # @spec TDD-GUARD-009 # @spec TDD-GUARD-010
     it "suppresses the mutation command during a test_writing phase run even when mutation testing is configured" do
       allow(project).to receive(:detected_language).and_return("ruby")
-      stub_database_availability(true)
+      stub_database_capability(:provisioned)
       create(:pre_commit_requirement, :mutation_test, account:, project:, name: "mutant", command: "bundle exec mutant run --since HEAD~1 --use rspec --jobs 1")
       test_writing_run = create(:agent_run, project: project, tdd_phase: "test_writing")
 
@@ -181,7 +195,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
     # @spec TDD-GUARD-009
     it "keeps the mutation command during a test_fixing phase run" do
       allow(project).to receive(:detected_language).and_return("ruby")
-      stub_database_availability(true)
+      stub_database_capability(:provisioned)
       create(
         :pre_commit_requirement,
         :mutation_test,
@@ -204,7 +218,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
     it "installs a frozen-test write guard during a refactor phase run" do
       allow(project).to receive(:detected_language).and_return("ruby")
-      stub_database_availability(true)
+      stub_database_capability(:provisioned)
       refactor_run = create(:agent_run, project: project, tdd_phase: "refactor")
 
       host.install_quality_hooks(git_ops, refactor_run)
@@ -225,9 +239,9 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
         test_languages: %w[ruby]
       )
       stubbed = false
-      allow(Prompts::ServiceContainerSections).to receive(:has_database_container?) do
+      allow(Prompts::ServiceContainerSections).to receive(:database_capability) do
         stubbed = true
-        false
+        Prompts::ServiceContainerSections::DatabaseCapability.new(:unavailable)
       end
       host.install_quality_hooks(git_ops, agent_run)
 

@@ -357,7 +357,7 @@ module Prompts
     end
 
     def database_unavailable?
-      !database_available?
+      database_capability.unavailable?
     end
 
     def service_environment_section
@@ -1438,7 +1438,11 @@ module Prompts
     # PR follow-up run does not contradict itself by running services that
     # weren't actually provisioned (#4305, POLYGLOT-TEST-011).
     def database_available?
-      @database_available ||= Prompts::ServiceContainerSections.has_database_container?(
+      !database_capability.unavailable?
+    end
+
+    def database_capability
+      @database_capability ||= Prompts::ServiceContainerSections.database_capability(
         project: project,
         agent_run: agent_run
       )
