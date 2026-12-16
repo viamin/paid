@@ -25,11 +25,15 @@ RSpec.describe PartialCloseouts::SourceClosureRecoveryInbox do
   end
 
   # @spec PARTIAL-CLOSEOUT-072 OPERATOR-INBOX-031
-  it "reconciles an existing blocker when recovery is scheduled or completed" do
+  it "reconciles an existing blocker when recovery is scheduled, claimed, or completed" do
     set_recovery("failure_category" => "branch_mismatch")
     described_class.reconcile!(agent_run: run.reload)
 
-    set_recovery("failure_category" => "timeout", "next_retry_at" => 10.minutes.from_now.iso8601)
+    set_recovery("failure_category" => "branch_mismatch", "claimed_at" => Time.current.iso8601)
+    described_class.reconcile!(agent_run: run.reload)
+    expect(Notification.find_by!(source: described_class::SOURCE, subject: run).resolved_at).to be_present
+
+    set_recovery("failure_category" => "branch_mismatch", "next_retry_at" => 10.minutes.from_now.iso8601)
     described_class.reconcile!(agent_run: run.reload)
     expect(Notification.find_by!(source: described_class::SOURCE, subject: run).resolved_at).to be_present
 

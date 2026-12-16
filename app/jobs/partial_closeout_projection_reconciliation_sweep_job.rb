@@ -61,12 +61,8 @@ queue_as :within_5_minutes
     AgentRun.includes(project: :account).where(project: projects, status: "waiting_recovery")
       .where.not(id: source_closure_notification_subject_ids)
       .where("reconciliation ? :key", key:)
-      .where(<<~SQL.squish, key, key, key, key)
-        reconciliation -> ? ->> 'failure_category' = 'branch_mismatch'
-        OR (reconciliation -> ? ->> 'claimed_at' IS NULL AND
-          (reconciliation -> ? ->> 'stop_reason' IS NOT NULL OR
-            reconciliation -> ? ->> 'next_retry_at' IS NULL))
-      SQL
+      .where("reconciliation -> ? ->> 'claimed_at' IS NULL", key)
+      .where("reconciliation -> ? ->> 'next_retry_at' IS NULL", key)
       .limit(@recovery_inbox_remaining)
   end
 

@@ -36,10 +36,10 @@ module PartialCloseouts
 
     def state
       return "completed" unless agent_run.waiting_recovery?
-      return "branch_mismatch" if recovery["failure_category"] == "branch_mismatch"
       return "claimed" if recovery["claimed_at"].present?
-      return "blocked" if recovery["stop_reason"].present?
       return "scheduled" if recovery["next_retry_at"].present?
+      return "branch_mismatch" if recovery["failure_category"] == "branch_mismatch"
+      return "blocked" if recovery["stop_reason"].present?
 
       "waiting"
     end

@@ -47,6 +47,20 @@ RSpec.describe PartialCloseoutProjectionReconciliationSweepJob do # @spec PARTIA
       .not_to change { Notification.where(source: PartialCloseouts::SourceClosureRecoveryInbox::SOURCE, subject: run).count }
   end
 
+  it "does not surface claimed or scheduled branch mismatches" do
+    claimed = create(:agent_run, status: "waiting_recovery")
+    scheduled = create(:agent_run, status: "waiting_recovery")
+    claimed.update_columns(reconciliation: { "source_closure_recovery" => {
+      "failure_category" => "branch_mismatch", "claimed_at" => Time.current.iso8601
+    } })
+    scheduled.update_columns(reconciliation: { "source_closure_recovery" => {
+      "failure_category" => "branch_mismatch", "next_retry_at" => 10.minutes.from_now.iso8601
+    } })
+
+    expect { described_class.perform_now }
+      .not_to change { Notification.where(source: PartialCloseouts::SourceClosureRecoveryInbox::SOURCE).count }
+  end
+
   it "bounds legacy blocker reconciliation across the whole sweep" do
     stub_const("#{described_class}::RECOVERY_INBOX_BATCH_LIMIT", 1)
     2.times do

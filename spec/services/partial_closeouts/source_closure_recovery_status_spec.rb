@@ -31,9 +31,13 @@ RSpec.describe PartialCloseouts::SourceClosureRecoveryStatus do
   # @spec PARTIAL-CLOSEOUT-072
   it "keeps a branch mismatch and legacy partial metadata waiting rather than inferring completion" do
     mismatch = status_for({ "failure_category" => "branch_mismatch", "next_retry_at" => nil, "stop_reason" => nil })
+    scheduled_mismatch = status_for({ "failure_category" => "branch_mismatch", "next_retry_at" => 10.minutes.from_now.iso8601 })
+    claimed_mismatch = status_for({ "failure_category" => "branch_mismatch", "claimed_at" => Time.current.iso8601 })
     legacy = status_for({ "failure_category" => "timeout", "next_retry_at" => nil, "stop_reason" => nil })
 
     expect(mismatch).to have_attributes(state: "branch_mismatch", automatic_retry: false, action: "request_operator_recovery")
+    expect(scheduled_mismatch).to have_attributes(state: "scheduled", automatic_retry: true, action: "wait")
+    expect(claimed_mismatch).to have_attributes(state: "claimed", automatic_retry: false, action: "wait")
     expect(legacy).to have_attributes(state: "waiting", automatic_retry: false, action: "request_operator_recovery")
     expect(legacy.guidance).to include("No automatic retry is scheduled")
   end
