@@ -69,7 +69,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
       )
     end
 
-    it "keeps test and mutation hooks when a database container is running" do
+    it "keeps mutation hooks without automatically running the full test suite" do
       allow(project).to receive(:detected_language).and_return("ruby")
       stub_database_capability(:provisioned)
       create(
@@ -84,24 +84,24 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
       expect(git_ops).to have_received(:install_git_hooks).with(
         lint_command: [ "bundle exec rubocop" ],
-        test_command: [ "bundle exec rspec" ],
+        test_command: [],
         mutation_command: "RAILS_ENV=test bundle exec mutant run --since HEAD\\~1 --use rspec --jobs 1 --results-dir .mutant/results"
       )
     end
 
-    it "keeps test hooks for non-DB-dependent languages without a database" do
+    it "does not install full-suite test hooks for non-DB languages" do
       allow(project).to receive(:detected_language).and_return("go")
       stub_database_capability(:unavailable)
       host.install_quality_hooks(git_ops, agent_run)
 
       expect(git_ops).to have_received(:install_git_hooks).with(
         lint_command: [ "golangci-lint run" ],
-        test_command: [ "go test ./..." ],
+        test_command: [],
         mutation_command: "true"
       )
     end
 
-    it "keeps Ruby verification for a SQLite project with no external database plan" do # @spec QUALITY-LOOPS-012
+    it "keeps SQLite verification eligible without installing full-suite hooks" do # @spec QUALITY-LOOPS-012
       allow(project).to receive(:detected_language).and_return("ruby")
       stub_database_capability(:unknown)
 
@@ -109,7 +109,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
       expect(git_ops).to have_received(:install_git_hooks).with(
         lint_command: [ "bundle exec rubocop" ],
-        test_command: [ "bundle exec rspec" ],
+        test_command: [],
         mutation_command: "true"
       )
       expect(agent_run.reload.external_metadata).not_to have_key("quality_checks_not_executed")
@@ -130,7 +130,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
       )
     end
 
-    it "runs each language's commands for a polyglot repo with a database" do
+    it "keeps polyglot lint and mutation checks without full-suite test commands" do
       project.update!(repo_profile: { "test_languages" => [ "ruby", "elixir" ] })
       stub_database_capability(:provisioned)
       create(
@@ -145,7 +145,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
       expect(git_ops).to have_received(:install_git_hooks).with(
         lint_command: [ "bundle exec rubocop", "mix credo --strict" ],
-        test_command: [ "bundle exec rspec", "mix test" ],
+        test_command: [],
         mutation_command: "RAILS_ENV=test bundle exec mutant run --since HEAD\\~1 --use rspec --jobs 1 --results-dir .mutant/results"
       )
     end
@@ -157,12 +157,12 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
       expect(git_ops).to have_received(:install_git_hooks).with(
         lint_command: [ "bundle exec rubocop", "golangci-lint run" ],
-        test_command: [ "go test ./..." ],
+        test_command: [],
         mutation_command: "true"
       )
     end
 
-    it "keeps non-db test commands when the repo profile is polyglot" do # @spec POLYGLOT-TEST-003
+    it "omits full-suite test commands for polyglot repos" do # @spec POLYGLOT-TEST-003
       project.update!(repo_profile: { "test_languages" => %w[elixir javascript] })
       stub_database_capability(:unavailable)
 
@@ -170,7 +170,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
       expect(git_ops).to have_received(:install_git_hooks).with(
         lint_command: [ "mix credo --strict", "npm run lint" ],
-        test_command: [ "npm test" ],
+        test_command: [],
         mutation_command: "true"
       )
     end
@@ -186,9 +186,8 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
       expect(git_ops).to have_received(:install_git_hooks).with(
         lint_command: [ "bundle exec rubocop" ],
-        test_command: [ "bundle exec rspec" ],
+        test_command: [],
         mutation_command: "true",
-        test_failure_behavior: :permit,
         pre_commit_guard: a_string_including("tdd_phase=\"test_writing\"")
       )
     end
@@ -211,7 +210,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
       expect(git_ops).to have_received(:install_git_hooks).with(
         lint_command: [ "bundle exec rubocop" ],
-        test_command: [ "bundle exec rspec" ],
+        test_command: [],
         mutation_command: "RAILS_ENV=test bundle exec mutant run --since HEAD\\~1 --use rspec --jobs 1 --results-dir .mutant/results",
         pre_commit_guard: a_string_including("tdd_phase=\"test_fixing\"")
       )
@@ -226,7 +225,7 @@ RSpec.describe Containers::QualityHooks do # @spec QUALITY-LOOPS-003 # @spec QUA
 
       expect(git_ops).to have_received(:install_git_hooks).with(
         lint_command: [ "bundle exec rubocop" ],
-        test_command: [ "bundle exec rspec" ],
+        test_command: [],
         mutation_command: "true",
         pre_commit_guard: a_string_including("tdd_phase=\"refactor\"")
       )

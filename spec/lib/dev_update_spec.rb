@@ -1643,7 +1643,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     FileUtils.cp(script_source, script_path)
     FileUtils.chmod("+x", script_path)
     FileUtils.cp(File.expand_path("../../bin/lib/dev_supervisor.sh", __dir__), File.join(dir, "bin", "lib", "dev_supervisor.sh"))
-    %w[dev_worker_admission.sh worker_admission.py worker_admission_cohort.py rolling_worker_handoff.py dev_worker_generations.py dev_worker_snapshot.py].each do |name|
+    %w[dev_worker_admission.sh worker_admission.py worker_admission_cohort.py rolling_worker_handoff.py dev_worker_generations.py dev_worker_snapshot.py dev_local_updates.py].each do |name|
       FileUtils.cp(File.expand_path("../../bin/lib/#{name}", __dir__), File.join(dir, "bin", "lib", name))
     end
 

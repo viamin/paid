@@ -19,6 +19,7 @@ module Containers
   #   git_ops.push_branch
   class GitOperations
     class Error < StandardError; end
+    class HookRefreshError < Error; end
     class CloneError < Error; end
     class PushError < Error; end
 
@@ -48,7 +49,8 @@ module Containers
     # Marker comment used as a grep guard so Temporal retries don't
     # duplicate the exclude block.  Defined once and referenced both
     # in CONTAINER_ARTIFACT_EXCLUDES and in install_artifact_excludes.
-    CONTAINER_ARTIFACT_EXCLUDES_MARKER = "# -- Container artifact excludes (added by Paid) --"
+    # Version changes refresh excludes in reused workspaces.
+    CONTAINER_ARTIFACT_EXCLUDES_MARKER = "# -- Container artifact excludes (added by Paid, v2) --"
 
     # Patterns appended to .git/info/exclude inside agent containers.
     # Prevents build/tool artifacts from being staged by `git add -A`
@@ -59,6 +61,8 @@ module Containers
     # developers on the host are also protected.
     CONTAINER_ARTIFACT_EXCLUDES = <<~PATTERNS.freeze
       #{CONTAINER_ARTIFACT_EXCLUDES_MARKER}
+      # Run-local verification evidence
+      #{AgentRuns::VerificationPrompt::TRANSIENT_PATHS.map { |path| "/#{path}" }.join("\n")}
       # Node corepack cache
       .corepack/
       # Yarn cache/offline mirror (created by yarn install)
@@ -403,19 +407,18 @@ module Containers
 
     # Installs a pre-commit git hook inside the container.
     #
-    # The pre-commit hook runs lint + tests so the agent gets immediate
-    # feedback and can fix issues before the commit succeeds. No pre-push
-    # hook is installed because the push is a system operation that runs
-    # after the agent has exited — the agent cannot fix push-time failures.
+    # The pre-commit hook runs the supplied checks so the agent gets immediate
+    # feedback before committing. No pre-push hook is installed because the
+    # system pushes only after the agent exits.
     #
     # Checks whether the command binary is on PATH before running (via
     # `command -v`); when the binary is missing the hook prints a warning
     # and exits successfully.
-    # Existing hooks (from Husky, Lefthook, etc.) are never overwritten.
+    # Repository-owned hooks (from Husky, Lefthook, etc.) are never overwritten.
     #
     # +lint_command+ and +test_command+ accept a single command string or an
     # array of command strings — the array form lets polyglot repos run each
-    # language's suite in its own availability-checked block.
+    # language's command in its own availability-checked block.
     #
     # @param lint_command [String, Array<String>] one or more lint commands
     # @param test_command [String, Array<String>] one or more test commands
@@ -430,6 +433,7 @@ module Containers
         agent_run_id: agent_run.id,
         error: e.message
       )
+      raise if e.is_a?(HookRefreshError)
     rescue StandardError => e
       # Unexpected failures: container gone, network error, etc.
       Rails.logger.error(
@@ -1415,7 +1419,8 @@ module Containers
     end
 
     def forbidden_artifact?(path)
-      FORBIDDEN_DIRECTORY_PREFIXES.any? { |pattern| artifact_path_match?(path, pattern) } ||
+      AgentRuns::VerificationPrompt::TRANSIENT_PATHS.include?(path) ||
+        FORBIDDEN_DIRECTORY_PREFIXES.any? { |pattern| artifact_path_match?(path, pattern) } ||
         FORBIDDEN_BINARY_EXTENSIONS.any? { |ext| path.end_with?(ext) } ||
         path.end_with?(".so") ||
         (File.basename(path) =~ VERSIONED_SO_PATTERN)
@@ -1427,28 +1432,36 @@ module Containers
       end
     end
 
-    def install_hook(hook_name, script)
+    def install_hook(hook_name, script) # @spec QUALITY-LOOPS-013
       hook_path = ".git/hooks/#{hook_name}"
+      temporary_path = "#{hook_path}.paid-tmp"
 
-      # Don't overwrite existing hooks (e.g. from Husky or Lefthook)
       check = container_service.execute("test -f #{hook_path}", timeout: nil, stream: false)
       if check.success?
-        Rails.logger.info(
-          message: "container_git.hook_exists",
-          agent_run_id: agent_run.id,
-          hook: hook_name
-        )
-        return
+        owned = container_service.execute("grep -q '^# #{HOOK_INSTALLED_MARKER}' #{hook_path}", timeout: nil, stream: false)
+        unless owned.success?
+          Rails.logger.info(message: "container_git.hook_exists", agent_run_id: agent_run.id, hook: hook_name)
+          return
+        end
       end
 
+      # Replace only Paid-owned hooks, keeping the old hook until the new one
+      # is complete and executable. Repository-owned hooks remain untouched.
       write_result = container_service.execute(
-        "cat > #{hook_path} << 'HOOKEOF'\n#{script}\nHOOKEOF",
+        "cat > #{temporary_path} << 'HOOKEOF'\n#{script}\nHOOKEOF",
         timeout: nil, stream: false
       )
       raise Error, "Failed to write #{hook_name} hook: #{write_result.error}" if write_result.failure?
 
-      chmod_result = container_service.execute("chmod +x #{hook_path}", timeout: nil, stream: false)
+      chmod_result = container_service.execute("chmod +x #{temporary_path}", timeout: nil, stream: false)
       raise Error, "Failed to chmod #{hook_name} hook: #{chmod_result.error}" if chmod_result.failure?
+
+      move_result = container_service.execute("mv #{temporary_path} #{hook_path}", timeout: nil, stream: false)
+      raise Error, "Failed to replace #{hook_name} hook: #{move_result.error}" if move_result.failure?
+    rescue StandardError => e
+      raise HookRefreshError, "Cannot refresh Paid-owned #{hook_name} hook: #{e.message}" if owned&.success?
+
+      raise
     end
 
     # Returns true when any provider owned by the project owner has a
@@ -1602,9 +1615,7 @@ module Containers
 
       <<~SHELL
         #!/bin/sh
-        # #{HOOK_INSTALLED_MARKER} — enforce lint + tests before commit
-        # All quality checks run here so the agent gets immediate feedback
-        # and can fix issues before the commit succeeds.
+        # #{HOOK_INSTALLED_MARKER} — enforce configured checks before commit
 
         #{pre_commit_guard}
         #{lint_section(lint_commands)}

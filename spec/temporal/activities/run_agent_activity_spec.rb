@@ -24,6 +24,7 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   before do
+    allow(AgentRuns::VerificationResultRecorder).to receive(:call)
     # The run's admission guard locks and reloads the project, which reloads
     # its token association too. Stub the external boundary rather than the
     # discarded cached association.
@@ -1116,6 +1117,7 @@ RSpec.describe Activities::RunAgentActivity do
     end
 
     context "with a direct-outbound OpenCode runner" do
+      # @spec AGENT-HARNESS-009
       it "builds the command through agent-harness runtime preparation" do
         opencode_context = build_opencode_context(user)
         command = activity.send(:build_command, opencode_context, "ping")
@@ -1127,7 +1129,12 @@ RSpec.describe Activities::RunAgentActivity do
         expect(preparation.file_writes.first.path).to eq("~/.config/opencode/opencode.json")
         config = JSON.parse(preparation.file_writes.first.content)
         expect(config["model"]).to eq("openrouter/moonshotai/kimi-k2-0905")
-        expect(config.dig("permission", "external_directory")).to include("/tmp/**" => "allow")
+        # Unattended runs inside the container sandbox approve every tool, so a
+        # write outside the working directory no longer stalls on an approval
+        # request the run cannot answer.
+        expect(config["permission"]).to eq("*" => "allow")
+        expect(config.dig("permission", "external_directory")).to be_nil
+        expect(JSON.parse(env.fetch("OPENCODE_PERMISSION"))).to eq(config["permission"])
       end
 
       it "preserves multi-line prompts when wrapping the harness runtime command" do
@@ -3030,6 +3037,14 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   def prepare_verification_fixture(repo_path)
+    allow(AgentRuns::VerificationResultRecorder).to receive(:call).and_call_original
+    allow(container_service).to receive(:execute).with(
+      [ "/usr/bin/python3", "-I", "-c", AgentRuns::VerificationWorkspace::SCRIPT, anything, anything, anything, anything, anything ],
+      timeout: 15, stream: false
+    ) do |command, **_options|
+      stdout, stderr, status = Open3.capture3(*command)
+      Containers::Provision::Result.new(success: status.success?, data: { stdout: stdout, stderr: stderr, exit_code: status.exitstatus })
+    end
     FileUtils.mkdir_p(File.join(repo_path, ".paid"))
     FileUtils.mkdir_p(File.join(repo_path, "bin"))
     FileUtils.mkdir_p(File.join(repo_path, "tmp"))
@@ -4060,11 +4075,14 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       it "persists the agent-recorded verification result before auto-commit" do
+        # @spec LIVE-PREVIEW-010
         repo_path = Dir.mktmpdir("run-agent-verification-spec")
         project.update!(screenshot_settings: { "verification_enabled" => true })
         agent_run.update!(worktree_path: repo_path)
         prepare_verification_fixture(repo_path)
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
+        expect(AgentRuns::VerificationResultRecorder).to receive(:call)
+          .with(hash_including(agent_run: agent_run, execution_environment: container_service)).and_call_original
 
         activity.execute(agent_run_id: agent_run.id)
 
@@ -4082,6 +4100,7 @@ RSpec.describe Activities::RunAgentActivity do
 
       it "records a binding Apple gate decision even when interactive verification is disabled" do
         # @spec APPLE-ATTEMPT-011
+        allow(AgentRuns::VerificationResultRecorder).to receive(:call).and_call_original
         repo_path = Dir.mktmpdir("run-agent-verification-apple-spec")
         enable_binding_apple_pr_gate(project:)
         agent_run.update!(worktree_path: repo_path)
@@ -4141,7 +4160,8 @@ RSpec.describe Activities::RunAgentActivity do
           agent_run:,
           repo_path:,
           fallback_result:,
-          record_missing: true
+          record_missing: true,
+          execution_environment: container_service
         )
       ensure
         FileUtils.rm_rf(repo_path) if repo_path

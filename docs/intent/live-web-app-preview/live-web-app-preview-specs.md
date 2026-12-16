@@ -63,8 +63,28 @@
   oversized, forged, and stale evidence explicitly. Recorder-retained artifacts
   SHALL use the existing project storage namespace and run-owned provenance;
   this evidence SHALL not grant merge authority.
-  *Code:* `app/services/agent_runs/verification_result_recorder.rb`.
-  *Test:* `spec/services/agent_runs/verification_result_recorder_spec.rb`.
+  Container-backed recording SHALL observe the run-owned execution environment
+  before cleanup, including commit identity, repository inputs and log files,
+  without reading a same-named worker directory. Receipt reads SHALL be
+  byte-bounded; unsafe, changing or unavailable files SHALL NOT become passed
+  evidence. Local-worktree callers SHALL retain safe local reads.
+  An explicit receipt run identity SHALL match the current run. Legacy receipts
+  without that identity SHALL remain reported evidence with an explicit
+  limitation; unobserved container revisions SHALL NOT imply current freshness.
+  Post-push fallback SHALL preserve an observed run identity without binding a
+  new legacy receipt. Git observations SHALL stop within their own deadline
+  and SHALL NOT initiate network fetches. Verification transient paths SHALL
+  remain excluded from agent commits even when evidence cleanup is unavailable.
+  A recording that persists nothing SHALL still remove transient files; only a
+  persistence failure that observed a receipt SHALL preserve it for retry. An
+  absent path at an observed repository revision SHALL be contradicted, while a
+  failed repository observation SHALL remain unavailable.
+  *Code:* `app/services/agent_runs/verification_result_recorder.rb`,
+  `app/services/agent_runs/verification_workspace.rb`,
+  `app/services/containers/git_operations.rb`.
+  *Test:* `spec/services/agent_runs/verification_result_recorder_spec.rb`,
+  `spec/services/agent_runs/verification_workspace_spec.rb`,
+  `spec/services/containers/git_operations_spec.rb`.
 
 - [x] **LIVE-PREVIEW-011** — For every issue implementation run, regardless of
   whether interactive verification is enabled, the agent SHALL be instructed
