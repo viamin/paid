@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_11_120253) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_16_202950) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -5722,7 +5722,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_120253) do
   add_foreign_key "orchestration_decisions", "strategy_versions", on_delete: :nullify
   add_foreign_key "orchestration_strategies", "accounts"
   add_foreign_key "outcome_feedback_histories", "accounts", on_delete: :cascade
-  add_foreign_key "outcome_feedback_histories", "outcome_feedbacks", on_delete: :restrict
+  add_foreign_key "outcome_feedback_histories", "outcome_feedbacks", name: "fk_outcome_feedback_history_cascade", on_delete: :cascade
   add_foreign_key "outcome_feedback_histories", "projects", on_delete: :cascade
   add_foreign_key "outcome_feedback_histories", "users", column: "actor_id", on_delete: :restrict
   add_foreign_key "outcome_feedbacks", "accounts", on_delete: :cascade
@@ -7073,6 +7073,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_120253) do
        LANGUAGE plpgsql
       AS $function$
       BEGIN
+        IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1
+           AND (
+             NOT EXISTS (SELECT 1 FROM public.projects WHERE id = OLD.project_id)
+             OR NOT EXISTS (SELECT 1 FROM public.accounts WHERE id = OLD.account_id)
+           ) THEN
+          RETURN OLD;
+        END IF;
+
         RAISE EXCEPTION 'outcome feedback history is append-only';
       END;
       $function$

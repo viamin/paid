@@ -24,6 +24,8 @@ class Account < ApplicationRecord
   # @spec STAGED-CLOSEOUT-ADOPTION-005
   has_many :staged_closeout_mappings, dependent: :destroy
   has_many :staged_closeout_enrollments, dependent: :destroy
+  # Projects own feedback retained against authors; remove that scope first.
+  has_many :projects, dependent: :destroy
   has_many :users, dependent: :destroy
   has_many :account_memberships, dependent: :destroy
   # The database cascades these rows so immutable events remain protected from
@@ -32,7 +34,6 @@ class Account < ApplicationRecord
   has_many :personal_access_tokens, dependent: :destroy
   has_many :members, through: :account_memberships, source: :user
   has_many :provider_api_keys, through: :users
-  has_many :projects, dependent: :destroy
   has_many :apple_worker_profiles, dependent: :destroy
   has_many :apple_verification_workflow_revisions, dependent: :destroy
   has_many :apple_verification_attempts, dependent: :destroy
@@ -70,8 +71,9 @@ class Account < ApplicationRecord
   has_many :chat_investigations, dependent: :destroy
   has_many :clarifying_question_progresses, dependent: :destroy
   has_many :explicit_preferences, dependent: :destroy
-  has_many :outcome_feedback, dependent: :destroy
-  has_many :outcome_feedback_histories, dependent: :destroy
+  # Database cascades preserve immutable history until parent teardown.
+  has_many :outcome_feedback
+  has_many :outcome_feedback_histories
   has_many :api_usage_attempts, dependent: :destroy
   has_many :quality_thresholds, dependent: :destroy
   has_many :exception_incidents, dependent: :destroy

@@ -22,7 +22,9 @@ code/test links must be supplied during delivery, with failing-first tests.
   fields contain delimiter characters. Criterion keys/revisions and optional
   implementation revision, acceptance revision, and explanatory details SHALL
   be strings when provided; other input types SHALL be rejected before
-  persistence or retry comparison.
+  persistence or retry comparison. History SHALL reject direct updates/deletes
+  and individual feedback removal while retaining normal project/account
+  teardown cascades. Author-only deletion SHALL remain restricted.
 - [ ] **OUTCOME-FEEDBACK-003** — Paid SHALL offer a browsable list of
   user-visible acceptance criteria with quick feedback controls, and SHALL
   NOT extend feature approval to every criterion or carry approval to a later

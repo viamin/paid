@@ -65,6 +65,12 @@ revision and assessment/verdict/run links are retained exactly or explicitly
 unknown. An external/manual test may be linked to a criterion without
 representing a thumbs-up as recorder-owned evidence that the test executed.
 
+History is immutable while its owning project/account exists. Normal project
+or account teardown removes that scope's feedback and history through database
+cascades, without relaxing direct history update/delete or individual feedback
+removal. Account teardown destroys projects before feedback authors; deleting
+an author alone remains restricted. No general history-purge switch is added.
+
 Allocate each author's target generation from retained feedback, including
 withdrawn rows, under the author's persistence lock. Identical concurrent
 submissions reuse one active generation; distinct concurrent votes serialize
