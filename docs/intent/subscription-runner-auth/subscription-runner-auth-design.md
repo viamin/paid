@@ -221,6 +221,18 @@ OpenCode and OMP retain their separate existing exchange contracts. Release
 adoption and actual selected-credential operating acceptance remain separate
 gates from this adapter (#5280, #5262 and #5208).
 
+## Host-forwarded Claude maintenance
+
+Legacy keep-warm maintenance runs without a project or agent run. Diagnostic
+logging permits absent correlation IDs and skips account-scoped telemetry when
+there is no owning project or run. Project-bound execution retains its normal
+correlation IDs and per-run logs.
+
+Host-forwarded exchanges require the exclusive source-file lease; contention
+defers the exchange. Refresh success reflects the provider exchange outcome,
+independently of telemetry. Failure logs retain the exception class without its
+potentially sensitive message. The existing six-hour renewal window is unchanged.
+
 ## Exceptions Preserved
 
 - **Codex remote placement is still gated off.** The managed materializer is

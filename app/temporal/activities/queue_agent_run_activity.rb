@@ -144,7 +144,10 @@ module Activities
                 automatic_authorization: automatic_authorization,
                 action_evidence: action_evidence,
                 tdd_review_purpose: tdd_review_purpose,
-                technical_followup: technical_followup
+                technical_followup: technical_followup,
+                goal: goal,
+                source_pull_request_number: source_pull_request_number,
+                tdd_approval: focus_evidence["tdd_approval"]
               ),
               auto_pick: auto_pick,
               count_toward_draft_review_round: count_toward_draft_review_round,
@@ -284,11 +287,14 @@ module Activities
       evidence.is_a?(Hash) ? evidence.stringify_keys : {}
     end
 
-    def run_external_metadata(automatic_authorization:, action_evidence:, tdd_review_purpose:, technical_followup:)
+    def run_external_metadata(automatic_authorization:, action_evidence:, tdd_review_purpose:, technical_followup:, goal:,
+      source_pull_request_number:, tdd_approval:)
       metadata = automatic_authorization ? { "automatic_authorization" => true } : {}
       metadata["action_evidence"] = action_evidence if action_evidence.present?
       metadata["tdd_review_purpose"] = tdd_review_purpose if tdd_review_purpose.present?
       metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY] = technical_followup if technical_followup.present?
+      # @spec TDD-PR-009
+      metadata["tdd_approval"] = tdd_approval if goal == "create_pr" && source_pull_request_number.present? && tdd_approval.is_a?(Hash)
       metadata
     end
 

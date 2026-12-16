@@ -27,6 +27,24 @@ RSpec.describe Activities::QueueAgentRunActivity do
       ActiveJob::Base.queue_adapter = original_adapter
     end
 
+    it "retains the approval and test revision on a newly queued PR run" do # @spec TDD-PR-009
+      approval = { approved_at: "2026-12-11T07:45:21Z", test_revision_sha: "approved-tests" }
+      result = activity.execute(project_id: project.id, issue_id: issue.id, source_pull_request_number: 42,
+        goal: "create_pr", focus_evidence: { tdd_approval: approval })
+      expect(result[:queued]).to be(true)
+      expect(AgentRun.find(result[:agent_run_id]).external_metadata["tdd_approval"]).to eq(approval.stringify_keys)
+    end
+
+    it "does not replace an active owner's approval snapshot on duplicate admission" do # @spec TDD-PR-009
+      original = { "approved_at" => "2026-12-11T07:45:21Z", "test_revision_sha" => "approved-tests" }
+      existing = create(:agent_run, project:, issue:, source_pull_request_number: 42, goal: "create_pr",
+        status: "running", external_metadata: { "tdd_approval" => original })
+      result = activity.execute(project_id: project.id, issue_id: issue.id, source_pull_request_number: 42,
+        goal: "create_pr", focus_evidence: { tdd_approval: { approved_at: "later" } })
+      expect(result).to include(duplicate: true, agent_run_id: existing.id)
+      expect(existing.reload.external_metadata["tdd_approval"]).to eq(original)
+    end
+
     context "with a technical acceptance snapshot" do # @spec AUTO-MERGE-012
       let(:pr_issue) { create(:issue, :pull_request, project:) }
       let(:acceptance_owner) { create(:issue, project:) }

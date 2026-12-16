@@ -13,28 +13,17 @@ RSpec.describe Activities::CreateAgentRunActivity do
   let(:claude_runner) { project.created_by.runners.find_by!(runner_key: "claude") }
   let(:codex_runner) { create(:runner, user: project.created_by, runner_key: "codex") }
 
-  def create_service_environment_prompt(slug, template)
-    Prompt.find_by(slug: slug)&.destroy!
-    create(:prompt, :global, slug: slug).tap do |prompt|
-      prompt.create_version!(template: template)
-    end
-  end
-
-  def create_service_environment_prompts
-    [
-      create_service_environment_prompt(
-        Prompts::ServiceContainerSections::RUBY_DB_SETUP_SLUG,
-        "Custom Ruby DB setup guidance."
-      ),
-      create_service_environment_prompt(
-        Prompts::ServiceContainerSections::AVAILABLE_SERVICES_INTRO_SLUG,
-        "Custom services intro."
-      ),
-      create_service_environment_prompt(
-        Prompts::ServiceContainerSections::SCHEMA_WORKFLOW_RUBY_SLUG,
-        "Custom schema workflow."
-      )
-    ]
+  # Persists the provisioning evidence (run container list plus a successful
+  # database service declaration) that the capability contract requires before
+  # database-dependent guidance or test commands are unlocked.
+  def provision_database_service(agent_run, database_container)
+    agent_run.update!(service_container_ids: [ database_container.id ])
+    agent_run.record_service_declarations!(
+      [ ExecutionRunners::ServiceDeclaration.new(
+        name: "postgres", image: database_container.image, port: database_container.port, env: {}, type: :database
+      ) ],
+      container_ids: [ database_container.id ]
+    )
   end
 
   def create_execution_policy(rules)
@@ -43,18 +32,6 @@ RSpec.describe Activities::CreateAgentRunActivity do
       policy_type: "execution", policy_key: "agent_execution").tap do |policy|
       policy.current_version.update!(rules: rules)
     end
-  end
-
-  def expected_service_environment_prompt_blocks(prompts)
-    prompts.map { |prompt|
-      {
-        "slug" => prompt.slug,
-        "prompt_id" => prompt.id,
-        "prompt_version_id" => prompt.current_version.id,
-        "version_number" => prompt.current_version.version,
-        "source" => "versioned"
-      }
-    }
   end
 
   before do
@@ -1321,15 +1298,31 @@ RSpec.describe Activities::CreateAgentRunActivity do
       end
 
       # @spec POLYGLOT-TEST-011
-      it "omits database-dependent tests when the run has no services" do
+      # @spec POLYGLOT-TEST-014
+      it "keeps database-dependent tests when the run plans no external database service" do
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         agent_run = AgentRun.find(result[:agent_run_id])
         prompt_text = agent_run.prompt_for_issue
         expect(prompt_text).to include(issue.title)
         expect(prompt_text).to include(issue.github_number.to_s)
-        expect(prompt_text).to include('Test: echo "No test command configured"')
+        expect(prompt_text).to include("Test: bundle exec rspec")
         expect(prompt_text).to include("Lint: bundle exec rubocop")
+        expect(prompt_text).not_to include("No test command configured")
+      end
+
+      # @spec POLYGLOT-TEST-014
+      it "omits database-dependent tests when a planned database service was not provisioned" do
+        database_container = create(:service_container, :running, account: project.account, image: "postgres:16")
+        create(:project_service_container, project: project, service_container: database_container)
+
+        result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+        agent_run = AgentRun.find(result[:agent_run_id])
+        prompt_text = agent_run.prompt_for_issue
+        expect(prompt_text).to include('Test: echo "No test command configured"')
+        expect(prompt_text).to include("Environment Constraints")
+        expect(prompt_text).not_to include("DATABASE_URL")
       end
 
       # @spec POLYGLOT-TEST-003
@@ -1341,7 +1334,7 @@ RSpec.describe Activities::CreateAgentRunActivity do
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         agent_run = AgentRun.find(result[:agent_run_id])
-        agent_run.update!(service_container_ids: [ database_container.id ])
+        provision_database_service(agent_run, database_container)
         prompt_text = agent_run.prompt_for_issue
         expect(prompt_text).to include("Test: bundle exec rspec, then mix test")
         expect(prompt_text).to include("Lint: bundle exec rubocop, then mix credo --strict")
@@ -1444,14 +1437,14 @@ RSpec.describe Activities::CreateAgentRunActivity do
         expect(exposure.style_guide_version).to eq(guide.current_version)
       end
 
-      it "assembles service environment guidance for configured database containers" do
+      it "assembles service environment guidance for provisioned database services" do
         database_container = create(:service_container, :running, account: project.account)
         project.service_containers << database_container
 
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         agent_run = AgentRun.find(result[:agent_run_id])
-        agent_run.update!(service_container_ids: [ database_container.id ])
+        provision_database_service(agent_run, database_container)
         prompt_text = agent_run.prompt_for_issue
         expect(prompt_text).to include("Available Services")
         expect(prompt_text).to include("Database Schema Workflow")
@@ -1459,16 +1452,15 @@ RSpec.describe Activities::CreateAgentRunActivity do
         expect(prompt_text).not_to include("Environment Constraints")
       end
 
-      it "records rendered service environment prompt versions in phase metadata" do
+      it "records no versioned service environment prompt blocks before provisioning" do
         project.service_containers << create(:service_container, :running, account: project.account)
-        prompts = create_service_environment_prompts
 
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         agent_run = AgentRun.find(result[:agent_run_id])
         phase = agent_run.agent_run_phases.find_by!(phase_key: "create_agent_run")
 
-        expect(phase.metadata["service_environment_prompt_blocks"]).to eq(expected_service_environment_prompt_blocks(prompts))
+        expect(phase.metadata["service_environment_prompt_blocks"]).to eq([])
       end
 
       it "separates assembled sections from a template without a trailing newline" do
@@ -1479,7 +1471,7 @@ RSpec.describe Activities::CreateAgentRunActivity do
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         agent_run = AgentRun.find(result[:agent_run_id])
-        agent_run.update!(service_container_ids: [ database_container.id ])
+        provision_database_service(agent_run, database_container)
         expect(agent_run.prompt_for_issue).to include("Work on #{issue.title}\n\n# Criterion-Level Verification")
         expect(agent_run.prompt_for_issue).to include("# Available Services")
       end

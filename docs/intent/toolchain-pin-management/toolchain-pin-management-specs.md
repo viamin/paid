@@ -63,7 +63,8 @@
 
 - [x] **TOOLCHAIN-PIN-020** — When a newer PostgreSQL patch release exists
   within the pinned major version, `bin/update` SHALL update the server image
-  pin in every Compose file and workflow service block that carries it.
+  pin in every Compose file and workflow service block that carries it,
+  preserving each image reference's registry prefix.
   *Tests:* `spec/config/toolchain_pins_spec.rb`,
   `spec/lib/upstream_registries_spec.rb`.
   *Code:* `bin/update`, `scripts/lib/toolchain_pins.rb`.
