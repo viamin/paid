@@ -262,7 +262,8 @@ class ProcessRunQueueJob < ApplicationJob
         # Auth-dependent placement must use the runner actually selected for
         # this attempt, including a runner resolved by an earlier reroute.
         # @spec CONTAINER-RUNTIME-089
-        if Containers.host_registry.api_key_default_host.present? && !next_run.native_queue_run?
+        if Containers.host_registry.api_key_default_host.present? && !next_run.native_queue_run? &&
+            !AgentRun::LIGHTWEIGHT_GOALS.include?(next_run.goal)
           next unless bind_queued_runner(next_run, blocked_runner_ids,
             disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
           next unless pin_api_default_runner(next_run)
@@ -1763,11 +1764,12 @@ class ProcessRunQueueJob < ApplicationJob
       explicit = "NULLIF(#{host_selection}->>'explicit_host', '')"
       preferred = "NULLIF(#{host_selection}->>'preferred_host', '')"
       selected = "COALESCE(#{explicit}, #{preferred}, :default_host)"
-      bound = "(#{explicit} IS NOT NULL OR COALESCE(NULLIF(#{host_selection}->>'fallback', ''), :default_fallback) = 'disabled')"
+      bound = "(#{explicit} IS NOT NULL OR agent_runs.goal IN (:lightweight_goals) OR COALESCE(NULLIF(#{host_selection}->>'fallback', ''), :default_fallback) = 'disabled')"
       backend = Containers.backend_for(host)
       scope = scope.where.not([
         "#{bound} AND #{owner_condition} AND #{selected} IN (:host_identifiers)",
         { subject_id: subject_id, host_identifiers: backend.all_host_identifiers,
+          lightweight_goals: AgentRun::LIGHTWEIGHT_GOALS,
           default_host: Containers.host_registry.default_host,
           default_fallback: Containers.host_registry.fallback_policy }
       ])

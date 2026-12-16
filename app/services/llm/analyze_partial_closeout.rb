@@ -16,8 +16,7 @@ module Llm
       end
     end
 
-    # CLI-backed subscriptions need startup and reasoning time. Keep this below
-    # the activity's 120s budget, allowing authentication and timeout cleanup.
+    # Default per-runner budget; stages and fallbacks share the caller's deadline.
     TIMEOUT = 60
     # Malformed responses recover inside Request's bounded runner attempts. Only
     # execution failures may escape into a Temporal activity retry.
@@ -134,7 +133,9 @@ module Llm
       @attempt_id = SecureRandom.uuid
       @remaining_timeout = nil
       @expected_inventory = nil
+      @stage = "inventory"
       @expected_inventory = extract_inventory if expected_inventory.empty?
+      @stage = "assessment"
       parsed = parse_response
       parsed = parsed.deep_stringify_keys if parsed.is_a?(Hash)
       raise assessment_failure("invalid_assessment", invalid_fields(parsed)) unless valid_assessment?(parsed)
@@ -470,6 +471,7 @@ module Llm
       end
       diagnostic = {
         category: category,
+        stage: @stage,
         **provenance,
         configured_primary_provider: configured_provider,
         configured_primary_model: configured_model,
@@ -491,7 +493,7 @@ module Llm
     end
 
     def provenance
-      @provenance || selected_attempt&.slice(:provider, :model).compact || {}
+      @provenance || selected_attempt&.slice(:provider, :model)&.compact || {}
     end
 
     def selected_attempt

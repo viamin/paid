@@ -37,6 +37,9 @@ default for API-key-authenticated runners. Subscription runners and unbound
 internal work retain the shared registry default. Explicit and stored preferred
 host choices take precedence. Invalid host identifiers fail configuration rather
 than silently selecting another backend.
+Lightweight issue analysis/enhancement uses the standalone text executor's
+shared default backend. Coding-run API defaults do not constrain its runner;
+remote hardware cannot supply spare capacity for an executor that runs locally.
 
 When this setting is enabled, queue dispatch resolves an unbound coding runner
 before selecting a host and evaluating host-scoped admission. Execution controls

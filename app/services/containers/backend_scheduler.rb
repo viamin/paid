@@ -88,7 +88,12 @@ module Containers
       return [ preferred_host, "preferred" ] if preferred_host
 
       # @spec CONTAINER-RUNTIME-089
-      [ registry.default_host_for(auth_type: agent_run.runner&.auth_type), "default" ]
+      default_host = if AgentRun::LIGHTWEIGHT_GOALS.include?(agent_run.goal)
+        registry.default_host
+      else
+        registry.default_host_for(auth_type: agent_run.runner&.auth_type)
+      end
+      [ default_host, "default" ]
     end
 
     def selection_fallback_policy(selection_source)
@@ -155,6 +160,10 @@ module Containers
     def backend_compatibility_for(host, requirements:)
       host_definition = registry.host(host)
       return { compatible: false, error: "Host #{host} is not configured" } unless host_definition
+      if AgentRun::LIGHTWEIGHT_GOALS.include?(agent_run.goal) &&
+          host_definition.backend.identifier != registry.host(registry.default_host).backend.identifier
+        return { compatible: false, error: "Isolated text execution uses the default backend #{registry.default_host}" }
+      end
 
       compatibility = Containers::Provision.compatibility_for(
         agent_run: agent_run,

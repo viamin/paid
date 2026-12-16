@@ -198,3 +198,14 @@ execution outcome. Only allowlisted structural fields enter request attempt
 traces, assessment receipts and structured logs. No command text, environment,
 credential, provider output or raw diagnostic errors are retained. Memory limits,
 provider classification and retry policy remain unchanged.
+
+Report-only acceptance audits budget criterion inventory and verdict as two
+stages within the existing 300-second assessment ceiling. Each runner attempt
+retains its existing 60-second ceiling; stages and fallbacks share one monotonic
+request budget. Failure diagnostics identify inventory versus assessment.
+Automatic coding-host defaults do not impose a selected-only runner restriction
+on lightweight issue analysis/enhancement. Their ordinary default placement
+matches the existing isolated text executor backend. Other backend candidates
+are unavailable until that executor supports host selection; local saturation
+cannot authorize an admission attributed to remote hardware. Explicit runner
+restrictions remain authoritative.

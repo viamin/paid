@@ -526,6 +526,68 @@ RSpec.describe ProcessRunQueueJob do
   end
 
   describe "#perform" do
+    # @spec LLM-ROUTING-015
+    context "with an API default for lightweight work" do
+      let(:project) { create(:project) }
+      let(:api_runner) do
+        create(:runner, :api_key, user: project.created_by, runner_key: "opencode",
+          provider_api_key: create(:provider_api_key, user: project.created_by, api_service_type: "openrouter"),
+          config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
+      end
+
+      before do
+        stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
+      end
+
+      AgentRun::LIGHTWEIGHT_GOALS.each do |goal|
+        it "retains automatic #{goal} fallback and the text executor's default host" do
+          run = create(:agent_run, :queued, project:, runner: api_runner, goal:)
+
+          described_class.new.perform
+
+          expect(run.reload.temporal_workflow_id).to be_present
+          expect(run).not_to be_selected_runner_only
+          expect(run.external_metadata["planned_container_host"]).to eq("local")
+        end
+      end
+
+      it "does not admit analysis on a remote host when its actual text backend is full" do
+        stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy", api_key_default_host: "elguapo"))
+        create_host_saturation_runs("local" => 2)
+        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue")
+
+        described_class.new.perform
+
+        expect(run.reload.temporal_workflow_id).to be_nil
+      end
+
+      it "dispatches remote coding without scanning a saturated text backlog" do
+        stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
+        stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy", api_key_default_host: "elguapo"))
+        create_host_saturation_runs("local" => 2)
+        project.created_by.settings.update!(max_concurrent_runs: 20, max_parallel_agents_per_project: 20)
+        6.times do |index|
+          create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue", created_at: (10 - index).minutes.ago)
+        end
+        eligible = create(:agent_run, :queued, project:, runner: api_runner, created_at: 1.minute.ago)
+
+        described_class.new.perform
+
+        expect(eligible.reload.temporal_workflow_id).to be_present
+        expect(eligible.external_metadata["planned_container_host"]).to eq("elguapo")
+      end
+
+      it "preserves an explicitly selected-only analysis runner" do
+        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue",
+          external_metadata: { "runner_selection_mode" => "selected_only" })
+
+        described_class.new.perform
+
+        expect(run.reload).to be_selected_runner_only
+        expect(run.runner_id).to eq(api_runner.id)
+      end
+    end
+
     # @spec CONTAINER-RUNTIME-089
     it "selects the API host after binding a runner-agnostic queued run" do
       project = create(:project)
