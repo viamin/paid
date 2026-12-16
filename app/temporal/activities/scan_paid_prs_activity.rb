@@ -3262,9 +3262,24 @@ module Activities
           project: project, pr_number: issue.github_number, head_sha: head_sha, input_client: client
         )
       end
-      return [] unless @review_environment_recoveries[key]
+      return check_paid_agent_review_status(project, issue, environment_recovery: true) if @review_environment_recoveries[key]
 
-      check_paid_agent_review_status(project, issue, environment_recovery: true)
+      context = current_head_ci_recovery_context(project, issue, client, head_sha)
+      return [] unless context
+
+      check_paid_agent_review_status(project, issue, environment_recovery: true, ci_validation_context: context)
+    end
+
+    # A successful current-head CI attempt makes validation evidence available
+    # to a new reviewer; it does not decide the review or merge outcome.
+    # @spec CONTAINER-RUNTIME-081
+    def current_head_ci_recovery_context(project, issue, client, head_sha)
+      checks = fetch_check_runs(client, project, live_pr_states.dig(issue.id, :pr_data))
+      context = Reviews::CurrentHeadCiRecovery.context(checks:, head_sha:)
+      return unless context
+      return if Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: issue.github_number, context:)
+
+      context
     end
 
     # Returns a paid_agent_review_pending trigger when no up-to-date completed
@@ -3280,7 +3295,7 @@ module Activities
     # Returns [] when the retry limit is reached so no more review-goal runs
     # are queued (#1002). Callers separately decide whether that exhaustion
     # should escalate the PR or let another enabled bot continue review gating.
-    def check_paid_agent_review_status(project, issue, progress_state: nil, environment_recovery: false)
+    def check_paid_agent_review_status(project, issue, progress_state: nil, environment_recovery: false, ci_validation_context: nil)
       return [] unless issue
 
       progress_state ||= pr_progress_state(project, issue)
@@ -3317,7 +3332,8 @@ module Activities
       end
 
       if environment_recovery
-        return [ { type: "paid_agent_review_pending", details: "Review requested in an isolated container" } ]
+        return [ { type: "paid_agent_review_pending", details: "Review requested in an isolated container",
+                   ci_validation_context: ci_validation_context }.compact ]
       end
 
       # When review-goal runs finish without a usable review, re-emit the trigger so the

@@ -424,7 +424,8 @@ module Workflows
         source_pull_request_number: decision[:source_pull_request_number],
         goal: "review",
         focus: decision[:focus] || "general",
-        tdd_review_purpose: decision[:tdd_review_purpose]
+        tdd_review_purpose: decision[:tdd_review_purpose],
+        ci_validation_context: decision[:ci_validation_context]
       }.compact, timeout: 30)
     end
 

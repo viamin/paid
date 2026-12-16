@@ -4297,6 +4297,28 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           FeatureFlags.disable!(:automatic_prepared_review_dependencies, project: project)
         end
 
+        # @spec CONTAINER-RUNTIME-081
+        it "admits one review for a new usable current-head CI context" do
+          limited = create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
+            source_pull_request_number: 42, expected_remote_head_sha: review_head, review_posted_at: 1.hour.ago,
+            completed_at: 1.hour.ago,
+            external_metadata: { "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" } })
+          stub_github_for_pr(head_sha: review_head, checks: [ { id: 99, head_sha: review_head,
+            name: "ci", conclusion: "success", status: "completed" } ], reviews: [
+            { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+              body: "<!-- paid-review-environment-unavailable -->", submitted_at: 1.hour.ago }
+          ])
+
+          result = activity.execute(project_id: project.id)
+          trigger = automation_scan_results(result).flat_map { |entry| entry[:triggers] }
+            .find { |entry| entry[:type] == "paid_agent_review_pending" }
+
+          expect(trigger).to include(ci_validation_context: include("head_sha" => review_head, "attempts" => [ { "kind" => "check_run", "id" => 99 } ]))
+          expect(Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: 42,
+            context: trigger.fetch(:ci_validation_context))).to be(false)
+          expect(limited.reload.external_metadata).not_to have_key(Reviews::CurrentHeadCiRecovery::METADATA_KEY)
+        end
+
         # @spec CONTAINER-RUNTIME-081 CONTAINER-RUNTIME-083
         it "recovers a historical limited review through ordinary review admission" do
           expect(recovery_types).to include("paid_agent_review_pending")

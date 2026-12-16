@@ -1338,7 +1338,13 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   review at an unchanged head SHALL NOT cause an automatic retry loop, grant clean
   review credit or satisfy missing merge validation. Actual unposted execution
   failures SHALL retain bounded provider retries. A newly compatible unattempted
-  image or changed head MAY permit normal recovery within existing budgets.
+  image, a changed head, or newly usable authenticated CI validation for that
+  exact head MAY permit normal recovery within existing budgets. CI recovery SHALL
+  bind its durable claim to the current head and exact successful check/workflow
+  attempt context, and SHALL not treat stale, incomplete, failed or unavailable
+  CI as passing evidence. A changed CI context authorizes only a review attempt;
+  it SHALL NOT grant clean-review credit, merge permission, an allowance, or a
+  counter reset.
   Attempt and retry identity SHALL use the recorded checkout head, then legacy
   pre-run head, then admitted head when checkout provenance is absent. A merge-base
   SHALL NOT establish the reviewed head or override later checkout provenance.
