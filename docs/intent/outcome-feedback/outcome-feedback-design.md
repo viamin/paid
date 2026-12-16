@@ -65,6 +65,17 @@ revision and assessment/verdict/run links are retained exactly or explicitly
 unknown. An external/manual test may be linked to a criterion without
 representing a thumbs-up as recorder-owned evidence that the test executed.
 
+Allocate each author's target generation from retained feedback, including
+withdrawn rows, under the author's persistence lock. Identical concurrent
+submissions reuse one active generation; distinct concurrent votes serialize
+into successive generations. Withdrawal history snapshots the vote and
+revision being withdrawn, rather than its replacement.
+Criterion identity retains the separate key and revision fields; delimiter
+characters in either field must not collapse two targets into one. Its internal
+lookup key serializes the feature ID, criterion key, and revision as a JSON tuple.
+The generated migration's rollback removes its history function as well as its
+tables, so the migration can be applied again without orphan definitions.
+
 Reuse existing quality collectors and reports where their evidence semantics
 fit. Existing approval/amendment-based delivery telemetry keeps its original
 definition and population; outcome feedback is a separately labeled signal.
