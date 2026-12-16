@@ -21,7 +21,33 @@ module Paid
         byte bytes kilobyte kilobytes megabyte megabytes gigabyte gigabytes].freeze
       ARGUMENT_METHODS = %i[split join].freeze
       NUMERIC_OPERATORS = %i[+ - * / % **].freeze
+      # Closed read-only method names: none can modify a receiver of any value
+      # class a statically evaluable value can produce (Array, Hash, String,
+      # Symbol, Regexp, Range, Numeric, Set, a Data or Struct class, or an
+      # ActiveSupport duration). Unknown names stay mutations, as do every
+      # indexed, attribute or compound write, so the closed set errs toward
+      # full scope. Hash#merge is excluded because Set#merge mutates.
+      READ_METHODS = %i[
+        [] dig fetch include? exclude? member? key? has_key? has_value? value? index find_index rindex
+        each each_key each_value each_pair each_with_index each_with_object each_slice each_cons each_line each_entry
+        all? any? none? one? count size length bytesize empty? first last third fourth fifth second_to_last third_to_last
+        tally present? blank? presence lazy
+        map collect flat_map filter_map select filter find detect find_all reject sort sort_by
+        min max min_by max_by minmax sum reduce inject group_by partition zip take take_while drop drop_while
+        reverse rotate flatten compact uniq difference union intersection sample shuffle cover?
+        keys values invert transform_values transform_keys deep_merge index_with
+        chars lines bytes codepoints scrub tr tr_s sub gsub match match? scan start_with? end_with?
+        hex oct ord chr encoding valid_encoding? ascii_only? center ljust rjust
+        abs ceil floor round truncate finite? infinite? integer? zero? positive? negative? even? odd? bit_length digits
+        fdiv modulo remainder ago from_now times in_seconds in_minutes in_hours in_days in_weeks
+        source names options
+        to_a to_h to_i to_f to_sym to_json to_proc to_set inspect deep_dup new members
+      ].freeze
       CONDITIONAL_NODES = %i[if_node unless_node case_node when_node in_node while_node until_node for_node rescue_node].freeze
+      # Indexed, attribute and compound writes always mutate their receiver.
+      MUTATING_WRITES = %i[call_operator_write_node call_or_write_node call_and_write_node
+        index_operator_write_node index_or_write_node index_and_write_node
+        index_target_node call_target_node].freeze
       IGNORED_FIELDS = %i[node_id location].freeze
       VALUE_CONSTANT = /\A[A-Z][A-Z0-9_]*\z/
 
@@ -48,6 +74,7 @@ module Paid
 
       def constant_inventory(result)
         assignment_nodes = []
+        mutations = []
         offsets = []
         nodes = [ [ result.value, [], false ] ]
         until nodes.empty?
@@ -56,13 +83,16 @@ module Paid
           if ASSIGNMENTS.include?(node.type)
             assignment_nodes << [ node, namespace, conditional ]
             offsets << node.location.start_offset
+          elsif mutating_call?(node)
+            mutations << [ node, namespace ]
           end
           conditional ||= CONDITIONAL_NODES.include?(node.type)
           node.compact_child_nodes.reverse_each { |child| nodes << [ child, namespace, conditional ] }
         end
         local_constants = assignment_nodes.filter_map { |node, namespace, _| assigned_constant(node, namespace) }.to_set
+        mutated = mutations.filter_map { |node, namespace| mutated_constant(node, local_constants, namespace) }.to_set
         assignments = assignment_nodes.map do |node, namespace, conditional|
-          constant_assignment(node, namespace, conditional:, local_constants:)
+          constant_assignment(node, namespace, conditional:, local_constants:, mutated:)
         end
         # A magic comment governs the constants after it, so its position among them is part of the inventory.
         magic = result.magic_comments.filter_map do |comment|
@@ -74,8 +104,8 @@ module Paid
         { assignments:, magic_comments: magic }
       end
 
-      def constant_assignment(node, namespace, conditional:, local_constants:)
-        static = !conditional
+      def constant_assignment(node, namespace, conditional:, local_constants:, mutated:)
+        static = !conditional && !mutated.include?(assigned_constant(node, namespace))
         case node.type
         when :constant_write_node
           { namespace: namespace, target: node.name.to_s, value: fingerprint(node.value),
@@ -142,9 +172,49 @@ module Paid
         return true if FACTORIES.fetch(factory, []).include?(node.name)
         return false unless value_receiver?(node.receiver, local_constants, namespace)
 
-        (UNARY_METHODS.include?(node.name) && arguments.empty?) ||
-          (ARGUMENT_METHODS.include?(node.name) && arguments.size <= 1) ||
-          (NUMERIC_OPERATORS.include?(node.name) && arguments.size == 1)
+        pure_method?(node.name, arguments.size)
+      end
+
+      # The closed pure-method forms: these method names with these arities do
+      # not modify their receiver, so a call of one on a constant is a read.
+      def pure_method?(name, argument_count)
+        (UNARY_METHODS.include?(name) && argument_count.zero?) ||
+          (ARGUMENT_METHODS.include?(name) && argument_count <= 1) ||
+          (NUMERIC_OPERATORS.include?(name) && argument_count == 1)
+      end
+
+      def mutating_call?(node)
+        MUTATING_WRITES.include?(node.type) ||
+          (node.type == :call_node && node.receiver && !read_only_call?(node))
+      end
+
+      # A call that cannot modify its receiver: a closed read-only name, or a
+      # closed pure method form with matching arity.
+      def read_only_call?(node)
+        READ_METHODS.include?(node.name) ||
+          pure_method?(node.name, node.arguments&.arguments&.size || 0)
+      end
+
+      # A same-file constant a mutating call or write receives: the reference
+      # resolves through the lexical scope chain, innermost scope first.
+      def mutated_constant(node, local_constants, namespace)
+        receiver = node.receiver
+        return unless receiver && %i[constant_read_node constant_path_node].include?(receiver.type)
+
+        target = receiver.type == :constant_read_node ? receiver.name.to_s : receiver.slice
+        resolved_local_constant(target, namespace, local_constants)
+      end
+
+      def resolved_local_constant(target, namespace, local_constants)
+        qualified = target.delete_prefix("::")
+        return local_constants.include?(qualified) ? qualified : nil if target.start_with?("::")
+
+        segments = namespace_segments(namespace)
+        segments.size.downto(0).each do |length|
+          candidate = [ *segments.first(length), qualified ].join("::")
+          return candidate if local_constants.include?(candidate)
+        end
+        nil
       end
 
       # Value methods may run on literals and value constants, never on classes or

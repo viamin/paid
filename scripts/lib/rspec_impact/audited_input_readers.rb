@@ -19,7 +19,8 @@ module Paid
       READ_CALL = %r{
         Rails\.root\.(?:join|glob)\(\s*(#{AUDITED_LITERAL})
         | Rails\.root\s*/\s*(#{AUDITED_LITERAL})
-        | (?:File\.(?:read|readlines|foreach|open|binread)|IO\.(?:read|readlines)|Pathname(?:\.new)?
+        | Pathname(?:\.new)?\(\s*Rails\.root\s*\)\s*\.\s*(?:join|glob)\(\s*(#{AUDITED_LITERAL})
+        | (?:File\.(?:read|readlines|foreach|open|binread)|IO\.(?:read|readlines|foreach|binread)|Pathname(?:\.new)?
            |Dir\.(?:glob|children|each_child|entries)|Dir)\s*[(\[]\s*(#{AUDITED_LITERAL})
         | File\.(?:join|expand_path)\(\s*(?:(?:Rails\.root|__dir__)\s*,\s*)?(?:["']\.\.(?:/\.\.)*/?["']\s*,\s*)*(#{AUDITED_LITERAL})
       }x
@@ -44,7 +45,11 @@ module Paid
           call = Regexp.last_match
           next true unless call.captures.compact.first.match?(DOCS_LITERAL)
 
-          bracket = call[0].index(/[(\[]/)
+          # The argument list opens at the last bracket before the matched
+          # literal, so a receiver paren such as Pathname.new(Rails.root) is
+          # not mistaken for the call's arguments.
+          capture = call.captures.index { |group| group } + 1
+          bracket = call[0][0...(call.begin(capture) - call.begin(0))].rindex(/[(\[]/)
           text = bracket ? arguments(source, call.begin(0) + bracket) : source[call.begin(0)...(source.index("\n", call.begin(0)) || source.size)]
           literals = text.scan(STRING_LITERAL).flatten
           literals.any? { |literal| literal.end_with?(".md") || literal.include?("*") } ||

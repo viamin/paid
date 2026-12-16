@@ -50,6 +50,8 @@ RSpec.describe Paid::RspecImpact::AuditedInputReaders, :no_db do
       "expanded relative path" => 'File.read(File.expand_path("../../docs/guide.md", __dir__))',
       "repository-root glob" => 'Rails.root.glob("docs/rdrs/*.md")',
       "pathname division" => '(Rails.root / "docs/guide.md").read',
+      "pathname from repository root" => 'Pathname.new(Rails.root).join("docs/guide.md").read',
+      "binary repository read" => 'IO.binread("docs/guide.md")',
       "joined repository root" => 'File.read(File.join(Rails.root, "docs", "guide.md"))',
       "interpolated repository root" => 'File.read("#{Rails.root}/docs/guide.md")',
       "development container" => 'JSON.parse(Rails.root.join(".devcontainer/devcontainer.json").read)',
@@ -86,6 +88,8 @@ RSpec.describe Paid::RspecImpact::AuditedInputReaders, :no_db do
       write("config/initializers/schema.rb", "Rails.root.join(\"docs/api/openapi.yaml\").to_s\n")
       write("app/services/corpus.rb", "Rails.root.join(\"docs/intent/corpus/manifest.yml\").read\n")
       write("app/services/runbook.rb", "RUNBOOK = \"docs/rdrs/runbook.md\"\n")
+      write("app/services/manifest.rb", "Pathname.new(Rails.root).join(\"docs/intent/corpus/manifest.yml\").read\n")
+      write("app/services/schema.rb", "IO.binread(\"docs/api/openapi.yaml\")\n")
       write("spec/models/run_spec.rb", "plan_docs = [ { \"name\" => \"docs/rdrs/RDR-051.md\" } ]\n")
       write("spec/services/workspace_spec.rb", "File.read(File.join(workspace_root, \"docs/new_file.md\"))\n")
       write("app/services/detect_services.rb", "File.read(File.join(repo_path, \"package.json\"))\n")
