@@ -90,7 +90,7 @@ case is handled. A missing required version or a mismatch remains blocking.
 
 ## PostgreSQL Version Coupling
 
-Required CI services pull the pinned official PostgreSQL image through Google's
+Required CI services pull the pinned PostgreSQL and Qdrant images through Google's
 public Docker Hub cache. A registry-source change retains the version and is
 qualified by comparing the canonical and cached OCI index and platform digests.
 Registry availability remains a setup prerequisite:
