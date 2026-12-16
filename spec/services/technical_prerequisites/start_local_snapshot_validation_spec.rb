@@ -19,7 +19,7 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
 
       dependency_contents.fetch(path)
     end
-    stub_request(:get, %r{\Ahttps://api.github.com/repos/viamin/paid/contents/}).to_return do |request|
+    stub_request(:get, %r{\Ahttps://api\.github\.com/repos/viamin/paid/contents/}).to_return do |request|
       path = request.uri.path.delete_prefix("/repos/viamin/paid/contents/")
       if path == "vendor"
         { status: 200, body: "[]", headers: { "Content-Type" => "application/json" } }
