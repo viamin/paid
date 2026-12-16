@@ -81,6 +81,26 @@ and the run-scoped file boundary checks in
   the scanner escalates the PR for manual review instead of queueing an empty
   follow-up indefinitely.
 
+## Consuming test approval
+
+An approval may start implementation beyond the draft review-round cap, but
+must not repeatedly start the same completed work. The scanner identifies the
+approval time and latest published test revision and snapshots that identity on
+its queued implementation run. A completed implementation after both boundaries
+consumes the approval; active-run admission still prevents concurrent owners.
+Failed, interrupted and unverified no-change attempts do not consume it.
+New approvals or test revisions remain eligible, and independent feedback still
+passes through the normal draft scan.
+
+GitHub event history is bounded. The scanner reads the newest event page through
+the provider's pagination link instead of searching an oldest-first prefix.
+Missing, ambiguous or unavailable approval evidence remains permissive: duplicate
+work is preferable to making incomplete history a new execution prerequisite.
+A recorded approval snapshot must match the current approval/test revision;
+late dispatch of an old decision cannot consume a new approval.
+Legacy completed runs can establish consumption from their persisted phase and
+timestamps when the current approval and test-revision boundaries are known.
+
 ## Test outline rendering
 
 `PullRequests::ReviewSurface` reads the changed test files from the run's git

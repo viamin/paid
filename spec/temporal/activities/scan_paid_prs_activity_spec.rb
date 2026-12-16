@@ -142,6 +142,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       workflow_runs_for_sha: [],
       issue_events: []
     )
+    allow(github_client).to receive(:recent_issue_events) { |repo, number| github_client.issue_events(repo, number) }
     allow(github_client).to receive(:remove_label_from_issue)
     # Default: no label history. Escalation dismissal is driven by a trusted
     # user's removal *event* (PR-ESCALATION-009/019), so any escalated PR whose
@@ -13778,6 +13779,98 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         hash_including(type: "ready_for_owner")
       )
       expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+    end
+
+    context "when consuming test approval" do # @spec TDD-PR-009
+      before do
+        project.update!(tdd_mode: "strict")
+        pull_request.update!(labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ])
+        stub_started_tdd_implementation_after_approval
+      end
+
+      it "finds a consumed approval beyond the oldest event window" do
+        events = github_client.issue_events(project.full_name, 42)
+        allow(github_client).to receive(:issue_events).with(project.full_name, 42).and_return([])
+        allow(github_client).to receive(:recent_issue_events).with(project.full_name, 42).and_return(events)
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "ready_for_owner"))
+        expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      end
+
+      %w[failed cancelled timeout no_output].each do |status|
+        it "allows another implementation after #{status}" do
+          run = project.agent_runs.find_by!(tdd_phase: "test_fixing")
+          run.update!(status: status, error_message: status == "no_output" ? "no_changes" : nil)
+          result = activity.execute(project_id: project.id)
+          expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+          expect(decision_types_for(result)).to include("queue_create_pr_run")
+        end
+      end
+
+      it "remains permissive when both event windows omit approval" do
+        allow(github_client).to receive_messages(issue_events: [], recent_issue_events: [])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "remains permissive when recent history cannot be fetched" do
+        allow(github_client).to receive(:issue_events).and_return([])
+        allow(github_client).to receive(:recent_issue_events).and_raise(GithubClient::Error, "Unavailable")
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "permits a new approval after completed implementation" do
+        allow(github_client).to receive(:issue_events).and_return([ OpenStruct.new(event: "labeled",
+          label: OpenStruct.new(name: "paid-tests-approved"), created_at: 10.minutes.ago) ])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+        expect(result[:automation_results].flat_map { |entry| entry[:decisions] }).to include(
+          hash_including(type: "queue_create_pr_run", focus_evidence: hash_including(:tdd_approval)))
+      end
+
+      it "does not consume a new approval with a late-dispatched older snapshot" do
+        run = project.agent_runs.find_by!(tdd_phase: "test_fixing")
+        run.update!(external_metadata: { tdd_approval: { approved_at: 3.hours.ago.utc.iso8601(6) } })
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "recognizes completed implementation with an exact approval snapshot" do
+        run = project.agent_runs.find_by!(tdd_phase: "test_fixing")
+        run.update!(external_metadata: { tdd_approval: { approved_at: github_client.issue_events(project.full_name, 42).first.created_at.utc.iso8601(6) } })
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "ready_for_owner"))
+      end
+
+      it "does not reuse an older approval when the recent window is inconclusive" do
+        allow(github_client).to receive(:recent_issue_events).and_return([])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "uses a newer approval even when the oldest window contains an older one" do
+        allow(github_client).to receive(:recent_issue_events).and_return([ OpenStruct.new(event: "labeled",
+          label: OpenStruct.new(name: "paid-tests-approved"), created_at: 10.minutes.ago) ])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "does not let old implementation consume a newer test revision" do
+        allow(github_client).to receive(:issue_events).and_return([ OpenStruct.new(event: "labeled",
+          label: OpenStruct.new(name: "paid-tests-approved"), created_at: 10.minutes.ago) ])
+        create(:agent_run, :completed, project:, source_pull_request_number: 42, goal: "create_pr",
+          tdd_phase: "test_writing", result_commit_sha: "new-tests", completed_at: 20.minutes.ago)
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "still schedules independent CI failures after consuming approval" do
+        stub_github_for_pr(draft: true, reviews: [], checks: [ { name: "rspec", conclusion: "failure" } ])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to include(hash_including(type: "ci_failure"))
+        expect(decision_types_for(result)).to include("queue_create_pr_run")
+      end
     end
 
     it "does not requeue implementation after an ignored-mode test approval has started implementation" do # @spec LABEL-CONTROL-005 LABEL-CONTROL-007

@@ -40,6 +40,13 @@ RSpec.describe Automation::Strategies::AutoReview do
     expect(result[:decisions].pluck(:type)).not_to include("merge", "queue_review_run")
   end
 
+  it "carries the consumed-approval identity through the normal follow-up decision" do # @spec TDD-PR-009
+    evidence = { tdd_approval: { approved_at: "2026-12-11T07:45:21Z", test_revision_sha: "approved-tests" } }
+    result = evaluate(scan: { issue_id: pull_request.id, pr_number: 42, phase: "draft",
+      focus: "general", triggers: [ { type: "tdd_tests_approved", evidence: } ] }).to_h
+    expect(result[:decisions]).to include(hash_including(type: "queue_create_pr_run", focus_evidence: evidence))
+  end
+
   describe "trigger routing" do
     # @spec PR-ESCALATION-032
     it "carries failure-streak recovery provenance into the dismissal decision" do

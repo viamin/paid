@@ -1012,6 +1012,15 @@ class GithubClient
     end
   end
 
+  # @spec TDD-PR-009
+  def recent_issue_events(repo, number)
+    handle_errors do
+      events = client.issue_events(repo, number, per_page: 100, page: 1)
+      last_rel = client.last_response&.rels&.dig(:last)
+      last_rel ? client.get(last_rel.href) : events
+    end
+  end
+
   # Fetches the most recent page of conversation comments. Use this for
   # idempotency checks where auto-paginating all comments is unnecessary
   # and wastes API rate limit on long-lived PRs.

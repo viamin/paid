@@ -118,3 +118,20 @@
   *Test:* `spec/models/agent_run_spec.rb`,
   `spec/services/tdd/classify_test_review_feedback_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **TDD-PR-009** — When an approval would start implementation, the scanner
+  SHALL suppress that approval-only trigger only with evidence of completed
+  implementation after the current approval and latest published test revision.
+  Queued approval work SHALL retain the approval/test-revision identity.
+  Failed, interrupted and unverified no-change attempts SHALL remain retryable.
+  New approvals, changed tests and independent actionable feedback SHALL retain
+  normal scheduling. Missing or unavailable approval history SHALL remain
+  permissive, including when bounded oldest/newest event windows omit it.
+  *Code:* `app/services/github_client.rb`,
+  `app/temporal/activities/scan_paid_prs_activity.rb`,
+  `app/services/automation/strategies/auto_review.rb`,
+  `app/temporal/activities/queue_agent_run_activity.rb`.
+  *Test:* `spec/services/github_client_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/services/automation/strategies/auto_review_spec.rb`,
+  `spec/temporal/activities/queue_agent_run_activity_spec.rb`.

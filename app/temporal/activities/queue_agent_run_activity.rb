@@ -165,6 +165,11 @@ module Activities
               run.save!
               snapshot_page_load_evidence!(run, input[:focus_evidence])
               snapshot_tdd_review_feedback!(run, input[:tdd_review_feedback])
+              # @spec TDD-PR-009
+              approval = focus_evidence["tdd_approval"]
+              if goal == "create_pr" && source_pull_request_number.present? && approval.is_a?(Hash)
+                run.update!(external_metadata: run.external_metadata.merge("tdd_approval" => approval))
+              end
               [ run, false, false, false, nil ]
             end
           end
