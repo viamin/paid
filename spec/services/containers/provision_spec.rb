@@ -6038,6 +6038,89 @@ RSpec.describe Containers::Provision do
     end
   end
 
+  describe "#keep_warm_claude_credentials!" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    let(:credential_directory) { Dir.mktmpdir("claude-maintenance") }
+    let(:maintenance_service) { described_class.new(credential_maintenance: true) }
+    let(:maintenance_logs) { [] }
+
+    before do
+      allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(credential_directory)
+      allow(Rails.logger).to receive(:info) { |entry| maintenance_logs << entry }
+      allow(Rails.logger).to receive(:warn)
+      stub_const("Containers::Provision::CLAUDE_AUTH_LOCK_BASE_PATH", File.join(credential_directory, "auth"))
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token).with(:claude).and_return(success: true)
+      File.write(File.join(credential_directory, ".credentials.json"), JSON.generate(
+        "claudeAiOauth" => { "accessToken" => "synthetic-access", "expiresAt" => 5.minutes.from_now.to_i * 1000 }
+      ))
+    end
+
+    after { FileUtils.rm_rf(credential_directory) }
+
+    it "refreshes projectless host credentials through the real logging and lock path" do
+      expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: true, reason: "refreshed")
+
+      expect(AgentHarness::Authentication).to have_received(:exchange_refresh_token).with(:claude)
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "container_manager.container.claude_auth_lock.acquired", project_id: nil, agent_run_id: nil
+      ))
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "container_manager.container.claude_auth_lock.released"
+      ))
+    end
+
+    it "retains project and run correlation in application and per-run logs" do
+      expect(service.keep_warm_claude_credentials!).to eq(refreshed: true, reason: "refreshed")
+
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "container_manager.container.claude_auth_lock.acquired",
+        project_id: project.id, agent_run_id: agent_run.id
+      ))
+      expect(agent_run.agent_run_logs.where(content: "container.claude_auth_lock.acquired")).to exist
+    end
+
+    it "does not attempt account-bound telemetry without an owning project or run" do
+      maintenance_service.keep_warm_claude_credentials!
+
+      expect(Rails.logger).not_to have_received(:warn).with(hash_including(
+        message: "runners.auth_attempt.record_failed"
+      ))
+    end
+
+    it "reports provider rejection as a failed refresh" do
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
+        .with(:claude).and_raise(AgentHarness::AuthenticationError, "synthetic-refresh-secret")
+
+      expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: false, reason: "refresh_failed")
+    end
+
+    it "keeps provider exception contents out of maintenance logs" do
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
+        .with(:claude).and_raise(AgentHarness::AuthenticationError, "synthetic-refresh-secret")
+
+      maintenance_service.keep_warm_claude_credentials!
+
+      expect(maintenance_logs.to_json).not_to include("synthetic-refresh-secret")
+      expect(maintenance_logs).to include(hash_including(
+        message: "container_manager.container.claude_auth_refresh_failed",
+        error_class: "AgentHarness::AuthenticationError"
+      ))
+    end
+
+    it "does not exchange credentials while another lease owner holds the real file lock" do
+      stub_const("Containers::Provision::CLAUDE_AUTH_LOCK_TIMEOUT", 0)
+      lockfile = maintenance_service.send(:claude_auth_lockfile_path)
+
+      File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |owner|
+        owner.flock(File::LOCK_EX)
+        expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: false, reason: "refresh_failed")
+      end
+
+      expect(AgentHarness::Authentication).not_to have_received(:exchange_refresh_token)
+    end
+  end
+
   describe "Claude credential keep-warm (RDR-041 Phase 3)" do
     let(:claude_config_dir) { Dir.mktmpdir("claude-config") }
     let(:service) { described_class.new(agent_run: agent_run, project: project) }
@@ -6267,13 +6350,13 @@ RSpec.describe Containers::Provision do
         )
       end
 
-      it "still yields when lock times out" do
+      it "does not yield when lock times out" do
         allow(service).to receive(:acquire_lock_with_timeout).and_return(false)
 
         yielded = false
         service.send(:with_claude_auth_lock) { yielded = true }
 
-        expect(yielded).to be true
+        expect(yielded).to be false
         expect(service).to have_received(:log_system).with(
           "container.claude_auth_lock.timeout", anything
         )
@@ -6332,7 +6415,7 @@ RSpec.describe Containers::Provision do
 
           expect(result).to be false
           expect(service).to have_received(:log_system).with(
-            "container.claude_auth_refresh_failed", hash_including(:error)
+            "container.claude_auth_refresh_failed", hash_including(error_class: "AgentHarness::AuthenticationError")
           )
         end
 
@@ -6344,7 +6427,7 @@ RSpec.describe Containers::Provision do
 
           expect(result).to be false
           expect(service).to have_received(:log_system).with(
-            "container.claude_auth_refresh_failed", hash_including(:error)
+            "container.claude_auth_refresh_failed", hash_including(error_class: "AgentHarness::Error")
           )
         end
       end
