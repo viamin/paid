@@ -121,7 +121,10 @@
 
 - [x] **TDD-PR-009** — When an approval would start implementation, the scanner
   SHALL suppress that approval-only trigger only with evidence of completed
-  implementation after the current approval and latest published test revision.
+  implementation with a published commit after the current approval and latest
+  published test revision, excluding runs returned to test review.
+  Verdict currency SHALL retain known stale verdicts when recent history is
+  missing and SHALL honor newer approvals observed in recent history.
   Queued approval work SHALL retain the approval/test-revision identity.
   Failed, interrupted and unverified no-change attempts SHALL remain retryable.
   New approvals, changed tests and independent actionable feedback SHALL retain

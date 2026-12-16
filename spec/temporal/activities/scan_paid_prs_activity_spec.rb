@@ -13650,6 +13650,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         goal: "create_pr",
         tdd_phase: "test_fixing",
         status: "completed",
+        result_commit_sha: "implemented-head",
         created_at: 1.hour.ago,
         started_at: 1.hour.ago,
         completed_at: 50.minutes.ago)
@@ -13878,6 +13879,45 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
       end
 
+      it "honors a newer approval visible only in recent history for changed tests" do
+        create(:agent_run, :completed, project:, source_pull_request_number: 42, goal: "create_pr",
+          tdd_phase: "test_writing", result_commit_sha: "new-tests", completed_at: 20.minutes.ago)
+        allow(github_client).to receive(:recent_issue_events).and_return([ OpenStruct.new(event: "labeled",
+          label: OpenStruct.new(name: "paid-tests-approved"), created_at: 10.minutes.ago) ])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+        expect(decision_types_for(result)).to include("queue_create_pr_run")
+      end
+
+      it "preserves a known stale verdict when the recent window omits it" do
+        create(:agent_run, :completed, project:, source_pull_request_number: 42, goal: "create_pr",
+          tdd_phase: "test_writing", result_commit_sha: "new-tests", completed_at: 20.minutes.ago)
+        allow(github_client).to receive(:recent_issue_events).and_return([])
+        result = activity.execute(project_id: project.id)
+        expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+        expect(pull_request.reload.tdd_review_head_sha).not_to eq("abc123")
+      end
+
+      it "preserves a known stale verdict when recent-history retrieval fails" do
+        create(:agent_run, :completed, project:, source_pull_request_number: 42, goal: "create_pr",
+          tdd_phase: "test_writing", result_commit_sha: "new-tests", completed_at: 20.minutes.ago)
+        allow(github_client).to receive(:recent_issue_events).and_raise(GithubClient::Error, "Unavailable")
+        result = activity.execute(project_id: project.id)
+        expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      end
+
+      it "does not consume approval without a published implementation artifact" do
+        project.agent_runs.find_by!(tdd_phase: "test_fixing").update!(result_commit_sha: nil)
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "does not consume approval with a run returned to test review" do
+        project.agent_runs.find_by!(tdd_phase: "test_fixing").update!(tdd_returned_to_test_review: true)
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
       it "still schedules independent CI failures after consuming approval" do
         stub_github_for_pr(draft: true, reviews: [], checks: [ { name: "rspec", conclusion: "failure" } ])
         result = activity.execute(project_id: project.id)
@@ -13896,6 +13936,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         goal: "create_pr",
         tdd_phase: "test_fixing",
         status: "completed",
+        result_commit_sha: "implemented-head",
         created_at: 1.hour.ago,
         started_at: 1.hour.ago,
         completed_at: 50.minutes.ago)

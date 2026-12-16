@@ -87,7 +87,8 @@ An approval may start implementation beyond the draft review-round cap, but
 must not repeatedly start the same completed work. The scanner identifies the
 approval time and latest published test revision and snapshots that identity on
 its queued implementation run. A completed implementation after both boundaries
-consumes the approval; active-run admission still prevents concurrent owners.
+consumes the approval only with a published commit and without returning the run
+to test review; active-run admission still prevents concurrent owners.
 Failed, interrupted and unverified no-change attempts do not consume it.
 New approvals or test revisions remain eligible, and independent feedback still
 passes through the normal draft scan.
@@ -96,6 +97,9 @@ GitHub event history is bounded. The scanner reads the newest event page through
 the provider's pagination link instead of searching an oldest-first prefix.
 Missing, ambiguous or unavailable approval evidence remains permissive: duplicate
 work is preferable to making incomplete history a new execution prerequisite.
+Verdict currency uses the newest known approval across both bounded history
+windows: missing recent evidence cannot erase a known stale verdict, and an old
+verdict cannot override a newer observed approval.
 A recorded approval snapshot must match the current approval/test revision;
 late dispatch of an old decision cannot consume a new approval.
 Legacy completed runs can establish consumption from their persisted phase and

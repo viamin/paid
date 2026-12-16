@@ -1210,8 +1210,10 @@ module Activities
       approval = tdd_approval_snapshot(approved_at, revision)
       boundary = [ approved_at, revision&.completed_at ].compact.max
       pr_run_history_scope(project, issue)
-        .where(goal: "create_pr", source_pull_request_number: issue.github_number, tdd_phase: %w[test_fixing refactor])
+        .where(goal: "create_pr", source_pull_request_number: issue.github_number, tdd_phase: %w[test_fixing refactor],
+          tdd_returned_to_test_review: false)
         .completed
+        .where.not(result_commit_sha: [ nil, "" ])
         .where("created_at > ?", boundary)
         .where("external_metadata -> 'tdd_approval' IS NULL OR external_metadata -> 'tdd_approval' = ?::jsonb",
           approval.to_json)
@@ -1236,9 +1238,14 @@ module Activities
     end
 
     def latest_label_applied_at(project, issue, label)
-      label_applied_at(project, issue, label, cache_scope: :history_window) do
+      historical = label_applied_at(project, issue, label, cache_scope: :history_window) do
         Automation::LabelPolicy.label_events_for(project, issue)
       end
+      return historical unless label == TDD_TESTS_APPROVED_LABEL
+
+      # Missing recent evidence cannot erase a known verdict; a newer approval
+      # must also supersede an older verdict found in the history window.
+      [ historical, newest_label_applied_at(project, issue, label) ].compact.max
     end
 
     def label_applied_at(project, issue, label, cache_scope:)
