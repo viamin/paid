@@ -90,6 +90,19 @@ RSpec.describe OutcomeFeedbacks::Record do
     }.to raise_error(ActiveRecord::RecordInvalid, /Target key is too long/)
   end
 
+  %i[criterion_key criterion_revision implementation_revision acceptance_revision expected_behavior observed_behavior].each do |field|
+    # @spec OUTCOME-FEEDBACK-002 OUTCOME-FEEDBACK-004
+    it "rejects non-string #{field} before recording or comparing a submission" do
+      attributes = { criterion_key: "criterion", criterion_revision: "revision", field => 123 }
+
+      expect {
+        record(vote: "negative", target_kind: "criterion", feature_intent:, **attributes)
+      }.to raise_error(described_class::InvalidScopeError, /#{field} must be a string/)
+      expect(OutcomeFeedback.count).to eq(0)
+      expect(OutcomeFeedbackHistory.count).to eq(0)
+    end
+  end
+
   # @spec OUTCOME-FEEDBACK-001 OUTCOME-FEEDBACK-005
   it "treats a retry as the original submission and does not create a quality metric" do
     quality_metric_count = QualityMetric.count

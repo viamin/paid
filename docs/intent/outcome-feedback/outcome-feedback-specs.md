@@ -19,7 +19,10 @@ code/test links must be supplied during delivery, with failing-first tests.
   concurrent submissions SHALL serialize generation allocation without
   duplicating identical votes or replacing the withdrawn evidence snapshot.
   Distinct criterion key/revision pairs SHALL remain distinct even when their
-  fields contain delimiter characters.
+  fields contain delimiter characters. Criterion keys/revisions and optional
+  implementation revision, acceptance revision, and explanatory details SHALL
+  be strings when provided; other input types SHALL be rejected before
+  persistence or retry comparison.
 - [ ] **OUTCOME-FEEDBACK-003** — Paid SHALL offer a browsable list of
   user-visible acceptance criteria with quick feedback controls, and SHALL
   NOT extend feature approval to every criterion or carry approval to a later

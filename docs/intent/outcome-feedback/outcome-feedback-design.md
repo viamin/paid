@@ -76,6 +76,12 @@ lookup key serializes the feature ID, criterion key, and revision as a JSON tupl
 The generated migration's rollback removes its history function as well as its
 tables, so the migration can be applied again without orphan definitions.
 
+The recording service validates optional text, criterion and revision values as
+strings before constructing identity or comparing retries. Request-schema
+validation is advisory outside tests; relying on later database string casts
+would let lookup identities disagree with stored values or turn retries into
+new generations. Invalid input is rejected before any feedback/history write.
+
 Reuse existing quality collectors and reports where their evidence semantics
 fit. Existing approval/amendment-based delivery telemetry keeps its original
 definition and population; outcome feedback is a separately labeled signal.

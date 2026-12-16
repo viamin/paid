@@ -17,12 +17,12 @@ module OutcomeFeedbacks
       @vote = vote.to_s
       @target_kind = target_kind.to_s
       @feature_intent = feature_intent
-      @criterion_key = criterion_key.presence
-      @criterion_revision = criterion_revision.presence
-      @implementation_revision = implementation_revision.presence
-      @acceptance_revision = acceptance_revision.presence
-      @expected_behavior = expected_behavior.presence
-      @observed_behavior = observed_behavior.presence
+      @criterion_key = optional_string(criterion_key, :criterion_key)
+      @criterion_revision = optional_string(criterion_revision, :criterion_revision)
+      @implementation_revision = optional_string(implementation_revision, :implementation_revision)
+      @acceptance_revision = optional_string(acceptance_revision, :acceptance_revision)
+      @expected_behavior = optional_string(expected_behavior, :expected_behavior)
+      @observed_behavior = optional_string(observed_behavior, :observed_behavior)
     end
 
     def call
@@ -38,6 +38,12 @@ module OutcomeFeedbacks
 
     attr_reader :acceptance_revision, :account, :author, :criterion_key, :criterion_revision, :expected_behavior,
       :feature_intent, :implementation_revision, :observed_behavior, :project, :target_kind, :vote
+
+    def optional_string(value, field)
+      raise InvalidScopeError, "#{field} must be a string" unless value.nil? || value.is_a?(String)
+
+      value.presence
+    end
 
     def record!
       current = active_feedback.lock.first
