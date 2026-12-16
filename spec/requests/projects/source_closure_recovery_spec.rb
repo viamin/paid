@@ -125,4 +125,19 @@ RSpec.describe "Source-closure recovery" do
     expect(response.body).to include("Automatic recovery budget exhausted")
     expect(response.body).not_to include("Next retry</dt><dd>Completed")
   end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "retains a denied request's disposition on the run" do
+    sign_in user
+    project.update!(paused: true)
+
+    post retry_source_closure_project_agent_run_path(project, run)
+
+    expect(flash[:alert]).to include("not admitted", "Operator recovery paused")
+    expect(run.reload.reconciliation.dig("source_closure_recovery", "stop_reason")).to eq("operator_recovery_paused")
+
+    get project_agent_run_path(project, run)
+
+    expect(response.body).to include("Operator recovery paused")
+  end
 end

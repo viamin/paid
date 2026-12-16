@@ -6,7 +6,7 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery, ".call" do
   self.use_transactional_tests = false
 
   let(:account) { create(:account) }
-  let(:user) { create(:user, account:) }
+  let(:user) { create(:user, :member, account:) }
   let(:project) { create(:project, account:) }
   let(:run) { create(:agent_run, project:, status: "waiting_recovery") }
 

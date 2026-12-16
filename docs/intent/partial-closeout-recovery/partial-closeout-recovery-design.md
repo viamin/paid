@@ -270,13 +270,18 @@ Before accepting an operator request into the queue, the same boundary exposes
 the current, non-mutating recovery admission disposition. It refuses a request
 when the original run is no longer waiting, a current claim owns the recovery,
 the operator's finite allowance is exhausted, or the current policy, trust,
-pause, or cost guard denies it. This inspection neither consumes a claim nor
-proves that a later worker executed: the job repeats the locked admission check
-because policy and ownership may change after enqueue. A request accepted into
-GoodJob is therefore explicitly a queued request, not an admitted or started
-recovery. The stop reason is retained on the original record so repeated
-requests against the unchanged blocker return an actionable disposition without
-creating coding work or queuing another unadmittable recovery.
+pause, or cost guard denies it. The disposition is evaluated without the cost
+guard's period rollover and threshold-alert housekeeping, so inspecting or
+requesting recovery never consumes the budget warning that the claim boundary
+still reports. This inspection neither consumes a claim nor proves that a later
+worker executed: the job repeats the locked admission check because policy and
+ownership may change after enqueue. A request accepted into GoodJob is
+therefore explicitly a queued request, not an admitted or started recovery. A
+refused request records its reason as the original run's stop reason, so the
+run and a repeated request against the unchanged blocker report the same
+actionable disposition without creating coding work or queuing another
+unadmittable recovery. A run that stopped waiting or whose claim owns the
+recovery keeps its own disposition.
 
 Closeout assessment uses the run's effective configured runner through
 `Llm::Request` and `agent_harness`, with its tier model resolved through

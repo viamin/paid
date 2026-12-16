@@ -25,7 +25,7 @@ module PartialCloseouts
         return Result.new(status: :not_waiting, event: nil, reason: nil) unless agent_run.waiting_recovery?
 
         admission = SourceClosureRecovery.operator_admission(agent_run:, operator: actor)
-        return Result.new(status: :not_admitted, event: nil, reason: admission.reason) unless admission.allowed?
+        return not_admitted_result(admission) unless admission.allowed?
 
         job = SourceClosureRecoveryJob.perform_later(agent_run.id, operator_id: actor.id)
         return Result.new(status: :enqueue_failed, event: nil, reason: nil) unless job && job.successfully_enqueued?
@@ -37,6 +37,11 @@ module PartialCloseouts
     private
 
     attr_reader :actor, :agent_run, :boundary
+
+    def not_admitted_result(admission)
+      SourceClosureRecovery.record_denial!(agent_run:, reason: admission.reason)
+      Result.new(status: :not_admitted, event: nil, reason: admission.reason)
+    end
 
     def record_accepted_request(job)
       event = AccountActivityEvent.transaction(requires_new: true) { record_event(job) }
