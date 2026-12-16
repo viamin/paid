@@ -559,10 +559,12 @@ RSpec.describe ProcessRunQueueJob do
         expect(run.external_metadata["planned_container_host"]).to eq("elguapo")
       end
 
-      it "does not admit analysis on a remote host when its actual text backend is full" do
+      it "does not admit preferred-host analysis when its actual text backend is full" do
         stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy", api_key_default_host: "elguapo"))
         create_host_saturation_runs("local" => 2)
-        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue")
+        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue", external_metadata: {
+          "container_host_selection" => { "preferred_host" => "elguapo", "fallback" => "first_healthy" }
+        })
 
         described_class.new.perform
 

@@ -1763,7 +1763,7 @@ class ProcessRunQueueJob < ApplicationJob
       host_selection = "agent_runs.external_metadata->'container_host_selection'"
       explicit = "NULLIF(#{host_selection}->>'explicit_host', '')"
       preferred = "NULLIF(#{host_selection}->>'preferred_host', '')"
-      selected = "COALESCE(#{explicit}, #{preferred}, :default_host)"
+      selected = "CASE WHEN agent_runs.goal IN (:text_only_goals) THEN :default_host ELSE COALESCE(#{explicit}, #{preferred}, :default_host) END"
       # Only text_only_goals are actually forced onto :default_host with no
       # real fallback (BackendScheduler#backend_compatibility_for rejects any
       # other backend for them). Other lightweight goals keep automatic
