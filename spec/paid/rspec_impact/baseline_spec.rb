@@ -889,8 +889,21 @@ RSpec.describe Paid::RspecImpact::Baseline do
       expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
     end
 
-    # @spec TEST-SUITE-035
-    it "retains full scope when a constant is mutated after its assignment" do
+      # @spec TEST-SUITE-035
+      it "keeps method-only edits eligible when iteration blocks and element reads only read the constant" do
+        source = <<~'RUBY'
+          WORDS = %w[alpha beta]
+          def names = WORDS.map { |word| word.upcase }
+          def first = WORDS[0].to_sym
+          def snapshot = WORDS.dup
+        RUBY
+        plan = plan_for_change("app/a.rb", source, source.sub("def first = WORDS[0].to_sym", "def first = WORDS[1].to_sym"))
+
+        expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
+      end
+
+      # @spec TEST-SUITE-035
+      it "retains full scope when a constant is mutated after its assignment" do
       plan = plan_for_change("app/a.rb", 'DEFAULTS = { "retries" => 1 }
 DEFAULTS["retries"] = 5
 ', 'DEFAULTS = { "retries" => 1 }
@@ -939,6 +952,48 @@ def value = 1
       expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
     end
 
+    # @spec TEST-SUITE-035
+    it "retains full scope when a method mutates a constant element through a read" do
+      plan = plan_for_change("app/a.rb", 'WORDS = ["alpha"]
+def m = WORDS[0].upcase!
+', 'WORDS = ["alpha"]
+def m = WORDS[0].sub!("a", "b")
+')
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when a method mutates a constant through an iteration block" do
+      plan = plan_for_change("app/a.rb", 'WORDS = ["alpha"]
+def m = WORDS.each { |word| word.upcase! }
+', 'WORDS = ["alpha"]
+def m = WORDS.each { |word| word.concat(" ") }
+')
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when a method mutates a constant through a local alias" do
+      plan = plan_for_change("app/a.rb", 'DEFAULTS = {}
+def seed
+  d = DEFAULTS
+  d["retries"] = 5
+end
+', 'DEFAULTS = {}
+def seed
+  d = DEFAULTS
+  d["retries"] = 9
+end
+')
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
     {
       "indexed write" => [ 'DEFAULTS = {}', 'DEFAULTS["retries"] = 5' ],
       "indexed operator write" => [ "DEFAULTS = {}", "DEFAULTS[\"retries\"] += 1" ],
@@ -947,6 +1002,13 @@ def value = 1
       "set-ambiguous merge" => [ "MEMBERS = Set.new(%w[a])", "MEMBERS.merge(%w[b])" ],
       "appended element" => [ "NAMES = %w[a]", 'NAMES << "worker"' ],
       "custom class method" => [ "Result = Data.define(:status)", "Result.parse(\"ok\")" ],
+      "element mutation through a read" => [ 'WORDS = ["alpha"]', 'WORDS[0].upcase!' ],
+      "nested element write" => [ 'DEFAULTS = { "a" => {} }', 'DEFAULTS["a"]["retries"] = 5' ],
+      "iteration block mutation" => [ "WORDS = %w[alpha]", 'WORDS.each { |word| word.upcase! }' ],
+      "symbol-to-proc mutation" => [ "WORDS = %w[alpha]", "WORDS.each(&:upcase!)" ],
+      "numbered parameter mutation" => [ "WORDS = %w[alpha]", "WORDS.each { _1.upcase! }" ],
+      "for index mutation" => [ "WORDS = %w[alpha]", 'for word in WORDS; word.concat("!"); end' ],
+      "local alias mutation" => [ 'DEFAULTS = {}', 'd = DEFAULTS; d["retries"] = 5' ],
       "nested namespace mutation" => [ "DEFAULTS = {}", "module Demo\n  DEFAULTS[:retries] = 5\nend" ]
     }.each do |description, (assignment, mutation)|
       # @spec TEST-SUITE-035

@@ -27,7 +27,11 @@ module Paid
       # ActiveSupport duration). Unknown names stay mutations, as do every
       # indexed, attribute or compound write, so the closed set errs toward
       # full scope. Hash#merge is excluded because Set#merge mutates.
+      # Comparisons and negation are pure on every value class, as are the
+      # Kernel object queries.
       READ_METHODS = %i[
+        == != < > <= >= <=> === !
+        nil? is_a? kind_of? instance_of? respond_to?
         [] dig fetch include? exclude? member? key? has_key? has_value? value? index find_index rindex
         each each_key each_value each_pair each_with_index each_with_object each_slice each_cons each_line each_entry
         all? any? none? one? count size length bytesize empty? first last third fourth fifth second_to_last third_to_last
@@ -44,6 +48,10 @@ module Paid
         to_a to_h to_i to_f to_sym to_json to_proc to_set inspect deep_dup new members
       ].freeze
       CONDITIONAL_NODES = %i[if_node unless_node case_node when_node in_node while_node until_node for_node rescue_node].freeze
+      # Calls that return a stored part of their receiver, so an assignment
+      # through them aliases the constant the chain is rooted in; derived
+      # values (`dup`, `merge`, `match`) do not.
+      PART_READS = %i[[] dig fetch first last second third fourth fifth second_to_last third_to_last find detect itself freeze].freeze
       # Indexed, attribute and compound writes always mutate their receiver.
       MUTATING_WRITES = %i[call_operator_write_node call_or_write_node call_and_write_node
         index_operator_write_node index_or_write_node index_and_write_node
@@ -75,6 +83,7 @@ module Paid
       def constant_inventory(result)
         assignment_nodes = []
         mutations = []
+        sources = []
         offsets = []
         nodes = [ [ result.value, [], false ] ]
         until nodes.empty?
@@ -86,11 +95,15 @@ module Paid
           elsif mutating_call?(node)
             mutations << [ node, namespace ]
           end
+          sources.concat(local_alias_sources(node, namespace))
           conditional ||= CONDITIONAL_NODES.include?(node.type)
           node.compact_child_nodes.reverse_each { |child| nodes << [ child, namespace, conditional ] }
         end
         local_constants = assignment_nodes.filter_map { |node, namespace, _| assigned_constant(node, namespace) }.to_set
-        mutated = mutations.filter_map { |node, namespace| mutated_constant(node, local_constants, namespace) }.to_set
+        aliases = local_aliases(sources, local_constants)
+        mutated = mutations.flat_map do |node, namespace|
+          references(node.receiver, namespace, local_constants, aliases, stored_parts_only: true)
+        end.to_set
         assignments = assignment_nodes.map do |node, namespace, conditional|
           constant_assignment(node, namespace, conditional:, local_constants:, mutated:)
         end
@@ -185,7 +198,18 @@ module Paid
 
       def mutating_call?(node)
         MUTATING_WRITES.include?(node.type) ||
-          (node.type == :call_node && node.receiver && !read_only_call?(node))
+          (node.type == :call_node && node.receiver && (!read_only_call?(node) || mutating_block_argument?(node)))
+      end
+
+      # A symbol-to-proc argument names the method run on every element the
+      # receiver yields, so a non-read-only name may mutate the receiver's
+      # constant through them.
+      def mutating_block_argument?(node)
+        block = node.block
+        return false unless block&.type == :block_argument_node && block.expression.is_a?(Prism::SymbolNode)
+
+        name = block.expression.value.to_sym
+        !(READ_METHODS.include?(name) || pure_method?(name, 0))
       end
 
       # A call that cannot modify its receiver: a closed read-only name, or a
@@ -195,14 +219,111 @@ module Paid
           pure_method?(node.name, node.arguments&.arguments&.size || 0)
       end
 
-      # A same-file constant a mutating call or write receives: the reference
-      # resolves through the lexical scope chain, innermost scope first.
-      def mutated_constant(node, local_constants, namespace)
-        receiver = node.receiver
-        return unless receiver && %i[constant_read_node constant_path_node].include?(receiver.type)
+      # Local names that may hold or yield a constant's value: assigned locals,
+      # multi-assignment targets, iteration parameters, for indexes and
+      # defaulted method parameters. Assignments alias only stored parts;
+      # parameters receive whatever the receiver yields.
+      def local_alias_sources(node, namespace)
+        case node.type
+        when :local_variable_write_node
+          [ [ [ node.name ], namespace, node.value, true ] ]
+        when :multi_write_node
+          targets = (node.lefts + node.rights + [ node.rest ]).compact
+          names = targets.filter_map { |target| target.name if target.type == :local_variable_target_node }
+          names.empty? ? [] : [ [ names, namespace, node.value, true ] ]
+        when :for_node
+          node.index.type == :local_variable_target_node ? [ [ [ node.index.name ], namespace, node.collection, false ] ] : []
+        when :call_node
+          block_alias_sources(node, namespace)
+        when :def_node
+          parameters = node.parameters
+          return [] unless parameters
 
-        target = receiver.type == :constant_read_node ? receiver.name.to_s : receiver.slice
-        resolved_local_constant(target, namespace, local_constants)
+          (parameters.optionals + parameters.keywords).filter_map do |parameter|
+            [ [ parameter.name ], namespace, parameter.value, true ] if parameter.respond_to?(:value) && parameter.value
+          end
+        else
+          []
+        end
+      end
+
+      # Block parameters receive the receiver's elements, so they may carry a
+      # constant's value when the call's receiver reaches one.
+      def block_alias_sources(node, namespace)
+        return [] unless node.receiver && node.block&.type == :block_node
+
+        parameters = node.block.parameters
+        names = case parameters&.type
+        when :block_parameters_node
+          inner = parameters.parameters
+          params = inner.requireds + inner.optionals + inner.posts + [ inner.rest, inner.keyword_rest, inner.block ]
+          params.compact.filter_map { |param| param.name if param.respond_to?(:name) }
+        when :numbered_parameters_node
+          (1..parameters.maximum).map { |index| :"_#{index}" }
+        when :it_parameters_node
+          [ :it ]
+        else []
+        end
+        names.empty? ? [] : [ [ names, namespace, node.receiver, false ] ]
+      end
+
+      # Local names bound to the constants they can reach, iterated until the
+      # bindings settle, so an alias of an alias resolves too.
+      def local_aliases(sources, local_constants)
+        aliases = {}
+        loop do
+          changed = false
+          sources.each do |names, namespace, value, stored_parts_only|
+            reachable = references(value, namespace, local_constants, aliases, stored_parts_only:)
+            next if reachable.empty?
+
+            names.each do |name|
+              bound = aliases.fetch(name, []) | reachable
+              changed ||= bound != aliases[name]
+              aliases[name] = bound
+            end
+          end
+          break unless changed
+        end
+        aliases
+      end
+
+      # Constants an expression reaches: the receiver spine it evaluates
+      # through — a direct constant reference, a local read, a call chain
+      # rooted in either, or an array or hash literal holding one. Call
+      # arguments do not reach the constant. An implicit-self call counts as a
+      # local read. Assignments alias only stored parts, so with
+      # `stored_parts_only` the chain continues through part reads alone.
+      def references(node, namespace, local_constants, aliases, stored_parts_only: false)
+        constants = []
+        locals = []
+        nodes = node ? [ node ] : []
+        until nodes.empty?
+          current = nodes.pop
+          case current.type
+          when :constant_read_node, :constant_path_node
+            target = current.type == :constant_read_node ? current.name.to_s : current.slice
+            constants << resolved_local_constant(target, namespace, local_constants)
+          when :local_variable_read_node, :it_local_variable_read_node
+            locals << (current.type == :it_local_variable_read_node ? :it : current.name)
+          when :call_node
+            locals << current.name if current.receiver.nil?
+            nodes << current.receiver if current.receiver && (!stored_parts_only || PART_READS.include?(current.name))
+          when :array_node, :hash_node, :keyword_hash_node
+            nodes.concat(current.elements)
+          when :assoc_node
+            nodes.concat([ current.key, current.value ].compact)
+          when :parentheses_node, :statements_node
+            nodes.concat(Array(current.body))
+          when :begin_node
+            nodes.concat([ current.statements, current.rescue_clause, current.else_clause ].compact)
+          when :if_node
+            nodes.concat([ current.statements, current.subsequent ].compact)
+          else
+            nodes.concat(current.compact_child_nodes)
+          end
+        end
+        (constants.compact + locals.flat_map { |name| aliases[name] || [] }).uniq
       end
 
       def resolved_local_constant(target, namespace, local_constants)

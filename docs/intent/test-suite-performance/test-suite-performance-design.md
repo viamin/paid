@@ -472,11 +472,25 @@ reference retains full scope: an unchanged file may compute the referenced
 constant through project code whose body changes in the inspected file without
 changing either assignment. A constant the same file mutates after assigning
 is also not statically evaluable: a call, indexed, attribute or compound write
-anywhere in the file whose receiver resolves through the lexical scope chain
-to a constant assigned there marks that assignment non-static. A call is
+anywhere in the file whose receiver reaches a constant assigned there marks
+that assignment non-static. The receiver reaches the constant when it names
+the constant directly, or builds on stored-part reads of it (`WORDS[0]`,
+`WORDS[0].upcase!`); a copy or derived value (`dup`, `deep_dup`, `merge`,
+`match`, `keys`) severs the chain, so a mutation of a copy's container stays
+eligible. A receiver also reaches the constant through a local variable,
+block parameter, `for` index or defaulted method parameter: an assignment
+aliases the constant itself, a stored part selected through the closed
+part-read calls, or a container literal holding it, while iteration
+parameters receive whatever the receiver yields — and a shallow copy shares
+elements, so that residual path stays accepted. A symbol-to-proc argument
+runs its name on every yielded element, so a non-read-only name counts as a
+mutation of the receiver's constant. Each reference resolves
+through the lexical scope chain, innermost first, and a reference that
+reaches the constant only as a call argument does not mark it. A call is
 exempt only when its name is one of the closed read-only method forms —
 method names that cannot modify a receiver of any value class the static
-grammar can produce, with the pure method forms above included — because an
+grammar can produce, with the pure method forms above, comparisons, negation
+and the Kernel object queries (`nil?`, `is_a?`) included — because an
 unknown name, a custom class method on a factory constant and every write
 form may mutate; `Hash#merge` reads stay full scope since `Set#merge`
 mutates. The assignment's expression alone no longer determines the object

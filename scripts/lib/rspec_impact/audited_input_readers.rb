@@ -20,7 +20,7 @@ module Paid
         Rails\.root\.(?:join|glob)\(\s*(#{AUDITED_LITERAL})
         | Rails\.root\s*/\s*(#{AUDITED_LITERAL})
         | Pathname(?:\.new)?\(\s*Rails\.root\s*\)\s*\.\s*(?:join|glob)\(\s*(#{AUDITED_LITERAL})
-        | (?:File\.(?:read|readlines|foreach|open|binread)|IO\.(?:read|readlines|foreach|binread)|Pathname(?:\.new)?
+        | (?:File\.(?:read|readlines|foreach|open|binread)|IO\.(?:read|readlines|foreach|binread)|Pathname(?:\.new|\.glob)?
            |Dir\.(?:glob|children|each_child|entries)|Dir)\s*[(\[]\s*(#{AUDITED_LITERAL})
         | File\.(?:join|expand_path)\(\s*(?:(?:Rails\.root|__dir__)\s*,\s*)?(?:["']\.\.(?:/\.\.)*/?["']\s*,\s*)*(#{AUDITED_LITERAL})
       }x
