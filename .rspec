@@ -1,6 +1,6 @@
 --require spec_helper
---pattern spec/migrations/add_account_to_service_containers_spec.rb
---seed 48894
+--pattern spec/services/issues/auto_resolve_closeout_staged_retry_spec.rb
+--seed 23580
 --format progress
 --format json
---out tmp/test_prof/fixture.json
+--out tmp/test_prof/staged-reproduction.json

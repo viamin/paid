@@ -11,6 +11,7 @@ RSpec.describe Issues::AutoResolveCloseout do
   let(:issue) { create(:issue, project:, github_state: "open", body: "## Acceptance\n- Closed planning-hold count reaches zero") }
   let(:criterion) { "Closed planning-hold count reaches zero" }
   let(:client) { instance_double(GithubClient) }
+  let(:diagnostic_audit_results) { [] }
 
   let(:source_pr) do
     create(:issue, :pull_request, project:, parent_issue: issue, github_number: 42,
@@ -27,6 +28,11 @@ RSpec.describe Issues::AutoResolveCloseout do
   end
 
   before do
+    allow(PartialCloseouts::AutoAudit).to receive(:call).and_wrap_original do |original, **arguments|
+      result = original.call(**arguments)
+      diagnostic_audit_results << { issue: arguments.fetch(:issue).id, code: result.code, run: result.agent_run&.id }
+      result
+    end
     project.update!(created_by: owner)
     FeatureFlags.enable!(:automation_phases, project:)
     FeatureFlags.enable!(:project_delegation, project:)
@@ -94,6 +100,9 @@ RSpec.describe Issues::AutoResolveCloseout do
     def historical_misbound_audit
       verification = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
       CloseoutVerificationJob.perform_now(verification.id)
+      unless issue.agent_runs.exists?(goal: "analyze_issue", status: "queued")
+        File.write("tmp/test_prof/staged-diagnostic.json", JSON.generate(verification: verification.reload.verification_result, audit_results: diagnostic_audit_results))
+      end
       audit = issue.agent_runs.find_by!(goal: "analyze_issue", status: "queued")
       finish_audit(audit)
       payload = audit.reconciliation.deep_dup
