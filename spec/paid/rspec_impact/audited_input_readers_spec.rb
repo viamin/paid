@@ -49,6 +49,7 @@ RSpec.describe Paid::RspecImpact::AuditedInputReaders, :no_db do
       "relative directory glob" => 'Dir["docs/**/*"]',
       "expanded relative path" => 'File.read(File.expand_path("../../docs/guide.md", __dir__))',
       "repository-root glob" => 'Rails.root.glob("docs/rdrs/*.md")',
+      "pathname glob" => 'Pathname.glob("docs/rdrs/*.md")',
       "pathname division" => '(Rails.root / "docs/guide.md").read',
       "pathname from repository root" => 'Pathname.new(Rails.root).join("docs/guide.md").read',
       "binary repository read" => 'IO.binread("docs/guide.md")',
