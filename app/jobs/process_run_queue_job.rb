@@ -1764,12 +1764,16 @@ class ProcessRunQueueJob < ApplicationJob
       explicit = "NULLIF(#{host_selection}->>'explicit_host', '')"
       preferred = "NULLIF(#{host_selection}->>'preferred_host', '')"
       selected = "COALESCE(#{explicit}, #{preferred}, :default_host)"
-      bound = "(#{explicit} IS NOT NULL OR agent_runs.goal IN (:lightweight_goals) OR COALESCE(NULLIF(#{host_selection}->>'fallback', ''), :default_fallback) = 'disabled')"
+      # Only text_only_goals are actually forced onto :default_host with no
+      # real fallback (BackendScheduler#backend_compatibility_for rejects any
+      # other backend for them). Other lightweight goals keep automatic
+      # fallback, so they must not be treated as bound to :default_host here.
+      bound = "(#{explicit} IS NOT NULL OR agent_runs.goal IN (:text_only_goals) OR COALESCE(NULLIF(#{host_selection}->>'fallback', ''), :default_fallback) = 'disabled')"
       backend = Containers.backend_for(host)
       scope = scope.where.not([
         "#{bound} AND #{owner_condition} AND #{selected} IN (:host_identifiers)",
         { subject_id: subject_id, host_identifiers: backend.all_host_identifiers,
-          lightweight_goals: AgentRun::LIGHTWEIGHT_GOALS,
+          text_only_goals: AgentRun::TEXT_ONLY_GOALS,
           default_host: Containers.host_registry.default_host,
           default_fallback: Containers.host_registry.fallback_policy }
       ])

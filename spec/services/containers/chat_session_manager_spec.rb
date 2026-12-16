@@ -89,7 +89,8 @@ RSpec.describe Containers::ChatSessionManager do
         ))
 
       expect(Containers.backend).to receive(:exec_in_container_with_stdin).with(
-        mock_container, %w[opencode run], hash_including(wait: described_class::EXECUTE_TIMEOUT, stdin: kind_of(StringIO))
+        mock_container, [ "python3", "-c", Containers::Provision::STDIN_COMMAND, "Fix the bug".bytesize.to_s, "opencode", "run" ],
+        hash_including(wait: described_class::EXECUTE_TIMEOUT, stdin: kind_of(StringIO))
       ) do |_container, _command, stdin:, **_options, &block|
         expect(stdin.read).to eq("Fix the bug")
         block.call(:stdout, "done\n")

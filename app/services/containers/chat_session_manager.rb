@@ -220,12 +220,16 @@ module Containers
       end
     end
 
+    # Frames the prompt with a declared byte count (Containers::Provision::STDIN_COMMAND)
+    # so the EOF-driven CLI's own stdin closes once that many bytes are read,
+    # instead of relying on DockerExecWithStdin's deadline-only socket close.
     # @spec AGENT-HARNESS-006
     def execute_plan(command, stdin_data, options, &)
       if stdin_data.nil?
         Containers.backend.exec_in_container(container, command, **options, &)
       else
-        Containers.backend.exec_in_container_with_stdin(container, command,
+        framed_command = [ "python3", "-c", Containers::Provision::STDIN_COMMAND, stdin_data.bytesize.to_s, *command ]
+        Containers.backend.exec_in_container_with_stdin(container, framed_command,
           stdin: StringIO.new(stdin_data.b), **options, &)
       end
     end
