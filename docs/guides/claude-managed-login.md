@@ -54,11 +54,6 @@ is configured for this run.
      run provisioned on that host
    - Log entries report `container.claude_credentials_seeded` with
      `auth_source: managed` for the same `agent_run_id`
-   - Credential files are written with `umask 077` (mode 0600) by the
-     provisioning internals, but no log or telemetry field reports the
-     resulting file mode and the container is removed after the run. Treat
-     the permission as an implementation guarantee, not an operator-observable
-     check.
 
 3. **Reject non-managed evidence**: These indicate the managed credential
    was not used:
