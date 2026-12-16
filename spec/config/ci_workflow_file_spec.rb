@@ -4,6 +4,7 @@ require "rails_helper"
 require "psych"
 require "open3"
 require "tmpdir"
+require Rails.root.join("scripts/lib/toolchain_pins")
 
 class CiWorkflowFile < Pathname
 end
@@ -382,6 +383,50 @@ RSpec.describe CiWorkflowFile, :no_db do
     expect(run).to include(%q{noble_client="$(client_pattern 24\\\\.04)"})
   end
 
+  # The CI check and the shared registry must cover the same files, or one of
+  # them stops seeing a drift the other one would catch.
+  #
+  # @spec TOOLCHAIN-PIN-024
+  it "checks every compose file and workflow the shared pin group covers" do
+    run = postgres_pin_step.fetch("run")
+    listed = run[/postgres_files=\((.*?)\)/m, 1].to_s.split(/\s+/).reject(&:empty?)
+
+    expect(listed).to match_array(
+      ToolchainPins::POSTGRES_IMAGE_PATHS - ToolchainPins::POSTGRES_SERVICE_DEFAULTS.keys
+    )
+  end
+
+  # The mutation workflow declares the pinned server in two service blocks, so
+  # a drift in either one has to fail the check instead of the check reading
+  # only the first declaration it finds.
+  #
+  # @spec TOOLCHAIN-PIN-024
+  it "fails the pin check when the mutation workflow drifts from the shared version" do
+    Dir.mktmpdir do |directory|
+      root = Pathname(directory)
+      copy_pin_check_files(root)
+      drifted = root.join(".github/workflows/mutation.yml")
+      drifted.write(drifted.read.sub("postgres:16.15", "postgres:16.14"))
+
+      stdout, _stderr, status = run_pin_check(root)
+
+      expect(status).not_to be_success
+      expect(stdout).to include("Postgres image pins disagree within .github/workflows/mutation.yml")
+    end
+  end
+
+  # @spec TOOLCHAIN-PIN-024
+  it "passes the pin check for the pinned workflows in the repository" do
+    Dir.mktmpdir do |directory|
+      root = Pathname(directory)
+      copy_pin_check_files(root)
+
+      stdout, _stderr, status = run_pin_check(root)
+
+      expect(status).to be_success, stdout
+    end
+  end
+
   # @spec TEST-SUITE-024
   it "bounds checksum-verified ast-grep installation in every shard path" do
     %w[test-shards shard-recovery].each do |job_name|
@@ -596,6 +641,27 @@ RSpec.describe CiWorkflowFile, :no_db do
   def step_run(job, name)
     job.fetch("steps").find { |step| step["name"] == name }.fetch("run")
   end
+
+  # The check reads the files it names, so copy exactly those into the
+  # temporary root and let the script run against a known tree.
+  def copy_pin_check_files(root)
+    script = postgres_pin_step.fetch("run")
+    listed = script[/postgres_files=\((.*?)\)/m, 1].to_s.split(/\s+/).reject(&:empty?)
+    called = script.scan(/(?:extract_postgres_versions|check_matches|check_contains)\s+(\S+)/).flatten
+
+    (listed + called).uniq.select { |path| Rails.root.join(path).exist? }.each do |path|
+      target = root.join(path)
+      FileUtils.mkdir_p(target.dirname)
+      FileUtils.cp(Rails.root.join(path), target)
+    end
+  end
+
+  def run_pin_check(root)
+    Open3.capture3(
+      "bash", "-e", "-c", postgres_pin_step.fetch("run"), chdir: root.to_s
+    )
+  end
+
   def run_queue_inventory(script, exit_code)
     Dir.mktmpdir do |directory|
       command = File.join(directory, "bin/rspec")

@@ -192,33 +192,48 @@ jobs:
             fi
           }
 
-          extract_postgres_image() {
+          # Every version the file declares for the pinned server, comma
+          # separated. A workflow can pin the server in more than one service
+          # block, so one file can carry more than one version.
+          extract_postgres_versions() {
             local file="$1"
-            grep -oE 'image:[[:space:]]+([^[:space:]]+/)*postgres:[^[:space:]]+' "$file" | head -1 | awk '{print $NF}'
+            grep -oE 'image:[[:space:]]+([^[:space:]]+/)*postgres:[^[:space:]]+' "$file" \
+              | awk '{print $NF}' | sed 's/^.*://' | sort -u | paste -sd, -
           }
 
-          postgres_version() {
-            local image="$1"
-            printf '%s\n' "${image##*:}"
-          }
+          postgres_files=(
+            .devcontainer/compose.yaml
+            docker-compose.yml
+            .github/workflows/ci.yml
+            .github/workflows/system_tests.yml
+            .github/workflows/test_prof.yml
+            .github/workflows/pr-screenshots.yml
+            .github/workflows/pr-screenshots-publish.yml
+            .github/workflows/ephemeral_tests.yml
+            .github/workflows/mutation.yml
+          )
 
-          dev=$(extract_postgres_image .devcontainer/compose.yaml)
-          compose=$(extract_postgres_image docker-compose.yml)
-          ci=$(extract_postgres_image .github/workflows/ci.yml)
-          systest=$(extract_postgres_image .github/workflows/system_tests.yml)
-          test_prof=$(extract_postgres_image .github/workflows/test_prof.yml)
-          screenshots=$(extract_postgres_image .github/workflows/pr-screenshots.yml)
-          screenshots_publish=$(extract_postgres_image .github/workflows/pr-screenshots-publish.yml)
-          ephemeral=$(extract_postgres_image .github/workflows/ephemeral_tests.yml)
-          dev_version=$(postgres_version "$dev")
-          compose_version=$(postgres_version "$compose")
-          ci_version=$(postgres_version "$ci")
-          systest_version=$(postgres_version "$systest")
-          test_prof_version=$(postgres_version "$test_prof")
-          screenshots_version=$(postgres_version "$screenshots")
-          screenshots_publish_version=$(postgres_version "$screenshots_publish")
-          ephemeral_version=$(postgres_version "$ephemeral")
-          version="$compose_version"
+          version=""
+          for file in "${postgres_files[@]}"; do
+            versions=$(extract_postgres_versions "$file")
+            echo "$file: ${versions:-<none>}"
+            if [ -z "$versions" ]; then
+              echo "::error::Postgres image pin missing in $file"
+              exit 1
+            fi
+            case "$versions" in
+              *,*)
+                echo "::error::Postgres image pins disagree within $file: $versions"
+                exit 1
+                ;;
+            esac
+            if [ -z "$version" ]; then
+              version="$versions"
+            elif [ "$versions" != "$version" ]; then
+              echo "::error::Postgres image pins are out of sync in $file ($versions vs $version). Update all workflow and compose references together."
+              exit 1
+            fi
+          done
           major=${version%%.*}
           workflow_client="postgresql-client-${major}"
           escaped_version="${version//./\\.}"
@@ -233,26 +248,10 @@ jobs:
           trixie_client="$(client_pattern 13)"
           noble_client="$(client_pattern 24\\.04)"
 
-          echo "devcontainer/compose.yaml:       ${dev:-<none>}"
-          echo "docker-compose.yml:              ${compose:-<none>}"
-          echo ".github/workflows/ci.yml:        ${ci:-<none>}"
-          echo ".github/workflows/system_tests:  ${systest:-<none>}"
-          echo ".github/workflows/test_prof.yml: ${test_prof:-<none>}"
-          echo ".github/workflows/pr-screenshots:${screenshots:-<none>}"
-          echo ".github/workflows/screenshots-publish: ${screenshots_publish:-<none>}"
-          echo ".github/workflows/ephemeral:     ${ephemeral:-<none>}"
           echo "expected workflow client:        ${workflow_client}"
           echo "expected Bookworm client match:  ${bookworm_client}"
           echo "expected Trixie client match:    ${trixie_client}"
           echo "expected Noble client match:     ${noble_client}"
-          if [ -z "$dev" ] || [ -z "$compose" ] || [ -z "$ci" ] || [ -z "$systest" ] || [ -z "$test_prof" ] || [ -z "$screenshots" ] || [ -z "$screenshots_publish" ] || [ -z "$ephemeral" ]; then
-            echo "::error::Postgres image pin missing in one or more files"
-            exit 1
-          fi
-          if [ "$dev_version" != "$compose_version" ] || [ "$compose_version" != "$ci_version" ] || [ "$ci_version" != "$systest_version" ] || [ "$systest_version" != "$test_prof_version" ] || [ "$test_prof_version" != "$screenshots_version" ] || [ "$screenshots_version" != "$screenshots_publish_version" ] || [ "$screenshots_publish_version" != "$ephemeral_version" ]; then
-            echo "::error::Postgres image pins are out of sync. Update all workflow and compose references together."
-            exit 1
-          fi
           check_matches .devcontainer/Dockerfile "$bookworm_client" ".devcontainer/Dockerfile does not pin a Bookworm client built from PostgreSQL $version"
           check_matches Dockerfile "$trixie_client" "Dockerfile does not pin a Trixie client built from PostgreSQL $version"
           check_matches docker/agent/Dockerfile "$noble_client" "docker/agent/Dockerfile does not pin a Noble client built from PostgreSQL $version"
@@ -263,11 +262,13 @@ jobs:
           check_contains .github/workflows/test_prof.yml "apt.postgresql.org/pub/repos/apt" ".github/workflows/test_prof.yml must install PostgreSQL client tools from PGDG"
           check_contains .github/workflows/pr-screenshots.yml "apt.postgresql.org/pub/repos/apt" ".github/workflows/pr-screenshots.yml must install PostgreSQL client tools from PGDG"
           check_contains .github/workflows/ephemeral_tests.yml "apt.postgresql.org/pub/repos/apt" ".github/workflows/ephemeral_tests.yml must install PostgreSQL client tools from PGDG"
+          check_contains .github/workflows/mutation.yml "apt.postgresql.org/pub/repos/apt" ".github/workflows/mutation.yml must install PostgreSQL client tools from PGDG"
           check_contains .github/workflows/ci.yml "$workflow_client" ".github/workflows/ci.yml must install $workflow_client"
           check_contains .github/workflows/system_tests.yml "$workflow_client" ".github/workflows/system_tests.yml must install $workflow_client"
           check_contains .github/workflows/test_prof.yml "$workflow_client" ".github/workflows/test_prof.yml must install $workflow_client"
           check_contains .github/workflows/pr-screenshots.yml "$workflow_client" ".github/workflows/pr-screenshots.yml must install $workflow_client"
           check_contains .github/workflows/ephemeral_tests.yml "$workflow_client" ".github/workflows/ephemeral_tests.yml must install $workflow_client"
+          check_contains .github/workflows/mutation.yml "$workflow_client" ".github/workflows/mutation.yml must install $workflow_client"
 
   # Run the reviewed MCP write-tool inventory before the shard matrix allocates
   # its services and dependency budgets. A failure causes dependent shard jobs

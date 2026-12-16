@@ -33,8 +33,9 @@ module ToolchainPins
   }.freeze
 
   # Compose files, workflow service blocks, and Paid-owned service defaults
-  # that pin the PostgreSQL server image. pr-screenshots.yml pulls through an
-  # ECR mirror, so the compose/workflow pattern tolerates a registry prefix.
+  # that pin the PostgreSQL server image. The pattern tolerates a registry
+  # prefix so a workflow can pull the pinned image through a public cache
+  # mirror without leaving the group.
   POSTGRES_IMAGE_PATHS = [
     ".devcontainer/compose.yaml",
     "docker-compose.yml",
@@ -43,7 +44,8 @@ module ToolchainPins
     ".github/workflows/test_prof.yml",
     ".github/workflows/pr-screenshots.yml",
     ".github/workflows/pr-screenshots-publish.yml",
-    ".github/workflows/ephemeral_tests.yml"
+    ".github/workflows/ephemeral_tests.yml",
+    ".github/workflows/mutation.yml"
   ].freeze
 
   POSTGRES_IMAGE_PATTERN = %r{^(\s*image:\s*(?:[\w.\-]+/)*postgres:)(\d+(?:\.\d+)+)(\s*)$}
@@ -102,9 +104,17 @@ module ToolchainPins
     end
 
     def current_value(root)
-      return nil unless exist?(root)
+      current_values(root).first
+    end
 
-      contents(root).match(pattern)&.captures&.at(1)
+    # Every value the pattern finds in the file. One file can carry the same
+    # pin in several places — a workflow that declares the pinned server in two
+    # service blocks — so reading only the first match would leave the rest
+    # undiscovered and a drifted block would never be rewritten.
+    def current_values(root)
+      return [] unless exist?(root)
+
+      contents(root).scan(pattern).map { |captures| captures[1] }
     end
 
     def occurrences(root)
@@ -156,13 +166,17 @@ module ToolchainPins
       entries.select { |entry| entry.exist?(root) && !entry.matches?(root) }
     end
 
+    # The versions the group records, per file. A file can carry the pin more
+    # than once, so each file maps to every value it declares rather than to
+    # the first one it happens to match.
+    #
     # @spec TOOLCHAIN-PIN-003
     def current_versions(root)
-      version_entries.to_h { |entry| [ entry.path, entry.current_value(root) ] }
+      version_entries.to_h { |entry| [ entry.path, entry.current_values(root) ] }
     end
 
     def current_version(root)
-      current_versions(root).values.uniq.first
+      current_versions(root).values.flatten.first
     end
 
     # False when the group's files disagree with each other. Such a group still
@@ -171,7 +185,7 @@ module ToolchainPins
     #
     # @spec TOOLCHAIN-PIN-003
     def consistent?(root)
-      current_versions(root).values.uniq.size <= 1
+      current_versions(root).values.flatten.uniq.size <= 1
     end
 
     def current_checksums(root)
@@ -202,6 +216,25 @@ module ToolchainPins
 
     def contract_packages
       CONTRACT_PACKAGES
+    end
+
+    # Rewrites every occurrence of a registry pattern to a new value, keeping
+    # the text around the value intact. bin/update applies a group's new value
+    # through this method, so one workflow that declares the pinned server in
+    # several service blocks is rewritten as a whole.
+    #
+    # @spec TOOLCHAIN-PIN-020
+    def replace_version(contents, pattern, new_version)
+      matched = false
+      changed = false
+
+      rewritten = contents.gsub(pattern) do
+        matched = true
+        changed ||= Regexp.last_match(2) != new_version
+        "#{Regexp.last_match(1)}#{new_version}#{Regexp.last_match(3)}"
+      end
+
+      [ rewritten, matched, changed ]
     end
 
     private

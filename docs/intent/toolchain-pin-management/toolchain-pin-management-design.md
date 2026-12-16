@@ -83,6 +83,12 @@ rewrites and what the test suite asserts against, so a Dockerfile reworded past
 its own registry pattern is caught by a failing test instead of by a silent
 no-op update months later.
 
+One file can also carry the same pin more than once: a workflow that declares
+the pinned server in two service blocks. The registry reads every declaration
+rather than the first one it finds, so a block that drifts away from the pin
+is visible instead of hiding behind the block that still agrees, and a group
+update reaches all of them.
+
 The PR artifact check requires `BUNDLED WITH` in the Ruby lockfile and compares
 its version with Bundler's checksum entry when present. An absent optional
 checksum entry is valid; it must not fail the strict-shell check before that
@@ -136,7 +142,10 @@ matching preinstalled client lets tests proceed during a package-mirror outage,
 while the fallback keeps jobs portable to runner revisions without that client.
 That looseness is safe precisely because the binding constraint is a
 major-version one; it is what keeps CI independent of the publication ordering
-the images must wait on.
+the images must wait on. The mutation workflow is one of those GitHub-hosted
+jobs: its PostgreSQL service is a member of the shared pin group, so the pinned
+server moves with every other workflow, and its client installation follows the
+same contract as the CI and system jobs.
 
 Browser system tests install the GLib and GTK runtime libraries in their
 GitHub-hosted job. Those libraries are dependencies of the browser binary, not

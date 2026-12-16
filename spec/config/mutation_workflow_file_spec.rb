@@ -5,6 +5,7 @@ require "psych"
 require "tmpdir"
 require "open3"
 require "fileutils"
+require Rails.root.join("scripts/lib/toolchain_pins")
 
 class MutationWorkflowFile < Pathname
 end
@@ -142,7 +143,60 @@ RSpec.describe MutationWorkflowFile, :no_db do
   end
 
 
+  # The mutation jobs run against the same pinned PostgreSQL the rest of Paid
+  # uses. The version comes from the shared pin group rather than a literal, so
+  # the workflow cannot drift away from the pin bin/update maintains.
+  #
+  # @spec MUTATION-CI-005
+  it "runs both mutation jobs against the shared pinned PostgreSQL version" do
+    %w[incremental full].each do |job_name|
+      image = workflow.fetch("jobs").fetch(job_name).fetch("services").fetch("postgres").fetch("image")
+
+      expect(image).to end_with("postgres:#{pinned_postgres_version}")
+    end
+  end
+
+  # A registry-source change has to reach the mutation workflow too: the
+  # mutation suite is a required check, and its PostgreSQL service has to
+  # survive the same registry outage the required CI workflows hit. The pinned
+  # image is therefore pulled through the public cache that correction uses.
+  #
+  # @spec MUTATION-CI-005
+  it "pulls the pinned server through the public cache the required workflows use" do
+    %w[incremental full].each do |job_name|
+      image = workflow.fetch("jobs").fetch(job_name).fetch("services").fetch("postgres").fetch("image")
+
+      expect(image).to start_with("mirror.gcr.io/library/postgres:")
+    end
+  end
+
+  # The client must be able to talk to the pinned server, and a transient
+  # package-mirror outage must not decide the mutation run's outcome.
+  #
+  # @spec TOOLCHAIN-PIN-028
+  it "installs the supported PostgreSQL client in every mutation job" do
+    %w[incremental full].each do |job_name|
+      steps = workflow.fetch("jobs").fetch(job_name).fetch("steps")
+      run = steps.find { |step| step["name"] == "Install PostgreSQL client" }.fetch("run")
+
+      expect(run).to include("command -v psql")
+      expect(run).to include("apt.postgresql.org/pub/repos/apt")
+      expect(run).to include("gpg --batch --with-colons --show-keys")
+      expect(run).to include("sudo timeout 90s apt-get")
+      expect(run).to include("postgresql-client-#{pinned_postgres_major}")
+    end
+  end
+
+
   private
+
+  def pinned_postgres_version
+    ToolchainPins.group("postgresql").current_version(Rails.root)
+  end
+
+  def pinned_postgres_major
+    pinned_postgres_version.split(".").first
+  end
 
   def classify(path, fail_diff: false)
     Dir.mktmpdir do |directory|
