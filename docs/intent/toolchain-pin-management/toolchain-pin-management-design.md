@@ -91,8 +91,7 @@ case is handled. A missing required version or a mismatch remains blocking.
 ## PostgreSQL Version Coupling
 
 Required CI services pull the pinned PostgreSQL and Qdrant images through Google's
-public Docker Hub cache. A registry-source change retains the version and is
-qualified by comparing the canonical and cached OCI index and platform digests.
+public Docker Hub cache without changing tenant-host service defaults.
 Registry availability remains a setup prerequisite:
 an unavailable image fails CI before tests and cannot establish a test verdict.
 The shared pin registry retains the registry prefix when updating the version.
