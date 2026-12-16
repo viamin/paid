@@ -68,6 +68,10 @@ class AgentRun < ApplicationRecord
   # land on heavy-exploration runners that consume 15-20x more tokens.
   # @spec RUNNER-SCHED-011
   LIGHTWEIGHT_GOALS = %w[enhance_issue analyze_issue].freeze
+  # The only lightweight goal executed through StandaloneTextExecutor. Unlike
+  # enhancement, it cannot use capacity on another container backend.
+  # @spec LLM-ROUTING-015
+  TEXT_ONLY_GOALS = %w[analyze_issue].freeze
   TRIGGER_TYPES = %w[manual automatic].freeze
   EXECUTION_ORIGINS = %w[paid_native external].freeze
   ACTIVE_STATUSES = %w[running].freeze

@@ -84,13 +84,30 @@ RSpec.describe Containers::BackendScheduler do
     let(:agent_run) { create(:agent_run, :queued, project: project, runner: runner) }
 
     # @spec LLM-ROUTING-015
-    AgentRun::LIGHTWEIGHT_GOALS.each do |goal|
+    AgentRun::TEXT_ONLY_GOALS.each do |goal|
       it "admits #{goal} only on its actual default text backend" do
         agent_run.update!(goal: goal)
         result = described_class.call(agent_run: agent_run, registry: registry)
         expect(result.requested_host).to eq("local")
         expect(result.candidate_hosts).to eq([ "local" ])
       end
+    end
+
+    it "keeps enhancement on the API runner's ordinary host selection" do # @spec LLM-ROUTING-015
+      agent_run.update!(goal: "enhance_issue")
+
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.requested_host).to eq("elguapo")
+      expect(result.candidate_hosts).to include("elguapo")
+    end
+
+    it "honors an explicit remote enhancement host" do # @spec LLM-ROUTING-015
+      agent_run.update!(goal: "enhance_issue", external_metadata: { container_host_selection: { explicit_host: "elguapo" } })
+
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.candidate_hosts).to eq([ "elguapo" ])
     end
 
     it "accepts a configured alias of the actual text backend" do # @spec LLM-ROUTING-015

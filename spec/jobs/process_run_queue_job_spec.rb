@@ -539,16 +539,24 @@ RSpec.describe ProcessRunQueueJob do
         stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
       end
 
-      AgentRun::LIGHTWEIGHT_GOALS.each do |goal|
-        it "retains automatic #{goal} fallback and the text executor's default host" do
-          run = create(:agent_run, :queued, project:, runner: api_runner, goal:)
+      it "retains automatic analysis fallback and the text executor's default host" do
+        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue")
 
-          described_class.new.perform
+        described_class.new.perform
 
-          expect(run.reload.temporal_workflow_id).to be_present
-          expect(run).not_to be_selected_runner_only
-          expect(run.external_metadata["planned_container_host"]).to eq("local")
-        end
+        expect(run.reload.temporal_workflow_id).to be_present
+        expect(run).not_to be_selected_runner_only
+        expect(run.external_metadata["planned_container_host"]).to eq("local")
+      end
+
+      it "retains automatic enhancement fallback on its ordinary host" do
+        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "enhance_issue")
+
+        described_class.new.perform
+
+        expect(run.reload.temporal_workflow_id).to be_present
+        expect(run).not_to be_selected_runner_only
+        expect(run.external_metadata["planned_container_host"]).to eq("elguapo")
       end
 
       it "does not admit analysis on a remote host when its actual text backend is full" do

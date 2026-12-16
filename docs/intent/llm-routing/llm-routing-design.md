@@ -204,8 +204,9 @@ stages within the existing 300-second assessment ceiling. Each runner attempt
 retains its existing 60-second ceiling; stages and fallbacks share one monotonic
 request budget. Failure diagnostics identify inventory versus assessment.
 Automatic coding-host defaults do not impose a selected-only runner restriction
-on lightweight issue analysis/enhancement. Their ordinary default placement
-matches the existing isolated text executor backend. Other backend candidates
-are unavailable until that executor supports host selection; local saturation
-cannot authorize an admission attributed to remote hardware. Explicit runner
+on lightweight issue analysis/enhancement. Issue analysis uses the existing
+isolated text executor backend; other backend candidates are unavailable until
+that executor supports host selection, so local saturation cannot authorize an
+admission attributed to remote hardware. Enhancement remains a containerized
+coding run with ordinary default and fallback placement. Explicit runner
 restrictions remain authoritative.

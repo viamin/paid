@@ -29,6 +29,7 @@ RSpec.describe Containers::ChatSessionManager do
   let(:harness_command) { [ "claude", "--print", "Fix the bug" ] }
   let(:harness_env) { {} }
   let(:harness_preparation) { nil }
+  let(:harness_stdin_data) { nil }
 
   let(:manager) { described_class.new(chat_session) }
 
@@ -37,7 +38,8 @@ RSpec.describe Containers::ChatSessionManager do
       .with("chat-container-abc123")
       .and_return(mock_container)
     allow(Docker::Volume).to receive(:get).and_return(mock_volume)
-    harness_result = Runners::HarnessExecutionPlan::Result.new(command: harness_command, env: harness_env, preparation: harness_preparation)
+    harness_result = Runners::HarnessExecutionPlan::Result.new(command: harness_command, env: harness_env,
+      preparation: harness_preparation, stdin_data: harness_stdin_data)
     allow(Runners::HarnessExecutionPlan).to receive_messages(for_runner_key: harness_result, call: harness_result)
   end
 
@@ -77,6 +79,24 @@ RSpec.describe Containers::ChatSessionManager do
       end
 
       manager.execute_agent_command(prompt: "Fix the bug")
+    end
+
+    # @spec AGENT-HARNESS-006
+    it "forwards harness stdin data through the stdin-capable backend" do
+      allow(Runners::HarnessExecutionPlan).to receive(:for_runner_key)
+        .and_return(Runners::HarnessExecutionPlan::Result.new(
+          command: %w[opencode run], env: {}, preparation: nil, stdin_data: "Fix the bug"
+        ))
+
+      expect(Containers.backend).to receive(:exec_in_container_with_stdin).with(
+        mock_container, %w[opencode run], hash_including(wait: described_class::EXECUTE_TIMEOUT, stdin: kind_of(StringIO))
+      ) do |_container, _command, stdin:, **_options, &block|
+        expect(stdin.read).to eq("Fix the bug")
+        block.call(:stdout, "done\n")
+        [ [ "done\n" ], [], 0 ]
+      end
+
+      expect(manager.execute_agent_command(prompt: "Fix the bug")).to be_success
     end
 
     it "honors a caller-provided execution timeout so bounded callers stay inside their own wall clock" do
