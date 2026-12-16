@@ -29,6 +29,35 @@ RSpec.describe PartialCloseoutProjectionReconciliationSweepJob do # @spec PARTIA
       .from(0).to(1)
   end
 
+  it "reopens a resolved notification while the unchanged source-closure blocker remains" do
+    project = create(:project)
+    run = create(:agent_run, project:, status: "waiting_recovery")
+    run.update_columns(reconciliation: { "source_closure_recovery" => { "failure_category" => "timeout" } })
+    notification = PartialCloseouts::SourceClosureRecoveryInbox.reconcile!(agent_run: run)
+    notification.update!(resolved_at: Time.current)
+
+    expect { described_class.perform_now }
+      .to change { notification.reload.resolved_at }.to(nil)
+  end
+
+  it "does not surface waiting recovery runs without source-closure metadata" do
+    run = create(:agent_run, status: "waiting_recovery")
+
+    expect { described_class.perform_now }
+      .not_to change { Notification.where(source: PartialCloseouts::SourceClosureRecoveryInbox::SOURCE, subject: run).count }
+  end
+
+  it "bounds legacy blocker reconciliation across the whole sweep" do
+    stub_const("#{described_class}::RECOVERY_INBOX_BATCH_LIMIT", 1)
+    2.times do
+      run = create(:agent_run, status: "waiting_recovery")
+      run.update_columns(reconciliation: { "source_closure_recovery" => { "failure_category" => "timeout" } })
+    end
+
+    expect { described_class.perform_now }
+      .to change { Notification.where(source: PartialCloseouts::SourceClosureRecoveryInbox::SOURCE).count }.by(1)
+  end
+
   it "preloads tenant feature settings for the sweep" do
     create_list(:project, 2)
 

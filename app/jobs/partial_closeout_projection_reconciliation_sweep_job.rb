@@ -18,6 +18,7 @@ queue_as :within_5_minutes
     @projects_checked = 0
     @projects_enqueued = 0
     @recovery_runs_reconciled = 0
+    @recovery_inbox_remaining = RECOVERY_INBOX_BATCH_LIMIT
     TenantContext.with_system_access do
       Project.includes(account: :tenant_setting).find_in_batches do |projects|
         reconcile_source_closure_recovery_inbox(projects)
@@ -44,10 +45,13 @@ queue_as :within_5_minutes
 
   # @spec OPERATOR-INBOX-031
   def reconcile_source_closure_recovery_inbox(projects)
+    return if @recovery_inbox_remaining.zero?
+
     blocked_source_closure_runs(projects).find_each(batch_size: 100) do |agent_run|
       TenantContext.with(agent_run.project.account) do
         PartialCloseouts::SourceClosureRecoveryInbox.reconcile!(agent_run:)
         @recovery_runs_reconciled += 1
+        @recovery_inbox_remaining -= 1
       end
     end
   end
@@ -56,18 +60,19 @@ queue_as :within_5_minutes
     key = PartialCloseouts::SourceClosureRecovery::KEY
     AgentRun.includes(project: :account).where(project: projects, status: "waiting_recovery")
       .where.not(id: source_closure_notification_subject_ids)
+      .where("reconciliation ? :key", key:)
       .where(<<~SQL.squish, key, key, key, key)
         reconciliation -> ? ->> 'failure_category' = 'branch_mismatch'
         OR (reconciliation -> ? ->> 'claimed_at' IS NULL AND
           (reconciliation -> ? ->> 'stop_reason' IS NOT NULL OR
             reconciliation -> ? ->> 'next_retry_at' IS NULL))
       SQL
-      .limit(RECOVERY_INBOX_BATCH_LIMIT)
+      .limit(@recovery_inbox_remaining)
   end
 
   def source_closure_notification_subject_ids
     Notification.where(source: PartialCloseouts::SourceClosureRecoveryInbox::SOURCE, subject_type: "AgentRun")
-      .where.not(subject_id: nil)
+      .where(resolved_at: nil).where.not(subject_id: nil)
       .select(:subject_id)
   end
 
