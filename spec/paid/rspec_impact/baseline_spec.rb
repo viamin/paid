@@ -862,6 +862,103 @@ RSpec.describe Paid::RspecImpact::Baseline do
     end
 
     # @spec TEST-SUITE-035
+    it "keeps method-only edits eligible when the file reads its constant only through read-only methods" do
+      source = <<~'RUBY'
+        LABELS = %w[alpha beta]
+        LIMITS = { retries: 3 }
+        Result = Data.define(:status) do
+          def ok? = status == "ok"
+        end
+
+        def value = 1
+
+        def valid?(label) = LABELS.include?(label)
+
+        def limit = LIMITS.fetch(:retries)
+
+        def default = LIMITS[:retries]
+
+        def names = LABELS.map(&:upcase)
+
+        def build(status) = Result.new(status:)
+
+        def joined = LABELS.join(", ")
+      RUBY
+      plan = plan_for_change("app/a.rb", source, source.sub("def value = 1", "def value = 2"))
+
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when a constant is mutated after its assignment" do
+      plan = plan_for_change("app/a.rb", 'DEFAULTS = { "retries" => 1 }
+DEFAULTS["retries"] = 5
+', 'DEFAULTS = { "retries" => 1 }
+DEFAULTS["retries"] = 9
+')
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope for a method-only edit in a file that mutates its constant" do
+      source = 'DEFAULTS = { "retries" => 1 }
+DEFAULTS["retries"] = 5
+
+def value = 1
+'
+      plan = plan_for_change("app/a.rb", source, source.sub("def value = 1", "def value = 2"))
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when a load-time call mutates a constant inside a method" do
+      plan = plan_for_change("app/a.rb", 'DEFAULTS = {}
+
+def seed
+  DEFAULTS["retries"] = 5
+end
+
+seed
+
+def value = 1
+', 'DEFAULTS = {}
+
+def seed
+  DEFAULTS["retries"] = 9
+end
+
+seed
+
+def value = 1
+')
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
+    {
+      "indexed write" => [ 'DEFAULTS = {}', 'DEFAULTS["retries"] = 5' ],
+      "indexed operator write" => [ "DEFAULTS = {}", "DEFAULTS[\"retries\"] += 1" ],
+      "attribute write" => [ "DEFAULTS = {}", "DEFAULTS.timeout = 5" ],
+      "mutating method" => [ "DEFAULTS = {}", "DEFAULTS.merge!(retries: 5)" ],
+      "set-ambiguous merge" => [ "MEMBERS = Set.new(%w[a])", "MEMBERS.merge(%w[b])" ],
+      "appended element" => [ "NAMES = %w[a]", 'NAMES << "worker"' ],
+      "custom class method" => [ "Result = Data.define(:status)", "Result.parse(\"ok\")" ],
+      "nested namespace mutation" => [ "DEFAULTS = {}", "module Demo\n  DEFAULTS[:retries] = 5\nend" ]
+    }.each do |description, (assignment, mutation)|
+      # @spec TEST-SUITE-035
+      it "retains full scope for a constant mutated after assignment: #{description}" do
+        before_source = "#{assignment}\n#{mutation}\n\ndef value = 1\n"
+        plan = plan_for_change("app/a.rb", before_source, before_source.sub("def value = 1", "def value = 2"))
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      end
+    end
+
+    # @spec TEST-SUITE-035
     it "retains full scope when unchanged constants depend on a project-computed constant" do
       write("app/a.rb", "class Helper\n  VALUE = Parent::DEFAULT\n  LABEL = Parent::DEFAULT.to_s\n  def self.compute = 1\nend\n")
       write("app/b.rb", "class Parent\n  DEFAULT = Helper.compute\nend\n")
