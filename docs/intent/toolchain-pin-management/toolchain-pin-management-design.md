@@ -90,6 +90,13 @@ case is handled. A missing required version or a mismatch remains blocking.
 
 ## PostgreSQL Version Coupling
 
+Required CI services pull the pinned official PostgreSQL image through Google's
+public Docker Hub cache. A registry-source change retains the version and is
+qualified by comparing the canonical and cached OCI index and platform digests.
+Registry availability remains a setup prerequisite:
+an unavailable image fails CI before tests and cannot establish a test verdict.
+The shared pin registry retains the registry prefix when updating the version.
+
 PostgreSQL is the most tightly coupled group. The server image version pinned
 in Compose and in every workflow's service block determines the client package
 the images install. `pg_dump` aborts against a server of a newer *major*
