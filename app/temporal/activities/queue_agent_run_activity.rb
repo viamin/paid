@@ -23,7 +23,7 @@ module Activities
       expected_draft_review_count = input[:expected_draft_review_count]
       action_evidence = normalized_action_evidence(input[:action_evidence])
       tdd_review_purpose = input[:tdd_review_purpose]
-      ci_validation_context = input[:ci_validation_context]
+      ci_validation_context = input[:ci_validation_context].deep_stringify_keys if input[:ci_validation_context].is_a?(Hash)
       focus_evidence = input[:focus_evidence].is_a?(Hash) ? input[:focus_evidence].deep_stringify_keys : {}
       technical_followup_requested = focus_evidence.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
       technical_followup = focus_evidence[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
@@ -124,6 +124,9 @@ module Activities
             [ nil, false, false, true, nil ]
           elsif (existing = find_existing_run(project, issue, source_pull_request_number))
             [ existing, true, false, false, nil ]
+          elsif automatic_authorization && goal == "review" && source_pull_request_number.present? && ci_validation_context.present? &&
+              Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: source_pull_request_number, context: ci_validation_context)
+            return { queued: false, skipped: true, reason: "ci_validation_already_claimed" }
           elsif enhancement_round_limit_reached?(project, issue, goal, trigger_type)
             [ nil, false, true, false, nil ]
           else

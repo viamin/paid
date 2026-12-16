@@ -4293,6 +4293,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       context "when the prepared-image fast path is disabled", :optional_review_images do
+        let(:fallback_metadata) { { "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" } } }
+
         before do
           FeatureFlags.disable!(:automatic_prepared_review_dependencies, project: project)
         end
@@ -4301,8 +4303,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         it "admits one review for a new usable current-head CI context" do
           limited = create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
             source_pull_request_number: 42, expected_remote_head_sha: review_head, review_posted_at: 1.hour.ago,
-            completed_at: 1.hour.ago,
-            external_metadata: { "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" } })
+            completed_at: 1.hour.ago, external_metadata: fallback_metadata)
           stub_github_for_pr(head_sha: review_head, checks: [ { id: 99, head_sha: review_head,
             name: "ci", conclusion: "success", status: "completed" } ], reviews: [
             { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
@@ -4317,6 +4318,13 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           expect(Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: 42,
             context: trigger.fetch(:ci_validation_context))).to be(false)
           expect(limited.reload.external_metadata).not_to have_key(Reviews::CurrentHeadCiRecovery::METADATA_KEY)
+          expect(github_client).to have_received(:check_runs_for_ref).with(project.full_name, review_head).once
+          expect(github_client).to have_received(:workflow_runs_for_sha).with(project.full_name, review_head).once
+
+          # Activity instances are reused: the next pass must fetch fresh CI.
+          activity.execute(project_id: project.id)
+          expect(github_client).to have_received(:check_runs_for_ref).with(project.full_name, review_head).twice
+          expect(github_client).to have_received(:workflow_runs_for_sha).with(project.full_name, review_head).twice
         end
 
         # @spec CONTAINER-RUNTIME-081

@@ -140,6 +140,34 @@ RSpec.describe Activities::QueueAgentRunActivity do
         .to include("tdd_review_purpose" => "test_contract")
     end
 
+    it "durably claims queued CI recovery across serialization and dependency fallback" do # @spec CONTAINER-RUNTIME-081
+      context = Reviews::CurrentHeadCiRecovery.context(
+        checks: [ { id: 123, head_sha: "a" * 40, status: "completed", conclusion: "success" } ], head_sha: "a" * 40
+      )
+      input = JSON.parse(JSON.generate(project_id: project.id, issue_id: issue.id,
+        source_pull_request_number: 42, goal: "review", trigger_type: "automatic", ci_validation_context: context))
+
+      result = activity.execute(input)
+      expect(result).to include(queued: true)
+      run = AgentRun.find(result.fetch(:agent_run_id))
+      expect(run.external_metadata.fetch(Reviews::CurrentHeadCiRecovery::METADATA_KEY)).to eq(context)
+      ReviewDependencyImages::AutomaticSelection.record_fallback!(run, reason: "compatible_image_unavailable")
+
+      expect(run.reload.external_metadata.fetch(Reviews::CurrentHeadCiRecovery::METADATA_KEY)).to eq(context)
+      expect(Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: 42, context:)).to be(true)
+      expect(Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: 43, context:)).to be(false)
+
+      # A delayed decision may arrive after the first review has completed.
+      run.update!(status: "completed", completed_at: Time.current)
+      expect { expect(activity.execute(input)).to include(queued: false, reason: "ci_validation_already_claimed") }
+        .not_to change(AgentRun, :count)
+
+      next_context = Reviews::CurrentHeadCiRecovery.context(
+        checks: [ { id: 124, head_sha: "a" * 40, status: "completed", conclusion: "success" } ], head_sha: "a" * 40
+      )
+      expect(activity.execute(input.merge("ci_validation_context" => next_context))).to include(queued: true)
+    end
+
     # @spec TEMPORAL-ORCHESTRATION-022
     it "dispatches a committed run when a UI broadcast delivery fails" do
       broadcast_error = IOError.new("Redis unavailable")

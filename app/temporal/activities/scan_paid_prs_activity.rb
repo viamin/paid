@@ -119,6 +119,7 @@ module Activities
       @failure_streak_feedback_states = {}
       @live_pr_states = {}
       @review_environment_recoveries = {}
+      @check_run_results = {}
       @label_applied_at_cache = {}
       # Per-scan caches must be reset each execute: bin/temporal_worker builds
       # activity instances once at boot and the temporalio SDK invokes execute
@@ -2888,7 +2889,13 @@ module Activities
     # --- CI checks ---
 
     def fetch_check_runs(client, project, pr_data)
-      pull_request_collector(project).fetch_check_runs(pr_data:)
+      return [] unless pr_data
+
+      key = [ project.id, pr_data.number, pr_data.head.sha, pr_data.draft ]
+      @check_run_results ||= {}
+      return @check_run_results[key] if @check_run_results.key?(key)
+
+      @check_run_results[key] = pull_request_collector(project).fetch_check_runs(pr_data:)
     end
 
     # Cooldown period after requesting a CI retry. Prevents triggering another

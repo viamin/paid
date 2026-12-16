@@ -160,6 +160,11 @@ agent's output to the rest of the review loop:
   run, so repeated polling cannot re-admit the same evidence. It is admission
   evidence only: it neither declares the review clean nor changes merge policy,
   counters, cost limits, or human holds.
+  Queue admission rechecks the durable claim under its existing project/issue
+  locks, so a delayed decision cannot repeat the same context after the first
+  review finishes. The scanner shares check results only within the current
+  pass and exact project, PR, head and draft state; the next pass fetches fresh
+  results, and unavailable results remain distinct from empty results.
 - **`event: COMMENT` only.** The reviewer must use `"event": "COMMENT"`
   and never `"event": "REQUEST_CHANGES"` or `"event": "APPROVE"`.
   Change requests are expressed through inline comments in the
