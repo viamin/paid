@@ -889,21 +889,21 @@ RSpec.describe Paid::RspecImpact::Baseline do
       expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
     end
 
-      # @spec TEST-SUITE-035
-      it "keeps method-only edits eligible when iteration blocks and element reads only read the constant" do
-        source = <<~'RUBY'
-          WORDS = %w[alpha beta]
-          def names = WORDS.map { |word| word.upcase }
-          def first = WORDS[0].to_sym
-          def snapshot = WORDS.dup
-        RUBY
-        plan = plan_for_change("app/a.rb", source, source.sub("def first = WORDS[0].to_sym", "def first = WORDS[1].to_sym"))
+    # @spec TEST-SUITE-035
+    it "keeps method-only edits eligible when iteration blocks and element reads only read the constant" do
+      source = <<~'RUBY'
+        WORDS = %w[alpha beta]
+        def names = WORDS.map { |word| word.upcase }
+        def first = WORDS[0].to_sym
+        def snapshot = WORDS.dup
+      RUBY
+      plan = plan_for_change("app/a.rb", source, source.sub("def first = WORDS[0].to_sym", "def first = WORDS[1].to_sym"))
 
-        expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
-      end
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
+    end
 
-      # @spec TEST-SUITE-035
-      it "retains full scope when a constant is mutated after its assignment" do
+    # @spec TEST-SUITE-035
+    it "retains full scope when a constant is mutated after its assignment" do
       plan = plan_for_change("app/a.rb", 'DEFAULTS = { "retries" => 1 }
 DEFAULTS["retries"] = 5
 ', 'DEFAULTS = { "retries" => 1 }
@@ -1180,6 +1180,33 @@ end
       plan = plan_after(api, "app/b.rb" => "require \"set\"\n\nclass B\n  def value = 1\nend\n")
 
       expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "ruby_binding_changed" ])
+    end
+
+    {
+      "top-level compound write" => [ "Settings.defaults[\"retries\"] += 1\n\nclass B\n  def value = 1\nend\n",
+        "Settings.defaults[\"retries\"] += 2\n\nclass B\n  def value = 1\nend\n" ],
+      "top-level or write" => [ "Settings.defaults[\"retries\"] ||= 1\n\nclass B\n  def value = 1\nend\n",
+        "Settings.defaults[\"retries\"] ||= 2\n\nclass B\n  def value = 1\nend\n" ],
+      "class-body compound write" => [ "class B\n  Settings.defaults[\"retries\"] += 1\n\n  def value = 1\nend\n",
+        "class B\n  Settings.defaults[\"retries\"] += 2\n\n  def value = 1\nend\n" ]
+    }.each do |description, (before_source, after_source)|
+      # @spec TEST-SUITE-035
+      it "retains full scope for a changed load-time write in application Ruby: #{description}" do
+        api = commit_baseline("app/b.rb" => before_source)
+        plan = plan_after(api, "app/b.rb" => after_source)
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "ruby_binding_changed" ])
+      end
+    end
+
+    # @spec TEST-SUITE-035
+    it "keeps a method-only edit eligible in a file with a load-time write" do
+      source = "Settings.defaults[\"retries\"] += 1\n\nclass B\n  def value = 1\nend\n"
+      api = commit_baseline("app/b.rb" => source)
+      plan = plan_after(api, "app/b.rb" => source.sub("def value = 1", "def value = 2"))
+
+      expect(plan).to include("status" => "selected",
+        "spec_files" => %w[spec/b_spec.rb spec/c_spec.rb spec/config/structure_spec.rb spec/d_spec.rb])
     end
 
     # @spec TEST-SUITE-035
