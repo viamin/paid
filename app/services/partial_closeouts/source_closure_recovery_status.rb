@@ -5,7 +5,8 @@ module PartialCloseouts
   # @spec PARTIAL-CLOSEOUT-072
   class SourceClosureRecoveryStatus
     Status = Data.define(:state, :automatic_retry, :automatic_attempts, :automatic_remaining,
-      :operator_attempts, :operator_remaining, :stop_reason, :failure_category, :action, :guidance) do
+      :operator_attempts, :operator_remaining, :stop_reason, :failure_category, :admission_reason,
+      :action, :guidance) do
       def blocked? = state.in?(%w[blocked branch_mismatch waiting])
       def request_operator_recovery? = action == "request_operator_recovery"
     end
@@ -20,7 +21,7 @@ module PartialCloseouts
     def status
       Status.new(state:, automatic_retry: state == "scheduled", automatic_attempts:, automatic_remaining:,
         operator_attempts:, operator_remaining:, stop_reason: recovery["stop_reason"],
-        failure_category: recovery["failure_category"], action:, guidance:)
+        failure_category: recovery["failure_category"], admission_reason:, action:, guidance:)
     end
 
     private
@@ -54,7 +55,17 @@ module PartialCloseouts
     def operator_recovery_available?
       return false if operator_remaining.zero? || actor.nil?
 
-      SourceClosureRecoveryAdmission.call(agent_run:, operator: actor, operator_claim: true).allowed
+      admission.allowed
+    end
+
+    def admission
+      @admission ||= SourceClosureRecoveryAdmission.call(agent_run:, operator: actor, operator_claim: true)
+    end
+
+    def admission_reason
+      return unless state.in?(%w[blocked branch_mismatch waiting])
+
+      admission.reason if actor && operator_remaining.positive? && !admission.allowed
     end
 
     def guidance
@@ -62,10 +73,22 @@ module PartialCloseouts
       return "Automatic recovery is scheduled; wait for the scheduled assessment attempt." if state == "scheduled"
       return "A recovery assessment is actively claimed; wait for the owner to finish or release it." if state == "claimed"
       return "The operator recovery allowance is exhausted. Preserved work remains on the original run." if operator_remaining.zero?
+      return denial_guidance if admission_reason
       return "Branch and head no longer match. Preserved work remains on the original run; an authorized operator may request an assessment retry." if state == "branch_mismatch"
       return "No automatic retry is scheduled. Preserved work remains on the original run; an authorized operator may request an assessment retry." if state == "waiting"
 
       "#{recovery.fetch("stop_reason").humanize}. Preserved work remains on the original run; an authorized operator may request an assessment retry."
+    end
+
+    def denial_guidance
+      release_condition = {
+        "operator_recovery_authorization_withdrawn" => "Ask an account or project owner to grant this operator permission to run agents.",
+        "operator_recovery_paused" => "Resume the paused account, project, or issue before requesting recovery.",
+        "operator_recovery_source_untrusted" => "Restore the source issue to the project's trusted-user allowlist before requesting recovery.",
+        "operator_recovery_cost_budget_exhausted" => "Increase or reset the project's hard cost budget before requesting recovery."
+      }.fetch(admission_reason)
+
+      "Preserved work remains on the original run. #{release_condition}"
     end
   end
 end

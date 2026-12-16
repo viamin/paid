@@ -111,15 +111,18 @@ RSpec.describe Tools::RetrySourceClosure do
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 
-  it "exposes bounded recovery diagnostics without arbitrary reconciliation data" do
+  # @spec PARTIAL-CLOSEOUT-072
+  it "exposes bounded recovery diagnostics and current admission without arbitrary reconciliation data" do
     run.update!(reconciliation: { "source_closure_recovery" => {
       "failed_step" => "assess_source_closure", "commit_sha" => "a" * 40,
       "failure_category" => "timeout", "attempts" => 3, "private_payload" => "sensitive"
     }, "assessment" => { "raw_output" => "sensitive" } })
+    project.update!(scheduler_paused_at: Time.current)
     result = Tools::GetAgentRun.new(user:, session:).call(agent_run_id: run.id)
     expect(result.fetch(:source_closure_recovery)).to include(
       "failed_step" => "assess_source_closure", "commit_sha" => "a" * 40,
-      "failure_category" => "timeout", "attempts" => 3
+      "failure_category" => "timeout", "attempts" => 3,
+      "admission_reason" => "operator_recovery_paused", "action" => "none"
     )
     expect(result).not_to have_key(:reconciliation)
   end

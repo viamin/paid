@@ -286,6 +286,9 @@ deduplicates repeated observation, updates when the stop changes, and resolves
 when a retry is scheduled, claimed, or the run lifecycle completes. This is a
 technical blocker, not a human-review hold: a human-only decision is created
 only when a separate owner decision or authority is genuinely required.
+The periodic partial-closeout projection reconciliation sweep also observes
+parked runs in batches so records that predate the notification callback gain
+the same Inbox blocker without requiring an unrelated row update.
 
 Closeout assessment uses the run's effective configured runner through
 `Llm::Request` and `agent_harness`, with its tier model resolved through

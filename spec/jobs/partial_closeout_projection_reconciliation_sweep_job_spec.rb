@@ -18,6 +18,17 @@ RSpec.describe PartialCloseoutProjectionReconciliationSweepJob do # @spec PARTIA
       .to have_enqueued_job(RecomputePartialCloseoutProjectionJob).with(project.id)
   end
 
+  # @spec OPERATOR-INBOX-031
+  it "surfaces an unchanged source-closure blocker created before callbacks existed" do
+    project = create(:project)
+    run = create(:agent_run, project:, status: "waiting_recovery")
+    run.update_columns(reconciliation: { "source_closure_recovery" => { "failure_category" => "timeout" } })
+
+    expect { described_class.perform_now }
+      .to change { Notification.where(source: PartialCloseouts::SourceClosureRecoveryInbox::SOURCE, subject: run).count }
+      .from(0).to(1)
+  end
+
   it "preloads tenant feature settings for the sweep" do
     create_list(:project, 2)
 

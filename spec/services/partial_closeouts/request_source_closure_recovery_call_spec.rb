@@ -6,7 +6,7 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery, ".call" do
   self.use_transactional_tests = false
 
   let(:account) { create(:account) }
-  let(:user) { create(:user, account:) }
+  let(:user) { create(:user, :member, account:) }
   let(:project) { create(:project, account:) }
   let(:run) { create(:agent_run, project:, status: "waiting_recovery") }
 
@@ -53,6 +53,18 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery, ".call" do
       expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
       expect(ActiveRecord::Base.connection.select_value("SELECT 1")).to eq(1)
     end
+  end
+
+  # @spec PARTIAL-CLOSEOUT-065 PARTIAL-CLOSEOUT-072
+  it "refuses an operator without current run permission" do
+    viewer = create(:user, :viewer, account:)
+
+    result = described_class.call(agent_run: run, actor: viewer, boundary: "ui")
+
+    expect(result).to be_unavailable
+    expect(result.reason).to include("grant this operator permission to run agents")
+    expect(SourceClosureRecoveryJob).not_to have_been_enqueued
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 
   # @spec PARTIAL-CLOSEOUT-065

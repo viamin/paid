@@ -68,6 +68,7 @@ module Tools
         "automatic_retry" => status.automatic_retry,
         "automatic_remaining" => status.automatic_remaining,
         "operator_remaining" => status.operator_remaining,
+        "admission_reason" => status.admission_reason,
         "action" => status.action,
         "guidance" => status.guidance
       ) }

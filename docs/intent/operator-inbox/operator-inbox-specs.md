@@ -1101,8 +1101,11 @@
   observations SHALL deduplicate, a changed stop SHALL update the same entry,
   and a scheduled, claimed, or completed recovery SHALL resolve it. The entry
   SHALL preserve tenant visibility and SHALL NOT create a human-review hold or
-  authorize replacement coding.
+  authorize replacement coding. A bounded periodic reconciliation SHALL surface
+  unchanged parked records that predate the lifecycle callback.
   *Code:* `app/services/partial_closeouts/source_closure_recovery_inbox.rb`,
+  `app/jobs/partial_closeout_projection_reconciliation_sweep_job.rb`,
   `app/services/notifications/publish.rb`, `app/services/inbox/queue.rb`.
   *Test:* `spec/services/partial_closeouts/source_closure_recovery_inbox_spec.rb`,
+  `spec/jobs/partial_closeout_projection_reconciliation_sweep_job_spec.rb`,
   `spec/requests/inbox_spec.rb`.

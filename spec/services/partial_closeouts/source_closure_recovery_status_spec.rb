@@ -50,4 +50,27 @@ RSpec.describe PartialCloseouts::SourceClosureRecoveryStatus do
     expect(spent).to have_attributes(operator_remaining: 0, action: "none")
     expect(spent.guidance).to include("operator recovery allowance is exhausted")
   end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "retains current admission denial reasons and gives their release conditions" do
+    viewer = create(:user, :viewer, account:)
+    denied = status_for({ "failure_category" => "timeout" }, actor: viewer)
+    project.update!(scheduler_paused_at: Time.current)
+    paused = status_for({ "failure_category" => "timeout" })
+    project.update!(scheduler_paused_at: nil)
+    run.issue.update!(github_creator_login: "untrusted-user")
+    untrusted = status_for({ "failure_category" => "timeout" })
+    run.issue.update!(github_creator_login: "viamin")
+    create(:cost_budget, :hard_stop, project:, current_usage_cents: 100_000)
+    over_budget = status_for({ "failure_category" => "timeout" })
+
+    expect(denied).to have_attributes(action: "none", admission_reason: "operator_recovery_authorization_withdrawn")
+    expect(denied.guidance).to include("grant this operator permission to run agents")
+    expect(paused).to have_attributes(action: "none", admission_reason: "operator_recovery_paused")
+    expect(paused.guidance).to include("Resume the paused account, project, or issue")
+    expect(untrusted).to have_attributes(action: "none", admission_reason: "operator_recovery_source_untrusted")
+    expect(untrusted.guidance).to include("trusted-user allowlist")
+    expect(over_budget).to have_attributes(action: "none", admission_reason: "operator_recovery_cost_budget_exhausted")
+    expect(over_budget.guidance).to include("Increase or reset the project's hard cost budget")
+  end
 end
