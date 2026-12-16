@@ -5199,11 +5199,7 @@ module Containers
     end
 
     # Serializes concurrent keep-warm attempts on the same source credential.
-    # After the lock is acquired, yields; if the lock times out, yields anyway
-    # (the holder may have already refreshed the credential, or the exchange
-    # will fail with refresh_token_reused which is classified as auth_expired).
-    #
-    # Mirrors with_codex_auth_lock.
+    # Exchanges require exclusive ownership; contention defers the refresh.
     CLAUDE_AUTH_LOCK_TIMEOUT = 30 # seconds
 
     def with_claude_auth_lock
@@ -5226,11 +5222,9 @@ module Containers
           log_system("container.claude_auth_lock.timeout",
             lockfile: lockfile,
             lock_timeout_seconds: lock_timeout)
-          log_system("container.claude_auth_lock_timeout_proceeding_without_lock",
-            source_path: claude_credentials_source_path)
           record_claude_lease_attempt!(state: RunnerAuthAttempt::LEASE_TIMEOUT, started_at: lease_started_at,
             metadata: { lockfile: lockfile, lock_timeout_seconds: lock_timeout })
-          yield
+          false
         end
       ensure
         if acquired
@@ -5310,6 +5304,7 @@ module Containers
           duration_ms: duration_ms,
           metadata: { source: "host_mount" }
         )
+        outcome
       end
     end
 
@@ -5334,12 +5329,11 @@ module Containers
       true
     rescue AgentHarness::AuthenticationError => e
       log_system("container.claude_auth_refresh_failed",
-        error: e.message,
-        source_path: source_path,
-        note: "classify as auth_expired via refresh_token_reused pattern if applicable")
+        error_class: e.class.name,
+        source_path: source_path)
       false
     rescue AgentHarness::Error, SystemCallError, JSON::ParserError => e
-      log_system("container.claude_auth_refresh_failed", error: e.message, source_path: source_path)
+      log_system("container.claude_auth_refresh_failed", error_class: e.class.name, source_path: source_path)
       false
     end
 
@@ -5618,7 +5612,7 @@ module Containers
       Rails.logger.info(
         message: "container_manager.#{message}",
         agent_run_id: agent_run&.id,
-        project_id: project.id,
+        project_id: project&.id,
         **metadata
       )
 
@@ -5643,6 +5637,8 @@ module Containers
       auth_source: nil, materialization_mode: nil, runner_credential: nil,
       refresh_state: nil, lease_state: nil, failure_reason: nil,
       duration_ms: nil, retry_count: 0, metadata: {})
+      return if agent_run.nil? && project.nil?
+
       resolved_auth_source = if auth_source.is_a?(Runners::SubscriptionAuthEligibility::AuthSource)
         auth_source
       elsif auth_source.is_a?(Symbol) || auth_source.is_a?(String)
