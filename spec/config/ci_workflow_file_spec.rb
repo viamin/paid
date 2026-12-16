@@ -29,6 +29,21 @@ RSpec.describe CiWorkflowFile, :no_db do
       .find { |step| step["name"] == "Verify Postgres image pins and client install sources are in sync" }
   end
 
+  # Docker Hub rejects the anonymous pulls these required jobs make, so every
+  # service image resolves through Google's public Docker Hub cache instead.
+  # The version each reference carries stays governed by the shared PostgreSQL
+  # pin registry, which preserves the prefix on rewrite.
+  #
+  # @spec TOOLCHAIN-PIN-036
+  { "postgres" => "mirror.gcr.io/library/postgres:", "qdrant" => "mirror.gcr.io/qdrant/qdrant:" }.each do |service, prefix|
+    it "routes every #{service} service image through the public cache" do
+      images = workflow.fetch("jobs").values.filter_map { |job| job.dig("services", service, "image") }
+
+      expect(images).not_to be_empty
+      expect(images).to all(start_with(prefix))
+    end
+  end
+
   # @spec TEST-SUITE-003
   it "assigns every shard index an isolated set of test services" do
     job = workflow.fetch("jobs").fetch("test-shards")
