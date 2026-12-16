@@ -134,3 +134,18 @@ identity shape, and state. `agent_harness` performs only bounded semantic
 matching and attribution. Scoring consumers and weights require a later,
 versioned decision; the first release keeps separate evidence classes without
 numeric weighting.
+
+### Database reference integrity
+
+Account RLS is a row-visibility boundary, not proof that referenced rows share
+that account or project. Composite foreign keys bind feedback to its project,
+author and optional feature, and history to its feedback/project and actor.
+A feature intent derives its account through its project; the feature/project
+key and project/account key therefore enforce that scope together.
+The parent key includes its scope, so moving a bound parent cannot silently
+reassign persisted feedback to a different scope. Ordinary single-column
+foreign keys continue owning cascade, restriction and optional-target nulling.
+The scope constraints check at transaction completion so those existing delete
+actions can settle before validation. Non-superuser, non-bypass-RLS SQL tests
+exercise invalid references and valid controls. Native migration validation
+rejects pre-existing malformed rows without rewriting them.

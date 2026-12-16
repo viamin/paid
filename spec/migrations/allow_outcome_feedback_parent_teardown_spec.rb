@@ -32,10 +32,17 @@ RSpec.describe AllowOutcomeFeedbackParentTeardown do
     migration.migrate(:up)
     expect(feedback_foreign_key.on_delete).to eq(:cascade)
     expect(feedback_foreign_key).to be_validated
-    expect(connection.foreign_keys(:outcome_feedback_histories).count { |key| key.to_table == "outcome_feedbacks" }).to eq(1)
+    expect(connection.foreign_keys(:outcome_feedback_histories).count do |key|
+      key.to_table == "outcome_feedbacks" && key.column == "outcome_feedback_id"
+    end).to eq(1)
+    scope_key = connection.foreign_keys(:outcome_feedback_histories).find { |key| key.name == "fk_outcome_feedback_history_scope" }
+    expect(scope_key).to be_validated
+    expect(scope_key.column).to eq(%w[outcome_feedback_id project_id account_id])
   end
 
   def feedback_foreign_key
-    connection.foreign_keys(:outcome_feedback_histories).find { |key| key.to_table == "outcome_feedbacks" }
+    connection.foreign_keys(:outcome_feedback_histories).find do |key|
+      key.to_table == "outcome_feedbacks" && key.column == "outcome_feedback_id"
+    end
   end
 end

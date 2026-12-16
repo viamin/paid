@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_16_202950) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_16_221737) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -2265,6 +2265,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_202950) do
     t.datetime "updated_at", null: false
     t.index ["approved_by_id"], name: "index_feature_intents_on_approved_by_id"
     t.index ["cancelled_by_id"], name: "index_feature_intents_on_cancelled_by_id"
+    t.index ["id", "project_id"], name: "idx_feature_intents_feedback_scope", unique: true
     t.index ["project_id", "status"], name: "index_feature_intents_on_project_id_and_status"
     t.index ["status"], name: "index_feature_intents_on_status"
   end
@@ -3486,6 +3487,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_202950) do
     t.index ["account_id"], name: "index_outcome_feedbacks_on_account_id"
     t.index ["author_id"], name: "index_outcome_feedbacks_on_author_id"
     t.index ["feature_intent_id"], name: "index_outcome_feedbacks_on_feature_intent_id"
+    t.index ["id", "project_id", "account_id"], name: "idx_outcome_feedback_parent_scope", unique: true
     t.index ["project_id", "author_id", "target_kind", "target_key"], name: "index_outcome_feedback_active_author_target", unique: true, where: "((state)::text = 'active'::text)"
     t.index ["project_id", "submitted_at"], name: "index_outcome_feedbacks_on_project_id_and_submitted_at"
     t.index ["project_id"], name: "index_outcome_feedbacks_on_project_id"
@@ -5151,6 +5153,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_202950) do
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_users_on_account_id"
     t.index ["email"], name: "index_users_on_email", unique: true
+    t.index ["id", "account_id"], name: "idx_users_feedback_scope", unique: true
     t.index ["reset_password_token"], name: "index_users_on_reset_password_token", unique: true
   end
 
@@ -5722,13 +5725,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_202950) do
   add_foreign_key "orchestration_decisions", "strategy_versions", on_delete: :nullify
   add_foreign_key "orchestration_strategies", "accounts"
   add_foreign_key "outcome_feedback_histories", "accounts", on_delete: :cascade
+  add_foreign_key "outcome_feedback_histories", "outcome_feedbacks", column: ["outcome_feedback_id", "project_id", "account_id"], primary_key: ["id", "project_id", "account_id"], name: "fk_outcome_feedback_history_scope", deferrable: :deferred
   add_foreign_key "outcome_feedback_histories", "outcome_feedbacks", name: "fk_outcome_feedback_history_cascade", on_delete: :cascade
   add_foreign_key "outcome_feedback_histories", "projects", on_delete: :cascade
   add_foreign_key "outcome_feedback_histories", "users", column: "actor_id", on_delete: :restrict
+  add_foreign_key "outcome_feedback_histories", "users", column: ["actor_id", "account_id"], primary_key: ["id", "account_id"], name: "fk_outcome_feedback_actor_scope", deferrable: :deferred
   add_foreign_key "outcome_feedbacks", "accounts", on_delete: :cascade
+  add_foreign_key "outcome_feedbacks", "feature_intents", column: ["feature_intent_id", "project_id"], primary_key: ["id", "project_id"], name: "fk_outcome_feedback_feature_scope", deferrable: :deferred
   add_foreign_key "outcome_feedbacks", "feature_intents", on_delete: :nullify
+  add_foreign_key "outcome_feedbacks", "projects", column: ["project_id", "account_id"], primary_key: ["id", "account_id"], name: "fk_outcome_feedback_project_scope", deferrable: :deferred
   add_foreign_key "outcome_feedbacks", "projects", on_delete: :cascade
   add_foreign_key "outcome_feedbacks", "users", column: "author_id", on_delete: :restrict
+  add_foreign_key "outcome_feedbacks", "users", column: ["author_id", "account_id"], primary_key: ["id", "account_id"], name: "fk_outcome_feedback_author_scope", deferrable: :deferred
   add_foreign_key "page_load_measurements", "accounts", on_delete: :cascade
   add_foreign_key "page_load_measurements", "agent_runs", on_delete: :nullify
   add_foreign_key "page_load_measurements", "projects", on_delete: :cascade
@@ -7230,12 +7238,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_202950) do
       CREATE TRIGGER logidze_on_pre_commit_requirements BEFORE INSERT OR UPDATE ON public.pre_commit_requirements FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
-  SQL
-
   create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
       CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
+  SQL
+
+  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
   SQL
 
   create_trigger :logidze_on_project_memberships, sql_definition: <<-SQL
@@ -7282,20 +7290,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_202950) do
       CREATE TRIGGER logidze_on_style_guides BEFORE INSERT OR UPDATE ON public.style_guides FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :enforce_supervisor_audit_incident_tenant, sql_definition: <<-SQL
-      CREATE TRIGGER enforce_supervisor_audit_incident_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_audit_incident_tenant()
-  SQL
-
   create_trigger :prevent_supervisor_incident_audit_update, sql_definition: <<-SQL
       CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
   SQL
 
-  create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
-      CREATE TRIGGER enforce_supervisor_incident_snapshot_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_snapshot_tenant()
+  create_trigger :enforce_supervisor_audit_incident_tenant, sql_definition: <<-SQL
+      CREATE TRIGGER enforce_supervisor_audit_incident_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_audit_incident_tenant()
   SQL
 
   create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
       CREATE TRIGGER enforce_supervisor_incident_status_audit BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_status_audit()
+  SQL
+
+  create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
+      CREATE TRIGGER enforce_supervisor_incident_snapshot_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_snapshot_tenant()
   SQL
 
   create_trigger :logidze_on_tenant_settings, sql_definition: <<-SQL

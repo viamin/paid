@@ -25,6 +25,11 @@ code/test links must be supplied during delivery, with failing-first tests.
   persistence or retry comparison. History SHALL reject direct updates/deletes
   and individual feedback removal while retaining normal project/account
   teardown cascades. Author-only deletion SHALL remain restricted.
+  Database constraints SHALL keep feedback and history references within the
+  same account and project on raw tenant writes and referenced-row changes,
+  including optional feature targets. Invalid legacy references SHALL prevent
+  constraint validation; normal nullable targets and parent teardown SHALL
+  retain their existing behavior.
 - [ ] **OUTCOME-FEEDBACK-003** — Paid SHALL offer a browsable list of
   user-visible acceptance criteria with quick feedback controls, and SHALL
   NOT extend feature approval to every criterion or carry approval to a later
