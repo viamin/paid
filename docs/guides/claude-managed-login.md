@@ -35,16 +35,30 @@ is configured for this run.
 
 ### Evidence of renewed managed execution
 
-1. **Test Runner validation**: In Runners, select the Claude subscription runner
-   and choose **Test Runner**. When the smoke test completes:
+1. **Test Runner validation (materialization only)**: In Runners, select the
+   Claude subscription runner and choose **Test Runner**. When the smoke test
+   completes:
    - The result reports `execution_source: container_smoke_test` and
      `authentication_source: managed`
+   - This proves the renewed managed credential materializes and authenticates
+     in a provisioned container. The smoke test provisions an ephemeral run on
+     the default backend — it is not pinned to the remote Docker host selected
+     for real runs, so it does not validate remote-host renewal on its own.
+     Confirm the remote host with the host-pinned run evidence below.
 
-2. **Agent execution logs**: After a successful isolated text run or agent coding
-   workflow on the remote host:
+2. **Host-pinned run evidence**: After a successful isolated text run or agent
+   coding workflow dispatched to the remote host:
+   - Provisioning logs report `container.provision.start` with the remote
+     host's identifier in the `backend` field (for example
+     `backend: hetzner-trial`) and the run's `agent_run_id`, confirming the
+     run provisioned on that host
    - Log entries report `container.claude_credentials_seeded` with
-     `auth_source: managed`
-   - Container provisioning reports successful credential file writes (mode 0600)
+     `auth_source: managed` for the same `agent_run_id`
+   - Credential files are written with `umask 077` (mode 0600) by the
+     provisioning internals, but no log or telemetry field reports the
+     resulting file mode and the container is removed after the run. Treat
+     the permission as an implementation guarantee, not an operator-observable
+     check.
 
 3. **Reject non-managed evidence**: These indicate the managed credential
    was not used:
@@ -56,7 +70,9 @@ is configured for this run.
 
 ### Container cleanup
 
-After each run, verify the remote container is removed:
+After each run, verify the remote container is removed. Run this on the remote
+Docker host itself; seeing the run's labeled container appear there while the
+run executes is direct evidence of remote-host placement:
 
 ```bash
 docker ps -a --filter "label=paid.agent_run_id"
@@ -64,7 +80,7 @@ docker ps -a --filter "label=paid.agent_run_id"
 
 After the run finishes, its labeled container should be absent. Accumulating
 containers indicate a `DockerOrphanCleanupJob` problem, not a managed credential
-lease problem. Follow [Agent Containers Not Cleaned Up](../runbooks/scaling.md#agent-containers-not-cleaned-up).
+lease problem. Follow [Agent Containers Not Cleaned Up](../runbooks/scaling.md#symptom-agent-containers-not-cleaned-up).
 
 ### Legacy host-forwarded credentials
 
