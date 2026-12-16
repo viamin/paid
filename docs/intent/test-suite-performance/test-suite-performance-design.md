@@ -500,25 +500,27 @@ body — so any change to a file that mutates its own constant retains full
 scope.
 
 Changes to class/module declaration identity, nesting or superclass, method
-identities or class-body calls also retain full scope: inherited behavior can
-change without executing the subclass file. Calls outside any method body at
-the top level of a file — requires, load hooks, `RSpec.configure`, shared
-example and matcher registrations — also run only at load time, so a changed
-top-level call retains full scope for every changed Ruby input except spec
-files, which always run themselves when changed. Compare declaration shapes at
-both revisions while keeping method-only edits eligible. Invalid syntax or
-sources over 1 MiB also fall back. A method-only edit in a file whose constants
-are unchanged and statically evaluable remains eligible for prediction; a
-fallback retains the raw proposal for measurement. The policy retains
-script/CLI tests plus known cross-file guards for MCP tenant access, LLM
-routing, Temporal patches, source contracts and dashboard dispatch. A real
-five-shard fixture demonstrates a source-only regression missed by raw coverage
-prediction and detected by the effective always-run selection. This closes
-known gaps without claiming the repository-wide inventory audit is complete.
-Mapped Ruby source changes can produce a shadow proposal, while the full run
-checks its omissions. Policy fallbacks retain both the raw proposal and the
-effective full plan so reports do not misstate potential selection as an
-authorized reduction.
+identities, class-body calls or class-body compound writes also retain full
+scope: inherited behavior can change without executing the subclass file.
+Calls and compound writes outside any method body at the top level of a file —
+requires, load hooks, `RSpec.configure`, shared example and matcher
+registrations — also run only at load time, so a changed top-level call or
+compound write retains full scope for every changed Ruby input except spec
+files, which always run themselves when changed. A compound write is the `+=`,
+`||=` and `&&=` forms; a plain assignment is a call in the parsed tree and is
+already covered. Compare declaration shapes at both revisions while keeping
+method-only edits eligible. Invalid syntax or sources over 1 MiB also fall
+back. A method-only edit in a file whose constants are unchanged and
+statically evaluable remains eligible for prediction; a fallback retains the
+raw proposal for measurement. The policy retains script/CLI tests plus known
+cross-file guards for MCP tenant access, LLM routing, Temporal patches, source
+contracts and dashboard dispatch. A real five-shard fixture demonstrates a
+source-only regression missed by raw coverage prediction and detected by the
+effective always-run selection. This closes known gaps without claiming the
+repository-wide inventory audit is complete. Mapped Ruby source changes can
+produce a shadow proposal, while the full run checks its omissions. Policy
+fallbacks retain both the raw proposal and the effective full plan so reports
+do not misstate potential selection as an authorized reduction.
 
 ### Mapped templates and test support
 

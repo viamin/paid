@@ -56,6 +56,10 @@ module Paid
       MUTATING_WRITES = %i[call_operator_write_node call_or_write_node call_and_write_node
         index_operator_write_node index_or_write_node index_and_write_node
         index_target_node call_target_node].freeze
+      # The compound forms of those writes. A plain assignment (`foo.bar = 1`)
+      # is a call in the parsed tree, so the binding signature already records
+      # it as a load-time statement.
+      COMPOUND_WRITES = (MUTATING_WRITES - %i[index_target_node call_target_node]).freeze
       IGNORED_FIELDS = %i[node_id location].freeze
       VALUE_CONSTANT = /\A[A-Z][A-Z0-9_]*\z/
 
@@ -413,6 +417,8 @@ module Paid
             in_method = true
           elsif node.type == :call_node && (namespace.any? || top_level_calls) && !in_method
             signature << [ namespace, :class_body_call, node.slice ]
+          elsif COMPOUND_WRITES.include?(node.type) && (namespace.any? || top_level_calls) && !in_method
+            signature << [ namespace, :class_body_write, node.slice ]
           end
           node.compact_child_nodes.reverse_each { |child| nodes << [ child, namespace, in_method ] }
         end
