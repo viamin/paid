@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe PartialCloseouts::RequestSourceClosureRecovery do
   let(:account) { create(:account) }
   let(:user) { create(:user, account:) }
-  let(:project) { create(:project, account:) }
+  let(:project) { create(:project, account:, created_by: user) }
   let(:run) { create(:agent_run, project:, status: "waiting_recovery", branch_name: "paid/source-closure", result_commit_sha: "a" * 40) }
 
   # @spec PARTIAL-CLOSEOUT-065
@@ -51,6 +51,21 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery do
     result = described_class.call(agent_run: run, actor: user, boundary: "ui")
 
     expect(result).to be_enqueue_failed
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "refuses an exhausted operator recovery before it can enter the queue" do
+    run.update!(reconciliation: { "source_closure_recovery" => {
+      "operator_recovery_attempt" => 1,
+      "stop_reason" => "operator_recovery_budget_exhausted"
+    } })
+
+    result = described_class.call(agent_run: run, actor: user, boundary: "ui")
+
+    expect(result).to be_not_admitted
+    expect(result.reason).to eq("operator_recovery_budget_exhausted")
+    expect(SourceClosureRecoveryJob).not_to have_been_enqueued
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 

@@ -266,6 +266,18 @@ but the audit write fails, the boundary reports that specific partial outcome
 without retrying or representing it as a claim, started recovery, or completed
 recovery.
 
+Before accepting an operator request into the queue, the same boundary exposes
+the current, non-mutating recovery admission disposition. It refuses a request
+when the original run is no longer waiting, a current claim owns the recovery,
+the operator's finite allowance is exhausted, or the current policy, trust,
+pause, or cost guard denies it. This inspection neither consumes a claim nor
+proves that a later worker executed: the job repeats the locked admission check
+because policy and ownership may change after enqueue. A request accepted into
+GoodJob is therefore explicitly a queued request, not an admitted or started
+recovery. The stop reason is retained on the original record so repeated
+requests against the unchanged blocker return an actionable disposition without
+creating coding work or queuing another unadmittable recovery.
+
 Closeout assessment uses the run's effective configured runner through
 `Llm::Request` and `agent_harness`, with its tier model resolved through
 the existing runner model policy and its credentials in the isolated execution

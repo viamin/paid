@@ -9,11 +9,15 @@ module PartialCloseouts
     RETRY_DELAY = 10.minutes
     MAX_AUTOMATIC_RECOVERY_ATTEMPTS = 3
     MAX_OPERATOR_RECOVERY_ATTEMPTS = 1
+    Admission = Data.define(:allowed, :reason) do
+      def allowed? = allowed
+    end
 
     def self.park!(...) = new(...).park!
     def self.claim!(...) = new(...).claim!
     def self.release_claim!(...) = new(...).release_claim!
     def self.record_assessment_request!(...) = new(...).record_assessment_request!
+    def self.operator_admission(...) = new(...).operator_admission
 
     def initialize(agent_run:, category: nil, attempts: nil, now: Time.current, expected_recovery_attempt: nil,
       operator: AUTOMATIC_CLAIM, auto_retry: true)
@@ -78,6 +82,16 @@ module PartialCloseouts
       end
     end
 
+    # @spec PARTIAL-CLOSEOUT-066
+    def operator_admission
+      return denied_admission("not_waiting_recovery") unless agent_run.waiting_recovery?
+      return denied_admission("operator_recovery_claimed") unless claim_available?
+      return denied_admission(budget_exhausted_reason) unless budget_available?
+
+      policy_admission = SourceClosureRecoveryAdmission.call(agent_run:, operator: @operator, operator_claim: true)
+      Admission.new(allowed: policy_admission.allowed, reason: policy_admission.reason)
+    end
+
     def release_claim!
       agent_run.with_lock do
         agent_run.reload
@@ -135,6 +149,8 @@ module PartialCloseouts
     def budget_exhausted_reason
       operator_claim? ? "operator_recovery_budget_exhausted" : "automatic_recovery_budget_exhausted"
     end
+
+    def denied_admission(reason) = Admission.new(allowed: false, reason:)
 
     def stop_reason_for_parking
       return "automatic_recovery_budget_exhausted" if automatic_attempts >= MAX_AUTOMATIC_RECOVERY_ATTEMPTS
