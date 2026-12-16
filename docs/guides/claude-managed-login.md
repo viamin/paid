@@ -27,7 +27,7 @@ for the completed browser walkthrough and remaining execution checks.
 When the system renews a managed Claude subscription credential and you select a
 remote Docker host (such as `hetzner-trial`) for execution, verify the renewed
 credential is active and working correctly. This checklist distinguishes managed
-subscription execution from fallback to an API key.
+subscription execution from an ineligible or host-only check.
 
 **Before starting:** Confirm the managed credential appears in Runner Settings
 and shows a fresh expiry. Ensure the remote host is selected and no runner fallback
@@ -37,22 +37,21 @@ is configured for this run.
 
 1. **Test Runner validation**: In Runners, select the Claude subscription runner
    and choose **Test Runner**. When the smoke test completes:
-   - The result shows an `auth_source: managed` in the materialization telemetry
-   - `api_duration_ms` reflects a real Claude response (typically 1000+ ms), not
-     an error
-   - Token usage is non-zero
+   - The result reports `execution_source: container_smoke_test` and
+     `authentication_source: managed`
 
 2. **Agent execution logs**: After a successful isolated text run or agent coding
    workflow on the remote host:
-   - Structured log entries report `managed_auth_telemetry` with `source: managed`
-   - Logs do not show `api_key` as the auth source or fallback switches
+   - Log entries report `container.claude_credentials_seeded` with
+     `auth_source: managed`
    - Container provisioning reports successful credential file writes (mode 0600)
 
-3. **Reject API-key fallback evidence**: These indicate the managed credential
+3. **Reject non-managed evidence**: These indicate the managed credential
    was not used:
-   - `auth_source: api_key` or missing managed source in Test Runner
-   - `auth_source: unconfirmed` (host-only health check, not managed validation)
-   - Provider request duration near zero or an `is_error: true` response
+   - `auth_source: host_forwarded` or a missing managed source in auth-attempt
+     telemetry
+   - `execution_source: host_harness` with
+     `authentication_source: unconfirmed`
    - Container provisioning errors that mention credential setup failures
 
 ### Container cleanup
@@ -60,23 +59,21 @@ is configured for this run.
 After each run, verify the remote container is removed:
 
 ```bash
-# After a managed run, the container should be absent
-docker ps -a | grep <run-id>  # Should return no results
+docker ps -a --filter "label=paid.agent_run_id"
 ```
 
-If containers accumulate (stuck processes), that indicates the managed lifecycle
-lease is not being released. Report this to the operations team with the run ID
-and the agent-harness version.
+After the run finishes, its labeled container should be absent. Accumulating
+containers indicate a `DockerOrphanCleanupJob` problem, not a managed credential
+lease problem. Follow [Agent Containers Not Cleaned Up](../runbooks/scaling.md#agent-containers-not-cleaned-up).
 
 ### Legacy host-forwarded credentials
 
-Host-forwarded credentials (copied to the remote host beforehand) are a separate
-fallback path. They do **not** use the managed renewal process and do **not**
-read Test Runner diagnostics in the same way. If no managed credential exists
-(missing, revoked, or never created), the system falls back to host-forwarded
-credentials when available. This fallback is intentional and preserved for
-backwards compatibility; refresh or rotation of host-forwarded credentials is
-managed separately and is not part of this validation flow.
+Host-forwarded credentials are a separate path for host-path-capable local
+backends. They do **not** use the managed renewal process. A remote Docker host
+cannot mount the local host credential path, so a missing managed credential
+makes that host ineligible with `managed_auth_missing`; it does not fall back to
+host-forwarded credentials. Refresh or rotation of local host-forwarded
+credentials is not part of this validation flow.
 
 For renewal and managed diagnostics, always create or renew a managed credential
 through **Operations → Runner Logins → Claude Code** before selecting a remote
