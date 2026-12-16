@@ -13388,7 +13388,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       })
     end
 
-    def stub_current_non_strict_tdd_review(review_body:, purpose_bound: true, head_sha: "abc123",
+    def stub_current_non_strict_tdd_review(review_body:, purpose_bound: true, head_sha: "abc123", review_head_sha: head_sha,
       reviewed_at: 1.hour.ago, review_posted_at: reviewed_at, review_id: 1)
       create(:agent_run, :completed,
         project: project,
@@ -13415,7 +13415,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           state: "COMMENTED",
           body: review_body,
           submitted_at: reviewed_at,
-          commit_id: head_sha
+          commit_id: review_head_sha
         } ],
         review_threads: [],
         head_sha:
@@ -14158,6 +14158,39 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       activity.execute(project_id: project.id)
 
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "retains a capability stop for a purpose-bound clean review of a stale head" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "a" * 40,
+        review_head_sha: "b" * 40)
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "keeps a capability stop when its observed version changes during recovery" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "a" * 40)
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+      allow(PullRequests::TechnicalMergeBlockers).to receive(:resolve_observed!).and_raise(ArgumentError, "changed")
+
+      expect { activity.execute(project_id: project.id) }.not_to raise_error
       expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
         .to contain_exactly("tdd_review_capability")
     end

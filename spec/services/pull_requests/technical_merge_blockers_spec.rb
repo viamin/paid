@@ -82,6 +82,18 @@ RSpec.describe PullRequests::TechnicalMergeBlockers do
     expect(described_class.blocked?(issue.reload)).to be(true)
   end
 
+  it "retains a refreshed stop when an observed resolution uses its old version" do # @spec TDD-PR-010
+    observed = record
+    refreshed = record(reason: "A newly reproduced failure")
+
+    expect {
+      described_class.resolve_observed!(issue:, actor:, key: observed.fetch("key"), version: observed.fetch("version"),
+        head_sha: head, evidence: "Earlier review was clean")
+    }.to raise_error(ArgumentError, /changed/)
+
+    expect(described_class.entries(issue.reload)).to include(refreshed)
+  end
+
   it "refuses backend writes from a viewer" do
     viewer = create(:user, :viewer, account:)
     expect {
